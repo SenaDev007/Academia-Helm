@@ -377,6 +377,9 @@ model Tenant {
   staffAssignments                 StaffAssignment[]
   staffAdminAssignments            StaffAdminAssignment[]
   tenantWebsiteLevelSections       TenantWebsiteLevelSection[]
+  // ⭐ 2026-12-02 (site institutionnel par pôle) — une ligne PAR pôle
+  // (MATERNAL_PRIMARY | SECONDARY) pour les complexes scolaires.
+  tenantWebsiteSections            TenantWebsiteSection[]
   staffAttendance                  StaffAttendance[]
   staffDocuments                   StaffDocument[]
   staffEvaluations                 StaffEvaluation[]
@@ -17098,6 +17101,8 @@ model TenantWebsite {
   faqItems        TenantFaqItem[]
   contactMessages TenantContactMessage[]
   levelSections   TenantWebsiteLevelSection[]
+  // ⭐ 2026-12-02 — Sections par pôle (complexe scolaire)
+  sections        TenantWebsiteSection[]
 
   @@map("tenant_websites")
 }
@@ -17140,6 +17145,73 @@ model TenantWebsiteLevelSection {
   @@unique([tenantId, schoolLevelId])
   @@index([tenantId, schoolLevelId])
   @@map("tenant_website_level_sections")
+}
+
+/**
+ * ⭐ 2026-12-02 — Section du site institutionnel PAR PÔLE (complexe scolaire).
+ *
+ * Un complexe scolaire peut regrouper deux pôles aux informations séparées :
+ *   - MATERNAL_PRIMARY : maternelle & primaire (une direction, des
+ *     instituteurs, ses programmes, chiffres, admissions, horaires…)
+ *   - SECONDARY : le secondaire (UNE AUTRE direction, des professeurs…)
+ *
+ * Même convention « levelCategory » que SchoolEmailSetting (double identité
+ * par niveau, 2026-11-26). Une ligne par pôle et par tenant
+ * (@@unique([tenantId, levelCategory])).
+ *
+ * HÉRITAGE champ par champ : tout champ null/vide → le site public retombe
+ * sur TenantWebsite (le complexe) — aucun trou, aucun doublon de saisie.
+ *
+ * ACTIVATION AUTOMATIQUE : la séparation n'apparaît sur le site public QUE
+ * si le niveau SECONDAIRE est actif pour le tenant (school_levels.isActive,
+ * synchronisé par le module Paramètres → Structure de l'école). Une école
+ * sans secondaire actif garde son site unique actuel, inchangé.
+ */
+model TenantWebsiteSection {
+  id             String   @id @default(uuid())
+  tenantId       String
+  websiteId      String
+  levelCategory  String   // 'MATERNAL_PRIMARY' | 'SECONDARY'
+  // ─── Direction du pôle (Directeur(trice) ≠ Proviseur/Principal(e)) ───
+  directorTitle  String?  // Titre affiché — défaut : Directeur / Proviseur
+  directorWord   String?  @db.Text
+  directorName   String?
+  directorPhotoUrl String?
+  directorIsActive Boolean?
+  // ─── Corps enseignant du pôle (instituteurs ≠ professeurs) ───
+  facultyTitle   String?  // défaut : Institutrices & Instituteurs / Corps Professoral
+  facultySubtitle String? @db.Text
+  faculty        Json?    // [{ name, role, subject, photoUrl }]
+  facultyRatio   String?
+  // ─── Programmes pédagogiques du pôle ───
+  programs       Json?    // [{ id, title, description, iconName, levels }]
+  programsTitle  String?
+  programsSubtitle String? @db.Text
+  differentiators Json?   // [{ title, description, iconName }]
+  // ─── Chiffres clés du pôle (élèves/enseignants du pôle en mode dynamique) ───
+  keyFigures     Json?    // [{ label, value, icon }]
+  // ─── Présentation du pôle ───
+  presentationTitle   String?
+  presentationContent String?  @db.Text
+  presentationImageUrl String?
+  presentationSubtitle String? @db.Text
+  // ─── Admissions du pôle (étapes/documents peuvent différer) ───
+  admissionTitle    String?
+  admissionSubtitle String?  @db.Text
+  admissionSteps    Json?    // [{ num, title, description, iconName }]
+  admissionDocuments Json?   // [string] | [{ label }]
+  // ─── Horaires du pôle (la maternelle et le secondaire diffèrent souvent) ───
+  schoolHoursWeekdays String?
+  schoolHoursSaturday String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  website TenantWebsite @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+  tenant  Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, levelCategory])
+  @@index([tenantId])
+  @@map("tenant_website_sections")
 }
 
 /// Article d'actualité du site institutionnel d'un tenant.

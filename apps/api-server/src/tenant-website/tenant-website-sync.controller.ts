@@ -5,7 +5,7 @@
  * Returns: studentCount, staffCount, teacherCount, activeLevels, etc.
  */
 
-import { Controller, Get, UseGuards, BadRequestException, Param } from '@nestjs/common';
+import { Controller, Get, UseGuards, BadRequestException, Param, Query } from '@nestjs/common';
 import { TenantWebsiteService } from './tenant-website.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { TenantGuard } from '../common/guards/tenant.guard';
@@ -134,7 +134,10 @@ export class TenantWebsiteSyncController {
    */
   @Public()
   @Get('public/:tenantSlug/faculty')
-  async getPublicFaculty(@Param('tenantSlug') tenantSlug: string) {
+  async getPublicFaculty(
+    @Param('tenantSlug') tenantSlug: string,
+    @Query('pole') pole?: string,
+  ) {
     const tenant = await this.prisma.tenant.findFirst({
       where: {
         OR: [{ slug: tenantSlug }, { subdomain: tenantSlug }],
@@ -144,6 +147,26 @@ export class TenantWebsiteSyncController {
     });
     if (!tenant) throw new BadRequestException('Établissement introuvable');
 
+    // ⭐ 2026-12-02 — Filtre par PÔLE (complexe scolaire) : MATERNAL_PRIMARY
+    // ou SECONDARY. Les enseignants RH sont rattachés à un SchoolLevel — on
+    // ne renvoie QUE ceux du pôle demandé (instituteurs ≠ professeurs,
+    // aucun mélange entre les deux vitrines du site). Un Staff sans niveau
+    // renseigné n'apparaît dans AUCUN pôle (il reste visible sans filtre).
+    let poleLevelIds: string[] | null = null;
+    if (pole === 'MATERNAL_PRIMARY' || pole === 'SECONDARY') {
+      const levels = await this.prisma.schoolLevel.findMany({
+        where: { tenantId: tenant.id, isActive: true },
+        select: { id: true, code: true },
+      }).catch(() => [] as any[]);
+      const match = pole === 'SECONDARY'
+        ? (c: string) => c.includes('SECOND')
+        : (c: string) => c.includes('MATERNEL') || c.includes('PRIMAIRE') || c.includes('PRIMARY');
+      poleLevelIds = levels
+        .filter((l: any) => match(String(l.code || '').toUpperCase()))
+        .map((l: any) => l.id);
+      // Pôle sans niveau actif connu → liste vide (retombée CMS côté front)
+    }
+
     try {
       // Staff avec roleType TEACHER + status actif
       const teachers = await this.prisma.staff.findMany({
@@ -151,6 +174,7 @@ export class TenantWebsiteSyncController {
           tenantId: tenant.id,
           roleType: 'TEACHER',
           status: 'ACTIVE',
+          ...(poleLevelIds ? { schoolLevelId: { in: poleLevelIds } } : {}),
         },
         select: {
           id: true,
@@ -222,6 +246,42 @@ export class TenantWebsiteSyncController {
       ? Math.round((staffCount / studentCount) * 10) / 10 // 1 décimale
       : 0;
 
+    // ⭐ 2026-12-02 — Statistiques PAR PÔLE (complexe scolaire) : élèves et
+    // enseignants du pôle Maternelle & Primaire vs pôle Secondaire. Alimentent
+    // les chiffres clés dynamiques de chaque vitrine du site institutionnel.
+    // Tout est catché : un échec partiel ne doit jamais casser l'endpoint.
+    let byPole: Record<string, { studentCount: number; teacherCount: number }> = {};
+    try {
+      const levels = await this.prisma.schoolLevel.findMany({
+        where: { tenantId: tid, isActive: true },
+        select: { id: true, code: true },
+      });
+      const codes = (l: any) => String(l.code || '').toUpperCase();
+      const mpIds = levels.filter((l: any) => /MATERNEL|PRIMAIRE|PRIMARY/.test(codes(l))).map((l: any) => l.id);
+      const secIds = levels.filter((l: any) => /SECOND/.test(codes(l))).map((l: any) => l.id);
+      const countIn = (ids: string[]) => (ids.length > 0 ? ids : ['__none__']);
+      const [mpStudents, secStudents, mpTeachers, secTeachers] = await Promise.all([
+        this.prisma.student.count({
+          where: { tenantId: tid, status: 'ACTIVE', schoolLevelId: { in: countIn(mpIds) } },
+        }).catch(() => 0),
+        this.prisma.student.count({
+          where: { tenantId: tid, status: 'ACTIVE', schoolLevelId: { in: countIn(secIds) } },
+        }).catch(() => 0),
+        this.prisma.staff.count({
+          where: { tenantId: tid, roleType: 'TEACHER', status: 'ACTIVE', schoolLevelId: { in: countIn(mpIds) } },
+        }).catch(() => 0),
+        this.prisma.staff.count({
+          where: { tenantId: tid, roleType: 'TEACHER', status: 'ACTIVE', schoolLevelId: { in: countIn(secIds) } },
+        }).catch(() => 0),
+      ]);
+      byPole = {
+        MATERNAL_PRIMARY: { studentCount: mpStudents, teacherCount: mpTeachers },
+        SECONDARY: { studentCount: secStudents, teacherCount: secTeachers },
+      };
+    } catch {
+      // school_levels indisponible — pas de stats par pôle
+    }
+
     return {
       studentCount,
       staffCount,
@@ -234,6 +294,8 @@ export class TenantWebsiteSyncController {
       facultyRatio: ratio,
       // Compteur des niveaux actifs
       levelsCount: activeLevels.length,
+      // ⭐ 2026-12-02 — Compteurs par pôle (complexe scolaire)
+      byPole,
       // Date de génération (pour debug/cache)
       generatedAt: new Date().toISOString(),
     };

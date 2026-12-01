@@ -735,6 +735,38 @@ Message de bienvenue par défaut: ${website?.aiWelcomeMessage || 'Bonjour ! Comm
   }
 
   // ═══════════════════════════════════════════════════════════════════════
+  //  SECTIONS PAR PÔLE (complexe scolaire : Maternelle & Primaire / Secondaire)
+  //
+  //  ⭐ 2026-12-02 — Un complexe scolaire peut regrouper un pôle Maternelle &
+  //  Primaire (une direction, des instituteurs…) et un pôle Secondaire (UNE
+  //  AUTRE direction, des professeurs…). Le site public sépare automatiquement
+  //  les deux vitrines SI ET SEULEMENT SI le niveau secondaire est activé
+  //  dans le module Paramètres → Structure de l'école (multiPole).
+  // ═══════════════════════════════════════════════════════════════════════
+
+  @UseGuards(JwtAuthGuard, TenantGuard, RolesGuard)
+  @Get('sections')
+  async getPoleSections(
+    @GetTenant() tenant: any,
+    @TenantId() tenantIdFallback: string,
+  ) {
+    const tid = resolveTid(tenant, tenantIdFallback);
+    return this.websiteService.getPoleSectionsInfo(tid);
+  }
+
+  @UseGuards(JwtAuthGuard, TenantGuard, RolesGuard)
+  @Put('sections/:levelCategory')
+  async upsertPoleSection(
+    @GetTenant() tenant: any,
+    @TenantId() tenantIdFallback: string,
+    @Param('levelCategory') levelCategory: string,
+    @Body() body: any,
+  ) {
+    const tid = resolveTid(tenant, tenantIdFallback);
+    return this.websiteService.upsertPoleSection(tid, levelCategory, body);
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
   //  RÉINITIALISATION COMPLÈTE (auth + rôles direction)
   //
   //  ⭐ 2026-11-27 — Demande promoteur : pouvoir repartir d'une base vierge

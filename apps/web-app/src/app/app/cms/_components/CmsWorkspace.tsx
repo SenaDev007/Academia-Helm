@@ -30,6 +30,8 @@ import {
   //    feature flag CMS qui rendait le bouton « Site Institutionnel » invisible,
   //    donc la page inatteignable).
   Users, Award, Clock, Sparkles, ListCollapse, ListTree,
+  // ⭐ 2026-12-02 — sélecteur de pôle (complexe scolaire) dans l'onglet Contenu
+  Baby, GraduationCap, Info, Building2,
 } from 'lucide-react';
 import { toast } from '@/components/ui/toast';
 import { tenantWebsiteService } from '@/services/tenant-website.service';
@@ -258,6 +260,10 @@ export function CmsWorkspace() {
   const [config, setConfig] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  // ⭐ 2026-12-02 — Sections par PÔLE (complexe scolaire : Maternelle &
+  // Primaire / Secondaire) + état d'activation (multiPole = niveau
+  // secondaire activé dans Paramètres → Structure de l'école).
+  const [poles, setPoles] = useState<any>(null);
 
   // Auto-save hook — sauvegarde automatique après 1.5s d'inactivité
   const { status: autoSaveStatus, save: autoSave } = useAutoSave(async (data: any) => {
@@ -279,12 +285,46 @@ export function CmsWorkspace() {
 
   useEffect(() => { loadConfig(); }, [loadConfig]);
 
+  // ⭐ 2026-12-02 — Charge les sections par pôle en parallèle de la config.
+  // En cas d'échec (table absente, école simple) → pas de sélecteur.
+  useEffect(() => {
+    tenantWebsiteService.getSections()
+      .then((data: any) => setPoles(data || { sections: [], multiPole: false }))
+      .catch(() => setPoles({ sections: [], multiPole: false }));
+  }, []);
+
   const handleSave = async (data: any) => {
     setSaving(true);
     try {
       const updated = await tenantWebsiteService.updateConfig(data);
       setConfig(updated);
       toast({ variant: 'success', title: 'Modifications enregistrées' });
+    } catch (err: any) {
+      toast({ variant: 'error', title: 'Erreur', description: err?.message });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ⭐ 2026-12-02 — Enregistre les champs d'un PÔLE (complexe scolaire) via
+  // PUT /tenant-website/sections/:levelCategory — jamais de mélange avec la
+  // config globale du complexe.
+  const handleSavePole = async (category: string, data: any) => {
+    setSaving(true);
+    try {
+      const updated = await tenantWebsiteService.upsertSection(category as any, data);
+      setPoles((prev: any) => ({
+        ...(prev || {}),
+        sections: [
+          ...((prev?.sections || []) as any[]).filter((s: any) => s.levelCategory !== category),
+          updated,
+        ],
+      }));
+      toast({
+        variant: 'success',
+        title: 'Modifications enregistrées',
+        description: `Pôle ${category === 'SECONDARY' ? 'Secondaire' : 'Maternelle & Primaire'}`,
+      });
     } catch (err: any) {
       toast({ variant: 'error', title: 'Erreur', description: err?.message });
     } finally {
@@ -328,7 +368,7 @@ export function CmsWorkspace() {
       </div>
 
       {/* Content */}
-      {activeTab === 'content' && <SiteContentTab config={config} onSave={handleSave} saving={saving} />}
+      {activeTab === 'content' && <SiteContentTab config={config} onSave={handleSave} saving={saving} poles={poles} onSavePole={handleSavePole} />}
       {activeTab === 'colors' && <ColorsTab config={config} onSave={handleSave} saving={saving} />}
       {activeTab === 'themes' && <ThemesTab />}
       {activeTab === 'components' && <ComponentsTab />}
@@ -343,8 +383,11 @@ export function CmsWorkspace() {
 //  est conservé une fois la section ouverte).
 // ═══════════════════════════════════════════════════════════════════════
 
-/** Rend le composant d'édition d'une section (réutilise les anciens onglets tels quels) */
-function renderSectionEditor(id: SubTab, config: any, onSave: (d: any) => void, saving: boolean) {
+/** Rend le composant d'édition d'une section (réutilise les anciens onglets tels quels).
+ *  ⭐ 2026-12-02 — poleScope : en édition de PÔLE (complexe scolaire), la
+ *  config passée est déjà fusionnée (pôle > complexe) et la sauvegarde est
+ *  routée vers PUT /tenant-website/sections/:levelCategory. */
+function renderSectionEditor(id: SubTab, config: any, onSave: (d: any) => void, saving: boolean, poleScope?: string) {
   switch (id) {
     case 'general': return <GeneralTab config={config} onSave={onSave} saving={saving} />;
     case 'navigation': return <NavigationTab config={config} onSave={onSave} saving={saving} />;
@@ -353,7 +396,9 @@ function renderSectionEditor(id: SubTab, config: any, onSave: (d: any) => void, 
     case 'hero': return <HeroTab config={config} onSave={onSave} saving={saving} />;
     case 'figures': return <FiguresTab config={config} onSave={onSave} saving={saving} />;
     case 'promoter': return <PromoterTab config={config} onSave={onSave} saving={saving} />;
-    case 'director': return <DirectorTab config={config} onSave={onSave} saving={saving} />;
+    case 'director': return poleScope
+      ? <WordTab config={config} onSave={onSave} saving={saving} fieldPrefix="director" title={poleScope === 'SECONDARY' ? 'Proviseur' : 'Directeur'} titleField="directorTitle" />
+      : <DirectorTab config={config} onSave={onSave} saving={saving} />;
     case 'presentation': return <PresentationTab config={config} onSave={onSave} saving={saving} />;
     case 'programs': return <ProgramsTab config={config} onSave={onSave} saving={saving} />;
     case 'faculty': return <FacultyTab config={config} onSave={onSave} saving={saving} />;
@@ -373,10 +418,33 @@ function renderSectionEditor(id: SubTab, config: any, onSave: (d: any) => void, 
   }
 }
 
-function SiteContentTab({ config, onSave, saving }: { config: any; onSave: (d: any) => void; saving: boolean }) {
+function SiteContentTab({ config, onSave, saving, poles, onSavePole }: {
+  config: any; onSave: (d: any) => void; saving: boolean;
+  poles?: any; onSavePole?: (category: string, data: any) => void;
+}) {
   const [openSections, setOpenSections] = useState<Set<SubTab>>(() => new Set(['general']));
   const [mounted, setMounted] = useState<Set<SubTab>>(() => new Set(['general']));
   const [activeSection, setActiveSection] = useState<SubTab>('general');
+  // ⭐ 2026-12-02 — Contexte d'édition : tout le complexe OU un pôle
+  // (Maternelle & Primaire / Secondaire). Le sélecteur n'apparaît QUE si le
+  // niveau secondaire est activé dans Paramètres → Structure de l'école.
+  const [poleScope, setPoleScope] = useState<'GLOBAL' | 'MATERNAL_PRIMARY' | 'SECONDARY'>('GLOBAL');
+  const multiPole = !!poles?.multiPole;
+  const poleSections: any[] = Array.isArray(poles?.sections) ? poles.sections : [];
+  const isPoleScope = poleScope !== 'GLOBAL';
+  // Fusion : la valeur du pôle PRIME, le reste hérite du complexe — l'admin
+  // voit les valeurs héritées et peut les surcharger pôle par pôle.
+  const currentPoleSection = isPoleScope ? poleSections.find((s: any) => s.levelCategory === poleScope) : null;
+  const editorConfig = isPoleScope ? { ...config, ...(currentPoleSection || {}) } : config;
+  const editorOnSave = (data: any) => (isPoleScope && onSavePole ? onSavePole(poleScope, data) : onSave(data));
+  // Sections éditables PAR PÔLE (les autres restent au niveau du complexe)
+  const POLE_SCOPED_SECTIONS: SubTab[] = ['director', 'figures', 'presentation', 'programs', 'faculty', 'admissions', 'hours'];
+  const visibleGroups = isPoleScope
+    ? CONTENT_GROUPS
+        .map((g) => ({ ...g, sections: g.sections.filter((s) => (POLE_SCOPED_SECTIONS as string[]).includes(s.id)) }))
+        .filter((g) => g.sections.length > 0)
+    : CONTENT_GROUPS;
+  const visibleSections = visibleGroups.flatMap((g) => g.sections);
   const sectionRefs = useRef<Partial<Record<SubTab, HTMLDivElement | null>>>({});
   const observerRef = useRef<IntersectionObserver | null>(null);
 
@@ -403,9 +471,9 @@ function SiteContentTab({ config, onSave, saving }: { config: any; onSave: (d: a
   }, []);
 
   const expandAll = useCallback(() => {
-    setOpenSections(new Set(CONTENT_SECTIONS.map((s) => s.id)));
-    setMounted(new Set(CONTENT_SECTIONS.map((s) => s.id)));
-  }, []);
+    setOpenSections(new Set(visibleSections.map((s) => s.id)));
+    setMounted(new Set(visibleSections.map((s) => s.id)));
+  }, [visibleSections]);
 
   const collapseAll = useCallback(() => {
     setOpenSections(new Set());
@@ -429,7 +497,7 @@ function SiteContentTab({ config, onSave, saving }: { config: any; onSave: (d: a
     return () => observer.disconnect();
   }, [mounted]);
 
-  const sectionIndex = (id: SubTab) => CONTENT_SECTIONS.findIndex((s) => s.id === id) + 1;
+  const sectionIndex = (id: SubTab) => visibleSections.findIndex((s) => s.id === id) + 1;
   const openCount = openSections.size;
 
   return (
@@ -441,7 +509,7 @@ function SiteContentTab({ config, onSave, saving }: { config: any; onSave: (d: a
             <ListTree className="w-3.5 h-3.5 text-slate-400" />
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Sommaire du site</p>
           </div>
-          {CONTENT_GROUPS.map((group) => (
+          {visibleGroups.map((group) => (
             <div key={group.label}>
               <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2 mb-1">{group.label}</p>
               <div className="space-y-0.5">
@@ -474,6 +542,45 @@ function SiteContentTab({ config, onSave, saving }: { config: any; onSave: (d: a
 
       {/* ── Sections empilées, de haut en bas de la page publique ── */}
       <div className="space-y-4 min-w-0">
+        {/* ⭐ 2026-12-02 — Complexe scolaire : contexte d'édition (tout le
+            complexe OU un pôle). Visible uniquement si le niveau secondaire
+            est activé dans Paramètres → Structure de l'école. */}
+        {multiPole && (
+          <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-sm space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-slate-500 shrink-0">Contexte d'édition :</span>
+              <div className="flex flex-wrap items-center gap-1 p-1 rounded-full bg-slate-100">
+                {([
+                  { id: 'GLOBAL', label: 'Tout le complexe', icon: Building2 },
+                  { id: 'MATERNAL_PRIMARY', label: 'Maternelle & Primaire', icon: Baby },
+                  { id: 'SECONDARY', label: 'Secondaire', icon: GraduationCap },
+                ] as const).map((opt) => {
+                  const Icon = opt.icon;
+                  const active = poleScope === opt.id;
+                  return (
+                    <button key={opt.id} type="button" onClick={() => setPoleScope(opt.id as any)}
+                      aria-pressed={active}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all ${active ? 'bg-white shadow text-blue-700' : 'text-slate-500 hover:text-slate-800'}`}>
+                      <Icon className="w-3.5 h-3.5 shrink-0" /> {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {isPoleScope && (
+              <p className="text-[11px] leading-relaxed text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2 flex gap-1.5">
+                <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>
+                  Vous éditez le pôle <b>{poleScope === 'SECONDARY' ? 'Secondaire' : 'Maternelle & Primaire'}</b> — direction, enseignants, programmes, chiffres clés,
+                  présentation, admissions et horaires propres à ce pôle. Un champ vide hérite de la valeur du complexe ; « Enregistrer » fige les valeurs affichées pour ce
+                  pôle uniquement. Astuce : « Institutrices & Instituteurs » côté maternel-primaire, « Corps Professoral » côté secondaire. Le site public bascule entre les
+                  deux pôles via le sélecteur « Complexe scolaire ».
+                </span>
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Sommaire mobile (select) + contrôles d'ouverture globale */}
         <div className="flex flex-col sm:flex-row sm:items-center gap-2 bg-white border border-slate-200 rounded-xl p-3 shadow-sm">
           <select
@@ -482,7 +589,7 @@ function SiteContentTab({ config, onSave, saving }: { config: any; onSave: (d: a
             onChange={(e) => openSection(e.target.value as SubTab)}
             aria-label="Aller à une section"
           >
-            {CONTENT_GROUPS.map((group) => (
+            {visibleGroups.map((group) => (
               <optgroup key={group.label} label={group.label}>
                 {group.sections.map((sec) => (
                   <option key={sec.id} value={sec.id}>{String(sectionIndex(sec.id)).padStart(2, '0')}. {sec.label}</option>
@@ -492,7 +599,7 @@ function SiteContentTab({ config, onSave, saving }: { config: any; onSave: (d: a
           </select>
           <p className="hidden lg:flex-1 text-xs text-slate-500 items-center gap-1.5">
             <ListCollapse className="w-3.5 h-3.5 shrink-0" />
-            {CONTENT_SECTIONS.length} sections hiérarchisées, de l’en-tête au bas de page — {openCount} ouverte{openCount > 1 ? 's' : ''}. Modifications enregistrées automatiquement.
+            {visibleSections.length} sections hiérarchisées, de l’en-tête au bas de page — {openCount} ouverte{openCount > 1 ? 's' : ''}. Modifications enregistrées automatiquement.
           </p>
           <div className="flex items-center gap-2 shrink-0">
             <button onClick={expandAll} className="px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition">Tout déplier</button>
@@ -500,7 +607,7 @@ function SiteContentTab({ config, onSave, saving }: { config: any; onSave: (d: a
           </div>
         </div>
 
-        {CONTENT_GROUPS.map((group) => (
+        {visibleGroups.map((group) => (
           <div key={group.label} className="space-y-4">
             {/* Titre de chapitre */}
             <div className="flex items-center gap-3 pt-2">
@@ -536,7 +643,7 @@ function SiteContentTab({ config, onSave, saving }: { config: any; onSave: (d: a
                   </button>
                   {isOpen && mounted.has(sec.id) && (
                     <div className="border-t border-slate-100 p-4 pt-5">
-                      {renderSectionEditor(sec.id, config, onSave, saving)}
+                      {renderSectionEditor(sec.id, editorConfig, editorOnSave, saving, isPoleScope ? poleScope : undefined)}
                     </div>
                   )}
                 </div>
@@ -884,12 +991,17 @@ function FiguresTab({ config, onSave, saving }: any) {
 //  TAB: MOT DU PROMOTEUR / DIRECTEUR — Preview live carte
 // ═══════════════════════════════════════════════════════════════════════
 
-function WordTab({ config, onSave, saving, fieldPrefix, title, previewIcon }: any) {
-  const [form, setForm] = useState({
+function WordTab({ config, onSave, saving, fieldPrefix, title, previewIcon, titleField }: any) {
+  // ⭐ 2026-12-02 — Record<string, any> : les clés sont calculées dynamiquement
+  // (préfixe director/promoter + titleField par pôle) — sans typage explicite,
+  // le spread conditionnel ci-dessous fait retomber l'inférence sur {} .
+  const [form, setForm] = useState<Record<string, any>>({
     [`${fieldPrefix}Word`]: config?.[`${fieldPrefix}Word`] || '',
     [`${fieldPrefix}Name`]: config?.[`${fieldPrefix}Name`] || '',
     [`${fieldPrefix}PhotoUrl`]: config?.[`${fieldPrefix}PhotoUrl`] || '',
     [`${fieldPrefix}IsActive`]: config?.[`${fieldPrefix}IsActive`] ?? true,
+    // ⭐ 2026-12-02 — Titre de la direction PAR PÔLE (Directeur ≠ Proviseur)
+    ...(titleField ? { [titleField]: config?.[titleField] || '' } : {}),
   });
 
   const update = (field: string, value: any) => setForm({ ...form, [field]: value });
@@ -903,6 +1015,15 @@ function WordTab({ config, onSave, saving, fieldPrefix, title, previewIcon }: an
       left={
         <>
           <ControlCard title="Contenu" icon={MessageSquare}>
+            {titleField && (
+              <TextField
+                label="Titre affiché"
+                value={form[titleField] || ''}
+                onChange={(v) => update(titleField, v)}
+                placeholder={fieldPrefix === 'director' ? 'Ex: Directeur, Proviseur, Principal…' : 'Ex: Promoteur'}
+                hint="Titre affiché sous le nom — Directeur pour le pôle Maternelle & Primaire, Proviseur pour le pôle Secondaire (personnalisable)."
+              />
+            )}
             <TextField label="Nom" value={name} onChange={(v) => update(`${fieldPrefix}Name`, v)} placeholder="Ex: M. Jean Dupont" />
             <TextAreaField label="Message" value={word} onChange={(v) => update(`${fieldPrefix}Word`, v)} rows={8} placeholder="Chers parents, chers élèves…" />
             <div>

@@ -232,6 +232,18 @@ export class TenantWebsiteService {
       // Table peut ne pas exister encore — on ignore
     }
 
+    // ⭐ 2026-12-02 — Sections par pôle (complexe maternelle-primaire /
+    // secondaire). Le site public ne les active que si le niveau SECONDAIRE
+    // est actif pour ce tenant (décision prise côté front depuis /school-levels).
+    let sections: any[] = [];
+    try {
+      sections = await this.prisma.tenantWebsiteSection.findMany({
+        where: { tenantId },
+      });
+    } catch {
+      // Table pas encore créée (premier démarrage) — on ignore
+    }
+
     return {
       website,
       newsArticles,
@@ -240,6 +252,7 @@ export class TenantWebsiteService {
       testimonials,
       faqItems,
       levelSections,
+      sections,
     };
   }
 
@@ -671,6 +684,90 @@ export class TenantWebsiteService {
   }
 
   // ═══════════════════════════════════════════════════════════════════════
+  //  SECTIONS PAR PÔLE (complexe scolaire : Maternelle & Primaire / Secondaire)
+  //  ⭐ 2026-12-02
+  // ═══════════════════════════════════════════════════════════════════════
+
+  /** Champs éditables d'une section de pôle (whitelist stricte). */
+  private static readonly POLE_SECTION_FIELDS = [
+    'directorTitle', 'directorWord', 'directorName', 'directorPhotoUrl', 'directorIsActive',
+    'facultyTitle', 'facultySubtitle', 'faculty', 'facultyRatio',
+    'programs', 'programsTitle', 'programsSubtitle', 'differentiators',
+    'keyFigures',
+    'presentationTitle', 'presentationContent', 'presentationImageUrl', 'presentationSubtitle',
+    'admissionTitle', 'admissionSubtitle', 'admissionSteps', 'admissionDocuments',
+    'schoolHoursWeekdays', 'schoolHoursSaturday',
+  ];
+
+  /** Catégories de pôle valides (même convention que SchoolEmailSetting). */
+  private static readonly POLE_CATEGORIES = ['MATERNAL_PRIMARY', 'SECONDARY'];
+
+  /**
+   * Sections par pôle du complexe + état d'activation (pour le CMS).
+   *
+   * `multiPole` = true SI ET SEULEMENT SI le niveau SECONDAIRE est actif
+   * pour ce tenant ET qu'au moins un niveau maternelle/primaire l'est aussi
+   * (source : school_levels.isActive, synchronisé par le module Paramètres
+   * → Structure de l'école). Uniquement dans ce cas le site public propose
+   * les deux vitrines séparées et le CMS affiche le sélecteur de contexte.
+   */
+  async getPoleSectionsInfo(tenantId: string) {
+    // S'assurer que la config website existe (cohérence avec le reste du CMS)
+    await this.getWebsiteConfig(tenantId);
+
+    let sections: any[] = [];
+    try {
+      sections = await this.prisma.tenantWebsiteSection.findMany({
+        where: { tenantId },
+        orderBy: { levelCategory: 'asc' },
+      });
+    } catch {
+      // Table pas encore créée (premier démarrage) — aucune section
+    }
+
+    let multiPole = false;
+    let hasSecondary = false;
+    try {
+      const levels = await this.prisma.schoolLevel.findMany({
+        where: { tenantId, isActive: true },
+        select: { code: true, name: true },
+      });
+      const codes = levels.map((l: any) => String(l.code || l.name || '').toUpperCase());
+      hasSecondary = codes.some((c: string) => c.includes('SECOND'));
+      const hasMaternalPrimary = codes.some(
+        (c: string) => c.includes('MATERNEL') || c.includes('PRIMAIRE') || c.includes('PRIMARY'),
+      );
+      multiPole = hasSecondary && hasMaternalPrimary;
+    } catch {
+      // school_levels indisponible — on reste mono-site (comportement actuel)
+    }
+
+    return { sections, multiPole, hasSecondary };
+  }
+
+  /**
+   * Upsert d'une section de pôle (MATERNAL_PRIMARY ou SECONDARY).
+   * Champs non fournis = inchangés ; champs vides/null = héritage du site
+   * global (tenant_websites) au rendu public — aucun mélange entre pôles.
+   */
+  async upsertPoleSection(tenantId: string, levelCategory: string, data: any) {
+    if (!TenantWebsiteService.POLE_CATEGORIES.includes(levelCategory)) {
+      throw new BadRequestException('Pôle invalide — MATERNAL_PRIMARY ou SECONDARY attendu');
+    }
+    const website = await this.getWebsiteConfig(tenantId);
+
+    const payload: any = {};
+    for (const f of TenantWebsiteService.POLE_SECTION_FIELDS) {
+      if (data?.[f] !== undefined) payload[f] = data[f];
+    }
+
+    return this.prisma.tenantWebsiteSection.upsert({
+      where: { tenantId_levelCategory: { tenantId, levelCategory } },
+      create: { tenantId, websiteId: website.id, levelCategory, ...payload },
+      update: payload,
+    });
+  }
+
   //  HELPERS
   // ═══════════════════════════════════════════════════════════════════════
 
@@ -711,6 +808,7 @@ export class TenantWebsiteService {
   async resetWebsiteData(tenantId: string) {
     const deleted = {
       levelSections: 0,
+      poleSections: 0,
       news: 0,
       events: 0,
       gallery: 0,
@@ -723,6 +821,12 @@ export class TenantWebsiteService {
 
     // 1. Collections liées au site (l'ordre respecte les FK éventuelles)
     deleted.levelSections = await this.prisma.tenantWebsiteLevelSection.deleteMany({ where: { tenantId } });
+    // ⭐ 2026-12-02 — Sections par pôle (complexe maternelle-primaire / secondaire)
+    try {
+      deleted.poleSections = await this.prisma.tenantWebsiteSection.deleteMany({ where: { tenantId } });
+    } catch {
+      // Table absente (premier démarrage) — rien à supprimer
+    }
     deleted.news = await this.prisma.tenantNewsArticle.deleteMany({ where: { tenantId } });
     deleted.events = await this.prisma.tenantEvent.deleteMany({ where: { tenantId } });
     deleted.gallery = await this.prisma.tenantGalleryItem.deleteMany({ where: { tenantId } });
@@ -747,7 +851,7 @@ export class TenantWebsiteService {
     }
 
     const total =
-      deleted.levelSections + deleted.news + deleted.events + deleted.gallery +
+      deleted.levelSections + deleted.poleSections + deleted.news + deleted.events + deleted.gallery +
       deleted.testimonials + deleted.faq + deleted.contactMessages +
       deleted.websiteConfig + deleted.theme;
 

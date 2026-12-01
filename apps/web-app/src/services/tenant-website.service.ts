@@ -80,4 +80,13 @@ export const tenantWebsiteService = {
   getLevelSections: () => twFetch<any[]>('level-sections'),
   upsertLevelSection: (schoolLevelId: string, data: any) => twFetch<any>(`level-sections/${schoolLevelId}`, { method: 'PUT', body: data }),
   deleteLevelSection: (schoolLevelId: string) => twFetch<any>(`level-sections/${schoolLevelId}`, { method: 'DELETE' }),
+
+  // ⭐ 2026-12-02 — Sections par PÔLE (complexe scolaire : Maternelle &
+  // Primaire / Secondaire). `getSections` renvoie { sections, multiPole,
+  // hasSecondary } : multiPole = niveau secondaire activé dans Paramètres →
+  // Structure de l'école. upsertSection enregistre les champs du pôle
+  // (vide/null = héritage du complexe au rendu public).
+  getSections: () => twFetch<{ sections: any[]; multiPole: boolean; hasSecondary: boolean }>('sections'),
+  upsertSection: (levelCategory: 'MATERNAL_PRIMARY' | 'SECONDARY', data: any) =>
+    twFetch<any>(`sections/${levelCategory}`, { method: 'PUT', body: data }),
 };

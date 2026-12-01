@@ -86,6 +86,8 @@ interface SchoolPortalInfo {
 interface WebsiteData {
   website: any; newsArticles: any[]; events: any[]; galleryItems: any[];
   testimonials: any[]; faqItems: any[];
+  // ⭐ 2026-12-02 — Sections par pôle (complexe maternelle-primaire / secondaire)
+  sections?: any[];
 }
 
 /**
@@ -320,6 +322,10 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
   //    hardcodés (4 étapes + 6 documents) par les vraies données.
   const [admissionSettings, setAdmissionSettings] = useState<any>(null);
   const [activeTestimonial, setActiveTestimonial] = useState(0);
+  // ⭐ 2026-12-02 — Pôle actif du complexe (Maternelle & Primaire /
+  // Secondaire). Initialisé depuis l'URL (?pole=secondaire) au montage ;
+  // la bascule met à jour l'URL (partageable) sans recharger la page.
+  const [activePole, setActivePole] = useState<'MATERNAL_PRIMARY' | 'SECONDARY'>('MATERNAL_PRIMARY');
 
   // ─── Thème officiel du tenant (40+ thèmes shadcn/ui) ──────────────────
   // Résolu depuis tenantThemeService.getPublicSettings(slug) → { themeId, mode }.
@@ -511,17 +517,23 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
   // (noms fictifs "Koffi Adjovi", "Aïcha Bello"...) par les vrais
   // enseignants de l'école. Si l'endpoint renvoie [] → fallback sur le
   // CMS faculty ou DEFAULT_FACULTY.
-  const loadFaculty = async () => {
+  const loadFaculty = async (pole?: 'MATERNAL_PRIMARY' | 'SECONDARY') => {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 6000);
     try {
-      const res = await fetch(`/api/tenant-website/public/${slug}/faculty`, {
+      // ⭐ 2026-12-02 — ?pole= : enseignants du PÔLE uniquement (complexe
+      // scolaire — jamais de mélange instituteurs/professeurs entre pôles).
+      const res = await fetch(`/api/tenant-website/public/${slug}/faculty${pole ? `?pole=${pole}` : ''}`, {
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) setDynamicFaculty(data);
+        if (Array.isArray(data)) {
+          // Mode pôle : une liste vide REMPLACE l'ancienne (retombée sur le
+          // CMS du pôle). Mode global : comportement inchangé.
+          if (data.length > 0 || pole) setDynamicFaculty(data);
+        }
       }
     } catch (e) {
       clearTimeout(timeoutId);
@@ -580,6 +592,45 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
       // Silencieux : le tenant n'a peut-être pas configuré de thème officiel.
       // On conserve le fallback customColors / Helm default.
       console.debug('[theme] No official theme for tenant', slug, e);
+    }
+  };
+
+  // ─── ⭐ 2026-12-02 — PÔLES DU COMPLEXE : init URL + enseignants du pôle ────
+  // Pôle initial depuis l'URL (?pole=secondaire — lien partageable), puis
+  // rechargement des enseignants réels du pôle actif à chaque bascule.
+  const facultyPoleRef = useRef('');
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('pole') === 'secondaire') setActivePole('SECONDARY');
+    } catch {
+      // URL indisponible — pôle par défaut (Maternelle & Primaire)
+    }
+  }, []);
+  useEffect(() => {
+    // Attendre que les niveaux actifs soient connus ; ne rien faire pour une
+    // école simple (pas de secondaire actif → liste globale, comportement inchangé).
+    if (activeSchoolLevels.length === 0) return;
+    const codes = activeSchoolLevels.map((l: any) => String(l.code || l.name || '').toUpperCase());
+    const isMulti = codes.some((c: string) => c.includes('SECOND'))
+      && codes.some((c: string) => c.includes('MATERNEL') || c.includes('PRIMAIRE') || c.includes('PRIMARY'));
+    if (!isMulti) return;
+    if (facultyPoleRef.current === activePole) return;
+    facultyPoleRef.current = activePole;
+    loadFaculty(activePole);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePole, activeSchoolLevels]);
+
+  /** Bascule entre les deux pôles du complexe (sans rechargement de page). */
+  const switchPole = (pole: 'MATERNAL_PRIMARY' | 'SECONDARY') => {
+    setActivePole(pole);
+    try {
+      const url = new URL(window.location.href);
+      if (pole === 'SECONDARY') url.searchParams.set('pole', 'secondaire');
+      else url.searchParams.delete('pole');
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // history indisponible — non bloquant
     }
   };
 
@@ -665,6 +716,44 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
   const SLATE = '#2E3440';
   const PEARL = '#F4F6FA';
 
+  // ─── ⭐ 2026-12-02 — PÔLES DU COMPLEXE (maternelle-primaire / secondaire) ──
+  // Un complexe scolaire peut regrouper deux pôles aux informations séparées :
+  // direction (Directeur ≠ Proviseur), corps enseignant (instituteurs ≠
+  // professeurs), programmes, chiffres clés, présentation, admissions et
+  // horaires. La séparation s'active SI ET SEULEMENT SI le niveau SECONDAIRE
+  // est actif dans le module Paramètres → Structure de l'école (source :
+  // school_levels actifs via /school-levels). Une école simple garde son site
+  // unique actuel, strictement inchangé.
+  const poleSections: any[] = Array.isArray(websiteData?.sections) ? websiteData.sections : [];
+  const poleLevelCodes = activeSchoolLevels.length > 0
+    ? activeSchoolLevels.map((l: any) => String(l.code || l.name || '').toUpperCase())
+    : (dynamicStats && Array.isArray((dynamicStats as any).activeLevels))
+      ? (dynamicStats as any).activeLevels.map((l: string) => String(l).toUpperCase())
+      : [];
+  const hasSecondaryLevel = poleLevelCodes.some((c: string) => c.includes('SECOND'));
+  const hasMaternalPrimaryLevel = poleLevelCodes.some(
+    (c: string) => c.includes('MATERNEL') || c.includes('PRIMAIRE') || c.includes('PRIMARY'),
+  );
+  const multiPole = hasSecondaryLevel && hasMaternalPrimaryLevel;
+  const isSecondaryPole = multiPole && activePole === 'SECONDARY';
+  const poleSection = multiPole ? poleSections.find((s: any) => s.levelCategory === activePole) : null;
+  /** Valeur du pôle actif — hérite champ par champ du site global si vide. */
+  const poleValue = (field: string, fallback: any) => {
+    const v = poleSection?.[field];
+    return (v !== undefined && v !== null && v !== '') ? v : fallback;
+  };
+  /** Liste du pôle actif — hérite de la liste globale si vide/null. */
+  const poleArrayValue = (field: string, fallback: any[]) => {
+    const v = poleSection?.[field];
+    return (Array.isArray(v) && v.length > 0) ? v : fallback;
+  };
+  // Terminologie propre à chaque pôle (instituteurs ≠ professeurs…)
+  const POLE_LABELS = {
+    MATERNAL_PRIMARY: { name: 'Maternelle & Primaire', directorTitle: 'Directeur', facultyTitle: 'Institutrices & Instituteurs' },
+    SECONDARY: { name: 'Secondaire', directorTitle: 'Proviseur', facultyTitle: 'Corps Professoral' },
+  } as const;
+  const poleLabels = isSecondaryPole ? POLE_LABELS.SECONDARY : POLE_LABELS.MATERNAL_PRIMARY;
+
   // ─── Hero avec defaults ──
   const heroTitle = withDefault(rawWebsite?.heroTitle, DEFAULT_WEBSITE_CONFIG.heroTitle);
   const heroSubtitle = withDefault(rawWebsite?.heroSubtitle, DEFAULT_WEBSITE_CONFIG.heroSubtitle);
@@ -682,7 +771,7 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
   //   est configuré, on remplace certaines valeurs des keyFigures par des
   //   statistiques temps réel (nombre d'élèves, d'enseignants, etc.) issues
   //   de la base de données de l'école.
-  const rawKeyFigures = withDefault(rawWebsite?.keyFigures, (DEFAULT_WEBSITE_CONFIG as any).keyFigures);
+  const rawKeyFigures = poleArrayValue('keyFigures', withDefault(rawWebsite?.keyFigures, (DEFAULT_WEBSITE_CONFIG as any).keyFigures));
   const safeKeyFigures: any[] = Array.isArray(rawKeyFigures) ? rawKeyFigures : [];
   const statsMode = (rawWebsite?.statsMode === 'dynamic') ? 'dynamic' : 'manual';
   const dynamicStatsConfig: any[] = (rawWebsite?.dynamicStatsConfig && Array.isArray(rawWebsite.dynamicStatsConfig))
@@ -692,7 +781,12 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
     ? safeKeyFigures.map((fig: any, idx: number) => {
         const mapping = dynamicStatsConfig.find((m: any) => m.figureIndex === idx);
         if (!mapping || !mapping.source) return fig;
-        const dynVal = (dynamicStats as any)[mapping.source];
+        // ⭐ 2026-12-02 — Complexe : les compteurs élèves/enseignants du PÔLE
+        //    actif remplacent les compteurs globaux (sans mélange).
+        const dynSource: any = (multiPole && (dynamicStats as any)?.byPole?.[activePole])
+          ? { ...(dynamicStats as any), ...(dynamicStats as any).byPole[activePole] }
+          : dynamicStats;
+        const dynVal = dynSource?.[mapping.source];
         if (typeof dynVal === 'number' && dynVal > 0) {
           return { ...fig, value: String(dynVal) };
         }
@@ -801,13 +895,32 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
       })
     : DEFAULT_PROGRAMS;
 
-  const programs = programsFromCMS || programsFromLevels || defaultProgramsFiltered;
+  // ⭐ 2026-12-02 — Programmes du PÔLE actif (complexe scolaire) :
+  //   1. Programmes configurés dans le CMS pour ce pôle
+  //   2. Programmes générés depuis les niveaux actifs DU PÔLE uniquement
+  //      (jamais de carte « Secondaire » dans la vitrine Maternelle & Primaire,
+  //      et réciproquement — aucun mélange)
+  // En école simple : résolution historique inchangée.
+  const poleProgramsFromCMS = poleArrayValue('programs', []);
+  const poleProgramsFilter = (p: any) => {
+    const pid = String(p?.id || p?.title || '').toLowerCase();
+    return isSecondaryPole
+      ? pid.includes('second')
+      : (pid.includes('maternel') || pid.includes('primaire') || pid.includes('primary'));
+  };
+  const programsFromLevelsForPole = (programsFromLevels || defaultProgramsFiltered).filter(poleProgramsFilter);
+  const programs = multiPole
+    ? (poleProgramsFromCMS.length > 0
+        ? poleProgramsFromCMS
+        : programsFromLevelsForPole)
+    : (programsFromCMS || programsFromLevels || defaultProgramsFiltered);
 
   // ⭐ Différenciateurs : contrôlables depuis le CMS (déjà configurable dans
   //    l'onglet CMS > Programmes > Points de différenciation).
-  const differentiators = (rawWebsite?.differentiators && Array.isArray(rawWebsite.differentiators) && rawWebsite.differentiators.length > 0)
-    ? rawWebsite.differentiators
-    : DEFAULT_DIFFERENTIATORS;
+  const differentiators = poleArrayValue('differentiators',
+    (rawWebsite?.differentiators && Array.isArray(rawWebsite.differentiators) && rawWebsite.differentiators.length > 0)
+      ? rawWebsite.differentiators
+      : DEFAULT_DIFFERENTIATORS);
 
   // ⭐ FACULTY : enseignants réels depuis le module RH (roleType=TEACHER).
   //    Priority 1: dynamicFaculty (endpoint public /faculty → vrais enseignants
@@ -816,9 +929,10 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
   //    Priority 3: DEFAULT_FACULTY (noms fictifs "Koffi Adjovi" — fallback).
   const faculty = dynamicFaculty.length > 0
     ? dynamicFaculty
-    : (rawWebsite?.faculty && Array.isArray(rawWebsite.faculty) && rawWebsite.faculty.length > 0)
-      ? rawWebsite.faculty
-      : DEFAULT_FACULTY;
+    : poleArrayValue('faculty',
+        (rawWebsite?.faculty && Array.isArray(rawWebsite.faculty) && rawWebsite.faculty.length > 0)
+          ? rawWebsite.faculty
+          : DEFAULT_FACULTY);
 
   // ⭐ ADMISSION STEPS + DOCUMENTS : depuis le module configurable par le
   //    promoteur dans /app/admissions. Priority 1: admissionSettings
@@ -827,23 +941,25 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
   //    si l'admin a surchargé via le back-office CMS).
   //    Priority 3: ADMISSION_STEPS / REQUIRED_DOCUMENTS (placeholders
   //    hardcodés — fallback).
-  const admissionSteps = admissionSettings?.steps && Array.isArray(admissionSettings.steps) && admissionSettings.steps.length > 0
-    ? admissionSettings.steps
-    : (rawWebsite?.admissionSteps && Array.isArray(rawWebsite.admissionSteps) && rawWebsite.admissionSteps.length > 0)
-      ? rawWebsite.admissionSteps
-      : ADMISSION_STEPS;
-  const admissionDocuments = admissionSettings?.documents && Array.isArray(admissionSettings.documents) && admissionSettings.documents.length > 0
-    ? admissionSettings.documents
-    : (rawWebsite?.admissionDocuments && Array.isArray(rawWebsite.admissionDocuments) && rawWebsite.admissionDocuments.length > 0)
-      ? rawWebsite.admissionDocuments
-      : REQUIRED_DOCUMENTS;
+  const admissionSteps = poleArrayValue('admissionSteps',
+    admissionSettings?.steps && Array.isArray(admissionSettings.steps) && admissionSettings.steps.length > 0
+      ? admissionSettings.steps
+      : (rawWebsite?.admissionSteps && Array.isArray(rawWebsite.admissionSteps) && rawWebsite.admissionSteps.length > 0)
+        ? rawWebsite.admissionSteps
+        : ADMISSION_STEPS);
+  const admissionDocuments = poleArrayValue('admissionDocuments',
+    admissionSettings?.documents && Array.isArray(admissionSettings.documents) && admissionSettings.documents.length > 0
+      ? admissionSettings.documents
+      : (rawWebsite?.admissionDocuments && Array.isArray(rawWebsite.admissionDocuments) && rawWebsite.admissionDocuments.length > 0)
+        ? rawWebsite.admissionDocuments
+        : REQUIRED_DOCUMENTS);
 
   // ⭐ Textes de la section Admissions depuis admissionSettings si dispo
-  const admissionSectionTitle = admissionSettings?.title || withDefault(rawWebsite?.admissionTitle, 'Admissions');
-  const admissionSectionSubtitle = admissionSettings?.subtitle || withDefault(
+  const admissionSectionTitle = poleValue('admissionTitle', admissionSettings?.title || withDefault(rawWebsite?.admissionTitle, 'Admissions'));
+  const admissionSectionSubtitle = poleValue('admissionSubtitle', admissionSettings?.subtitle || withDefault(
     rawWebsite?.admissionSubtitle,
     "Un parcours d'admission clair pour rejoindre notre communauté éducative.",
-  );
+  ));
   const admissionCtaText = admissionSettings?.ctaText || 'Soumettre l\'admission de mon enfant';
   const admissionCtaUrl = admissionSettings?.ctaUrl || '/public/pre-enrollment';
   const admissionCtaBlockTitle = admissionSettings?.ctaBlockTitle || 'Prêt à nous rejoindre ?';
@@ -852,34 +968,66 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
   // ─── Titres & sous-titres de sections (CMS-connectés) ─────────────────
   // Chaque titre/sous-titre de section est lu depuis le CMS avec fallback sur
   // la valeur actuelle (préserve l'UI si le CMS n'est pas configuré).
-  const presentationSubtitle = withDefault(
+  const presentationSubtitle = poleValue('presentationSubtitle', withDefault(
     rawWebsite?.presentationSubtitle,
     'Mission, vision et ancrage local au service de la réussite de chaque élève.',
-  );
-  const programsTitle = withDefault(rawWebsite?.programsTitle, 'Nos programmes');
-  const programsSubtitle = withDefault(
-    rawWebsite?.programsSubtitle,
-    'De la maternelle au secondaire, un parcours pédagogique structuré et exigeant.',
-  );
-  const facultyTitle = withDefault(rawWebsite?.facultyTitle, 'Corps enseignant');
-  const facultySubtitle = withDefault(
+  ));
+  const programsTitle = poleValue('programsTitle', withDefault(rawWebsite?.programsTitle, 'Nos programmes'));
+  // ⭐ 2026-12-02 — Sous-titre programmes : par pôle en mode complexe (le
+  // sous-titre global « de la maternelle au secondaire » n'a plus de sens
+  // dans une vitrine dédiée à un seul pôle).
+  const DEFAULT_PROGRAMS_SUBTITLE = 'De la maternelle au secondaire, un parcours pédagogique structuré et exigeant.';
+  const globalProgramsSubtitle = withDefault(rawWebsite?.programsSubtitle, '');
+  const programsSubtitle = poleValue('programsSubtitle', multiPole
+    ? (globalProgramsSubtitle && globalProgramsSubtitle !== DEFAULT_PROGRAMS_SUBTITLE
+        ? globalProgramsSubtitle
+        : (isSecondaryPole
+            ? 'Un parcours exigeant de la 6e à la Terminale, orienté vers la réussite aux examens nationaux.'
+            : 'Un parcours bienveillant de la maternelle au CM2, centré sur les fondamentaux et l’épanouissement.'))
+    : withDefault(rawWebsite?.programsSubtitle, DEFAULT_PROGRAMS_SUBTITLE));
+  // ⭐ 2026-12-02 — Terminologie du corps enseignant PAR PÔLE (demande
+  // promoteur) : à la maternelle/primaire on parle d’INSTITUTRICES &
+  // INSTITUTEURS, au secondaire de CORPS PROFESSORAL. Le titre du complexe
+  // n’écrase cette terminologie que s’il a été personnalisé.
+  const globalFacultyTitle = withDefault(rawWebsite?.facultyTitle, '');
+  const facultyTitle = poleValue('facultyTitle', multiPole
+    ? (globalFacultyTitle && globalFacultyTitle !== 'Corps enseignant' ? globalFacultyTitle : poleLabels.facultyTitle)
+    : withDefault(rawWebsite?.facultyTitle, 'Corps enseignant'));
+  const facultySubtitle = poleValue('facultySubtitle', withDefault(
     rawWebsite?.facultySubtitle,
     'Une équipe pédagogique engagée et qualifiée au service de la réussite de chaque élève.',
-  );
+  ));
   // ⭐ 2026-09-25 — Défense facultyRatio : si le CMS ne fournit pas de ratio
   // personnalisé et que dynamicStats n'est pas dispo, on calcule automatiquement
   // à partir des stats temps réel (élèves / personnels), sinon fallback défaut.
-  const facultyRatio = withDefault(
-    rawWebsite?.facultyRatio,
-    dynamicStats && (dynamicStats as any).studentCount > 0 && (dynamicStats as any).staffCount > 0
-      ? `Ratio 1 encadrant pour ${Math.ceil((dynamicStats as any).studentCount / (dynamicStats as any).staffCount)} élèves`
-      : 'Ratio 1 encadrant pour 15 élèves'
-  );
-  const admissionTitle = withDefault(rawWebsite?.admissionTitle, 'Admissions');
-  const admissionSubtitle = withDefault(
+  // ⭐ 2026-12-02 — Ratio du PÔLE actif (élèves/enseignants du pôle via
+  // dynamicStats.byPole) ; en école simple : formule historique (élèves /
+  // personnels) strictement inchangée.
+  const poleStats: any = (multiPole && (dynamicStats as any)?.byPole?.[activePole]) || null;
+  const ratioStudentCount = poleStats?.studentCount ?? (dynamicStats as any)?.studentCount ?? 0;
+  const ratioStaffCount = poleStats?.teacherCount ?? (dynamicStats as any)?.staffCount ?? 0;
+  const facultyRatio = poleValue('facultyRatio',
+    withDefault(
+      rawWebsite?.facultyRatio,
+      ratioStudentCount > 0 && ratioStaffCount > 0
+        ? `Ratio 1 encadrant pour ${Math.ceil(ratioStudentCount / ratioStaffCount)} élèves`
+        : 'Ratio 1 encadrant pour 15 élèves'
+    ));
+  // ⭐ 2026-12-02 — Direction du pôle : titre dynamique (Directeur ≠ Proviseur)
+  const directorTitleResolved = poleValue('directorTitle', isSecondaryPole ? 'Proviseur' : 'Directeur');
+  // ⭐ 2026-12-02 — Horaires du CMS ENFIN branchés au rendu (+ par pôle : la
+  // maternelle et le secondaire ont souvent des horaires différents).
+  const schoolHoursWeekdays = poleValue('schoolHoursWeekdays', withDefault(rawWebsite?.schoolHoursWeekdays, 'Lun - Ven : 7h30 - 17h00'));
+  const schoolHoursSaturday = poleValue('schoolHoursSaturday', withDefault(rawWebsite?.schoolHoursSaturday, 'Sam : 8h00 - 12h00'));
+  // ⭐ 2026-12-02 — Présentation du pôle (titre/contenu/image)
+  const presentationTitleResolved = poleValue('presentationTitle', withDefault(website.presentationTitle, multiPole ? `Notre pôle ${poleLabels.name}` : 'À propos de notre école'));
+  const presentationContentResolved = poleValue('presentationContent', withDefault(website.presentationContent, DEFAULT_WEBSITE_CONFIG.presentationContent));
+  const presentationImageUrlResolved = poleValue('presentationImageUrl', website.presentationImageUrl);
+  const admissionTitle = poleValue('admissionTitle', withDefault(rawWebsite?.admissionTitle, 'Admissions'));
+  const admissionSubtitle = poleValue('admissionSubtitle', withDefault(
     rawWebsite?.admissionSubtitle,
     "Un parcours d'admission clair en 4 étapes pour rejoindre notre communauté éducative.",
-  );
+  ));
   const testimonialsTitle = withDefault(rawWebsite?.testimonialsTitle, 'Témoignages');
   const testimonialsSubtitle = withDefault(
     rawWebsite?.testimonialsSubtitle,
@@ -981,6 +1129,52 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
       <div className="pt-16 md:pt-20">
         <TenantRecruitmentBanner tenantId={tenantId || undefined} tenantSlug={slug} />
       </div>
+
+      {/* ⭐ 2026-12-02 — SÉLECTEUR DE PÔLE (complexe scolaire) : visible SI ET
+          SEULEMENT SI le niveau secondaire est actif (module Paramètres →
+          Structure). Bascule instantanée entre les deux vitrines — direction,
+          enseignants, programmes, chiffres, présentation, admissions,
+          horaires — sans recharger la page. L'URL ?pole=secondaire est
+          partageable. Une école simple n'affiche RIEN (site unique actuel). */}
+      {multiPole && (
+        <div className="sticky top-16 md:top-20 z-40 bg-white/95 backdrop-blur border-b border-slate-200 shadow-sm">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center justify-center gap-2 sm:gap-4">
+            <span className="hidden md:inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <Building2 className="w-3.5 h-3.5" /> Complexe scolaire
+            </span>
+            <div className="flex items-center gap-1 p-1 rounded-full bg-slate-100" role="group" aria-label="Choisir le pôle à afficher">
+              <button
+                type="button"
+                onClick={() => switchPole('MATERNAL_PRIMARY')}
+                aria-pressed={activePole === 'MATERNAL_PRIMARY'}
+                className={`flex items-center gap-1.5 px-3 sm:px-5 py-2 rounded-full text-xs sm:text-sm font-bold transition-all ${
+                  activePole === 'MATERNAL_PRIMARY'
+                    ? 'bg-white shadow-md'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+                style={activePole === 'MATERNAL_PRIMARY' ? { color: NAVY } : undefined}
+              >
+                <Baby className="w-4 h-4 shrink-0" />
+                <span className="whitespace-nowrap">Maternelle & Primaire</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => switchPole('SECONDARY')}
+                aria-pressed={activePole === 'SECONDARY'}
+                className={`flex items-center gap-1.5 px-3 sm:px-5 py-2 rounded-full text-xs sm:text-sm font-bold transition-all ${
+                  activePole === 'SECONDARY'
+                    ? 'bg-white shadow-md'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+                style={activePole === 'SECONDARY' ? { color: NAVY } : undefined}
+              >
+                <GraduationCap className="w-4 h-4 shrink-0" />
+                <span className="whitespace-nowrap">Secondaire</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ═══ 3.2 HERO — Design Win Agro (palette + polices Helm conservées) ═══ */}
       {/* Refonte Win Agro (2026-09-25) :
@@ -1202,8 +1396,8 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
       )}
 
       {/* ═══ 3.3 À PROPOS / PRÉSENTATION — Design Win Agro ═══ */}
-      {shouldShowSection(rawWebsite?.presentationIsActive) && (
-        <section id="a-propos" className="py-24 relative overflow-hidden" style={{ background: PEARL }}>
+      {shouldShowSection(poleValue('presentationIsActive', rawWebsite?.presentationIsActive)) && (
+        <section id="a-propos" key={`apropos-${activePole}`} className="py-24 relative overflow-hidden" style={{ background: PEARL }}>
           {/* Decorative Blur Backgrounds (signature Win Agro) */}
           <div
             className="absolute top-1/2 left-0 w-72 h-72 rounded-full blur-3xl opacity-40 -z-10"
@@ -1220,7 +1414,7 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
                   className="inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider mb-2"
                   style={{ background: `${NAVY}14`, color: NAVY }}
                 >
-                  {withDefault(website.presentationTitle, 'À propos de notre école') === 'À propos de notre école' ? 'À Propos de notre établissement' : website.presentationTitle}
+                  {multiPole ? `Pôle ${poleLabels.name}` : (presentationTitleResolved === 'À propos de notre école' ? 'À Propos de notre établissement' : presentationTitleResolved)}
                 </div>
 
                 {/* Hook statement avec underline accent animée (style Win Agro) */}
@@ -1232,7 +1426,7 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
                   className="font-serif text-2xl sm:text-3xl md:text-4xl font-extrabold leading-snug"
                   style={{ color: NAVY }}
                 >
-                  &ldquo;{withDefault(website.presentationTitle, 'À propos de notre école')}&rdquo;
+                  &ldquo;{presentationTitleResolved}&rdquo;
                 </motion.h2>
 
                 {/* Animated underline separator (signature Win Agro) */}
@@ -1249,7 +1443,7 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
                   style={{ color: '#475569' }}
                 >
                   <p className="whitespace-pre-wrap">
-                    {withDefault(website.presentationContent, DEFAULT_WEBSITE_CONFIG.presentationContent)}
+                    {presentationContentResolved}
                   </p>
                   <div className="flex flex-wrap gap-3">
                     <span
@@ -1299,9 +1493,9 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
                   transition={{ duration: 0.5, delay: 0.2 }}
                   className="relative aspect-[4/3] rounded-3xl overflow-hidden shadow-xl card-shimmer group"
                 >
-                  {(website.presentationImageUrl || DEFAULT_PORTAL_IMAGES.presentation) ? (
+                  {(presentationImageUrlResolved || DEFAULT_PORTAL_IMAGES.presentation) ? (
                     <Image
-                      src={website.presentationImageUrl || DEFAULT_PORTAL_IMAGES.presentation}
+                      src={presentationImageUrlResolved || DEFAULT_PORTAL_IMAGES.presentation}
                       alt="Présentation"
                       fill
                       sizes="(max-width: 768px) 100vw, 50vw"
@@ -1326,7 +1520,8 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
             </div>
 
             {/* Mot du directeur/fondateur — citation + portrait, bordure gauche or (CDC 3.3) */}
-            {(shouldShowSection(rawWebsite?.directorIsActive) || shouldShowSection(rawWebsite?.promoterIsActive)) && (
+            {/* ⭐ 2026-12-02 — Le MOT DU DIRECTEUR est propre au PÔLE actif */}
+            {(shouldShowSection(poleValue('directorIsActive', rawWebsite?.directorIsActive)) || shouldShowSection(rawWebsite?.promoterIsActive)) && (
               <div className="grid md:grid-cols-2 gap-6 mt-16">
                 {shouldShowSection(rawWebsite?.promoterIsActive) && (
                   <DirectorWord
@@ -1340,13 +1535,13 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
                     side="left"
                   />
                 )}
-                {shouldShowSection(rawWebsite?.directorIsActive) && (
+                {shouldShowSection(poleValue('directorIsActive', rawWebsite?.directorIsActive)) && (
                   <DirectorWord
-                    title="Mot du Directeur"
-                    text={withDefault(website.directorWord, DEFAULT_WEBSITE_CONFIG.directorWord)}
-                    name={withDefault(website.directorName, DEFAULT_WEBSITE_CONFIG.directorName)}
-                    photoUrl={website.directorPhotoUrl}
-                    role="Directeur"
+                    title={`Mot du ${directorTitleResolved}`}
+                    text={poleValue('directorWord', withDefault(website.directorWord, DEFAULT_WEBSITE_CONFIG.directorWord))}
+                    name={poleValue('directorName', withDefault(website.directorName, DEFAULT_WEBSITE_CONFIG.directorName))}
+                    photoUrl={poleValue('directorPhotoUrl', website.directorPhotoUrl)}
+                    role={directorTitleResolved}
                     navy={NAVY}
                     gold={GOLD}
                     side="right"
@@ -1359,7 +1554,7 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
       )}
 
       {/* ═══ 3.4 EXCELLENCE ACADÉMIQUE / PROGRAMMES — Design Win Agro ═══ */}
-      <section id="programmes" className="py-24 bg-white relative overflow-hidden">
+      <section id="programmes" key={`programmes-${activePole}`} className="py-24 bg-white relative overflow-hidden">
         {/* Decorative Blur Backgrounds (signature Win Agro) */}
         <div
           className="absolute bottom-10 right-0 w-72 h-72 rounded-full blur-3xl opacity-50 -z-10"
@@ -1373,7 +1568,7 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
               className="inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider mb-4"
               style={{ background: `${NAVY}14`, color: NAVY }}
             >
-              Excellence académique
+              {multiPole ? `Pôle ${poleLabels.name}` : 'Excellence académique'}
             </div>
             <motion.h2
               initial={{ opacity: 0, y: 20 }}
@@ -1497,7 +1692,7 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
       </section>
 
       {/* ═══ 3.5 CORPS ENSEIGNANT / ENCADREMENT — Design Win Agro ═══ */}
-      <section id="corps-enseignant" className="py-24 relative overflow-hidden" style={{ background: PEARL }}>
+      <section id="corps-enseignant" key={`faculty-${activePole}`} className="py-24 relative overflow-hidden" style={{ background: PEARL }}>
         {/* Decorative Blur Backgrounds (signature Win Agro) */}
         <div
           className="absolute top-1/2 left-0 w-80 h-80 rounded-full blur-[100px] pointer-events-none"
@@ -1515,7 +1710,7 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
               className="inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider mb-4"
               style={{ background: `${NAVY}14`, color: NAVY }}
             >
-              Notre équipe
+              {multiPole ? `Pôle ${poleLabels.name}` : 'Notre équipe'}
             </div>
             <motion.h2
               initial={{ opacity: 0, y: 20 }}
@@ -1774,7 +1969,7 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
       </section>
 
       {/* ═══ 3.7 ADMISSIONS — fond navy, texte blanc (CDC 3.7) ═══ */}
-      <section id="admissions" className="relative py-16 md:py-24 overflow-hidden" style={{ background: `linear-gradient(135deg, ${NAVY} 0%, ${DARK} 100%)` }}>
+      <section id="admissions" key={`admissions-${activePole}`} className="relative py-16 md:py-24 overflow-hidden" style={{ background: `linear-gradient(135deg, ${NAVY} 0%, ${DARK} 100%)` }}>
         {/* Halo doré décoratif */}
         <div className="absolute inset-0 opacity-[0.08] bg-[radial-gradient(circle_at_top_right,#F5B700_0%,transparent_50%)]" />
         <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -2148,16 +2343,18 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
                       </div>
                     </li>
                   )}
+                  {shouldShowSection(rawWebsite?.schoolHoursIsActive) && (
                   <li className="flex items-start gap-3">
                     <div className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0" style={{ background: `${GOLD}15` }}>
                       <Clock className="w-4 h-4" style={{ color: '#a07d00' }} />
                     </div>
                     <div>
-                      <p className="text-xs text-slate-500 uppercase tracking-wider">Horaires</p>
-                      <p className="text-sm font-semibold text-slate-900">Lun - Ven : 7h30 - 17h00</p>
-                      <p className="text-xs text-slate-500">Sam : 8h00 - 12h00</p>
+                      <p className="text-xs text-slate-500 uppercase tracking-wider">{multiPole ? `Horaires — Pôle ${poleLabels.name}` : 'Horaires'}</p>
+                      <p className="text-sm font-semibold text-slate-900">{schoolHoursWeekdays}</p>
+                      {schoolHoursSaturday && <p className="text-xs text-slate-500">{schoolHoursSaturday}</p>}
                     </div>
                   </li>
+                  )}
                 </ul>
               </div>
 

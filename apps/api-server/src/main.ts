@@ -428,6 +428,27 @@ async function bootstrap() {
     }
     logger.log('Tax module tables ensured');
 
+    // ─── Ensure tenant_website_sections exists (site institutionnel par pôle) ──
+    // ⭐ 2026-12-02 — Complexe scolaire : contenu du site institutionnel par
+    // pôle (MATERNAL_PRIMARY | SECONDARY — même convention que
+    // school_email_settings.levelCategory). Une ligne par pôle et par école ;
+    // champs null = héritage du site global (tenant_websites). Idempotent.
+    const websitePoleStatements = [
+      `CREATE TABLE IF NOT EXISTS "tenant_website_sections" ("id" TEXT NOT NULL, "tenantId" TEXT NOT NULL, "websiteId" TEXT NOT NULL, "levelCategory" TEXT NOT NULL, "directorTitle" TEXT, "directorWord" TEXT, "directorName" TEXT, "directorPhotoUrl" TEXT, "directorIsActive" BOOLEAN, "facultyTitle" TEXT, "facultySubtitle" TEXT, "faculty" JSONB, "facultyRatio" TEXT, "programs" JSONB, "programsTitle" TEXT, "programsSubtitle" TEXT, "differentiators" JSONB, "keyFigures" JSONB, "presentationTitle" TEXT, "presentationContent" TEXT, "presentationImageUrl" TEXT, "presentationSubtitle" TEXT, "admissionTitle" TEXT, "admissionSubtitle" TEXT, "admissionSteps" JSONB, "admissionDocuments" JSONB, "schoolHoursWeekdays" TEXT, "schoolHoursSaturday" TEXT, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "updatedAt" TIMESTAMP(3) NOT NULL, CONSTRAINT "tenant_website_sections_pkey" PRIMARY KEY ("id"))`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "tenant_website_sections_tenantId_levelCategory_key" ON "tenant_website_sections"("tenantId", "levelCategory")`,
+      `CREATE INDEX IF NOT EXISTS "tenant_website_sections_tenantId_idx" ON "tenant_website_sections"("tenantId")`,
+    ];
+    for (const stmt of websitePoleStatements) {
+      try {
+        await prisma.$executeRawUnsafe(stmt);
+      } catch (e: any) {
+        if (!e.message?.includes('already exists') && !e.message?.includes('42P07')) {
+          logger.warn(`Website pole section statement warning: ${e.message}`);
+        }
+      }
+    }
+    logger.log('Tenant website pole sections table ensured');
+
     // ─── Ensure pedagogy + discipline + risk-score tables exist (idempotent) ──
     // These tables may not be created by prisma migrate deploy if migrations
     // weren't applied. CREATE TABLE IF NOT EXISTS is idempotent.

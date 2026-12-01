@@ -57,6 +57,7 @@ import TenantRecruitmentBanner from '@/components/portal/TenantRecruitmentBanner
 import { ContactForm } from '@/components/portal/ContactForm';
 import TenantFooter from '@/components/ui/footer-column';
 import TenantHeader from '@/components/portal/TenantHeader';
+import { darkenUntil } from '@/lib/tenant/color-contrast';
 import { resolveTenantColors, themeToColors, type TenantColors } from '@/lib/tenant/use-tenant-colors';
 import { getThemeById, type Theme, type ThemeMode } from '@/lib/themes/themes.config';
 import { tenantThemeService } from '@/services/tenant-theme.service';
@@ -649,10 +650,18 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
   const colors: TenantColors = activeTheme
     ? themeToColors(activeTheme, themeMode)
     : resolveTenantColors(rawWebsite?.customColors || rawWebsite?.logoPalette);
-  const NAVY = colors.primary;
-  const BLUE = colors.secondary;
+  // ⭐ 2026-12-01 — FIX CONTRASTE (miroir de buildAppBrandCss côté /app et du
+  // LoginPage) : la palette du logo de l'école peut être CLAIRE (jaune, vert
+  // pastel…). Les FONDS porteurs de texte blanc/blé du site (hero, section
+  // Admissions, navbar opaque, footer…) sont assombris jusqu'à luminance
+  // simple ≤ 0,40 en conservant la TEINTE de l'école — les textes clairs
+  // (text-white, text-blue-100/70…) restent lisibles quelle que soit la
+  // palette. No-op pour les palettes déjà sombres (Helm par défaut) →
+  // rendu strictement inchangé pour toutes les écoles actuelles.
+  const NAVY = darkenUntil(colors.primary, 0.40);
+  const BLUE = darkenUntil(colors.secondary, 0.40);
   const GOLD = colors.accent;
-  const DARK = colors.dark;
+  const DARK = darkenUntil(colors.dark, 0.30);
   const SLATE = '#2E3440';
   const PEARL = '#F4F6FA';
 

@@ -38,6 +38,8 @@ import LogoCircle from '@/components/ui/LogoCircle';
 import { HELM_DEFAULT, type TenantColors } from '@/lib/tenant/tenant-colors-core';
 import { persistPortalSchoolBrand } from '@/lib/tenant/public-brand';
 
+import { darkenUntil } from '@/lib/tenant/color-contrast';
+
 interface FooterProps {
   schoolName: string;
   schoolLogo?: string | null;
@@ -116,6 +118,11 @@ export default function TenantFooter({
   // charte Helm en repli. Fond = dégradé primary → dark, accents = accent.
   const c: TenantColors = colors || HELM_DEFAULT;
   const ACCENT = c.accent;
+  // ⭐ 2026-12-01 — FIX CONTRASTE : le footer porte du texte blanc → les fonds
+  // sont assombris jusqu'à luminance ≤ 0,40 (teinte conservée) si la palette
+  // du logo de l'école est claire. No-op pour les palettes sombres (Helm).
+  const deepDark = darkenUntil(c.dark, 0.30);
+  const deepPrimary = darkenUntil(c.primary, 0.40);
   const displayName = schoolAcronym || schoolName;
   const aboutText = footerAboutText || schoolSlogan || '';
   const email = contactEmail || schoolEmail || '';
@@ -163,7 +170,7 @@ export default function TenantFooter({
   ];
 
   return (
-    <footer className="mt-16 w-full" style={{ background: `linear-gradient(180deg, ${c.dark} 0%, ${c.primary} 190%)` }}>
+    <footer className="mt-16 w-full" style={{ background: `linear-gradient(180deg, ${deepDark} 0%, ${deepPrimary} 190%)` }}>
       {/* Règles hover dynamiques — la couleur d'accent vient de la palette de
           l'école : impossible en Tailwind statique, d'où ce bloc scoped. */}
       <style>{`

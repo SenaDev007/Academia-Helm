@@ -25,6 +25,7 @@ import Link from 'next/link';
 import { Menu, X, ArrowRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import LogoCircle from '@/components/ui/LogoCircle';
+import { darkenUntil } from '@/lib/tenant/color-contrast';
 
 interface TenantHeaderProps {
   schoolName: string;
@@ -76,6 +77,20 @@ export default function TenantHeader({
   const displayName = schoolAcronym || schoolName;
   const isOpaque = scrolled || !transparentAtTop;
 
+  // ⭐ 2026-12-01 — FIX CONTRASTE (palette du logo de l'école) : la navbar
+  // opaque et le menu mobile portent du texte BLANC → leurs fonds sont
+  // assombris jusqu'à luminance ≤ 0,40 (teinte conservée, miroir de
+  // InstitutionalWebsite / buildAppBrandCss). À l'inverse, les libellés
+  // posés sur le fond BLANC de la navbar transparente (état haut de page)
+  // sont assombris jusqu'à luminance ≤ 0,45 pour rester lisibles si la
+  // couleur de l'école est claire (jaune, pastel…). No-op pour les palettes
+  // déjà sombres (Helm) → rendu inchangé.
+  const deepPrimary = darkenUntil(colors.primary, 0.40);
+  const deepDark = darkenUntil(colors.dark, 0.30);
+  const primaryOnWhite = darkenUntil(colors.primary, 0.45);
+  const secondaryOnWhite = darkenUntil(colors.secondary, 0.45);
+  const ctaTextOnGold = darkenUntil(colors.primary, 0.45);
+
   const handleNavClick = (href: string) => {
     setMobileMenuOpen(false);
     if (href.startsWith('/#')) {
@@ -97,7 +112,7 @@ export default function TenantHeader({
       className="fixed top-0 left-0 right-0 z-50 transition-all duration-300"
       style={{
         background: isOpaque
-          ? `linear-gradient(135deg, ${colors.primary} 0%, ${colors.dark} 100%)`
+          ? `linear-gradient(135deg, ${deepPrimary} 0%, ${deepDark} 100%)`
           : 'rgba(255, 255, 255, 0.95)',
         backdropFilter: isOpaque ? 'blur(12px)' : 'blur(8px)',
         boxShadow: isOpaque ? '0 4px 24px rgba(0,0,0,0.18)' : '0 1px 3px rgba(0,0,0,0.08)',
@@ -121,21 +136,21 @@ export default function TenantHeader({
             <div className="hidden sm:block leading-tight">
               <h1
                 className="text-sm md:text-base font-bold tracking-tight transition-colors"
-                style={{ color: isOpaque ? '#FFFFFF' : colors.primary }}
+                style={{ color: isOpaque ? '#FFFFFF' : primaryOnWhite }}
               >
                 {displayName}
               </h1>
               {schoolAcronym && schoolName !== schoolAcronym ? (
                 <p
                   className="text-[10px] truncate max-w-[200px]"
-                  style={{ color: isOpaque ? `${colors.accent}cc` : colors.secondary }}
+                  style={{ color: isOpaque ? `${colors.accent}cc` : secondaryOnWhite }}
                 >
                   {schoolName}
                 </p>
               ) : !schoolAcronym && schoolSlogan ? (
                 <p
                   className="text-[10px] truncate max-w-[200px]"
-                  style={{ color: isOpaque ? `${colors.accent}cc` : colors.secondary }}
+                  style={{ color: isOpaque ? `${colors.accent}cc` : secondaryOnWhite }}
                 >
                   {schoolSlogan}
                 </p>
@@ -152,7 +167,7 @@ export default function TenantHeader({
                   key={link.href}
                   onClick={() => handleNavClick(link.href)}
                   className="relative px-3 py-2 text-sm font-medium transition-colors rounded-lg group"
-                  style={{ color: isActive ? (isOpaque ? '#FFFFFF' : colors.primary) : (isOpaque ? 'rgba(255,255,255,0.85)' : colors.secondary) }}
+                  style={{ color: isActive ? (isOpaque ? '#FFFFFF' : primaryOnWhite) : (isOpaque ? 'rgba(255,255,255,0.85)' : secondaryOnWhite) }}
                 >
                   {link.label}
                   {/* Underline or au survol */}
@@ -177,7 +192,7 @@ export default function TenantHeader({
               className="hidden md:inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-xs font-bold transition-all shadow-sm hover:shadow-md hover:scale-105"
               style={{
                 background: `linear-gradient(135deg, ${colors.accent}, #e09e1f)`,
-                color: colors.primary,
+                color: ctaTextOnGold,
               }}
             >
               Portail <ArrowRight size={14} />
@@ -186,7 +201,7 @@ export default function TenantHeader({
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               className="lg:hidden p-2 rounded-lg transition-colors"
-              style={{ color: isOpaque ? '#FFFFFF' : colors.primary }}
+              style={{ color: isOpaque ? '#FFFFFF' : primaryOnWhite }}
               aria-label={mobileMenuOpen ? 'Fermer le menu' : 'Ouvrir le menu'}
               aria-expanded={mobileMenuOpen}
             >
@@ -206,7 +221,7 @@ export default function TenantHeader({
             transition={{ duration: 0.25, ease: 'easeInOut' }}
             className="lg:hidden overflow-hidden"
             style={{
-              background: `linear-gradient(135deg, ${colors.primary} 0%, ${colors.dark} 100%)`,
+              background: `linear-gradient(135deg, ${deepPrimary} 0%, ${deepDark} 100%)`,
             }}
           >
             <div className="px-4 py-3 space-y-1 border-t border-white/10">
@@ -227,7 +242,7 @@ export default function TenantHeader({
                 className="block w-full text-center px-4 py-3 mt-2 text-sm font-bold rounded-lg"
                 style={{
                   background: `linear-gradient(135deg, ${colors.accent}, #e09e1f)`,
-                  color: colors.primary,
+                  color: ctaTextOnGold,
                 }}
               >
                 Portail

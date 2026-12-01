@@ -163,6 +163,22 @@ export function buildAppBrandCss(c: TenantColors): string {
   const secondary = normalizeHex(c.secondary) || lighten(primary, 18);
   const dark = normalizeHex(c.dark) || darken(primary, 26);
 
+  // ⭐ 2026-12-01 — FIX « libellés noirs invisibles » : tailwind.config.js
+  // utilise désormais le pattern alpha-compatible
+  // rgb(var(--ah-blue-XXX-rgb, R G B) / <alpha-value>) pour TOUTES les
+  // palettes remappées (blue/gold/helm/indigo/violet/purple/sky/teal/cyan/
+  // fuchsia/pink/lime). Les utilitaires avec modificateur d'opacité
+  // (text-blue-200/70, bg-blue-50/50, ring-blue-500/20…) n'étaient PAS
+  // générés avec les anciennes valeurs 'var(--x, #hex)' brutes → texte
+  // hérité sombre (noir) illisible sur les fonds bleu/navy (navbar landing,
+  // hero, section Admissions du site institutionnel, pages de login…).
+  // On émet donc, en PLUS des hex historiques (conservés pour les usages
+  // inline var(--ah-blue-XXX)), les CANAUX « R G B » de chaque teinte.
+  const channels = (hex: string): string => {
+    const [r, g, b] = parseHex(hex);
+    return `${r} ${g} ${b}`;
+  };
+
   // ── Échelle primaire (remplace la palette Tailwind blue) ──
   const p900 = darkenUntil(primary, 0.40); // sidebar / fonds structurants
   const p800 = darkenUntil(primary, 0.48); // header, fonds
@@ -191,27 +207,45 @@ export function buildAppBrandCss(c: TenantColors): string {
   return `
 /* ═══ Thème de marque ${primary} / ${accent} — généré côté serveur (palette de l'école) ═══ */
 :root {
-  /* Palette Tailwind blue → couleur PRIMAIRE de l'école */
+  /* Palette Tailwind blue → couleur PRIMAIRE de l'école
+     (hex = usages inline var(--ah-blue-XXX) ; -rgb = utilitaires Tailwind
+     alpha-compatibles — cf. commentaire FIX 2026-12-01 plus haut) */
   --ah-blue-900: ${p900};
+  --ah-blue-900-rgb: ${channels(p900)};
   --ah-blue-800: ${p800};
+  --ah-blue-800-rgb: ${channels(p800)};
   --ah-blue-700: ${p700};
+  --ah-blue-700-rgb: ${channels(p700)};
   --ah-blue-600: ${p600};
+  --ah-blue-600-rgb: ${channels(p600)};
   --ah-blue-500: ${p500};
+  --ah-blue-500-rgb: ${channels(p500)};
   --ah-blue-400: ${p400};
+  --ah-blue-400-rgb: ${channels(p400)};
   --ah-blue-300: ${p300};
+  --ah-blue-300-rgb: ${channels(p300)};
   --ah-blue-200: ${p200};
+  --ah-blue-200-rgb: ${channels(p200)};
   --ah-blue-100: ${p100};
+  --ah-blue-100-rgb: ${channels(p100)};
 
   /* Palette Tailwind gold → couleur d'ACCENT de l'école */
   --ah-gold-600: ${a600};
+  --ah-gold-600-rgb: ${channels(a600)};
   --ah-gold-500: ${a500};
+  --ah-gold-500-rgb: ${channels(a500)};
   --ah-gold-400: ${a400};
+  --ah-gold-400-rgb: ${channels(a400)};
 
   /* Palette helm historique → couleurs de l'école */
   --ah-helm-navy: ${p900};
+  --ah-helm-navy-rgb: ${channels(p900)};
   --ah-helm-navyl: ${p800};
+  --ah-helm-navyl-rgb: ${channels(p800)};
   --ah-helm-gold: ${a500};
+  --ah-helm-gold-rgb: ${channels(a500)};
   --ah-helm-goldd: ${a600};
+  --ah-helm-goldd-rgb: ${channels(a600)};
 
   /* Primitives shadcn/ui — boutons, onglets, focus, chips */
   --primary: ${deep};

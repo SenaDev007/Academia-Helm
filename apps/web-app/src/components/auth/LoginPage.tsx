@@ -2169,10 +2169,18 @@ export default function LoginPage({ schoolBranding }: LoginPageProps = {}) {
                 1. HEADER (top)    : badge portail (icône + libellé)
                 2. CENTRE (middle) : logo + nom école + slogan + infos clés (centré verticalement)
                 3. FOOTER (bottom) : "Propulsé par Academia Helm" + logo AH */}
+            {/* ⭐ 2026-12-01 — FIX « Propulsé par » noir invisible : le panneau
+                bleu (gradient NAVY_DEEP→BLUE_DEEP) n'imposait PAS de couleur
+                de texte → le footer « Propulsé par Academia Helm » héritait
+                de l'encre sombre globale de la page (rgb(10,42,94)) et était
+                illisible sur le fond bleu. On pose ON_BRAND (blanc, miroir
+                du contraste buildBrandContrast) sur le CONTENEUR : tous les
+                descendants sans couleur explicite (le footer notamment)
+                héritent désormais du blanc. */}
             <div className={portalType === 'public'
               ? 'md:w-1/4 p-6 sm:p-8 flex flex-col relative overflow-hidden'
               : 'flex-1 p-6 sm:p-8 flex flex-col relative overflow-hidden'}
-              style={{ background: `linear-gradient(155deg, ${NAVY_DEEP} 0%, ${BLUE_DEEP} 100%)` }}>
+              style={{ background: `linear-gradient(155deg, ${NAVY_DEEP} 0%, ${BLUE_DEEP} 100%)`, color: ON_BRAND }}>
               {/* ── Décor bleu : halos lumineux subtils (animate-float Win Agro) ── */}
               <div className="pointer-events-none absolute -top-16 -left-10 h-48 w-48 rounded-full opacity-25 blur-3xl animate-float" style={{ background: '#ffffff' }} aria-hidden />
               <div className="pointer-events-none absolute -bottom-20 -right-10 h-56 w-56 rounded-full opacity-15 blur-3xl animate-float" style={{ background: `${GOLD}`, animationDelay: '2s' }} aria-hidden />

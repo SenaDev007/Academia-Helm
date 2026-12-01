@@ -1,3 +1,31 @@
+
+/**
+ * ⭐ 2026-12-01 — FIX GÉNÉRAL « libellés noirs invisibles » (navbar landing,
+ * pages de login, site institutionnel) : depuis que les palettes blue / gold /
+ * helm / indigo / violet / purple / sky / teal / cyan / fuchsia / pink / lime
+ * sont pilotées par des variables CSS (2026-11-26), les utilitaires Tailwind
+ * AVEC modificateur d'opacité (text-blue-200/70, bg-blue-50/50,
+ * ring-blue-500/20… ≈ 160 classes / 615 usages dans le code) n'étaient PLUS
+ * GÉNÉRÉS : Tailwind v3 ne sait pas composer d'alpha sur une valeur
+ * 'var(--x, #hex)' brute. Les éléments concernés héritaient alors de l'encre
+ * sombre de la page → texte noir illisible sur les fonds bleu/navy (barre de
+ * navigation, hero, section Admissions du site institutionnel…).
+ *
+ * On passe au pattern OFFICIEL alpha-compatible :
+ *   rgb(var(--ah-blue-200-rgb, 191 219 254) / <alpha-value>)
+ * Tailwind remplace <alpha-value> par l'opacité effective (1, 0.7…) : TOUTES
+ * les variantes (avec et sans /opacity, hover:, focus:…) sont générées, et la
+ * palette dynamique de l'école reste pilotée par variable — buildAppBrandCss
+ * émet les canaux « R G B » en parallèle des hex (app-brand-theme.ts).
+ */
+function ah(name, fallbackHex) {
+  const h = fallbackHex.replace('#', '');
+  const rgb = [0, 2, 4]
+    .map((i) => parseInt(h.slice(i, i + 2), 16))
+    .join(' ');
+  return `rgb(var(--ah-${name}-rgb, ${rgb}) / <alpha-value>)`;
+}
+
 /** @type {import('tailwindcss').Config} */
 /**
  * ACADEMIA HUB — DESIGN SYSTEM OFFICIEL V2
@@ -124,33 +152,33 @@ module.exports = {
          * L'ancien commentaire (couleurs hardcodées pour éviter le flash)
          * reste documenté : c'est le fallback var(--x, #hex) qui le résout. */
         helm: {
-          navy: 'var(--ah-helm-navy, #0D1F6E)',
-          navyl: 'var(--ah-helm-navyl, #1A3490)',
-          gold: 'var(--ah-helm-gold, #F5A623)',
-          goldd: 'var(--ah-helm-goldd, #C07800)',
+          navy: ah('helm-navy', '#0D1F6E'),
+          navyl: ah('helm-navyl', '#1A3490'),
+          gold: ah('helm-gold', '#F5A623'),
+          goldd: ah('helm-goldd', '#C07800'),
         },
         // BLEU PRINCIPAL — devient la couleur PRIMAIRE de l'école (60% de l'UI)
         blue: {
-          900: 'var(--ah-blue-900, #0A2A5E)', // Base — Autorité, structure principale (sidebar)
-          800: 'var(--ah-blue-800, #0D3B85)', // Header, sidebar, fonds structurants
-          700: 'var(--ah-blue-700, #114FC4)', // Hover, focus, highlights contrôlés
-          600: 'var(--ah-blue-600, #1C6FE8)', // Éléments actifs, liens importants
-          500: 'var(--ah-blue-500, #3b82f6)', // Liens, texte secondaire
-          400: 'var(--ah-blue-400, #60a5fa)', // Texte atténué sur fond foncé
-          300: 'var(--ah-blue-300, #93c5fd)', // Texte muted sur sidebar
-          200: 'var(--ah-blue-200, #bfdbfe)', // Texte très muted
-          100: 'var(--ah-blue-100, #dbeafe)', // Texte hover clair
+          900: ah('blue-900', '#0A2A5E'), // Base — Autorité, structure principale (sidebar)
+          800: ah('blue-800', '#0D3B85'), // Header, sidebar, fonds structurants
+          700: ah('blue-700', '#114FC4'), // Hover, focus, highlights contrôlés
+          600: ah('blue-600', '#1C6FE8'), // Éléments actifs, liens importants
+          500: ah('blue-500', '#3b82f6'), // Liens, texte secondaire
+          400: ah('blue-400', '#60a5fa'), // Texte atténué sur fond foncé
+          300: ah('blue-300', '#93c5fd'), // Texte muted sur sidebar
+          200: ah('blue-200', '#bfdbfe'), // Texte très muted
+          100: ah('blue-100', '#dbeafe'), // Texte hover clair
           // ⭐ 2026-11-27 — blue-50 existait dans le CODE (items actifs des
           // sidebars Enseignant/Admin : bg-blue-50) mais PAS dans cette
           // palette → la classe n'était jamais générée (fond invisible).
-          50: 'var(--ah-blue-100, #eff6ff)',
+          50: ah('blue-100', '#eff6ff'),
         },
 
         // GOLD PREMIUM — devient la couleur d'ACCENT de l'école (usage ≤ 5%)
         gold: {
-          600: 'var(--ah-gold-600, #CFA63A)', // Accent principal (ORION, badges premium)
-          500: 'var(--ah-gold-500, #F2C94C)', // Badges premium, focus, points d'accent
-          400: 'var(--ah-gold-400, #FFE08A)', // Hover très subtil (rare)
+          600: ah('gold-600', '#CFA63A'), // Accent principal (ORION, badges premium)
+          500: ah('gold-500', '#F2C94C'), // Badges premium, focus, points d'accent
+          400: ah('gold-400', '#FFE08A'), // Hover très subtil (rare)
         },
 
         /* ⭐ 2026-11-27 — UNIFICATION TOTALE DE LA PALETTE (demande promoteur :
@@ -172,43 +200,43 @@ module.exports = {
          * ⚠️ green / emerald / red / amber restent SÉMANTIQUES (succès /
          * erreur / avertissement) — elles ne sont volontairement PAS mappées. */
         indigo: {
-          950: 'var(--ah-blue-900, #1e1b4b)',
-          900: 'var(--ah-blue-900, #312e81)',
-          800: 'var(--ah-blue-800, #3730a3)',
-          700: 'var(--ah-blue-700, #4338ca)',
-          600: 'var(--ah-blue-600, #4f46e5)',
-          500: 'var(--ah-blue-500, #6366f1)',
-          400: 'var(--ah-blue-400, #818cf8)',
-          300: 'var(--ah-blue-300, #a5b4fc)',
-          200: 'var(--ah-blue-200, #c7d2fe)',
-          100: 'var(--ah-blue-100, #e0e7ff)',
-          50: 'var(--ah-blue-100, #eef2ff)',
+          950: ah('blue-900', '#1e1b4b'),
+          900: ah('blue-900', '#312e81'),
+          800: ah('blue-800', '#3730a3'),
+          700: ah('blue-700', '#4338ca'),
+          600: ah('blue-600', '#4f46e5'),
+          500: ah('blue-500', '#6366f1'),
+          400: ah('blue-400', '#818cf8'),
+          300: ah('blue-300', '#a5b4fc'),
+          200: ah('blue-200', '#c7d2fe'),
+          100: ah('blue-100', '#e0e7ff'),
+          50: ah('blue-100', '#eef2ff'),
         },
         violet: {
-          950: 'var(--ah-blue-900, #2e1065)',
-          900: 'var(--ah-blue-900, #4c1d95)',
-          800: 'var(--ah-blue-800, #5b21b6)',
-          700: 'var(--ah-blue-700, #6d28d9)',
-          600: 'var(--ah-blue-600, #7c3aed)',
-          500: 'var(--ah-blue-500, #8b5cf6)',
-          400: 'var(--ah-blue-400, #a78bfa)',
-          300: 'var(--ah-blue-300, #c4b5fd)',
-          200: 'var(--ah-blue-200, #ddd6fe)',
-          100: 'var(--ah-blue-100, #ede9fe)',
-          50: 'var(--ah-blue-100, #f5f3ff)',
+          950: ah('blue-900', '#2e1065'),
+          900: ah('blue-900', '#4c1d95'),
+          800: ah('blue-800', '#5b21b6'),
+          700: ah('blue-700', '#6d28d9'),
+          600: ah('blue-600', '#7c3aed'),
+          500: ah('blue-500', '#8b5cf6'),
+          400: ah('blue-400', '#a78bfa'),
+          300: ah('blue-300', '#c4b5fd'),
+          200: ah('blue-200', '#ddd6fe'),
+          100: ah('blue-100', '#ede9fe'),
+          50: ah('blue-100', '#f5f3ff'),
         },
         purple: {
-          950: 'var(--ah-blue-900, #3b0764)',
-          900: 'var(--ah-blue-900, #581c87)',
-          800: 'var(--ah-blue-800, #6b21a8)',
-          700: 'var(--ah-blue-700, #7e22ce)',
-          600: 'var(--ah-blue-600, #9333ea)',
-          500: 'var(--ah-blue-500, #a855f7)',
-          400: 'var(--ah-blue-400, #c084fc)',
-          300: 'var(--ah-blue-300, #d8b4fe)',
-          200: 'var(--ah-blue-200, #e9d5ff)',
-          100: 'var(--ah-blue-100, #f3e8ff)',
-          50: 'var(--ah-blue-100, #faf5ff)',
+          950: ah('blue-900', '#3b0764'),
+          900: ah('blue-900', '#581c87'),
+          800: ah('blue-800', '#6b21a8'),
+          700: ah('blue-700', '#7e22ce'),
+          600: ah('blue-600', '#9333ea'),
+          500: ah('blue-500', '#a855f7'),
+          400: ah('blue-400', '#c084fc'),
+          300: ah('blue-300', '#d8b4fe'),
+          200: ah('blue-200', '#e9d5ff'),
+          100: ah('blue-100', '#f3e8ff'),
+          50: ah('blue-100', '#faf5ff'),
         },
 
         /* ⭐ 2026-11-27 (2e vague — « la palette ne s'applique pas aux UI par
@@ -228,82 +256,82 @@ module.exports = {
          *   • rose / red      — danger et actions destructrices
          *   • orange         — échelles de notes et notations (mention D, risque moyen) */
         sky: {
-          950: 'var(--ah-blue-900, #082f49)',
-          900: 'var(--ah-blue-900, #0c4a6e)',
-          800: 'var(--ah-blue-800, #075985)',
-          700: 'var(--ah-blue-700, #0369a1)',
-          600: 'var(--ah-blue-600, #0284c7)',
-          500: 'var(--ah-blue-500, #0ea5e9)',
-          400: 'var(--ah-blue-400, #38bdf8)',
-          300: 'var(--ah-blue-300, #7dd3fc)',
-          200: 'var(--ah-blue-200, #bae6fd)',
-          100: 'var(--ah-blue-100, #e0f2fe)',
-          50: 'var(--ah-blue-100, #f0f9ff)',
+          950: ah('blue-900', '#082f49'),
+          900: ah('blue-900', '#0c4a6e'),
+          800: ah('blue-800', '#075985'),
+          700: ah('blue-700', '#0369a1'),
+          600: ah('blue-600', '#0284c7'),
+          500: ah('blue-500', '#0ea5e9'),
+          400: ah('blue-400', '#38bdf8'),
+          300: ah('blue-300', '#7dd3fc'),
+          200: ah('blue-200', '#bae6fd'),
+          100: ah('blue-100', '#e0f2fe'),
+          50: ah('blue-100', '#f0f9ff'),
         },
         teal: {
-          950: 'var(--ah-blue-900, #042f2e)',
-          900: 'var(--ah-blue-900, #134e4a)',
-          800: 'var(--ah-blue-800, #115e59)',
-          700: 'var(--ah-blue-700, #0f766e)',
-          600: 'var(--ah-blue-600, #0d9488)',
-          500: 'var(--ah-blue-500, #14b8a6)',
-          400: 'var(--ah-blue-400, #2dd4bf)',
-          300: 'var(--ah-blue-300, #5eead4)',
-          200: 'var(--ah-blue-200, #99f6e4)',
-          100: 'var(--ah-blue-100, #ccfbf1)',
-          50: 'var(--ah-blue-100, #f0fdfa)',
+          950: ah('blue-900', '#042f2e'),
+          900: ah('blue-900', '#134e4a'),
+          800: ah('blue-800', '#115e59'),
+          700: ah('blue-700', '#0f766e'),
+          600: ah('blue-600', '#0d9488'),
+          500: ah('blue-500', '#14b8a6'),
+          400: ah('blue-400', '#2dd4bf'),
+          300: ah('blue-300', '#5eead4'),
+          200: ah('blue-200', '#99f6e4'),
+          100: ah('blue-100', '#ccfbf1'),
+          50: ah('blue-100', '#f0fdfa'),
         },
         cyan: {
-          950: 'var(--ah-blue-900, #083344)',
-          900: 'var(--ah-blue-900, #164e63)',
-          800: 'var(--ah-blue-800, #155e75)',
-          700: 'var(--ah-blue-700, #0e7490)',
-          600: 'var(--ah-blue-600, #0891b2)',
-          500: 'var(--ah-blue-500, #06b6d4)',
-          400: 'var(--ah-blue-400, #22d3ee)',
-          300: 'var(--ah-blue-300, #67e8f9)',
-          200: 'var(--ah-blue-200, #a5f3fc)',
-          100: 'var(--ah-blue-100, #cffafe)',
-          50: 'var(--ah-blue-100, #ecfeff)',
+          950: ah('blue-900', '#083344'),
+          900: ah('blue-900', '#164e63'),
+          800: ah('blue-800', '#155e75'),
+          700: ah('blue-700', '#0e7490'),
+          600: ah('blue-600', '#0891b2'),
+          500: ah('blue-500', '#06b6d4'),
+          400: ah('blue-400', '#22d3ee'),
+          300: ah('blue-300', '#67e8f9'),
+          200: ah('blue-200', '#a5f3fc'),
+          100: ah('blue-100', '#cffafe'),
+          50: ah('blue-100', '#ecfeff'),
         },
         fuchsia: {
-          950: 'var(--ah-blue-900, #4a044e)',
-          900: 'var(--ah-blue-900, #701a75)',
-          800: 'var(--ah-blue-800, #86198f)',
-          700: 'var(--ah-blue-700, #a21caf)',
-          600: 'var(--ah-blue-600, #c026d3)',
-          500: 'var(--ah-blue-500, #d946ef)',
-          400: 'var(--ah-blue-400, #e879f9)',
-          300: 'var(--ah-blue-300, #f0abfc)',
-          200: 'var(--ah-blue-200, #f5d0fe)',
-          100: 'var(--ah-blue-100, #fae8ff)',
-          50: 'var(--ah-blue-100, #fdf4ff)',
+          950: ah('blue-900', '#4a044e'),
+          900: ah('blue-900', '#701a75'),
+          800: ah('blue-800', '#86198f'),
+          700: ah('blue-700', '#a21caf'),
+          600: ah('blue-600', '#c026d3'),
+          500: ah('blue-500', '#d946ef'),
+          400: ah('blue-400', '#e879f9'),
+          300: ah('blue-300', '#f0abfc'),
+          200: ah('blue-200', '#f5d0fe'),
+          100: ah('blue-100', '#fae8ff'),
+          50: ah('blue-100', '#fdf4ff'),
         },
         pink: {
-          950: 'var(--ah-blue-900, #500724)',
-          900: 'var(--ah-blue-900, #831843)',
-          800: 'var(--ah-blue-800, #9d174d)',
-          700: 'var(--ah-blue-700, #be185d)',
-          600: 'var(--ah-blue-600, #db2777)',
-          500: 'var(--ah-blue-500, #ec4899)',
-          400: 'var(--ah-blue-400, #f472b6)',
-          300: 'var(--ah-blue-300, #f9a8d4)',
-          200: 'var(--ah-blue-200, #fbcfe8)',
-          100: 'var(--ah-blue-100, #fce7f3)',
-          50: 'var(--ah-blue-100, #fdf2f8)',
+          950: ah('blue-900', '#500724'),
+          900: ah('blue-900', '#831843'),
+          800: ah('blue-800', '#9d174d'),
+          700: ah('blue-700', '#be185d'),
+          600: ah('blue-600', '#db2777'),
+          500: ah('blue-500', '#ec4899'),
+          400: ah('blue-400', '#f472b6'),
+          300: ah('blue-300', '#f9a8d4'),
+          200: ah('blue-200', '#fbcfe8'),
+          100: ah('blue-100', '#fce7f3'),
+          50: ah('blue-100', '#fdf2f8'),
         },
         lime: {
-          950: 'var(--ah-blue-900, #1a2e05)',
-          900: 'var(--ah-blue-900, #365314)',
-          800: 'var(--ah-blue-800, #3f6212)',
-          700: 'var(--ah-blue-700, #4d7c0f)',
-          600: 'var(--ah-blue-600, #65a30d)',
-          500: 'var(--ah-blue-500, #84cc16)',
-          400: 'var(--ah-blue-400, #a3e635)',
-          300: 'var(--ah-blue-300, #bef264)',
-          200: 'var(--ah-blue-200, #d9f99d)',
-          100: 'var(--ah-blue-100, #ecfccb)',
-          50: 'var(--ah-blue-100, #f7fee7)',
+          950: ah('blue-900', '#1a2e05'),
+          900: ah('blue-900', '#365314'),
+          800: ah('blue-800', '#3f6212'),
+          700: ah('blue-700', '#4d7c0f'),
+          600: ah('blue-600', '#65a30d'),
+          500: ah('blue-500', '#84cc16'),
+          400: ah('blue-400', '#a3e635'),
+          300: ah('blue-300', '#bef264'),
+          200: ah('blue-200', '#d9f99d'),
+          100: ah('blue-100', '#ecfccb'),
+          50: ah('blue-100', '#f7fee7'),
         },
         
         // NEUTRES — Structure & respiration (25% de l'UI)

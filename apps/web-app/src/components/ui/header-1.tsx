@@ -1,5 +1,5 @@
 'use client';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useLayoutEffect } from 'react';
 import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
@@ -34,24 +34,11 @@ if (typeof document !== 'undefined' && !document.getElementById('portal-pulse-st
 }
 
 /**
- * Header Academia Helm — refonte 2026-12 (refonte landing) :
- *
- * Design minimal premium inspiré de la référence fournie par le promoteur :
- * fond navy profond, liens texte sobres avec soulignement doré animé au
- * survol / actif, CTA pilule dorée, fine bordure basse.
- *
- * ⭐ TOUS LES BOUTONS D'ORIGINE SONT CONSERVÉS :
- *   - Liens de navigation (Accueil, Modules, Tarification, Recrutement,
- *     Academia Federis, Communauté, Contact) ;
- *   - Bouton portail (icône DoorOpen pulsée) / Retour à l'application
- *     (ArrowRaright selon détection ?from_app=true) ;
- *   - Menu mobile complet (overlay) avec les mêmes accès.
- *   - NOUVEAU (contextualisation de la référence) : pilule dorée
- *     « Démarrer » → /signup, visible uniquement sur très grand écran.
- *
- * Hauteur conservée à h-14 : le header est partagé par toutes les pages
- * publiques (modules, tarification, contact, legal, signup…) — tout
- * changement de hauteur casserait leurs espacements.
+ * Header Premium Academia Helm avec effet Limelight sur les libellés texte
+ * 
+ * Navigation desktop : libellés texte avec projecteur doré au survol/actif
+ * CTA doré : "Accéder à un portail" / "Retourner à l'application"
+ * Menu mobile : portal overlay avec animation
  */
 
 // --- Vérification si l'utilisateur vient de l'application ---
@@ -59,6 +46,8 @@ if (typeof document !== 'undefined' && !document.getElementById('portal-pulse-st
 // "Visiter le site" dans l'app) et on le persiste en sessionStorage.
 // On sauvegarde aussi l'URL d'origine de l'application pour pouvoir
 // y retourner via le bouton "Retourner à l'application".
+// Ainsi, l'icône DoorOpen est affichée par défaut, et ArrowRight ne s'affiche
+// QUE lorsque l'utilisateur navigue depuis l'application vers le site public.
 function useCameFromApp(): { cameFromApp: boolean; appReturnUrl: string } {
   const [cameFromApp, setCameFromApp] = useState(false);
   const [appReturnUrl, setAppReturnUrl] = useState('/app');
@@ -112,10 +101,15 @@ const navItems = [
   { label: 'Contact', href: '/contact', isInstitutional: false },
 ];
 
-// --- Navigation desktop : liens texte + soulignement doré animé ---
-function UnderlineNav({ items }: { items: typeof navItems }) {
+// --- Composant Limelight pour libellés texte ---
+function LimelightTextNav({ items }: { items: typeof navItems }) {
   const [activeIndex, setActiveIndex] = useState(0);
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [isReady, setIsReady] = useState(false);
+  const itemRefs = useRef<(HTMLAnchorElement | null)[]>([]);
+  const limelightRef = useRef<HTMLDivElement | null>(null);
 
+  // Déterminer l'index actif selon la route
   useEffect(() => {
     const path = window.location.pathname;
     const idx = items.findIndex((item) => {
@@ -126,31 +120,66 @@ function UnderlineNav({ items }: { items: typeof navItems }) {
     if (idx >= 0) setActiveIndex(idx);
   }, [items]);
 
+  // Positionner le limelight sur l'item actif ou survolé
+  useLayoutEffect(() => {
+    const targetIndex = hoveredIndex !== null ? hoveredIndex : activeIndex;
+    const limelight = limelightRef.current;
+    const targetItem = itemRefs.current[targetIndex];
+
+    if (limelight && targetItem) {
+      const newLeft = targetItem.offsetLeft + targetItem.offsetWidth / 2 - limelight.offsetWidth / 2;
+      limelight.style.left = `${newLeft}px`;
+
+      if (!isReady) {
+        setTimeout(() => setIsReady(true), 50);
+      }
+    }
+  }, [activeIndex, hoveredIndex, isReady, items]);
+
   return (
-    <nav className="flex items-center h-14">
+    <nav className="relative inline-flex items-center h-14">
       {items.map((item, index) => (
         <Link
           key={item.label}
+          ref={(el) => { itemRefs.current[index] = el; }}
           href={item.href}
           prefetch={true}
+          onMouseEnter={() => setHoveredIndex(index)}
+          onMouseLeave={() => setHoveredIndex(null)}
           onClick={() => setActiveIndex(index)}
           className={cn(
-            'flex h-full items-center px-2.5 xl:px-3 text-[13px] font-medium transition-colors duration-200 whitespace-nowrap',
+            'relative z-20 flex h-full items-center justify-center px-3 py-2 text-sm font-medium transition-all duration-200 whitespace-nowrap',
             item.isInstitutional
-              ? // Lien institutionnel Academia Federis : chip discrète dorée conservée
-                'mx-1 rounded-md border border-[#f5b335]/35 text-[#f5b335] font-semibold hover:border-[#f5b335]/70 hover:bg-[#f5b335]/10'
-              : cn(
-                  'lp-nav-link',
-                  activeIndex === index
-                    ? 'text-white'
-                    : 'text-[#a9bcdf] hover:text-white',
-                ),
+              ? 'text-amber-300 font-semibold border border-amber-300/40 hover:border-amber-300/70 hover:bg-white/10 rounded-md mx-1'
+              : (activeIndex === index || hoveredIndex === index)
+                ? 'text-white'
+                : 'text-blue-200/70 hover:text-white hover:bg-white/5',
           )}
-          {...(item.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
         >
           {item.label}
         </Link>
       ))}
+
+      {/* Limelight — trait lumineux doré + cône de lumière */}
+      <div
+        ref={limelightRef}
+        className={cn(
+          'absolute top-0 z-10 w-11 h-[5px] rounded-full',
+          'bg-[#f5b335]',
+          'shadow-[0_50px_15px_rgba(245,179,53,0.35)]',
+          isReady ? 'transition-[left] duration-400 ease-in-out' : '',
+        )}
+        style={{ left: '-999px' }}
+      >
+        {/* Cône de lumière descendant */}
+        <div
+          className="absolute left-[-30%] top-[5px] w-[160%] h-14 pointer-events-none"
+          style={{
+            clipPath: 'polygon(5% 100%, 25% 0, 75% 0, 95% 100%)',
+            background: 'linear-gradient(to bottom, rgba(245, 179, 53, 0.2), transparent)',
+          }}
+        />
+      </div>
     </nav>
   );
 }
@@ -172,7 +201,6 @@ export function Header({
   const { cameFromApp, appReturnUrl } = useCameFromApp();
   const [tenantLogo, setTenantLogo] = useState<string | null>(null);
   const [tenantName, setTenantName] = useState<string | null>(null);
-  const headerRef = useRef<HTMLElement | null>(null);
 
   // ⭐ Détecter si on est sur un sous-domaine tenant (ex: cspeb-eveildafriqueeducation.academiahelm.com)
   // Si oui, fetcher le logo et le nom de l'école pour les afficher dans la navbar.
@@ -217,34 +245,31 @@ export function Header({
 
   return (
     <header
-      ref={headerRef}
       className={cn(
         'fixed top-0 left-0 right-0 z-50 w-full transition-all duration-300',
-        // ⭐ Refonte 2026-12 : navy profond plein écran + fine bordure,
-        // backdrop-blur au scroll (design minimal de la référence).
-        'bg-[#0a1d3f] supports-[backdrop-filter]:bg-[#0a1d3f]/92 backdrop-blur-md',
-        scrolled ? 'border-b border-white/12 shadow-[0_10px_30px_-18px_rgba(0,0,0,0.6)]' : 'border-b border-white/8',
+        'bg-[#0b2f73] border-b border-[#144798] shadow-md',
+        scrolled ? 'mx-2 rounded-b-xl' : '',
       )}
     >
-      <nav className="mx-auto flex h-14 w-full max-w-[78rem] items-center justify-between px-4 sm:px-8 lg:px-10">
+      <nav className="mx-auto flex h-14 w-full max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
         {/* Logo + Wordmark */}
         <Link
           href="/"
           prefetch={true}
-          className="flex items-center space-x-2.5 group transition-transform duration-200 hover:scale-[1.03] flex-shrink-0"
+          className="flex items-center space-x-2 group transition-transform duration-200 hover:scale-105 flex-shrink-0"
         >
-          <LogoCircle size={34} animated={false} logoUrl={tenantLogo || undefined} />
-          <span className="lp-display font-bold text-[15px] sm:text-lg text-white whitespace-nowrap tracking-tight">
-            {tenantName || (<>Academia<span className="text-[#f5b335] ml-1">Helm</span></>)}
+          <LogoCircle size={38} animated={false} logoUrl={tenantLogo || undefined} />
+          <span className="font-bold text-base sm:text-lg md:text-xl text-white whitespace-nowrap">
+            {tenantName || (<>Academia<span className="text-amber-300 ml-1">Helm</span></>)}
           </span>
         </Link>
 
-        {/* Desktop Navigation — liens texte + CTA (boutons d'origine conservés) */}
-        <div className="hidden lg:flex items-center gap-3">
-          <UnderlineNav items={navItems} />
+        {/* Desktop Navigation — Libellés texte avec Limelight + CTA */}
+        <div className="hidden lg:flex items-center gap-4">
+          <LimelightTextNav items={navItems} />
 
-          {/* Icône portail / Retour app — conservée à l'identique */}
-          <div className="ml-1 pl-3 border-l border-white/15 flex-shrink-0 flex items-center gap-2.5">
+          {/* Icône portail / Retour app */}
+          <div className="ml-4 pl-4 border-l border-white/20 flex-shrink-0">
             {cameFromApp ? (
               <Link
                 href={appReturnUrl}
@@ -265,7 +290,7 @@ export function Header({
                 prefetch={true}
                 aria-label="Accéder au portail"
                 className={cn(
-                  'text-[#f5b335] hover:text-[#f7c359]',
+                  'text-amber-300 hover:text-amber-200',
                   'transition-all duration-200',
                   'hover:scale-110',
                   'inline-flex items-center justify-center',
@@ -273,21 +298,9 @@ export function Header({
                 )}
                 style={{ animation: 'portalPulse 2s ease-in-out infinite' }}
               >
-                <DoorOpen className="w-6 h-6" style={{ animation: 'portalIconGlow 2s ease-in-out infinite' }} />
+                <DoorOpen className="w-7 h-7" style={{ animation: 'portalIconGlow 2s ease-in-out infinite' }} />
               </Link>
             )}
-
-            {/* ⭐ NOUVEAU (refonte 2026-12) : CTA pilule dorée « Démarrer »
-                — contextualisation du bouton principal de la référence.
-                Visible sur très grand écran uniquement (la nav est dense). */}
-            <Link
-              href="/signup"
-              prefetch={true}
-              className="hidden xl:inline-flex items-center gap-2 rounded-full bg-[#f5b335] text-[#0b2f73] px-5 py-2 text-[13px] font-bold hover:bg-[#f7c359] transition-all duration-200 shadow-[0_8px_20px_-8px_rgba(245,179,53,0.6)] hover:-translate-y-0.5 whitespace-nowrap"
-            >
-              Démarrer
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
           </div>
         </div>
 
@@ -298,7 +311,7 @@ export function Header({
             'p-2.5 rounded-lg min-h-[44px] min-w-[44px] flex items-center justify-center',
             'text-white',
             'hover:bg-white/10 transition-colors duration-200',
-            'focus:outline-none focus:ring-2 focus:ring-[#f5b335] focus:ring-offset-2 focus:ring-offset-[#0a1d3f]',
+            'focus:outline-none focus:ring-2 focus:ring-amber-300 focus:ring-offset-2 focus:ring-offset-[#0b2f73]',
             'lg:hidden',
           )}
           aria-expanded={open}
@@ -309,71 +322,57 @@ export function Header({
         </button>
       </nav>
 
-      {/* Mobile Menu — Portal (tous les accès d'origine conservés) */}
+      {/* Mobile Menu — Portal */}
       <MobileMenu open={open}>
-        <div className="flex h-full flex-col">
-          <div className="grid gap-y-1 flex-1">
-            {navItems.map((item) => (
-              <Link
-                key={item.label}
-                href={item.href}
-                onClick={() => setOpen(false)}
-                {...(item.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
-                className={cn(
-                  'px-4 py-3 rounded-lg text-[15px] font-medium transition-all duration-200',
-                  item.isInstitutional
-                    ? 'text-[#f5b335] font-semibold border border-[#f5b335]/35 bg-[#f5b335]/8 hover:bg-[#f5b335]/15'
-                    : 'text-[#dce6f8] hover:text-white hover:bg-white/10',
-                )}
-              >
-                {item.label}
-              </Link>
-            ))}
-          </div>
-
-          {/* CTA mobile + bouton portail / retour app — mêmes destinations */}
-          <div className="pt-4 mt-2 border-t border-white/12 space-y-3">
+        <div className="grid gap-y-1">
+          {navItems.map((item) => (
             <Link
-              href="/signup"
+              key={item.label}
+              href={item.href}
               onClick={() => setOpen(false)}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#f5b335] text-[#0b2f73] px-5 py-3.5 text-sm font-bold min-h-[48px] hover:bg-[#f7c359] transition-colors"
-            >
-              Démarrer maintenant
-              <ArrowRight className="w-4 h-4" />
-            </Link>
-            <div className="flex items-center justify-center">
-              {cameFromApp ? (
-                <Link
-                  href={appReturnUrl}
-                  onClick={() => setOpen(false)}
-                  aria-label="Retourner à l'application"
-                  className={cn(
-                    'bg-[#f5b335] text-[#0b2f73] p-2.5 rounded-md min-h-[44px] min-w-[44px]',
-                    'hover:bg-[#f7c359] transition-all duration-200',
-                    'inline-flex items-center justify-center',
-                  )}
-                >
-                  <ArrowRight className="w-6 h-6" />
-                </Link>
-              ) : (
-                <Link
-                  href="/portal"
-                  onClick={() => setOpen(false)}
-                  aria-label="Accéder au portail"
-                  className={cn(
-                    'text-[#f5b335] hover:text-[#f7c359]',
-                    'transition-all duration-200',
-                    'hover:scale-110',
-                    'inline-flex items-center justify-center',
-                    'rounded-full p-2.5',
-                  )}
-                  style={{ animation: 'portalPulse 2s ease-in-out infinite' }}
-                >
-                  <DoorOpen className="w-7 h-7" style={{ animation: 'portalIconGlow 2s ease-in-out infinite' }} />
-                </Link>
+              className={cn(
+                'px-4 py-3 rounded-lg text-base font-medium transition-all duration-200',
+                item.isInstitutional
+                  ? 'text-amber-300 font-semibold border border-amber-300/40 bg-white/10 hover:bg-white/20'
+                  : 'text-blue-100 hover:text-white hover:bg-white/10',
               )}
-            </div>
-          </div>
+            >
+              {item.label}
+            </Link>
+          ))}
+        </div>
+        <div className="flex items-center justify-center pt-4 mt-4 border-t border-white/20">
+          {cameFromApp ? (
+            <Link
+              href={appReturnUrl}
+              onClick={() => setOpen(false)}
+              aria-label="Retourner à l'application"
+              className={cn(
+                'bg-[#f5b335] text-[#0b2f73] p-2.5 rounded-md min-h-[44px] min-w-[44px]',
+                'hover:bg-[#f7c359] transition-all duration-200',
+                'shadow-sm hover:shadow-md transform hover:-translate-y-0.5',
+                'inline-flex items-center justify-center',
+              )}
+            >
+              <ArrowRight className="w-6 h-6" />
+            </Link>
+          ) : (
+            <Link
+              href="/portal"
+              onClick={() => setOpen(false)}
+              aria-label="Accéder au portail"
+              className={cn(
+                'text-amber-300 hover:text-amber-200',
+                'transition-all duration-200',
+                'hover:scale-110',
+                'inline-flex items-center justify-center',
+                'rounded-full p-2.5',
+              )}
+              style={{ animation: 'portalPulse 2s ease-in-out infinite' }}
+            >
+              <DoorOpen className="w-7 h-7" style={{ animation: 'portalIconGlow 2s ease-in-out infinite' }} />
+            </Link>
+          )}
         </div>
       </MobileMenu>
     </header>
@@ -392,7 +391,7 @@ function MobileMenu({ open, children, className, ...props }: MobileMenuProps) {
     <div
       id="mobile-menu"
       className={cn(
-        'bg-[#0a1d3f]/97 supports-[backdrop-filter]:bg-[#0a1d3f]/90 backdrop-blur-lg',
+        'bg-[#0b2f73]/95 supports-[backdrop-filter]:bg-[#0b2f73]/80 backdrop-blur-lg',
         'fixed top-14 right-0 bottom-0 left-0 z-40 flex flex-col overflow-hidden border-y lg:hidden',
       )}
     >

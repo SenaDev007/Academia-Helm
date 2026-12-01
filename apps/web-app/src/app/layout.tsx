@@ -13,6 +13,11 @@ import Script from 'next/script';
 import './globals.css';
 // ⭐ FEDERIS — Design system WinAgro-inspired (palette navy/or conservée)
 import '@/styles/federis.css';
+// ⭐ REFONTE LANDING 2026-12 — design system du site public (Sora/Inter,
+// sections alternées, lp-*). Importé au layout car le header (header-1) et
+// le footer (footer-2) — partagés par toutes les pages publiques —
+// utilisent aussi ces classes.
+import '@/styles/landing-refonte.css';
 // ⭐ OFFLINE-FIRST RÉACTIVÉ (sept. 2026) — SW universel + cleanup des anciens SW
 import { ServiceWorkerCleanup } from '@/components/pwa/ServiceWorkerCleanup';
 import { UniversalSWRegister } from '@/components/pwa/UniversalSWRegister';
@@ -83,6 +88,33 @@ const inter = localFont({
   fallback: ['system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'], // ✅ Fallback système
   variable: '--font-sans', // Aligné Shadcn / design system (--font-sans)
   preload: true, // ✅ Précharger les polices locales (rapide, pas de timeout)
+});
+
+// ✅ SORA — police display du site public (refonte landing 2026-12) :
+// titres section / cartes / marquee. Hébergée localement (subset latin,
+// 3 graisses ≈ 45 KB) — aucune dépendance réseau. Repli sur Inter.
+const sora = localFont({
+  src: [
+    {
+      path: '../fonts/sora/sora-400.woff2',
+      weight: '400',
+      style: 'normal',
+    },
+    {
+      path: '../fonts/sora/sora-600.woff2',
+      weight: '600',
+      style: 'normal',
+    },
+    {
+      path: '../fonts/sora/sora-700.woff2',
+      weight: '700',
+      style: 'normal',
+    },
+  ],
+  display: 'swap',
+  fallback: ['var(--font-sans)', 'system-ui', 'sans-serif'],
+  variable: '--font-display',
+  preload: true,
 });
 
 // Titre / description SEO (landing publique — domaine principal)
@@ -228,7 +260,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="fr" className={cn('scroll-smooth', 'font-sans', inter.variable)}>
+    <html lang="fr" className={cn('scroll-smooth', 'font-sans', inter.variable, sora.variable)}>
       <head>
         {/* apple-mobile-web-app-title est généré dynamiquement par
             generateMetadata (appleWebApp.title) — pas de meta statique ici

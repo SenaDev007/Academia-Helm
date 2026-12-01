@@ -1131,18 +1131,23 @@ export class StudentIdCardService {
       }
     }
 
-    // ── ⭐ 2026-11-27 — SIGNATURE + CACHET + NOM DU DIRECTEUR (par niveau) ──
-    // Même moteur que les bulletins (DocumentSealsService) : le directeur du
-    // SECONDAIRE diffère de celui du MATERNEL/PRIMAIRE — la résolution se fait
-    // par schoolLevelId (repli global), avec signature manuscrite + cachet
-    // institutionnel en data-URL. Non bloquant (carte sans cachet si absent).
+    // ── ⭐ 2026-12-01 (retour promoteur) — SIGNATURE + CACHET + NOM DU DIRECTEUR ──
+    // CACHET RÉCUPÉRÉ EXACTEMENT COMME LES BULLETINS (module Examen) :
+    // DocumentSealsService.getDirectorSeals(tenantId, schoolLevelId) → cachet
+    // circulaire NOMINATIF du directeur (mention DIRECTEUR au centre, généré
+    // par le même moteur que RH). PAR NIVEAU : quand l'élève est du SECONDaire
+    // on prend le cachet du directeur du secondaire ; maternelle/primaire →
+    // celui du directeur maternel/primaire (repli global si absent).
+    // Non bloquant (carte sans cachet si absent).
     const seals = cardTenantId
       ? await this.documentSeals.getDirectorSeals(cardTenantId, student.schoolLevelId, 'FR').catch(() => null)
       : null;
     const directorName = seals?.holderName || null;
     const directorSignatureUrl = seals?.signatureDataUrl || null;
+    // ⭐ Priorité au cachet NOMINATIF (identique aux bulletins) ; repli
+    //    institutionnel uniquement si le nominatif est absent.
     const stampDataUrl =
-      seals?.institutionalCircularDataUrl || seals?.nominativeCircularDataUrl || null;
+      seals?.nominativeCircularDataUrl || seals?.institutionalCircularDataUrl || null;
 
     // ── Heures de sortie maternelle (affichées dans le back-header du verso) ──
     const isMaternelle = levelUpper === 'MATERNELLE' || levelUpper === 'MAT';
@@ -1523,41 +1528,33 @@ export class StudentIdCardService {
       font-weight: 700;
     }
 
-    /* ===== FOOTER (Claude AI style : gradient + clip-path diagonal) ===== */
-    /* ⭐ 2026-11-27 — restructuré (retour promoteur) :
-       - adresse et téléphone bien SÉPARÉS (2 lignes nettes, la 1re ligne ne
-         touche plus la diagonale — padding-top) ;
-       - ZONE SIGNATURE AU-DESSUS de la bande (fond blanc) : signature
-         manuscrite + cachet qui déborde légèrement sur la bande ;
-       - dans la bande : « Directeur(trice) » + NOM du directeur. */
-    .footer {
-      position: absolute;
-      bottom: 0;
-      left: 0;
-      right: 0;
-      height: 10mm;
-      background: linear-gradient(90deg, ${NAVY} 0%, ${NAVY} 55%, ${NAVY_LIGHT} 100%);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0 4.2mm;
-      clip-path: polygon(0 22%, 100% 0, 100% 100%, 0 100%);
-    }
+    /* ===== ZONE BASSE RECTO — 100% BLANCHE (retour promoteur 2026-12-01) ===== */
+    /* ⭐ À partir de la zone du nom du directeur, TOUT est blanc : plus de
+       bande colorée sous la signature — le CACHET circulaire nominatif et la
+       signature manuscrite sont parfaitement visibles sur fond blanc.
+       - Cachet positionné À DROITE, AU-DESSUS du titre « Directeur(trice) » ;
+       - Signature manuscrite à gauche du cachet, au-dessus du titre ;
+       - Adresse + téléphone en bas à gauche, texte foncé sur blanc (fin du
+         texte blanc sur bande — plus de confusion visuelle). */
     .footer-address {
-      color: #fff;
-      font-size: 5.5pt;
+      position: absolute;
+      left: 4.2mm;
+      bottom: 1.5mm;
+      max-width: 52%;
+      font-size: 5pt;
+      color: #1a1a2e;
       line-height: 1.35;
-      max-width: 58%;
-      overflow: hidden;
-      padding-top: 1.2mm;
+      border-left: 0.5mm solid ${NAVY};
+      padding-left: 1.3mm;
+      z-index: 1;
     }
     .footer-address .addr-line { display: block; }
-    .footer-address .phone-line { display: block; margin-top: 0.4mm; }
+    .footer-address .phone-line { display: block; margin-top: 0.3mm; }
     .footer-sign {
-      text-align: center;
+      text-align: right;
       position: absolute;
-      right: 3mm;
-      bottom: 0.7mm;
+      right: 2.6mm;
+      bottom: 1.3mm;
       z-index: 3;
     }
     .sign-name {
@@ -1565,50 +1562,54 @@ export class StudentIdCardService {
       font-size: 8pt;
       color: #0f172a;
       line-height: 1;
-      max-width: 34mm;
+      max-width: 30mm;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+      display: inline-block;
+      vertical-align: bottom;
     }
     .sign-label {
-      color: #fff;
-      font-size: 5.5pt;
-      font-weight: 700;
+      color: #0f172a;
+      font-size: 5pt;
+      font-weight: 800;
       line-height: 1.15;
+      letter-spacing: 0.2pt;
     }
     .sign-director-name {
-      color: #fff;
-      font-size: 5pt;
+      color: #334155;
+      font-size: 4.6pt;
       font-weight: 600;
       line-height: 1.15;
-      max-width: 36mm;
+      max-width: 38mm;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    /* Signature manuscrite réelle (data-URL) posée dans la zone blanche,
-       au-dessus de la bande — déborde légèrement sur le bandeau. */
+    /* Signature manuscrite réelle (data-URL) — à gauche du cachet, posée au-
+       dessus du titre (le décalage à droite est injecté en inline dans le
+       template uniquement quand le cachet est présent). */
     .sign-img {
-      height: 6.5mm;
-      max-width: 30mm;
+      height: 5.6mm;
+      max-width: 24mm;
       object-fit: contain;
-      object-position: bottom;
+      object-position: bottom right;
       display: block;
-      margin: 0 auto 0.3mm;
-      filter: drop-shadow(0 0 0.2mm rgba(0,0,0,0.15));
+      margin: 0 0 0.2mm auto;
+      filter: drop-shadow(0 0 0.2mm rgba(0,0,0,0.12));
     }
-    /* Cachet (data-URL, fond transparent) : appliqué soigneusement à gauche
-       de la signature, débordant sur la zone blanche et la bande.
-       ⭐ QA 2026-11-27 : bottom 3mm + 12mm — le haut du cachet s'arrête à
-       15mm du bas, SOUS la ligne Urgence (≈16,6mm) — plus de collision. */
+    /* ⭐ CACHET circulaire nominatif (identique aux bulletins) — À DROITE,
+       AU-DESSUS du titre « Directeur(trice) », entièrement sur FOND BLANC.
+       bottom 5.6mm : le bas du cachet s'arrête juste au-dessus du titre ;
+       hauteur 11.5mm → le haut reste SOUS la ligne Urgence (≈18mm du bas). */
     .stamp-img {
       position: absolute;
-      right: 33mm;
-      bottom: 3mm;
-      width: 12mm;
-      height: 12mm;
+      right: 1.8mm;
+      bottom: 5.6mm;
+      width: 11.5mm;
+      height: 11.5mm;
       object-fit: contain;
-      opacity: 0.92;
+      opacity: 0.94;
       z-index: 2;
       pointer-events: none;
     }
@@ -1740,10 +1741,17 @@ export class StudentIdCardService {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    /* ⭐ Nom du directeur au verso — ligne dédiée (value en gras) */
+    /* ⭐ Nom du directeur au verso — ligne dédiée (value en gras).
+       2026-12-01 : libellé « Directeur(trice) » (au lieu de « Direction »),
+       largeur auto + nowrap pour ne jamais tronquer le libellé. */
     .contact-value.director {
       font-weight: 700;
       color: #0f172a;
+    }
+    .contact-label.director-label {
+      width: auto;
+      white-space: nowrap;
+      padding-right: 0.3mm;
     }
 
     /* ===== VERSO — Back footer (Claude AI style : gradient + clip-path) ===== */
@@ -1857,30 +1865,27 @@ export class StudentIdCardService {
         </div>
       </div>
 
-      <!-- ═══ FOOTER (Claude AI style : gradient + clip-path + adresse + signature) ═══ -->
-      <!-- ⭐ 2026-11-27 (retour promoteur) — le mot « Signature » est
-           REMPLACÉ par la signature manuscrite réelle (DocumentSealsService,
-           par niveau : directeur secondaire ≠ directeur maternel/primaire) ;
-           le CACHET est appliqué dynamiquement à gauche de la signature,
-           débordant sur la zone blanche ; le nom du directeur figure dans la
-           bande sous « Directeur(trice) ». -->
+      <!-- ═══ ZONE BASSE — 100% BLANCHE (retour promoteur 2026-12-01) ═══ -->
+      <!-- ⭐ À partir de la zone du nom du directeur, TOUT est BLANC :
+           - CACHET circulaire nominatif du directeur, récupéré EXACTEMENT
+             comme les bulletins (DocumentSealsService, par niveau : secondaire
+             ≠ maternel/primaire), positionné À DROITE, AU-DESSUS du titre
+             « Directeur(trice) », entièrement sur fond blanc ;
+           - signature manuscrite à gauche du cachet, au-dessus du titre ;
+           - adresse + téléphone en bas à gauche, texte foncé sur blanc. -->
       ${stampDataUrl ? `<img class="stamp-img" src="${stampDataUrl}" alt="Cachet" />` : ''}
-      <!-- Zone signature : HORS de la bande (frère) — le clip-path de .footer
-           ne doit PAS couper la signature qui déborde dans la zone blanche. -->
       <div class="footer-sign">
         ${directorSignatureUrl
-          ? `<img class="sign-img" src="${directorSignatureUrl}" alt="Signature" />`
+          ? `<img class="sign-img" src="${directorSignatureUrl}" alt="Signature"${stampDataUrl ? ' style="margin-right:13.5mm;"' : ''} />`
           : directorName
-          ? `<div class="sign-name">${directorName}</div>`
+          ? `<div class="sign-name"${stampDataUrl ? ' style="margin-right:13.5mm;"' : ''}>${directorName}</div>`
           : `<div class="sign-name">&nbsp;</div>`}
         <div class="sign-label">Directeur(trice)</div>
         ${directorName ? `<div class="sign-director-name">${directorName}</div>` : ''}
       </div>
-      <div class="footer">
-        <div class="footer-address">
-          ${showSchoolAddress && schoolAddress ? `<span class="addr-line">${schoolAddress}</span>` : ''}
-          ${schoolPhone ? `<span class="phone-line">Tél : ${schoolPhone}</span>` : ''}
-        </div>
+      <div class="footer-address">
+        ${showSchoolAddress && schoolAddress ? `<span class="addr-line">${schoolAddress}</span>` : ''}
+        ${schoolPhone ? `<span class="phone-line">Tél : ${schoolPhone}</span>` : ''}
       </div>
     </div>
   </div>
@@ -1927,7 +1932,7 @@ export class StudentIdCardService {
             ${schoolEmail ? `<div class="contact-row"><span class="contact-label">Email</span><span class="contact-colon">:</span><span class="contact-value">${schoolEmail}</span></div>` : ''}
             ${schoolWebsite ? `<div class="contact-row"><span class="contact-label">Web</span><span class="contact-colon">:</span><span class="contact-value">${schoolWebsite}</span></div>` : ''}
             ${showSchoolAddress && schoolAddress ? `<div class="contact-row"><span class="contact-label">Adresse</span><span class="contact-colon">:</span><span class="contact-value">${schoolAddress}</span></div>` : ''}
-            ${directorName ? `<div class="contact-row"><span class="contact-label">Direction</span><span class="contact-colon">:</span><span class="contact-value director">${directorName}</span></div>` : ''}
+            ${directorName ? `<div class="contact-row"><span class="contact-label director-label">Directeur(trice)</span><span class="contact-colon">:</span><span class="contact-value director">${directorName}</span></div>` : ''}
           </div>
         </div>
       </div>
@@ -2254,8 +2259,8 @@ export class StudentIdCardService {
         holderName: seals?.holderName ?? null,
         signatureUrl: seals?.signatureDataUrl ?? null,
         stampUrl:
-          seals?.institutionalCircularDataUrl ??
           seals?.nominativeCircularDataUrl ??
+          seals?.institutionalCircularDataUrl ??
           null,
       };
     } catch {

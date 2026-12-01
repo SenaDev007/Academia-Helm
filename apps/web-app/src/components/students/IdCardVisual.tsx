@@ -13,15 +13,16 @@
  *     assombries jusqu'à luminance ≤ 0,45 / 0,58 (texte blanc toujours
  *     lisible, jamais de texte pâle sur fond pâle). Bascule manuelle
  *     possible via Paramètres Design (cardUseBrandPalette=false).
- *   - RECTO : signature manuscrite RÉELLE du directeur (remplace le mot
- *     « Signature ») + CACHET appliqué dynamiquement (déborde sur la zone
- *     blanche) + nom du directeur dans la bande ; nom d'école trop long →
- *     SIGLE ; labels compactés (place récupérée pour les noms d'élèves
- *     longs, fin des «... ») ; numéro d'URGENCE en rouge ; adresse et
- *     téléphone bien séparés dans la bande.
+ *   - RECTO : signature manuscrite RÉELLE du directeur + CACHET circulaire
+ *     nominatif récupéré EXACTEMENT comme les bulletins (DocumentSealsService,
+ *     par niveau : secondaire ≠ maternel/primaire). À partir de la zone du
+ *     nom du directeur, TOUT est BLANC : cachet À DROITE, AU-DESSUS du titre
+ *     « Directeur(trice) », signature à gauche du cachet, adresse/téléphone
+ *     en bas à gauche en texte foncé (fin de la bande colorée). Nom d'école
+ *     trop long → SIGLE ; labels compactés ; numéro d'URGENCE en rouge.
  *   - VERSO : N° carte intégré au header (au-dessus de « CONDITIONS
- *     D'UTILISATION ») ; interlignes serrés ; ligne « Direction » avec le
- *     nom du directeur (différent selon le niveau : secondaire ≠
+ *     D'UTILISATION ») ; interlignes serrés ; ligne « Directeur(trice) » avec
+ *     le nom du directeur (différent selon le niveau : secondaire ≠
  *     maternel/primaire).
  *
  * Design hybride conservé :
@@ -489,9 +490,12 @@ export function IdCardVisual({
             </div>
           </div>
 
-          {/* ═══ FOOTER (bande + zone signature/cachet) ═══ */}
-          {/* ⭐ Cachet appliqué dynamiquement — déborde sur la zone blanche,
-              soigneusement positionné à gauche de la signature. */}
+          {/* ═══ ZONE BASSE — 100% BLANCHE (retour promoteur 2026-12-01) ═══ */}
+          {/* ⭐ À partir de la zone du nom du directeur, TOUT est blanc :
+              cachet circulaire nominatif (récupéré EXACTEMENT comme les
+              bulletins, par niveau : secondaire ≠ maternel/primaire) À DROITE,
+              AU-DESSUS du titre « Directeur(trice) » ; signature manuscrite à
+              gauche du cachet ; adresse/téléphone en bas à gauche. */}
           {stampUrl && (
             <img
               src={stampUrl}
@@ -499,27 +503,26 @@ export function IdCardVisual({
               aria-hidden
               style={{
                 position: 'absolute',
-                right: '38.5cqw',
-                bottom: '3.5cqw',
+                right: '2cqw',
+                bottom: '6.4cqw',
                 width: '14cqw',
                 height: '14cqw',
                 objectFit: 'contain',
-                opacity: 0.92,
+                opacity: 0.94,
                 zIndex: 2,
                 pointerEvents: 'none',
               }}
             />
           )}
-          {/* ⭐ Zone signature — HORS de la bande (frère) : le clip-path de la
-              bande ne coupe PAS la signature qui déborde dans la zone blanche.
-              Le mot « Signature » a disparu : image manuscrite réelle ou nom
-              du directeur en script. */}
+          {/* Zone signature — texte FONCÉ sur fond blanc (fin du texte blanc
+              sur bande colorée) : signature à gauche du cachet, titre et nom
+              du directeur en dessous, alignés à droite. */}
           <div
-            className="text-center"
             style={{
               position: 'absolute',
-              right: '3cqw',
-              bottom: '0.6cqw',
+              right: '2.6cqw',
+              bottom: '1.2cqw',
+              textAlign: 'right',
               zIndex: 3,
             }}
           >
@@ -529,25 +532,29 @@ export function IdCardVisual({
                 alt="Signature du directeur"
                 style={{
                   height: '6cqw',
-                  maxWidth: '28cqw',
+                  maxWidth: '26cqw',
                   objectFit: 'contain',
-                  objectPosition: 'bottom',
+                  objectPosition: 'bottom right',
                   display: 'block',
-                  margin: '0 auto 0.3cqw',
-                  filter: 'drop-shadow(0 0 0.1cqw rgba(0,0,0,0.15))',
+                  marginLeft: 'auto',
+                  marginRight: stampUrl ? '15cqw' : 0,
+                  marginBottom: '0.25cqw',
+                  filter: 'drop-shadow(0 0 0.1cqw rgba(0,0,0,0.12))',
                 }}
               />
             ) : directorName ? (
               <div style={{
                 fontFamily: '"Brush Script MT", cursive',
-                fontSize: '3.4cqw',
+                fontSize: '3.2cqw',
                 color: '#0f172a',
                 lineHeight: 1,
-                maxWidth: '32cqw',
+                maxWidth: '30cqw',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
-                margin: '0 auto 0.3cqw',
+                marginLeft: 'auto',
+                marginRight: stampUrl ? '15cqw' : 0,
+                marginBottom: '0.25cqw',
               }}>
                 {directorName}
               </div>
@@ -555,20 +562,21 @@ export function IdCardVisual({
               <div style={{ height: '4cqw' }} />
             )}
             <div style={{
-              color: '#fff',
-              fontSize: '2.1cqw',
-              fontWeight: 700,
+              color: '#0f172a',
+              fontSize: '2cqw',
+              fontWeight: 800,
               lineHeight: 1.15,
+              letterSpacing: '0.05cqw',
             }}>
               Directeur(trice)
             </div>
             {directorName && (
               <div style={{
-                color: '#fff',
-                fontSize: '1.9cqw',
+                color: '#334155',
+                fontSize: '1.8cqw',
                 fontWeight: 600,
                 lineHeight: 1.15,
-                maxWidth: '34cqw',
+                maxWidth: '36cqw',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
@@ -577,32 +585,30 @@ export function IdCardVisual({
               </div>
             )}
           </div>
-          {/* Bande footer — adresse et téléphone SÉPARÉS (2 lignes nettes,
-              la 1re ligne ne touche plus la diagonale) */}
+          {/* Adresse + téléphone — bas gauche, texte foncé sur fond blanc avec
+              filet vertical aux couleurs de l'école (fin de la bande colorée
+              sous la signature : le cachet et la signature sont enfin
+              parfaitement lisibles). */}
           <div
-            className="absolute left-0 right-0 flex items-center"
             style={{
-              bottom: 0,
-              height: '11.5cqw',
-              background: `linear-gradient(90deg, ${primaryColor} 0%, ${primaryColor} 55%, ${secondaryColor} 100%)`,
-              padding: '0 4cqw',
-              clipPath: 'polygon(0 22%, 100% 0, 100% 100%, 0 100%)',
+              position: 'absolute',
+              left: '4cqw',
+              bottom: '1.4cqw',
+              maxWidth: '50%',
+              fontSize: '1.9cqw',
+              color: '#1a1a2e',
+              lineHeight: 1.35,
+              borderLeft: `0.45cqw solid ${primaryColor}`,
+              paddingLeft: '1.2cqw',
+              zIndex: 1,
             }}
           >
-            <div style={{
-              color: '#fff',
-              fontSize: '1.9cqw',
-              lineHeight: 1.3,
-              maxWidth: '56%',
-              paddingTop: '1.2cqw',
-            }}>
-              {identity?.cardShowSchoolAddress !== false && schoolAddress && (
-                <div className="truncate">{schoolAddress}</div>
-              )}
-              {schoolPhone && (
-                <div style={{ marginTop: '0.3cqw' }}>Tél : {schoolPhone}</div>
-              )}
-            </div>
+            {identity?.cardShowSchoolAddress !== false && schoolAddress && (
+              <div className="truncate">{schoolAddress}</div>
+            )}
+            {schoolPhone && (
+              <div style={{ marginTop: '0.25cqw' }}>Tél : {schoolPhone}</div>
+            )}
           </div>
         </div>
       </div>
@@ -763,7 +769,7 @@ export function IdCardVisual({
             {identity?.cardShowSchoolAddress !== false && schoolAddress && (
               <ContactRow label="Adresse" value={schoolAddress} />
             )}
-            {directorName && <ContactRow label="Direction" value={directorName} bold />}
+            {directorName && <ContactRow label="Directeur(trice)" value={directorName} bold wide />}
           </div>
         </div>
 
@@ -838,12 +844,16 @@ function FieldRow({ label, value, bold, emergency }: { label: string; value: str
 }
 
 // ─── Sous-composant : ligne de contact (interligne serré) ─────────────────
-function ContactRow({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
+// ⭐ `wide` : libellé long (« Directeur(trice) ») → largeur auto + nowrap
+//    pour ne jamais tronquer le libellé (2026-12-01, retour promoteur).
+function ContactRow({ label, value, bold, wide }: { label: string; value: string; bold?: boolean; wide?: boolean }) {
   return (
     <div className="flex" style={{ marginBottom: '0.12cqw', lineHeight: 1.2 }}>
       <span style={{
         fontWeight: 700,
-        width: '11cqw',
+        width: wide ? 'auto' : '11cqw',
+        whiteSpace: 'nowrap',
+        paddingRight: '0.3cqw',
         flexShrink: 0,
       }}>
         {label}

@@ -1,0 +1,318 @@
+/* ============================================================================
+   LANDING REFONTE 2026-12 — Design system du site public Academia Helm
+   ============================================================================
+   Inspiration : landing stevensakpovi.vercel.app (typographie Sora + Inter,
+   sections alternées sombre / clair, grilles subtiles 64px, eyebrow espacé,
+   cartes bordées, flèche des boutons qui glisse au survol, marquee, FAQ).
+   Palette Academia Helm STRICTEMENT conservée :
+   - Navy profond #0a1d3f · Navy #0b2f73 · Bleu #1d4fa5
+   - Or #f5b335 (accent unique) · Clair neutre #f5f6fa
+   Tous les préfixes sont lp- (landing page) pour éviter toute collision.
+   ============================================================================ */
+
+/* ── Conteneur (largeur lecture max 78rem, comme la référence) ─────────── */
+.lp-container {
+  width: 100%;
+  max-width: 78rem;
+  margin-inline: auto;
+  padding-inline: 1.25rem;
+}
+@media (min-width: 640px) {
+  .lp-container { padding-inline: 2rem; }
+}
+@media (min-width: 1024px) {
+  .lp-container { padding-inline: 2.5rem; }
+}
+
+/* ── Sections alternées (rythme généreux py-20 / 24 / 32) ──────────────── */
+.lp-section {
+  padding-block: 5rem;
+  scroll-margin-top: 5rem;
+  position: relative;
+  overflow: hidden;
+}
+@media (min-width: 640px) {
+  .lp-section { padding-block: 6rem; }
+}
+@media (min-width: 1024px) {
+  .lp-section { padding-block: 8rem; }
+}
+
+.lp-dark  { background-color: #0a1d3f; color: #eef3fd; }
+.lp-navy  { background-color: #0b2f73; color: #eef3fd; }
+.lp-light { background-color: #f5f6fa; color: #0f1d3d; }
+
+/* Fond dégradé vertical très doux pour ne pas aplatir les grands blocs */
+.lp-dark-grad  { background: linear-gradient(180deg, #0a1d3f 0%, #0b2f73 52%, #0a1d3f 100%); color: #eef3fd; }
+.lp-light-grad { background: linear-gradient(180deg, #f5f6fa 0%, #ffffff 50%, #f5f6fa 100%); color: #0f1d3d; }
+
+/* ── Grilles subtiles 64px (signature de la référence) ─────────────────── */
+.lp-grid-dark {
+  background-image:
+    linear-gradient(rgba(238, 243, 253, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(238, 243, 253, 0.05) 1px, transparent 1px);
+  background-size: 64px 64px;
+}
+.lp-grid-light {
+  background-image:
+    linear-gradient(rgba(15, 29, 61, 0.055) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(15, 29, 61, 0.055) 1px, transparent 1px);
+  background-size: 64px 64px;
+}
+
+/* ── Typographie (Sora display + Inter texte, comme la référence) ──────── */
+.lp-display {
+  font-family: var(--font-display), var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+.lp-eyebrow {
+  font-family: var(--font-sans), system-ui, sans-serif;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+.lp-title {
+  font-family: var(--font-display), var(--font-sans), ui-sans-serif, sans-serif;
+  font-size: clamp(1.75rem, 3.6vw, 3rem);
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: -0.018em;
+}
+.lp-card-title {
+  font-family: var(--font-display), var(--font-sans), ui-sans-serif, sans-serif;
+  font-size: clamp(1.15rem, 1.8vw, 1.5rem);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+.lp-body {
+  font-size: clamp(0.95rem, 1.4vw, 1.075rem);
+  line-height: 1.75;
+}
+.lp-muted-dark  { color: #b9c8ea; }
+.lp-muted-light { color: #5a6b8c; }
+
+/* ── Boutons pilule + flèche qui glisse au survol (signature référence) ── */
+.lp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.625rem;
+  min-height: 48px;
+  padding: 0.75rem 1.625rem;
+  border-radius: 9999px;
+  font-weight: 600;
+  font-size: 0.95rem;
+  cursor: pointer;
+  transition:
+    background-color 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lp-btn:hover { transform: translateY(-2px); }
+.lp-btn:active { transform: translateY(0); }
+.lp-btn-arrow {
+  flex-shrink: 0;
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lp-btn:hover .lp-btn-arrow { transform: translateX(4px); }
+
+.lp-btn-gold {
+  background-color: #f5b335;
+  color: #0b2f73;
+  box-shadow: 0 8px 24px -10px rgba(245, 179, 53, 0.55);
+}
+.lp-btn-gold:hover { background-color: #f7c359; }
+
+.lp-btn-navy {
+  background-color: #0b2f73;
+  color: #ffffff;
+  box-shadow: 0 8px 24px -10px rgba(11, 47, 115, 0.55);
+}
+.lp-btn-navy:hover { background-color: #144798; }
+
+.lp-btn-ghost-dark {
+  border: 1px solid rgba(238, 243, 253, 0.25);
+  color: #eef3fd;
+  background: transparent;
+}
+.lp-btn-ghost-dark:hover {
+  border-color: rgba(238, 243, 253, 0.55);
+  background: rgba(238, 243, 253, 0.06);
+}
+
+.lp-btn-ghost-light {
+  border: 1px solid rgba(15, 29, 61, 0.22);
+  color: #0f1d3d;
+  background: transparent;
+}
+.lp-btn-ghost-light:hover {
+  border-color: rgba(11, 47, 115, 0.55);
+  background: rgba(11, 47, 115, 0.05);
+}
+
+/* Lien texte avec flèche (comme « Découvrir Ma Méthode » de la référence) */
+.lp-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+  font-size: 0.95rem;
+  transition: gap 0.3s cubic-bezier(0.22, 1, 0.36, 1), color 0.3s;
+}
+.lp-link:hover { gap: 0.875rem; }
+
+/* ── Cartes bordées (fond léger sur section sombre, comme #232323) ────── */
+.lp-card-dark {
+  background-color: #0d2853;
+  border: 1px solid rgba(238, 243, 253, 0.1);
+  border-radius: 1rem;
+  transition:
+    border-color 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lp-card-dark:hover {
+  border-color: rgba(245, 179, 53, 0.5);
+  background-color: #10305e;
+  transform: translateY(-4px);
+}
+
+.lp-card-light {
+  background-color: #ffffff;
+  border: 1px solid rgba(15, 29, 61, 0.1);
+  border-radius: 1rem;
+  transition:
+    border-color 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lp-card-light:hover {
+  border-color: rgba(11, 47, 115, 0.32);
+  box-shadow: 0 24px 48px -24px rgba(11, 47, 115, 0.22);
+  transform: translateY(-4px);
+}
+
+/* Variante sans élévation au survol (listes, cartes pleine largeur) */
+.lp-card-static:hover {
+  transform: none;
+}
+
+/* ── Pastille icône (comme les h-11 w-11 rounded-xl de la référence) ───── */
+.lp-icon-chip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 0.75rem;
+  flex-shrink: 0;
+}
+
+/* ── Séparateur fondu (signature « separator-fade » de la référence) ───── */
+.lp-separator {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(245, 179, 53, 0.45), transparent);
+}
+
+/* ── Marquee (bande défilante dorée, signature de la référence) ────────── */
+@keyframes lp-marquee {
+  from { transform: translateX(0); }
+  to   { transform: translateX(-50%); }
+}
+.lp-marquee {
+  overflow: hidden;
+  position: relative;
+  background-color: #f5b335;
+  color: #0b2f73;
+  border-top: 1px solid rgba(10, 29, 63, 0.15);
+  border-bottom: 1px solid rgba(10, 29, 63, 0.15);
+}
+.lp-marquee-track {
+  display: flex;
+  align-items: center;
+  gap: 2.75rem;
+  width: max-content;
+  padding-block: 1.125rem;
+  animation: lp-marquee 46s linear infinite;
+}
+.lp-marquee:hover .lp-marquee-track { animation-play-state: paused; }
+.lp-marquee-item {
+  font-family: var(--font-display), var(--font-sans), sans-serif;
+  font-size: clamp(0.8rem, 1.6vw, 1.05rem);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 2.75rem;
+}
+
+/* ── FAQ accordéon (comme la référence : bordes arrondies, + / −) ───────── */
+.lp-faq-item {
+  border-radius: 0.75rem;
+  border: 1px solid rgba(238, 243, 253, 0.12);
+  background-color: #0d2853;
+  transition: border-color 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+  overflow: hidden;
+}
+.lp-faq-item[data-open="true"] {
+  border-color: rgba(245, 179, 53, 0.45);
+}
+.lp-faq-icon {
+  flex-shrink: 0;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lp-faq-item[data-open="true"] .lp-faq-icon {
+  transform: rotate(45deg);
+}
+
+/* ── Grands numéros d'étapes (01, 02, 03 — signature référence) ─────────── */
+.lp-step-number {
+  font-family: var(--font-display), var(--font-sans), sans-serif;
+  font-size: clamp(2.4rem, 4.5vw, 3.4rem);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+/* ── Verre glacé bas de carte (signature « carte-ice-bas ») ────────────── */
+.lp-ice {
+  backdrop-filter: blur(14px) saturate(1.35);
+  -webkit-backdrop-filter: blur(14px) saturate(1.35);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0.6) 100%);
+  border-top: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.9), inset 0 -1px rgba(255, 255, 255, 0.35);
+}
+
+/* ── Navigation du header : soulignement doré animé (remplace le limelight) */
+.lp-nav-link {
+  position: relative;
+}
+.lp-nav-link::after {
+  content: "";
+  position: absolute;
+  left: 0.25rem;
+  right: 0.25rem;
+  bottom: 0.2rem;
+  height: 2px;
+  border-radius: 999px;
+  background-color: #f5b335;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lp-nav-link:hover::after,
+.lp-nav-link[data-active="true"]::after {
+  transform: scaleX(1);
+}
+
+/* ── Responsive : réduire les paddings des sections sur mobile ─────────── */
+@media (max-width: 639px) {
+  .lp-marquee-track { gap: 1.75rem; padding-block: 0.875rem; }
+  .lp-marquee-item { gap: 1.75rem; }
+}

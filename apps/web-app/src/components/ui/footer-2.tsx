@@ -18,10 +18,13 @@ import { cn } from "@/lib/utils";
 import { useAppVersion } from "@/hooks/use-app-version";
 
 /**
- * Footer Premium Academia Helm
- * 
- * Palette : Navy #0b2f73, Blue #1d4fa5, Gold #f5b335
- * Icônes sociales avec couleurs officielles des marques
+ * Footer Academia Helm — refonte 2026-12 (refonte landing)
+ *
+ * Design minimal inspiré de la référence : navy profond uni, fine bordure
+ * haute, colonnes de liens aux titres eyebrow très espacés, barre basse
+ * sobre avec copyright + version DYNAMIQUES (conservés).
+ *
+ * Palette : Navy profond #0a1d3f, Navy #0b2f73, Gold #f5b335
  */
 
 // --- Liens du footer ---
@@ -130,17 +133,17 @@ const socialLinks = [
 // --- Informations de contact ---
 const contactInfo = [
   {
-    icon: <Mail size={18} className="text-[#f5b335]" />,
+    icon: <Mail size={16} className="text-[#f5b335]" />,
     text: "support@academiahelm.com",
     href: "mailto:support@academiahelm.com",
   },
   {
-    icon: <Phone size={18} className="text-[#f5b335]" />,
+    icon: <Phone size={16} className="text-[#f5b335]" />,
     text: "+229 01 41 36 08 03",
     href: "tel:+2290141360803",
   },
   {
-    icon: <MapPin size={18} className="text-[#f5b335]" />,
+    icon: <MapPin size={16} className="text-[#f5b335]" />,
     text: "Parakou, Bénin — Afrique de l'Ouest",
   },
 ];
@@ -153,31 +156,31 @@ export function Footer2() {
   const appVersion = useAppVersion();
 
   return (
-    <footer className="relative overflow-hidden bg-[#0b2f73] border-t border-[#144798]">
+    <footer className="relative overflow-hidden bg-[#0a1d3f] border-t border-white/10">
       {/* Fond gradient Helm */}
       <FooterBackgroundGradient />
 
-      <div className="max-w-6xl mx-auto px-4 lg:px-6 relative z-10">
-        {/* Section Contact */}
-        <div className="pt-8 pb-4">
-          <div className="flex flex-col md:flex-row items-start md:items-center gap-6 p-5 rounded-xl bg-white/5 border border-white/10 backdrop-blur-sm">
-            <div className="flex-shrink-0">
-              <h4 className="text-white text-lg font-semibold mb-1">Contactez-nous</h4>
-              <p className="text-white/50 text-sm">Notre équipe est à votre écoute</p>
+      <div className="max-w-[78rem] mx-auto px-5 sm:px-8 lg:px-10 relative z-10">
+        {/* Bande contact — ligne sobre bordée (design minimal de la référence) */}
+        <div className="pt-10 pb-8">
+          <div className="flex flex-col md:flex-row items-start md:items-center gap-5 px-5 rounded-xl border border-white/10 bg-white/[0.04]">
+            <div className="shrink-0 pt-5 md:py-5">
+              <h4 className="lp-display text-white text-base font-semibold">Contactez-nous</h4>
+              <p className="text-white/45 text-xs mt-0.5">Notre équipe est à votre écoute</p>
             </div>
-            <div className="flex flex-col sm:flex-row gap-4 sm:gap-8 flex-1">
+            <div className="flex flex-col sm:flex-row gap-4 sm:gap-8 flex-1 py-5">
               {contactInfo.map((item, i) => (
-                <div key={i} className="flex items-center space-x-3">
+                <div key={i} className="flex items-center space-x-2.5">
                   {item.icon}
                   {item.href ? (
                     <a
                       href={item.href}
-                      className="text-white/80 hover:text-[#f5b335] transition-colors text-sm"
+                      className="text-white/75 hover:text-[#f5b335] transition-colors text-sm"
                     >
                       {item.text}
                     </a>
                   ) : (
-                    <span className="text-white/80 text-sm">
+                    <span className="text-white/75 text-sm">
                       {item.text}
                     </span>
                   )}
@@ -187,20 +190,20 @@ export function Footer2() {
           </div>
         </div>
 
-        {/* Grille de liens */}
+        {/* Grille de liens — titres eyebrow très espacés (signature référence) */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-8 py-8">
           {footerLinks.map((item, i) => (
             <div key={i}>
-              <h3 className="mb-4 text-xs uppercase tracking-wider text-[#f5b335] font-semibold">
+              <h3 className="lp-eyebrow !text-[10.5px] text-[#f5b335] mb-4">
                 {item.title}
               </h3>
-              <ul className="space-y-2 text-white/60 text-sm">
+              <ul className="space-y-2 text-white/55 text-sm">
                 {item.links.map((link) => (
                   <li key={link.label}>
                     <Link
                       href={link.href}
                       prefetch={true}
-                      className="hover:text-white hover:translate-x-1 transition-all duration-200 inline-block"
+                      className="hover:text-white transition-colors duration-200 inline-block"
                     >
                       {link.label}
                     </Link>
@@ -211,11 +214,11 @@ export function Footer2() {
           ))}
         </div>
 
-        {/* Séparateur */}
+        {/* Séparateur fondu (signature référence) */}
         <div className="h-px bg-gradient-to-r from-transparent via-[#f5b335]/30 to-transparent" />
 
         {/* Section Social + App Stores */}
-        <div className="py-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="py-6 flex flex-wrap items-center justify-between gap-4">
           {/* Icônes sociales avec couleurs officielles */}
           <div className="flex gap-2 items-center">
             {socialLinks.map(({ icon: Icon, href, label, bgColor }, i) => (
@@ -238,29 +241,27 @@ export function Footer2() {
             ))}
           </div>
 
-          {/* Boutons Google Play & App Store */}
+          {/* Boutons Google Play & App Store — les composants rendent eux-mêmes
+              un <a> : les props (href, aria-label) leur sont passées directement
+              pour éviter un <a> imbriqué dans un <a> (erreur d'hydratation). */}
           <div className="flex gap-3">
-            <a href="#" aria-label="Disponible sur Google Play">
-              <PlayStoreButton />
-            </a>
-            <a href="#" aria-label="Télécharger sur l'App Store">
-              <AppStoreButton />
-            </a>
+            <PlayStoreButton href="#" aria-label="Disponible sur Google Play" />
+            <AppStoreButton href="#" aria-label="Télécharger sur l'App Store" />
           </div>
         </div>
 
         {/* Séparateur */}
         <div className="h-px bg-gradient-to-r from-transparent via-white/10 to-transparent" />
 
-        {/* Copyright + badges */}
-        <div className="py-4 flex flex-col md:flex-row items-center justify-between gap-3">
+        {/* Copyright + badges — version et année DYNAMIQUES (conservées) */}
+        <div className="py-5 flex flex-col md:flex-row items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <LogoCircle size={28} animated={false} />
+            <LogoCircle size={26} animated={false} />
             <p className="text-xs text-white/50">
               © {currentYear} Academia<span className="text-amber-300">Helm</span>. Tous droits réservés.
             </p>
-            {/* ⭐ 2026-11-27 — version DYNAMIQUE de la plateforme (même source
-                que le footer de l'application : /health de l'API) */}
+            {/* ⭐ Version DYNAMIQUE de la plateforme (même source que le footer
+                de l'application : /health de l'API) */}
             <span
               className="text-[11px] text-white/40 font-medium tabular-nums"
               title={appVersion.commit ? `Build ${appVersion.commit}` : "Version déployée de la plateforme"}

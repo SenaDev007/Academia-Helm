@@ -85,12 +85,12 @@ function VoiceVideoTile({ p, isSpeaking, name, avatarUrl }: {
   return (
     <div className={cn(
       'relative aspect-video rounded-xl overflow-hidden bg-black/40 flex items-center justify-center',
-      isSpeaking ? 'ring-2 ring-[#FFE08A]' : 'ring-1 ring-white/10',
+      isSpeaking ? 'ring-2 ring-[var(--hc-accent-soft)]' : 'ring-1 ring-white/10',
     )}>
       {hasVideo ? (
         <video ref={videoRef} autoPlay playsInline className="w-full h-full object-contain" />
       ) : (
-        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#114FC4] to-[#1C6FE8] flex items-center justify-center text-white text-xs font-bold overflow-hidden">
+        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[var(--hc-rail-2)] to-[var(--hc-primary-bright)] flex items-center justify-center text-white text-xs font-bold overflow-hidden">
           {avatarUrl ? <img src={avatarUrl} alt={name} className="w-full h-full object-cover" /> : (name || '?').slice(0, 2).toUpperCase()}
         </div>
       )}
@@ -116,17 +116,17 @@ export function VoiceChannelPanel(props: VoiceChannelPanelProps) {
   }, [localVideoAttacher, videoMode, participants.length]);
 
   return (
-    <div className="fixed bottom-4 left-4 z-40 w-64 rounded-2xl border border-[#FFE08A]/25 bg-[#0A2A5E]/95 backdrop-blur-md shadow-2xl text-white overflow-hidden">
+    <div className="fixed bottom-4 left-4 z-40 w-64 rounded-2xl border border-[var(--hc-accent-a20)] bg-[var(--hc-rail-a100)] backdrop-blur-md shadow-2xl text-white overflow-hidden">
       {/* Header */}
       <div className="px-3 py-2.5 flex items-center justify-between gap-2 border-b border-white/10">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="w-7 h-7 rounded-lg bg-[#FFE08A] flex items-center justify-center flex-shrink-0">
-            <Radio className="w-3.5 h-3.5 text-[#0A2A5E]" />
+          <span className="w-7 h-7 rounded-lg bg-[var(--hc-accent-soft)] flex items-center justify-center flex-shrink-0">
+            <Radio className="w-3.5 h-3.5 text-[var(--hc-rail)]" />
           </span>
           <div className="min-w-0">
             <div className="text-xs font-bold truncate flex items-center gap-1.5">
               {channelName}
-              {isStage && <span className="text-[8px] px-1 py-px rounded bg-[#FFE08A] text-[#0A2A5E] font-bold uppercase">Scène</span>}
+              {isStage && <span className="text-[8px] px-1 py-px rounded bg-[var(--hc-accent-soft)] text-[var(--hc-rail)] font-bold uppercase">Scène</span>}
             </div>
             <div className="text-[9px] text-white/60 flex items-center gap-1">
               <Users className="w-2.5 h-2.5" /> {users.length} en ligne · {providerLabel(provider)}
@@ -139,7 +139,7 @@ export function VoiceChannelPanel(props: VoiceChannelPanelProps) {
             onClick={onToggleVideoMode}
             className={cn(
               'px-2 py-1 rounded-lg text-[9px] font-bold uppercase tracking-wide flex items-center gap-1 flex-shrink-0 transition',
-              videoMode ? 'bg-[#FFE08A] text-[#0A2A5E]' : 'bg-white/15 text-white hover:bg-white/25',
+              videoMode ? 'bg-[var(--hc-accent-soft)] text-[var(--hc-rail)]' : 'bg-white/15 text-white hover:bg-white/25',
             )}
             title={videoMode ? 'Repasser le canal en audio' : 'Passer le canal en vidéo (tous les participants)'}
           >
@@ -154,7 +154,7 @@ export function VoiceChannelPanel(props: VoiceChannelPanelProps) {
       {autoplayBlocked && (
         <button
           onClick={onUnlockAudio}
-          className="w-full px-3 py-2 bg-amber-500/90 hover:bg-amber-500 text-[#0A2A5E] text-[10px] font-bold flex items-center justify-center gap-1.5 transition"
+          className="w-full px-3 py-2 bg-amber-500/90 hover:bg-amber-500 text-[var(--hc-rail)] text-[10px] font-bold flex items-center justify-center gap-1.5 transition"
           title="Le navigateur a bloqué la lecture automatique de l'audio"
         >
           <VolumeX className="w-3.5 h-3.5" />
@@ -201,7 +201,7 @@ export function VoiceChannelPanel(props: VoiceChannelPanelProps) {
           className="w-full px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white text-[9px] font-bold uppercase tracking-wide flex items-center justify-center gap-1.5 border-b border-white/10 disabled:opacity-50"
           title="Diffuser en direct dans ce canal (tous les abonnés sont alertés)"
         >
-          <Zap className="w-3 h-3 text-[#FFE08A]" />
+          <Zap className="w-3 h-3 text-[var(--hc-accent-soft)]" />
           {liveSwitching ? 'Lancement…' : 'Lancer un direct'}
         </button>
       )}
@@ -247,12 +247,12 @@ export function VoiceChannelPanel(props: VoiceChannelPanelProps) {
               key={u.userId}
               className={cn(
                 'flex items-center gap-2 px-2 py-1.5 rounded-lg transition-colors',
-                speaking ? 'bg-[#FFE08A]/15' : 'hover:bg-white/5',
+                speaking ? 'bg-[var(--hc-accent-a20)]' : 'hover:bg-white/5',
               )}
             >
               <div className={cn(
-                'relative w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 text-[10px] font-bold overflow-hidden bg-gradient-to-br from-[#114FC4] to-[#1C6FE8] ring-2',
-                speaking ? 'ring-[#FFE08A]' : 'ring-transparent',
+                'relative w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 text-[10px] font-bold overflow-hidden bg-gradient-to-br from-[var(--hc-rail-2)] to-[var(--hc-primary-bright)] ring-2',
+                speaking ? 'ring-[var(--hc-accent-soft)]' : 'ring-transparent',
               )}>
                 {u.avatarUrl
                   ? <img src={u.avatarUrl} alt={u.name} className="w-full h-full object-cover" />
@@ -261,7 +261,7 @@ export function VoiceChannelPanel(props: VoiceChannelPanelProps) {
               <span className="text-xs font-medium truncate flex-1">{u.name}</span>
               {/* Icônes d'état */}
               <span className="flex items-center gap-1 flex-shrink-0">
-                {speaking && <Volume2 className="w-3 h-3 text-[#FFE08A]" />}
+                {speaking && <Volume2 className="w-3 h-3 text-[var(--hc-accent-soft)]" />}
                 {u.muted && <MicOff className="w-3 h-3 text-red-400" />}
               </span>
             </div>
@@ -280,7 +280,7 @@ export function VoiceChannelPanel(props: VoiceChannelPanelProps) {
           onClick={onToggleMute}
           className={cn(
             'w-9 h-9 rounded-full flex items-center justify-center transition-colors',
-            meMuted ? 'bg-[#FFE08A] text-[#0A2A5E]' : 'bg-white/15 text-white hover:bg-white/25',
+            meMuted ? 'bg-[var(--hc-accent-soft)] text-[var(--hc-rail)]' : 'bg-white/15 text-white hover:bg-white/25',
           )}
           title={meMuted ? 'Activer le micro' : 'Couper le micro'}
         >

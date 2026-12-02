@@ -87,10 +87,10 @@ function PulsingAvatar({ name, avatarUrl, size = 128, initials }: {
 }) {
   return (
     <div className="relative mx-auto mb-5" style={{ width: size, height: size }}>
-      <div className="absolute -inset-3 rounded-full bg-[#CFA63A] opacity-30 animate-ping" style={{ animationDuration: '1.8s' }} />
-      <div className="absolute -inset-1 rounded-full bg-[#FFE08A] opacity-50 animate-pulse" style={{ animationDuration: '1.2s' }} />
+      <div className="absolute -inset-3 rounded-full bg-[var(--hc-accent-deep)] opacity-30 animate-ping" style={{ animationDuration: '1.8s' }} />
+      <div className="absolute -inset-1 rounded-full bg-[var(--hc-accent-soft)] opacity-50 animate-pulse" style={{ animationDuration: '1.2s' }} />
       <div className={cn(
-        'relative rounded-full flex items-center justify-center text-white font-bold ring-4 ring-[#FFE08A]/80 shadow-2xl overflow-hidden bg-gradient-to-br from-[#114FC4] to-[#1C6FE8]',
+        'relative rounded-full flex items-center justify-center text-white font-bold ring-4 ring-[var(--hc-accent-a80)] shadow-2xl overflow-hidden bg-gradient-to-br from-[var(--hc-rail-2)] to-[var(--hc-primary-bright)]',
         size > 100 ? 'text-4xl' : 'text-xl',
       )} style={{ width: size, height: size }}>
         {avatarUrl
@@ -122,7 +122,7 @@ function EqualizerBars() {
       {[0, 1, 2, 3, 4].map((i) => (
         <span
           key={i}
-          className="w-1 rounded-full bg-[#FFE08A]"
+          className="w-1 rounded-full bg-[var(--hc-accent-soft)]"
           style={{ height: '100%', transformOrigin: 'bottom', animation: `helm-eq 0.9s ease-in-out ${i * 0.12}s infinite` }}
         />
       ))}
@@ -152,8 +152,8 @@ function ParticipantTile({ p, isSpeaking, isMe, name, avatarUrl }: {
     <div className={cn(
       'relative aspect-video rounded-2xl overflow-hidden flex items-center justify-center transition-all duration-300',
       isSpeaking
-        ? 'border-2 border-[#FFE08A] shadow-[0_0_24px_rgba(255,224,138,0.35)] bg-[#0A2A5E]/70'
-        : 'border border-white/10 bg-[#0A2A5E]/50',
+        ? 'border-2 border-[var(--hc-accent-soft)] shadow-[0_0_24px_rgba(255,224,138,0.35)] bg-[var(--hc-rail-a70)]'
+        : 'border border-white/10 bg-[var(--hc-rail-a50)]',
     )}>
       {hasVideo ? (
         <video ref={videoRef} autoPlay playsInline className="w-full h-full object-contain" />
@@ -161,8 +161,8 @@ function ParticipantTile({ p, isSpeaking, isMe, name, avatarUrl }: {
         <div className="flex flex-col items-center gap-2">
           <div className={cn(
             'w-20 h-20 rounded-full flex items-center justify-center text-white text-2xl font-bold ring-4 overflow-hidden',
-            isSpeaking ? 'ring-[#FFE08A]/60' : 'ring-white/10',
-            'bg-gradient-to-br from-[#114FC4] to-[#1C6FE8]',
+            isSpeaking ? 'ring-[var(--hc-accent-a60)]' : 'ring-white/10',
+            'bg-gradient-to-br from-[var(--hc-rail-2)] to-[var(--hc-primary-bright)]',
           )}>
             {avatarUrl ? <img src={avatarUrl} alt={name} className="w-full h-full object-cover" /> : initialsOf(name)}
           </div>
@@ -182,7 +182,7 @@ function ParticipantTile({ p, isSpeaking, isMe, name, avatarUrl }: {
       </div>
       {/* Pastille locuteur actif */}
       {isSpeaking && (
-        <span className="absolute top-2 right-2 w-3 h-3 rounded-full bg-[#FFE08A] animate-pulse" />
+        <span className="absolute top-2 right-2 w-3 h-3 rounded-full bg-[var(--hc-accent-soft)] animate-pulse" />
       )}
     </div>
   );
@@ -200,26 +200,26 @@ function ControlBar(props: {
     onToggleMute, onToggleVideo, onToggleScreenShare, onToggleSpeaker, onHangup } = props;
   return (
     <div className="w-full pb-10 flex justify-center z-30">
-      <div className="flex items-center gap-2 px-6 py-4 rounded-full bg-[#0A2A5E]/70 backdrop-blur-md border border-[#FFE08A]/20 flex-wrap justify-center">
+      <div className="flex items-center gap-2 px-6 py-4 rounded-full bg-[var(--hc-rail-a70)] backdrop-blur-md border border-[var(--hc-accent-a20)] flex-wrap justify-center">
         {state === 'active' && (
           <button onClick={onToggleMute} className="flex flex-col items-center gap-1 px-3">
-            <div className={cn('w-12 h-12 rounded-full flex items-center justify-center text-white transition-colors', muted ? 'bg-[#FFE08A]' : 'bg-white/20')}>
-              {muted ? <MicOff className="w-5 h-5 text-[#0A2A5E]" /> : <Mic className="w-5 h-5" />}
+            <div className={cn('w-12 h-12 rounded-full flex items-center justify-center text-white transition-colors', muted ? 'bg-[var(--hc-accent-soft)]' : 'bg-white/20')}>
+              {muted ? <MicOff className="w-5 h-5 text-[var(--hc-rail)]" /> : <Mic className="w-5 h-5" />}
             </div>
             <span className="text-[10px] text-white/80">{muted ? 'Activer' : 'Micro'}</span>
           </button>
         )}
         {state === 'active' && isVideo && (
           <button onClick={onToggleVideo} className="flex flex-col items-center gap-1 px-3">
-            <div className={cn('w-12 h-12 rounded-full flex items-center justify-center text-white transition-colors', videoOff ? 'bg-[#FFE08A]' : 'bg-white/20')}>
-              {videoOff ? <VideoOff className="w-5 h-5 text-[#0A2A5E]" /> : <Video className="w-5 h-5" />}
+            <div className={cn('w-12 h-12 rounded-full flex items-center justify-center text-white transition-colors', videoOff ? 'bg-[var(--hc-accent-soft)]' : 'bg-white/20')}>
+              {videoOff ? <VideoOff className="w-5 h-5 text-[var(--hc-rail)]" /> : <Video className="w-5 h-5" />}
             </div>
             <span className="text-[10px] text-white/80">{videoOff ? 'Caméra' : 'Vidéo'}</span>
           </button>
         )}
         {state === 'active' && (
           <button onClick={onToggleScreenShare} className="flex flex-col items-center gap-1 px-3" title={isSharingScreen ? 'Arrêter le partage' : 'Partager votre écran'}>
-            <div className={cn('w-12 h-12 rounded-full flex items-center justify-center text-white transition-colors', isSharingScreen ? 'bg-[#FFE08A]' : 'bg-white/20')}>
+            <div className={cn('w-12 h-12 rounded-full flex items-center justify-center text-white transition-colors', isSharingScreen ? 'bg-[var(--hc-accent-soft)]' : 'bg-white/20')}>
               <Monitor className="w-5 h-5" />
             </div>
             <span className="text-[10px] text-white/80">{isSharingScreen ? 'Arrêter' : 'Écran'}</span>
@@ -227,8 +227,8 @@ function ControlBar(props: {
         )}
         {state === 'active' && (
           <button onClick={onToggleSpeaker} className="flex flex-col items-center gap-1 px-3">
-            <div className={cn('w-12 h-12 rounded-full flex items-center justify-center text-white transition-colors', speakerOn ? 'bg-white/20' : 'bg-[#FFE08A]')}>
-              <Volume2 className={cn('w-5 h-5', !speakerOn && 'text-[#0A2A5E] opacity-70')} />
+            <div className={cn('w-12 h-12 rounded-full flex items-center justify-center text-white transition-colors', speakerOn ? 'bg-white/20' : 'bg-[var(--hc-accent-soft)]')}>
+              <Volume2 className={cn('w-5 h-5', !speakerOn && 'text-[var(--hc-rail)] opacity-70')} />
             </div>
             <span className="text-[10px] text-white/80">{speakerOn ? 'Haut-parleur' : 'Muet'}</span>
           </button>
@@ -285,14 +285,14 @@ export function CallSessionOverlay(props: CallSessionOverlayProps) {
   // ═════════════════════════════════════════════════════════════════
   if (state === 'incoming') {
     return (
-      <div className="fixed inset-0 bg-gradient-to-br from-[#0A2A5E] via-[#114FC4] to-[#1C6FE8] z-[60] flex flex-col items-center justify-between p-8">
+      <div className="fixed inset-0 bg-gradient-to-br from-[var(--hc-rail)] via-[var(--hc-rail-2)] to-[var(--hc-primary-bright)] z-[60] flex flex-col items-center justify-between p-8">
         {/* ⭐ V5 — keyframes locales : halo vert du bouton Accepter + equalizer */}
         <style>{`
           @keyframes helm-call-halo { 0%,100% { box-shadow: 0 0 0 0 rgba(52,211,153,.45); } 50% { box-shadow: 0 0 0 14px rgba(52,211,153,0); } }
           @keyframes helm-eq { 0%,100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
         `}</style>
         <div className="pt-8 text-center">
-          <p className="text-sm text-[#FFE08A] font-medium tracking-wider uppercase">
+          <p className="text-sm text-[var(--hc-accent-soft)] font-medium tracking-wider uppercase">
             Appel {info.isGroup ? 'de groupe ' : ''}entrant Helm Connect
           </p>
         </div>
@@ -306,11 +306,11 @@ export function CallSessionOverlay(props: CallSessionOverlayProps) {
               <Users className="w-3.5 h-3.5" /> {info.subtitle}
             </p>
           )}
-          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 backdrop-blur-sm border border-[#FFE08A]/30">
+          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 backdrop-blur-sm border border-[var(--hc-accent-a30)]">
             <span className="relative flex h-7 w-7">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FFE08A] opacity-50" />
-              <span className="relative inline-flex rounded-full h-7 w-7 bg-[#FFE08A] items-center justify-center">
-                {isVideo ? <Video className="w-4 h-4 text-[#0A2A5E]" /> : <Phone className="w-4 h-4 text-[#0A2A5E]" />}
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--hc-accent-soft)] opacity-50" />
+              <span className="relative inline-flex rounded-full h-7 w-7 bg-[var(--hc-accent-soft)] items-center justify-center">
+                {isVideo ? <Video className="w-4 h-4 text-[var(--hc-rail)]" /> : <Phone className="w-4 h-4 text-[var(--hc-rail)]" />}
               </span>
             </span>
             <span className="text-sm font-semibold text-white">{isVideo ? 'Appel vidéo' : 'Appel audio'}</span>
@@ -330,7 +330,7 @@ export function CallSessionOverlay(props: CallSessionOverlayProps) {
                 (spinner) au lieu d'un simple animate-pulse or. */}
             <div
               className={cn(
-                'w-16 h-16 rounded-full flex items-center justify-center text-[#0A2A5E] shadow-lg transition-transform hover:scale-110',
+                'w-16 h-16 rounded-full flex items-center justify-center text-[var(--hc-rail)] shadow-lg transition-transform hover:scale-110',
                 accepting ? 'bg-white/20 text-white' : 'bg-emerald-400 hover:bg-emerald-500',
               )}
               style={!accepting ? { animation: 'helm-call-halo 1.6s ease-in-out infinite' } : undefined}
@@ -348,11 +348,11 @@ export function CallSessionOverlay(props: CallSessionOverlayProps) {
   //  ÉTATS SORTANT + ACTIF — grille de participants + contrôles
   // ═════════════════════════════════════════════════════════════════
   return (
-    <div className="fixed inset-0 bg-gradient-to-br from-[#0A2A5E] via-[#114FC4] to-[#1C6FE8] z-[60] flex flex-col items-center justify-between">
+    <div className="fixed inset-0 bg-gradient-to-br from-[var(--hc-rail)] via-[var(--hc-rail-2)] to-[var(--hc-primary-bright)] z-[60] flex flex-col items-center justify-between">
       {/* ⭐ V5 — issue de l'appel affichée en GRAND avant fermeture (parité
           Yeshua) : recouvre l'overlay ~2 s le temps de lire le motif. */}
       {endStatusLabel && (
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#0A2A5E]/80 backdrop-blur-sm">
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-[var(--hc-rail-a80)] backdrop-blur-sm">
           <p className={cn('text-2xl font-bold px-6 text-center', endStatusLabel.ok ? 'text-emerald-400' : 'text-red-400')}>
             {endStatusLabel.text}
           </p>
@@ -360,7 +360,7 @@ export function CallSessionOverlay(props: CallSessionOverlayProps) {
       )}
       {/* ⭐ Bandeau failover (porté de Yeshua) : bascule automatique réseau */}
       {mediaSwitching && (
-        <div className="absolute top-0 left-0 right-0 z-30 bg-[#CFA63A]/95 text-[#0A2A5E] text-center py-1.5 px-3 flex items-center justify-center gap-2">
+        <div className="absolute top-0 left-0 right-0 z-30 bg-[var(--hc-accent-a100)] text-[var(--hc-rail)] text-center py-1.5 px-3 flex items-center justify-center gap-2">
           <Loader2 className="w-4 h-4 animate-spin" />
           <span className="text-xs font-semibold">Bascule automatique vers le réseau de secours…</span>
         </div>
@@ -370,19 +370,19 @@ export function CallSessionOverlay(props: CallSessionOverlayProps) {
       <div className="absolute top-0 left-0 right-0 p-4 pt-6 flex items-center justify-center gap-2 z-10 flex-wrap">
         <span className="text-white font-bold text-lg">{info.title}</span>
         {state === 'active' && (
-          <span className="text-[#FFE08A] font-mono text-sm">
+          <span className="text-[var(--hc-accent-soft)] font-mono text-sm">
             {Math.floor(duration / 60)}:{(duration % 60).toString().padStart(2, '0')}
           </span>
         )}
         {/* ⭐ Badge réseau (diagnostic — aucun secret). V5 : suffixe « (secours) »
             quand on n'est PAS sur le réseau principal (parité Yeshua). */}
         <span className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 border border-white/20 text-white/90 text-[10px] font-medium">
-          <Signal className="w-3 h-3 text-[#FFE08A]" />
+          <Signal className="w-3 h-3 text-[var(--hc-accent-soft)]" />
           Réseau : {providerLabel(provider)}{provider && provider !== 'livekit' ? ' (secours)' : ''}
         </span>
         {state === 'active' && totalParticipants > 1 && (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 border border-white/20 text-white/90 text-[10px] font-medium">
-            <Users className="w-3 h-3 text-[#FFE08A]" /> {totalParticipants}
+            <Users className="w-3 h-3 text-[var(--hc-accent-soft)]" /> {totalParticipants}
           </span>
         )}
       </div>
@@ -409,20 +409,20 @@ export function CallSessionOverlay(props: CallSessionOverlayProps) {
         <div className="text-center z-10 pt-20">
           <PulsingAvatar name={info.title} avatarUrl={info.avatarUrl} size={128} initials={initialsOf(info.title)} />
           <h2 className="text-2xl font-bold text-white mb-1">{info.title}</h2>
-          <p className="text-[#FFE08A]/90 mb-2">Appel en cours…</p>
+          <p className="text-[var(--hc-accent-a90)] mb-2">Appel en cours…</p>
           {/* ⭐ V5 (parité Yeshua) — attente explicite de l'autre participant */}
           {participants.length === 0 && (
             <p className="text-white/70 text-sm mb-2">En attente que l'autre participant rejoigne l'appel…</p>
           )}
-          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 backdrop-blur-sm border border-[#FFE08A]/30">
+          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 backdrop-blur-sm border border-[var(--hc-accent-a30)]">
             <span className="relative flex h-7 w-7">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FFE08A] opacity-50" />
-              <span className="relative inline-flex rounded-full h-7 w-7 bg-[#FFE08A] items-center justify-center">
-                {isVideo ? <Video className="w-4 h-4 text-[#0A2A5E]" /> : <Phone className="w-4 h-4 text-[#0A2A5E]" />}
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--hc-accent-soft)] opacity-50" />
+              <span className="relative inline-flex rounded-full h-7 w-7 bg-[var(--hc-accent-soft)] items-center justify-center">
+                {isVideo ? <Video className="w-4 h-4 text-[var(--hc-rail)]" /> : <Phone className="w-4 h-4 text-[var(--hc-rail)]" />}
               </span>
             </span>
             <span className="text-sm font-semibold text-white">{isVideo ? 'Appel vidéo' : 'Appel audio'}</span>
-            <span className="text-xs text-[#FFE08A]/70 ml-1">— Helm Connect</span>
+            <span className="text-xs text-[var(--hc-accent-a70)] ml-1">— Helm Connect</span>
           </div>
         </div>
       )}
@@ -434,7 +434,7 @@ export function CallSessionOverlay(props: CallSessionOverlayProps) {
           <video
             ref={(el) => { if (el) localVideoAttacher?.(el); }}
             autoPlay playsInline muted
-            className="w-32 h-48 rounded-2xl object-cover border-2 border-[#FFE08A]/40 bg-black/40"
+            className="w-32 h-48 rounded-2xl object-cover border-2 border-[var(--hc-accent-a40)] bg-black/40"
             style={{ transform: 'scaleX(-1)' }}
           />
           <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px] font-medium">Vous</span>

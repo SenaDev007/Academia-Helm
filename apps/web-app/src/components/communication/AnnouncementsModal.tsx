@@ -259,7 +259,7 @@ export default function AnnouncementsModal({
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col">
         {/* Header */}
-        <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-[#E6F4FF/5]0]">
+        <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-[var(--hc-primary-a08)]">
           <div>
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Megaphone className="w-4 h-4 text-[1677FF]" />
@@ -298,7 +298,7 @@ export default function AnnouncementsModal({
             <input
               type="text"
               placeholder="Titre de l'annonce *"
-              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#3B9EFF/3]0]"
+              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[var(--hc-primary-a30)]"
               value={form.title}
               onChange={(e) => setForm({ ...form, title: e.target.value })}
               autoFocus
@@ -306,7 +306,7 @@ export default function AnnouncementsModal({
             <textarea
               placeholder="Contenu de l'annonce *"
               rows={4}
-              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#3B9EFF/3]0]"
+              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[var(--hc-primary-a30)]"
               value={form.body}
               onChange={(e) => setForm({ ...form, body: e.target.value })}
             />
@@ -392,12 +392,12 @@ export default function AnnouncementsModal({
                   />
                 </label>
                 {form.attachments.map((att, i) => (
-                  <span key={i} className="inline-flex items-center gap-1 px-2 py-1 bg-[#E6F4FF] text-[#0958D9] rounded-lg text-[10px] font-medium max-w-[180px]">
+                  <span key={i} className="inline-flex items-center gap-1 px-2 py-1 bg-[var(--hc-primary-a10)] text-[var(--hc-primary-deep)] rounded-lg text-[10px] font-medium max-w-[180px]">
                     <Paperclip className="w-3 h-3 flex-shrink-0" />
                     <span className="truncate">{att.name}</span>
                     <button
                       onClick={() => setForm({ ...form, attachments: form.attachments.filter((_, idx) => idx !== i) })}
-                      className="text-[#0958D9]/60 hover:text-red-500 flex-shrink-0"
+                      className="text-[var(--hc-primary-a60)] hover:text-red-500 flex-shrink-0"
                       title="Retirer"
                     >
                       ×
@@ -494,7 +494,7 @@ export default function AnnouncementsModal({
                           href={att.url?.startsWith('http') ? att.url : `${typeof window !== 'undefined' && window.location.origin ? '' : ''}${att.url}`}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 px-2 py-1 bg-[#E6F4FF] text-[#0958D9] rounded-lg text-[10px] font-medium hover:bg-[#D0E8FF] max-w-[220px]"
+                          className="inline-flex items-center gap-1.5 px-2 py-1 bg-[var(--hc-primary-a10)] text-[var(--hc-primary-deep)] rounded-lg text-[10px] font-medium hover:bg-[var(--hc-primary-a30)] max-w-[220px]"
                           title={att.name}
                         >
                           <Paperclip className="w-3 h-3 flex-shrink-0" />

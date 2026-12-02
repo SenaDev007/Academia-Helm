@@ -120,7 +120,7 @@ export default function PollModal({
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[85vh] flex flex-col">
         {/* Header */}
-        <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-[#E6F4FF]">
+        <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-[var(--hc-primary-a10)]">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-full bg-emerald-500 flex items-center justify-center">
               <BarChart3 className="w-4 h-4 text-white" />
@@ -147,7 +147,7 @@ export default function PollModal({
               placeholder="Saisissez votre question..."
               rows={2}
               maxLength={200}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#3B9EFF]/30 resize-none"
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[var(--hc-primary-a30)] resize-none"
               value={question}
               onChange={e => setQuestion(e.target.value)}
             />
@@ -171,7 +171,7 @@ export default function PollModal({
                     type="text"
                     placeholder={`Option ${idx + 1}`}
                     maxLength={100}
-                    className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#3B9EFF]/30"
+                    className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[var(--hc-primary-a30)]"
                     value={opt.text}
                     onChange={e => updateOption(opt.id, e.target.value)}
                   />
@@ -190,7 +190,7 @@ export default function PollModal({
             {options.length < 10 && (
               <button
                 onClick={addOption}
-                className="mt-2 flex items-center gap-1 text-sm text-[#0958D9] font-semibold hover:underline"
+                className="mt-2 flex items-center gap-1 text-sm text-[var(--hc-primary-deep)] font-semibold hover:underline"
               >
                 <Plus className="w-4 h-4" /> Ajouter une option
               </button>
@@ -212,7 +212,7 @@ export default function PollModal({
               </div>
               <div className={cn(
                 'w-11 h-6 rounded-full relative transition-colors',
-                multipleChoice ? 'bg-[#1677FF]' : 'bg-slate-300'
+                multipleChoice ? 'bg-[var(--hc-primary)]' : 'bg-slate-300'
               )}>
                 <div className={cn(
                   'absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform shadow',
@@ -234,7 +234,7 @@ export default function PollModal({
               </div>
               <div className={cn(
                 'w-11 h-6 rounded-full relative transition-colors',
-                anonymous ? 'bg-[#1677FF]' : 'bg-slate-300'
+                anonymous ? 'bg-[var(--hc-primary)]' : 'bg-slate-300'
               )}>
                 <div className={cn(
                   'absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform shadow',
@@ -263,7 +263,7 @@ export default function PollModal({
                     className={cn(
                       'py-1.5 text-xs font-bold rounded',
                       expiry === opt.key
-                        ? 'bg-[#1677FF] text-white'
+                        ? 'bg-[var(--hc-primary)] text-white'
                         : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                     )}
                   >
@@ -286,7 +286,7 @@ export default function PollModal({
           <button
             onClick={handleCreate}
             disabled={creating || question.trim().length < 5 || options.filter(o => o.text.trim()).length < 2}
-            className="flex-1 px-4 py-2 bg-[#1677FF] text-white text-sm font-bold rounded-lg hover:bg-[#0958D9] disabled:opacity-30 flex items-center justify-center gap-2"
+            className="flex-1 px-4 py-2 bg-[var(--hc-primary)] text-white text-sm font-bold rounded-lg hover:bg-[var(--hc-primary-deep)] disabled:opacity-30 flex items-center justify-center gap-2"
           >
             {creating ? (
               <><Loader2 className="w-4 h-4 animate-spin" /> Création...</>

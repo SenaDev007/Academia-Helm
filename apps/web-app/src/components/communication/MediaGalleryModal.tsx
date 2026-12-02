@@ -88,8 +88,8 @@ export function MediaGalleryModal({ onClose, onOpenConversation }: {
         {/* Header */}
         <div className="p-4 border-b border-slate-100 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#0A2A5E] to-[#1C6FE8] flex items-center justify-center">
-              <ImageIcon className="w-4 h-4 text-[#FFE08A]" />
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[var(--hc-rail)] to-[var(--hc-primary-bright)] flex items-center justify-center">
+              <ImageIcon className="w-4 h-4 text-[var(--hc-accent-soft)]" />
             </div>
             <div>
               <h3 className="text-sm font-bold text-slate-900">Galerie de médias</h3>
@@ -127,12 +127,12 @@ export function MediaGalleryModal({ onClose, onOpenConversation }: {
                       <img src={abs} alt={f.name || 'Image'} className="w-full h-full object-cover group-hover:scale-105 transition-transform" loading="lazy" />
                     ) : f.type === 'VIDEO' ? (
                       <div className="w-full h-full flex flex-col items-center justify-center gap-1 bg-slate-800">
-                        <Film className="w-6 h-6 text-[#FFE08A]" />
+                        <Film className="w-6 h-6 text-[var(--hc-accent-soft)]" />
                         <span className="text-[9px] text-white/70 truncate max-w-[80%]">{f.name || 'Vidéo'}</span>
                       </div>
                     ) : (
                       <div className="w-full h-full flex flex-col items-center justify-center gap-1 bg-slate-50">
-                        {f.type === 'AUDIO' ? <Music className="w-6 h-6 text-[#CFA63A]" /> : <FileText className="w-6 h-6 text-slate-400" />}
+                        {f.type === 'AUDIO' ? <Music className="w-6 h-6 text-[var(--hc-accent-deep)]" /> : <FileText className="w-6 h-6 text-slate-400" />}
                         <span className="text-[9px] text-slate-600 truncate max-w-[80%]">{f.name || 'Fichier'}</span>
                       </div>
                     )}
@@ -186,7 +186,7 @@ export function MediaGalleryModal({ onClose, onOpenConversation }: {
               <a
                 href={absoluteAttachmentUrl(lightboxFile.url)}
                 download={lightboxFile.name || undefined}
-                className="p-1.5 rounded-full bg-[#FFE08A] text-[#0A2A5E] hover:bg-[#CFA63A]"
+                className="p-1.5 rounded-full bg-[var(--hc-accent-soft)] text-[var(--hc-rail)] hover:bg-[var(--hc-accent-deep)]"
                 title="Télécharger"
               >
                 <Download className="w-4 h-4" />

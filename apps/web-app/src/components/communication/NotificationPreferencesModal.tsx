@@ -272,7 +272,7 @@ export default function NotificationPreferencesModal({
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[85vh] flex flex-col">
         {/* Header */}
-        <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-[#E6F4FF/5]0]">
+        <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-[var(--hc-primary-a08)]">
           <div>
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Bell className="w-4 h-4 text-[1677FF]" />
@@ -385,7 +385,7 @@ export default function NotificationPreferencesModal({
                       </div>
                       <button
                         onClick={() => unmute(m.conversationId)}
-                        className="text-[10px] px-2 py-1 bg-[#E6F4FF] text-[#0958D9] rounded font-semibold hover:bg-[#BAE0FF] flex-shrink-0 flex items-center gap-1"
+                        className="text-[10px] px-2 py-1 bg-[var(--hc-primary-a10)] text-[var(--hc-primary-deep)] rounded font-semibold hover:bg-[var(--hc-primary-a30)] flex-shrink-0 flex items-center gap-1"
                       >
                         <Bell className="w-3 h-3" /> Réactiver
                       </button>

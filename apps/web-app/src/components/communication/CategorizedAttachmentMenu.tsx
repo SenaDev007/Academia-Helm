@@ -201,7 +201,7 @@ export default function CategorizedAttachmentMenu({
       label: 'Documents',
       description: 'PDF, Word, Excel...',
       icon: <FileText className="w-6 h-6" />,
-      color: 'bg-[#1677FF]',
+      color: 'bg-[var(--hc-primary)]',
       iconColor: 'text-white',
       action: () => documentInputRef.current?.click(),
     },
@@ -231,7 +231,7 @@ export default function CategorizedAttachmentMenu({
       label: 'Programmer',
       description: 'Envoyer plus tard',
       icon: <Clock className="w-6 h-6" />,
-      color: 'bg-[#CFA63A]',
+      color: 'bg-[var(--hc-accent-deep)]',
       iconColor: 'text-white',
       action: () => {
         onClose();

@@ -47,32 +47,32 @@ export const faqData: FAQData = {
     ]
   },
   trial: {
-    title: "🧪 Free trial (3 jours)",
+    title: "🧪 Démarrage & 30 jours offerts",
     questions: [
       {
-        q: "Le free trial est-il gratuit ?",
-        a: "🧪 Oui. Le free trial est 100 % gratuit et dure 3 jours."
+        q: "Comment démarre Academia Helm ?",
+        a: "🧪 Après l'activation (frais uniques de 500 000 FCFA à la signature), vous bénéficiez de 30 jours d'exploitation réelle sans abonnement à payer."
       },
       {
-        q: "Que puis-je faire pendant le trial ?",
-        a: "🤖 Vous pouvez explorer toutes les fonctionnalités avec des données fictives, accompagné par ATLAS."
+        q: "Que puis-je faire pendant ces 30 jours ?",
+        a: "🤖 Vous exploitez la plateforme complète (27 modules) avec vos vraies données, accompagné par ATLAS."
       },
       {
         q: "Puis-je utiliser mes vraies données ?",
-        a: "🔒 Non. Le free trial est une démonstration guidée sans données réelles."
+        a: "🔒 Oui. Dès l'activation, vous travaillez sur vos vraies données : sous-domaine, modules complets, mode offline et accès aux IA."
       }
     ]
   },
   subscription: {
-    title: "💼 Souscription initiale",
+    title: "💼 Frais d'activation",
     questions: [
       {
-        q: "Pourquoi une souscription initiale ?",
-        a: "🚀 Elle permet l'activation réelle de votre établissement : données réelles, sous-domaine, modules complets, mode offline et accès aux IA. Le montant varie selon le plan (75 000 à 200 000 F CFA)."
+        q: "Pourquoi des frais d'activation ?",
+        a: "🚀 Ils permettent l'activation réelle de votre établissement : données réelles, sous-domaine, modules complets, mode offline et accès aux IA. Frais uniques de 500 000 FCFA, quel que soit le plan."
       },
       {
         q: "Est-ce payé une seule fois ?",
-        a: "✅ Oui. La souscription initiale est payée une seule fois à l'activation, quel que soit le plan."
+        a: "✅ Oui. Les frais d'activation (500 000 FCFA) sont payés une seule fois à la signature, quel que soit le plan."
       }
     ]
   },
@@ -84,8 +84,8 @@ export const faqData: FAQData = {
         a: "⏳ Après la souscription initiale, vous bénéficiez de 30 jours d'exploitation réelle sans abonnement à payer. L'abonnement commence après ces 30 jours."
       },
       {
-        q: "Quelle est la différence entre mensuel et annuel ?",
-        a: "💡 L'abonnement annuel offre 2 mois gratuits par rapport au mensuel."
+        q: "Comment fonctionne le cycle de facturation ?",
+        a: "💡 Facturation annuelle uniquement. Le montant annuel dépend de l'effectif : Helm Essentiel 50 000 (1–50 élèves), Helm Croissance 75 000 (51–150), Helm Performance 100 000 (151–400), Helm Institution 150 000 (401 et plus)."
       }
     ]
   },
@@ -94,11 +94,11 @@ export const faqData: FAQData = {
     questions: [
       {
         q: "J'ai 2 écoles, combien je paie ?",
-        a: "🏫🏫 Vous payez 25 000 F CFA par mois ou 250 000 F CFA par an."
+        a: "🏫🏫 L'activation est dégressive : 500 000 FCFA pour la 1re école, 425 000 (−15 %) pour la 2e, 400 000 (−20 %) pour la 3e, 375 000 (−25 %) pour la 4e. Les frais annuels restent au tarif plein pour chaque école, selon sa tranche d'effectif."
       },
       {
         q: "J'ai 3 écoles ou plus, comment ça fonctionne ?",
-        a: "📄 Vous passez automatiquement en mode « Sur devis » avec une offre personnalisée."
+        a: "📄 Jusqu'à 4 écoles, le barème d'activation dégressif s'applique automatiquement (500 000 / 425 000 / 400 000 / 375 000 FCFA). À partir de 5 écoles, tarification négociée avec une offre personnalisée."
       }
     ]
   },

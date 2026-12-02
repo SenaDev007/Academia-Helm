@@ -33,6 +33,22 @@ function getTenantIdFromCookie(): string | null {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
+// ⭐ 2026-12-02 (batch 208, retour promoteur) — le catalogue officiel parle
+// « Helm Essentiel / Croissance / Performance / Institution » : on ne doit
+// JAMAIS afficher le code interne SEED/GROW/LEAD/NETWORK à l'école.
+const PLAN_DISPLAY_NAMES: Record<string, string> = {
+  SEED: 'Helm Essentiel',
+  GROW: 'Helm Croissance',
+  LEAD: 'Helm Performance',
+  NETWORK: 'Helm Institution',
+};
+
+function planDisplayName(plan?: string | null): string {
+  if (!plan) return '—';
+  const upper = plan.toUpperCase();
+  return PLAN_DISPLAY_NAMES[upper] || plan;
+}
+
 interface SubscriptionStatus {
   status: string;
   currentPeriodEnd?: string;
@@ -320,7 +336,7 @@ export default function BillingPage() {
             <div className="grid grid-cols-2 gap-4 text-sm">
               <div>
                 <span className="text-slate-400 font-medium">Plan</span>
-                <p className="font-bold text-slate-700">{subStatus.plan || '—'}</p>
+                <p className="font-bold text-slate-700">{planDisplayName(subStatus.plan)}</p>
               </div>
               <div>
                 <span className="text-slate-400 font-medium">Cycle de facturation</span>

@@ -90,7 +90,7 @@ const PRODUCT_KNOWLEDGE = {
         target: 'Petites écoles (1-50 élèves)',
         activationFee: 500000, // one-shot, à la signature (uniforme)
         annual: 50000, // frais annuels (contrat Article 4)
-        yearOneTotal: 350000, // activation + annuel
+        yearOneTotal: 550000, // activation + annuel
         currency: 'FCFA',
         highlights: ['Idéal pour démarrer', '21 modules métier + 6 complémentaires inclus', '3 agents IA (ORION, SARA, ATLAS)', 'Support dédié'],
         monthlyEquivalent: 'Moins de 4 200 FCFA/mois',
@@ -100,7 +100,7 @@ const PRODUCT_KNOWLEDGE = {
         target: 'Écoles en croissance (51-150 élèves)',
         activationFee: 500000,
         annual: 75000,
-        yearOneTotal: 375000,
+        yearOneTotal: 575000,
         currency: 'FCFA',
         recommended: true,
         highlights: ['Le plus populaire', '21 modules métier + 6 complémentaires inclus', '3 agents IA (ORION, SARA, ATLAS)', 'Support prioritaire', 'Formation avancée'],
@@ -111,7 +111,7 @@ const PRODUCT_KNOWLEDGE = {
         target: 'Grands établissements (151-400 élèves)',
         activationFee: 500000,
         annual: 100000,
-        yearOneTotal: 400000,
+        yearOneTotal: 600000,
         currency: 'FCFA',
         highlights: ['Pour les leaders', '21 modules métier + 6 complémentaires inclus', '3 agents IA (ORION, SARA, ATLAS)', 'Support VIP', 'Formation complète', 'Consultant dédié'],
         monthlyEquivalent: 'Moins de 8 330 FCFA/mois',
@@ -121,7 +121,7 @@ const PRODUCT_KNOWLEDGE = {
         target: 'Réseau multi-campus (401+ élèves)',
         activationFee: 500000,
         annual: 150000,
-        yearOneTotal: 450000,
+        yearOneTotal: 650000,
         currency: 'FCFA',
         highlights: ['Multi-campus', '21 modules métier + 6 complémentaires inclus', '3 agents IA (ORION, SARA, ATLAS)', 'Account manager dédié', 'SLA personnalisé', 'API avancée'],
         monthlyEquivalent: 'Moins de 12 500 FCFA/mois',

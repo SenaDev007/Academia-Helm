@@ -9,6 +9,14 @@ import { SettingsHistoryService } from './settings-history.service';
  * SERVICE FACTURATION SaaS
  * ============================================================================
  * Gestion des paramètres d'abonnement et de facturation pour le tenant
+ *
+ * ⭐ 2026-12-02 (batch 208, retour promoteur) — « les vraies tarifications sont
+ * celles de la page /tarification » : ce service ne doit PLUS présenter
+ * l'ancien catalogue (tables legacy SubscriptionPlan « Plan Mensuel - 1 École »
+ * 15 000/mois · 150 000/an, 2 écoles 25 000/250 000…). Source de vérité :
+ * pricing_plans (Helm Essentiel 50k · Croissance 75k · Performance 100k ·
+ * Institution 150k/an, activation 500 000 uniforme, annuel uniquement) et
+ * HelmSubscription (statut/montant réels, alignés batch 206/207).
  */
 @Injectable()
 export class BillingSettingsService {
@@ -18,52 +26,122 @@ export class BillingSettingsService {
   ) {}
 
   /**
-   * Récupère l'abonnement actuel du tenant
+   * Grille tarifaire officielle (pricing_plans — même source que la page
+   * /tarification du site et l'onboarding signup).
+   */
+  private async getOfficialPlans() {
+    return this.prisma.pricingPlan.findMany({
+      where: { isActive: true },
+      orderBy: { sortOrder: 'asc' },
+    });
+  }
+
+  /**
+   * Récupère l'abonnement actuel du tenant.
+   * Les champs décisionnels (plan, statut, cycle, montant) viennent de
+   * HelmSubscription — la table legacy `subscriptions` ne sert qu'à
+   * l'historique (factures legacy, dates de départ).
    */
   async getSubscription(tenantId: string) {
-    const subscription = await this.prisma.subscription.findUnique({
-      where: { tenantId },
-      include: {
-        subscriptionPlan: true,
-        invoices: {
-          orderBy: { issueDate: 'desc' },
-          take: 10,
+    const [subscription, helm, plans] = await Promise.all([
+      this.prisma.subscription.findUnique({
+        where: { tenantId },
+        include: {
+          subscriptionPlan: true,
+          invoices: {
+            orderBy: { issueDate: 'desc' },
+            take: 10,
+          },
         },
-      },
-    });
+      }),
+      this.prisma.helmSubscription.findUnique({ where: { tenantId } }),
+      this.getOfficialPlans(),
+    ]);
 
-    if (!subscription) {
+    const official = plans.find((p) => p.code === (helm?.plan ?? subscription?.plan));
+
+    // Cas 1 — aucune trace du tenant : null (front affiche « souscrivez »)
+    if (!subscription && !helm) {
       return null;
     }
 
+    // Cas 2 — HelmSubscription seule (écoles onboarding récentes, ex. CSPEB)
+    if (!subscription && helm) {
+      return {
+        id: helm.id,
+        plan: helm.plan,
+        planDetails: official
+          ? { code: official.code, name: official.name, yearlyPrice: official.yearlyAmount, monthlyPrice: null, initialFee: official.initialFee, studentMin: official.studentMin, studentMax: official.studentMax }
+          : null,
+        status: helm.status,
+        billingCycle: helm.billingCycle,
+        amount: helm.annualAmount ?? helm.monthlyAmount ?? 0,
+        currency: 'XOF',
+        startDate: helm.createdAt,
+        endDate: null,
+        trialEndsAt: null,
+        nextPaymentDueAt: helm.currentPeriodEnd,
+        currentPeriodStart: null,
+        currentPeriodEnd: helm.currentPeriodEnd,
+        autoRenew: false,
+        bilingualEnabled: helm.bilingualEnabled,
+        schoolsCount: null,
+        recentInvoices: [],
+      };
+    }
+
+    // Cas 3 — legacy présente : on SURCHARGE les champs décisionnels avec
+    // HelmSubscription/pricing_plans (l'école ne doit JAMAIS voir un ancien
+    // montant « GROW 100 000 TRIAL » alors que HelmSubscription dit
+    // NETWORK 150 000 ACTIVE).
+    const effectivePlan = helm?.plan ?? subscription.plan;
+    const officialPlan = official ?? null;
     return {
       id: subscription.id,
-      plan: subscription.plan,
-      planDetails: subscription.subscriptionPlan,
-      status: subscription.status,
-      billingCycle: subscription.billingCycle,
-      amount: subscription.amount,
+      plan: effectivePlan,
+      planDetails: officialPlan
+        ? { code: officialPlan.code, name: officialPlan.name, yearlyPrice: officialPlan.yearlyAmount, monthlyPrice: null, initialFee: officialPlan.initialFee, studentMin: officialPlan.studentMin, studentMax: officialPlan.studentMax }
+        : subscription.subscriptionPlan,
+      status: helm?.status ?? subscription.status,
+      billingCycle: helm?.billingCycle ?? subscription.billingCycle,
+      amount: helm ? (helm.annualAmount ?? helm.monthlyAmount ?? subscription.amount) : subscription.amount,
       currency: subscription.currency,
       startDate: subscription.startDate,
       endDate: subscription.endDate,
       trialEndsAt: subscription.trialEndsAt,
-      nextPaymentDueAt: subscription.nextPaymentDueAt,
+      nextPaymentDueAt: helm?.currentPeriodEnd ?? subscription.nextPaymentDueAt,
       currentPeriodStart: subscription.currentPeriodStart,
-      currentPeriodEnd: subscription.currentPeriodEnd,
+      currentPeriodEnd: helm?.currentPeriodEnd ?? subscription.currentPeriodEnd,
       autoRenew: subscription.autoRenew,
-      bilingualEnabled: subscription.bilingualEnabled,
+      bilingualEnabled: helm?.bilingualEnabled ?? subscription.bilingualEnabled,
       schoolsCount: subscription.schoolsCount,
       recentInvoices: subscription.invoices,
     };
   }
 
   /**
-   * Récupère tous les plans d'abonnement disponibles
+   * Récupère tous les plans d'abonnement disponibles.
+   * ⭐ Catalogue OFFICIEL (pricing_plans) — l'ancien catalogue legacy
+   * (« Plan Mensuel - 1 École », « 2 Écoles 25 000/250 000 »…) ne doit plus
+   * être proposé au changement de plan.
    */
   async getAvailablePlans() {
-    return this.prisma.subscriptionPlan.findMany({
-      orderBy: { monthlyPrice: 'asc' },
-    });
+    const plans = await this.getOfficialPlans();
+    return plans.map((p) => ({
+      id: p.id,
+      code: p.code,
+      name: p.name,
+      // Annuel uniquement (contrat Article 4) — plus d'option mensuelle
+      monthlyPrice: null,
+      yearlyPrice: p.yearlyAmount,
+      initialFee: p.initialFee,
+      studentMin: p.studentMin,
+      studentMax: p.studentMax,
+      maxSchools: p.studentMax == null ? null : 1,
+      bilingualAllowed: true,
+      isPopular: p.isPopular,
+      features: p.features,
+    }));
   }
 
   /**
@@ -152,7 +230,11 @@ export class BillingSettingsService {
   }
 
   /**
-   * Change de plan d'abonnement
+   * Change de plan d'abonnement.
+   * ⭐ 2026-12-02 (batch 208) — validation contre pricing_plans (catalogue
+   * officiel /tarification) au lieu de l'ancienne table subscription_plans ;
+   * MAJ de HelmSubscription (source opérationnelle) ET de la ligne legacy
+   * (cohérence) ; cycle forcé ANNUAL (Article 4 — plus de mensuel).
    */
   async changePlan(
     tenantId: string,
@@ -161,13 +243,17 @@ export class BillingSettingsService {
     ipAddress?: string,
     userAgent?: string,
   ) {
-    const newPlan = await this.prisma.subscriptionPlan.findUnique({
-      where: { code: newPlanCode },
+    const newPlan = await this.prisma.pricingPlan.findFirst({
+      where: { code: newPlanCode, isActive: true },
     });
 
     if (!newPlan) {
-      throw new NotFoundException(`Plan "${newPlanCode}" non trouvé`);
+      throw new NotFoundException(`Plan "${newPlanCode}" non trouvé dans le catalogue officiel`);
     }
+    if (newPlan.code === 'BILINGUAL') {
+      throw new BadRequestException('L\'option bilingue est un add-on, pas un plan');
+    }
+    const newAmount = newPlan.yearlyAmount ?? 0;
 
     const existing = await this.prisma.subscription.findUnique({
       where: { tenantId },
@@ -179,25 +265,56 @@ export class BillingSettingsService {
 
     const oldPlan = existing.plan;
 
-    const isMonthly = existing.billingCycle === 'MONTHLY';
-    const newAmount = isMonthly ? newPlan.monthlyPrice : newPlan.yearlyPrice;
-
     const updated = await this.prisma.subscription.update({
       where: { tenantId },
       data: {
         ...prismaUpdateDefaults(),
-        plan: newPlan.name,
+        plan: newPlan.code,
         planId: newPlan.id,
+        billingCycle: 'YEARLY',
         amount: newAmount,
       },
     });
+
+    // HelmSubscription = source opérationnelle (suspensions, upgrades,
+    // vérificateur d'effectif, bandeaux) — maintenue en cohérence.
+    const helm = await this.prisma.helmSubscription.findUnique({ where: { tenantId } });
+    if (helm) {
+      await this.prisma.helmSubscription.update({
+        where: { tenantId },
+        data: {
+          plan: newPlan.code as any,
+          annualAmount: newAmount,
+          monthlyAmount: null,
+          billingCycle: 'ANNUAL',
+          pendingUpgradePlan: null,
+          upgradeGraceEnd: null,
+        },
+      });
+      await this.prisma.billingEvent.create({
+        data: {
+          ...prismaCreateNoUpdatedAt(),
+          tenantId,
+          subscriptionId: helm.id,
+          type: BillingEventType.ADJUSTMENT,
+          amount: newAmount,
+          channel: 'SYSTEM',
+          description: `Changement de plan vers ${newPlan.name} (${newAmount.toLocaleString('fr-FR')} FCFA/an)`,
+          metadata: {
+            oldPlan,
+            newPlan: newPlan.name,
+            changedBy: userId,
+          },
+        },
+      });
+    }
 
     await this.historyService.logSettingChange(
       tenantId,
       updated.id,
       'subscription.plan',
       'billing',
-      { plan: { old: oldPlan, new: newPlan.name } },
+      { plan: { old: oldPlan, new: newPlan.code } },
       userId,
       ipAddress,
       userAgent,
@@ -268,11 +385,18 @@ export class BillingSettingsService {
       where: { tenantId, isEnabled: true },
     });
 
-    const subscription = await this.prisma.subscription.findUnique({
-      where: { tenantId },
-    });
+    const [subscription, helm] = await Promise.all([
+      this.prisma.subscription.findUnique({
+        where: { tenantId },
+      }),
+      this.prisma.helmSubscription.findUnique({ where: { tenantId } }),
+    ]);
 
-    let baseAmount = subscription?.amount || 0;
+    // ⭐ Montant de base = frais annuels RÉELS (HelmSubscription) — jamais un
+    //    montant legacy périmé du type « GROW 100 000 ».
+    let baseAmount = helm
+      ? (helm.annualAmount ?? helm.monthlyAmount ?? 0)
+      : subscription?.amount || 0;
     let additionalCost = 0;
     const featuresCosts: { feature: string; cost: number }[] = [];
 

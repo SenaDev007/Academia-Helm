@@ -62,7 +62,7 @@ const QUICK_REPLIES: QuickReply[] = [
 
 const WELCOME_MESSAGE = `👋 Bonjour ! Je suis **SARA**, l'assistante IA d'Academia Helm.
 
-Je peux vous renseigner sur nos 4 plans du contrat d'abonnement (Helm Essentiel, Croissance, Performance, Institution — à partir de 50 000 FCFA/an, frais d'activation 500 000 FCFA), les 21 modules métier + 6 modules complémentaires, le free trial guidé, ou organiser une démonstration pour votre école.
+Je peux vous renseigner sur nos 4 plans du contrat d'abonnement (Helm Essentiel, Croissance, Performance, Institution — à partir de 50 000 FCFA/an, frais d'activation 500 000 FCFA), les 21 modules métier + 6 modules complémentaires, les 30 jours d'exploitation offerts après activation, ou organiser une démonstration pour votre école.
 
 Comment puis-je vous aider aujourd'hui ? 😊`;
 
@@ -365,7 +365,7 @@ export default function SupportChatWidget() {
       }
       
       return {
-        answer: `${greeting} ! 😊\n\nJe suis Sarah, votre conseillère Academia Helm. Je suis là pour répondre à toutes vos questions : tarification, essai gratuit, fonctionnalités, et bien plus.\n\nComment puis-je vous aider aujourd'hui ?`,
+        answer: `${greeting} ! 😊\n\nJe suis Sarah, votre conseillère Academia Helm. Je suis là pour répondre à toutes vos questions : tarification, activation, 30 jours offerts, fonctionnalités, et bien plus.\n\nComment puis-je vous aider aujourd'hui ?`,
         closing: undefined, // Pas de closing sur les salutations
         intentId: 'greeting'
       };
@@ -794,7 +794,7 @@ Nous vous recontacterons sous 24h ! 😊`,
 
 Vous pouvez aussi utiliser les boutons ci-dessous pour accéder rapidement aux informations :
 • 📌 Tarification & abonnements
-• 🧪 Free trial (3 jours)
+• 🧪 Démarrage & 30 jours offerts
 • 💳 Paiement & Fedapay
 • 🏫 Groupes scolaires
 • 📊 Fonctionnalités & modules

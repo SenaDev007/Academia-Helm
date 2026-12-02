@@ -14171,7 +14171,7 @@ model PricingConfig {
 ///   - Tranches d'élèves : 1-50, 51-150, 151-400, 401+
 ///   - Frais d'activation uniques : 500 000 FCFA (uniforme — révision tarifaire, ex 300 000)
 ///   - Facturation annuelle uniquement (plus d'option mensuelle)
-///   - Add-on bilingue FR/EN : 50 000 FCFA/an
+///   - Add-on bilingue FR/EN : 100 000 FCFA/an
 ///   - Add-on BILINGUAL : plan code 'BILINGUAL' pour l'option bilingue
 model PricingPlan {
   id               String   @id @default(uuid())
@@ -14181,11 +14181,11 @@ model PricingPlan {
   description      String?
   studentMin       Int      @default(0) // 1
   studentMax       Int? // 50 (null = illimité)
-  initialFee       Int      @default(0) // 300 000 FCFA (frais d'activation uniformes — Article 4)
+  initialFee       Int      @default(0) // 500 000 FCFA (frais d'activation uniformes — Article 4)
   monthlyAmount    Int? // null = plus d'option mensuelle (contrat en annuel uniquement)
   yearlyAmount     Int? // 50000 à 150000 FCFA/an selon le plan
   bilingualMonthly Int? // null = plus d'option mensuelle (contrat en annuel uniquement)
-  bilingualYearly  Int? // 50000 FCFA/an (option bilingue — Article 4)
+  bilingualYearly  Int? // 100 000 FCFA/an (option bilingue — Article 4)
   features         String? // JSON array de strings
   isPopular        Boolean  @default(false) // badge "Populaire" sur la page tarification
   isActive         Boolean  @default(true)

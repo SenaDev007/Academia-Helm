@@ -51,6 +51,29 @@ import { PlatformImage } from '@/components/media/PlatformImage';
 import { SchoolGeolocationSettings } from '@/components/settings/SchoolGeolocationSettings';
 import { MultiSchoolSettingsSection } from '@/components/settings/MultiSchoolSettingsSection';
 
+// ⭐ 2026-12-02 (batch 208, retour promoteur) — catalogue officiel :
+// jamais afficher le code interne SEED/GROW/LEAD/NETWORK à l'école.
+const PLAN_DISPLAY_NAMES: Record<string, string> = {
+  SEED: 'Helm Essentiel',
+  GROW: 'Helm Croissance',
+  LEAD: 'Helm Performance',
+  NETWORK: 'Helm Institution',
+};
+
+function planDisplayName(plan?: string | null): string {
+  if (!plan) return 'N/A';
+  const upper = String(plan).toUpperCase();
+  return PLAN_DISPLAY_NAMES[upper] || plan;
+}
+
+/** Tranche d'effectif lisible (ex : « 51 à 150 élèves ») */
+function planStudentRange(plan: { studentMin?: number; studentMax?: number | null }): string | null {
+  if (plan.studentMin == null && plan.studentMax == null) return null;
+  const min = plan.studentMin ?? 1;
+  if (plan.studentMax == null) return `${min} élèves et plus`;
+  return `${min} à ${plan.studentMax} élèves`;
+}
+
 /** Format d’affichage des dates d’année scolaire (conforme calendrier officiel, évite décalage timezone) */
 function toInputDate(date: Date | string | null | undefined): string {
   if (date == null) return '';
@@ -5853,7 +5876,7 @@ export default function SettingsPage() {
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div className="p-4 bg-blue-50 rounded-lg border border-blue-200">
                       <p className="text-sm text-blue-600 font-medium">Plan actuel</p>
-                      <p className="text-2xl font-bold text-blue-800">{billingSettings.plan || 'N/A'}</p>
+                      <p className="text-2xl font-bold text-blue-800">{billingSettings.planDetails?.name || planDisplayName(billingSettings.plan)}</p>
                     </div>
                     <div className="p-4 bg-green-50 rounded-lg border border-green-200">
                       <p className="text-sm text-green-600 font-medium">Statut</p>
@@ -5925,14 +5948,21 @@ export default function SettingsPage() {
                           >
                             <h5 className="font-semibold text-gray-800">{plan.name}</h5>
                             <p className="text-2xl font-bold text-gray-900 mt-2">
-                              {formatCurrency(plan.monthlyPrice)} <span className="text-sm font-normal">/mois</span>
+                              {plan.yearlyPrice != null
+                                ? `${formatCurrency(plan.yearlyPrice)}`
+                                : 'Sur devis'}
+                              {plan.yearlyPrice != null && <span className="text-sm font-normal"> /an</span>}
                             </p>
-                            <p className="text-sm text-gray-600 mt-1">
-                              ou {formatCurrency(plan.yearlyPrice)}/an
-                            </p>
+                            {plan.yearlyPrice != null && (
+                              <p className="text-sm text-gray-600 mt-1">
+                                + activation {formatCurrency(plan.initialFee ?? 500000)} (uniques)
+                              </p>
+                            )}
+                            {planStudentRange(plan) && (
+                              <p className="text-xs text-gray-500 mt-0.5">{planStudentRange(plan)}</p>
+                            )}
                             <ul className="mt-3 text-sm text-gray-600 space-y-1">
-                              <li>• Max {plan.maxSchools} école(s)</li>
-                              {plan.bilingualAllowed && <li>• Option bilingue incluse</li>}
+                              {plan.bilingualAllowed && <li>• Option bilingue incluse (100 000 FCFA/an)</li>}
                             </ul>
                             {billingSettings.planDetails?.code !== plan.code && (
                               <button

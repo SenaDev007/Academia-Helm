@@ -498,6 +498,10 @@ export class SubscriptionLifecycleService {
         text: subject,
         recipientType: 'TEACHER',
         triggeredBy: 'AUTOMATION',
+        // ⭐ 2026-12-02 (batch 207) — notification PLATEFORME → enseignant
+        // abonné (Helm Enseignant) : Resend — le tenant enseignant n'a de
+        // toute façon pas de SMTP d'école configuré.
+        platformOrigin: true,
         relatedEntityType: 'HelmSubscription',
         relatedEntityId: sub.id,
       });
@@ -585,6 +589,9 @@ export class SubscriptionLifecycleService {
           text: emailContent.text,
           recipientType: 'STAFF',
           triggeredBy: 'AUTOMATION',
+          // ⭐ 2026-12-02 (batch 207) — notification PLATEFORME → école
+          // tenante : Resend, pas le SMTP de l'école.
+          platformOrigin: true,
           relatedEntityType: 'HelmSubscription',
           relatedEntityId: sub.id,
         });

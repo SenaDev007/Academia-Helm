@@ -102,6 +102,17 @@ export interface CategorizedEmailRequest {
    */
   levelCategory?: 'MATERNAL_PRIMARY' | 'SECONDARY';
 
+  /**
+   * ⭐ 2026-12-02 (retour promoteur batch 207) — E-MAIL PLATEFORME → ABONNÉ :
+   * true quand c'est ACADEMIA HELM qui s'adresse à son abonné (école tenante
+   * ou enseignant) au sujet de SON ABONNEMENT — notifications d'upgrade de
+   * plan, rappels d'expiration, rappels de renouvellement, suspensions.
+   * Ces e-mails partent via RESEND (la messagerie de la plateforme) : ce
+   * n'est PAS l'école qui s'envoie un e-mail à elle-même via son propre SMTP.
+   * La catégorisation métier (category FINANCE…) et l'EmailLog sont conservés.
+   */
+  platformOrigin?: boolean;
+
   // Reply-to
   enableReplyTracking?: boolean; // Default: true si Volet 2 activé
   /**

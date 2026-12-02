@@ -720,6 +720,10 @@ ${after}
         text: subject,
         recipientType: 'TEACHER',
         triggeredBy: 'AUTOMATION',
+        // ⭐ 2026-12-02 (batch 207) — notification PLATEFORME → enseignant
+        // abonné (Helm Enseignant) : Resend — le tenant enseignant n'a pas
+        // de SMTP d'école configuré.
+        platformOrigin: true,
         relatedEntityType: 'HelmSubscription',
         relatedEntityId: params.subscriptionId,
       });
@@ -776,6 +780,10 @@ ${after}
       text: subject,
       recipientType: 'TEACHER',
       triggeredBy: 'AUTOMATION',
+      // ⭐ 2026-12-02 (batch 207) — notification PLATEFORME → enseignant
+      // abonné (Helm Enseignant) : Resend — le tenant enseignant n'a pas
+      // de SMTP d'école configuré.
+      platformOrigin: true,
       relatedEntityType: 'HelmInvoice',
       relatedEntityId: invoice.invoiceNumber ?? undefined,
     });
@@ -1358,6 +1366,10 @@ ${provisioned?.teacherMatricule ? `<p style="margin:4px 0 0;">Matricule : ${prov
       text: subject,
       recipientType: 'TEACHER',
       triggeredBy: 'AUTOMATION',
+      // ⭐ 2026-12-02 (batch 207) — notification PLATEFORME → enseignant
+      // abonné (Helm Enseignant) : Resend — le tenant enseignant n'a pas
+      // de SMTP d'école configuré.
+      platformOrigin: true,
       relatedEntityType: 'TeacherOnboardingDraft',
     });
   }

@@ -218,17 +218,27 @@ export class PedagogyPrismaService {
       throw new NotFoundException(`ClassSubject with ID ${data.classSubjectId} not found`);
     }
 
-    // Vérifier l'unicité
+    // Vérifier l'unicité — ⭐ 2026-12-02 (batch 207, retour promoteur) :
+    // l'unicité porte désormais sur le COUPLE (enseignant, matière) PAR
+    // SECTION PHYSIQUE (classId) : un enseignant de matière — typiquement au
+    // secondaire — PEUT être affecté à la même matière dans PLUSIEURS classes
+    // (6e A, 6e B, 5e A…), comme un titulaire peut l'être dans plusieurs
+    // sections. Seul le doublon EXACT (même enseignant + même matière + même
+    // section + même année) est refusé. L'index unique en base suit la même
+    // règle (teacherId, classSubjectId, classId, academicYearId).
     const existing = await this.prisma.teacherClassAssignment.findFirst({
       where: {
         teacherId: data.teacherId,
         classSubjectId: data.classSubjectId,
+        classId: data.classId || null,
         academicYearId: data.academicYearId,
       },
     });
 
     if (existing) {
-      throw new BadRequestException('Teacher class assignment already exists');
+      throw new BadRequestException(
+        'Cet enseignant est déjà affecté à cette matière pour cette classe/section.',
+      );
     }
 
     return this.prisma.teacherClassAssignment.create({

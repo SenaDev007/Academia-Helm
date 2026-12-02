@@ -8245,7 +8245,12 @@ model TeacherClassAssignment {
   teacher        Teacher      @relation(fields: [teacherId], references: [id], onDelete: Cascade)
   tenant         Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-  @@unique([teacherId, classSubjectId, academicYearId])
+  /// ⭐ 2026-12-02 (batch 207) — l'unicité inclut la SECTION (classId) : un
+  /// enseignant de matière peut être affecté à la même matière dans plusieurs
+  /// classes/sections (ex : Français en 6e A, 6e B et 5e A) — retour promoteur.
+  /// Les lignes legacy classId NULL restent distinctes entre elles (NULL ≠ NULL
+  /// en PostgreSQL) ; le doublon exact est bloqué côté service.
+  @@unique([teacherId, classSubjectId, classId, academicYearId])
   @@index([tenantId, academicYearId])
   @@index([teacherId])
   @@index([classSubjectId])

@@ -330,6 +330,13 @@ export class CentralEmailService {
    * + le tracking du module Communication, mais route l'envoi physique via le
    * service central. Système → Resend ; école → SMTP (erreur si non configuré).
    *
+   * ⭐ 2026-12-02 (batch 207, retour promoteur) — `platformOrigin: true` :
+   * e-mail envoyé PAR Academia Helm À son abonné (upgrade de plan, rappels
+   * d'expiration/renouvellement, suspension enseignant). Même voie que les
+   * e-mails système : RESEND plateforme, hors file, hors plafond — ce n'est
+   * pas l'école qui s'envoie l'e-mail via son propre SMTP. La catégorisation
+   * métier (FINANCE…) et l'EmailLog du module Communication sont conservés.
+   *
    * @returns 'sent' | 'queued' | 'deferred' | 'failed' pour que l'appelant
    * marque l'EmailLog (SENT / PENDING / FAILED) en conséquence.
    */
@@ -354,10 +361,21 @@ export class CentralEmailService {
     triggeredByUserId?: string;
     /** ⭐ 2026-11-26 — connexion Google du NIVEAU (double identité par niveau scolaire). */
     levelCategory?: EmailLevelCategory181;
+    /** ⭐ 2026-12-02 — e-mail PLATEFORME → abonné : transport Resend. */
+    platformOrigin?: boolean;
   }): Promise<'sent' | 'queued' | 'deferred' | 'failed'> {
     const isSystem = params.category === 'SYSTEM';
+    // ⭐ 2026-12-02 — les notifications d'abonnement (upgrade, expiration,
+    // renouvellement, suspension) sont des e-mails PLATEFORME → abonné :
+    // Resend, jamais le SMTP de l'école.
+    const isPlatformToSubscriber = isSystem || params.platformOrigin === true;
 
-    if (isSystem) {
+    if (isPlatformToSubscriber) {
+      if (params.platformOrigin) {
+        this.logger.log(
+          `E-mail plateforme→abonné (module ${params.module || '?'}, tenant ${params.tenantId}) : envoi via Resend, hors SMTP école.`,
+        );
+      }
       try {
         const result = await this.platformEmail.sendEmail({
           to: params.to,

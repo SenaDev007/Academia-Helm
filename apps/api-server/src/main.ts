@@ -449,6 +449,30 @@ async function bootstrap() {
     }
     logger.log('Tenant website pole sections table ensured');
 
+    // ─── Ensure teacher_class_assignments multi-classes par matière (batch 207) ──
+    // ⭐ 2026-12-02 (retour promoteur) : un enseignant de matière — typiquement
+    // au secondaire — peut être affecté à la MÊME matière dans PLUSIEURS
+    // classes/sections (ex : Français en 6e A, 6e B et 5e A). L'ancien index
+    // unique (teacherId, classSubjectId, academicYearId) — SANS la section —
+    // bloquait toute deuxième classe de la même matière (« Teacher class
+    // assignment already exists »). Il est remplacé par un index incluant la
+    // section physique (classId) : seul le doublon exact
+    // (enseignant + matière + section + année) est refusé. Idempotent :
+    // DROP IF EXISTS + CREATE UNIQUE INDEX IF NOT EXISTS. Les lignes existantes
+    // restent uniques (l'index à 4 colonnes est moins contraint que l'ancien).
+    const teacherAssignmentIndexStatements = [
+      `DROP INDEX IF EXISTS "teacher_class_assignments_teacherId_classSubjectId_academic_key"`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "teacher_class_assignments_teacherId_classSubjectId_classId_academicYearId_key" ON "teacher_class_assignments"("teacherId", "classSubjectId", "classId", "academicYearId")`,
+    ];
+    for (const stmt of teacherAssignmentIndexStatements) {
+      try {
+        await prisma.$executeRawUnsafe(stmt);
+      } catch (e: any) {
+        logger.warn(`Teacher assignment index statement warning: ${e.message}`);
+      }
+    }
+    logger.log('teacher_class_assignments multi-classes index ensured');
+
     // ─── Ensure pedagogy + discipline + risk-score tables exist (idempotent) ──
     // These tables may not be created by prisma migrate deploy if migrations
     // weren't applied. CREATE TABLE IF NOT EXISTS is idempotent.

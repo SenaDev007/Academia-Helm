@@ -562,6 +562,11 @@ export class StudentCountVerifierService {
           recipientType: 'STAFF',
           recipientId: promoter.id,
           triggeredBy: 'AUTOMATION',
+          // ⭐ 2026-12-02 (batch 207, retour promoteur) — c'est ACADEMIA HELM
+          // qui notifie l'école tenante de son upgrade de plan : envoi via
+          // RESEND (messagerie plateforme), PAS le SMTP de l'école (l'école
+          // ne s'envoie pas un e-mail à elle-même).
+          platformOrigin: true,
           ...(subscriptionId ? { relatedEntityId: subscriptionId, relatedEntityType: 'HelmSubscription' } : {}),
         });
         this.logger.log(`Upgrade notification email sent to ${promoter.email} for ${schoolName}`);

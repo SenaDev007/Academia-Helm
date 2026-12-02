@@ -938,6 +938,11 @@ export class EmailService {
             triggeredByUserId: request.triggeredByUserId,
             // ⭐ 2026-11-26 — connexion Google du NIVEAU (double identité).
             levelCategory: request.levelCategory,
+            // ⭐ 2026-12-02 (batch 207) — e-mail PLATEFORME → abonné (upgrade
+            // de plan, rappels d'abonnement…) : transport Resend, pas le SMTP
+            // de l'école. Décision promoteur : « C'est Academia HELM qui
+            // envoie le mail de upgrades aux écoles tenantes. »
+            platformOrigin: request.platformOrigin,
           });
 
         if (outcome === 'sent') {
@@ -949,8 +954,13 @@ export class EmailService {
           // le dispatcher de la file le marquera à l'issue réelle.
           return { success: true, logId };
         }
-        await this._emailLogService.markAsFailed(logId, 'Envoi via le SMTP de l\'école échoué (voir Paramètres, onglet E-mail).');
-        return { success: false, logId, error: 'Envoi via le SMTP de l\'école échoué (voir Paramètres, onglet E-mail).' };
+        // ⭐ 2026-12-02 — message adapté au transport : les e-mails
+        // platformOrigin partent par Resend (pas le SMTP de l'école).
+        const failMsg = request.platformOrigin
+          ? "Échec de l'envoi via la messagerie Academia Helm (Resend)."
+          : 'Envoi via le SMTP de l\'école échoué (voir Paramètres, onglet E-mail).';
+        await this._emailLogService.markAsFailed(logId, failMsg);
+        return { success: false, logId, error: failMsg };
       } catch (err: any) {
         try {
           await this._emailLogService.markAsFailed(logId, err?.message);

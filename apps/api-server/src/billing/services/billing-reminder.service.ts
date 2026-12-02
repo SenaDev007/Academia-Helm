@@ -416,6 +416,9 @@ export class BillingReminderService {
           recipientType: 'STAFF',
           recipientId: promoter.id,
           triggeredBy: 'AUTOMATION',
+          // ⭐ 2026-12-02 (batch 207) — notification PLATEFORME → école
+          // tenante : Resend, pas le SMTP de l'école.
+          platformOrigin: true,
           relatedEntityId: subscription.id,
           relatedEntityType: 'Subscription',
         });

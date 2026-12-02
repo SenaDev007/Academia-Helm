@@ -107,6 +107,8 @@ export default function SchoolSearch({
 
   const getSchoolTypeLabel = (type?: string) => {
     switch (type?.toUpperCase()) {
+      case 'MATERNELLE':
+        return 'Maternelle';
       case 'PRIMAIRE':
         return 'Primaire';
       case 'SECONDAIRE':

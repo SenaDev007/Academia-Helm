@@ -1113,13 +1113,19 @@ export class OnboardingService {
         const slug = subdomain;
 
         // Créer le tenant — nom réel de l'école (annexe déclarée ou fallback)
+        // ⭐ Décision promoteur 02/12/2026 : type uniforme 'SCHOOL' pour TOUTES
+        //    les écoles (maternelle seule, primaire seul, secondaire seul ou
+        //    tout à la fois). Le « type d'établissement » déclaré (draft.schoolType)
+        //    ne sert plus QUE à pré-remplir les niveaux scolaires ci-dessous —
+        //    il n'est PLUS stocké dans Tenant.type (fin des mixte/maternelle/
+        //    primaire/secondaire qui cassaient les filtres type='SCHOOL').
         const tenant = await tx.tenant.create({
           data: {
             name: i === 0 ? draft.schoolName : annexName(i),
             slug,
             subdomain,
             countryId: country.id,
-            type: draft.schoolType,
+            type: 'SCHOOL',
             status: 'active',
             subscriptionStatus: 'TRIAL',
           },

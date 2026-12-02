@@ -110,12 +110,38 @@ const CREATE_PAYMENT_METHODS = [
   { code: 'CARD', label: 'Carte bancaire' },
 ] as const;
 
+/**
+ * ⭐ Décision promoteur 02/12/2026 : le type de tenant est « École » (SCHOOL)
+ * pour TOUTES les écoles — maternelle seule, primaire seul, secondaire seul
+ * ou les trois à la fois. Ces options décrivent les NIVEAUX scolaires à
+ * activer à la création (valeurs inchangées côté backend, qui stocke
+ * type='SCHOOL' et pré-remplit les niveaux).
+ */
 const CREATE_SCHOOL_TYPES = [
-  { code: 'MATERNELLE', label: 'Maternelle' },
-  { code: 'PRIMAIRE', label: 'Primaire' },
-  { code: 'SECONDAIRE', label: 'Secondaire' },
-  { code: 'MIXTE', label: 'Mixte (Maternelle - Secondaire)' },
+  { code: 'MATERNELLE', label: 'Maternelle uniquement' },
+  { code: 'PRIMAIRE', label: 'Primaire uniquement' },
+  { code: 'SECONDAIRE', label: 'Secondaire uniquement' },
+  { code: 'MIXTE', label: 'Tous les niveaux (Maternelle → Secondaire)' },
 ] as const;
+
+/** Libellé lisible du type de tenant (SCHOOL → École). */
+const tenantTypeLabel = (v?: string | null): string => {
+  const norm = (v || '').toUpperCase();
+  if (norm === 'SCHOOL') return 'École';
+  if (norm === 'TEACHER') return 'Espace enseignant';
+  if (norm === 'PATRONAT') return 'Patronat';
+  return v || '—';
+};
+
+/** Libellé lisible des niveaux déclarés à la création (draft.schoolType). */
+const createSchoolTypeLabel = (v?: string | null): string => {
+  const norm = (v || '').toLowerCase();
+  if (norm === 'maternelle') return 'Maternelle uniquement';
+  if (norm === 'primaire') return 'Primaire uniquement';
+  if (norm === 'secondaire') return 'Secondaire uniquement';
+  if (norm === 'mixte') return 'Tous les niveaux (Maternelle → Secondaire)';
+  return v || '—';
+};
 
 const CREATE_COUNTRIES = [
   { code: 'Bénin', label: 'Bénin' },
@@ -1100,7 +1126,7 @@ export default function TenantsWorkspace() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">Type d'établissement</label>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">Niveaux scolaires proposés</label>
                     <select
                       value={createForm.schoolType}
                       onChange={(e) => setCreateForm({ ...createForm, schoolType: e.target.value })}
@@ -1439,7 +1465,7 @@ export default function TenantsWorkspace() {
                     <DetailField label="Nom" value={detailsData.tenant?.name} />
                     <DetailField label="Sous-domaine" value={detailsData.tenant?.subdomain ? `${detailsData.tenant.subdomain}.academiahelm.com` : null} />
                     <DetailField label="Slug" value={detailsData.tenant?.slug} />
-                    <DetailField label="Type" value={detailsData.tenant?.type} />
+                    <DetailField label="Type" value={tenantTypeLabel(detailsData.tenant?.type)} />
                     <DetailField label="Statut" value={detailsData.tenant?.status} />
                     <DetailField label="Statut abonnement" value={detailsData.tenant?.subscriptionStatus} />
                     <DetailField label="Créé le" value={detailsData.tenant?.createdAt ? new Date(detailsData.tenant.createdAt).toLocaleDateString('fr-FR') : null} />
@@ -1526,7 +1552,7 @@ export default function TenantsWorkspace() {
                     <div className="p-4 bg-slate-50 rounded-xl">
                       <div className="grid grid-cols-2 gap-3 text-sm">
                         <DetailField label="Nom école (onboarding)" value={detailsData.onboarding.schoolName} />
-                        <DetailField label="Type (onboarding)" value={detailsData.onboarding.schoolType} />
+                        <DetailField label="Niveaux (à la création)" value={createSchoolTypeLabel(detailsData.onboarding.schoolType)} />
                         <DetailField label="Ville (onboarding)" value={detailsData.onboarding.city} />
                         <DetailField label="Pays (onboarding)" value={detailsData.onboarding.country} />
                         <DetailField label="Téléphone (onboarding)" value={detailsData.onboarding.phone} />

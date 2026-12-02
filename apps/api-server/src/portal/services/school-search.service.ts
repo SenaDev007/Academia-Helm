@@ -209,14 +209,13 @@ export class SchoolSearchService {
     this.logger.log('Listing all schools with active job counts (cache miss)');
 
     try {
-      // 1. Fetch all active tenants of type SCHOOL or mixte (école mixte primaire+secondaire)
-      // ⚠️ FIX : Avant le filtre `type: 'SCHOOL'` exclut les tenants `type: 'mixte'`
-      // qui sont pourtant des écoles valides. On accepte SCHOOL + mixte + MIXTE.
+      // 1. Fetch all active school tenants (buildPublicSchoolListWhere applique
+      //    déjà le filtre canonique schoolTenantTypeFilter() — même annuaire
+      //    que la liste publique ; l'ancienne surcharge { in: ['SCHOOL','mixte','MIXTE'] }
+      //    était PLUS ÉTROITE et excluait silencieusement les formes MATERNELLE/
+      //    PRIMAIRE/SECONDAIRE, supprimée le 02/12/2026).
       const tenants = await this.prisma.tenant.findMany({
-        where: {
-          ...this.buildPublicSchoolListWhere(),
-          type: { in: ['SCHOOL', 'mixte', 'MIXTE'] },
-        },
+        where: this.buildPublicSchoolListWhere(),
         include: {
           schools: { select: SCHOOL_SELECT },
           identityProfiles: {

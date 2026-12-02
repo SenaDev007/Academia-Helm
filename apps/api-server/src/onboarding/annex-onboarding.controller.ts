@@ -57,7 +57,7 @@ export class CreateAnnexDraftDto {
   @MaxLength(80)
   annexCity: string;
 
-  /** Type d'établissement de l'annexe. */
+  /** Niveaux scolaires proposés par l'annexe (le tenant est créé type='SCHOOL'). */
   @IsString()
   @IsIn(['MATERNELLE', 'PRIMAIRE', 'SECONDAIRE', 'MIXTE', 'mixte', 'SCHOOL'])
   schoolType: string;

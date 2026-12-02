@@ -83,6 +83,24 @@ const defaultInstallments = (): InstallmentDraft[] => [
   { label: 'Tranche 3', amount: '', dueDate: '' },
 ];
 
+/**
+ * ⭐ Décision promoteur 02/12/2026 : le TYPE d'établissement est « École »
+ * (SCHOOL) pour TOUTES les écoles de la plateforme — maternelle seule,
+ * primaire seul, secondaire seul ou les trois à la fois. La question posée
+ * ci-dessous concerne donc les NIVEAUX SCOLAIRES à activer à la création
+ * (les valeurs maternelle/primaire/secondaire/mixte restent envoyées telles
+ * quelles au backend, qui s'en sert UNIQUEMENT pour pré-remplir les niveaux
+ * et stocke type='SCHOOL').
+ */
+const SCHOOL_TYPE_LABELS: Record<string, string> = {
+  maternelle: 'Maternelle uniquement',
+  primaire: 'Primaire uniquement',
+  secondaire: 'Secondaire uniquement',
+  mixte: 'Tous les niveaux (Maternelle → Secondaire)',
+};
+const schoolTypeLabel = (v?: string | null): string =>
+  (v && SCHOOL_TYPE_LABELS[v.toLowerCase()]) || v || '—';
+
 interface OnboardingData {
   // Phase 1: Établissement
   schoolName: string;
@@ -648,7 +666,7 @@ export default function OnboardingWizard() {
 
     if (stepNumber === 1) {
       if (!data.schoolName.trim()) newErrors.schoolName = 'Le nom de l\'établissement est requis';
-      if (!data.schoolType) newErrors.schoolType = 'Le type d\'établissement est requis';
+      if (!data.schoolType) newErrors.schoolType = 'Les niveaux scolaires sont requis';
       if (!data.country) newErrors.country = 'Le pays est requis';
       if (!data.city) newErrors.city = 'La ville est requise';
       if (!data.phone.trim()) {
@@ -1769,28 +1787,28 @@ export default function OnboardingWizard() {
 
                 <div>
                   <label className="block text-sm font-medium text-gray-900 mb-2">
-                    Type d'établissement <span className="text-red-600">*</span>
+                    Niveaux scolaires proposés <span className="text-red-600">*</span>
                   </label>
                   <select
                     value={data.schoolType}
                     onChange={(e) => handleChange('schoolType', e.target.value)}
-                    aria-label="Type d'établissement"
-                    title="Type d'établissement"
+                    aria-label="Niveaux scolaires proposés"
+                    title="Niveaux scolaires proposés"
                     className={`w-full px-4 py-3 border rounded-md focus:ring-2 focus:ring-blue-600 ${
                       errors.schoolType ? 'border-red-500' : 'border-gray-300'
                     }`}
                   >
-                    <option value="">Sélectionner un type</option>
-                    <option value="maternelle">Maternelle</option>
-                    <option value="primaire">Primaire</option>
-                    <option value="secondaire">Secondaire</option>
-                    <option value="mixte">Mixte (Maternelle - Secondaire)</option>
+                    <option value="">Sélectionner les niveaux</option>
+                    <option value="maternelle">Maternelle uniquement</option>
+                    <option value="primaire">Primaire uniquement</option>
+                    <option value="secondaire">Secondaire uniquement</option>
+                    <option value="mixte">Tous les niveaux (Maternelle → Secondaire)</option>
                   </select>
                   {errors.schoolType && (
                     <p className="mt-1 text-sm text-red-600">{errors.schoolType}</p>
                   )}
                   <p className="mt-1 text-xs text-slate-500">
-                    Le type sélectionné détermine quels niveaux scolaires seront actifs dans votre école après la création.
+                    Les niveaux choisis seront activés dans votre école après la création (modifiable ensuite dans Paramètres → Structure de l'école). Toutes les écoles Academia Helm sont de type « École ».
                   </p>
                 </div>
 
@@ -3890,8 +3908,8 @@ export default function OnboardingWizard() {
                     <span className="text-gray-900">{existingDraftInfo.data.schoolName}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-gray-600"><strong>Type :</strong></span>
-                    <span className="text-gray-900">{existingDraftInfo.data.schoolType}</span>
+                    <span className="text-gray-600"><strong>Niveaux :</strong></span>
+                    <span className="text-gray-900">{schoolTypeLabel(existingDraftInfo.data.schoolType)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-gray-600"><strong>Ville :</strong></span>

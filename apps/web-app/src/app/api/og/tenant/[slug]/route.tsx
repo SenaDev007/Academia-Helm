@@ -13,7 +13,7 @@
  *   - Logo de l'école (ou icône fallback)
  *   - Nom de l'école
  *   - Slogan / devise
- *   - Type d'établissement
+ *   - Niveaux de l'école (badge lisible)
  *   - Branding Academia Helm (palette Navy/Gold)
  *
  * Optimisé pour WhatsApp (< 200 KB), Facebook, Telegram, X, LinkedIn.
@@ -109,7 +109,19 @@ export async function GET(
     ? `${branding.schoolAcronym} — ${branding.name}`
     : branding?.name || slug;
   const slogan = branding?.slogan || 'Portail Academia Helm';
-  const schoolType = branding?.schoolType || 'École partenaire';
+  // ⭐ 02/12/2026 : libellé lisible (fin des « MIXTE »/« PRIMAIRE » bruts) —
+  // la valeur vient du profil d'identité (niveaux de l'école), pas du
+  // Tenant.type (uniforme 'SCHOOL' pour toutes les écoles).
+  const SCHOOL_TYPE_BADGES: Record<string, string> = {
+    MATERNELLE: 'MATERNELLE',
+    PRIMAIRE: 'PRIMAIRE',
+    SECONDAIRE: 'SECONDAIRE',
+    MIXTE: 'PRIMAIRE & SECONDAIRE',
+  };
+  const rawType = branding?.schoolType;
+  const schoolType = rawType
+    ? (SCHOOL_TYPE_BADGES[rawType.toUpperCase()] || rawType.toUpperCase())
+    : 'ÉCOLE PARTENAIRE';
   const city = branding?.city || 'Bénin';
   const accentColor = branding?.primaryColor || GOLD;
   const logoUrl = branding?.logoUrl;
@@ -266,7 +278,7 @@ export async function GET(
               }}
             >
               <span style={{ fontSize: 11, color: accentColor, fontWeight: 600 }}>
-                {schoolType.toUpperCase()}
+                {schoolType}
               </span>
             </div>
 

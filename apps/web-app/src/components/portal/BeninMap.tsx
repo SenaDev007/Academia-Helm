@@ -59,6 +59,27 @@ const NAVY = '#0b2f73';
 const BLUE = '#1d4fa5';
 const GOLD = '#f5b335';
 const NAVY_DARK = '#071d4a';
+
+/**
+ * ⭐ 02/12/2026 — libellé lisible du « type » affiché sur la carte : celui-ci
+ * est dérivé des NIVEAUX de l'école (educationLevels), pas du Tenant.type
+ * (désormais uniforme 'SCHOOL' pour toutes les écoles). Fin des affichages
+ * bruts « MIXTE »/« PRIMAIRE » sur les épingles et cartes.
+ */
+const schoolTypeBadgeLabel = (v?: string | null): string => {
+  switch ((v || '').trim().toUpperCase()) {
+    case 'PRIMAIRE':
+      return 'Primaire';
+    case 'SECONDAIRE':
+      return 'Secondaire';
+    case 'MIXTE':
+      return 'Primaire & Secondaire';
+    case 'MATERNELLE':
+      return 'Maternelle';
+    default:
+      return 'École partenaire';
+  }
+};
 const GOLD_LIGHT = '#f7c76e';
 
 /* ── Types ────────────────────────────────────────────────────────────── */
@@ -877,7 +898,7 @@ export default function BeninMap({
                               border: `1px solid ${NAVY}30`,
                             }}
                           >
-                            {ahSelectedSchool.schoolType || 'École partenaire'}
+                            {schoolTypeBadgeLabel(ahSelectedSchool.schoolType)}
                           </span>
                           <p className="mt-1 text-[10px] sm:text-[11px] text-slate-500 flex items-center gap-1">
                             <MapPin className="h-3 w-3" style={{ color: BLUE }} />
@@ -1014,7 +1035,7 @@ export default function BeninMap({
                       const ahCommunes = [...new Set(deptPins.map((p) => p.city).filter(Boolean))];
                       const typeCounts: Record<string, number> = {};
                       deptPins.forEach((p) => {
-                        const t = p.schoolType || 'Autre';
+                        const t = schoolTypeBadgeLabel(p.schoolType);
                         typeCounts[t] = (typeCounts[t] || 0) + 1;
                       });
 
@@ -1937,7 +1958,7 @@ export default function BeninMap({
                       border: '1px solid rgba(0,229,255,0.3)',
                     }}
                   >
-                    {pin.schoolType || 'École partenaire'}
+                    {schoolTypeBadgeLabel(pin.schoolType)}
                   </span>
                 </div>
 

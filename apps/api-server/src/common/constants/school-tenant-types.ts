@@ -3,15 +3,20 @@
  * TYPES DE TENANT « ÉCOLE » — source unique de vérité
  * ============================================================================
  *
- * Le modèle Tenant.type vaut 'SCHOOL' par défaut, mais l'onboarding crée les
- * tenants avec le TYPE D'ÉTABLISSEMENT déclaré (MATERNELLE / PRIMAIRE /
- * SECONDAIRE / MIXTE — cf. OnboardingService.activate : `type: draft.schoolType`).
+ * ⭐ Décision promoteur 02/12/2026 : type UNIFORME 'SCHOOL' pour toutes les
+ * écoles. Les deux chemins de création (OnboardingService.activate et
+ * PlatformService.createTenantManually) posent désormais `type: 'SCHOOL'`
+ * quel que soit le type d'établissement déclaré (maternelle/primaire/
+ * secondaire/les trois) — celui-ci ne sert plus qu'à pré-remplir les
+ * niveaux scolaires. Plus AUCUN tenant école n'est créé avec
+ * MATERNELLE/PRIMAIRE/SECONDAIRE/MIXTE.
  *
- * ⚠️ Conséquence : filtrer `type: 'SCHOOL'` EXCLUT les écoles réelles créées
- * par l'onboarding (ex : « Le Palmares Plus », type MIXTE en production).
- * Tout périmètre « écoles d'un promoteur » (available-tenants, analytics,
- * éligibilité multi-écoles) doit utiliser ces helpers — jamais une comparaison
- * stricte à 'SCHOOL'.
+ * ⚠️ Historique : avant cette décision, l'onboarding stockait le type
+ * d'établissement déclaré dans Tenant.type (ex : « Le Palmares Plus »,
+ * MIXTE en production) — filtrer `type: 'SCHOOL'` EXCLUAIT donc des écoles
+ * réelles. Les bases existantes ont été migrées (batch 204) mais ce helper
+ * reste LA façon canonique de filtrer « les écoles » (défensif : anciennes
+ * bases, exports, régressions) — jamais une comparaison stricte à 'SCHOOL'.
  */
 
 /** Types de tenant représentant un établissement scolaire (insensible à la casse). */

@@ -10,7 +10,7 @@ import { RegisterDto } from './dto/register.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { AccessRequestsService } from '../access-requests/access-requests.service';
-import { isSchoolTenantType } from '../common/constants/school-tenant-types';
+import { isSchoolTenantType, schoolTenantTypeFilter } from '../common/constants/school-tenant-types';
 // ⭐ 2026-11-27 — Suivi réel des appareils (Paramètres → Appareils autorisés)
 import { DeviceTrackingService } from './services/device-tracking.service';
 
@@ -979,10 +979,12 @@ export class AuthService {
         'Liste des écoles (mode dev portail) indisponible en production sans PLATFORM_OWNER_MODE=true',
       );
     }
-    // Après garde : dev local ou prod avec tests plateforme → tous les tenants SCHOOL actifs (exclut WITHDRAWN).
+    // Après garde : dev local ou prod avec tests plateforme → tous les tenants école actifs (exclut WITHDRAWN).
+    // ⭐ 02/12/2026 : filtre canonique (toutes les écoles sont désormais créées
+    // type='SCHOOL', le helper reste la garantie anti-régression multi-formes).
     const tenants = await this.prisma.tenant.findMany({
       where: {
-        type: 'SCHOOL',
+        type: schoolTenantTypeFilter(),
         status: { not: 'WITHDRAWN' },
       },
       include: {
@@ -1054,7 +1056,9 @@ export class AuthService {
       const tenants = await this.prisma.tenant.findMany({
         where: {
           status: 'active',
-          type: 'SCHOOL',
+          // ⭐ 02/12/2026 : filtre canonique écoles (type='SCHOOL' désormais
+          // uniforme à la création — helper défensif multi-formes conservé)
+          type: schoolTenantTypeFilter(),
         },
         include: {
           schools: {

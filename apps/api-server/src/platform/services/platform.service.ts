@@ -2011,13 +2011,19 @@ export class PlatformService {
     };
     const amounts = planAmounts[body.plan] || planAmounts.SEED;
 
+    // ⭐ Décision promoteur 02/12/2026 : type uniforme 'SCHOOL' pour TOUTES les
+    // écoles — body.schoolType ne sert plus qu'à pré-remplir les niveaux.
+    // (normalisation minuscule au passage : l'UI back-office envoie des codes
+    // MAJUSCULES alors que levelsMap/educationLevels comparaient en minuscules)
+    const schoolTypeNorm = String(body.schoolType || 'mixte').toLowerCase();
+
     const tenant = await this.prisma.tenant.create({
       data: {
         name: body.schoolName,
         slug: subdomain,
         subdomain,
         countryId: country.id,
-        type: body.schoolType,
+        type: 'SCHOOL',
         status: 'active',
         subscriptionStatus: 'ACTIVE',
         subscriptionPlan: body.plan.toLowerCase(),
@@ -2033,7 +2039,7 @@ export class PlatformService {
         city: body.city,
         primaryPhone: body.phone,
         primaryEmail: body.email,
-        educationLevels: body.schoolType === 'mixte' ? ['MATERNELLE', 'PRIMAIRE', 'SECONDAIRE'] : [body.schoolType.toUpperCase()],
+        educationLevels: schoolTypeNorm === 'mixte' ? ['MATERNELLE', 'PRIMAIRE', 'SECONDAIRE'] : [schoolTypeNorm.toUpperCase()],
       },
     });
 
@@ -2066,7 +2072,7 @@ export class PlatformService {
         { code: 'SECONDAIRE', name: 'Secondaire', label: 'Secondaire', order: 3 },
       ],
     };
-    const levels = levelsMap[body.schoolType] || levelsMap.mixte;
+    const levels = levelsMap[schoolTypeNorm] || levelsMap.mixte;
     for (const level of levels) {
       await this.prisma.schoolLevel.create({
         data: { tenantId: tenant.id, ...level },

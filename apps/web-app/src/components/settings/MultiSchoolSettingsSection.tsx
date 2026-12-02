@@ -125,11 +125,17 @@ interface MultiSchoolSettingsSectionProps {
   onSchoolCreated?: () => void;
 }
 
+/**
+ * ⭐ Décision promoteur 02/12/2026 : le TYPE d'établissement est « École »
+ * (SCHOOL) pour toutes les écoles. Ces options décrivent les NIVEAUX
+ * scolaires à activer pour l'annexe (les valeurs restent transmises telles
+ * quelles au backend, qui stocke type='SCHOOL' et pré-remplit les niveaux).
+ */
 const SCHOOL_TYPES = [
-  { value: 'MATERNELLE', label: 'Maternelle' },
-  { value: 'PRIMAIRE', label: 'Primaire' },
-  { value: 'SECONDAIRE', label: 'Secondaire' },
-  { value: 'MIXTE', label: 'Mixte (tous cycles)' },
+  { value: 'MATERNELLE', label: 'Maternelle uniquement' },
+  { value: 'PRIMAIRE', label: 'Primaire uniquement' },
+  { value: 'SECONDAIRE', label: 'Secondaire uniquement' },
+  { value: 'MIXTE', label: 'Tous les niveaux (Maternelle → Secondaire)' },
 ];
 
 export function MultiSchoolSettingsSection({ user, onSchoolCreated }: MultiSchoolSettingsSectionProps) {
@@ -813,7 +819,7 @@ export function MultiSchoolSettingsSection({ user, onSchoolCreated }: MultiSchoo
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Type d&apos;établissement <span className="text-red-600">*</span>
+                Niveaux scolaires proposés <span className="text-red-600">*</span>
               </label>
               <select
                 value={form.schoolType}

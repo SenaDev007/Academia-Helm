@@ -467,9 +467,23 @@ export class PricingService {
   /**
    * Récupère tous les plans disponibles avec leurs prix calculés
    * Utile pour la landing page
+   *
+   * ⭐ 2026-12-02 (batch 208, retour promoteur) — chaque plan porte SON tarif
+   * depuis pricing_plans (source de vérité page /tarification : Helm Essentiel
+   * 50 000 · Croissance 75 000 · Performance 100 000 · Institution 150 000/an).
+   * Avant : un prix GLOBAL unique (config.yearlyBasePrice) était plaqué sur
+   * tous les plans → la landing calculateur affichait 50 000 pour tout le monde.
+   * La config ne sert plus que de FALLBACK si un plan n'a pas de prix.
    */
   async getAllPlansWithPricing(): Promise<any[]> {
-    const config = await this.getActiveConfig();
+    const [config, officialPlans] = await Promise.all([
+      this.getActiveConfig(),
+      this.prisma.pricingPlan.findMany({
+        where: { isActive: true },
+        orderBy: { sortOrder: 'asc' },
+      }),
+    ]);
+    const officialByCode = new Map(officialPlans.map((p) => [p.code, p]));
     const plans = await this.prisma.subscriptionPlan.findMany({
       orderBy: {
         monthlyPrice: 'asc',
@@ -477,9 +491,14 @@ export class PricingService {
     });
 
     return plans.map((plan) => {
-      // Prix mensuel de base (1 école, sans bilingue)
-      const monthlyBase = config.monthlyBasePrice;
-      const yearlyBase = config.yearlyBasePrice;
+      // ⭐ Tarif du plan (pricing_plans) — fallback config uniquement si absent
+      const official = officialByCode.get(plan.code);
+      const monthlyBase = official?.monthlyAmount != null
+        ? official.monthlyAmount
+        : (plan.monthlyPrice != null ? plan.monthlyPrice : 0); // annuel uniquement → 0
+      const yearlyBase = official?.yearlyAmount != null
+        ? official.yearlyAmount
+        : (plan.yearlyPrice != null ? plan.yearlyPrice : (config.yearlyBasePrice || 0));
 
       // Prix mensuel avec bilingue
       const monthlyWithBilingual = monthlyBase + config.bilingualMonthlyAddon;

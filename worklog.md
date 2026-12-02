@@ -15637,3 +15637,20 @@ Stage Summary:
 - ✅ URL partageable ?pole=secondaire + bascule instantanée sans rechargement ; stats dynamiques et enseignants RH comptés/filtrés par pôle (byPole, ?pole=).
 - ✅ Fix au passage : horaires d'ouverture du CMS enfin affichés sur le site public (+ par pôle, + toggle respecté).
 - ⏳ OPÉRATIONNEL : surveiller les builds Vercel + Railway après push (build local impossible : RAM sandbox 4 Go) ; en production, activer le niveau secondaire d'une école pilote (ex. CSTEB) puis vérifier : sélecteur « Complexe scolaire » sur le site public, bascule des deux vitrines, terminologie instituteurs/professeurs, contexte d'édition par pôle dans /app/cms, et ?pole=secondaire partageable.
+---
+Task ID: 202-rh-embauche-professeurs-secondaire-map
+Agent: main
+Task: RH Mon Avenir Plus (2026-2027) — compléter l'embauche des professeurs du secondaire à partir du fichier MAP.docx (LISTE DES PROFESSEURS 2026-2027, 23 professeurs) + mettre les emails en base conformes au fichier
+
+Work Log:
+- Cross-check base ↔ fichier MAP.docx sur le tenant CSP Mon Avenir Plus N'Dali (e0aaa032), année 2026-2027 (0117c957), niveau Secondaire (95fae326) : 15 professeurs déjà présents (import RH 23/11/2026, matricules CSPMON-P-26-00022..00035), 8 absents, 4 emails non conformes
+- Processus répliqué à l'IDENTIQUE de l'import précédent (scripts/rh_map_apply.py, dry-run → backup → transaction → verify) : Staff (position Professeur, roleType TEACHER, CDI, ACTIVE, SALARIE_DECLARE, documentPaieType FICHE_DE_PAIE, department « Département Secondaire », nationality Béninoise, notes tracées) + employment_contract (CDI signé manuellement hors plateforme, baseSalary 52 000 F, signer Julien OGBON, terms JSON signature MANUSCRITE_PAPIER) + miroir teachers (matricule, email, année 2026-2027) — AUCUN compte utilisateur créé, comme l'import précédent
+- 8 embauches complétées : ADEOLA Maroufa (00036), ASSOUMA Zoulkifl (00037), KPERA Clément (00038, email absente du fichier → NULL), NOUMON Robert (00039), SABI BAKE Maurice (00040), SAKOUA Bernard (00041), SOCKEY Parfait (00042), YACOUBOU Rafatou (00043) ; matricules globaux AH-STF-26-000052..000059 (même règle que StaffMatriculeService : max global +1) ; séquence tenant 35 → 43
+- Dates d'embauche 2026-09-14 (rentrée 2026-2027) : défaut assumé, le fichier ne fournit pas les dates d'ancienneté — corrigeable en 1 requête si l'école communique les vraies dates
+- 4 emails remis conformes au fichier (staff + teachers) : ABOU abouRamane03→abouramane03 (casse), DOUGLA KOSSI dawesakpovi→narcissedougla94 (l'email précédent était celui du fondateur — doublon de compte portail signalé, non touché), NARI biosikaalbertnari→biosikaalbertnari5, OVOUDOUGNON seraphibatekou23→seraphinatekou23
+- Téléphones divergents du fichier NON modifiés (hors demande) mais signalés au promoteur (ASSOUMA Mikaila, DAOUDOU, ISSAKA, MAMA, SABI D. Sikanédé, DOUGLA)
+- Vérification finale ligne à ligne (scripts/rh_map_verify.py) : 23/23 conformes (email exact du fichier, staff ACTIVE, contrat ACTIVE, miroir teacher cohérent), 0 anomalie ; backup complet pré-opération download/backup_rh_map_embauche_20261202.json (34 staff + 34 teachers)
+
+Stage Summary:
+- ✅✅ Liste RH du secondaire Mon Avenir Plus 2026-2027 complète : 23 professeurs (staff + contrats CDI signés + miroirs pédagogique), emails conformes au fichier MAP.docx
+- ⚠️ À signaler/voir avec le promoteur : (1) doublon de compte portail pour DOUGLA KOSSI (dawesakpovi@gmail.com — email du fondateur — ET narcissedougla94@gmail.com, les deux actifs dans le même tenant) → désactiver le dawesakpovi à confirmer ; (2) dates d'embauche des 8 nouveaux = rentrée 2026-09-14 par défaut ; (3) 3 emails du fichier comportent des accents (françois4, mikaïlaassoumatouré, sabidohosikanédé @gmail.com) — conservés tels quels pour rester conformes au fichier ; (4) matières non posées (subjectId NULL) comme pour les 15 précédents — assignables dans Pédagogie

@@ -2002,14 +2002,46 @@ export class PlatformService {
     const periodEnd = new Date(now);
     periodEnd.setDate(periodEnd.getDate() + 30);
 
-    // ⭐ Pricing mis à jour — août 2026
-    const planAmounts: Record<string, { monthly: number; annual: number; setup: number }> = {
-      SEED: { monthly: 10000, annual: 100000, setup: 50000 },
-      GROW: { monthly: 15000, annual: 150000, setup: 75000 },
-      LEAD: { monthly: 25000, annual: 250000, setup: 100000 },
-      NETWORK: { monthly: 50000, annual: 500000, setup: 150000 },
+    // ⭐ Pricing = MÊME SOURCE que la page tarification du site et l'onboarding
+    //    du signup : table `pricing_plans` (SEED/GROW/LEAD/NETWORK, add-on
+    //    BILINGUAL). L'ANCIEN catalogue « août 2026 » (mensuels 10 000-50 000,
+    //    annuels 100/150/250/500 k, activations 50-150 k) n'existe plus —
+    //    contrat Article 4 : facturation ANNUELLE uniquement + activation
+    //    uniforme 500 000 FCFA (Helm Essentiel 50 k/an, Croissance 75 k/an,
+    //    Performance 100 k/an, Institution 150 k/an).
+    const planCode = ['SEED', 'GROW', 'LEAD', 'NETWORK'].includes(String(body.plan))
+      ? String(body.plan)
+      : 'SEED';
+    const planRow = await this.prisma.pricingPlan.findFirst({
+      where: { code: planCode, isActive: true },
+      select: { initialFee: true, yearlyAmount: true },
+    });
+    // Fallback défensif = grille officielle du contrat (Article 4), utilisée
+    // uniquement si pricing_plans est indisponible (base non migrée).
+    const FALLBACK_YEARLY: Record<string, number> = {
+      SEED: 50000,
+      GROW: 75000,
+      LEAD: 100000,
+      NETWORK: 150000,
     };
-    const amounts = planAmounts[body.plan] || planAmounts.SEED;
+    const amounts = {
+      // Frais d'activation — uniformes (initialFee identique sur les 4 plans)
+      setup:
+        planRow?.initialFee && Number(planRow.initialFee) > 0
+          ? Number(planRow.initialFee)
+          : 500000,
+      // Frais annuels du plan (50/75/100/150 k selon la tranche d'élèves)
+      annual:
+        planRow?.yearlyAmount && Number(planRow.yearlyAmount) > 0
+          ? Number(planRow.yearlyAmount)
+          : FALLBACK_YEARLY[planCode] ?? 50000,
+      // Plus d'option mensuelle (contrat Article 4 — annuel uniquement)
+      monthly: 0,
+    };
+    // Cycle de facturation : annuel uniquement (Article 4) — toute valeur
+    // MONTHLY reçue est normalisée pour que l'ancien cycle mensuel disparaisse
+    // des nouvelles souscriptions.
+    const billingCycle: 'ANNUAL' = 'ANNUAL';
 
     // ⭐ Décision promoteur 02/12/2026 : type uniforme 'SCHOOL' pour TOUTES les
     // écoles — body.schoolType ne sert plus qu'à pré-remplir les niveaux.
@@ -2047,8 +2079,8 @@ export class PlatformService {
     const sub = await this.prisma.helmSubscription.create({
       data: {
         tenantId: tenant.id,
-        plan: body.plan as any,
-        billingCycle: body.billingCycle as any,
+        plan: planCode as any,
+        billingCycle: billingCycle as any,
         status: 'ACTIVE' as any,
         monthlyAmount: amounts.monthly,
         annualAmount: amounts.annual,
@@ -2113,7 +2145,7 @@ export class PlatformService {
         amount: amounts.setup,
         channel: body.paymentMethod || 'CASH',
         reference: `MANUAL-${tenant.id.substring(0, 8)}-${Date.now()}`,
-        metadata: { createdBy: user.email, description: 'Création manuelle', planCode: body.plan, helmSubscriptionId: sub.id },
+        metadata: { createdBy: user.email, description: 'Création manuelle', planCode, helmSubscriptionId: sub.id },
       },
     });
 
@@ -2126,8 +2158,8 @@ export class PlatformService {
         tenantId: tenant.id,
         amount: amounts.setup,
         currency: 'XOF',
-        plan: body.plan as any,
-        billingCycle: body.billingCycle as any,
+        plan: planCode as any,
+        billingCycle: billingCycle as any,
         period: 'INITIAL',
         status: 'PAID',
         paidAt: now,
@@ -2135,7 +2167,7 @@ export class PlatformService {
         customerEmail: body.promoterEmail,
         customerName: `${body.promoterFirstName} ${body.promoterLastName}`,
         customerPhone: body.promoterPhone,
-        description: `Souscription initiale — Helm ${body.plan.charAt(0) + body.plan.slice(1).toLowerCase()} (${body.billingCycle === 'ANNUAL' ? 'Annuel' : 'Mensuel'}) + frais d'activation`,
+        description: `Souscription initiale — Helm ${planCode.charAt(0) + planCode.slice(1).toLowerCase()} (Annuel) + frais d'activation`,
         type: 'INITIAL_SUBSCRIPTION',
         paymentReference: `MANUAL-${Date.now()}`,
         paymentMethod: body.paymentMethod || 'CASH',
@@ -2149,7 +2181,7 @@ export class PlatformService {
     return {
       success: true,
       tenant: { id: tenant.id, name: tenant.name, subdomain: tenant.subdomain },
-      subscription: { id: sub.id, plan: body.plan, status: 'ACTIVE' },
+      subscription: { id: sub.id, plan: planCode, status: 'ACTIVE' },
       invoice: { id: invoice.id, invoiceNumber, amount: amounts.setup },
       promoter: { id: promoter.id, email: promoter.email },
     };

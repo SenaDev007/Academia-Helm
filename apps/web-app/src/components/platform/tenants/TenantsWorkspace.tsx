@@ -91,17 +91,21 @@ const BILLING_CYCLES = [
 ] as const;
 
 /** Options pour le modal de création manuelle d'une école. */
-// ⭐ Pricing mis à jour — août 2026
+// ⭐ Pricing actuel = MÊME CATALOGUE que la page tarification du site et
+//    l'onboarding du signup (table pricing_plans) : frais d'activation
+//    uniformes 500 000 FCFA à la signature + frais annuels selon la tranche
+//    d'élèves (contrat Article 4). L'ancien catalogue « août 2026 »
+//    (mensuels 10 000-50 000 FCFA) n'existe plus.
 const CREATE_PLANS = [
-  { code: 'SEED', label: 'Helm Essentiel', price: '10 000 FCFA / mois' },
-  { code: 'GROW', label: 'Helm Croissance', price: '15 000 FCFA / mois' },
-  { code: 'LEAD', label: 'Helm Performance', price: '25 000 FCFA / mois' },
-  { code: 'NETWORK', label: 'Helm Institution', price: '50 000 FCFA / mois' },
+  { code: 'SEED', label: 'Helm Essentiel (1 à 50 élèves)', price: '50 000 FCFA / an' },
+  { code: 'GROW', label: 'Helm Croissance (51 à 150 élèves)', price: '75 000 FCFA / an' },
+  { code: 'LEAD', label: 'Helm Performance (151 à 400 élèves)', price: '100 000 FCFA / an' },
+  { code: 'NETWORK', label: 'Helm Institution (401 élèves et plus)', price: '150 000 FCFA / an' },
 ] as const;
 
+// ⭐ Contrat Article 4 : facturation ANNUELLE uniquement — plus de cycle mensuel.
 const CREATE_BILLING_CYCLES = [
-  { code: 'MONTHLY', label: 'Mensuel' },
-  { code: 'ANNUAL', label: 'Annuel (−2 mois)' },
+  { code: 'ANNUAL', label: 'Annuel' },
 ] as const;
 
 const CREATE_PAYMENT_METHODS = [
@@ -330,7 +334,7 @@ export default function TenantsWorkspace() {
   const [createForm, setCreateForm] = useState<CreateForm>({
     schoolName: '', schoolType: 'PRIMAIRE', city: '', country: 'Bénin',
     phone: '', email: '', bilingual: false, preferredSubdomain: '',
-    plan: 'SEED', billingCycle: 'MONTHLY', paymentMethod: 'CASH',
+    plan: 'SEED', billingCycle: 'ANNUAL', paymentMethod: 'CASH',
     promoterFirstName: '', promoterLastName: '', promoterEmail: '',
     promoterPhone: '', promoterPassword: '',
   });
@@ -341,7 +345,7 @@ export default function TenantsWorkspace() {
     setCreateForm({
       schoolName: '', schoolType: 'PRIMAIRE', city: '', country: 'Bénin',
       phone: '', email: '', bilingual: false, preferredSubdomain: '',
-      plan: 'SEED', billingCycle: 'MONTHLY', paymentMethod: 'CASH',
+      plan: 'SEED', billingCycle: 'ANNUAL', paymentMethod: 'CASH',
       promoterFirstName: '', promoterLastName: '', promoterEmail: '',
       promoterPhone: '', promoterPassword: '',
     });

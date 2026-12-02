@@ -72,7 +72,19 @@ interface GroupedClass {
   class: { id: string; name: string };
   cardsCount: number;
   activeCount: number;
+  // ⭐ 2026-12-02 — élèves éligibles de la classe sans carte (recensement complet)
+  pendingCount?: number;
+  pendingStudents?: PendingStudent[];
   cards: GroupedCard[];
+}
+
+interface PendingStudent {
+  id: string;
+  firstName: string;
+  lastName: string;
+  matricule?: string;
+  studentCode?: string;
+  photoUrl?: string;
 }
 
 interface GroupedLevel {
@@ -84,6 +96,9 @@ interface GroupedResult {
   academicYearId: string;
   levels: GroupedLevel[];
   totalCards: number;
+  // ⭐ 2026-12-02 — élèves actifs de l'année sans carte
+  totalPending?: number;
+  totalEligible?: number;
 }
 
 // Avatar réutilisable
@@ -399,21 +414,35 @@ export default function StudentIdCardsSection() {
     }
   };
 
-  // Génération pour une classe spécifique
-  const handleGenerateForClass = async (classId: string, schoolLevelId: string) => {
+  // ⭐ Génération pour une classe spécifique (élèves actifs sans carte)
+  //    Raccordée aux badges « N sans carte » de l'arborescence (2026-12-02).
+  const handleGenerateForClass = async (classId: string, className: string, schoolLevelId: string) => {
     const academicYearId = academicYear?.id || '';
     if (!academicYearId || !schoolLevelId) return;
+    const ok = await confirmDialog.info(
+      `Des cartes seront générées pour les élèves actifs sans carte de ${className}. Cela peut prendre plusieurs minutes. Voulez-vous continuer ?`,
+      'Générer les cartes',
+    );
+    if (!ok) return;
     setIsGenerating(true);
     try {
       const data = await studentsService.generateBulkIdCards({ academicYearId, schoolLevelId, classId });
-      toast({
-        title: '✅ Génération classe',
-        description: `${data.succeeded} carte(s) générée(s) sur ${data.total} élève(s).`,
-        variant: 'success',
-      });
+      if (data.total === 0) {
+        toast({
+          title: 'ℹ️ Aucune carte à générer',
+          description: `Tous les élèves de ${className} ont déjà une carte active.`,
+          variant: 'success',
+        });
+      } else {
+        toast({
+          title: '✅ Génération terminée',
+          description: `${data.succeeded} carte(s) générée(s) sur ${data.total} élève(s) — ${className}.`,
+          variant: 'success',
+        });
+      }
       loadAll();
     } catch (e: any) {
-      toast({ title: 'Erreur', description: e.message, variant: 'error' });
+      toast({ title: 'Erreur', description: e.message || 'Échec génération', variant: 'error' });
     } finally {
       setIsGenerating(false);
     }
@@ -576,7 +605,7 @@ export default function StudentIdCardsSection() {
     });
   };
 
-  // Filtrage par recherche
+  // Filtrage par recherche (cartes ET élèves sans carte)
   const filteredLevels = useMemo(() => {
     if (!grouped) return [];
     if (!searchQuery.trim()) return grouped.levels;
@@ -590,7 +619,11 @@ export default function StudentIdCardsSection() {
           (card.student.matricule || '').toLowerCase().includes(q) ||
           card.cardNumber.toLowerCase().includes(q)
         ),
-      })).filter(c => c.cards.length > 0),
+        pendingStudents: (c.pendingStudents || []).filter(s =>
+          `${s.firstName} ${s.lastName}`.toLowerCase().includes(q) ||
+          (s.matricule || '').toLowerCase().includes(q)
+        ),
+      })).filter(c => c.cards.length > 0 || (c.pendingStudents || []).length > 0),
     })).filter(l => l.classes.length > 0);
   }, [grouped, searchQuery]);
 
@@ -680,10 +713,11 @@ export default function StudentIdCardsSection() {
 
         {/* Stats compactes */}
         {stats && (
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
             {[
               { label: 'Total', value: stats.total, icon: CreditCard, color: 'text-blue-600 bg-blue-50' },
               { label: 'Actives', value: stats.active, icon: CheckCircle, color: 'text-emerald-600 bg-emerald-50' },
+              { label: 'Sans carte', value: grouped?.totalPending ?? 0, icon: AlertCircle, color: 'text-amber-600 bg-amber-50' },
               { label: 'Révoquées', value: stats.revoked, icon: XCircle, color: 'text-rose-600 bg-rose-50' },
               { label: 'Expirées', value: stats.expired, icon: AlertCircle, color: 'text-amber-600 bg-amber-50' },
             ].map((s, i) => (
@@ -717,11 +751,28 @@ export default function StudentIdCardsSection() {
           <div className="flex items-center justify-center py-12">
             <Loader2 className="w-6 h-6 text-blue-500 animate-spin" />
           </div>
-        ) : !grouped || grouped.totalCards === 0 ? (
+        ) : !grouped || (grouped.totalCards === 0 && (grouped.totalPending || 0) === 0) ? (
           <div className="flex flex-col items-center justify-center py-12 text-center">
             <CreditCard className="w-12 h-12 text-slate-300 mb-3" />
             <p className="text-sm text-slate-500 mb-1">Aucune carte scolaire générée</p>
             <p className="text-xs text-slate-400">Cliquez sur "Générer les cartes" pour commencer.</p>
+          </div>
+        ) : grouped.totalCards === 0 ? (
+          <div className="flex flex-col items-center justify-center py-12 text-center">
+            <AlertCircle className="w-12 h-12 text-amber-400 mb-3" />
+            <p className="text-sm text-slate-600 mb-1">
+              Aucune carte générée pour l'instant — {grouped.totalPending} élève(s) actif(s) attendent leur carte.
+            </p>
+            <p className="text-xs text-slate-400 mb-3">Cliquez sur "Générer les cartes" pour les créer en lot.</p>
+            <button
+              type="button"
+              onClick={handleGenerateBulk}
+              disabled={isGenerating}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold shadow-sm transition"
+            >
+              {isGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Users className="w-3.5 h-3.5" />}
+              {isGenerating ? 'Génération...' : 'Générer les cartes'}
+            </button>
           </div>
         ) : filteredLevels.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12 text-center">
@@ -734,6 +785,7 @@ export default function StudentIdCardsSection() {
               const isLevelExpanded = expandedLevels.has(level.level.id);
               const totalCardsInLevel = level.classes.reduce((sum, c) => sum + c.cardsCount, 0);
               const totalActiveInLevel = level.classes.reduce((sum, c) => sum + c.activeCount, 0);
+              const totalPendingInLevel = level.classes.reduce((sum, c) => sum + (c.pendingCount || 0), 0);
               return (
                 <div key={level.level.id}>
                   {/* Niveau scolaire — titre aéré, pas dans un conteneur */}
@@ -751,6 +803,11 @@ export default function StudentIdCardsSection() {
                       <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-bold rounded">
                         {totalActiveInLevel} active(s)
                       </span>
+                      {totalPendingInLevel > 0 && (
+                        <span className="px-2 py-0.5 bg-amber-100 text-amber-800 text-[10px] font-bold rounded">
+                          {totalPendingInLevel} sans carte
+                        </span>
+                      )}
                     </button>
                     {/* ⭐ Bouton supprimer cartes du niveau */}
                     {totalCardsInLevel > 0 && (
@@ -770,6 +827,7 @@ export default function StudentIdCardsSection() {
                     <div className="space-y-5 ml-6">
                       {level.classes.map(cls => {
                         const isClassExpanded = expandedClasses.has(cls.class.id);
+                        const pendingStudents = cls.pendingStudents || [];
                         return (
                           <div key={cls.class.id}>
                             {/* Classe — titre + bouton PDF groupé */}
@@ -783,8 +841,21 @@ export default function StudentIdCardsSection() {
                                 <h4 className="text-sm font-bold text-slate-700">{cls.class.name}</h4>
                                 <span className="text-[10px] text-slate-400">
                                   {cls.cardsCount} carte(s) · {cls.activeCount} active(s)
+                                  {(cls.pendingCount || 0) > 0 && <> · <span className="text-amber-700 font-bold">{cls.pendingCount} sans carte</span></>}
                                 </span>
                               </button>
+                              {/* ⭐ Générer les cartes manquantes de la classe */}
+                              {(cls.pendingCount || 0) > 0 && (
+                                <button
+                                  onClick={() => handleGenerateForClass(cls.class.id, cls.class.name, level.level.id)}
+                                  disabled={isGenerating || isLoading}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 rounded border border-amber-200 transition disabled:opacity-50"
+                                  title={`Générer les cartes des ${cls.pendingCount} élève(s) sans carte de ${cls.class.name}`}
+                                >
+                                  {isGenerating ? <Loader2 className="w-3 h-3 animate-spin" /> : <Users className="w-3 h-3" />}
+                                  Générer ({cls.pendingCount})
+                                </button>
+                              )}
                               <button
                                 onClick={() => handleDownloadClassBundle(cls.class.id, cls.class.name)}
                                 disabled={downloadingClassId === cls.class.id}
@@ -879,6 +950,33 @@ export default function StudentIdCardsSection() {
                                     </div>
                                   );
                                 })}
+                              </div>
+                            )}
+
+                            {/* ⭐ Élèves actifs de la classe SANS carte — visibles pour
+                                que l'école voie qui manque et génère en un clic */}
+                            {isClassExpanded && pendingStudents.length > 0 && (
+                              <div className="ml-2 mt-2 rounded-lg border border-amber-200 bg-amber-50/60 overflow-hidden">
+                                <div className="px-3 py-2 flex items-center gap-2 border-b border-amber-100">
+                                  <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+                                  <p className="text-[11px] font-bold text-amber-800">
+                                    {pendingStudents.length} élève(s) actif(s) sans carte
+                                  </p>
+                                  <span className="text-[10px] text-amber-600">— cliquez sur « Générer » ci-dessus pour les créer</span>
+                                </div>
+                                <div className="max-h-44 overflow-y-auto divide-y divide-amber-100">
+                                  {pendingStudents.map(s => (
+                                    <div key={s.id} className="px-3 py-1.5 flex items-center gap-2">
+                                      <div className="h-6 w-6 rounded-full overflow-hidden bg-amber-100 flex items-center justify-center text-[8px] font-bold text-amber-700 shrink-0">
+                                        {s.photoUrl ? <img src={s.photoUrl} alt="" className="w-full h-full object-cover" /> : <>{s.lastName?.[0]}{s.firstName?.[0]}</>}
+                                      </div>
+                                      <p className="text-xs font-semibold text-slate-700 truncate">
+                                        {s.lastName?.toUpperCase()} {s.firstName}
+                                      </p>
+                                      <span className="text-[9px] text-slate-400 font-mono truncate">{s.matricule || s.studentCode || '—'}</span>
+                                    </div>
+                                  ))}
+                                </div>
                               </div>
                             )}
                           </div>

@@ -453,77 +453,142 @@ export class StudentIdCardService {
       orderBy: { student: { lastName: 'asc' } },
     });
 
-    // Récupérer les classes de chaque élève (via enrollment)
-    const studentIds = cards.map(c => c.studentId);
-    const enrollments = await this.prisma.studentEnrollment.findMany({
-      where: { tenantId, academicYearId, studentId: { in: studentIds } },
-      include: { class: { select: { id: true, name: true } } },
-    });
-    const studentClassMap = new Map<string, { id: string; name: string }>();
-    enrollments.forEach(e => {
-      if (e.class) studentClassMap.set(e.studentId, e.class);
-    });
-
-    // Grouper par niveau → classe
-    const byLevel = new Map<string, { level: any; classes: Map<string, { class: any; cards: any[] }> }>();
-
-    cards.forEach(card => {
-      const level = card.schoolLevel;
-      const cls = studentClassMap.get(card.studentId) || { id: 'no-class', name: 'Non affecté' };
-      if (!level) return;
-
-      const levelKey = level.id;
-      if (!byLevel.has(levelKey)) {
-        byLevel.set(levelKey, { level, classes: new Map() });
-      }
-      const levelEntry = byLevel.get(levelKey)!;
-      const classKey = cls.id;
-      if (!levelEntry.classes.has(classKey)) {
-        levelEntry.classes.set(classKey, { class: cls, cards: [] });
-      }
-      levelEntry.classes.get(classKey)!.cards.push({
-        id: card.id,
-        cardNumber: card.cardNumber,
-        qrPayload: card.qrPayload,
-        qrHash: card.qrHash,
-        isActive: card.isActive,
-        isRevoked: card.isRevoked,
-        generatedAt: card.generatedAt,
-        validUntil: card.validUntil,
-        pdfPath: card.pdfPath,
+    // ⭐ 2026-12-02 (retour promoteur) — l'onglet n'affichait que les CARTES
+    //    déjà générées : tout élève réellement actif sans carte était
+    //    invisible (ex. CSPEB : Maternelle 1 réduite à 1 carte sur 2 élèves,
+    //    CE1/CE2/CP/CM1/CM2/6e totalement absents de l'arborescence). La
+    //    génération étant pilotée par les INSCRIPTIONS (source de vérité,
+    //    cf. generateBulkIdCards), l'affichage couvre désormais TOUT le
+    //    recensement éligible de l'année : chaque classe apparaît, chaque
+    //    élève actif apparaît — avec sa carte, ou en « élèves sans carte »
+    //    (pendingStudents) pour que l'école voie qui lui manque et génère
+    //    en un clic. Règle SaaS : identique pour toutes les écoles.
+    const eligibleEnrollments = await this.prisma.studentEnrollment.findMany({
+      where: {
+        tenantId,
+        academicYearId,
+        status: { in: [...OFFICIAL_LIST_ENROLLMENT_STATUSES] },
+        student: { status: { notIn: [...OFFICIAL_LIST_EXCLUDED_STUDENT_STATUSES] } },
+      },
+      orderBy: { enrollmentDate: 'desc' },
+      include: {
+        class: { select: { id: true, name: true } },
+        schoolLevel: { select: { id: true, name: true, code: true, label: true } },
         student: {
-          id: card.student.id,
-          firstName: card.student.firstName,
-          lastName: card.student.lastName,
-          matricule: card.student.matricule,
-          studentCode: (card.student as any).studentCode,
-          photoUrl: card.student.photoUrl,
-          dateOfBirth: card.student.dateOfBirth,
-          gender: card.student.gender,
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            matricule: true,
+            studentCode: true,
+            photoUrl: true,
+            dateOfBirth: true,
+            gender: true,
+          },
         },
-        // ⭐ Infos du parent/tuteur principal (pour affichage sur la carte)
-        guardian: card.student.studentGuardians?.[0]?.guardian
-          ? {
-              firstName: card.student.studentGuardians[0].guardian.firstName || '',
-              lastName: card.student.studentGuardians[0].guardian.lastName || '',
-              phone: card.student.studentGuardians[0].guardian.phone || '',
-              address: (card.student.studentGuardians[0].guardian as any).address || '',
-            }
-          : null,
-        className: cls.name,
-        levelName: level.label || level.name || level.code,
-        levelCode: level.code || '',
-      });
+      },
     });
+
+    // Une inscription par élève : la plus récente, en privilégiant celle
+    // dont la classe est renseignée (transferts internes à l'année).
+    const enrByStudent = new Map<string, any>();
+    for (const e of eligibleEnrollments) {
+      const prev = enrByStudent.get(e.studentId);
+      if (!prev || (!prev.classId && e.classId)) enrByStudent.set(e.studentId, e);
+    }
+
+    // Une carte par élève pour l'année (la première trouvée)
+    const cardByStudent = new Map<string, any>();
+    cards.forEach(c => { if (!cardByStudent.has(c.studentId)) cardByStudent.set(c.studentId, c); });
+
+    // Grouper par niveau → classe (source de vérité = inscription)
+    const byLevel = new Map<string, { level: any; classes: Map<string, { class: any; cards: any[]; pendingStudents: any[] }> }>();
+
+    const ensureBucket = (levelKey: string, levelVal: any, classKey: string, classVal: { id: string; name: string }) => {
+      if (!byLevel.has(levelKey)) byLevel.set(levelKey, { level: levelVal, classes: new Map() });
+      const entry = byLevel.get(levelKey)!;
+      if (!entry.classes.has(classKey)) entry.classes.set(classKey, { class: classVal, cards: [], pendingStudents: [] });
+      return entry.classes.get(classKey)!;
+    };
+
+    const mapCard = (card: any, cls: { id: string; name: string }, level: any) => ({
+      id: card.id,
+      cardNumber: card.cardNumber,
+      qrPayload: card.qrPayload,
+      qrHash: card.qrHash,
+      isActive: card.isActive,
+      isRevoked: card.isRevoked,
+      generatedAt: card.generatedAt,
+      validUntil: card.validUntil,
+      pdfPath: card.pdfPath,
+      student: {
+        id: card.student.id,
+        firstName: card.student.firstName,
+        lastName: card.student.lastName,
+        matricule: card.student.matricule,
+        studentCode: (card.student as any).studentCode,
+        photoUrl: card.student.photoUrl,
+        dateOfBirth: card.student.dateOfBirth,
+        gender: card.student.gender,
+      },
+      // ⭐ Infos du parent/tuteur principal (pour affichage sur la carte)
+      guardian: card.student.studentGuardians?.[0]?.guardian
+        ? {
+            firstName: card.student.studentGuardians[0].guardian.firstName || '',
+            lastName: card.student.studentGuardians[0].guardian.lastName || '',
+            phone: card.student.studentGuardians[0].guardian.phone || '',
+            address: (card.student.studentGuardians[0].guardian as any).address || '',
+          }
+        : null,
+      className: cls.name,
+      levelName: level?.label || level?.name || level?.code || '',
+      levelCode: level?.code || '',
+    });
+
+    // 1) Élèves éligibles du recensement : avec carte → cards ; sans carte → pendingStudents
+    for (const enr of enrByStudent.values()) {
+      const levelVal = enr.schoolLevel || { id: 'no-level', name: 'Non classé', code: '' };
+      const clsVal = enr.class || { id: 'no-class', name: 'Non affecté' };
+      const bucket = ensureBucket(levelVal.id, levelVal, clsVal.id, clsVal);
+      const card = cardByStudent.get(enr.studentId);
+      if (card) {
+        bucket.cards.push(mapCard(card, clsVal, levelVal));
+      } else {
+        bucket.pendingStudents.push({
+          id: enr.student.id,
+          firstName: enr.student.firstName,
+          lastName: enr.student.lastName,
+          matricule: enr.student.matricule,
+          studentCode: (enr.student as any).studentCode,
+          photoUrl: enr.student.photoUrl,
+          dateOfBirth: enr.student.dateOfBirth,
+          gender: enr.student.gender,
+        });
+      }
+    }
+
+    // 2) Cartes orphelines d'inscription éligible (élève retiré/transféré
+    //    depuis la génération) — conservées à l'affichage, regroupées sous le
+    //    niveau porté par la carte elle-même (comportement historique).
+    for (const card of cards) {
+      if (enrByStudent.has(card.studentId)) continue;
+      const level = card.schoolLevel;
+      if (!level) continue; // carte sans niveau résolvable : ignorée (historique)
+      const clsVal = { id: 'no-class', name: 'Non affecté' };
+      const bucket = ensureBucket(level.id, level, clsVal.id, clsVal);
+      bucket.cards.push(mapCard(card, clsVal, level));
+    }
 
     // Convertir Maps en arrays triés
+    const byLastName = (a: any, b: any) =>
+      `${a.lastName || ''} ${a.firstName || ''}`.localeCompare(`${b.lastName || ''} ${b.firstName || ''}`);
     const result = Array.from(byLevel.values())
-      .sort((a, b) => (a.level.code || '').localeCompare(b.level.code || ''))
+      .sort((a, b) => (a.level?.code || '').localeCompare(b.level?.code || ''))
       .map(entry => ({
         level: {
-          id: entry.level.id,
-          name: entry.level.label || entry.level.name || entry.level.code,
-          code: entry.level.code,
+          id: entry.level?.id || 'no-level',
+          name: entry.level?.label || entry.level?.name || entry.level?.code || 'Non classé',
+          code: entry.level?.code || '',
         },
         classes: Array.from(entry.classes.values())
           .sort((a, b) => a.class.name.localeCompare(b.class.name))
@@ -531,11 +596,19 @@ export class StudentIdCardService {
             class: c.class,
             cardsCount: c.cards.length,
             activeCount: c.cards.filter(card => card.isActive && !card.isRevoked).length,
-            cards: c.cards,
+            // ⭐ Nouveautés : élèves éligibles de la classe qui n'ont PAS de carte
+            pendingCount: c.pendingStudents.length,
+            pendingStudents: [...c.pendingStudents].sort(byLastName),
+            cards: [...c.cards].sort(byLastName),
           })),
       }));
 
-    return { academicYearId, levels: result, totalCards: cards.length };
+    const totalPending = result.reduce(
+      (s, l) => s + l.classes.reduce((s2, c) => s2 + c.pendingCount, 0),
+      0,
+    );
+
+    return { academicYearId, levels: result, totalCards: cards.length, totalPending, totalEligible: enrByStudent.size };
   }
 
   /**

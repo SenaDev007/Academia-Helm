@@ -33,6 +33,13 @@ import { MatriculeService } from './services/matricule.service';
 //    doit être mis à jour selon les STANDARDS et la CONFIGURATION de l'école
 //    de destination (mêmes règles que l'inscription/réinscription classique).
 import { StudentAccountService } from '../finance/student-account.service';
+// ⭐ 2026-12-02 (retour promoteur) — l'annuaire des écoles du transfert doit
+//    couvrir TOUT l'écosystème Academia Helm. Les écoles créées via
+//    l'onboarding portent type MATERNELLE/PRIMAIRE/SECONDAIRE/MIXTE (PAS
+//    'SCHOOL') : comparer strictement à 'SCHOOL' les rendait toutes
+//    invisibles de « Initier un transfert ». On utilise le filtre canonique
+//    partagé (même règle que l'annuaire public du site).
+import { schoolTenantTypeFilter } from '../common/constants/school-tenant-types';
 
 @Injectable()
 export class StudentTransferService {
@@ -75,9 +82,9 @@ export class StudentTransferService {
     });
     if (!student) throw new NotFoundException('Élève non trouvé dans cet établissement');
 
-    // Vérifier que l'école destination existe
+    // Vérifier que l'école destination existe (filtre canonique écoles — MIXTE/MATERNELLE/... inclus)
     const targetSchool = await this.prisma.tenant.findFirst({
-      where: { id: data.targetSchoolId, type: 'SCHOOL', status: 'active' },
+      where: { id: data.targetSchoolId, type: schoolTenantTypeFilter(), status: 'active' },
     });
     if (!targetSchool) throw new NotFoundException('École destination non trouvée');
 
@@ -878,9 +885,13 @@ export class StudentTransferService {
    * ⭐ Recherche des écoles dans l'annuaire Academia Helm.
    */
   async searchSchools(query: string) {
-    // ⭐ Si pas de query, retourner toutes les écoles actives (limit 50)
+    // ⭐ 2026-12-02 : filtre canonique des écoles (schoolTenantTypeFilter) —
+    //    l'ancien `type: 'SCHOOL'` strict excluait toutes les écoles créées
+    //    par l'onboarding (MATERNELLE/PRIMAIRE/SECONDAIRE/MIXTE) → annuaire
+    //    vide dans « Initier un transfert ». Même règle que le site public.
+    //    Pas de limite dure : l'annuaire public n'en a pas non plus.
     const where: any = {
-      type: 'SCHOOL',
+      type: schoolTenantTypeFilter(),
       status: 'active',
     };
     if (query && query.trim()) {
@@ -901,7 +912,6 @@ export class StudentTransferService {
           },
         },
       },
-      take: 50,
       orderBy: { name: 'asc' },
     });
   }
@@ -918,7 +928,7 @@ export class StudentTransferService {
    */
   async getDestinationSchoolCatalog(schoolId: string) {
     const school = await this.prisma.tenant.findFirst({
-      where: { id: schoolId, type: 'SCHOOL', status: 'active' },
+      where: { id: schoolId, type: schoolTenantTypeFilter(), status: 'active' },
       select: { id: true, name: true, slug: true },
     });
     if (!school) throw new NotFoundException('École destination non trouvée');

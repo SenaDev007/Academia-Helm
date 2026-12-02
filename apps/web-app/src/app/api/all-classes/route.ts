@@ -52,6 +52,33 @@ async function parseList(res: Response | null): Promise<any[]> {
   return Array.isArray(data) ? data : (data?.data || data?.items || []);
 }
 
+// ⭐ FIX 2026-12-02 « Maternelle 1 introuvable dans le modal de génération de
+//    cartes » : la route ne lisait QUE la page 1 (limit=100, sans page) — pour
+//    les écoles de plus de 100 classes, les classes au-delà de la 100ᵉ (tri
+//    alphabétique : « Maternelle 1 » arrive après « 6ème/CE/CP ») étaient
+//    silencieusement coupées → niveau/classe insélectionnables dans les
+//    sélecteurs qui passent par cette route. Pagination complète (20 pages
+//    max = 2000 classes, garde-fou anti-boucle).
+const PAGE_SIZE = 100;
+const MAX_PAGES = 20;
+
+async function fetchClassesPage(
+  page: number,
+  headers: Record<string, string>,
+  academicYearId: string,
+): Promise<any[]> {
+  const url = new URL(`${API_URL}/classes`);
+  url.searchParams.append('limit', String(PAGE_SIZE));
+  url.searchParams.append('page', String(page));
+  if (academicYearId) url.searchParams.set('academicYearId', academicYearId);
+  const response = await fetchWithTimeout(normalizeApiUrl(url.toString()), { headers, cache: 'no-store' }, 15000);
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(`backend ${response.status} ${JSON.stringify(data).slice(0, 200)}`);
+  }
+  return parseList(response);
+}
+
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
@@ -116,17 +143,24 @@ export async function GET(request: NextRequest) {
       )));
 
       const perLevel = await Promise.all(
-        levelUuids.map((levelId: string) => {
-          const url = new URL(`${API_URL}/classes`);
-          url.searchParams.append('limit', '100');
-          if (academicYearId) url.searchParams.set('academicYearId', academicYearId);
+        levelUuids.map(async (levelId: string) => {
           const levelHeaders = { ...headers, 'x-school-level-id': levelId };
-          return fetchWithTimeout(normalizeApiUrl(url.toString()), { headers: levelHeaders, cache: 'no-store' }, 15000)
-            .catch(() => null);
+          const out: any[] = [];
+          for (let page = 1; page <= MAX_PAGES; page++) {
+            try {
+              const list = await fetchClassesPage(page, levelHeaders, academicYearId);
+              out.push(...list);
+              if (list.length < PAGE_SIZE) break;
+            } catch {
+              break; // page suivante indisponible → garder le déjà collecté
+            }
+          }
+          return out;
         })
       );
 
-      const lists = await Promise.all(perLevel.map((r) => parseList(r)));
+      // ⭐ perLevel contient déjà des tableaux (pagination complète par niveau)
+      const lists = perLevel;
       const seen = new Set<string>();
       for (const list of lists) {
         for (const c of list) {
@@ -145,19 +179,29 @@ export async function GET(request: NextRequest) {
         (c: any) => !c.schoolLevelId || scopeLevelIds.has(c.schoolLevelId)
       );
     } else {
-      // ─── Compte transverse (promoteur…) : comportement historique ────────
-      const url = new URL(`${API_URL}/classes`);
-      url.searchParams.append('limit', '100');
-      if (academicYearId) url.searchParams.set('academicYearId', academicYearId);
-
+      // ─── Compte transverse (promoteur…) : toutes les classes, paginées ───
       const allHeaders = { ...headers, 'x-school-level-id': 'ALL' };
-      const response = await fetchWithTimeout(normalizeApiUrl(url.toString()), { headers: allHeaders, cache: 'no-store' }, 15000);
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        console.warn('[BFF all-classes] Backend returned', response.status, JSON.stringify(data));
-        return NextResponse.json([], { status: 200, headers: { 'Cache-Control': 'no-cache' } });
+      const seen = new Set<string>();
+      try {
+        for (let page = 1; page <= MAX_PAGES; page++) {
+          const list = await fetchClassesPage(page, allHeaders, academicYearId);
+          for (const c of list) {
+            if (c?.id && !seen.has(c.id)) {
+              seen.add(c.id);
+              classes.push(c);
+            }
+          }
+          if (list.length < PAGE_SIZE) break;
+        }
+      } catch (e: any) {
+        if (classes.length === 0) {
+          // Page 1 en échec → comportement historique (liste vide + warn)
+          console.warn('[BFF all-classes] Backend returned', e?.message);
+          return NextResponse.json([], { status: 200, headers: { 'Cache-Control': 'no-cache' } });
+        }
+        // Pages suivantes en échec → garder le déjà collecté
+        console.warn('[BFF all-classes] Pagination interrompue:', e?.message);
       }
-      classes = await parseList(response);
     }
 
     // ⭐ Defense-in-depth : filtrer côté BFF les classes dont l'officialClass

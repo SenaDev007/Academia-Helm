@@ -1227,6 +1227,10 @@ class StudentsService {
   async getIdCardStats(academicYearId: string): Promise<any> {
     return apiFetch(
       `${BASE_URL}/id-cards/stats?academicYearId=${academicYearId}`,
+      // ⭐ 2026-12-02 : pas de cache — après une génération/suppression la
+      //    ré-lecture doit refléter l'état réel (le cache GET de 45s servait
+      //    des stats obsolètes), timeout étendu pour les gros recensements.
+      { noCache: true, timeout: 60000 },
     );
   }
 
@@ -1291,6 +1295,10 @@ class StudentsService {
   async getCardsGroupedByClass(academicYearId: string): Promise<any> {
     return apiFetch(
       `${BASE_URL}/id-cards/grouped-by-class?academicYearId=${encodeURIComponent(academicYearId)}`,
+      // ⭐ 2026-12-02 : l'endpoint couvre désormais TOUT le recensement éligible
+      //    (cartes + élèves sans carte) → payload plus grand ; pas de cache
+      //    (ré-lecture immédiate après génération) et timeout 120s.
+      { noCache: true, timeout: 120000 },
     );
   }
 

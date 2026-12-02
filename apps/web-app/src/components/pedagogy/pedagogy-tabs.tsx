@@ -156,6 +156,10 @@ export interface PedagogySubmoduleTab {
    *  masqué pour un utilisateur restreint au SEUL secondaire (directeur du
    *  secondaire, enseignant du secondaire). Le promoteur voit tout. */
   maternellePrimaireOnly?: boolean;
+  /** ⭐ 2026-12-02 (retour promoteur) : onglet MASQUÉ (non supprimé) —
+   *  retiré de la navigation et du dashboard tant que hidden est true.
+   *  La route reste accessible en URL directe et le code est intact. */
+  hidden?: boolean;
 }
 
 export const PEDAGOGY_SUBMODULE_TABS: readonly PedagogySubmoduleTab[] = [
@@ -182,6 +186,11 @@ export const PEDAGOGY_SUBMODULE_TABS: readonly PedagogySubmoduleTab[] = [
     labelEn: 'Room Management',
     path: '/app/pedagogy/academic-structure',
     icon: Layers,
+    // ⭐ 2026-12-02 (retour promoteur) : « on masque l'onglet gestion des
+    //    salles parce que pour le moment ça ne sert à rien. On ne le
+    //    supprime pas, on le masque pour qu'il n'apparaisse pas. » →
+    //    hidden: true (réversible en 1 ligne, code et route intacts).
+    hidden: true,
     roles: [
       'SUPER_DIRECTOR', 'PLATFORM_OWNER', 'SCHOOL_OWNER', 'SCHOOL_ADMIN',
       'PROMOTER', 'director', 'admin',
@@ -382,6 +391,9 @@ export function getVisiblePedagogyTabs(
   opts?: { secondaryOnly?: boolean },
 ): PedagogySubmoduleTab[] {
   return PEDAGOGY_SUBMODULE_TABS.filter((tab) => {
+    // ⭐ 2026-12-02 : onglets masqués (hidden: true) — retirés de la
+    //    navigation et des raccourcis dashboard, code préservé.
+    if (tab.hidden) return false;
     if (opts?.secondaryOnly && tab.maternellePrimaireOnly) return false;
     return tabMatchesRole(tab, userRole);
   });

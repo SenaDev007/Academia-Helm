@@ -15696,3 +15696,19 @@ Stage Summary:
 - ✅ 6 écoles migrées en base (backup + vérification) ; espaces enseignants et PATRONAT intacts ; sélecteur du propriétaire plateforme voit enfin les 10 écoles.
 - ✅ Affichages publics nettoyés : carte du portail et image de partage WhatsApp/OG ne montrent plus « MIXTE » en brut (« Primaire & Secondaire » à la place).
 - ⏳ OPÉRATIONNEL : après déploiement, créer une école test via signup (vérifier tenant type='SCHOOL' + niveaux pré-remplis selon le choix), vérifier l'annuaire complet dans Initier un transfert, le sélecteur multi-écoles du propriétaire plateforme, et la carte du portail (badges lisibles).
+---
+Task ID: 205-verification-post-deploy-alignement-versions
+Agent: main
+Task: Suite batch 203/204 — vérification post-déploiement en production + rattrapage de la convention de version (les 2 package.json étaient restés bloqués à 1.0.61 depuis 6 builds)
+
+Work Log:
+- DÉPLOIEMENT confirmé sur l'API de production : GET /health → { version: "1.0.67", commit: "14e29a9", status: ok } — le batch 204 est bien en ligne (uptime ~7 min au moment du contrôle, redémarrage Railway frais).
+- VÉRIFICATION BASE (scripts/verify_batch_204_deploy.py, lecture seule, colonnes camelCase "tenantId") : (1) distribution tenants SCHOOL x7 / TEACHER x2 / PATRONAT x2, ZÉRO variante historique mixte/MATERNELLE/PRIMAIRE/SECONDAIRE restante ; (2) ZÉRO email accentué chez CSP Mon Avenir Plus (staff + teachers, regex [àâäéèêëîïôöùûüçñ]) ; (3) 23 professeurs MAP actifs (CSPMON-P-26-00022..00043) conformes au fichier MAP.docx — note : l'ID tenant complet est e0aaa032-bf95-494a-8dfb-7ea62d9fcdeb (le préfixe court seul ne sélectionne RIEN, piège de vérification corrigé).
+- ANNUAIRE PUBLIC en production : GET /api/public/schools/list → 7 écoles (Academia Helm, CSP Mon Avenir Plus N'Dali, CSPEB Eveil d'Afrique, EPP Sainte Thérèse, La Gaité, Imperial Cité des Savoirs, Le Palmares Plus) — même liste canonique que le module transfert depuis 203.
+- ÉCART DE CONVENTION réparé (documenté dans apps/web-app/src/lib/app-version.ts : « à chaque livraison, bumper ENSEMBLE » les 3 sources) : apps/web-app/package.json et apps/api-server/package.json bloqués à 1.0.61 depuis b9ebf58 (builds 1.0.62→1.0.67 livrés en ne bumpant QUE app.controller.ts) → les 2 fichiers alignés à 1.0.67 (JSON validés post-édition) ; le footer /app affichait « v1.0.61 » en version bundlée avant que /health ne réponde — incohérence résolue, les 3 sources disent désormais 1.0.67.
+- Même famille de dérive que celle documentée au controller (« le marqueur version manuel était resté bloqué à 1.0.21 alors que les builds 1.0.40+ tournaient ») — les 2 fichiers package.json étaient le chaînon oublié du trio.
+
+Stage Summary:
+- ✅ Batch 204 vérifié EN LIGNE : API 1.0.67/14e29a9, 7 écoles SCHOOL en base et dans l'annuaire public, RH MAP 23/23 sans email accentué.
+- ✅ Convention de version restaurée : web-app/package.json + api-server/package.json + app.controller.ts alignés sur 1.0.67 (footer et /health enfin cohérents au premier rendu).
+- ⏳ RESTE À VALIDER À LA MAIN par le promoteur (nécessite un compte) : créer une école test via signup (type='SCHOOL' + niveaux pré-remplis), annuaire « Initier un transfert » connecté, sélecteur multi-écoles du propriétaire plateforme, onglet Cartes Scolaires CSPEB (pastilles « sans carte »), Pédagogie sans l'onglet Gestion de salle.

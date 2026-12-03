@@ -6,6 +6,7 @@ import { SubscriptionLifecycleController } from './subscription-lifecycle.contro
 // ⭐ FedaPay supprimé — seul FedaPay est conservé comme passerelle de paiement
 import { SubscriptionService } from './services/subscription.service';
 import { SubscriptionLifecycleService } from './services/subscription-lifecycle.service';
+import { RenewalOtpService } from './services/renewal-otp.service';
 import { StudentCountVerifierService } from './services/student-count-verifier.service';
 import { BillingReminderService } from './services/billing-reminder.service';
 import { SubscriptionPlanSeedService } from './services/subscription-plan-seed.service';
@@ -31,6 +32,7 @@ import { OrionModule } from '../orion/orion.module';
   providers: [
     SubscriptionService,
     SubscriptionLifecycleService,
+    RenewalOtpService,
     StudentCountVerifierService,
     BillingReminderService,
     SubscriptionPlanSeedService,

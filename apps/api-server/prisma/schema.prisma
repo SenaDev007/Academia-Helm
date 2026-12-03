@@ -13865,6 +13865,29 @@ model HelmUpgradeEvent {
   @@index([subscriptionId])
 }
 
+/// ⭐ Batch 210 (2026-12-03) — OTP de renouvellement en espèces.
+/// L'école déclare avoir payé en espèces ; un code à 6 chiffres est envoyé à
+/// Academia Helm (Resend) qui le communique à l'école après vérification de
+/// l'encaissement ; l'école le saisit pour valider son réabonnement.
+/// Le code est stocké HASHÉ (SHA-256) — jamais en clair. Validité 3 jours,
+/// 5 tentatives max. Table créée par le ensure idempotent de main.ts ; accès
+/// runtime via $queryRaw/$executeRaw (prisma generate non requis en sandbox).
+model SubscriptionRenewalOtp {
+  id          String   @id @default(uuid())
+  tenantId    String   @unique @map("tenant_id")
+  codeHash    String   @map("code_hash")
+  expiresAt   DateTime @map("expires_at")
+  attempts    Int      @default(0)
+  requestedBy String?  @map("requested_by")
+  requestedAt DateTime @default(now()) @map("requested_at")
+  lastError   String?  @map("last_error")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([expiresAt])
+  @@map("subscription_renewal_otps")
+}
+
 model HelmInvoice {
   id             String            @id @default(uuid())
   subscriptionId String?

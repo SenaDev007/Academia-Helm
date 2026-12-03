@@ -8,7 +8,10 @@
  *   de grâce pour renouveler."
  * - SUSPENDED : bandeau rouge animé défilant "Abonnement suspendu — Mode lecture seule"
  *   + bouton "Renouveler"
- * - BLOCKED : n'affiche pas de bandeau (la page de blocage prend le relais)
+ * - BLOCKED (⭐ batch 210) : bandeau rouge foncé "Compte bloqué — lecture seule
+ *   jusqu'au réabonnement" + bouton "Renouveler" — l'application reste
+ *   consultable (lecture seule) dans tous les modules ; le réabonnement
+ *   (espèces + code OTP) se fait depuis la page Facturation ou /reactivate.
  */
 
 import { useState, useEffect } from 'react';
@@ -119,6 +122,32 @@ export function SubscriptionBanner({ tenantId }: SubscriptionBannerProps) {
             100% { transform: translateX(-50%); }
           }
         `}</style>
+      </div>
+    );
+  }
+
+  // BLOCKED (⭐ batch 210) — lecture seule jusqu'au réabonnement, l'application
+  // reste consultable ; le bouton mène au flux de réabonnement (espèces + OTP).
+  if (subStatus.status === 'BLOCKED') {
+    return (
+      <div className="bg-gradient-to-r from-red-800 via-red-700 to-red-800 text-white relative z-50">
+        <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-sm font-bold">
+            <Lock className="w-4 h-4 flex-shrink-0" />
+            <span>🔒 COMPTE BLOQUÉ — LECTURE SEULE JUSQU&apos;AU RÉABONNEMENT</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/app/settings/billing"
+              className="bg-white text-red-700 px-3 py-1 rounded-lg text-xs font-black hover:scale-105 transition-transform whitespace-nowrap flex items-center gap-1"
+            >
+              Renouveler <ArrowRight className="w-3 h-3" />
+            </Link>
+            <button onClick={() => setDismissed(true)} className="text-white/70 hover:text-white">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
       </div>
     );
   }

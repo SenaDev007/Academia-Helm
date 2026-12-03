@@ -473,6 +473,42 @@ async function bootstrap() {
     }
     logger.log('teacher_class_assignments multi-classes index ensured');
 
+    // ─── Ensure subscription_renewal_otps (batch 210 — renouvellement espèces OTP) ──
+    // ⭐ 2026-12-03 — réabonnement en espèces validé par code OTP : l'école
+    // déclare avoir payé en espèces, un code à 6 chiffres est envoyé à
+    // Academia Helm (Resend), Academia Helm le communique à l'école après
+    // vérification de l'encaissement, l'école le saisit et l'abonnement est
+    // renouvelé. Le code est stocké HASHÉ (SHA-256) — jamais en clair.
+    // Accès runtime via $queryRaw/$executeRaw (pas de prisma generate requis).
+    // Idempotent : CREATE TABLE IF NOT EXISTS + index uniques.
+    const renewalOtpStatements = [
+      `CREATE TABLE IF NOT EXISTS "subscription_renewal_otps" (
+        "id" TEXT NOT NULL,
+        "tenant_id" TEXT NOT NULL,
+        "code_hash" TEXT NOT NULL,
+        "expires_at" TIMESTAMPTZ NOT NULL,
+        "attempts" INTEGER NOT NULL DEFAULT 0,
+        "requested_by" TEXT,
+        "requested_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        "last_error" TEXT,
+        "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        CONSTRAINT "subscription_renewal_otps_pkey" PRIMARY KEY ("id")
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "subscription_renewal_otps_tenant_id_key" ON "subscription_renewal_otps"("tenant_id")`,
+      `CREATE INDEX IF NOT EXISTS "subscription_renewal_otps_expires_at_idx" ON "subscription_renewal_otps"("expires_at")`,
+    ];
+    for (const stmt of renewalOtpStatements) {
+      try {
+        await prisma.$executeRawUnsafe(stmt);
+      } catch (e: any) {
+        if (!e.message?.includes('already exists') && !e.message?.includes('42P07')) {
+          logger.warn(`Renewal OTP statement warning: ${e.message}`);
+        }
+      }
+    }
+    logger.log('subscription_renewal_otps table ensured');
+
     // ─── Ensure pedagogy + discipline + risk-score tables exist (idempotent) ──
     // These tables may not be created by prisma migrate deploy if migrations
     // weren't applied. CREATE TABLE IF NOT EXISTS is idempotent.

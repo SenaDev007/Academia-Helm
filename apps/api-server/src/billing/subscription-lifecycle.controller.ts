@@ -35,6 +35,7 @@ import {
 } from '@nestjs/common';
 import { Public } from '../auth/decorators/public.decorator';
 import { SubscriptionLifecycleService } from './services/subscription-lifecycle.service';
+import { RenewalOtpService } from './services/renewal-otp.service';
 import { StudentCountVerifierService } from './services/student-count-verifier.service';
 import { FedaPayService } from './services/fedapay.service';
 import { PricingService } from './services/pricing.service';
@@ -48,6 +49,7 @@ export class SubscriptionLifecycleController {
 
   constructor(
     private readonly lifecycleService: SubscriptionLifecycleService,
+    private readonly renewalOtpService: RenewalOtpService,
     private readonly studentCountVerifier: StudentCountVerifierService,
     private readonly prisma: PrismaService,
     private readonly fedapayService: FedaPayService,
@@ -96,6 +98,18 @@ export class SubscriptionLifecycleController {
   @Public()
   @Get('subscription-status/:tenantId')
   async getSubscriptionStatus(@Param('tenantId') tenantId: string) {
+    // ⭐ BATCH 210 — rattrapage paresseux du cycle de vie AVANT lecture : les
+    // transitions en retard (expiration, fin de grâce → suspension, blocage)
+    // sont appliquées ici. C'est CE point qui garantit que le statut affiché
+    // (bandeau, page Facturation, Helm Connect) et celui lu par la
+    // TenantSuspensionGuard restent à jour SANS dépendre du cron externe.
+    // Ne doit jamais faire échouer la lecture.
+    try {
+      await this.lifecycleService.catchUpTenant(tenantId);
+    } catch {
+      // non bloquant
+    }
+
     const sub = await this.prisma.helmSubscription.findUnique({
       where: { tenantId },
       select: {
@@ -234,6 +248,64 @@ export class SubscriptionLifecycleController {
     }
 
     return result;
+  }
+
+  // ==========================================================================
+  // ⭐ BATCH 210 — RÉABONNEMENT EN ESPÈCES VALIDÉ PAR CODE OTP
+  // (voir renewal-otp.service.ts — « exactement comme l'activation bilingue »)
+  // ==========================================================================
+
+  /**
+   * GET /api/billing/renewal-otp/status/:tenantId
+   *
+   * Statut de la demande OTP de renouvellement en cours pour l'école
+   * (pending, expiration, tentatives) — consommé par la page Facturation
+   * et la page /reactivate pour afficher le compte à rebours.
+   */
+  @Public()
+  @Get('renewal-otp/status/:tenantId')
+  async getRenewalOtpStatus(@Param('tenantId') tenantId: string) {
+    return this.renewalOtpService.getStatus(tenantId);
+  }
+
+  /**
+   * POST /api/billing/renewal-otp/request/:tenantId
+   *
+   * L'école déclare avoir payé son renouvellement EN ESPÈCES : un code OTP à
+   * 6 chiffres est généré (hash SHA-256 en base, validité 3 jours) et envoyé
+   * par email à Academia Helm via la messagerie de la plateforme (Resend).
+   * Academia Helm vérifie l'encaissement puis communique le code à l'école,
+   * qui le saisit sur /billing/renew-cash pour valider son réabonnement.
+   */
+  @Public()
+  @Post('renewal-otp/request/:tenantId')
+  async requestRenewalOtp(@Param('tenantId') tenantId: string) {
+    // Rattrapage d'abord : le mail envoyé à Academia Helm porte le statut
+    // VÉRIDIQUE de l'école (ex. SUSPENDED après grâce dépassée).
+    try {
+      await this.lifecycleService.catchUpTenant(tenantId);
+    } catch {
+      // non bloquant
+    }
+    return this.renewalOtpService.requestRenewalOtp(tenantId);
+  }
+
+  /**
+   * POST /api/billing/renew-cash/:tenantId  { otpCode: "123456" }
+   *
+   * Saisie du code communiqué par Academia Helm : vérification (hash,
+   * expiration 3 jours, 5 tentatives max) puis renouvellement complet —
+   * statut ACTIVE, nouveau cycle, remise à zéro des jalons de vie, facture
+   * RENEWAL « espèces » + événement de facturation. L'application de l'école
+   * est rétablie immédiatement (fin du mode lecture seule).
+   */
+  @Public()
+  @Post('renew-cash/:tenantId')
+  async renewWithCashOtp(
+    @Param('tenantId') tenantId: string,
+    @Body() body: { otpCode?: string },
+  ) {
+    return this.renewalOtpService.confirmRenewalWithOtp(tenantId, body?.otpCode || '');
   }
 
   /**

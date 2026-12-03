@@ -16,9 +16,10 @@
  * ============================================================================
  */
 
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ModuleRef } from '@nestjs/core';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '../../database/prisma.service';
 import { EmailService } from '../../communication/services/email.service';
 import { WhatsAppService } from '../../communication/services/whatsapp.service';
@@ -38,6 +39,9 @@ export class SubscriptionLifecycleService {
   private readonly SUSPENSION_TO_BLOCK_DAYS = 30; // Après suspension → blocage
   private readonly BLOCK_WARNING_DAYS = 7;        // Avant blocage → notification
 
+  // ⭐ Batch 210 — verrou anti-concurrence du rattrapage par tenant
+  private readonly catchUpInFlight = new Set<string>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
@@ -47,6 +51,94 @@ export class SubscriptionLifecycleService {
     private readonly pricingService: PricingService,
     private readonly moduleRef: ModuleRef,
   ) {}
+
+  /**
+   * ⭐ BATCH 210 — Balayage interne HORaire du cycle de vie.
+   *
+   * Constat de production (2026-12-03) : le cron EXTERNE
+   * (/billing/cron/daily-check, Vercel Cron 06:00) ne s'exécute pas — une
+   * école expirée depuis le 2026-07-21 était toujours ACTIVE, la période de
+   * grâce dépassée n'a jamais produit la suspension et la garantie
+   * « lecture seule après grâce » (TenantSuspensionGuard) n'a jamais opéré.
+   *
+   * Trois dorures désormais :
+   *   1. ce @Cron interne (toutes les heures) — le process API est long-vivant
+   *      (Railway), le @nestjs/schedule est déjà enregistré à la racine ;
+   *   2. le rattrapage paresseux catchUpTenant() sur chaque lecture du statut
+   *      (GET /billing/subscription-status) — voir plus bas ;
+   *   3. le cron externe historique, conservé tel quel.
+   */
+  @Cron(CronExpression.EVERY_HOUR)
+  async hourlyLifecycleSweep(): Promise<void> {
+    try {
+      await this.runDailyCheck();
+    } catch (err: any) {
+      this.logger.error(`Hourly lifecycle sweep failed: ${err.message}`);
+    }
+  }
+
+  /**
+   * ⭐ BATCH 210 — Rattrapage paresseux pour UN tenant.
+   *
+   * Applique, à la demande, toutes les transitions d'échéance arrivées à terme
+   * (expiration → grâce, fin de grâce → suspension, avertissement/blocage).
+   * processSubscription n'avance que d'UNE transition par appel : on boucle
+   * donc jusqu'à état stable (max 6 itérations) pour matérialiser le statut
+   * FINAL en un seul appel — ex. une école expirée depuis 4 mois passe
+   * d'ACTIVE directement à SUSPENDED (grâce dépassée depuis longtemps).
+   *
+   * Appelé par GET /billing/subscription-status/:tenantId (bandeau + page
+   * Facturation + Helm Connect) : le statut lu par le frontend ET par la
+   * TenantSuspensionGuard est ainsi TOUJOURS à jour, même sans cron.
+   * Ne JAMAIS laisser remonter d'erreur (la lecture doit rester robuste).
+   */
+  async catchUpTenant(tenantId: string): Promise<{ applied: string[] }> {
+    if (this.catchUpInFlight.has(tenantId)) {
+      return { applied: [] }; // un rattrapage est déjà en cours pour ce tenant
+    }
+    this.catchUpInFlight.add(tenantId);
+    try {
+      const sub = await this.prisma.helmSubscription.findUnique({
+        where: { tenantId },
+        include: {
+          tenant: { select: { id: true, name: true, subdomain: true, type: true } },
+        },
+      });
+      if (!sub || !sub.currentPeriodEnd) {
+        return { applied: [] };
+      }
+
+      const applied: string[] = [];
+      for (let i = 0; i < 6; i++) {
+        const fresh = await this.prisma.helmSubscription.findUnique({
+          where: { tenantId },
+          include: {
+            tenant: { select: { id: true, name: true, subdomain: true, type: true } },
+          },
+        });
+        if (!fresh) break;
+        const result = await this.processSubscription(fresh, new Date());
+        if (result.action) {
+          applied.push(result.action);
+        } else {
+          break; // état stable atteint
+        }
+      }
+      if (applied.length > 0) {
+        this.logger.log(
+          `Rattrapage cycle de vie tenant ${tenantId} (${sub.tenant?.name}) : ${applied.join(' → ')}`,
+        );
+      }
+      return { applied };
+    } catch (err: any) {
+      this.logger.warn(
+        `Rattrapage cycle de vie échoué pour tenant ${tenantId} (non bloquant) : ${err.message}`,
+      );
+      return { applied: [] };
+    } finally {
+      this.catchUpInFlight.delete(tenantId);
+    }
+  }
 
   /**
    * Vérification quotidienne — appelée par le cron job.
@@ -317,6 +409,106 @@ export class SubscriptionLifecycleService {
     this.logger.log(`Subscription ${sub.id} renewed for ${periodDuration} days`);
 
     return { success: true, message: 'Abonnement renouvelé avec succès' };
+  }
+
+  /**
+   * ⭐ BATCH 210 — Renouvellement « espèces » validé par code OTP.
+   *
+   * Appelé par RenewalOtpService.confirmRenewalWithOtp une fois le code
+   * vérifié. Réalise le renouvellement complet du cycle d'abonnement :
+   *   - montant dû = grille officielle (pricing_plans) en priorité, sinon
+   *     montant souscrit ; + option bilingue le cas échéant (même règle que
+   *     les notifications d'expiration) ; enseignants = mensualité ;
+   *   - nouveau cycle (annuel 365 j / mensuel 30 j) démarrant aujourd'hui ;
+   *   - statut ACTIVE + remise à zéro COMPLÈTE des jalons du cycle de vie
+   *     (expiration, grâce, suspension, blocage, notifications) — l'application
+   *     de l'école est rétablie immédiatement, plus aucune lecture seule ;
+   *   - tenant repositionné (subscriptionStatus ACTIVE, status active) —
+   *     la TenantSuspensionGuard lève le mode lecture seule d'elle-même.
+   *
+   * La facture RENEWAL et l'événement de facturation sont créés par l'appelant
+   * (RenewalOtpService) à partir des valeurs renvoyées ici.
+   */
+  async renewFromCash(tenantId: string): Promise<{
+    success: boolean;
+    message: string;
+    amount: number;
+    newPeriodEnd: Date;
+    planName: string;
+    planCode: string;
+    isAnnual: boolean;
+    bilingualEnabled: boolean;
+    promoterEmail: string | null;
+  }> {
+    const sub = await this.prisma.helmSubscription.findUnique({
+      where: { tenantId },
+      include: { tenant: { select: { name: true } } },
+    });
+    if (!sub) {
+      throw new BadRequestException('Abonnement introuvable.');
+    }
+
+    // ── Montant dû : grille officielle en priorité (même source que la page
+    //    tarification), repli sur le montant souscrit ; enseignants → mensualité.
+    const planDisplay = await this.pricingService
+      .resolvePlanDisplay(String(sub.plan || ''))
+      .catch(() => null as any);
+    const isAnnual = sub.billingCycle !== 'MONTHLY'; // annuel par défaut (batch 206)
+    const bilingualFee =
+      sub.bilingualEnabled && isAnnual
+        ? await this.pricingService.getBilingualYearlyFee().catch(() => 0)
+        : 0;
+    const base = isAnnual
+      ? (planDisplay?.yearlyAmount ?? sub.annualAmount ?? 0)
+      : sub.monthlyAmount && sub.monthlyAmount > 0
+        ? sub.monthlyAmount
+        : TEACHER_MONTHLY_FEE;
+    const amount = base + bilingualFee;
+
+    const periodDuration = isAnnual ? 365 : 30;
+    const now = new Date();
+    const newPeriodEnd = new Date(now.getTime() + periodDuration * 24 * 60 * 60 * 1000);
+
+    await this.prisma.helmSubscription.update({
+      where: { id: sub.id },
+      data: {
+        status: 'ACTIVE',
+        currentPeriodStart: now,
+        currentPeriodEnd: newPeriodEnd,
+        expiredAt: null,
+        gracePeriodEnd: null,
+        suspendedAt: null,
+        blockedAt: null,
+        notified7DaysBefore: null,
+        notified3DaysBefore: null,
+        notified1DayBefore: null,
+        notifiedBlockWarning: null,
+        lastPaymentDate: now,
+        lastPaymentAmount: amount,
+      },
+    });
+
+    await this.prisma.tenant.update({
+      where: { id: tenantId },
+      data: { subscriptionStatus: 'ACTIVE', status: 'active' },
+    });
+
+    this.logger.log(
+      `Renouvellement espèces (OTP) tenant ${tenantId} (${sub.tenant?.name}) : ` +
+        `${amount.toLocaleString('fr-FR')} FCFA — nouveau cycle jusqu'au ${newPeriodEnd.toISOString().slice(0, 10)}`,
+    );
+
+    return {
+      success: true,
+      message: 'Abonnement renouvelé avec succès',
+      amount,
+      newPeriodEnd,
+      planName: planDisplay?.name || String(sub.plan || 'votre plan'),
+      planCode: planDisplay?.code || String(sub.plan || ''),
+      isAnnual,
+      bilingualEnabled: !!sub.bilingualEnabled,
+      promoterEmail: await this.getPromoterEmail(tenantId),
+    };
   }
 
   // ─── ENSEIGNANT (Helm Enseignant — 2 000 FCFA/mois) ───────────────────────

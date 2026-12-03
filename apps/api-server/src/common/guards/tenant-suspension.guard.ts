@@ -47,6 +47,8 @@ const SUSPENSION_CACHE_TTL_MS = 30_000;
 const WRITES_ALLOWED_WHEN_SUSPENDED = [
   '/billing/renew',
   '/billing/reactivate',
+  '/billing/renewal-otp',
+  '/billing/renew-cash',
   '/billing/unblock-enrollment',
   '/billing/bilingual',
   '/billing/subscription-status',

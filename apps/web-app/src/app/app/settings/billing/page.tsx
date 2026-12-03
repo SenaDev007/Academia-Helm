@@ -16,8 +16,6 @@ import { useState, useEffect } from 'react';
 import {
   CreditCard,
   CheckCircle2,
-  AlertTriangle,
-  Lock,
   Clock,
   Loader2,
   ArrowRight,
@@ -25,6 +23,7 @@ import {
   Languages,
   X,
 } from 'lucide-react';
+import { RenewalCashOtp } from '@/components/billing/RenewalCashOtp';
 
 // Helper: récupère le tenantId depuis le cookie `x-tenant-id`
 function getTenantIdFromCookie(): string | null {
@@ -59,6 +58,11 @@ interface SubscriptionStatus {
   suspendedAt?: string;
   blockedAt?: string;
   reactivationFee?: number;
+  // ⭐ Batch 210 — montants réels du plan (renvoyés par /billing/subscription-status)
+  annualAmount?: number;
+  monthlyAmount?: number;
+  setupFee?: number;
+  bilingualEnabled?: boolean;
 }
 
 interface BilingualStatus {
@@ -110,8 +114,6 @@ export default function BillingPage() {
   const [subStatus, setSubStatus] = useState<SubscriptionStatus | null>(null);
   const [bilingualStatus, setBilingualStatus] = useState<BilingualStatus | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isRenewing, setIsRenewing] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
 
   // État pour la section bilingue
   const [bilingualModalOpen, setBilingualModalOpen] = useState(false);
@@ -152,58 +154,13 @@ export default function BillingPage() {
     }
   };
 
-  const handleRenew = async () => {
-    setIsRenewing(true);
-    setMessage(null);
+  const refreshSubscriptionStatus = async () => {
+    if (!currentTenantId) return;
     try {
-      // ⭐ Contrat (Article 4) : facturation annuelle uniquement.
-      // Le montant est récupéré dynamiquement depuis le statut d'abonnement
-      // (plan annuel du tenant). Fallback : frais annuels minimum (50 000 FCFA — Helm Essentiel).
-      const annualAmount = subStatus?.annualAmount ?? 50000;
-      const res = await fetch(`/api/billing/renew/${currentTenantId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amount: annualAmount, paymentReference: 'sim-' + Date.now() }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setMessage('✅ Abonnement renouvelé avec succès !');
-        // Recharger le statut
-        fetch(`/api/billing/subscription-status/${currentTenantId}`, { cache: 'no-store' })
-          .then((r) => r.json())
-          .then(setSubStatus);
-      } else {
-        setMessage(data.message || 'Erreur lors du renouvellement');
-      }
-    } catch (err: any) {
-      setMessage(err.message);
-    } finally {
-      setIsRenewing(false);
-    }
-  };
-
-  const handleReactivate = async () => {
-    setIsRenewing(true);
-    setMessage(null);
-    try {
-      const res = await fetch(`/api/billing/reactivate/${currentTenantId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paymentReference: 'react-' + Date.now() }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setMessage('✅ Compte réactivé avec succès !');
-        fetch(`/api/billing/subscription-status/${currentTenantId}`, { cache: 'no-store' })
-          .then((r) => r.json())
-          .then(setSubStatus);
-      } else {
-        setMessage(data.message || 'Erreur lors de la réactivation');
-      }
-    } catch (err: any) {
-      setMessage(err.message);
-    } finally {
-      setIsRenewing(false);
+      const r = await fetch(`/api/billing/subscription-status/${currentTenantId}`, { cache: 'no-store' });
+      if (r.ok) setSubStatus(await r.json());
+    } catch {
+      // ignore
     }
   };
 
@@ -306,8 +263,14 @@ export default function BillingPage() {
   }
 
   const status = subStatus?.status || 'NONE';
-  const isBlocked = status === 'BLOCKED';
-  const needsRenewal = ['GRACE_PERIOD', 'SUSPENDED', 'BLOCKED', 'NONE'].includes(status);
+  const isAnnualCycle = subStatus?.billingCycle !== 'MONTHLY';
+  const renewalAmount = isAnnualCycle
+    ? subStatus?.annualAmount
+    : subStatus?.monthlyAmount;
+  const renewalAmountLabel = renewalAmount
+    ? `${Number(renewalAmount).toLocaleString('fr-FR')} FCFA ${isAnnualCycle ? '/ an' : '/ mois'}`
+    : undefined;
+  const needsRenewal = ['GRACE_PERIOD', 'SUSPENDED', 'BLOCKED'].includes(status);
 
   return (
     <div className="p-6 max-w-4xl mx-auto space-y-6">
@@ -380,62 +343,19 @@ export default function BillingPage() {
           )}
         </div>
 
-        {/* Actions */}
+        {/* Actions — réabonnement en espèces validé par code OTP (batch 210) :
+            les anciens boutons « Renouveler » (référence sim- fictive) et
+            « Réactiver » (react- fictif) laissaient croire à un paiement ; ils
+            sont remplacés par le flux réel : paiement en espèces → code OTP
+            envoyé à Academia Helm → saisie du code → renouvellement complet. */}
         {needsRenewal && (
           <div className="border-t border-slate-100 p-6 bg-slate-50">
-            {message && (
-              <div className={`mb-4 p-3 rounded-xl text-sm font-medium ${
-                message.startsWith('✅') ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
-              }`}>
-                {message}
-              </div>
-            )}
-
-            {isBlocked ? (
-              <div className="space-y-3">
-                <div className="flex items-start gap-3">
-                  <Lock className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
-                  <div>
-                    <p className="text-sm font-bold text-slate-800">Compte bloqué</p>
-                    <p className="text-xs text-slate-500 mt-1">
-                      Votre compte a été bloqué. Pour le réactiver, des frais de{' '}
-                      <strong>{(subStatus?.reactivationFee || 5000).toLocaleString('fr-FR')} FCFA</strong> sont applicables.
-                      Vos données sont préservées.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  onClick={handleReactivate}
-                  disabled={isRenewing}
-                  className="w-full sm:w-auto bg-blue-600 text-white px-6 py-3 rounded-xl font-bold text-sm hover:bg-blue-700 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-                >
-                  {isRenewing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
-                  Réactiver mon compte ({(subStatus?.reactivationFee || 5000).toLocaleString('fr-FR')} FCFA)
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="flex items-start gap-3">
-                  <AlertTriangle className="w-5 h-5 text-amber-500 flex-shrink-0 mt-0.5" />
-                  <div>
-                    <p className="text-sm font-bold text-slate-800">
-                      {status === 'GRACE_PERIOD' ? 'Abonnement expiré — Période de grâce' : 'Abonnement suspendu'}
-                    </p>
-                    <p className="text-xs text-slate-500 mt-1">
-                      Renouvelez maintenant pour retrouver un accès complet à tous les modules.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  onClick={handleRenew}
-                  disabled={isRenewing}
-                  className="w-full sm:w-auto bg-emerald-600 text-white px-6 py-3 rounded-xl font-bold text-sm hover:bg-emerald-700 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-                >
-                  {isRenewing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CreditCard className="w-4 h-4" />}
-                  Renouveler mon abonnement <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
-            )}
+            <RenewalCashOtp
+              tenantId={currentTenantId || ''}
+              planLabel={planDisplayName(subStatus?.plan)}
+              amountLabel={renewalAmountLabel}
+              onRenewed={refreshSubscriptionStatus}
+            />
           </div>
         )}
 

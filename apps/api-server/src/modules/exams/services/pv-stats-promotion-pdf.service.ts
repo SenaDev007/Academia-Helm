@@ -12,7 +12,9 @@
  *
  * Format A4 PAYSAGE pour tous (exigence promoteur).
  *
- * En-tête officiel République du Bénin + drapeau + ministère + école
+ * En-tête officiel du pays de l'école tenante (République + drapeau + ministère
+ * + école) — ⭐ Batch 212 : résolu selon tenant.countryId via
+ * DocumentHeaderService (plus de libellés béninois codés en dur).
  * Pied de page « Document généré par Academia Helm »
  * (Même charte que bulletin-pdf.service.ts.)
  *
@@ -26,6 +28,8 @@
 
 import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
 import { PuppeteerPoolService } from '../../../common/services/puppeteer-pool.service';
+// ⭐ Batch 212 — en-têtes officiels par pays (République + ministère × palier)
+import { DocumentHeaderService, DocumentHeader } from '../../../common/services/document-header.service';
 
 // ─── Types partagés ──────────────────────────────────────────────────────────
 export interface SchoolBranding {
@@ -60,6 +64,8 @@ export interface PVStudentRow {
 
 export interface ProcVerbalPdfData {
   branding: SchoolBranding;
+  /** ⭐ Batch 212 — optionnel : pays de l'école résolu via DocumentHeaderService. */
+  tenantId?: string;
   academicYearName: string;
   periodName: string;       // « Trimestre 1 » ou « Année scolaire 2024-2025 » en mode annuel
   evalTypeName?: string;    // seulement en mode « évaluation »
@@ -75,6 +81,8 @@ export interface ProcVerbalPdfData {
 
 export interface StatsPdfData {
   branding: SchoolBranding;
+  /** ⭐ Batch 212 — optionnel : pays de l'école résolu via DocumentHeaderService. */
+  tenantId?: string;
   academicYearName: string;
   periodName: string;
   className: string;
@@ -120,6 +128,8 @@ export interface PromotionStudent {
 
 export interface PromotionPdfData {
   branding: SchoolBranding;
+  /** ⭐ Batch 212 — optionnel : pays de l'école résolu via DocumentHeaderService. */
+  tenantId?: string;
   academicYearName: string;
   className: string;
   passants: PromotionStudent[];
@@ -259,16 +269,53 @@ function getSubjectAbbreviations(subjects: PVSubject[]): string[] {
   });
 }
 
-// ─── Drapeau du Bénin (SVG → base64 data URL) ───────────────────────────────
-const BENIN_FLAG_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40" viewBox="0 0 75 50"><rect width="30" height="50" fill="#008751"/><rect x="30" width="45" height="25" fill="#FCD116"/><rect x="30" y="25" width="45" height="25" fill="#E8112D"/></svg>`;
-const BENIN_FLAG = `data:image/svg+xml;base64,${Buffer.from(BENIN_FLAG_SVG).toString('base64')}`;
+// ⭐ Batch 212 — l'ancien drapeau béninois inline (BENIN_FLAG) est supprimé :
+//    le drapeau (et son repli Bénin) est désormais fourni par le service
+//    central DocumentHeaderService.flagDataUrl(countryCode).
+
+/**
+ * ⭐ Batch 212 — tenantId FICTIF (jamais en base) servant uniquement à obtenir
+ *    le REPLI BÉNIN du service central pour les payloads sans tenantId :
+ *    resolveCountry() ne trouve pas ce tenant → fallback Bénin officiel,
+ *    sans duplication des libellés dans ce générateur.
+ */
+const FALLBACK_TENANT_ID = '__batch212_repli_benin__';
 
 // ─── Service ─────────────────────────────────────────────────────────────────
 @Injectable()
 export class PvStatsPromotionPdfService {
   private readonly logger = new Logger(PvStatsPromotionPdfService.name);
 
-  constructor(private readonly puppeteerPool: PuppeteerPoolService) {}
+  constructor(
+    private readonly puppeteerPool: PuppeteerPoolService,
+    private readonly docHeader: DocumentHeaderService, // ⭐ Batch 212 — en-têtes par pays
+  ) {}
+
+  /**
+   * ⭐ Batch 212 — résout les DEUX en-têtes du pays de l'école (paliers
+   *    primaire + secondaire) via le DocumentHeaderService (cache 5 min).
+   *    Sans tenantId dans la payload (appelants d'examen actuels), repli
+   *    historique Bénin — comportement identique à avant la migration.
+   */
+  private async resolveDocumentHeaders(
+    tenantId?: string | null,
+  ): Promise<{ primary: DocumentHeader; secondary: DocumentHeader }> {
+    if (tenantId) {
+      const [primary, secondary] = await Promise.all([
+        this.docHeader.getDocumentHeader(tenantId, 'PRIMARY'),
+        this.docHeader.getDocumentHeader(tenantId, 'SECONDARY'),
+      ]);
+      return { primary, secondary };
+    }
+    // Repli historique Bénin (payload sans tenantId) — obtenu via le service
+    // central avec un tenantId fictif (FALLBACK_TENANT_ID) qui ne peut jamais
+    // exister : le service retombe alors sur ses libellés Bénin officiels.
+    const [primary, secondary] = await Promise.all([
+      this.docHeader.getDocumentHeader(FALLBACK_TENANT_ID, 'PRIMARY'),
+      this.docHeader.getDocumentHeader(FALLBACK_TENANT_ID, 'SECONDARY'),
+    ]);
+    return { primary, secondary };
+  }
 
   // ==========================================================================
   // PUBLIC API
@@ -276,7 +323,9 @@ export class PvStatsPromotionPdfService {
 
   async generateProcVerbalPdf(data: ProcVerbalPdfData): Promise<Buffer> {
     try {
-      const html = this.buildProcVerbalHtml(data);
+      // ⭐ Batch 212 — en-têtes du pays (primaire + secondaire)
+      const headers = await this.resolveDocumentHeaders(data.tenantId);
+      const html = this.buildProcVerbalHtml(data, headers);
       return await this.renderPdf(html, true);
     } catch (error) {
       this.logger.error('Error generating PV PDF:', error);
@@ -286,7 +335,9 @@ export class PvStatsPromotionPdfService {
 
   async generateStatsPdf(data: StatsPdfData): Promise<Buffer> {
     try {
-      const html = this.buildStatsHtml(data);
+      // ⭐ Batch 212 — en-têtes du pays (primaire + secondaire)
+      const headers = await this.resolveDocumentHeaders(data.tenantId);
+      const html = this.buildStatsHtml(data, headers);
       return await this.renderPdf(html, true);
     } catch (error) {
       this.logger.error('Error generating Stats PDF:', error);
@@ -296,7 +347,9 @@ export class PvStatsPromotionPdfService {
 
   async generatePromotionPdf(data: PromotionPdfData): Promise<Buffer> {
     try {
-      const html = this.buildPromotionHtml(data);
+      // ⭐ Batch 212 — en-têtes du pays (primaire + secondaire)
+      const headers = await this.resolveDocumentHeaders(data.tenantId);
+      const html = this.buildPromotionHtml(data, headers);
       return await this.renderPdf(html, true);
     } catch (error) {
       this.logger.error('Error generating Promotion PDF:', error);
@@ -331,16 +384,23 @@ export class PvStatsPromotionPdfService {
   // EN-TÊTE + PIED DE PAGE (communs à tous les PDF)
   // ==========================================================================
 
-  private buildHeader(data: { branding: SchoolBranding; isSecondary?: boolean; scopeLang?: 'FR' | 'EN' | null }): string {
+  private buildHeader(data: {
+    branding: SchoolBranding;
+    isSecondary?: boolean;
+    scopeLang?: 'FR' | 'EN' | null;
+    /** ⭐ Batch 212 — les deux en-têtes du pays (primaire + secondaire). */
+    headers: { primary: DocumentHeader; secondary: DocumentHeader };
+  }): string {
     const isEn = data.scopeLang === 'EN';
-    const ministry = data.isSecondary
-      ? (isEn
-        ? 'Ministry of Secondary, Technical and Vocational Education and Youth Insertion'
-        : "Ministère des Enseignements Secondaire, de la Formation Technique et Professionnelle, de la Reconversion et de l'Insertion des Jeunes")
-      : (isEn
-        ? 'Ministry of Pre-Primary and Primary Education'
-        : 'Ministère des Enseignements Maternel et Primaire');
-    const republique = isEn ? 'Republic of Benin' : 'République du Bénin';
+    // ⭐ Batch 212 — République & ministère résolus selon LE PAYS de l'école
+    //    tenante (DocumentHeaderService — tenant.countryId → countries),
+    //    palier choisi selon isSecondary comme le faisait déjà le code.
+    //    Plus de libellés béninois codés en dur ; les noms officiels des
+    //    ministères des 7 pays sont en français et font foi, y compris sur
+    //    les documents EN.
+    const header = data.isSecondary ? data.headers.secondary : data.headers.primary;
+    const ministry = header.ministry;
+    const republique = header.republicLabel;
     const b = data.branding;
     const sloganPart = b.schoolSlogan ? (isEn ? `&laquo; ${b.schoolSlogan} &raquo; · ` : `« ${b.schoolSlogan} » · `) : '';
     const telLabel = isEn ? 'Tel' : 'Tél';
@@ -348,7 +408,7 @@ export class PvStatsPromotionPdfService {
 <div class="header">
   <table class="header-table">
     <tr>
-      <td class="header-left"><img src="${BENIN_FLAG}" alt="${isEn ? 'Flag of Benin' : 'Drapeau du Bénin'}" style="width:30px;height:20px;" /></td>
+      <td class="header-left"><img src="${header.flagDataUrl}" alt="${isEn ? 'Flag' : 'Drapeau'}" style="width:30px;height:20px;" /></td>
       <td class="header-center">
         <div class="republique">${republique}</div>
         <div class="divider"><div class="divider-line"></div></div>
@@ -429,7 +489,11 @@ table.data tbody tr.amber-row td { background:#fffbeb; }
   // PROCÈS-VERBAL HTML
   // ==========================================================================
 
-  private buildProcVerbalHtml(data: ProcVerbalPdfData): string {
+  private buildProcVerbalHtml(
+    data: ProcVerbalPdfData,
+    // ⭐ Batch 212 — en-têtes du pays (primaire + secondaire)
+    headers: { primary: DocumentHeader; secondary: DocumentHeader },
+  ): string {
     const abbrs = getSubjectAbbreviations(data.subjects);
     const isEn = data.scopeLang === 'EN';
 
@@ -514,7 +578,7 @@ table.data tbody tr.amber-row td { background:#fffbeb; }
 <body>
 ${this.buildWatermark(data)}
 <div class="content">
-  ${this.buildHeader(data)}
+  ${this.buildHeader({ ...data, headers })}
   <div class="doc-title">${pvTitleLabel}${evalLabel}</div>
   <div class="doc-meta">
     <div><strong>${isEn ? 'Class' : 'Classe'} :</strong> ${data.className}</div>
@@ -557,7 +621,11 @@ ${this.buildWatermark(data)}
   // STATISTIQUES HTML
   // ==========================================================================
 
-  private buildStatsHtml(data: StatsPdfData): string {
+  private buildStatsHtml(
+    data: StatsPdfData,
+    // ⭐ Batch 212 — en-têtes du pays (primaire + secondaire)
+    headers: { primary: DocumentHeader; secondary: DocumentHeader },
+  ): string {
     const isEn = data.scopeLang === 'EN';
     const mainLabel = data.mainTab === 'notes'
       ? (isEn ? 'GRADES STATISTICS' : 'STATISTIQUES DES NOTES')
@@ -683,7 +751,7 @@ ${this.buildWatermark(data)}
 <body>
 ${this.buildWatermark(data)}
 <div class="content">
-  ${this.buildHeader(data)}
+  ${this.buildHeader({ ...data, headers })}
   <div class="doc-title">${mainLabel}</div>
   <div class="doc-meta">
     <div><strong>${isEn ? 'Class' : 'Classe'} :</strong> ${data.className}</div>
@@ -705,7 +773,11 @@ ${this.buildWatermark(data)}
   // PROMOTION & REDOUBLEMENT HTML
   // ==========================================================================
 
-  private buildPromotionHtml(data: PromotionPdfData): string {
+  private buildPromotionHtml(
+    data: PromotionPdfData,
+    // ⭐ Batch 212 — en-têtes du pays (primaire + secondaire)
+    headers: { primary: DocumentHeader; secondary: DocumentHeader },
+  ): string {
     const isEn = data.scopeLang === 'EN';
 
     const buildPassantRow = (st: PromotionStudent, idx: number) => {
@@ -764,7 +836,7 @@ ${this.buildWatermark(data)}
 <body>
 ${this.buildWatermark(data)}
 <div class="content">
-  ${this.buildHeader(data)}
+  ${this.buildHeader({ ...data, headers })}
   <div class="doc-title">${isEn ? 'PROMOTION & REPEATING' : 'PROMOTION & REDOUBLEMENT'}</div>
   <div class="doc-meta">
     <div><strong>${isEn ? 'Class' : 'Classe'} :</strong> ${data.className}</div>

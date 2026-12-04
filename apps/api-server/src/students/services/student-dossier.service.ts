@@ -13,6 +13,8 @@ import { Injectable, Logger, NotFoundException, BadRequestException } from '@nes
 import { PrismaService } from '@/database/prisma.service';
 import { PuppeteerPoolService } from '../../common/services/puppeteer-pool.service';
 import { StorageService } from '../../common/services/storage.service';
+// ⭐ Batch 212 — en-têtes officiels par pays (République + ministère × palier)
+import { DocumentHeaderService, DocumentHeader } from '../../common/services/document-header.service';
 // ⭐ 1.0.18 — en-tête officiel par cycle (module Examen) : overlay d'identité
 //    du secondaire quand l'élève est au secondaire (nom/contacts/logo différents).
 import {
@@ -31,11 +33,10 @@ const DOC_TYPE_LABELS: Record<string, string> = {
   PARENTAL_AUTHORIZATION: 'Autorisation parentale',
   TRANSFER_CERTIFICATE: 'Certificat de transfert', OTHER: 'Autre document',
 };
-
-/** Ministères par cycle — mêmes libellés que le module Examen (Bulletins). */
-const MINISTERE_MATERNELLE_PRIMAIRE = 'Ministère des Enseignements Maternel et Primaire';
-const MINISTERE_SECONDAIRE =
-  "Ministère de l'Enseignement Secondaire, de la Formation Technique et Professionnelle, de la Reconversion et de l'Insertion des Jeunes";
+// ⭐ Batch 212 — les constantes de ministères béninois (MINISTERE_MATERNELLE_
+//    PRIMAIRE / MINISTERE_SECONDAIRE) sont supprimées : le ministère (et la
+//    République + le drapeau) est résolu selon le PAYS de l'école tenante via
+//    le DocumentHeaderService (tenant.countryId → countries).
 
 @Injectable()
 export class StudentDossierService {
@@ -45,6 +46,7 @@ export class StudentDossierService {
     private readonly prisma: PrismaService,
     private readonly puppeteerPool: PuppeteerPoolService,
     private readonly storageService: StorageService,
+    private readonly docHeader: DocumentHeaderService, // ⭐ Batch 212 — en-têtes par pays
   ) {}
 
   /**
@@ -632,11 +634,29 @@ export class StudentDossierService {
         );
       }
     }
+    // ⭐ Batch 212 — République + ministère + drapeau du PAYS de l'école
+    //    tenante (DocumentHeaderService), palier selon le cycle de l'élève.
+    let docHeader212: DocumentHeader;
+    try {
+      docHeader212 = await this.docHeader.getDocumentHeader(
+        tenantId,
+        isSecondary ? 'SECONDARY' : 'PRIMARY',
+      );
+    } catch (err) {
+      this.logger.warn(
+        `DocumentHeaderService a échoué : ${(err as Error).message} — repli Bénin au rendu`,
+      );
+      docHeader212 = null as unknown as DocumentHeader;
+    }
     return {
       ...branding,
       isSecondary,
       levelCode: levelCode || null,
-      ministry: isSecondary ? MINISTERE_SECONDAIRE : MINISTERE_MATERNELLE_PRIMAIRE,
+      // ⭐ Batch 212 — en-tête résolu selon le pays (République + ministère +
+      //    drapeau) ; le service central retombe sur le Bénin sans pays.
+      ministry: docHeader212?.ministry || '',
+      republicLabel: docHeader212?.republicLabel || '',
+      flagDataUrl: docHeader212?.flagDataUrl || '',
     };
   }
 
@@ -1118,12 +1138,13 @@ export class StudentDossierService {
       'Non affectée';
 
     // ⭐ 1.0.18 — EN-TÊTE OFFICIEL PAR CYCLE, reproduit du module Examen
-    //    (Examen > Bulletins) : drapeau du Bénin à gauche, République /
-    //    ministère / nom d'école + coordonnées au centre, logo à droite ;
-    //    maternelle/primaire ≠ secondaire (ministère + identité secondaire).
+    //    (Examen > Bulletins) : drapeau du PAYS de l'école à gauche,
+    //    République / ministère / nom d'école + coordonnées au centre,
+    //    logo à droite ; maternelle/primaire ≠ secondaire (ministère +
+    //    identité secondaire). ⭐ Batch 212 — République + drapeau + ministère
+    //    résolus selon le pays de l'école tenante (DocumentHeaderService).
     const sb = d.schoolBranding || ({} as any);
-    const beninFlagSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40" viewBox="0 0 75 50"><rect width="30" height="50" fill="#008751"/><rect x="30" width="45" height="25" fill="#FCD116"/><rect x="30" y="25" width="45" height="25" fill="#E8112D"/></svg>`;
-    const beninFlag = `data:image/svg+xml;base64,${Buffer.from(beninFlagSvg).toString('base64')}`;
+    const flagDataUrl = sb.flagDataUrl || '';
     const schoolAddressLine = [sb.address, sb.city, sb.department].filter(Boolean).join(', ');
     const editionDate = new Date().toLocaleDateString('fr-FR');
 
@@ -1206,11 +1227,11 @@ export class StudentDossierService {
     <div class="header">
       <table class="header-table">
         <tr>
-          <td class="header-left"><img src="${beninFlag}" alt="Drapeau du Bénin" style="width:30px;height:20px;" /></td>
+          <td class="header-left">${flagDataUrl ? `<img src="${flagDataUrl}" alt="Drapeau" style="width:30px;height:20px;" />` : ''}</td>
           <td class="header-center">
-            <div class="republique">République du Bénin</div>
+            <div class="republique">${esc(sb.republicLabel || '')}</div>
             <div class="divider"><div class="divider-line"></div></div>
-            <div class="ministere">${esc(sb.ministry || MINISTERE_MATERNELLE_PRIMAIRE)}</div>
+            <div class="ministere">${esc(sb.ministry || '')}</div>
             <div class="divider"><div class="divider-line"></div></div>
             <div class="school-name">${esc(sb.schoolName || idn.institution)}</div>
             <div class="school-info">${sb.slogan ? `« ${esc(sb.slogan)} » · ` : ''}${esc(schoolAddressLine)}${sb.phonePrimary ? ` · Tél: ${esc(sb.phonePrimary)}` : ''}${sb.email ? ` · ${esc(sb.email)}` : ''}</div>

@@ -18,6 +18,7 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../database/prisma.service';
 import { PuppeteerPoolService } from '../common/services/puppeteer-pool.service';
 import { Response } from 'express';
+import { DocumentHeaderService, DocumentHeader } from '../common/services/document-header.service';
 
 @Injectable()
 export class FinancePdfExportService {
@@ -27,6 +28,7 @@ export class FinancePdfExportService {
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
     private readonly puppeteerPool: PuppeteerPoolService,
+    private readonly docHeader: DocumentHeaderService, // ⭐ batch 212 — en-têtes par pays
   ) {}
 
   /**
@@ -87,8 +89,10 @@ export class FinancePdfExportService {
 
   /**
    * Génère l'en-tête HTML officielle (commun à tous les documents).
+   * ⭐ Batch 212 — République + ministère + drapeau selon le PAYS de l'école
+   *    (DocumentHeaderService) — plus de « République du Bénin » codé en dur.
    */
-  private buildHeaderHtml(branding: any, ministry: string, documentTitle: string, subtitle?: string): string {
+  private buildHeaderHtml(branding: any, header: DocumentHeader, documentTitle: string, subtitle?: string): string {
     const contactInfo = [
       branding.schoolSlogan ? `« ${branding.schoolSlogan} »` : null,
       branding.schoolAddress,
@@ -104,11 +108,11 @@ export class FinancePdfExportService {
       <div class="header">
         <table class="header-table">
           <tr>
-            <td class="header-left">${this.beninFlagSvg}</td>
+            <td class="header-left"><img src="${header.flagDataUrl}" alt="Drapeau" style="width:50px;height:34px;" /></td>
             <td class="header-center">
-              <div class="republique">République du Bénin</div>
+              <div class="republique">${header.republicLabel}</div>
               <div class="divider"><div class="divider-line"></div><div class="divider-diamond"></div><div class="divider-line"></div></div>
-              <div class="ministere">${ministry}</div>
+              <div class="ministere">${header.ministry}</div>
               <div class="divider"><div class="divider-line"></div><div class="divider-diamond"></div><div class="divider-line"></div></div>
               <div class="school-name">${branding.schoolName || 'Établissement'}</div>
               ${contactInfo ? `<div class="school-info">${contactInfo}</div>` : ''}
@@ -208,7 +212,8 @@ export class FinancePdfExportService {
     res?: Response,
   ) {
     const branding = await this.getTenantBranding(tenantId);
-    const ministry = "Ministère des Enseignements Maternel et Primaire";
+    // ⭐ Batch 212 — République + ministère selon le PAYS de l'école tenante
+    const header = await this.docHeader.getDocumentHeader(tenantId, 'PRIMARY');
 
     // Récupérer les transactions
     const transactions = await this.prisma.financeTransaction.findMany({
@@ -250,7 +255,7 @@ export class FinancePdfExportService {
     `).join('');
 
     const html = `
-      ${this.buildHeaderHtml(branding, ministry, 'Historique des encaissements', subtitle)}
+      ${this.buildHeaderHtml(branding, header, 'Historique des encaissements', subtitle)}
       <table class="data">
         <thead>
           <tr>
@@ -294,7 +299,8 @@ export class FinancePdfExportService {
     includeWithdrawn?: boolean,
   ) {
     const branding = await this.getTenantBranding(tenantId);
-    const ministry = "Ministère des Enseignements Maternel et Primaire";
+    // ⭐ Batch 212 — République + ministère selon le PAYS de l'école tenante
+    const header = await this.docHeader.getDocumentHeader(tenantId, 'PRIMARY');
 
     // ⭐ Task 20-a : construction du `where` avec filtre classe optionnel
     const where: any = { tenantId, academicYearId };
@@ -373,7 +379,7 @@ export class FinancePdfExportService {
     }).join('');
 
     const html = `
-      ${this.buildHeaderHtml(branding, ministry, 'Comptes élèves')}
+      ${this.buildHeaderHtml(branding, header, 'Comptes élèves')}
       <table class="data">
         <thead>
           <tr>
@@ -419,7 +425,8 @@ export class FinancePdfExportService {
     res?: Response,
   ) {
     const branding = await this.getTenantBranding(tenantId);
-    const ministry = "Ministère des Enseignements Maternel et Primaire";
+    // ⭐ Batch 212 — République + ministère selon le PAYS de l'école tenante
+    const header = await this.docHeader.getDocumentHeader(tenantId, 'PRIMARY');
 
     const register = await this.prisma.cashRegister.findFirst({
       where: { id: registerId, tenantId },
@@ -476,7 +483,7 @@ export class FinancePdfExportService {
     }).join('');
 
     const html = `
-      ${this.buildHeaderHtml(branding, ministry, `Caisse : ${register.code} — ${register.name}`, `Solde courant : ${Number(register.currentBalance).toLocaleString('fr-FR')} FCFA`)}
+      ${this.buildHeaderHtml(branding, header, `Caisse : ${register.code} — ${register.name}`, `Solde courant : ${Number(register.currentBalance).toLocaleString('fr-FR')} FCFA`)}
       <h3 style="margin:15px 0 5px;color:#0D1F6E;font-size:14px;">Section 1 — Encaissements (paiements élèves)</h3>
       <table class="data">
         <thead><tr><th style="width:15%;">Date</th><th style="width:15%;">Reçu</th><th>Élève</th><th style="width:12%;text-align:right;">Montant (FCFA)</th><th style="width:10%;">Méthode</th><th style="width:12%;">Référence</th></tr></thead>
@@ -509,7 +516,8 @@ export class FinancePdfExportService {
     res?: Response,
   ) {
     const branding = await this.getTenantBranding(tenantId);
-    const ministry = "Ministère des Enseignements Maternel et Primaire";
+    // ⭐ Batch 212 — République + ministère selon le PAYS de l'école tenante
+    const header = await this.docHeader.getDocumentHeader(tenantId, 'PRIMARY');
 
     const registers = await this.prisma.cashRegister.findMany({
       where: { tenantId },
@@ -552,7 +560,7 @@ export class FinancePdfExportService {
     `).join('');
 
     const html = `
-      ${this.buildHeaderHtml(branding, ministry, 'Vue globale — Toutes les caisses')}
+      ${this.buildHeaderHtml(branding, header, 'Vue globale — Toutes les caisses')}
       <table class="data">
         <thead><tr><th style="width:8%;">Code</th><th>Nom</th><th style="width:15%;">Emplacement</th><th style="width:12%;text-align:right;">Solde ouverture</th><th style="width:12%;text-align:right;">Solde courant</th><th style="width:8%;">Nb tx</th><th style="width:10%;">Statut</th></tr></thead>
         <tbody>

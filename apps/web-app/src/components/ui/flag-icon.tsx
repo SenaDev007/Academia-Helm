@@ -83,50 +83,6 @@ const FLAGS_SVG: Record<string, { svg: string; label: string }> = {
       <rect x="40" width="20" height="40" fill="#009E60"/>
     </svg>`,
   },
-  // ⭐ Batch 212 — sous-région : Togo, Sénégal, Mali, Niger, Burkina Faso
-  TG: {
-    label: 'Togo',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 40" preserveAspectRatio="xMidYMid slice">
-      <rect width="60" height="40" fill="#FFCE00"/>
-      <rect width="60" height="8" fill="#006A4E"/><rect y="16" width="60" height="8" fill="#006A4E"/><rect y="32" width="60" height="8" fill="#006A4E"/>
-      <rect width="24" height="24" fill="#D21034"/>
-      <path d="M12 6l1.5 4.6h4.8l-3.9 2.8 1.5 4.6L12 15.2l-3.9 2.8 1.5-4.6-3.9-2.8h4.8z" fill="#FFFFFF"/>
-    </svg>`,
-  },
-  SN: {
-    label: 'Sénégal',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 40" preserveAspectRatio="xMidYMid slice">
-      <rect width="20" height="40" fill="#00853F"/>
-      <rect x="20" width="20" height="40" fill="#FDEF42"/>
-      <rect x="40" width="20" height="40" fill="#E31B23"/>
-      <path d="M30 16l1.4 4.4h4.6l-3.7 2.7 1.4 4.4-3.7-2.7-3.7 2.7 1.4-4.4-3.7-2.7h4.6z" fill="#00853F"/>
-    </svg>`,
-  },
-  ML: {
-    label: 'Mali',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 40" preserveAspectRatio="xMidYMid slice">
-      <rect width="20" height="40" fill="#14B53A"/>
-      <rect x="20" width="20" height="40" fill="#FCD116"/>
-      <rect x="40" width="20" height="40" fill="#CE1126"/>
-    </svg>`,
-  },
-  NE: {
-    label: 'Niger',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 40" preserveAspectRatio="xMidYMid slice">
-      <rect width="60" height="13.33" fill="#E05206"/>
-      <rect y="13.33" width="60" height="13.34" fill="#FFFFFF"/>
-      <rect y="26.67" width="60" height="13.33" fill="#0DB02B"/>
-      <circle cx="30" cy="20" r="5.6" fill="#E05206"/>
-    </svg>`,
-  },
-  BF: {
-    label: 'Burkina Faso',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 40" preserveAspectRatio="xMidYMid slice">
-      <rect width="60" height="20" fill="#EF2B2D"/>
-      <rect y="20" width="60" height="20" fill="#009E49"/>
-      <path d="M30 15.5l1.7 5.2h5.5l-4.4 3.2 1.7 5.2-4.5-3.2-4.5 3.2 1.7-5.2-4.4-3.2h5.5z" fill="#FCD116"/>
-    </svg>`,
-  },
 };
 
 const SIZE_CLASSES: Record<NonNullable<FlagIconProps['size']>, string> = {

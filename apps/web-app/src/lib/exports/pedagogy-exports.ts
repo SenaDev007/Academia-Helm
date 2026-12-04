@@ -1,7 +1,6 @@
 /**
  * ============================================================================
- * EXPORTS ESPACE PÉDAGOGIQUE — PDF avec en-tête officiel du pays de l'école
- * tenante (⭐ Batch 212 — république + ministère via lib document-header)
+ * EXPORTS ESPACE PÉDAGOGIQUE — PDF avec en-tête officiel République du Bénin
  * ============================================================================
  *
  * Génère des PDF professionnels pour :
@@ -9,8 +8,7 @@
  *   - Évaluation mensuelle (tableau notes CM/CP/Total ou TS/S/PS + récapitulatif)
  *
  * Utilise le MÊME template/header/footer que le module Finance :
- *   - drawOfficialHeader (drapeau + République + Ministère du pays de l'école
- *     + logo — ⭐ Batch 212 : lib document-header)
+ *   - drawOfficialHeader (drapeau Bénin + République + Ministère + école + logo)
  *   - drawFooter (numéro de page + timestamp)
  *   - Pagination automatique (autotable didDrawPage)
  *   - Orientation paysage pour les tableaux larges

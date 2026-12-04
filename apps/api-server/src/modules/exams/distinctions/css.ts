@@ -21,9 +21,7 @@ body{-webkit-print-color-adjust:exact;print-color-adjust:exact;text-rendering:ge
 .fr{position:absolute;inset:0}
 .msg{text-wrap:balance}
 
-/* ⭐ En-tête officiel style bulletin (Academia Helm) — République du pays de
-   l'école + Ministère de tutelle du pays (⭐ Batch 212 — DocumentHeaderService,
-   tenant.countryId → countries ; plus de libellés béninois en dur)
+/* ⭐ En-tête officiel style bulletin (Academia Helm) — République du Bénin + Ministère
    + nom école + slogan/adresse/tél/email + logo. Identique aux bulletins PDF. */
 .school-header{width:100%;margin-bottom:6px;padding-bottom:6px;border-bottom:2px solid var(--primary,#0A2A5E)}
 .school-header-table{width:100%;border-collapse:collapse}

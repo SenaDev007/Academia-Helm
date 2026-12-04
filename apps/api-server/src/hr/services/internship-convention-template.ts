@@ -16,11 +16,6 @@
  * que les contrats : « même moteur de génération de documents » exigé par
  * le CDC, avec un template juridique distinct).
  *
- * ⭐ Batch 212 — le libellé de la République est la variable {{republique}}
- *    (pays de l'école tenante — DocumentHeaderService) ; les gabarits
- *    historiques seedés en base sont corrigés au rendu par
- *    contract-pdf.service.ts.
- *
  * ⚠️ Validation juridique par un professionnel du droit reste requise.
  * ============================================================================
  */
@@ -79,7 +74,7 @@ sociale au titre du présent stage.
 {{#unless_gratification}}
 Compte tenu des modalités et de la durée du présent stage, aucune gratification
 n'est versée au Stagiaire, conformément aux dispositions du Décret n°2018-196 du
-23 mai 2018 portant stage professionnel en {{republique}}.
+23 mai 2018 portant stage professionnel en République du Bénin.
 {{/unless_gratification}}
 
 ARTICLE 4 — ASSURANCE ACCIDENT DU TRAVAIL
@@ -128,8 +123,6 @@ Le Tuteur / Référent
 {{/if_tuteur}}`;
 
 export const CONVENTION_STAGE_VARIABLES: Record<string, string> = {
-  // ⭐ Batch 212 — République du pays de l’école tenante (DocumentHeaderService)
-  republique: 'Libellé officiel de la République (pays de l’école tenante — résolu automatiquement)',
   etablissement_accueil: 'Nom de l’établissement d’accueil (école)',
   etablissement_adresse: 'Adresse de l’établissement d’accueil',
   representant_nom: 'Représentant légal (directeur/promoteur)',

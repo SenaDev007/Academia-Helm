@@ -19,9 +19,8 @@
  *   - le périmètre est l'EXAMEN NATIONAL (et non une classe d'école) : la
  *     session est unique (pas de modes évaluation / trimestriel / annuel) ;
  *   - le branding de l'en-tête est le PATRONAT ORGANISATEUR (legalName,
- *     territoire, logo) — République + drapeau DU PAYS DU PATRONAT (⭐ Batch
- *     212 — DocumentHeaderService, repli Bénin), comme la charte Helm
- *     (l'école → le patronat) ;
+ *     territoire, logo) — République du Bénin + drapeau, comme la charte
+ *     Helm (l'école → le patronat) ;
  *   - les données (notes, moyennes, rangs) viennent du dataset officiel du
  *     registre (module Notes et Moyennes — règles de calcul effectives) ;
  *   - la colonne « Classe » du tableau des meilleures notes devient
@@ -44,8 +43,6 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 import { PuppeteerPoolService } from '../common/services/puppeteer-pool.service';
-// ⭐ Batch 212 — en-têtes officiels par pays (République + drapeau du patronat)
-import { DocumentHeaderService, DocumentHeader } from '../common/services/document-header.service';
 import { FederisPatronatService } from './federis-patronat.service';
 import { examSessionLabel, officialExamTitle } from './federis-grades.service';
 // ⭐ 2026-10-01 — AGRÉGATION NATIONALE : périmètre (national = tous les départements)
@@ -265,10 +262,8 @@ function getSubjectAbbreviations(subjects: PvSubjectPayload[]): string[] {
 }
 
 // ─── Drapeau du Bénin (SVG → base64 — même charte que le Helm) ──────────────
-// ⭐ Batch 212 — l'ancien drapeau béninois inline (BENIN_FLAG) est supprimé :
-//    le drapeau (et son repli Bénin) est fourni par le service central
-//    DocumentHeaderService (résolu selon le pays du tenant du PATRONAT
-//    organisateur de l'examen).
+const BENIN_FLAG_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40" viewBox="0 0 75 50"><rect width="30" height="50" fill="#008751"/><rect x="30" width="45" height="25" fill="#FCD116"/><rect x="30" y="25" width="45" height="25" fill="#E8112D"/></svg>`;
+const BENIN_FLAG = `data:image/svg+xml;base64,${Buffer.from(BENIN_FLAG_SVG).toString('base64')}`;
 
 /** Échappement HTML de toute valeur dynamique injectée dans les templates. */
 function esc(value: unknown): string {
@@ -283,8 +278,6 @@ function esc(value: unknown): string {
 // ─── Contexte officiel d'un examen (patronat + examen possédé) ──────────────
 interface PvExamContext {
   patronatTenantId: string;
-  /** ⭐ Batch 212 — en-tête officiel du pays du patronat organisateur. */
-  header: DocumentHeader;
   patronat: {
     name: string;
     legalName: string | null;
@@ -316,7 +309,6 @@ export class FederisPvStatsPdfService {
     private readonly puppeteerPool: PuppeteerPoolService,
     private readonly patronatService: FederisPatronatService,
     private readonly scopeService: FederisScopeService,
-    private readonly docHeader: DocumentHeaderService, // ⭐ Batch 212 — en-têtes par pays
   ) {}
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -412,9 +404,6 @@ export class FederisPvStatsPdfService {
 
     return {
       patronatTenantId: patronat.tenantId,
-      // ⭐ Batch 212 — en-tête du pays du patronat organisateur (République +
-      //    drapeau) ; repli Bénin du service central si le tenant n'a pas de pays.
-      header: await this.docHeader.getDocumentHeader(patronat.tenantId, 'PRIMARY'),
       patronat: {
         name: patronat.name,
         legalName: patronat.legalName ?? null,
@@ -499,9 +488,9 @@ export class FederisPvStatsPdfService {
 <div class="header">
   <table class="header-table">
     <tr>
-      <td class="header-left"><img src="${ctx.header.flagDataUrl}" alt="Drapeau" style="width:30px;height:20px;" /></td>
+      <td class="header-left"><img src="${BENIN_FLAG}" alt="Drapeau du Bénin" style="width:30px;height:20px;" /></td>
       <td class="header-center">
-        <div class="republique">${esc(ctx.header.republicLabel)}</div>
+        <div class="republique">République du Bénin</div>
         <div class="divider"><div class="divider-line"></div></div>
         <div class="ministere">${esc(organisateur)}</div>
         <div class="divider"><div class="divider-line"></div></div>

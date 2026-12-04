@@ -173,24 +173,6 @@ export class FedaPayService implements OnModuleInit {
   }
 
   /**
-   * ⭐ Batch 212 — Mode FedaPay courant (aucun secret exposé).
-   *
-   * Permet au promoteur de vérifier que le flux de souscription du signup
-   * opère en LIVE (ex. GET /api/billing/fedapay/mode → { mode: 'live' }).
-   * Le mode est déduit des variables Railway au boot (FEDAPAY_ENVIRONMENT,
-   * FEDAPAY_SANDBOX, FEDAPAY_API_URL, préfixe de la clé).
-   */
-  getMode(): { mode: 'live' | 'sandbox'; isLiveMode: boolean; apiBaseUrl: string; amountCap: number | null } {
-    return {
-      mode: this.isLiveMode ? 'live' : 'sandbox',
-      isLiveMode: this.isLiveMode,
-      apiBaseUrl: this.apiBaseUrl,
-      // Le sandbox plafonne les montants (voir constructor) — exposé pour clarté
-      amountCap: this.isLiveMode ? null : 20000,
-    };
-  }
-
-  /**
    * Configure le SDK FedaPay au démarrage du module
    * 
    * Cette méthode est appelée automatiquement par NestJS après l'initialisation

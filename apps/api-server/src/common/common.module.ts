@@ -24,7 +24,6 @@ import { MatriculeGeneratorService } from './services/matricule-generator.servic
 import { AppSequenceService } from './services/app-sequence.service';
 import { ModelEnsembleService } from './services/model-ensemble.service';
 import { AccessScopeService } from './context/access-scope.service';
-import { DocumentHeaderService } from './services/document-header.service';
 
 @Global()
 @Module({
@@ -49,7 +48,6 @@ import { DocumentHeaderService } from './services/document-header.service';
     ModelEnsembleService, // ⭐ Multi-modèle IA (GLM 5.2 + MiniMax-M3 + GPT-OSS-120B)
     AppSequenceService, // ⭐ BRIEF PERF 3.3 — séquences atomiques (reçus, refs TX, ventes)
     AccessScopeService, // ⭐ Filtre Rôles × Pistes × Niveaux — résolution du périmètre serveur
-    DocumentHeaderService, // ⭐ Batch 212 — en-têtes officiels par pays (République + ministère × palier)
   ],
   exports: [
     CacheService,
@@ -67,7 +65,6 @@ import { DocumentHeaderService } from './services/document-header.service';
     AppSequenceService, // ⭐ BRIEF PERF 3.3 — séquences atomiques (reçus, refs TX, ventes)
     ModelEnsembleService, // ⭐ Exporté pour que tous les agents puissent l'utiliser
     AccessScopeService, // ⭐ Exporté pour JwtStrategy + guards + services métier
-    DocumentHeaderService, // ⭐ Batch 212 — exporté pour tous les générateurs de documents
   ],
 })
 export class CommonModule {}

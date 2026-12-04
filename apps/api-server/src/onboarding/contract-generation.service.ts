@@ -33,8 +33,6 @@ import * as fs from 'fs';
 import * as https from 'https';
 // ⭐ Barème progressif du coût d'activation (écoles annexes — contrat Article 4)
 import { getAnnexActivationPricing, ANNEX_ACTIVATION_DISCOUNTS } from '../common/utils/annex-activation-pricing';
-// ⭐ Batch 212 — pays de l'école cliente (DocumentHeaderService)
-import { DocumentHeaderService } from '../common/services/document-header.service';
 
 export interface ContractInstallment {
   label: string;
@@ -51,8 +49,6 @@ export interface ContractAnnex {
 export interface ContractData {
   // Fiche de souscription (Article 1)
   schoolName: string;
-  /** ⭐ Batch 212 — optionnel : tenant de l'école (pays résolu via DocumentHeaderService). */
-  tenantId?: string;
   promoterName: string;
   directorName?: string;
   schoolAddress: string;
@@ -196,10 +192,6 @@ export function amountToFrenchWords(n: number): string {
 export class ContractGenerationService {
   private readonly logger = new Logger(ContractGenerationService.name);
 
-  constructor(
-    private readonly docHeader: DocumentHeaderService, // ⭐ Batch 212 — pays du client
-  ) {}
-
   // ⭐ Cache des logos en base64 (évite de re-fetch à chaque génération)
   private logoCache: { yehiOrTech?: string; academiaHelm?: string } = {};
 
@@ -266,18 +258,7 @@ export class ContractGenerationService {
 
     // ⭐ Récupérer les logos en base64 (self-contained PDF)
     const logos = await this.getLogos();
-    // ⭐ Batch 212 — pays de l'ÉCOLE cliente (tenant) affiché dans la fiche
-    //    d'identité du Client (Article « Entre les soussignés »). Les mentions
-    //    du PRESTATAIRE (siège Parakou, Bénin ; droit béninois ; juridictions
-    //    de Parakou) restent inchangées : elles décrivent l'identité légale
-    //    de YEHI OR Tech, indépendante du pays du client.
-    const clientCountryLabel = data.tenantId
-      ? await this.docHeader
-          .getDocumentHeader(data.tenantId, 'PRIMARY')
-          .then((h) => h.countryName)
-          .catch(() => null)
-      : null;
-    const html = this.buildContractHtml(data, logos, clientCountryLabel);
+    const html = this.buildContractHtml(data, logos);
 
     fs.writeFileSync(filePath, html, 'utf-8');
 
@@ -306,8 +287,6 @@ export class ContractGenerationService {
   private buildContractHtml(
     data: ContractData,
     logos: { yehiOrTech: string; academiaHelm: string },
-    // ⭐ Batch 212 — nom du pays de l'école cliente (optionnel)
-    clientCountryLabel?: string | null,
   ): string {
     const schoolsCount = Math.max(1, data.schoolsCount || 1);
     const annexes = (data.annexes || []).filter((a) => a?.name && String(a.name).trim().length >= 2);
@@ -585,13 +564,9 @@ export class ContractGenerationService {
   <p class="doc-ref-note">(Référence au format de la plateforme : CT-AH-année de signature-sous-domaine de l'établissement (Article 1), en majuscules, douze caractères au plus — exemple : CT-AH-2026-ESPERANCE)</p>
 
   <h2 class="parties">Entre les soussignés</h2>
-  <!-- ⭐ Batch 212 — identité légale du PRESTATAIRE (siège Parakou, Bénin) :
-       indépendante du pays du client → conservée telle quelle. -->
   <p class="p">YEHI OR Tech, agence de services numériques (Digital Agency), dont le siège est situé à Parakou, République du Bénin, représentée par M. <strong>AKPOVI TOHOU</strong> Sènakpon Dawes, en sa qualité de Directeur Technique et fondateur, dûment habilité(e) aux fins des présentes,</p>
   <p class="p">ci-après dénommée <strong>« le Prestataire »</strong>, d'une part,</p>
-  <!-- ⭐ Batch 212 — pays de l'ÉCOLE cliente ajouté à son identification
-       (résolu selon tenant.countryId via DocumentHeaderService). -->
-  <p class="p"><strong>${this.esc(data.schoolName)}</strong>, sise ${this.esc(data.schoolCity)}${clientCountryLabel ? `, ${this.esc(clientCountryLabel)}` : ''}, représentée par M./Mme <strong>${this.esc(data.promoterName)}</strong>, en sa qualité de Promoteur, dûment habilité(e) aux fins des présentes,</p>
+  <p class="p"><strong>${this.esc(data.schoolName)}</strong>, sise ${this.esc(data.schoolCity)}, représentée par M./Mme <strong>${this.esc(data.promoterName)}</strong>, en sa qualité de Promoteur, dûment habilité(e) aux fins des présentes,</p>
   <p class="p">ci-après dénommée <strong>« le Client »</strong>, d'autre part,</p>
   <p class="p">Ci-après désignées ensemble <strong>« les Parties »</strong> et individuellement <strong>« la Partie »</strong>. Il a été convenu ce qui suit :</p>
 
@@ -723,7 +698,6 @@ export class ContractGenerationService {
       <td>
         <div class="who">Le Prestataire</div>
         <p class="field"><strong>Dénomination :</strong> YEHI OR Tech</p>
-        <!-- ⭐ Batch 212 — siège du Prestataire (identité légale, non pays du client) -->
         <p class="field"><strong>Siège :</strong> Parakou, République du Bénin</p>
         <p class="field"><strong>Représenté par :</strong> M./Mme AKPOVI TOHOU S. D.</p>
         <p class="field"><strong>Qualité :</strong> Directeur Technique et fondateur</p>
@@ -734,8 +708,6 @@ export class ContractGenerationService {
     </tr>
   </table>
 
-  <!-- ⭐ Batch 212 — pied de page = identité du Prestataire (YEHI OR Tech,
-       Parakou, Bénin) → conservé tel quel. -->
   <p class="footer-note">YEHI OR Tech — Academia Helm · support@academiahelm.com · www.academiahelm.com · Parakou, République du Bénin</p>
 </body>
 </html>`;

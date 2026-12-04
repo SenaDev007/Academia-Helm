@@ -1570,10 +1570,8 @@ export class ModulesComplementairesController {
   /**
    * ⭐ Génère le PDF du catalogue (liste de tous les produits).
    * Pattern identique à /api/students/export/global-pdf — Puppeteer + HTML
-   * inline avec en-tête officiel selon le pays de l'école (République +
-   * drapeau + ministère + nom école + logo + slogan + contacts).
-   * ⭐ Batch 212 — l'en-tête est résolu selon LE PAYS de l'école tenante
-   *    (DocumentHeaderService, tenant.countryId → countries).
+   * inline avec en-tête officiel (République du Bénin + drapeau + ministère
+   * + nom école + logo + slogan + contacts).
    */
   @Get('shop/catalogue/pdf')
   async getShopCataloguePdf(

@@ -222,10 +222,9 @@ export default function ShopPayments() {
             </Button>
             {/* ⭐ Bouton Générer PDF de l'historique — avec filtre par date.
                 Le PDF est généré à la volée par le backend (Puppeteer) avec
-                en-tête officiel du pays de l'école (république + drapeau +
-                ministère + nom école + logo + slogan — ⭐ Batch 212 : libellés
-                résolus côté backend selon le pays du tenant, plus de Bénin
-                codé en dur). Pattern identique à la liste des élèves. */}
+                en-tête officiel (République du Bénin + drapeau + ministère +
+                nom école + logo + slogan). Pattern identique à la liste
+                des élèves. */}
             <Button
               variant="outline"
               size="sm"

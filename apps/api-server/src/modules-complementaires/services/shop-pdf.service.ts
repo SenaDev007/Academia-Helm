@@ -4,10 +4,8 @@
  * ============================================================================
  *
  * Génère 3 types de PDF pour le module Boutique, avec le même en-tête
- * officiel (République du pays de l'école + drapeau + ministère + nom école +
- * logo + slogan + contacts) que les listes d'élèves (class-list-pdf.service.ts).
- * ⭐ Batch 212 — en-têtes résolus selon le pays de l'école tenante
- *    (DocumentHeaderService — tenant.countryId → countries).
+ * officiel (République du Bénin + drapeau + ministère + nom école + logo +
+ * slogan + contacts) que les listes d'élèves (class-list-pdf.service.ts).
  *
  *   1. Catalogue — liste de tous les produits (nom, code, prix, stock,
  *      catégorie)
@@ -26,8 +24,6 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { PrismaService } from '../../database/prisma.service';
 import { PuppeteerPoolService } from '../../common/services/puppeteer-pool.service';
-// ⭐ Batch 212 — en-têtes officiels par pays (République + ministère × palier)
-import { DocumentHeaderService, DocumentHeader } from '../../common/services/document-header.service';
 // ⭐ 2026-11-13 — Identité secondaire (écoles combinées) : helper partagé
 //    d'override du branding pour les documents du niveau SECONDAIRE.
 import {
@@ -43,7 +39,6 @@ export class ShopPdfService {
     private readonly prisma: PrismaService,
     private readonly puppeteerPool: PuppeteerPoolService,
     private readonly configService: ConfigService,
-    private readonly docHeader: DocumentHeaderService, // ⭐ Batch 212 — en-têtes par pays
   ) {}
 
   /**
@@ -153,25 +148,16 @@ export class ShopPdfService {
 
   /**
    * Construit le header HTML (commun aux 3 PDFs).
-   * ⭐ Batch 212 — le ministère affiché dépend du niveau scolaire de
-   *    l'établissement ET du pays de l'école tenante (DocumentHeaderService,
-   *    tenant.countryId → countries) — plus de libellés béninois en dur :
-   *    - Maternelle/Primaire → ministère de tutelle PRIMAIRE du pays
-   *    - Secondaire → ministère de tutelle SECONDAIRE du pays
-   *    - Mixte (les deux niveaux) → les deux ministères l'un sous l'autre
-   *      (primaire puis secondaire) ; si le pays n'a qu'UN ministère pour
-   *      tous les paliers (ex. CI/TG/ML/SN), il n'est affiché qu'une fois
-   *      (deux fois le même libellé serait une anomalie visuelle).
+   * ⭐ Le ministère s'affiche en fonction du niveau scolaire de l'établissement,
+   *    comme dans class-list-pdf.service.ts :
+   *    - Maternelle/Primaire → "Ministère des Enseignements Maternel et Primaire"
+   *    - Secondaire → "Ministère de l'Enseignement Secondaire, de la Formation
+   *      Technique et Professionnelle, de la Reconversion et l'Insertion des Jeunes"
+   *    - Mixte (les deux niveaux) → on affiche les deux ministères l'un sous l'autre
    */
-  private buildHeader(
-    branding: any,
-    isSecondary: boolean,
-    hasBothLevels: boolean,
-    headerPrimary: DocumentHeader, // ⭐ Batch 212 — en-tête du pays (palier primaire)
-    headerSecondary: DocumentHeader, // ⭐ Batch 212 — en-tête du pays (palier secondaire)
-  ): string {
-    // ⭐ Batch 212 — drapeau du pays de l'école (data-URL SVG du service central)
-    const flagDataUrl = headerPrimary.flagDataUrl;
+  private buildHeader(branding: any, isSecondary: boolean, hasBothLevels: boolean): string {
+    const beninFlagSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40" viewBox="0 0 75 50"><rect width="30" height="50" fill="#008751"/><rect x="30" width="45" height="25" fill="#FCD116"/><rect x="30" y="25" width="45" height="25" fill="#E8112D"/></svg>`;
+    const beninFlag = `data:image/svg+xml;base64,${Buffer.from(beninFlagSvg).toString('base64')}`;
     const schoolLogoBlock = branding.schoolLogo
       ? `<img src="${branding.schoolLogo}" alt="Logo" style="max-width:60px;max-height:60px;object-fit:contain;" />`
       : `<div style="width:55px;height:55px;border:2px solid #0D1F6E;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:bold;color:#0D1F6E;">${(branding.schoolName || 'EC').substring(0, 2).toUpperCase()}</div>`;
@@ -182,19 +168,15 @@ export class ShopPdfService {
       branding.schoolEmail ? `Email : ${branding.schoolEmail}` : null,
     ].filter(Boolean).join(' · ');
 
-    // ⭐ Batch 212 — ministère(s) du pays selon le niveau scolaire (résolus
-    //    par le DocumentHeaderService dans les méthodes appelantes)
-    const ministryPrimary = headerPrimary.ministry;
-    const ministrySecondary = headerSecondary.ministry;
+    // ⭐ Déterminer le(s) ministère(s) à afficher selon le niveau scolaire
+    const ministryPrimary = `Ministère des Enseignements Maternel et Primaire`;
+    const ministrySecondary = `Ministère de l'Enseignement Secondaire, de la Formation Technique et Professionnelle, de la Reconversion et l'Insertion des Jeunes`;
     let ministryHtml: string;
-    if (hasBothLevels && ministryPrimary !== ministrySecondary) {
+    if (hasBothLevels) {
       // Établissement mixte (primaire + secondaire) → afficher les deux
       ministryHtml = `<div class="ministere">${ministryPrimary}</div>
           <div class="divider"><div class="divider-line"></div><div class="divider-diamond"></div><div class="divider-line"></div></div>
           <div class="ministere">${ministrySecondary}</div>`;
-    } else if (hasBothLevels) {
-      // Pays à ministère unique (tous paliers) → un seul affichage
-      ministryHtml = `<div class="ministere">${ministryPrimary}</div>`;
     } else {
       ministryHtml = `<div class="ministere">${isSecondary ? ministrySecondary : ministryPrimary}</div>`;
     }
@@ -203,9 +185,9 @@ export class ShopPdfService {
   <div class="header">
     <table class="header-table">
       <tr>
-        <td class="header-left"><img src="${flagDataUrl}" alt="Drapeau" style="width:50px;height:34px;" /></td>
+        <td class="header-left"><img src="${beninFlag}" alt="Drapeau du Bénin" style="width:50px;height:34px;" /></td>
         <td class="header-center">
-          <div class="republique">${headerPrimary.republicLabel}</div>
+          <div class="republique">République du Bénin</div>
           <div class="divider"><div class="divider-line"></div><div class="divider-diamond"></div><div class="divider-line"></div></div>
           ${ministryHtml}
           <div class="divider"><div class="divider-line"></div><div class="divider-diamond"></div><div class="divider-line"></div></div>
@@ -276,7 +258,7 @@ export class ShopPdfService {
     tenantId: string,
     academicYearId: string,
   ): Promise<Buffer> {
-    const [branding, yearName, products, levelInfo, headerPrimary, headerSecondary] = await Promise.all([
+    const [branding, yearName, products, levelInfo] = await Promise.all([
       this.getTenantBranding(tenantId),
       this.getAcademicYearName(academicYearId),
       this.prisma.shopProduct.findMany({
@@ -285,9 +267,6 @@ export class ShopPdfService {
         orderBy: { name: 'asc' },
       }),
       this.getSchoolLevelInfo(tenantId),
-      // ⭐ Batch 212 — en-têtes du pays (paliers primaire + secondaire, cache 5 min)
-      this.docHeader.getDocumentHeader(tenantId, 'PRIMARY'),
-      this.docHeader.getDocumentHeader(tenantId, 'SECONDARY'),
     ]);
 
     // ⭐ 2026-11-13 — Identité secondaire : catalogue d'un établissement
@@ -306,7 +285,7 @@ export class ShopPdfService {
     `).join('');
 
     const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><title>Catalogue Boutique</title><style>${this.SHARED_CSS}</style></head><body>
-      ${this.buildHeader(effectiveBranding, levelInfo.isSecondary, levelInfo.hasBothLevels, headerPrimary, headerSecondary)}
+      ${this.buildHeader(effectiveBranding, levelInfo.isSecondary, levelInfo.hasBothLevels)}
       <div class="document-title">Catalogue Boutique</div>
       <div class="info-bar">
         <span><strong>Année scolaire</strong> : ${yearName}</span>
@@ -347,13 +326,10 @@ export class ShopPdfService {
     startDate?: string | null,
     endDate?: string | null,
   ): Promise<Buffer> {
-    const [branding, yearName, levelInfo, headerPrimary, headerSecondary] = await Promise.all([
+    const [branding, yearName, levelInfo] = await Promise.all([
       this.getTenantBranding(tenantId),
       this.getAcademicYearName(academicYearId),
       this.getSchoolLevelInfo(tenantId),
-      // ⭐ Batch 212 — en-têtes du pays (paliers primaire + secondaire, cache 5 min)
-      this.docHeader.getDocumentHeader(tenantId, 'PRIMARY'),
-      this.docHeader.getDocumentHeader(tenantId, 'SECONDARY'),
     ]);
 
     // ⭐ 2026-11-13 — Identité secondaire : historique d'un établissement
@@ -400,7 +376,7 @@ export class ShopPdfService {
       : 'Toutes les ventes';
 
     const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><title>Historique des Paiements</title><style>${this.SHARED_CSS}</style></head><body>
-      ${this.buildHeader(effectiveBranding, levelInfo.isSecondary, levelInfo.hasBothLevels, headerPrimary, headerSecondary)}
+      ${this.buildHeader(effectiveBranding, levelInfo.isSecondary, levelInfo.hasBothLevels)}
       <div class="document-title">Historique des Paiements — Boutique</div>
       <div class="info-bar">
         <span><strong>Année scolaire</strong> : ${yearName}</span>
@@ -441,7 +417,7 @@ export class ShopPdfService {
     tenantId: string,
     academicYearId: string,
   ): Promise<Buffer> {
-    const [branding, yearName, products, levelInfo, headerPrimary, headerSecondary] = await Promise.all([
+    const [branding, yearName, products, levelInfo] = await Promise.all([
       this.getTenantBranding(tenantId),
       this.getAcademicYearName(academicYearId),
       this.prisma.shopProduct.findMany({
@@ -450,9 +426,6 @@ export class ShopPdfService {
         orderBy: { name: 'asc' },
       }),
       this.getSchoolLevelInfo(tenantId),
-      // ⭐ Batch 212 — en-têtes du pays (paliers primaire + secondaire, cache 5 min)
-      this.docHeader.getDocumentHeader(tenantId, 'PRIMARY'),
-      this.docHeader.getDocumentHeader(tenantId, 'SECONDARY'),
     ]);
 
     // ⭐ 2026-11-13 — Identité secondaire : stocks d'un établissement
@@ -487,7 +460,7 @@ export class ShopPdfService {
     }).length;
 
     const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><title>Liste du Stock</title><style>${this.SHARED_CSS}</style></head><body>
-      ${this.buildHeader(effectiveBranding, levelInfo.isSecondary, levelInfo.hasBothLevels, headerPrimary, headerSecondary)}
+      ${this.buildHeader(effectiveBranding, levelInfo.isSecondary, levelInfo.hasBothLevels)}
       <div class="document-title">Liste du Stock — Boutique</div>
       <div class="info-bar">
         <span><strong>Année scolaire</strong> : ${yearName}</span>

@@ -34,11 +34,6 @@ import { SignatureCanvas } from '@/app/app/hr/_components/onboarding/components/
 import { formatCurrency } from '@/lib/utils';
 import { HELM_PLANS, BILINGUAL_ADDON, HELM_ACTIVATION_FEE, getAnnexActivationPricing, ANNEX_ACTIVATION_DISCOUNTS } from '@/lib/services/HelmPricingService';
 
-// ⭐ Batch 212 — Pays du contrat (onboarding multi-pays) : la république citée
-//    dans le contrat est résolue depuis le pays CHOISI dans le wizard via le
-//    lib central document-header (plus de « République du Bénin » en dur).
-import { buildDocumentHeaderForCountry, countryNameToCode, resolveCurrentCountryCode } from '@/lib/document-header';
-
 // ⭐ Tranche de l'échéancier de paiement (espèces — mode YEHI OR Tech)
 interface ContractInstallmentItem {
   label: string;
@@ -61,11 +56,6 @@ interface ContractStepProps {
   schoolCity: string;
   schoolPhone: string;
   schoolEmail: string;
-  // ⭐ Batch 212 — Pays choisi dans le wizard (data.country du OnboardingWizard,
-  //    ex. « Sénégal », « Côte d'Ivoire »…) — détermine la république citée
-  //    dans le contrat (« République du … », droit applicable). Non fourni →
-  //    pays du tenant courant (contrat d'annexe depuis les paramètres) → Bénin.
-  country?: string;
   studentCount: number;
   planCode: string;
   planName: string;
@@ -201,7 +191,7 @@ const SUPPORT_EMAIL = 'support@academiahelm.com';
 
 export default function ContractStep({
   draftId, schoolName, promoterName, directorName, schoolAddress, schoolCity,
-  schoolPhone, schoolEmail, country, studentCount, planCode, planName, bilingual,
+  schoolPhone, schoolEmail, studentCount, planCode, planName, bilingual,
   subdomain, activationFee, annualFee,
   annexRank, activationBaseFee, activationDiscountPercent,
   schoolsCount = 1, annexes = [],
@@ -249,13 +239,6 @@ export default function ContractStep({
   // ⭐ Total Année 1 : Σ activations (barème par rang) + (annuel + bilingue) × N
   const totalYearOne = activationTotal + (annualFee + bilingualFee) * effSchoolsCount;
   const contractRef = `CT-AH-${new Date().getFullYear()}-${subdomain.toUpperCase().substring(0, 12)}`;
-
-  // ⭐ Batch 212 — République citée dans le contrat : pays choisi dans le
-  //    wizard (prop country = data.country), sinon pays du tenant courant
-  //    (contrat d'annexe depuis les paramètres — snapshot TenantContext),
-  //    sinon Bénin (fallback du lib document-header).
-  const contractRepublic =
-    buildDocumentHeaderForCountry(countryNameToCode(country) || resolveCurrentCountryCode()).republicLabel;
 
   // ⭐ Échéancier de tranches (mode paiement par tranches) : montants nettoyés
   //    + total/solde pour l'Article 4 et les payloads de signature.
@@ -515,7 +498,7 @@ export default function ContractStep({
           </h2>
           <p className={articleText}>
             YEHI OR Tech, agence de services numériques (Digital Agency), dont le siège est situé à Parakou,
-            {contractRepublic}, représentée par M. <strong>AKPOVI TOHOU</strong> Sènakpon Dawes, en sa qualité de
+            République du Bénin, représentée par M. <strong>AKPOVI TOHOU</strong> Sènakpon Dawes, en sa qualité de
             Directeur Technique et fondateur, dûment habilité(e) aux fins des présentes,
           </p>
           <p className={articleText}>
@@ -923,7 +906,7 @@ export default function ContractStep({
             l&apos;Article 4 ; (ii) fournir des informations exactes, complètes et à jour, notamment celles figurant à
             l&apos;Article 1 ; (iii) faire un usage de la plateforme conforme à sa destination ; (iv) préserver la
             confidentialité des identifiants de connexion mis à sa disposition et en garantir la maîtrise ; et (v)
-            respecter la législation nationale applicable, notamment en matière de protection des données à caractère
+            respecter la législation béninoise applicable, notamment en matière de protection des données à caractère
             personnel.
           </p>
 
@@ -969,14 +952,14 @@ export default function ContractStep({
           <p className={articleText}>
             Aucune des Parties n&apos;est tenue responsable d&apos;une inexécution ou d&apos;un retard d&apos;exécution
             de ses obligations dû à un cas de force majeure tel que défini par la législation et la jurisprudence
-            nationales. La Partie affectée en informe l&apos;autre par écrit dans un délai raisonnable ; les Parties
+            béninoises. La Partie affectée en informe l&apos;autre par écrit dans un délai raisonnable ; les Parties
             conviennent alors des modalités de continuation du contrat. À défaut d&apos;accord, le contrat peut être
             résilié sans indemnité.
           </p>
 
           <h3 className={articleTitle}>Article 13 — Droit applicable et juridiction</h3>
           <p className={articleText}>
-            Le présent contrat est régi par le droit de {contractRepublic}. En cas de différend relatif à sa
+            Le présent contrat est régi par le droit de la République du Bénin. En cas de différend relatif à sa
             formation, son interprétation, son exécution ou sa résiliation, les Parties s&apos;efforcent de le
             résoudre à l&apos;amiable dans un délai de trente (30) jours à compter de la notification écrite du
             différend. À défaut d&apos;accord amiable, compétence est expressément attribuée aux juridictions de
@@ -1072,7 +1055,7 @@ export default function ContractStep({
                 Le Prestataire
               </div>
               <p className="text-[10.5px] mb-1"><strong>Dénomination :</strong> YEHI OR Tech</p>
-              <p className="text-[10.5px] mb-1"><strong>Siège :</strong> Parakou, {contractRepublic}</p>
+              <p className="text-[10.5px] mb-1"><strong>Siège :</strong> Parakou, République du Bénin</p>
               <p className="text-[10.5px] mb-1"><strong>Représenté par :</strong> M./Mme AKPOVI TOHOU S. D.</p>
               <p className="text-[10.5px] mb-1"><strong>Qualité :</strong> Directeur Technique et fondateur</p>
               <p className="text-[10.5px] mb-2"><strong>Signature et cachet de la société :</strong></p>
@@ -1104,7 +1087,7 @@ export default function ContractStep({
           </div>
 
           <p className="text-center text-[9px] text-slate-500 mt-6 border-t border-slate-200 pt-3">
-            YEHI OR Tech — Academia Helm · {SUPPORT_EMAIL} · www.academiahelm.com · Parakou, {contractRepublic}
+            YEHI OR Tech — Academia Helm · {SUPPORT_EMAIL} · www.academiahelm.com · Parakou, République du Bénin
           </p>
         </div>
       </div>

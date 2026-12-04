@@ -2932,16 +2932,10 @@ export default function SettingsPage() {
                   <label className="block text-xs font-medium text-gray-600 mb-1">Pays</label>
                   <div className="w-full px-2 py-1.5 text-sm border border-gray-200 rounded-md bg-gray-50 text-gray-700 inline-flex items-center gap-2">
                     {(() => {
-                      // ⭐ Batch 212 — les 7 pays de la sous-région (paramètres
-                      // de l'école tenante : identité / localisation)
                       const countryMap: Record<string, { code: string; label: string }> = {
                         'BJ': { code: 'BJ', label: 'Bénin' },
                         'TG': { code: 'TG', label: 'Togo' },
-                        'CI': { code: 'CI', label: "Côte d'Ivoire" },
-                        'SN': { code: 'SN', label: 'Sénégal' },
-                        'ML': { code: 'ML', label: 'Mali' },
-                        'NE': { code: 'NE', label: 'Niger' },
-                        'BF': { code: 'BF', label: 'Burkina Faso' },
+                        'CI': { code: 'CI', label: "Côte d'Ivoire" }
                       };
                       const c = countryMap[identityForm.country] || { code: 'BJ', label: 'Bénin' };
                       return <><FlagIcon code={c.code} size="sm" /> {c.label}</>;

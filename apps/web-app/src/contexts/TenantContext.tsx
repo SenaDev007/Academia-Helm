@@ -86,20 +86,6 @@ interface TenantContextType {
 
 const TenantContext = createContext<TenantContextType | undefined>(undefined);
 
-/**
- * ⭐ Batch 212 — pose le snapshot global du PAYS du tenant courant pour les
- * générateurs d'exports synchrones (lib/document-header.ts →
- * resolveCurrentCountryCode). Appelé à chaque setContext (bootstrap, cache,
- * offline) pour que les documents reflètent toujours le pays de l'école.
- */
-function applyTenantCountrySnapshot(ctx: any): void {
-  if (typeof window === 'undefined') return;
-  const country = ctx?.tenant?.country;
-  (window as any).__academiaTenantCountry = country
-    ? { code: country.code, name: country.name }
-    : null;
-}
-
 export function TenantContextProvider({ children }: { children: ReactNode }) {
   const [context, setContext] = useState<AppContext | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -123,7 +109,6 @@ export function TenantContextProvider({ children }: { children: ReactNode }) {
         if (cachedContext) {
           console.log('📦 Contexte depuis le cache (mode hors ligne)');
           setContext(cachedContext);
-          applyTenantCountrySnapshot(cachedContext);
           return;
         }
         setError(
@@ -148,7 +133,6 @@ export function TenantContextProvider({ children }: { children: ReactNode }) {
           if (cachedContext) {
             console.log('📦 Pas de JWT — contexte depuis cache (session locale)');
             setContext(cachedContext);
-            applyTenantCountrySnapshot(cachedContext);
             return;
           }
         }
@@ -173,7 +157,6 @@ export function TenantContextProvider({ children }: { children: ReactNode }) {
             if (retry.ok) {
               const data = await retry.json();
               setContext(data);
-              applyTenantCountrySnapshot(data);
               persistUserScope(data?.scope);
               offlineCacheService.cacheContext(data);
               return;
@@ -183,7 +166,6 @@ export function TenantContextProvider({ children }: { children: ReactNode }) {
           if (cachedContext) {
             console.warn('📦 Bootstrap 401 — contexte en cache jusqu’à nouvelle connexion');
             setContext(cachedContext);
-            applyTenantCountrySnapshot(cachedContext);
             return;
           }
           clearClientSessionSync();
@@ -202,7 +184,6 @@ export function TenantContextProvider({ children }: { children: ReactNode }) {
             const cachedCtx = offlineCacheService.getCachedContext();
             if (cachedCtx) {
               setContext(cachedCtx);
-              applyTenantCountrySnapshot(cachedCtx);
               return;
             }
             setError('Accès refusé. Connectez-vous à Internet pour vérifier vos droits.');

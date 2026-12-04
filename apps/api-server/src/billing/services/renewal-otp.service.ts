@@ -165,7 +165,7 @@ export class RenewalOtpService {
     // ── Devis officiel pour la durée choisie (montant + dates + bilingue) ──
     const quote = await this.lifecycleService.computeRenewalQuote(tenantId, opts);
     const {
-      durationMonths, amountDue, baseAmount, bilingualFee, newPeriodEnd,
+      durationMonths, amount: amountDue, baseAmount, bilingualFee, newPeriodEnd,
       isAnnual, bilingualActive, bilingualExpiresAt, planName,
     } = quote;
     const schoolName = sub.tenant?.name || 'École non identifiée';

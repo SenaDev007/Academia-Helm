@@ -4,9 +4,7 @@
  * ============================================================================
  *
  * Génération de bulletins officiels avec:
- *   - En-tête officiel du pays de l'école tenante (République + drapeau +
- *     ministère + école) — ⭐ Batch 212 : résolu selon tenant.countryId via
- *     DocumentHeaderService (plus de libellés béninois codés en dur).
+ *   - En-tête officiel (République du Bénin + drapeau + ministère + école)
  *   - Tableau conforme au carnet de correspondance:
  *     * Maternelle: TS/S/PS par matière
  *     * Primaire: CM/18, CP/2, Total/20, Seuil de réussite
@@ -22,27 +20,11 @@
 import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
 import { PuppeteerPoolService } from '../../../common/services/puppeteer-pool.service';
 import { ConfigService } from '@nestjs/config';
-// ⭐ Batch 212 — en-têtes officiels par pays (République + ministère × palier)
-import {
-  DocumentHeaderService,
-  DocumentHeader,
-  type DocumentTutelleTier,
-} from '../../../common/services/document-header.service';
 import * as QRCode from 'qrcode';
-
-/**
- * ⭐ Batch 212 — tenantId FICTIF (jamais en base) servant uniquement à obtenir
- *    le REPLI BÉNIN du service central quand la payload ne transporte pas de
- *    tenantId : resolveCountry() ne trouve pas ce tenant → fallback Bénin
- *    officiel du service, sans duplication des libellés dans ce générateur.
- */
-const FALLBACK_TENANT_ID = '__batch212_repli_benin__';
 
 export interface BulletinPdfData {
   // École
   schoolName: string;
-  /** ⭐ Batch 212 — optionnel : pays de l'école résolu via DocumentHeaderService. */
-  tenantId?: string;
   schoolLogo?: string | null;
   schoolAddress?: string;
   schoolPhone?: string;
@@ -442,27 +424,7 @@ export class BulletinPdfService {
   constructor(
     private readonly puppeteerPool: PuppeteerPoolService,
     private readonly configService: ConfigService,
-    private readonly docHeader: DocumentHeaderService, // ⭐ Batch 212 — en-têtes par pays
   ) {}
-
-  /**
-   * ⭐ Batch 212 — résout l'EN-TÊTE du pays de l'école tenante pour un
-   *    bulletin (DocumentHeaderService — tenant.countryId → countries).
-   *    Palier : SECONDARY si bulletin du cycle secondaire, sinon PRIMARY.
-   *    Sans tenantId dans la payload (appelants actuels), repli Bénin via le
-   *    service central (FALLBACK_TENANT_ID) — comportement identique à avant.
-   */
-  private async resolveBulletinHeader(
-    data: BulletinPdfData,
-  ): Promise<DocumentHeader> {
-    const isSecondaryCycle = !!(
-      data.isSecondary ||
-      data.isSecondaryEval ||
-      data.isSecondaryLevel
-    );
-    const tier: DocumentTutelleTier = isSecondaryCycle ? 'SECONDARY' : 'PRIMARY';
-    return this.docHeader.getDocumentHeader(data.tenantId || FALLBACK_TENANT_ID, tier);
-  }
 
   async generateBulletin(data: BulletinPdfData): Promise<Buffer> {
     try {
@@ -473,11 +435,6 @@ export class BulletinPdfService {
         { width: 100, margin: 1 }
       );
 
-      // ⭐ Batch 212 — en-tête du pays (République + drapeau + ministère),
-      //    palier choisi selon le cycle (SECONDARY si isSecondaryEval/
-      //    isSecondary/isSecondaryLevel, sinon PRIMARY).
-      const header = await this.resolveBulletinHeader(data);
-
       // 2. Build HTML — ⭐ branch anglophone si scopeLang === 'EN'
       //    ⭐ SECONDAIRE FR « Bulletin d'évaluation » : tableau simple
       //    (Discipline | Note /20 | Rang | Appréciation)
@@ -487,14 +444,14 @@ export class BulletinPdfService {
       //    période donnée (toggle Vue par matière dans le sous-onglet
       //    « Bulletin trimestriel et annuel » > « Moyennes trimestrielles »).
       const html = data.isVueParMatiere
-        ? this.buildHtmlVueParMatiere(data, qrDataUrl, bulletinId, header)
+        ? this.buildHtmlVueParMatiere(data, qrDataUrl, bulletinId)
         : (data.scopeLang === 'EN'
-          ? this.buildHtmlAnglophone(data, qrDataUrl, bulletinId, header)
+          ? this.buildHtmlAnglophone(data, qrDataUrl, bulletinId)
           : (data.isSecondaryEval
-            ? this.buildHtmlSecondaireEval(data, qrDataUrl, bulletinId, header)
+            ? this.buildHtmlSecondaireEval(data, qrDataUrl, bulletinId)
             : (data.isSecondary
-              ? this.buildHtmlSecondaire(data, qrDataUrl, bulletinId, header)
-              : this.buildHtml(data, qrDataUrl, bulletinId, header))));
+              ? this.buildHtmlSecondaire(data, qrDataUrl, bulletinId)
+              : this.buildHtml(data, qrDataUrl, bulletinId))));
 
       // 3. Generate PDF via Puppeteer
       //    ⭐ 2026-11-24 (retour promoteur) — RETOUR AU FORMAT A4 PORTRAIT :
@@ -614,20 +571,19 @@ export class BulletinPdfService {
       : '';
   }
 
-  private buildHtml(
-    data: BulletinPdfData,
-    qrCode: string,
-    bulletinId: string,
-    // ⭐ Batch 212 — en-tête du pays de l'école (République + drapeau + ministère)
-    header: DocumentHeader,
-  ): string {
-    // ⭐ Batch 212 — ministère de tutelle du PAYS de l'école, palier selon le
-    //    cycle (isSecondary/isSecondaryEval/isSecondaryLevel → SECONDARY),
-    //    résolu par le DocumentHeaderService — plus de libellés béninois en dur.
-    const ministry = header.ministry;
+  private buildHtml(data: BulletinPdfData, qrCode: string, bulletinId: string): string {
+    // ⭐ 2026-11-15 — Ministère du SECONDaire pour TOUS les bulletins du niveau
+    //    secondaire : isSecondary (trimestriel consolidé) + isSecondaryEval
+    //    (bulletin d'évaluation) + isSecondaryLevel (Report Book EN). Avant,
+    //    seul le trimestriel recevait le ministère secondaire — l'évaluation
+    //    et le Report Book affichaient « Maternel et Primaire ».
+    const ministry = (data.isSecondary || data.isSecondaryEval || data.isSecondaryLevel)
+      ? "Ministère de l'Enseignement Secondaire, de la Formation Technique et Professionnelle, de la Reconversion et de l'Insertion des Jeunes"
+      : 'Ministère des Enseignements Maternel et Primaire';
 
-    // ⭐ Batch 212 — drapeau du pays de l'école (data-URL SVG du service central)
-    const beninFlag = header.flagDataUrl;
+    // Benin flag as SVG data URL
+    const beninFlagSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40" viewBox="0 0 75 50"><rect width="30" height="50" fill="#008751"/><rect x="30" width="45" height="25" fill="#FCD116"/><rect x="30" y="25" width="45" height="25" fill="#E8112D"/></svg>`;
+    const beninFlag = `data:image/svg+xml;base64,${Buffer.from(beninFlagSvg).toString('base64')}`;
 
     // ⭐ Symbole mérité (emoji) — distinct de l'appréciation globale (texte)
     // Mapping : Très Satisfaisant → 🌟, Satisfaisant → 👍, Peu Satisfaisant → ⚠️
@@ -832,9 +788,9 @@ export class BulletinPdfService {
       <div class="header">
         <table class="header-table">
           <tr>
-            <td class="header-left"><img src="${beninFlag}" alt="Drapeau" style="width:30px;height:20px;" /></td>
+            <td class="header-left"><img src="${beninFlag}" alt="Drapeau du Bénin" style="width:30px;height:20px;" /></td>
             <td class="header-center">
-              <div class="republique">${header.republicLabel}</div>
+              <div class="republique">République du Bénin</div>
               <div class="divider"><div class="divider-line"></div></div>
               <div class="ministere">${ministry}</div>
               <div class="divider"><div class="divider-line"></div></div>
@@ -1143,19 +1099,12 @@ ${page2Content}
    *   + Moyenne trimestrielle, stats de classe, récap T3 (T1 + T2 + moyenne
    *     annuelle pour le passage) et décision. A4 portrait.
    */
-  private buildHtmlSecondaire(
-    data: BulletinPdfData,
-    qrCode: string,
-    bulletinId: string,
-    // ⭐ Batch 212 — en-tête du pays de l'école (République + drapeau + ministère)
-    header: DocumentHeader,
-  ): string {
-    // ⭐ Batch 212 — ministère de tutelle du PAYS de l'école (palier
-    //    secondaire, résolu par le DocumentHeaderService dans generateBulletin)
-    const ministry = header.ministry;
+  private buildHtmlSecondaire(data: BulletinPdfData, qrCode: string, bulletinId: string): string {
+    const ministry = "Ministère des Enseignements Secondaire, de la Formation Technique et Professionnelle, de la Reconversion et de l'Insertion des Jeunes";
 
-    // ⭐ Batch 212 — drapeau du pays de l'école (data-URL du service central)
-    const beninFlag = header.flagDataUrl;
+    // Benin flag as SVG data URL (même drapeau que buildHtml)
+    const beninFlagSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40" viewBox="0 0 75 50"><rect width="30" height="50" fill="#008751"/><rect x="30" width="45" height="25" fill="#FCD116"/><rect x="30" y="25" width="45" height="25" fill="#E8112D"/></svg>`;
+    const beninFlag = `data:image/svg+xml;base64,${Buffer.from(beninFlagSvg).toString('base64')}`;
 
     const isJunior = data.secJunior === true;
     const feminine = data.studentGender === 'FEMALE' || data.studentGender === 'F';
@@ -1488,9 +1437,9 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
   <div class="header">
     <table class="header-table">
       <tr>
-        <td class="header-left"><img src="${beninFlag}" alt="Drapeau" style="width:30px;height:20px;" /></td>
+        <td class="header-left"><img src="${beninFlag}" alt="Drapeau du Bénin" style="width:30px;height:20px;" /></td>
         <td class="header-center">
-          <div class="republique">${header.republicLabel}</div>
+          <div class="republique">République du Bénin</div>
           <div class="divider"><div class="divider-line"></div></div>
           <div class="ministere">${ministry}</div>
           <div class="divider"><div class="divider-line"></div></div>
@@ -1694,19 +1643,12 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
    *   Page 2 : Appréciation du conseil des professeurs + Appréciation du
    *   directeur + signature du DIRECTEUR UNIQUEMENT + mention officielle.
    */
-  private buildHtmlSecondaireEval(
-    data: BulletinPdfData,
-    qrCode: string,
-    bulletinId: string,
-    // ⭐ Batch 212 — en-tête du pays de l'école (République + drapeau + ministère)
-    header: DocumentHeader,
-  ): string {
-    // ⭐ Batch 212 — ministère de tutelle du PAYS de l'école (palier
-    //    secondaire, résolu par le DocumentHeaderService dans generateBulletin)
-    const ministry = header.ministry;
+  private buildHtmlSecondaireEval(data: BulletinPdfData, qrCode: string, bulletinId: string): string {
+    const ministry = "Ministère des Enseignements Secondaire, de la Formation Technique et Professionnelle, de la Reconversion et de l'Insertion des Jeunes";
 
-    // ⭐ Batch 212 — drapeau du pays de l'école (data-URL du service central)
-    const beninFlag = header.flagDataUrl;
+    // Benin flag as SVG data URL (même drapeau que buildHtml)
+    const beninFlagSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40" viewBox="0 0 75 50"><rect width="30" height="50" fill="#008751"/><rect x="30" width="45" height="25" fill="#FCD116"/><rect x="30" y="25" width="45" height="25" fill="#E8112D"/></svg>`;
+    const beninFlag = `data:image/svg+xml;base64,${Buffer.from(beninFlagSvg).toString('base64')}`;
 
     const feminine = data.studentGender === 'FEMALE' || data.studentGender === 'F';
 
@@ -1821,9 +1763,9 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
   <div class="header">
     <table class="header-table">
       <tr>
-        <td class="header-left"><img src="${beninFlag}" alt="Drapeau" style="width:30px;height:20px;" /></td>
+        <td class="header-left"><img src="${beninFlag}" alt="Drapeau du Bénin" style="width:30px;height:20px;" /></td>
         <td class="header-center">
-          <div class="republique">${header.republicLabel}</div>
+          <div class="republique">République du Bénin</div>
           <div class="divider"><div class="divider-line"></div></div>
           <div class="ministere">${ministry}</div>
           <div class="divider"><div class="divider-line"></div></div>
@@ -2074,21 +2016,13 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
    *   Affective Assessment: Psychomotor Skills (2 colonnes A–E) ·
    *   Headmaster(mistress)'s Comment (grille) · 3 signatures.
    */
-  private buildHtmlAnglophone(
-    data: BulletinPdfData,
-    qrCode: string,
-    _bulletinId: string,
-    // ⭐ Batch 212 — en-tête du pays de l'école (République + drapeau + ministère)
-    header: DocumentHeader,
-  ): string {
-    // ⭐ Batch 212 — ministère de tutelle du PAYS de l'école, palier selon le
-    //    cycle (isSecondary/isSecondaryEval/isSecondaryLevel → SECONDARY).
-    //    Les noms officiels des ministères des 7 pays couverts sont en
-    //    français et font foi, y compris sur les bulletins anglophones.
-    const ministry = header.ministry;
-
-    // ⭐ Batch 212 — drapeau du pays de l'école (data-URL du service central)
-    const beninFlag = header.flagDataUrl;
+  private buildHtmlAnglophone(data: BulletinPdfData, qrCode: string, _bulletinId: string): string {
+    // ⭐ 2026-11-15 — isSecondaryLevel (Report Book EN secondaire) désormais
+    //    inclus : avant, l'EN secondaire affichait « Ministry of Pre-Primary
+    //    and Primary Education ».
+    const ministry = (data.isSecondary || data.isSecondaryEval || data.isSecondaryLevel)
+      ? 'Ministry of Secondary, Technical and Vocational Education and Youth Insertion'
+      : 'Ministry of Pre-Primary and Primary Education';
 
     // ⭐ 2026-11-24 — Mois enrichis des 3 composantes (exige promoteur : le
     //    mois est dérivé de la date programmée) — affichés sous les libellés
@@ -2104,8 +2038,9 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
     const scaMonthHtml = enMonth(enLabels.sca);
     const examMonthHtml = enMonth(enLabels.exam);
 
-    // ⭐ Batch 212 — drapeau du pays de l'école (data-URL du service central)
-    const beninFlag = header.flagDataUrl;
+    // Benin flag (SVG data URL)
+    const beninFlagSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40" viewBox="0 0 75 50"><rect width="30" height="50" fill="#008751"/><rect x="30" width="45" height="25" fill="#FCD116"/><rect x="30" y="25" width="45" height="25" fill="#E8112D"/></svg>`;
+    const beninFlag = `data:image/svg+xml;base64,${Buffer.from(beninFlagSvg).toString('base64')}`;
 
     // ─── Derived values ──────────────────────────────────────────────────────
     // ⭐ 2026-11-24 — CATÉGORISATION UNIFIÉE : classifieur partagé du module —
@@ -2285,9 +2220,9 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
       <div class="header">
         <table class="header-table">
           <tr>
-            <td class="header-left"><img src="${beninFlag}" alt="Flag" style="width:30px;height:20px;" /></td>
+            <td class="header-left"><img src="${beninFlag}" alt="Flag of Benin" style="width:30px;height:20px;" /></td>
             <td class="header-center">
-              <div class="republique">${header.republicLabel}</div>
+              <div class="republique">Republic of Benin</div>
               <div class="divider"><div class="divider-line"></div></div>
               <div class="ministere">${ministry}</div>
               <div class="divider"><div class="divider-line"></div></div>
@@ -2727,16 +2662,10 @@ ${page2Content}
    * Pour le primaire, ce sont des scores /20 → affichage numérique avec couleur
    * (vert si ≥ 10, rouge sinon).
    *
-   * Même en-tête officiel que les autres bulletins (République du pays de
-   * l'école + drapeau du pays + ministère + école + logo + slogan + contact).
+   * Même en-tête officiel que les autres bulletins (République + drapeau Bénin
+   * + ministère + école + logo + slogan + contact).
    */
-  private buildHtmlVueParMatiere(
-    data: BulletinPdfData,
-    qrCode: string,
-    _bulletinId: string,
-    // ⭐ Batch 212 — en-tête du pays de l'école (République + drapeau + ministère)
-    header: DocumentHeader,
-  ): string {
+  private buildHtmlVueParMatiere(data: BulletinPdfData, qrCode: string, _bulletinId: string): string {
     // ⭐ 2026-11-24 — Libellés ENRICHIS des colonnes (nom complet + mois de la
     //    date programmée) — fin des codes bruts EM1/EM2/EC dans le PDF de la
     //    vue par matière (trimestrielle comme annuelle).
@@ -2749,13 +2678,16 @@ ${page2Content}
         : name;
     };
     const isMaternelle = data.isMaternelle;
-    // ⭐ Batch 212 — ministère de tutelle du PAYS de l'école, palier selon le
-    //    cycle (isSecondary/isSecondaryEval/isSecondaryLevel → SECONDARY),
-    //    résolu par le DocumentHeaderService dans generateBulletin.
-    const ministry = header.ministry;
+    // ⭐ 2026-11-15 — FIX ternaire cassé (les 2 branches affichaient « Maternel
+    //    et Primaire ») : un document du niveau secondaire reçoit désormais le
+    //    ministère secondaire.
+    const ministry = (data.isSecondary || data.isSecondaryEval || data.isSecondaryLevel)
+      ? "Ministère de l'Enseignement Secondaire, de la Formation Technique et Professionnelle, de la Reconversion et de l'Insertion des Jeunes"
+      : 'Ministère des Enseignements Maternel et Primaire';
 
-    // ⭐ Batch 212 — drapeau du pays de l'école (data-URL du service central)
-    const beninFlag = header.flagDataUrl;
+    // Benin flag as SVG data URL (même drapeau que buildHtml)
+    const beninFlagSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40" viewBox="0 0 75 50"><rect width="30" height="50" fill="#008751"/><rect x="30" width="45" height="25" fill="#FCD116"/><rect x="30" y="25" width="45" height="25" fill="#E8112D"/></svg>`;
+    const beninFlag = `data:image/svg+xml;base64,${Buffer.from(beninFlagSvg).toString('base64')}`;
 
     // Helpers
     const fmtVal = (val: number | null | undefined): string => {
@@ -2876,9 +2808,9 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
   <div class="header">
     <table class="header-table">
       <tr>
-        <td class="header-left"><img src="${beninFlag}" alt="Drapeau" style="width:30px;height:20px;" /></td>
+        <td class="header-left"><img src="${beninFlag}" alt="Drapeau du Bénin" style="width:30px;height:20px;" /></td>
         <td class="header-center">
-          <div class="republique">${header.republicLabel}</div>
+          <div class="republique">République du Bénin</div>
           <div class="divider"><div class="divider-line"></div></div>
           <div class="ministere">${ministry}</div>
           <div class="divider"><div class="divider-line"></div></div>

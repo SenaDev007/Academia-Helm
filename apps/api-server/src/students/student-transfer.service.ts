@@ -429,7 +429,7 @@ export class StudentTransferService {
           tenantId: transfer.sourceSchoolId,
           studentId: transfer.studentId,
           action: 'TRANSFER_EXIT',
-          performedBy: userId || null,
+          userId: userId || null, // ⭐ batch 211 — StudentAuditLog porte « userId » (pas « performedBy »)
           beforeData: { status: 'ACTIVE' } as any,
           afterData: {
             status: 'TRANSFERRED',
@@ -489,7 +489,12 @@ export class StudentTransferService {
           include: {
             studentGuardians: { include: { guardian: true } },
             studentDocuments: true,
-            studentAcademicRecords: true,
+            // ⭐ 2026-12-04 (batch 211) — la relation sur Student s'appelle
+            // « academicRecords » (pas « studentAcademicRecords ») : l'ancien
+            // nom faisait échouer l'EXÉCUTION du transfert en 400
+            // PrismaClientValidationError — l'élève n'arrivait jamais chez
+            // l'école d'accueil alors que approve/confirm-exit avaient marché.
+            academicRecords: true,
           },
         },
         sourceSchool: true,
@@ -635,6 +640,9 @@ export class StudentTransferService {
     if (sourceStudent.studentGuardians && sourceStudent.studentGuardians.length > 0) {
       for (const sg of sourceStudent.studentGuardians) {
         // Créer ou réutiliser le guardian
+        // ⭐ 2026-12-04 (batch 211) — « profession » n'existe pas sur le modèle
+        //    Guardian (champ abandonné) : le demander faisait échouer
+        //    l'exécution du transfert en 400 PrismaClientValidationError.
         const newGuardian = await this.prisma.guardian.create({
           data: {
             tenantId: request.targetSchoolId,
@@ -643,7 +651,6 @@ export class StudentTransferService {
             phone: sg.guardian.phone,
             email: sg.guardian.email,
             address: sg.guardian.address,
-            profession: sg.guardian.profession,
             relationship: sg.guardian.relationship,
           },
         });

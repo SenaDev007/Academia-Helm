@@ -17,7 +17,9 @@
  *     non évaluée), sans jamais reprendre un candidat déjà classé parmi
  *     les premiers ;
  *   - Génération PDF A4 paysage (POST backend — même charte officielle que
- *     le Helm : en-tête République du Bénin + patronat organisateur).
+ *     le Helm : en-tête officiel du pays de l'école — république + ministère,
+ *     ⭐ Batch 212 : libellés résolus côté backend selon le pays du tenant —
+ *     + patronat organisateur).
  *
  * ADAPTATION aux vraies données Federis :
  *   - pas de sous-onglets évaluation / trimestriel / annuel (un examen

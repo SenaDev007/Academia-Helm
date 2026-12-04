@@ -13,6 +13,8 @@ import { PrismaService } from '../../../database/prisma.service';
 import { PuppeteerPoolService } from '../../../common/services/puppeteer-pool.service';
 import { StorageService } from '../../../common/services/storage.service';
 import { TaxSettingsService } from './tax-settings.service';
+// ⭐ Batch 212 — en-têtes officiels par pays (République × tenant.countryId)
+import { DocumentHeaderService } from '../../../common/services/document-header.service';
 // ⭐ 161 — les fiches/états du module Paie (HR) sont les seuls gabarits
 //    conformes au modèle établi — résolution via ModuleRef (strict:false)
 //    car HrModule importe TaxesModule (pas d'import inverse : pas de cycle).
@@ -29,10 +31,22 @@ export class TaxPdfService {
     private storageService: StorageService,
     private taxSettingsService: TaxSettingsService,
     private moduleRef: ModuleRef,
+    private readonly docHeader: DocumentHeaderService, // ⭐ Batch 212 — en-têtes par pays
   ) {}
 
   /**
-   * Génère le PDF de la déclaration IST (format officiel République du Bénin / DGI).
+   * ⭐ Batch 212 — libellé officiel de la République du pays de l'école
+   *    tenante (DocumentHeaderService — tenant.countryId → countries ;
+   *    le service retombe sur le Bénin si le tenant n'a pas de pays).
+   */
+  private async resolveRepublicLabel(tenantId: string): Promise<string> {
+    return this.docHeader.getRepublicLabel(tenantId);
+  }
+
+  /**
+   * Génère le PDF de la déclaration IST (format officiel du pays de l'école /
+   * administration fiscale) — ⭐ Batch 212 : la République affichée est celle
+   * du pays de l'école tenante (plus de « République du Bénin » en dur).
    */
   async generateIstPdf(declarationId: string): Promise<Buffer> {
     const decl = await this.prisma.taxDeclaration.findUnique({ where: { id: declarationId } });
@@ -40,8 +54,10 @@ export class TaxPdfService {
 
     const data = decl.data as any;
     const header = await this.getReportHeader(decl.tenantId, decl.academicYearId);
+    const republique = (await this.resolveRepublicLabel(decl.tenantId)).toUpperCase(); // ⭐ Batch 212
 
     const html = this.buildIstHtml({
+      republique, // ⭐ Batch 212 — République du pays de l'école
       ifu: header?.numeroIF || '',
       denomination: header?.denominationSociale || '',
       activite: header?.activiteDesignation || '',
@@ -97,8 +113,10 @@ export class TaxPdfService {
 
     const data = decl.data as any;
     const header = await this.getReportHeader(decl.tenantId, decl.academicYearId);
+    const republique = (await this.resolveRepublicLabel(decl.tenantId)).toUpperCase(); // ⭐ Batch 212
 
     const html = this.buildAibHtml({
+      republique, // ⭐ Batch 212 — République du pays de l'école
       raisonSociale: header?.denominationSociale || '',
       activite: header?.activiteDesignation || '',
       adresse: header?.adresse || '',
@@ -266,7 +284,11 @@ export class TaxPdfService {
 .sig div{text-align:center;font-size:9px;border-top:1px solid #333;padding-top:4px;width:40%}
 </style></head><body>
 <div class="header">
-<h1>RÉPUBLIQUE DU BÉNIN</h1>
+<h1>${d.republique /* ⭐ Batch 212 — République du pays de l'école */}</h1>
+<!-- ⚠️ Batch 212 — lignes d'administration fiscale conservées : le
+     DocumentHeaderService ne porte que les ministères de tutelle
+     ÉDUCATION ; aucune source de données pour les administrations
+     fiscales des autres pays → non inventées. -->
 <h2>MINISTÈRE DE L'ÉCONOMIE ET DES FINANCES</h2>
 <h2>DIRECTION GÉNÉRALE DES IMPÔTS ET DES DOMAINES</h2>
 <h2 style="color:#f5b335;margin-top:5px">IMPÔTS SUR SALAIRES (I.S.)</h2>
@@ -413,7 +435,8 @@ th{background:#f0f2f5;font-size:10px}.total{background:#0b2f73;color:#fff;paddin
 </style></head><body>
 <div class="header">
 <h2>BORDEREAU DE VERSEMENT DES PRÉLÈVEMENTS AIB</h2>
-<p>RÉPUBLIQUE DU BÉNIN — MINISTÈRE DE L'ÉCONOMIE ET DES FINANCES</p>
+<p>${d.republique /* ⭐ Batch 212 — République du pays de l'école */} — MINISTÈRE DE L'ÉCONOMIE ET DES FINANCES</p>
+<!-- ⚠️ Batch 212 — administration fiscale conservée (cf. buildIstHtml) -->
 <p>DIRECTION GÉNÉRALE DES IMPÔTS ET DES DOMAINES</p>
 <p>Année: ${d.period}</p>
 </div>

@@ -26,7 +26,8 @@
  *     maternel/primaire).
  *
  * Design hybride conservé :
- *   - EN-TÊTE RECTO : République du Bénin + drapeau + ministère + école +
+ *   - EN-TÊTE RECTO : République (pays de l'école — ⭐ Batch 212) + drapeau +
+ *     ministère + école +
  *     slogan + logo. Bande CONTINUE (pas de clip-path).
  *   - EN-TÊTE VERSO : bande continue avec N° carte + conditions + (maternelle)
  *     heures de sortie.
@@ -39,6 +40,14 @@
  */
 
 import { useState, useEffect } from 'react';
+// ⭐ Batch 212 — En-tête officiel par pays (république + ministère × palier +
+//    drapeau SVG) — lib central, source unique (ne pas dupliquer les libellés).
+import {
+  buildDocumentHeaderForCurrentTenant,
+  countryFlagDataUrl,
+  type DocumentTutelleTier,
+  type WebDocumentHeader,
+} from '@/lib/document-header';
 // ⭐ PERF : qrcode importé dynamiquement dans RealQRCode (voir ci-dessous)
 
 interface CardStudent {
@@ -287,16 +296,26 @@ export function IdCardVisual({
   const maternellePickupClause =
     "En cas de maternelle, la personne autorisée venue chercher l'enfant doit obligatoirement présenter cette carte. Sans présentation de la carte, la remise de l'enfant ne sera pas effectuée.";
 
-  // ─── Ministère adapté au niveau scolaire (Bénin) ─────────────────────────
+  // ⭐ Batch 212 — En-tête pays : république + ministère + drapeau viennent du
+  //    lib central document-header.ts (pays du tenant courant, fallback Bénin).
+  //    Palier déduit du niveau de l'élève : maternelle → PRESCHOOL,
+  //    secondaire / supérieur → SECONDARY (palier le plus proche disponible
+  //    dans le lib), sinon PRIMARY. Résolution après montage (SSR-safe —
+  //    même pattern que la palette de marque ci-dessus).
   const levelUpper = (card.levelCode || '').toUpperCase();
   const isMaternelle = levelUpper === 'MATERNELLE' || levelUpper === 'MAT';
   const isSuperieur = levelUpper === 'SUPERIEUR' || levelUpper === 'UNIVERSITY' || levelUpper === 'HIGHER';
   const isSecondaire = levelUpper === 'SECONDAIRE' || levelUpper === 'SECONDARY' || levelUpper === 'SECOND';
-  const ministry = isSuperieur
-    ? "Ministère de l'Enseignement Supérieur et de la Recherche Scientifique"
-    : isSecondaire
-    ? "Ministère de l'Enseignement Secondaire, de la Formation Technique et Professionnelle, de la Reconversion et de l'Insertion des Jeunes"
-    : 'Ministère des Enseignements Maternel et Primaire';
+  const cardTier: DocumentTutelleTier = isMaternelle
+    ? 'PRESCHOOL'
+    : (isSecondaire || isSuperieur)
+    ? 'SECONDARY'
+    : 'PRIMARY';
+  const [docHeader, setDocHeader] = useState<WebDocumentHeader>(() => buildDocumentHeaderForCurrentTenant(cardTier));
+  useEffect(() => {
+    setDocHeader(buildDocumentHeaderForCurrentTenant(cardTier));
+  }, [cardTier]);
+  const ministry = docHeader.ministry;
 
   // ─── Heures de sortie maternelle ──────────────────────────────────────────
   const maternelleSingleExit = identity?.maternelleSingleExit ?? false;
@@ -304,8 +323,9 @@ export function IdCardVisual({
   const maternellePickupAfternoon = identity?.maternellePickupAfternoon || '16:30';
   const maternelleSingleExitTime = identity?.maternelleSingleExitTime || '15:30';
 
-  // ─── Composant : Drapeau du Bénin ──
-  const BeninFlag = ({ sizeCqw = 3.5 }: { sizeCqw?: number }) => (
+  // ─── Composant : Drapeau du pays de l'école (⭐ Batch 212 — data-URL SVG
+  //     du lib document-header ; mêmes dimensions/bordures qu'avant) ──
+  const CountryFlag = ({ sizeCqw = 3.5 }: { sizeCqw?: number }) => (
     <div
       style={{
         width: `${sizeCqw * 1.3}cqw`,
@@ -317,11 +337,11 @@ export function IdCardVisual({
       }}
       className="shrink-0"
     >
-      <div style={{ width: '50%', height: '100%', background: '#15803d' }} />
-      <div style={{ width: '50%', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ height: '50%', background: '#facc15' }} />
-        <div style={{ height: '50%', background: '#dc2626' }} />
-      </div>
+      <img
+        src={countryFlagDataUrl(docHeader.countryCode)}
+        alt="Drapeau"
+        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+      />
     </div>
   );
 
@@ -385,7 +405,7 @@ export function IdCardVisual({
               gap: '0.8cqw',
             }}
           >
-            <BeninFlag sizeCqw={4.5} />
+            <CountryFlag sizeCqw={4.5} />
             <div className="flex-1 text-center min-w-0" style={{ padding: '0 0.5cqw' }}>
               <div style={{
                 fontSize: '2.5cqw',
@@ -395,7 +415,7 @@ export function IdCardVisual({
                 letterSpacing: '0.15cqw',
                 marginBottom: '0.5cqw',
               }}>
-                RÉPUBLIQUE DU BÉNIN
+                {docHeader.republicLabel}
               </div>
               <div style={{
                 fontSize: '1.25cqw',

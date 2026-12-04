@@ -2,7 +2,7 @@
  * FINANCE PDF EXPORT CONTROLLER
  * 
  * Endpoints pour générer des PDF via Puppeteur (rendu HTML → PDF professionnel).
- * Reproduit exactement le design du module élève (en-tête officielle République du Bénin).
+ * Reproduit exactement le design du module élève (en-tête officielle selon le pays de l'école — batch 212).
  * 
  * GET /finance/exports/transactions/pdf?academicYearId=...&dateFrom=...&dateTo=...
  * GET /finance/exports/student-accounts/pdf?academicYearId=...

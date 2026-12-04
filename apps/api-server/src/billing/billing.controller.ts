@@ -58,6 +58,24 @@ export class BillingController {
   }
 
   /**
+   * ⭐ Batch 212 — GET /billing/fedapay/mode
+   *
+   * Renvoie le MODE FedaPay courant (LIVE ou SANDBOX) + l'URL d'API utilisée
+   * (aucun secret : ni clé, ni référence de transaction). Permet au promoteur
+   * de vérifier en un appel que le flux de souscription du signup opère en
+   * mode LIVE (exigence : « c'est le mode live de FedaPay qui fonctionne et
+   * non le mode sandbox »). Le mode est déterminé par les variables
+   * Railway (FEDAPAY_ENVIRONMENT / FEDAPAY_SANDBOX / FEDAPAY_API_URL / le
+   * préfixe de la clé) — voir fedapay.service.ts constructor.
+   */
+  @Public()
+  @Get('fedapay/mode')
+  @HttpCode(HttpStatus.OK)
+  async getFedapayMode() {
+    return this.fedapayService.getMode();
+  }
+
+  /**
    * Crée une session de paiement pour l'onboarding
    * 
    * ⚠️ CRITIQUE : Le montant est calculé côté serveur, jamais côté frontend

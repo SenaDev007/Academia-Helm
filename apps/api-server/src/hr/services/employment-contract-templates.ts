@@ -16,6 +16,15 @@
  *   {{#unless_x}} … {{/unless_x}} → rendu si x falsy
  * (convertis en blocs Handlebars standard par renderStatutTemplate)
  *
+ * ⭐ Batch 212 — le libellé de la République est désormais la VARIABLE
+ *    {{republique}} (résolue selon le pays de l'école tenante par le
+ *    DocumentHeaderService — tenant.countryId → countries) : plus de
+ *    « République du Bénin » codé en dur dans les gabarits courants.
+ *    Les gabarits historiques seedés en base (V1/V2) sont corrigés au rendu
+ *    par contract-pdf.service.ts (remplacement « République du Bénin » →
+ *    {{republique}}) — NE PAS modifier V1/V2 ci-dessous (détection de mise
+ *    à niveau par comparaison EXACTE).
+ *
  * ⚠️ Les textes ci-dessous servent de SEED en base (contract_templates) — le
  * générateur lit toujours la version en base, jamais ces constantes (sauf
  * bootstrap-on-demand si la ligne n'existe pas encore).
@@ -101,6 +110,11 @@ export const CATEGORY_LABELS: Record<string, string> = {
  * à V1 (jamais personnalisé par l’école) est migré automatiquement vers V2
  * (clauses renouvellement/durée cumulée + indemnité de fin de contrat CDD).
  * Un template personnalisé n’est JAMAIS écrasé.
+ */
+/**
+ * V1 = gabarit d'origine (2006). ⚠️ Batch 212 — NE JAMAIS MODIFIER : cette
+ * constante ne sert qu'à DÉTECTER les gabarits V1 en base (comparaison
+ * exacte) pour les migrer vers le gabarit courant ; elle n'est jamais rendue.
  */
 export const CONTRAT_TRAVAIL_TEMPLATE_V1 = `CONTRAT DE TRAVAIL {{type_contrat_libelle}}
 
@@ -213,6 +227,8 @@ Pour l'Employeur                          Le Salarié
  * + indemnité de fin de contrat CDD). Conservé UNIQUEMENT pour la DÉTECTION
  * de mise à niveau V2 → V3 (bloc indemnités) — jamais personnalisé par
  * l'école → migré automatiquement.
+ * ⚠️ Batch 212 — NE JAMAIS MODIFIER (détection par comparaison exacte ;
+ * le libellé « République du Bénin » historique est corrigé au rendu).
  */
 export const CONTRAT_TRAVAIL_TEMPLATE_V2 = `CONTRAT DE TRAVAIL {{type_contrat_libelle}}
 
@@ -414,7 +430,7 @@ indemnité demeure modifiable d'un commun accord des parties, sans affecter le p
 contrat dont les clauses demeurent en vigueur.
 {{/if_indemnites}}
 Ce salaire ne peut être inférieur au Salaire Minimum Interprofessionnel Garanti (SMIG)
-en vigueur en République du Bénin.
+en vigueur en {{republique}}.
 
 ARTICLE 6 — PROTECTION SOCIALE
 {{#if_cnss_declare}}
@@ -429,7 +445,7 @@ progressive conformément aux dispositions légales applicables.
 
 ARTICLE 7 — CONGÉS PAYÉS
 Le Salarié bénéficie d'un congé payé annuel calculé conformément aux dispositions du
-Code du Travail en République du Bénin et de la convention collective applicable au
+Code du Travail en {{republique}} et de la convention collective applicable au
 secteur de l'enseignement privé, à raison de {{jours_conges_par_mois}} jour(s) ouvrable(s)
 par mois de service effectif.
 
@@ -528,7 +544,7 @@ Le paiement intervient {{periodicite_paiement}}, sur présentation d'une facture
 décompte d'heures par le Prestataire.
 
 ARTICLE 5 — RÉGIME FISCAL
-Conformément au Code Général des Impôts en République du Bénin, le Client procède, lors
+Conformément au Code Général des Impôts en {{republique}}, le Client procède, lors
 de chaque paiement, à la retenue à la source de l'Acompte sur Impôt assis sur les
 Bénéfices (AIB) au taux de {{taux_aib}} %, calculé sur le montant brut de la prestation.
 Le Prestataire demeure seul responsable de ses obligations fiscales et sociales
@@ -585,6 +601,8 @@ export function renderStatutTemplate(source: string, vars: Record<string, any>):
 // ─── Variables documentées (seedées dans contract_templates.variables) ──────
 
 export const CONTRAT_TRAVAIL_VARIABLES: Record<string, string> = {
+  // ⭐ Batch 212 — République du pays de l'école tenante (DocumentHeaderService)
+  republique: 'Libellé officiel de la République (pays de l\u2019école tenante — résolu automatiquement)',
   type_contrat_libelle: 'Libellé CDI/CDD',
   employeur_raison_sociale: 'Raison sociale de l\u2019école (fiche R1 / identité)',
   employeur_forme_juridique: 'Forme juridique (fiche R1, sinon à compléter)',
@@ -641,6 +659,8 @@ export const CONTRAT_TRAVAIL_VARIABLES: Record<string, string> = {
 };
 
 export const CONTRAT_PRESTATION_VARIABLES: Record<string, string> = {
+  // ⭐ Batch 212 — République du pays de l'école tenante (DocumentHeaderService)
+  republique: 'Libellé officiel de la République (pays de l\u2019école tenante — résolu automatiquement)',
   client_raison_sociale: 'Raison sociale de l\u2019école',
   client_forme_juridique: 'Forme juridique',
   client_ifu: 'IFU du client/école',

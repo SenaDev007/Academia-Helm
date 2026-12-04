@@ -4,7 +4,8 @@
  * ============================================================================
  *
  * Helpers de génération PDF pour le portail parent :
- *   - exportReceiptToPdf()       : reçu de paiement (format officiel République du Bénin)
+ *   - exportReceiptToPdf()       : reçu de paiement (format officiel — république
+ *     + ministère du pays de l'école tenante, ⭐ Batch 212 : lib document-header)
  *   - exportBulletinToPdf()      : bulletin de notes simplifié (1 page par période)
  *
  * Réutilise drawOfficialHeader, drawFooter, preloadSchoolLogo du module finance

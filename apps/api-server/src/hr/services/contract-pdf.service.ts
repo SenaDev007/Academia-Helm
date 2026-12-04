@@ -14,6 +14,8 @@ import { Injectable, Logger, NotFoundException, BadRequestException, Inject, for
 import { PrismaService } from '../../database/prisma.service';
 import { PuppeteerPoolService } from '../../common/services/puppeteer-pool.service';
 import { StorageService } from '../../common/services/storage.service';
+// ⭐ Batch 212 — en-têtes officiels par pays (République + ministère × palier)
+import { DocumentHeaderService, DocumentHeader } from '../../common/services/document-header.service';
 import { StaffCredentialService } from './staff-credential.service';
 import { RecruitmentNotificationService } from '../recruitment-notification.service';
 import * as Handlebars from 'handlebars';
@@ -89,6 +91,7 @@ export class ContractPdfService {
     private readonly prisma: PrismaService,
     private readonly puppeteerPool: PuppeteerPoolService,
     private readonly storageService: StorageService,
+    private readonly docHeader: DocumentHeaderService, // ⭐ Batch 212 — en-têtes par pays
     @Inject(forwardRef(() => StaffCredentialService))
     private readonly credentialService: StaffCredentialService,
     @Inject(forwardRef(() => RecruitmentNotificationService))
@@ -105,6 +108,19 @@ export class ContractPdfService {
     } catch {
       this.logger.warn('QRCode not available');
     }
+  }
+
+  /**
+   * ⭐ Batch 212 — les gabarits historiques seedés en base (V1/V2/V3 et
+   *    conventions) contiennent encore « République du Bénin » codé en dur.
+   *    Ce libellé est remplacé par la variable {{republique}} (résolue selon
+   *    le pays de l'école tenante — DocumentHeaderService) au moment du rendu,
+   *    y compris pour un gabarit personnalisé par l'école qui l'aurait gardé.
+   */
+  private applyBatch212Republique(source: string, republicLabel: string | null | undefined): string {
+    if (!source || !republicLabel) return source;
+    if (!source.includes('République du Bénin')) return source;
+    return source.split('République du Bénin').join('{{republique}}');
   }
 
   // ─── Template CRUD ──────────────────────────────────────────────────────────
@@ -263,9 +279,14 @@ export class ContractPdfService {
     //    l'Enseignement Secondaire, etc.). Si pas de niveau, fallback générique.
     const staffLevelCode = (contract.staff?.schoolLevel?.code || '').toUpperCase();
     const isSecondary = staffLevelCode.includes('SECONDAIRE') || staffLevelCode.includes('SECOND');
-    const ministry = isSecondary
-      ? `Ministère de l'Enseignement Secondaire, de la Formation Technique et Professionnelle, de la Reconversion et de l'Insertion des Jeunes`
-      : `Ministère des Enseignements Maternel et Primaire`;
+    // ⭐ Batch 212 — ministère de tutelle du PAYS de l'école tenante
+    //    (DocumentHeaderService — tenant.countryId → countries), palier selon
+    //    le niveau du staff : plus de libellés béninois codés en dur.
+    const docHeader212 = await this.docHeader.getDocumentHeader(
+      tenantId,
+      isSecondary ? 'SECONDARY' : 'PRIMARY',
+    );
+    const ministry = docHeader212.ministry;
     const schoolSlogan = identityProfile?.slogan || schoolSettings?.slogan || '';
 
     // Résoudre le logo en URL complète si nécessaire
@@ -336,6 +357,9 @@ export class ContractPdfService {
       schoolCity,
       schoolLogoUrl,
       // ⭐ Variables pour l'en-tête officiel (pattern module élèves)
+      // ⭐ Batch 212 — République + drapeau du pays de l'école tenante
+      republique: docHeader212.republicLabel,
+      flagDataUrl: docHeader212.flagDataUrl,
       ministry,
       schoolSlogan,
       directorName,
@@ -396,7 +420,7 @@ export class ContractPdfService {
       currency,
       paymentMode: { BANK: 'Virement bancaire', CASH: 'Espèces', MOBILE_MONEY: 'Mobile Money' }[contract.paymentMode] || contract.paymentMode,
       academicYear: contract.academicYear?.name || '',
-      country: schoolCountry || 'Bénin',
+      country: schoolCountry || docHeader212?.countryName || 'Bénin',
       city: schoolCity || '',
       signatureDate: new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' }),
       // Signature
@@ -567,9 +591,14 @@ export class ContractPdfService {
     //    l'Enseignement Secondaire, etc.). Si pas de niveau, fallback générique.
     const staffLevelCode = (contract.staff?.schoolLevel?.code || '').toUpperCase();
     const isSecondary = staffLevelCode.includes('SECONDAIRE') || staffLevelCode.includes('SECOND');
-    const ministry = isSecondary
-      ? `Ministère de l'Enseignement Secondaire, de la Formation Technique et Professionnelle, de la Reconversion et de l'Insertion des Jeunes`
-      : `Ministère des Enseignements Maternel et Primaire`;
+    // ⭐ Batch 212 — ministère de tutelle du PAYS de l'école tenante
+    //    (DocumentHeaderService — tenant.countryId → countries), palier selon
+    //    le niveau du staff : plus de libellés béninois codés en dur.
+    const docHeader212 = await this.docHeader.getDocumentHeader(
+      tenantId,
+      isSecondary ? 'SECONDARY' : 'PRIMARY',
+    );
+    const ministry = docHeader212.ministry;
     const schoolSlogan = identityProfile?.slogan || schoolSettings?.slogan || '';
 
     let schoolLogoUrl = '';
@@ -619,6 +648,10 @@ export class ContractPdfService {
     const templateVars = {
       schoolName, schoolAddress, schoolPhone, schoolEmail, schoolCountry, schoolCity, schoolLogoUrl,
       directorName, directorPosition: 'Directeur(rice)', schoolAuthorizationNumber, schoolAbbreviation,
+      // ⭐ Batch 212 — République + drapeau du pays de l'école tenante
+      republique: docHeader212.republicLabel,
+      flagDataUrl: docHeader212.flagDataUrl,
+      ministry: docHeader212.ministry,
       // Filigrane = acronyme de l'école (CDC — jamais « Academia Helm »)
       schoolWatermark: deriveWatermarkText(schoolAbbreviation, schoolName),
       civilite: contract.staff?.gender === 'FEMALE' ? 'Madame' : 'Monsieur',
@@ -666,7 +699,7 @@ export class ContractPdfService {
       currency,
       paymentMode: { BANK: 'Virement bancaire', CASH: 'Espèces', MOBILE_MONEY: 'Mobile Money' }[contract.paymentMode] || contract.paymentMode,
       academicYear: contract.academicYear?.name || '',
-      country: schoolCountry || 'Bénin',
+      country: schoolCountry || docHeader212?.countryName || 'Bénin',
       city: schoolCity || '',
       signatureDate: new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' }),
       signedAt: contract.signedAt ? new Date(contract.signedAt).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' }) : null,
@@ -1852,13 +1885,17 @@ export class ContractPdfService {
     }).catch(() => null);
     const recruiter: any = await this.prisma.recruiterProfile.findFirst({ where: { tenantId } }).catch(() => null);
 
+    // ⭐ Batch 212 — en-tête du pays de l'école tenante (DocumentHeaderService)
+    const docHeader212 = await this.docHeader.getDocumentHeader(tenantId, 'PRIMARY').catch(() => null);
+
     const schoolName = schoolSettings?.schoolName || identityProfile?.schoolName || school?.name || contract.tenant?.name || "L'École";
     const schoolAddress = schoolSettings?.address || identityProfile?.address || school?.address || BLANK;
     const schoolCity = schoolSettings?.city || identityProfile?.city || '';
     const rawSchoolCountry = schoolSettings?.country || identityProfile?.country || '';
     const schoolCountry = (rawSchoolCountry && rawSchoolCountry.length === 2)
       ? (contract.tenant?.country?.name || rawSchoolCountry)
-      : (rawSchoolCountry || contract.tenant?.country?.name || 'Bénin');
+      // ⭐ Batch 212 — repli pays via DocumentHeaderService (plus de « Bénin » en dur)
+      : (rawSchoolCountry || contract.tenant?.country?.name || docHeader212?.countryName || 'Bénin');
     const schoolPhone = schoolSettings?.phone || identityProfile?.phonePrimary || school?.primaryPhone || '';
     const schoolEmail = schoolSettings?.email || identityProfile?.email || school?.primaryEmail || '';
     const directorName = recruiter?.fullName || school?.directorPrimary || 'Le Directeur';
@@ -2012,6 +2049,8 @@ export class ContractPdfService {
       const tauxAib = ifuNumber ? (rates?.aibAvecIfu ?? 5) : (rates?.aibSansIfu ?? 5);
       templateVars = {
         // Client = école
+        // ⭐ Batch 212 — République du pays de l'école tenante
+        republique: docHeader212?.republicLabel,
         client_raison_sociale: employeur.raison_sociale,
         client_forme_juridique: employeur.forme_juridique,
         client_ifu: employeur.ifu,
@@ -2071,6 +2110,8 @@ export class ContractPdfService {
       const essaiMois = contract.periodeEssaiMois != null ? `${contract.periodeEssaiMois} mois` : periodeEssai;
       templateVars = {
         // Employeur
+        // ⭐ Batch 212 — République du pays de l'école tenante
+        republique: docHeader212?.republicLabel,
         employeur_raison_sociale: employeur.raison_sociale,
         employeur_forme_juridique: employeur.forme_juridique,
         employeur_capital: employeur.capital,
@@ -2141,7 +2182,12 @@ export class ContractPdfService {
     }
 
     // ── Rendu (syntaxe maison {{#if_x}} → blocs Handlebars) ──
-    const bodyText = renderStatutTemplate(templateSource, templateVars);
+    // ⭐ Batch 212 — les gabarits historiques en base gardent « République du
+    //    Bénin » en dur : remplacé par la variable {{republique}} du pays.
+    const bodyText = renderStatutTemplate(
+      this.applyBatch212Republique(templateSource, docHeader212?.republicLabel),
+      templateVars,
+    );
 
     // ── Shell HTML professionnel (en-tête école, filigrane, signatures, QR) ──
     const html = this.buildStatutDocumentHtml({
@@ -2253,11 +2299,17 @@ export class ContractPdfService {
     let school: any = await this.prisma.school.findFirst({ where: { tenantId } }).catch(() => null);
     const recruiter: any = await this.prisma.recruiterProfile.findFirst({ where: { tenantId } }).catch(() => null);
 
+    // ⭐ Batch 212 — en-tête du pays de l'école tenante (DocumentHeaderService)
+    const docHeader212 = await this.docHeader.getDocumentHeader(tenantId, 'PRIMARY').catch(() => null);
+
     const schoolName = schoolSettings?.schoolName || identityProfile?.schoolName || school?.name || "L'École";
     const schoolAddress = schoolSettings?.address || identityProfile?.address || school?.address || '________________';
     const schoolCity = schoolSettings?.city || identityProfile?.city || '';
     const rawSchoolCountry = schoolSettings?.country || identityProfile?.country || '';
-    const schoolCountry = (rawSchoolCountry && rawSchoolCountry.length === 2) ? (rawSchoolCountry || 'Bénin') : (rawSchoolCountry || 'Bénin');
+    // ⭐ Batch 212 — repli pays via DocumentHeaderService (plus de « Bénin » en dur)
+    const schoolCountry = (rawSchoolCountry && rawSchoolCountry.length === 2)
+      ? (rawSchoolCountry || docHeader212?.countryName || 'Bénin')
+      : (rawSchoolCountry || docHeader212?.countryName || 'Bénin');
     const schoolPhone = schoolSettings?.phone || identityProfile?.phonePrimary || school?.primaryPhone || '';
     const schoolEmail = schoolSettings?.email || identityProfile?.email || school?.primaryEmail || '';
     const directorName = recruiter?.fullName || school?.directorPrimary || 'Le Directeur';
@@ -2307,6 +2359,8 @@ export class ContractPdfService {
       || (internship.tuteur ? `${internship.tuteur.firstName} ${internship.tuteur.lastName}` : '');
 
     const templateVars: Record<string, any> = {
+      // ⭐ Batch 212 — République du pays de l'école tenante
+      republique: docHeader212?.republicLabel,
       etablissement_accueil: schoolName,
       etablissement_adresse: schoolAddress + (schoolCity ? `, ${schoolCity}` : '') + (schoolCountry ? `, ${schoolCountry}` : ''),
       representant_nom: directorName,
@@ -2340,7 +2394,12 @@ export class ContractPdfService {
       date_signature: fmtDate(new Date()),
     };
 
-    const bodyText = renderStatutTemplate(templateSource, templateVars);
+    // ⭐ Batch 212 — le gabarit historique en base garde « République du
+    //    Bénin » en dur : remplacé par la variable {{republique}} du pays.
+    const bodyText = renderStatutTemplate(
+      this.applyBatch212Republique(templateSource, docHeader212?.republicLabel),
+      templateVars,
+    );
 
     const html = this.buildStatutDocumentHtml({
       bodyText,
@@ -3669,16 +3728,18 @@ export class ContractPdfService {
 <div class="page">
 
   <!-- ⭐ EN-TÊTE OFFICIEL — Pattern aligné avec le module élèves (class-list-pdf.service.ts)
-       République du Bénin + drapeau + ministère + école + logo + contact -->
+       République du pays de l'école + drapeau + ministère + école + logo + contact
+       (⭐ Batch 212 — variables republique/flagDataUrl résolues par le
+       DocumentHeaderService selon le pays de l'école tenante) -->
   <div class="header">
     <table class="header-table">
       <tr>
         <td class="header-left">
-          <!-- Drapeau du Bénin en SVG data URL -->
-          <img src="data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40" viewBox="0 0 75 50"><rect width="30" height="50" fill="#008751"/><rect x="30" width="45" height="25" fill="#FCD116"/><rect x="30" y="25" width="45" height="25" fill="#E8112D"/></svg>`).toString('base64')}" alt="Drapeau du Bénin" style="width:50px;height:34px;" />
+          <!-- Drapeau du pays de l'école (data-URL — DocumentHeaderService) -->
+          <img src="{{flagDataUrl}}" alt="Drapeau" style="width:50px;height:34px;" />
         </td>
         <td class="header-center">
-          <div class="republique">République du Bénin</div>
+          <div class="republique">{{republique}}</div>
           <div class="divider"><div class="divider-line"></div><div class="divider-diamond"></div><div class="divider-line"></div></div>
           <div class="ministere">{{ministry}}</div>
           <div class="divider"><div class="divider-line"></div><div class="divider-diamond"></div><div class="divider-line"></div></div>

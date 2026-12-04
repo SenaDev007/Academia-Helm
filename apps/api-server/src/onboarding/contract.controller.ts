@@ -247,6 +247,9 @@ export class ContractController {
     try {
       contractResult = await this.contractService.generateContractPdf({
         ...contractData,
+        // ⭐ Batch 212 — tenant de l'école (créée à l'étape 3) : permet au
+        //    contrat de résoudre le PAYS du client via DocumentHeaderService.
+        tenantId: tenantInfo?.tenantId || undefined,
         ...(signedManually
           ? {
               promoterSignatureDataUrl: undefined,
@@ -1166,6 +1169,9 @@ export class ContractController {
   <div style="background: #0a1d3f; padding: 16px; border-radius: 0 0 8px 8px; text-align: center;">
     <p style="color: #bfdbfe; font-size: 11px; margin: 0;">
       YEHI OR Tech — Academia Helm · support@academiahelm.com · www.academiahelm.com<br>
+      <!-- ⭐ Batch 212 — signature du Prestataire (YEHI OR Tech, siège Parakou,
+           Bénin) : identité légale de l'ÉMETTEUR de l'email, indépendante du
+           pays de l'école destinataire → conservée telle quelle. -->
       Parakou, République du Bénin · © 2026
     </p>
   </div>

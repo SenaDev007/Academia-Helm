@@ -29,6 +29,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 import { PuppeteerPoolService } from '../common/services/puppeteer-pool.service';
+// ⭐ Batch 212 — pays de l'école cliente (DocumentHeaderService)
+import { DocumentHeaderService } from '../common/services/document-header.service';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as https from 'https';
@@ -98,6 +100,7 @@ export class BillingReceiptService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly puppeteerPool: PuppeteerPoolService,
+    private readonly docHeader: DocumentHeaderService, // ⭐ Batch 212 — pays du client
   ) {}
 
   // ── Numérotation ────────────────────────────────────────────────────────
@@ -220,7 +223,18 @@ export class BillingReceiptService {
 
       const { documentNumber, sequenceYear } = await this.nextNumber(input.kind);
       const logos = await this.getLogos();
-      const html = this.renderHtml(input, documentNumber, logos);
+      // ⭐ Batch 212 — pays de l'ÉCOLE cliente (tenant) affiché dans le bloc
+      //    « Client (payeur) » ; l'en-tête du document reste l'identité du
+      //    Prestataire YEHI OR Tech (siège à Parakou, Bénin — indépendant du
+      //    pays du client, cf. renderHtml). Reçu émis avant création du
+      //    tenant (souscription initiale) → pas de pays affiché.
+      const clientCountryLabel = input.tenantId
+        ? await this.docHeader
+            .getDocumentHeader(input.tenantId, 'PRIMARY')
+            .then((h) => h.countryName)
+            .catch(() => null)
+        : null;
+      const html = this.renderHtml(input, documentNumber, logos, clientCountryLabel);
 
       const dir = path.join(process.cwd(), 'uploads', 'billing');
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -360,6 +374,8 @@ export class BillingReceiptService {
     input: EmitBillingDocumentInput,
     documentNumber: string,
     logos: { yehiOrTech: string; academiaHelm: string },
+    // ⭐ Batch 212 — nom du pays de l'école cliente (optionnel)
+    clientCountryLabel?: string | null,
   ): string {
     const isReceipt = input.kind === 'RECEIPT';
     const now = input.paidAt || new Date();
@@ -447,6 +463,9 @@ export class BillingReceiptService {
 
   <div class="title">
     <h1>${isReceipt ? 'Reçu d\u2019encaissement' : 'Facture de souscription'}</h1>
+    <!-- ⭐ Batch 212 — identité du PRESTATAIRE (YEHI OR Tech, siège Parakou,
+         Bénin) : ce libellé ne dépend PAS du pays de l'école cliente, il
+         décrit l'adresse légale de l'émetteur du reçu → conservé tel quel. -->
     <p>YEHI OR Tech — Academia Helm · Parakou, République du Bénin</p>
   </div>
 
@@ -466,6 +485,7 @@ export class BillingReceiptService {
       <div class="lbl">Client (payeur)</div>
       <strong>${this.esc(input.payerName || '—')}</strong><br />
       ${input.schoolName && input.schoolName !== input.payerName ? this.esc(input.schoolName) + '<br />' : ''}
+      ${clientCountryLabel ? `Pays : ${this.esc(clientCountryLabel)}<br />` : ''}
       ${input.payerEmail ? this.esc(input.payerEmail) : ''}
     </div>
   </div>

@@ -15,7 +15,8 @@
  *   - Fusion de cellules
  *   - Alignement (horizontal, vertical, wrapText)
  *
- * Design : en-tête officielle République du Bénin + tableau stylé avec
+ * Design : en-tête officielle du pays de l'école tenante (république +
+ * ministère — ⭐ Batch 212 : lib central document-header) + tableau stylé avec
  * codes couleur (payé=vert, partiel=ambre, impayé=rouge).
  * ============================================================================
  */
@@ -27,6 +28,10 @@ import {
   cashRegisterFilename,
   allCashRegistersFilename,
 } from './filename-helpers';
+
+// ⭐ Batch 212 — république + ministère délégués au lib central
+//    document-header.ts (via les helpers exportés de finance-exports).
+import { getMinistryName, getRepublicLabel } from './finance-exports';
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -155,12 +160,8 @@ function getStudentMatricule(t: TransactionRow): string {
   return t.studentAccount?.student?.matricule || '—';
 }
 
-function getMinistryName(schoolLevel?: string): string {
-  if (schoolLevel === 'SECONDAIRE' || schoolLevel === 'Secondaire') {
-    return "Ministère de l'Enseignement Secondaire, de la Formation Technique et Professionnelle, de la Reconversion et de l'Insertion des Jeunes";
-  }
-  return "Ministère des Enseignements Maternel et Primaire";
-}
+// ⭐ Batch 212 — getMinistryName est importé de finance-exports
+//    (lib document-header, source unique — plus de doublon local).
 
 const METHOD_LABELS: Record<string, string> = {
   CASH: 'Espèces',
@@ -224,10 +225,10 @@ const thickBorder = {
 function addOfficialHeader(ws: any, header: SchoolHeader, numCols: number): number {
   let row = 1;
 
-  // Ligne 1 : République du Bénin
+  // Ligne 1 : République (pays de l'école tenante — ⭐ Batch 212)
   ws.mergeCells(row, 1, row, numCols);
   const cell1 = ws.getCell(row, 1);
-  cell1.value = 'République du Bénin';
+  cell1.value = getRepublicLabel(header.schoolLevel);
   cell1.font = { bold: true, size: 14, color: COLORS.darkText };
   cell1.alignment = { horizontal: 'center', vertical: 'middle' };
   ws.getRow(row).height = 22;

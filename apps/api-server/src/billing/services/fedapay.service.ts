@@ -180,13 +180,42 @@ export class FedaPayService implements OnModuleInit {
    * Le mode est déduit des variables Railway au boot (FEDAPAY_ENVIRONMENT,
    * FEDAPAY_SANDBOX, FEDAPAY_API_URL, préfixe de la clé).
    */
-  getMode(): { mode: 'live' | 'sandbox'; isLiveMode: boolean; apiBaseUrl: string; amountCap: number | null } {
+  getMode(): {
+    mode: 'live' | 'sandbox';
+    isLiveMode: boolean;
+    apiBaseUrl: string;
+    amountCap: number | null;
+    /** ⭐ Batch 212 — la CAUSE du mode (sans aucun secret) pour corriger les variables Railway. */
+    reason: string;
+  } {
+    const envSandbox = this.configService.get<string>('FEDAPAY_SANDBOX') === 'true';
+    const envExplicit = (this.configService.get<string>('FEDAPAY_ENVIRONMENT') || '').trim().toLowerCase();
+    const keyIsSandbox =
+      this.apiKey.startsWith('sk_sandbox_') || this.apiKey.startsWith('sk_test_') || this.apiKey.startsWith('pk_test_');
+    const urlIsSandbox = this.apiBaseUrl.includes('sandbox');
+
+    let reason: string;
+    if (this.isLiveMode) {
+      reason = 'FEDAPAY_ENVIRONMENT=live (ou aucune variable sandbox détectée)';
+    } else if (envExplicit === 'sandbox') {
+      reason = 'variable Railway FEDAPAY_ENVIRONMENT=sandbox';
+    } else if (envSandbox) {
+      reason = 'variable Railway FEDAPAY_SANDBOX=true';
+    } else if (keyIsSandbox) {
+      reason = 'FEDAPAY_API_KEY est une clé SANDBOX (préfixe sk_sandbox_/sk_test_/pk_test_) — remplacer par la clé LIVE sk_live_…';
+    } else if (urlIsSandbox) {
+      reason = `FEDAPAY_API_URL pointe vers le sandbox (${this.apiBaseUrl})`;
+    } else {
+      reason = 'aucune variable détectée — configuration par défaut considérée sandbox';
+    }
+
     return {
       mode: this.isLiveMode ? 'live' : 'sandbox',
       isLiveMode: this.isLiveMode,
       apiBaseUrl: this.apiBaseUrl,
       // Le sandbox plafonne les montants (voir constructor) — exposé pour clarté
       amountCap: this.isLiveMode ? null : 20000,
+      reason,
     };
   }
 

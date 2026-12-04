@@ -104,6 +104,7 @@ import { ContextValidationGuard } from './common/guards/context-validation.guard
 import { SchoolLevelIsolationGuard } from './common/guards/school-level-isolation.guard';
 import { AcademicYearEnforcementGuard } from './common/guards/academic-year-enforcement.guard';
 import { TenantSuspensionGuard } from './common/guards/tenant-suspension.guard';
+import { TenantSuspensionCoreModule } from './common/guards/tenant-suspension.module';
 import { AuditLogInterceptor } from './common/interceptors/audit-log.interceptor';
 import { ConcurrentConnectionInterceptor } from './common/interceptors/concurrent-connection.interceptor';
 import { ContextInterceptor } from './common/interceptors/context.interceptor';
@@ -364,6 +365,10 @@ import { PerformanceLoggingInterceptor } from './common/interceptors/performance
 
     // ⭐ Academia Community — espace clients/prospects du produit (plateforme)
     CommunityModule,
+
+    // ⭐ Cache de suspension partagé (batch 211) — instance unique pour la
+    //    TenantSuspensionGuard et les services de renouvellement.
+    TenantSuspensionCoreModule,
   ],
   controllers: [AppController, HealthController],
   providers: [

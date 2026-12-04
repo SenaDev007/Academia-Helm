@@ -18,12 +18,17 @@ export async function POST(
 ) {
   try {
     const { tenantId } = await params;
+    // ⭐ Batch 211 — durée choisie par l'école (N mois / N années) :
+    // le système fait le calcul du montant côté API.
+    const body = await request.json().catch(() => ({}));
+    const months = Math.max(0, Math.floor(Number(body?.months ?? 0) || 0));
+    const years = Math.max(0, Math.floor(Number(body?.years ?? 0) || 0));
     const apiBaseUrl = getApiBaseUrlForRoutes();
     const url = normalizeApiUrl(`${apiBaseUrl}/billing/renewal-otp/request/${tenantId}`);
     const response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
+      body: JSON.stringify({ months: months || undefined, years: years || undefined }),
     });
     const data = await response.json();
     return NextResponse.json(data, { status: response.status });

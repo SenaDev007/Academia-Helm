@@ -479,8 +479,12 @@ async function bootstrap() {
     // Academia Helm (Resend), Academia Helm le communique à l'école après
     // vérification de l'encaissement, l'école le saisit et l'abonnement est
     // renouvelé. Le code est stocké HASHÉ (SHA-256) — jamais en clair.
+    // ⭐ 2026-12-04 (batch 211) — colonnes duration_months + amount_due :
+    // la durée choisie (N mois/années) et le montant correspondant sont
+    // stockés AVEC la demande — le code validé renouvelle exactement pour ce
+    // qui a été annoncé à Academia Helm dans l'email.
     // Accès runtime via $queryRaw/$executeRaw (pas de prisma generate requis).
-    // Idempotent : CREATE TABLE IF NOT EXISTS + index uniques.
+    // Idempotent : CREATE TABLE IF NOT EXISTS + ALTER ... IF NOT EXISTS.
     const renewalOtpStatements = [
       `CREATE TABLE IF NOT EXISTS "subscription_renewal_otps" (
         "id" TEXT NOT NULL,
@@ -497,6 +501,8 @@ async function bootstrap() {
       )`,
       `CREATE UNIQUE INDEX IF NOT EXISTS "subscription_renewal_otps_tenant_id_key" ON "subscription_renewal_otps"("tenant_id")`,
       `CREATE INDEX IF NOT EXISTS "subscription_renewal_otps_expires_at_idx" ON "subscription_renewal_otps"("expires_at")`,
+      `ALTER TABLE "subscription_renewal_otps" ADD COLUMN IF NOT EXISTS "duration_months" INTEGER`,
+      `ALTER TABLE "subscription_renewal_otps" ADD COLUMN IF NOT EXISTS "amount_due" INTEGER`,
     ];
     for (const stmt of renewalOtpStatements) {
       try {

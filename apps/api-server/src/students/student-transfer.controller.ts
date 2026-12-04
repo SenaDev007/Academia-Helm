@@ -26,6 +26,16 @@ const MANAGEMENT_ROLES = [
   'SECRETAIRE', 'SECRETAIRE_COMPTABLE', 'SECRETARY', 'COMPTABLE', 'ACCOUNTANT',
 ];
 
+/**
+ * ⭐ 2026-12-04 (batch 211) — le JWT attache l'utilisateur sous `id`
+ *    (jwt.strategy validate → { id, email, tenantId, … }) : `req.user.userId`
+ *    était TOUJOURS undefined → decidedBy/approvedBy/requestedBy jamais
+ *    tracés. Ce helper résout les deux formes.
+ */
+function reqUserId(req: any): string | undefined {
+  return req?.user?.userId || req?.user?.id || undefined;
+}
+
 @Controller('students/transfers')
 @UseGuards(JwtAuthGuard, TenantGuard, RolesGuard)
 export class StudentTransferController {
@@ -34,7 +44,7 @@ export class StudentTransferController {
   @Post()
   @Roles(...MANAGEMENT_ROLES)
   async createRequest(@Req() req: any, @Body() data: any) {
-    return this.transferService.createTransferRequest(req.user.userId, req.user.tenantId, data);
+    return this.transferService.createTransferRequest(reqUserId(req), req.user.tenantId, data);
   }
 
   @Get('outgoing')
@@ -70,26 +80,26 @@ export class StudentTransferController {
   @Roles(...MANAGEMENT_ROLES)
   async approve(@Param('id') id: string, @Req() req: any) {
     // ⭐ P1.7 — Passer tenantId pour vérifier que l'utilisateur est bien du tenant destination
-    return this.transferService.approveTransfer(id, req.user.userId, req.user.tenantId);
+    return this.transferService.approveTransfer(id, reqUserId(req), req.user.tenantId);
   }
 
   @Post(':id/reject')
   @Roles(...MANAGEMENT_ROLES)
   async reject(@Param('id') id: string, @Req() req: any, @Body('reason') reason: string) {
-    return this.transferService.rejectTransfer(id, req.user.userId, reason, req.user.tenantId);
+    return this.transferService.rejectTransfer(id, reqUserId(req), reason, req.user.tenantId);
   }
 
   @Post(':id/request-complement')
   @Roles(...MANAGEMENT_ROLES)
   async requestComplement(@Param('id') id: string, @Req() req: any, @Body('message') message: string) {
-    return this.transferService.requestComplement(id, req.user.userId, message, req.user.tenantId);
+    return this.transferService.requestComplement(id, reqUserId(req), message, req.user.tenantId);
   }
 
   @Post(':id/confirm-exit')
   @Roles(...MANAGEMENT_ROLES)
   async confirmExit(@Param('id') id: string, @Req() req: any) {
     // ⭐ P1.7 — Passer tenantId pour vérifier que l'utilisateur est bien du tenant source
-    return this.transferService.confirmSourceExit(id, req.user?.userId, req.user.tenantId);
+    return this.transferService.confirmSourceExit(id, reqUserId(req), req.user.tenantId);
   }
 
   @Post(':id/execute')
@@ -99,7 +109,7 @@ export class StudentTransferController {
     // la direction de la destination au moment de finaliser (comme le flux
     // d'inscription). Si absent : auto-affectation si section unique, sinon
     // affectation ultérieure via l'onglet Affectations & Mouvements.
-    return this.transferService.executeTransfer(id, req.user?.userId, req.user.tenantId, {
+    return this.transferService.executeTransfer(id, reqUserId(req), req.user.tenantId, {
       physicalClassId: body?.physicalClassId || null,
     });
   }

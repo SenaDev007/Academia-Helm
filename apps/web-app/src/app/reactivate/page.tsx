@@ -77,6 +77,13 @@ export default function ReactivatePage() {
   const amountLabel = amount
     ? `${Number(amount).toLocaleString('fr-FR')} FCFA ${isAnnual ? '/ an' : '/ mois'}`
     : undefined;
+  // ⭐ Batch 211 — vérité bilingue : une école dont l'option bilingue est
+  // VALIDE (ex. CSPEB jusqu'en 2036) doit le VOIR ici — jamais « non activée ».
+  const bilingualActive = !!subStatus?.bilingualActive;
+  const bilingualExpiresAt = (subStatus as any)?.bilingualExpiresAt as string | null | undefined;
+  const bilingualLine = bilingualActive
+    ? `Option bilingue active${bilingualExpiresAt ? ` jusqu'au ${new Date(bilingualExpiresAt).toLocaleDateString('fr-FR')}` : ''} — aucun supplément à régler pour cette option.`
+    : undefined;
   const statusLabel: Record<string, string> = {
     GRACE_PERIOD: 'Période de grâce',
     SUSPENDED: 'Abonnement suspendu',
@@ -113,7 +120,7 @@ export default function ReactivatePage() {
 
           {/* Montant du renouvellement */}
           {(planLabel || amountLabel) && (
-            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 mb-6 text-center">
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 mb-4 text-center">
               <p className="text-xs text-amber-600 font-bold uppercase tracking-wider mb-1">
                 Renouvellement
               </p>
@@ -122,6 +129,17 @@ export default function ReactivatePage() {
                 <p className="text-2xl font-black text-amber-900 mt-1">{amountLabel}</p>
               )}
               <p className="text-xs text-amber-600 mt-1">Paiement en espèces — validé par code OTP</p>
+              <p className="text-[11px] text-amber-700/80 mt-1">
+                Vous pouvez aussi régler plusieurs mois ou années d&apos;avance — le montant est calculé ci-dessous.
+              </p>
+            </div>
+          )}
+
+          {/* ⭐ Batch 211 — état réel du bilingue (aligné sur settings_bilingual) */}
+          {bilingualLine && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 mb-6 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+              <p className="text-xs text-emerald-800 font-semibold text-left">{bilingualLine}</p>
             </div>
           )}
 

@@ -25,6 +25,7 @@ import { EmailService } from '../../communication/services/email.service';
 import { WhatsAppService } from '../../communication/services/whatsapp.service';
 import { StudentCountVerifierService } from './student-count-verifier.service';
 import { PricingService } from './pricing.service';
+import { TenantSuspensionCache } from '../../common/guards/tenant-suspension-cache';
 import {
   TeacherSubscriptionService,
   TEACHER_MONTHLY_FEE,
@@ -50,6 +51,7 @@ export class SubscriptionLifecycleService {
     private readonly studentCountVerifier: StudentCountVerifierService,
     private readonly pricingService: PricingService,
     private readonly moduleRef: ModuleRef,
+    private readonly suspensionCache: TenantSuspensionCache,
   ) {}
 
   /**
@@ -361,6 +363,9 @@ export class SubscriptionLifecycleService {
       data: { subscriptionStatus: 'ACTIVE', status: 'active' },
     });
 
+    // ⭐ Batch 211 — lecture seule levée immédiatement après réactivation.
+    this.suspensionCache.markActive(tenantId);
+
     this.logger.log(`Subscription ${sub.id} (${sub.tenant?.name}) reactivated`);
 
     return { success: true, message: 'Abonnement réactivé avec succès' };
@@ -368,8 +373,19 @@ export class SubscriptionLifecycleService {
 
   /**
    * Renouvelle un abonnement (après paiement de l'abonnement mensuel/annuel).
+   *
+   * ⭐ 2026-12-04 (batch 211) — durée au choix : le back-office peut
+   *    renouveler pour N mois / N années (l'école a payé en avance) — le
+   *    système fait le calcul de la durée ; le montant reste fourni par
+   *    l'appelant (règlement encaissé par la plateforme). Sans durée : le
+   *    comportement historique (1 cycle) est conservé. La lecture seule est
+   *    levée immédiatement (cache suspension invalidé).
    */
-  async renewSubscription(tenantId: string, amount: number): Promise<{ success: boolean; message: string }> {
+  async renewSubscription(
+    tenantId: string,
+    amount: number,
+    opts?: { months?: number; years?: number },
+  ): Promise<{ success: boolean; message: string; newPeriodEnd?: Date; durationMonths?: number }> {
     const sub = await this.prisma.helmSubscription.findUnique({
       where: { tenantId },
     });
@@ -379,8 +395,25 @@ export class SubscriptionLifecycleService {
     }
 
     const now = new Date();
-    const periodDuration = sub.billingCycle === 'ANNUAL' ? 365 : 30;
-    const newPeriodEnd = new Date(now.getTime() + periodDuration * 24 * 60 * 60 * 1000);
+    // ⭐ Durée : N années + N mois choisis (sinon 1 cycle historique).
+    const years = Math.max(0, Math.floor(Number(opts?.years ?? 0) || 0));
+    const months = Math.max(0, Math.floor(Number(opts?.months ?? 0) || 0));
+    let durationMonths = years * 12 + months;
+    if (!durationMonths) {
+      durationMonths = sub.billingCycle === 'ANNUAL' ? 12 : 1;
+    }
+    if (durationMonths < 1 || durationMonths > 120) {
+      return { success: false, message: 'Durée de renouvellement invalide (1 mois à 10 ans).' };
+    }
+
+    // ⭐ Prolonger depuis l'échéance courante si l'abonnement est encore
+    //    actif — payer en avance ne fait perdre aucun mois restant.
+    const from =
+      sub.currentPeriodEnd && sub.currentPeriodEnd > now && sub.status !== 'SUSPENDED' && sub.status !== 'BLOCKED'
+        ? sub.currentPeriodEnd
+        : now;
+    const newPeriodEnd = new Date(from);
+    newPeriodEnd.setMonth(newPeriodEnd.getMonth() + durationMonths);
 
     await this.prisma.helmSubscription.update({
       where: { id: sub.id },
@@ -406,39 +439,93 @@ export class SubscriptionLifecycleService {
       data: { subscriptionStatus: 'ACTIVE', status: 'active' },
     });
 
-    this.logger.log(`Subscription ${sub.id} renewed for ${periodDuration} days`);
+    // ⭐ Batch 211 — lecture seule levée immédiatement.
+    this.suspensionCache.markActive(tenantId);
 
-    return { success: true, message: 'Abonnement renouvelé avec succès' };
+    this.logger.log(
+      `Subscription ${sub.id} renewed for ${durationMonths} month(s) (until ${newPeriodEnd.toISOString().slice(0, 10)})`,
+    );
+
+    return {
+      success: true,
+      message: 'Abonnement renouvelé avec succès',
+      newPeriodEnd,
+      durationMonths,
+    };
   }
 
   /**
-   * ⭐ BATCH 210 — Renouvellement « espèces » validé par code OTP.
+   * ⭐ 2026-12-04 (batch 211) — État EFFECTIF de l'option bilingue.
    *
-   * Appelé par RenewalOtpService.confirmRenewalWithOtp une fois le code
-   * vérifié. Réalise le renouvellement complet du cycle d'abonnement :
-   *   - montant dû = grille officielle (pricing_plans) en priorité, sinon
-   *     montant souscrit ; + option bilingue le cas échéant (même règle que
-   *     les notifications d'expiration) ; enseignants = mensualité ;
-   *   - nouveau cycle (annuel 365 j / mensuel 30 j) démarrant aujourd'hui ;
-   *   - statut ACTIVE + remise à zéro COMPLÈTE des jalons du cycle de vie
-   *     (expiration, grâce, suspension, blocage, notifications) — l'application
-   *     de l'école est rétablie immédiatement, plus aucune lecture seule ;
-   *   - tenant repositionné (subscriptionStatus ACTIVE, status active) —
-   *     la TenantSuspensionGuard lève le mode lecture seule d'elle-même.
-   *
-   * La facture RENEWAL et l'événement de facturation sont créés par l'appelant
-   * (RenewalOtpService) à partir des valeurs renvoyées ici.
+   * La vérité opérationnelle du bilingue vit dans settings_bilingual
+   * (isEnabled + expiresAt — ex. CSPEB : activé jusqu'au 30/08/2036) ;
+   * HelmSubscription.bilingualEnabled n'est que le drapeau de facturation.
+   * Toute la facturation/affichage doit s'appuyer sur l'état EFFECTIF :
+   * une école dont le bilingue est VALIDE ne doit NI voir « option non
+   * activée » sur sa page de règlement, NI payer le supplément bilingue
+   * lors d'un renouvellement couvert par la validité en cours.
    */
-  async renewFromCash(tenantId: string): Promise<{
-    success: boolean;
-    message: string;
+  async getBilingualEffectiveState(tenantId: string): Promise<{
+    active: boolean;
+    expiresAt: Date | null;
+    /** Le drapeau HelmSubscription (facturation) — informatif. */
+    subscriptionFlag: boolean;
+  }> {
+    const settings = await this.prisma.settingsBilingual.findUnique({
+      where: { tenantId },
+      select: { isEnabled: true, expiresAt: true, isExpired: true },
+    }).catch(() => null);
+    const sub = await this.prisma.helmSubscription.findUnique({
+      where: { tenantId },
+      select: { bilingualEnabled: true },
+    }).catch(() => null);
+
+    const now = new Date();
+    const valid = !!settings
+      && !!settings.isEnabled
+      && (!settings.expiresAt || settings.expiresAt > now);
+    // État effectif : les réglages priment ; à défaut on regarde le drapeau
+    // d'abonnement (écoles sans ligne settings_bilingual).
+    const active = settings ? valid : !!sub?.bilingualEnabled;
+    return {
+      active,
+      expiresAt: settings?.expiresAt ?? null,
+      subscriptionFlag: !!sub?.bilingualEnabled,
+    };
+  }
+
+  /**
+   * ⭐ 2026-12-04 (batch 211) — DEVIS de renouvellement (calcul partagé).
+   *
+   * L'école peut avancer et payer pour un nombre de MOIS ou d'ANNÉES de son
+   * choix (2, 3, 5 ans…) : le système fait le calcul.
+   *   - durée en mois = années×12 + mois (1..120) ;
+   *   - montant abonnement = tarif annuel × durée/12 (prorata au mois) pour
+   *     les écoles annuelles ; mensualité × durée pour les enseignants ;
+   *   - supplément bilingue UNIQUEMENT si l'option est activée ET que sa
+   *     validité actuelle n couvre pas la nouvelle période (ex. CSPEB,
+   *     bilingue valable jusqu'en 2036 → AUCUN supplément lors d'un
+   *     renouvellement 1 an) — « les choses doivent être alignées et
+   *     concordantes » ;
+   *   - nouvelle échéance = max(aujourd'hui, échéance en cours) + durée
+   *     (payer en avance ne fait pas perdre les mois restants).
+   */
+  async computeRenewalQuote(
+    tenantId: string,
+    opts?: { months?: number; years?: number },
+  ): Promise<{
+    durationMonths: number;
+    isAnnual: boolean;
+    baseAmount: number;
+    bilingualFee: number;
     amount: number;
+    bilingualActive: boolean;
+    bilingualExpiresAt: Date | null;
+    bilingualCharged: boolean;
+    currentPeriodEnd: Date | null;
     newPeriodEnd: Date;
     planName: string;
     planCode: string;
-    isAnnual: boolean;
-    bilingualEnabled: boolean;
-    promoterEmail: string | null;
   }> {
     const sub = await this.prisma.helmSubscription.findUnique({
       where: { tenantId },
@@ -448,27 +535,126 @@ export class SubscriptionLifecycleService {
       throw new BadRequestException('Abonnement introuvable.');
     }
 
-    // ── Montant dû : grille officielle en priorité (même source que la page
-    //    tarification), repli sur le montant souscrit ; enseignants → mensualité.
+    const isAnnual = sub.billingCycle !== 'MONTHLY'; // annuel par défaut (batch 206)
     const planDisplay = await this.pricingService
       .resolvePlanDisplay(String(sub.plan || ''))
       .catch(() => null as any);
-    const isAnnual = sub.billingCycle !== 'MONTHLY'; // annuel par défaut (batch 206)
-    const bilingualFee =
-      sub.bilingualEnabled && isAnnual
-        ? await this.pricingService.getBilingualYearlyFee().catch(() => 0)
-        : 0;
-    const base = isAnnual
-      ? (planDisplay?.yearlyAmount ?? sub.annualAmount ?? 0)
-      : sub.monthlyAmount && sub.monthlyAmount > 0
-        ? sub.monthlyAmount
-        : TEACHER_MONTHLY_FEE;
-    const amount = base + bilingualFee;
 
-    const periodDuration = isAnnual ? 365 : 30;
+    // ── Durée choisie (mois) ──
+    const years = Math.max(0, Math.floor(Number(opts?.years ?? 0) || 0));
+    const months = Math.max(0, Math.floor(Number(opts?.months ?? 0) || 0));
+    let durationMonths = years * 12 + months;
+    if (!durationMonths) {
+      durationMonths = isAnnual ? 12 : 1; // défaut : 1 an (écoles) / 1 mois (enseignants)
+    }
+    if (durationMonths < 1 || durationMonths > 120) {
+      throw new BadRequestException(
+        'Durée de renouvellement invalide : choisissez entre 1 mois et 10 ans.',
+      );
+    }
+
+    // ── Montant de l'abonnement (grille officielle en priorité) ──
+    const baseAmount = isAnnual
+      ? Math.round(
+          (planDisplay?.yearlyAmount ?? sub.annualAmount ?? 0) * durationMonths / 12,
+        )
+      : Math.round(
+          (sub.monthlyAmount && sub.monthlyAmount > 0 ? sub.monthlyAmount : TEACHER_MONTHLY_FEE)
+          * durationMonths,
+        );
+
+    // ── Supplément bilingue : seulement si NON couvert par la validité ──
+    const bilingual = await this.getBilingualEffectiveState(tenantId);
     const now = new Date();
-    const newPeriodEnd = new Date(now.getTime() + periodDuration * 24 * 60 * 60 * 1000);
+    const currentPeriodEnd =
+      sub.currentPeriodEnd && sub.currentPeriodEnd > now && sub.status !== 'SUSPENDED' && sub.status !== 'BLOCKED'
+        ? sub.currentPeriodEnd
+        : now;
+    const newPeriodEnd = new Date(currentPeriodEnd);
+    newPeriodEnd.setMonth(newPeriodEnd.getMonth() + durationMonths);
 
+    let bilingualFee = 0;
+    let bilingualCharged = false;
+    if (isAnnual && sub.bilingualEnabled && !bilingual.active) {
+      // drapeau facturation actif mais option expirée/inactive → à renouveler
+      const fee = await this.pricingService.getBilingualYearlyFee().catch(() => 0);
+      bilingualFee = Math.round(fee * durationMonths / 12);
+      bilingualCharged = bilingualFee > 0;
+    } else if (isAnnual && sub.bilingualEnabled && bilingual.active && bilingual.expiresAt) {
+      // option active mais sa validité s'arrête AVANT la fin de la nouvelle
+      // période → le supplément est dû pour couvrir la suite
+      if (bilingual.expiresAt < newPeriodEnd) {
+        const fee = await this.pricingService.getBilingualYearlyFee().catch(() => 0);
+        bilingualFee = Math.round(fee * durationMonths / 12);
+        bilingualCharged = bilingualFee > 0;
+      }
+    }
+
+    return {
+      durationMonths,
+      isAnnual,
+      baseAmount,
+      bilingualFee,
+      amount: baseAmount + bilingualFee,
+      bilingualActive: bilingual.active,
+      bilingualExpiresAt: bilingual.expiresAt,
+      bilingualCharged,
+      currentPeriodEnd: sub.currentPeriodEnd ?? null,
+      newPeriodEnd,
+      planName: planDisplay?.name || String(sub.plan || 'votre plan'),
+      planCode: planDisplay?.code || String(sub.plan || ''),
+    };
+  }
+
+  /**
+   * Renouvellement « espèces » (validé par OTP côté RenewalOtpService) :
+   *   - durée au choix de l'école : N mois ou N années (2, 3, 5 ans…) — le
+   *     système fait le calcul (computeRenewalQuote) ;
+   *   - montant = grille officielle en priorité, prorata au mois ; enseignants
+   *     = mensualité × nombre de mois ;
+   *   - supplément bilingue UNIQUEMENT si l'option n'est pas déjà couverte
+   *     par sa validité (ex. CSPEB valable jusqu'en 2036 → 0 FCFA) ; quand
+   *     il est dû, la validité bilingue est prolongée d'autant ;
+   *   - nouveau cycle démarrant à l'échéance en cours si l'abonnement est
+   *     encore actif (payer en avance ne perd aucun mois), sinon aujourd'hui ;
+   *   - statut ACTIVE + remise à zéro COMPLÈTE des jalons du cycle de vie
+   *     (expiration, grâce, suspension, blocage, notifications) — l'application
+   *     de l'école est rétablie IMMÉDIATEMENT (cache suspension invalidé) ;
+   *   - tenant repositionné (subscriptionStatus ACTIVE, status active).
+   *
+   * La facture RENEWAL et l'événement de facturation sont créés par l'appelant
+   * (RenewalOtpService) à partir des valeurs renvoyées ici.
+   */
+  async renewFromCash(
+    tenantId: string,
+    opts?: { months?: number; years?: number },
+  ): Promise<{
+    success: boolean;
+    message: string;
+    amount: number;
+    baseAmount: number;
+    bilingualFee: number;
+    durationMonths: number;
+    newPeriodEnd: Date;
+    planName: string;
+    planCode: string;
+    isAnnual: boolean;
+    bilingualEnabled: boolean;
+    bilingualExpiresAt: Date | null;
+    promoterEmail: string | null;
+  }> {
+    const quote = await this.computeRenewalQuote(tenantId, opts);
+    const { durationMonths, amount, baseAmount, bilingualFee, newPeriodEnd } = quote;
+
+    const sub = await this.prisma.helmSubscription.findUnique({
+      where: { tenantId },
+      include: { tenant: { select: { name: true } } },
+    });
+    if (!sub) {
+      throw new BadRequestException('Abonnement introuvable.');
+    }
+
+    const now = new Date();
     await this.prisma.helmSubscription.update({
       where: { id: sub.id },
       data: {
@@ -493,20 +679,59 @@ export class SubscriptionLifecycleService {
       data: { subscriptionStatus: 'ACTIVE', status: 'active' },
     });
 
+    // ⭐ Supplément bilingue réglé → prolonger la validité de l'option
+    //    d'autant de mois (même référence calendaires que l'abonnement).
+    if (bilingualFee > 0) {
+      try {
+        const settings = await this.prisma.settingsBilingual.findUnique({
+          where: { tenantId },
+        });
+        if (settings) {
+          const from = settings.expiresAt && settings.expiresAt > now
+            ? settings.expiresAt
+            : now;
+          const newExpiry = new Date(from);
+          newExpiry.setMonth(newExpiry.getMonth() + durationMonths);
+          await this.prisma.settingsBilingual.update({
+            where: { tenantId },
+            data: { expiresAt: newExpiry, isExpired: false },
+          });
+        }
+      } catch (err: any) {
+        this.logger.warn(
+          `Renouvellement espèces : validité bilingue non prolongée pour ${tenantId} (non bloquant) : ${err?.message}`,
+        );
+      }
+    }
+
+    // ⭐ Batch 211 — lever la lecture seule IMMÉDIATEMENT (sans attendre le
+    //    TTL de 30 s du cache de la TenantSuspensionGuard).
+    this.suspensionCache.markActive(tenantId);
+
+    const durationLabel =
+      durationMonths % 12 === 0
+        ? `${durationMonths / 12} an${durationMonths / 12 > 1 ? 's' : ''}`
+        : `${durationMonths} mois`;
     this.logger.log(
       `Renouvellement espèces (OTP) tenant ${tenantId} (${sub.tenant?.name}) : ` +
-        `${amount.toLocaleString('fr-FR')} FCFA — nouveau cycle jusqu'au ${newPeriodEnd.toISOString().slice(0, 10)}`,
+        `${amount.toLocaleString('fr-FR')} FCFA pour ${durationLabel} (abonnement ${baseAmount.toLocaleString('fr-FR')}` +
+        `${bilingualFee > 0 ? ` + bilingue ${bilingualFee.toLocaleString('fr-FR')}` : ''}) ` +
+        `— nouveau cycle jusqu'au ${newPeriodEnd.toISOString().slice(0, 10)}`,
     );
 
     return {
       success: true,
       message: 'Abonnement renouvelé avec succès',
       amount,
+      baseAmount,
+      bilingualFee,
+      durationMonths,
       newPeriodEnd,
-      planName: planDisplay?.name || String(sub.plan || 'votre plan'),
-      planCode: planDisplay?.code || String(sub.plan || ''),
-      isAnnual,
+      planName: quote.planName,
+      planCode: quote.planCode,
+      isAnnual: quote.isAnnual,
       bilingualEnabled: !!sub.bilingualEnabled,
+      bilingualExpiresAt: quote.bilingualExpiresAt,
       promoterEmail: await this.getPromoterEmail(tenantId),
     };
   }

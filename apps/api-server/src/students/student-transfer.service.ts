@@ -161,8 +161,13 @@ export class StudentTransferService {
             matricule: true, photoUrl: true, globalStudentId: true,
           },
         },
-        sourceSchool: { select: { id: true, name: true, city: true } },
-        targetSchool: { select: { id: true, name: true, city: true } },
+        // ⭐ 2026-12-04 (batch 211) — « city » N'EXISTE PAS sur le modèle
+        // Tenant (la ville vit sur l'entité School) : ce select faisait
+        // échouer TOUTE la liste en 400 PrismaClientValidationError → les
+        // onglets Sortants/Entrants restaient vides partout (aucun transfert
+        // visible, compteurs à zéro) alors que les demandes existaient en base.
+        sourceSchool: { select: { id: true, name: true } },
+        targetSchool: { select: { id: true, name: true } },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -184,8 +189,10 @@ export class StudentTransferService {
             matricule: true, photoUrl: true, globalStudentId: true,
           },
         },
-        sourceSchool: { select: { id: true, name: true, city: true } },
-        targetSchool: { select: { id: true, name: true, city: true } },
+        // ⭐ 2026-12-04 (batch 211) — même correctif que getOutgoingTransfers :
+        // plus de « city » inexistant sur Tenant (400 Prisma → liste vide).
+        sourceSchool: { select: { id: true, name: true } },
+        targetSchool: { select: { id: true, name: true } },
       },
       orderBy: { createdAt: 'desc' },
     });

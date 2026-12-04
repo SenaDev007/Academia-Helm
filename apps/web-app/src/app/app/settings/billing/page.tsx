@@ -380,13 +380,22 @@ export default function BillingPage() {
                 <Languages className="w-5 h-5 text-gold-600" />
                 Option bilingue (Français + Anglais)
               </h2>
-              <span className={`px-3 py-1 rounded-full text-xs font-bold border ${
-                bilingualStatus.enabled
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : 'bg-slate-50 text-slate-700 border-slate-200'
-              }`}>
-                {bilingualStatus.enabled ? 'Active' : 'Inactive'}
-              </span>
+              {/* ⭐ Batch 211 — vérité bilingue : l'état EFFECTIF (settings_bilingual,
+                  ex. CSPEB active jusqu'en 2036) prime sur le drapeau de
+                  facturation — plus jamais « Inactive » à tort. */}
+              {(bilingualStatus as any).bilingualActive || (subStatus as any)?.bilingualActive ? (
+                <span className="px-3 py-1 rounded-full text-xs font-bold border bg-emerald-50 text-emerald-700 border-emerald-200">
+                  Active{(subStatus as any)?.bilingualExpiresAt ? ` — jusqu'au ${formatDate((subStatus as any).bilingualExpiresAt)}` : ''}
+                </span>
+              ) : (
+                <span className={`px-3 py-1 rounded-full text-xs font-bold border ${
+                  bilingualStatus.enabled
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-slate-50 text-slate-700 border-slate-200'
+                }`}>
+                  {bilingualStatus.enabled ? 'Active' : 'Inactive'}
+                </span>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-4 text-sm mb-4">

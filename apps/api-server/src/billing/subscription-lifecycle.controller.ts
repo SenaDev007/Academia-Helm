@@ -91,9 +91,10 @@ export class SubscriptionLifecycleController {
    * GET /api/billing/subscription-status/:tenantId
    * Retourne le statut d'abonnement (pour le frontend — bandeau, lecture seule, etc.)
    *
-   * ⭐ Inclut désormais les montants (annualAmount, monthlyAmount, setupFee) pour
-   * que le frontend puisse afficher le prix dudit plan dynamiquement, alignés sur
-   * le contrat d'abonnement (Article 4 — facturation annuelle uniquement).
+   * ⭐ Inclut les montants (annualAmount, monthlyAmount, setupFee) et, depuis
+   *   le batch 211, l'état EFFECTIF de l'option bilingue (settings_bilingual :
+   *   active + validité — ex. CSPEB jusqu'en 2036, plus jamais « non activée »
+   *   à tort sur la page de règlement) et le tarif bilingue de la grille.
    */
   @Public()
   @Get('subscription-status/:tenantId')
@@ -129,17 +130,52 @@ export class SubscriptionLifecycleController {
       },
     });
 
-    if (!sub) {
-      return { status: 'NONE', message: 'Aucun abonnement trouvé' };
+    // ⭐ BATCH 211 — état EFFECTIF bilingue (settings_bilingual prioritaire
+    //    sur le drapeau de facturation) + tarif de la grille officielle.
+    let bilingualActive = false;
+    let bilingualExpiresAt: Date | null = null;
+    let bilingualYearlyFee: number | null = null;
+    try {
+      const state = await this.lifecycleService.getBilingualEffectiveState(tenantId);
+      bilingualActive = state.active;
+      bilingualExpiresAt = state.expiresAt;
+    } catch {
+      bilingualActive = !!sub?.bilingualEnabled;
+    }
+    try {
+      bilingualYearlyFee = await this.pricingService.getBilingualYearlyFee();
+    } catch {
+      bilingualYearlyFee = null;
     }
 
-    return sub;
+    if (!sub) {
+      return {
+        status: 'NONE',
+        message: 'Aucun abonnement trouvé',
+        bilingualActive,
+        bilingualExpiresAt,
+        bilingualYearlyFee,
+      };
+    }
+
+    return {
+      ...sub,
+      // ⭐ Batch 211 — vérité bilingue pour l'affichage (page de règlement,
+      //    Helm Connect, page Facturation) : jamais « non activée » quand
+      //    l'option est valide (ex. CSPEB jusqu'au 30/08/2036).
+      bilingualActive,
+      bilingualExpiresAt,
+      bilingualYearlyFee,
+    };
   }
 
   /**
    * POST /api/billing/renew/:tenantId
    * Renouvelle un abonnement après paiement.
-   * Body: { amount: number, paymentReference?: string }
+   * Body: { amount: number, paymentReference?: string, months?: number, years?: number }
+   *
+   * ⭐ Batch 211 — durée au choix (N mois / N années) : l'école peut payer en
+   *    avance pour 2, 3, 5 ans… le système fait le calcul de la durée.
    *
    * ⭐ Garde-fou : une école SUSPENDED / BLOCKED ne peut pas se renouveler
    *    elle-même — la réactivation est réservée au back-office plateforme
@@ -150,7 +186,7 @@ export class SubscriptionLifecycleController {
   @Post('renew/:tenantId')
   async renewSubscription(
     @Param('tenantId') tenantId: string,
-    @Body() body: { amount: number; paymentReference?: string },
+    @Body() body: { amount: number; paymentReference?: string; months?: number; years?: number },
     @Headers('x-platform-admin-email') adminEmail?: string,
   ) {
     if (!body?.amount) {
@@ -175,10 +211,16 @@ export class SubscriptionLifecycleController {
 
     // Si admin email fourni, logger pour audit
     if (adminEmail) {
-      this.logger.log(`Renew subscription for tenant ${tenantId} by admin ${adminEmail}, amount=${body.amount}`);
+      this.logger.log(`Renew subscription for tenant ${tenantId} by admin ${adminEmail}, amount=${body.amount}` +
+        (body?.months || body?.years ? `, duration: ${body?.years ?? 0} an(s) ${body?.months ?? 0} mois` : ''));
     }
 
-    const result = await this.lifecycleService.renewSubscription(tenantId, body.amount);
+    // ⭐ Batch 211 — durée au choix (N mois / N années) : le système fait le
+    //    calcul de la durée ; sans durée → comportement historique (1 cycle).
+    const result = await this.lifecycleService.renewSubscription(tenantId, body.amount, {
+      months: body?.months,
+      years: body?.years,
+    });
 
     // Enregistrer le billing event
     if (result.success) {
@@ -269,17 +311,22 @@ export class SubscriptionLifecycleController {
   }
 
   /**
-   * POST /api/billing/renewal-otp/request/:tenantId
+   * POST /api/billing/renewal-otp/request/:tenantId  { months?, years? }
    *
-   * L'école déclare avoir payé son renouvellement EN ESPÈCES : un code OTP à
-   * 6 chiffres est généré (hash SHA-256 en base, validité 3 jours) et envoyé
-   * par email à Academia Helm via la messagerie de la plateforme (Resend).
+   * L'école déclare avoir payé son renouvellement EN ESPÈCES, pour la durée
+   * de son choix (N mois ou N années — 2, 3, 5 ans… le système fait le
+   * calcul) : un code OTP à 6 chiffres est généré (hash SHA-256 en base,
+   * validité 3 jours, durée + montant stockés avec la demande) et envoyé par
+   * email à Academia Helm via la messagerie de la plateforme (Resend).
    * Academia Helm vérifie l'encaissement puis communique le code à l'école,
    * qui le saisit sur /billing/renew-cash pour valider son réabonnement.
    */
   @Public()
   @Post('renewal-otp/request/:tenantId')
-  async requestRenewalOtp(@Param('tenantId') tenantId: string) {
+  async requestRenewalOtp(
+    @Param('tenantId') tenantId: string,
+    @Body() body?: { months?: number; years?: number },
+  ) {
     // Rattrapage d'abord : le mail envoyé à Academia Helm porte le statut
     // VÉRIDIQUE de l'école (ex. SUSPENDED après grâce dépassée).
     try {
@@ -287,25 +334,32 @@ export class SubscriptionLifecycleController {
     } catch {
       // non bloquant
     }
-    return this.renewalOtpService.requestRenewalOtp(tenantId);
+    return this.renewalOtpService.requestRenewalOtp(tenantId, {
+      months: body?.months,
+      years: body?.years,
+    });
   }
 
   /**
-   * POST /api/billing/renew-cash/:tenantId  { otpCode: "123456" }
+   * POST /api/billing/renew-cash/:tenantId  { otpCode: "123456", months?, years? }
    *
    * Saisie du code communiqué par Academia Helm : vérification (hash,
    * expiration 3 jours, 5 tentatives max) puis renouvellement complet —
-   * statut ACTIVE, nouveau cycle, remise à zéro des jalons de vie, facture
-   * RENEWAL « espèces » + événement de facturation. L'application de l'école
-   * est rétablie immédiatement (fin du mode lecture seule).
+   * statut ACTIVE, nouveau cycle DE LA DURÉE CHOISIE à la demande du code,
+   * remise à zéro des jalons de vie, facture RENEWAL « espèces » + événement
+   * de facturation. L'application de l'école est rétablie immédiatement
+   * (fin du mode lecture seule — cache invalidé sans attendre le TTL).
    */
   @Public()
   @Post('renew-cash/:tenantId')
   async renewWithCashOtp(
     @Param('tenantId') tenantId: string,
-    @Body() body: { otpCode?: string },
+    @Body() body: { otpCode?: string; months?: number; years?: number },
   ) {
-    return this.renewalOtpService.confirmRenewalWithOtp(tenantId, body?.otpCode || '');
+    return this.renewalOtpService.confirmRenewalWithOtp(tenantId, body?.otpCode || '', {
+      months: body?.months,
+      years: body?.years,
+    });
   }
 
   /**
@@ -422,6 +476,11 @@ export class SubscriptionLifecycleController {
   /**
    * GET /api/billing/bilingual-status/:tenantId
    * Retourne le statut de l'option bilingue pour un tenant.
+   *
+   * ⭐ Batch 211 — inclut l'état EFFECTIF (settings_bilingual : active +
+   *    validité) en plus du drapeau de facturation HelmSubscription : une
+   *    école dont le bilingue est VALIDE (ex. CSPEB jusqu'en 2036) ne doit
+   *    jamais voir « non activée » sur sa page de règlement.
    */
   @Public()
   @Get('bilingual-status/:tenantId')
@@ -445,8 +504,21 @@ export class SubscriptionLifecycleController {
     const monthlyAddon = bilingualAddon.monthly;
     const yearlyAddon = bilingualAddon.yearly;
 
+    // ⭐ Batch 211 — état effectif depuis settings_bilingual (vérité opérationnelle).
+    let bilingualActive = !!sub?.bilingualEnabled;
+    let bilingualExpiresAt: Date | null = null;
+    try {
+      const state = await this.lifecycleService.getBilingualEffectiveState(tenantId);
+      bilingualActive = state.active;
+      bilingualExpiresAt = state.expiresAt;
+    } catch {
+      // repli sur le drapeau de facturation
+    }
+
     return {
       enabled: sub?.bilingualEnabled || false,
+      bilingualActive,
+      bilingualExpiresAt,
       billingCycle: sub?.billingCycle || 'MONTHLY',
       monthlyAddon,
       yearlyAddon,

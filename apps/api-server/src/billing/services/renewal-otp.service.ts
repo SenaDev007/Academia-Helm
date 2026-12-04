@@ -62,6 +62,9 @@ interface RenewalOtpRow {
   attempts: number;
   requested_by: string | null;
   requested_at: Date;
+  /** ⭐ batch 211 — durée choisie (mois) et montant correspondant. */
+  duration_months: number | null;
+  amount_due: number | null;
 }
 
 @Injectable()
@@ -91,6 +94,8 @@ export class RenewalOtpService {
     requestedAt: string | null;
     maxAttempts: number;
     validityDays: number;
+    durationMonths: number | null;
+    amountDue: number | null;
   }> {
     const row = await this.getRow(tenantId);
     const now = new Date();
@@ -102,6 +107,8 @@ export class RenewalOtpService {
       requestedAt: row ? row.requested_at.toISOString() : null,
       maxAttempts: RENEWAL_OTP_MAX_ATTEMPTS,
       validityDays: RENEWAL_OTP_VALIDITY_DAYS,
+      durationMonths: row?.duration_months ?? null,
+      amountDue: row?.amount_due ?? null,
     };
   }
 
@@ -112,12 +119,29 @@ export class RenewalOtpService {
   /**
    * POST /billing/renewal-otp/request/:tenantId
    *
+   * ⭐ Batch 211 — l'école choisit sa durée de renouvellement : N mois ou
+   * N années (2, 3, 5 ans…) — le système fait le calcul (devis partagé
+   * computeRenewalQuote : prorata du tarif annuel, supplément bilingue
+   * UNIQUEMENT si la validité bilingue ne couvre pas la nouvelle période).
+   * La durée et le montant sont stockés avec la demande : le code validé
+   * renouvelle exactement pour ce qui a été annoncé à Academia Helm.
+   *
    * Génère un code à 6 chiffres, le hash en base (jamais en clair), et
    * l'envoie à Academia Helm par la messagerie de la plateforme (Resend).
    */
   async requestRenewalOtp(
     tenantId: string,
-  ): Promise<{ sent: boolean; expiresAt: string; message: string }> {
+    opts?: { months?: number; years?: number },
+  ): Promise<{
+    sent: boolean;
+    expiresAt: string;
+    message: string;
+    durationMonths: number;
+    amountDue: number;
+    baseAmount: number;
+    bilingualFee: number;
+    newPeriodEnd: string;
+  }> {
     const sub = await this.prisma.helmSubscription.findUnique({
       where: { tenantId },
       include: { tenant: { select: { name: true, type: true } } },
@@ -138,22 +162,19 @@ export class RenewalOtpService {
       }
     }
 
-    // ── Montant et plan à afficher dans le mail (grille officielle en priorité) ──
-    const planDisplay = await this.pricingService
-      .resolvePlanDisplay(String(sub.plan || ''))
-      .catch(() => null as any);
-    const isAnnual = sub.billingCycle !== 'MONTHLY'; // politique annuelle (batch 206) ; MONTHLY = enseignants
-    const bilingualFee = sub.bilingualEnabled
-      ? await this.pricingService.getBilingualYearlyFee().catch(() => 0)
-      : 0;
-    const base = isAnnual
-      ? (planDisplay?.yearlyAmount ?? sub.annualAmount ?? 0)
-      : (sub.monthlyAmount && sub.monthlyAmount > 0 ? sub.monthlyAmount : TEACHER_MONTHLY_FEE);
-    const amountDue = base + (isAnnual ? bilingualFee : 0);
-    const planName = planDisplay?.name || String(sub.plan || 'votre plan');
+    // ── Devis officiel pour la durée choisie (montant + dates + bilingue) ──
+    const quote = await this.lifecycleService.computeRenewalQuote(tenantId, opts);
+    const {
+      durationMonths, amountDue, baseAmount, bilingualFee, newPeriodEnd,
+      isAnnual, bilingualActive, bilingualExpiresAt, planName,
+    } = quote;
     const schoolName = sub.tenant?.name || 'École non identifiée';
+    const durationLabel =
+      durationMonths % 12 === 0
+        ? `${durationMonths / 12} an${durationMonths / 12 > 1 ? 's' : ''}`
+        : `${durationMonths} mois`;
 
-    // ── Génération + stockage (hash) ──
+    // ── Génération + stockage (hash + durée + montant) ──
     const code = Math.floor(100000 + Math.random() * 900000).toString();
     const codeHash = this.hashCode(code);
     const expiresAt = new Date(Date.now() + RENEWAL_OTP_VALIDITY_DAYS * 24 * 60 * 60 * 1000);
@@ -161,16 +182,19 @@ export class RenewalOtpService {
     const attempts = 0;
 
     await this.prisma.$executeRaw`
-      INSERT INTO subscription_renewal_otps (id, tenant_id, code_hash, expires_at, attempts, requested_at)
-      VALUES (${id}, ${tenantId}, ${codeHash}, ${expiresAt}, ${attempts}, now())
+      INSERT INTO subscription_renewal_otps (id, tenant_id, code_hash, expires_at, attempts, requested_at, duration_months, amount_due)
+      VALUES (${id}, ${tenantId}, ${codeHash}, ${expiresAt}, ${attempts}, now(), ${durationMonths}, ${amountDue})
       ON CONFLICT (tenant_id) DO UPDATE SET
         code_hash = EXCLUDED.code_hash,
         expires_at = EXCLUDED.expires_at,
         attempts = 0,
         requested_at = now(),
+        duration_months = EXCLUDED.duration_months,
+        amount_due = EXCLUDED.amount_due,
         updated_at = now()
     `;
-    // (la table est créée par le ensure idempotent de main.ts au boot API)
+    // (la table et ses colonnes duration_months/amount_due sont créées par le
+    //  ensure idempotent de main.ts au boot API — batch 211)
 
     // ── Email à Academia Helm (messagerie plateforme — Resend) ──
     const subject = `[Academia Helm] Code OTP de renouvellement — ${schoolName}`;
@@ -181,7 +205,9 @@ export class RenewalOtpService {
   <table style="border-collapse: collapse; margin: 16px 0;">
     <tr><td style="padding: 4px 12px 4px 0; color: #6b7280;">École</td><td style="padding: 4px 0;"><strong>${schoolName}</strong></td></tr>
     <tr><td style="padding: 4px 12px 4px 0; color: #6b7280;">Plan</td><td style="padding: 4px 0;"><strong>${planName}</strong> (${isAnnual ? 'annuel' : 'mensuel'})</td></tr>
-    <tr><td style="padding: 4px 12px 4px 0; color: #6b7280;">Montant dû</td><td style="padding: 4px 0;"><strong>${amountDue.toLocaleString('fr-FR')} FCFA</strong></td></tr>
+    <tr><td style="padding: 4px 12px 4px 0; color: #6b7280;">Durée choisie</td><td style="padding: 4px 0;"><strong>${durationLabel}</strong> — jusqu'au ${newPeriodEnd.toISOString().slice(0, 10)}</td></tr>
+    <tr><td style="padding: 4px 12px 4px 0; color: #6b7280;">Montant dû</td><td style="padding: 4px 0;"><strong>${amountDue.toLocaleString('fr-FR')} FCFA</strong>${bilingualFee > 0 ? ` (dont supplément bilingue ${bilingualFee.toLocaleString('fr-FR')} FCFA)` : ''}</td></tr>
+    ${bilingualActive ? `<tr><td style="padding: 4px 12px 4px 0; color: #6b7280;">Option bilingue</td><td style="padding: 4px 0;">déjà valide${bilingualExpiresAt ? ` jusqu'au ${bilingualExpiresAt.toISOString().slice(0, 10)}` : ''} — aucun supplément facturé</td></tr>` : ''}
     <tr><td style="padding: 4px 12px 4px 0; color: #6b7280;">Tenant</td><td style="padding: 4px 0;">${tenantId}</td></tr>
     <tr><td style="padding: 4px 12px 4px 0; color: #6b7280;">Statut actuel</td><td style="padding: 4px 0;">${sub.status}</td></tr>
   </table>
@@ -199,7 +225,7 @@ export class RenewalOtpService {
 </div>`;
     const text =
       `Demande de renouvellement en espèces — École : ${schoolName} (Tenant: ${tenantId}). ` +
-      `Plan : ${planName} — montant dû : ${amountDue.toLocaleString('fr-FR')} FCFA. ` +
+      `Plan : ${planName} — durée : ${durationLabel} — montant dû : ${amountDue.toLocaleString('fr-FR')} FCFA. ` +
       `Code OTP à communiquer après vérification du paiement : ${code}. Valable ${RENEWAL_OTP_VALIDITY_DAYS} jours.`;
 
     try {
@@ -211,7 +237,8 @@ export class RenewalOtpService {
         fromName: 'Academia Helm — Renouvellements',
       });
       this.logger.log(
-        `[Renewal OTP] Code envoyé à Academia Helm (${RENEWAL_OTP_RECIPIENT_EMAIL}) pour ${schoolName} — valable jusqu'au ${expiresAt.toISOString()}`,
+        `[Renewal OTP] Code envoyé à Academia Helm (${RENEWAL_OTP_RECIPIENT_EMAIL}) pour ${schoolName} — ` +
+          `${durationLabel}, ${amountDue.toLocaleString('fr-FR')} FCFA, valable jusqu'au ${expiresAt.toISOString()}`,
       );
     } catch (err: any) {
       this.logger.error(`[Renewal OTP] Échec de l'envoi du mail : ${err.message}`, err.stack);
@@ -224,8 +251,14 @@ export class RenewalOtpService {
       sent: true,
       expiresAt: expiresAt.toISOString(),
       message:
-        `Code OTP envoyé à Academia Helm. Après vérification de votre paiement en espèces, ` +
+        `Code OTP envoyé à Academia Helm pour un renouvellement de ${durationLabel} ` +
+        `(${amountDue.toLocaleString('fr-FR')} FCFA). Après vérification de votre paiement en espèces, ` +
         `Academia Helm vous communiquera ce code (il reste valable ${RENEWAL_OTP_VALIDITY_DAYS} jours).`,
+      durationMonths,
+      amountDue,
+      baseAmount,
+      bilingualFee,
+      newPeriodEnd: newPeriodEnd.toISOString(),
     };
   }
 
@@ -234,20 +267,27 @@ export class RenewalOtpService {
   // ─────────────────────────────────────────────────────────────────────────
 
   /**
-   * POST /billing/renew-cash/:tenantId  { otpCode }
+   * POST /billing/renew-cash/:tenantId  { otpCode, months?, years? }
    *
    * Vérifie le code (hash + expiration + tentatives) puis déclenche le
-   * renouvellement complet : abonnement ACTIVE sur un nouveau cycle, facture
-   * RENEWAL « espèces », événement de facturation, effacement du code.
+   * renouvellement complet : abonnement ACTIVE sur un nouveau cycle DE LA
+   * DURÉE CHOISIE à la demande du code (batch 211 — repli : durée passée au
+   * body, sinon 1 an/1 mois), facture RENEWAL « espèces », événement de
+   * facturation, effacement du code. La lecture seule est levée
+   * immédiatement (cache suspension invalidé dans renewFromCash).
    */
   async confirmRenewalWithOtp(
     tenantId: string,
     otpCode: string,
+    durationOverride?: { months?: number; years?: number },
   ): Promise<{
     success: boolean;
     message: string;
     newPeriodEnd?: string;
+    durationMonths?: number;
     amount?: number;
+    baseAmount?: number;
+    bilingualFee?: number;
     invoiceNumber?: string | null;
   }> {
     const code = String(otpCode || '').trim();
@@ -289,7 +329,14 @@ export class RenewalOtpService {
     }
 
     // ── Code valide → renouvellement complet du cycle d'abonnement ──
-    const renewal = await this.lifecycleService.renewFromCash(tenantId);
+    //    ⭐ Batch 211 : durée stockée à la demande du code (ce qui a été
+    //    annoncé à Academia Helm dans l'email) ; repli sur la durée du body.
+    const storedDuration = row.duration_months && row.duration_months > 0
+      ? { months: row.duration_months }
+      : (durationOverride && ((durationOverride.months ?? 0) > 0 || (durationOverride.years ?? 0) > 0)
+          ? durationOverride
+          : undefined);
+    const renewal = await this.lifecycleService.renewFromCash(tenantId, storedDuration);
     if (!renewal.success) {
       throw new BadRequestException(renewal.message || 'Renouvellement impossible.');
     }
@@ -337,16 +384,26 @@ export class RenewalOtpService {
 
     this.logger.log(
       `[Renewal OTP] Renouvellement espèces VALIDÉ pour tenant ${tenantId} — ` +
-        `${renewal.amount.toLocaleString('fr-FR')} FCFA, nouveau cycle jusqu'au ${renewal.newPeriodEnd.toISOString()}` +
+        `${renewal.amount.toLocaleString('fr-FR')} FCFA pour ${renewal.durationMonths} mois, ` +
+        `nouveau cycle jusqu'au ${renewal.newPeriodEnd.toISOString()}` +
         (invoiceNumber ? ` — facture ${invoiceNumber}` : ''),
     );
+
+    const durationLabel =
+      renewal.durationMonths % 12 === 0
+        ? `${renewal.durationMonths / 12} an${renewal.durationMonths / 12 > 1 ? 's' : ''}`
+        : `${renewal.durationMonths} mois`;
 
     return {
       success: true,
       message:
-        'Paiement en espèces validé. Votre abonnement est renouvelé et votre application est rétablie.',
+        `Paiement en espèces validé. Votre abonnement est renouvelé pour ${durationLabel} ` +
+        `(jusqu'au ${renewal.newPeriodEnd.toLocaleDateString('fr-FR')}) et votre application est rétablie.`,
       newPeriodEnd: renewal.newPeriodEnd.toISOString(),
+      durationMonths: renewal.durationMonths,
       amount: renewal.amount,
+      baseAmount: renewal.baseAmount,
+      bilingualFee: renewal.bilingualFee,
       invoiceNumber,
     };
   }
@@ -357,7 +414,7 @@ export class RenewalOtpService {
 
   private async getRow(tenantId: string): Promise<RenewalOtpRow | null> {
     const rows = await this.prisma.$queryRaw<RenewalOtpRow[]>`
-      SELECT id, tenant_id, code_hash, expires_at, attempts, requested_by, requested_at
+      SELECT id, tenant_id, code_hash, expires_at, attempts, requested_by, requested_at, duration_months, amount_due
       FROM subscription_renewal_otps
       WHERE tenant_id = ${tenantId}
       LIMIT 1

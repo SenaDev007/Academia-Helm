@@ -52,6 +52,10 @@ interface SubscriptionStatus {
   monthlyAmount?: number | null;
   setupFee?: number;
   bilingualEnabled?: boolean;
+  /** ⭐ Batch 211 — état EFFECTIF du bilingue (settings_bilingual). */
+  bilingualActive?: boolean;
+  bilingualExpiresAt?: string | null;
+  bilingualYearlyFee?: number | null;
 }
 
 interface DynamicPlan {
@@ -423,8 +427,13 @@ export default function HelmConnectBilling({
           <div className="flex items-center gap-2 mb-2">
             <Languages className="w-4 h-4" style={{ color: 'var(--hc-primary-deep)' }} />
             <h4 className="text-sm font-bold text-slate-800">Option bilingue FR/EN</h4>
-            {sub?.bilingualEnabled ? (
-              <span className="ml-auto px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Activée</span>
+            {/* ⭐ Batch 211 — état EFFECTIF (settings_bilingual) + validité :
+                une école dont le bilingue est VALIDE (ex. CSPEB jusqu'en 2036)
+                voit « Activée — jusqu'au… », jamais « Non activée » à tort. */}
+            {sub?.bilingualActive || sub?.bilingualEnabled ? (
+              <span className="ml-auto px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                Activée{sub?.bilingualExpiresAt ? ` — jusqu'au ${formatDateFr(sub.bilingualExpiresAt)}` : ''}
+              </span>
             ) : (
               <span className="ml-auto px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">Non activée</span>
             )}
@@ -432,10 +441,16 @@ export default function HelmConnectBilling({
           <p className="text-xs text-slate-600">
             Interface et documents générés simultanément en français et en anglais (matières, examens et bulletins séparés par langue).
           </p>
-          <p className="text-xs font-bold mt-2" style={{ color: 'var(--hc-primary-deep)' }}>
-            {formatFcfa(currentPlan?.bilingualYearly ?? 100000)}/an — en supplément du plan
-          </p>
-          {!sub?.bilingualEnabled && (
+          {sub?.bilingualActive ? (
+            <p className="text-xs font-bold mt-2 text-emerald-700">
+              Option déjà réglée{sub?.bilingualExpiresAt ? ` — valable jusqu'au ${formatDateFr(sub.bilingualExpiresAt)}` : ''} : aucun supplément bilingue n'est facturé tant que cette validité couvre votre abonnement.
+            </p>
+          ) : (
+            <p className="text-xs font-bold mt-2" style={{ color: 'var(--hc-primary-deep)' }}>
+              {formatFcfa(sub?.bilingualYearlyFee ?? currentPlan?.bilingualYearly ?? 100000)}/an — en supplément du plan
+            </p>
+          )}
+          {!sub?.bilingualActive && !sub?.bilingualEnabled && (
             <Link href="/app/settings/billing" className="inline-flex items-center gap-1 text-[11px] font-bold mt-2 hover:underline" style={{ color: 'var(--hc-primary-deep)' }}>
               Activer l&apos;option <ArrowRight className="w-3 h-3" />
             </Link>

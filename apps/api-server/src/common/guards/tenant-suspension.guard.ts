@@ -13,18 +13,22 @@
  *     passent.
  *   - Toute requête d'ÉCRITURE (POST/PUT/PATCH/DELETE) portant ce tenant est
  *     rejetée en 403 avec le code TENANT_SUSPENDED_READ_ONLY — jusqu'au
- *     règlement et à la réactivation depuis le back-office.
+ *     règlement et à la réactivation (renouvellement espèces/OTP ou
+ *     back-office).
  *
  * Exemptions (écritures autorisées même suspendu — pour permettre à l'école
  * de se mettre à jour / régler) :
  *   - Routes @Public (plateforme, onboarding, portail public…) : elles ne
  *     portent pas de contexte tenant.
- *   - /billing/renew, /billing/reactivate, /billing/bilingual/* : paiement
- *     et réactivation de l'option bilingue.
+ *   - /billing/renew, /billing/reactivate, /billing/renewal-otp,
+ *     /billing/renew-cash, /billing/bilingual/* : paiement et réactivation
+ *     de l'option bilingue.
  *   - /auth/* : connexion / sélection de tenant / refresh.
  *
- * Performance : statut mis en cache 30 s par tenant (clé tenantId) — le
- * guard ne fait qu'au plus une requête SQL toutes les 30 s par école active.
+ * Performance : statut mis en cache 30 s par tenant (clé tenantId) dans le
+ * TenantSuspensionCache PARTAGÉ (batch 211) — les services de renouvellement
+ * appellent cache.markActive(tenantId) pour lever la lecture seule
+ * IMMÉDIATEMENT après un paiement validé, sans attendre le TTL.
  * ============================================================================
  */
 
@@ -39,9 +43,7 @@ import { Request } from 'express';
 import { Reflector } from '@nestjs/core';
 import { IS_PUBLIC_KEY } from '../../auth/decorators/public.decorator';
 import { PrismaService } from '../../database/prisma.service';
-
-/** Durée du cache du statut de suspension (ms). */
-const SUSPENSION_CACHE_TTL_MS = 30_000;
+import { TenantSuspensionCache } from './tenant-suspension-cache';
 
 /** Préfixes de chemins dont les écritures restent autorisées en suspension. */
 const WRITES_ALLOWED_WHEN_SUSPENDED = [
@@ -59,12 +61,11 @@ const WRITES_ALLOWED_WHEN_SUSPENDED = [
 @Injectable()
 export class TenantSuspensionGuard implements CanActivate {
   private readonly logger = new Logger(TenantSuspensionGuard.name);
-  /** tenantId → { suspended, cachedAt } */
-  private readonly cache = new Map<string, { suspended: boolean; cachedAt: number }>();
 
   constructor(
     private readonly reflector: Reflector,
     private readonly prisma: PrismaService,
+    private readonly suspensionCache: TenantSuspensionCache,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -130,10 +131,10 @@ export class TenantSuspensionGuard implements CanActivate {
     return true;
   }
 
-  /** Statut de suspension avec cache court (TTL 30 s). */
+  /** Statut de suspension avec cache court partagé (invalidable à chaud). */
   private async isSuspended(tenantId: string): Promise<boolean> {
-    const cached = this.cache.get(tenantId);
-    if (cached && Date.now() - cached.cachedAt < SUSPENSION_CACHE_TTL_MS) {
+    const cached = this.suspensionCache.get(tenantId);
+    if (cached) {
       return cached.suspended;
     }
 
@@ -164,7 +165,7 @@ export class TenantSuspensionGuard implements CanActivate {
       return false;
     }
 
-    this.cache.set(tenantId, { suspended, cachedAt: Date.now() });
+    this.suspensionCache.set(tenantId, suspended);
     return suspended;
   }
 }

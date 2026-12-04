@@ -4,7 +4,8 @@
  * ============================================================================
  *
  * Pattern identique à finance-exports.ts (Encaissements = référence absolue) :
- *   - drawOfficialHeader avec logo école + drapeau Bénin
+ *   - drawOfficialHeader avec logo école + drapeau du pays de l'école
+ *     (⭐ Batch 212 — république/ministère via lib document-header)
  *   - formatAmount pour les montants (espace comme séparateur, pas "/")
  *   - "Francs CFA" complet non tronqué
  *   - loadJsPdf / loadAutoTable / loadXlsx via CDN
@@ -27,20 +28,19 @@ import {
   drawOfficialHeader,
   drawFooter,
   exportArrearsToPdf,
+  // ⭐ Batch 212 — république + ministère délégués au lib central
+  //    document-header.ts (via les helpers exportés de finance-exports).
+  getMinistryName,
+  getRepublicLabel,
 } from './finance-exports';
 import { loadXlsx } from './xlsx-loader';
 import { loadJsPdf, loadAutoTable } from './pdf-loader';
 
 /* ------------------------------------------------------------------ */
-/*  Helpers locaux (non exportés par finance-exports)                  */
+/*  Helpers locaux — ⭐ Batch 212 : getMinistryName / getRepublicLabel   */
+/*  sont importés de finance-exports (lib document-header, source        */
+/*  unique — plus de ministères béninois codés en dur ici).              */
 /* ------------------------------------------------------------------ */
-
-function getMinistryName(schoolLevel?: string): string {
-  if (schoolLevel === 'SECONDAIRE' || schoolLevel === 'Secondaire') {
-    return "Ministère de l'Enseignement Secondaire, de la Formation Technique et Professionnelle, de la Reconversion et de l'Insertion des Jeunes";
-  }
-  return "Ministère des Enseignements Maternel et Primaire";
-}
 
 /** Re-export pour cohérence sémantique — État des arriérés PDF. */
 export { exportArrearsToPdf as exportArrearsStateToPdf };
@@ -290,7 +290,7 @@ export async function exportBilanPeriodiqueToExcel(
   const XLSX = await loadXlsx();
 
   const data: any[][] = [
-    ['', 'République du Bénin', ''],
+    ['', getRepublicLabel(header.schoolLevel), ''],
     ['', getMinistryName(header.schoolLevel), ''],
     ['', header.schoolName || 'Établissement', ''],
     [header.schoolAddress || '', header.schoolPhone ? `Tél : ${header.schoolPhone}` : '', header.schoolEmail ? `Email : ${header.schoolEmail}` : ''],
@@ -565,7 +565,7 @@ export async function exportCashJournalToExcel(
 
   const totals = journal.totals || { totalIn: 0, totalOut: 0, netBalance: 0, count: 0 };
   const data: any[][] = [
-    ['', 'République du Bénin', ''],
+    ['', getRepublicLabel(header.schoolLevel), ''],
     ['', getMinistryName(header.schoolLevel), ''],
     ['', header.schoolName || 'Établissement', ''],
     [header.schoolAddress || '', header.schoolPhone ? `Tél : ${header.schoolPhone}` : '', header.schoolEmail ? `Email : ${header.schoolEmail}` : ''],
@@ -693,7 +693,7 @@ export async function exportArrearsStateToExcel(
   const totalBalance = arrears.reduce((s, a) => s + (Number(a.balanceDue) || 0), 0);
 
   const data: any[][] = [
-    ['', 'République du Bénin', ''],
+    ['', getRepublicLabel(header.schoolLevel), ''],
     ['', getMinistryName(header.schoolLevel), ''],
     ['', header.schoolName || 'Établissement', ''],
     [header.schoolAddress || '', header.schoolPhone ? `Tél : ${header.schoolPhone}` : '', header.schoolEmail ? `Email : ${header.schoolEmail}` : ''],
@@ -1052,7 +1052,7 @@ export async function exportAuditReportToExcel(
   const mismatchCount = (audit.cashMismatches || []).filter((m: any) => Math.abs(Number(m.ecart) || 0) > 100).length;
 
   const synthData: any[][] = [
-    ['', 'République du Bénin', ''],
+    ['', getRepublicLabel(header.schoolLevel), ''],
     ['', getMinistryName(header.schoolLevel), ''],
     ['', header.schoolName || 'Établissement', ''],
     [header.schoolAddress || '', header.schoolPhone ? `Tél : ${header.schoolPhone}` : '', header.schoolEmail ? `Email : ${header.schoolEmail}` : ''],

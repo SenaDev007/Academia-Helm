@@ -30,7 +30,8 @@
  *    - apiClient.get('/institutional-exams/grades/evaluation/:id') pour les notes
  *    - Calcul des moyennes côté frontend (pas d'appel POST /exams/* qui échoue)
  *
- * Format PDF : A4 (en-tête officiel République du Bénin + école)
+ * Format PDF : A4 (en-tête officiel du pays de l'école — république +
+ * ministère + drapeau, ⭐ Batch 212 : lib document-header — + école)
  * ============================================================================
  */
 
@@ -73,6 +74,9 @@ import { getSubjectCategory, groupSubjectsByCategory, CATEGORY_ORDER, CATEGORY_L
 import { sortSecondarySubjects } from '@/lib/subject-canonical-order';
 import { sortMaternelleSubjects, groupMaternelleByDomain, DOMAIN_LABELS as MATERNELLE_DOMAIN_LABELS } from '@/lib/maternelle-domain-grouping';
 import { cn } from '@/lib/utils';
+// ⭐ Batch 212 — En-tête officiel par pays (république + ministère × palier +
+//    drapeau SVG en data-URL) — lib central, source unique.
+import { buildDocumentHeaderForCurrentTenant, countryFlagDataUrl } from '@/lib/document-header';
 import { RichTextEditor } from '@/components/ui/RichTextEditor';
 import { SignatureCanvas } from '@/components/ui/SignatureCanvas';
 import { useAppSessionOptional } from '@/contexts/AppSessionContext';
@@ -6075,6 +6079,11 @@ function generateVueParMatiereHtml({
   isMaternelle: boolean;
   directorName?: string | null;
 }): string {
+  // ⭐ Batch 212 — En-tête pays : république + ministère + drapeau du tenant
+  //    (maternelle → PRESCHOOL, sinon PRIMARY ; fallback Bénin côté lib).
+  const docHeader = buildDocumentHeaderForCurrentTenant(isMaternelle ? 'PRESCHOOL' : 'PRIMARY');
+  const flagDataUrl = countryFlagDataUrl(docHeader.countryCode);
+
   // Helper : formater une valeur qualitative (maternelle)
   const fmtQ = (val: number | null | undefined): string => {
     if (val === null || val === undefined) return '—';
@@ -6168,11 +6177,11 @@ function generateVueParMatiereHtml({
   <!-- Official Header -->
   <div class="official-header">
     <div class="header-left">
-      <div class="benin-flag"><div class="green"></div><div class="yellow"></div><div class="red"></div></div>
+      <div class="benin-flag"><img src="${flagDataUrl}" alt="Drapeau" style="width:100%;height:100%;object-fit:cover;display:block" /></div>
     </div>
     <div class="header-center">
-      <div class="republique">République du Bénin</div>
-      <div class="ministry">Ministère des Enseignements Maternel et Primaire</div>
+      <div class="republique">${docHeader.republicLabel}</div>
+      <div class="ministry">${docHeader.ministry}</div>
       <div class="school-name">${school?.schoolName || 'Établissement'}</div>
       <div class="school-contact">${school?.address || ''} · Tél: ${school?.phone || ''} · ${school?.email || ''}</div>
     </div>
@@ -6611,6 +6620,10 @@ function generateBulletinHtml(
   className?: string,
 ): string {
   const periodName = periods.find(p => p.id === selectedPeriodId)?.name || '';
+  // ⭐ Batch 212 — En-tête pays : république + ministère + drapeau du tenant
+  //    (maternelle → PRESCHOOL, sinon PRIMARY ; fallback Bénin côté lib).
+  const docHeader = buildDocumentHeaderForCurrentTenant(isMaternelle ? 'PRESCHOOL' : 'PRIMARY');
+  const flagDataUrl = countryFlagDataUrl(docHeader.countryCode);
   // Generate a verification token for QR code
   const qrToken = `${student.id}-${Date.now()}-${Math.random().toString(36).substring(7)}`;
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=80x80&data=${encodeURIComponent('BULLETIN:' + qrToken + ':' + student.id)}`;
@@ -6679,11 +6692,11 @@ function generateBulletinHtml(
   <!-- Official Header -->
   <div class="official-header">
     <div class="header-left">
-      <div class="benin-flag"><div class="green"></div><div class="yellow"></div><div class="red"></div></div>
+      <div class="benin-flag"><img src="${flagDataUrl}" alt="Drapeau" style="width:100%;height:100%;object-fit:cover;display:block" /></div>
     </div>
     <div class="header-center">
-      <div class="republique">République du Bénin</div>
-      <div class="ministry">Ministère des Enseignements Maternel et Primaire</div>
+      <div class="republique">${docHeader.republicLabel}</div>
+      <div class="ministry">${docHeader.ministry}</div>
       <div class="school-name">${school?.schoolName || 'Établissement'}</div>
       <div class="school-contact">${school?.address || ''} · Tél: ${school?.phone || ''} · ${school?.email || ''}</div>
     </div>

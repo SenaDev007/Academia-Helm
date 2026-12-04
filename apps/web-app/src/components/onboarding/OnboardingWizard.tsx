@@ -578,14 +578,26 @@ export default function OnboardingWizard() {
   }, [data.password, step, data.draftId]);
 
   // Fonction pour obtenir le code téléphonique selon le pays
+  // ⭐ Batch 212 — sous-région : les 7 pays + longueur nationale exacte
+  // (BJ 10 · TG 8 · CI 10 · SN 9 · ML 8 · NE 8 · BF 8 chiffres)
+  const COUNTRY_PHONE_SPECS_WIZARD: { [key: string]: { prefix: string; nationalLength: number } } = {
+    'Bénin': { prefix: '+229', nationalLength: 10 },
+    'Togo': { prefix: '+228', nationalLength: 8 },
+    'Côte d\'Ivoire': { prefix: '+225', nationalLength: 10 },
+    'Sénégal': { prefix: '+221', nationalLength: 9 },
+    'Mali': { prefix: '+223', nationalLength: 8 },
+    'Niger': { prefix: '+227', nationalLength: 8 },
+    'Burkina Faso': { prefix: '+226', nationalLength: 8 },
+  };
+
   const getCountryPhoneCode = (country: string): string => {
-    const countryCodes: { [key: string]: string } = {
-      'Bénin': '+229',
-      'Togo': '+228',
-      'Côte d\'Ivoire': '+225',
-      'Sénégal': '+221',
-    };
-    return countryCodes[country] || '+229'; // Par défaut Bénin
+    const spec = COUNTRY_PHONE_SPECS_WIZARD[country];
+    return spec?.prefix || '+229'; // Par défaut Bénin
+  };
+
+  /** Longueur du numéro NATIONAL du pays (hors indicatif) — validation par pays. */
+  const getCountryPhoneLength = (country: string): number => {
+    return COUNTRY_PHONE_SPECS_WIZARD[country]?.nationalLength || 10;
   };
 
   // Fonction pour normaliser le numéro de téléphone
@@ -676,21 +688,22 @@ export default function OnboardingWizard() {
         const normalizedPhone = normalizePhoneNumber(data.phone, data.country);
         const countryCode = getCountryPhoneCode(data.country);
         const codeWithoutPlus = countryCode.substring(1);
-        
-        // Vérifier que le numéro normalisé correspond au format attendu
-        // Format : +CODE suivi de 10 chiffres pour le Bénin
-        const phoneRegex = new RegExp(`^\\${countryCode}\\d{10}$`);
+
+        // ⭐ Batch 212 — validation par PAYS : longueur nationale exacte
+        // (Bénin/Côte d'Ivoire 10 · Sénégal 9 · Togo/Mali/Niger/Burkina 8)
+        const nationalLength = getCountryPhoneLength(data.country);
+        const phoneRegex = new RegExp(`^\\${countryCode}\\d{${nationalLength}}$`);
         const cleanedPhone = normalizedPhone.replace(/[\s\-\(\)]/g, '');
-        
+
         if (!phoneRegex.test(cleanedPhone)) {
-          // Vérifier si c'est juste les 10 chiffres sans le code
+          // Vérifier si c'est juste les chiffres nationaux sans le code
           const digitsOnly = cleanedPhone.replace(/\D/g, '');
-          if (digitsOnly.length === 10) {
+          if (digitsOnly.length === nationalLength) {
             // C'est valide, on normalisera lors de la soumission
-          } else if (cleanedPhone.startsWith(countryCode) && digitsOnly.length === 13) {
+          } else if (cleanedPhone.startsWith(countryCode) && digitsOnly.length === codeWithoutPlus.length + nationalLength) {
             // Format correct avec code pays
           } else {
-            newErrors.phone = `Le numéro doit contenir 10 chiffres (format: ${countryCode}XXXXXXXXXX ou juste XXXXXXXXXX)`;
+            newErrors.phone = `Le numéro doit contenir ${nationalLength} chiffres après l'indicatif ${countryCode} (format: ${countryCode}${'X'.repeat(nationalLength)} ou juste ${'X'.repeat(nationalLength)})`;
           }
         }
       }
@@ -720,18 +733,19 @@ export default function OnboardingWizard() {
       if (!data.promoterPhone.trim()) {
         newErrors.promoterPhone = 'Le téléphone est requis';
       } else {
-        // Vérifier que le numéro contient 10 chiffres (avec ou sans code pays)
+        // ⭐ Batch 212 — validation par PAYS : longueur nationale exacte
         const digitsOnly = data.promoterPhone.replace(/\D/g, '');
         const countryCode = getCountryPhoneCode(data.country);
         const codeDigits = countryCode.substring(1); // Code sans le +
-        
-        // Si le numéro commence par le code pays, vérifier qu'il y a 10 chiffres après
-        if (digitsOnly.startsWith(codeDigits) && digitsOnly.length === codeDigits.length + 10) {
+        const nationalLength = getCountryPhoneLength(data.country);
+
+        // Si le numéro commence par le code pays, vérifier la longueur nationale après
+        if (digitsOnly.startsWith(codeDigits) && digitsOnly.length === codeDigits.length + nationalLength) {
           // Format correct avec code pays
-        } else if (digitsOnly.length === 10) {
+        } else if (digitsOnly.length === nationalLength) {
           // Format correct sans code pays (sera ajouté automatiquement)
         } else {
-          newErrors.promoterPhone = `Le numéro doit contenir 10 chiffres (format: ${countryCode}XXXXXXXXXX ou juste XXXXXXXXXX)`;
+          newErrors.promoterPhone = `Le numéro doit contenir ${nationalLength} chiffres après l'indicatif ${countryCode} (format: ${countryCode}${'X'.repeat(nationalLength)} ou juste ${'X'.repeat(nationalLength)})`;
         }
       }
       if (!data.password) {
@@ -1903,10 +1917,14 @@ export default function OnboardingWizard() {
                         errors.country ? 'border-red-500' : 'border-gray-300'
                       }`}
                     >
+                      {/* ⭐ Batch 212 — les 7 pays de la sous-région */}
                       <option value="Bénin">Bénin</option>
-                      <option value="Togo">Togo</option>
+                      <option value="Burkina Faso">Burkina Faso</option>
                       <option value="Côte d'Ivoire">Côte d'Ivoire</option>
+                      <option value="Mali">Mali</option>
+                      <option value="Niger">Niger</option>
                       <option value="Sénégal">Sénégal</option>
+                      <option value="Togo">Togo</option>
                     </select>
                     {errors.country && (
                       <p className="mt-1 text-sm text-red-600">{errors.country}</p>
@@ -3445,6 +3463,9 @@ export default function OnboardingWizard() {
             <ContractStep
               draftId={data.draftId || ''}
               schoolName={data.schoolName}
+              // ⭐ Batch 212 — le contrat reflète le PAYS choisi à l'étape 1
+              // (république officielle dans toutes les mentions du document)
+              country={data.country}
               promoterName={`${data.firstName} ${data.lastName}`}
               schoolAddress={data.city}
               schoolCity={data.city}

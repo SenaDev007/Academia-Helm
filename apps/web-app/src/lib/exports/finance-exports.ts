@@ -1,11 +1,16 @@
 /**
  * ============================================================================
- * EXPORTS FINANCE — Excel + PDF avec en-tête officiel République du Bénin
+ * EXPORTS FINANCE — Excel + PDF avec en-tête officiel du pays de l'école tenante
  * ============================================================================
  *
+ * ⭐ Batch 212 — extension sous-régionale (CI/TG/NE/BF/ML/SN) : les libellés
+ *   « République … » et les ministères ne sont plus codés en dur (Bénin) —
+ *   ils viennent du lib central document-header.ts selon le pays du tenant
+ *   courant (fallback Bénin pour compatibilité).
+ *
  * Génère des fichiers Excel (.xlsx) et PDF avec en-tête officiel :
- *   - Drapeau du Bénin à gauche
- *   - "République du Bénin" + Ministère + Nom école au centre
+ *   - Drapeau du pays à gauche
+ *   - "République du [pays]" + Ministère + Nom école au centre
  *   - Logo école à droite
  *   - Séparateurs design (ligne + losange + ligne)
  *
@@ -25,6 +30,14 @@
 /* ------------------------------------------------------------------ */
 
 import { formatCurrency } from '@/lib/utils';
+
+// ⭐ Batch 212 — Lib central des en-têtes officiels par pays (république,
+//    ministère × palier, drapeau SVG) — source unique, ne pas dupliquer ici.
+import {
+  buildDocumentHeaderForCurrentTenant,
+  type DocumentTutelleTier,
+  type WebDocumentHeader,
+} from '@/lib/document-header';
 
 /**
  * Formate un montant avec des espaces simples (pas insécables).
@@ -250,11 +263,31 @@ function getStudentMatricule(t: TransactionRow): string {
   return t.studentAccount?.student?.matricule || '—';
 }
 
+// ⭐ Batch 212 — Palier de tutelle déduit du niveau de l'école
+//    (SchoolHeader.schoolLevel : MATERNELLE / PRIMAIRE / SECONDAIRE…).
+function tierFromSchoolLevel(schoolLevel?: string): DocumentTutelleTier {
+  const lvl = String(schoolLevel || '').toUpperCase();
+  if (lvl.startsWith('SECOND')) return 'SECONDARY';
+  if (lvl.startsWith('MATER')) return 'PRESCHOOL';
+  return 'PRIMARY';
+}
+
+/**
+ * ⭐ Batch 212 — En-tête officiel complet du tenant courant selon le niveau :
+ * république + ministère + pays + drapeau SVG (lib document-header).
+ */
+export function getDocumentHeaderFor(schoolLevel?: string): WebDocumentHeader {
+  return buildDocumentHeaderForCurrentTenant(tierFromSchoolLevel(schoolLevel));
+}
+
+/** ⭐ Batch 212 — Ministère de tutelle (délègue au lib document-header). */
 export function getMinistryName(schoolLevel?: string): string {
-  if (schoolLevel === 'SECONDAIRE' || schoolLevel === 'Secondaire') {
-    return "Ministère de l'Enseignement Secondaire, de la Formation Technique et Professionnelle, de la Reconversion et de l'Insertion des Jeunes";
-  }
-  return "Ministère des Enseignements Maternel et Primaire";
+  return getDocumentHeaderFor(schoolLevel).ministry;
+}
+
+/** ⭐ Batch 212 — Libellé de la République (ex. « République du Bénin »). */
+export function getRepublicLabel(schoolLevel?: string): string {
+  return getDocumentHeaderFor(schoolLevel).republicLabel;
 }
 
 const METHOD_LABELS: Record<string, string> = {
@@ -299,7 +332,7 @@ export async function exportTransactionsToExcel(
 
   // Préparer les données avec en-tête officielle
   const data: any[][] = [
-    ['', 'République du Bénin', ''],
+    ['', getRepublicLabel(header.schoolLevel), ''],
     ['', getMinistryName(header.schoolLevel), ''],
     ['', header.schoolName || 'Établissement', ''],
     [header.schoolAddress || '', header.schoolPhone ? `Tél : ${header.schoolPhone}` : '', header.schoolEmail ? `Email : ${header.schoolEmail}` : ''],
@@ -351,7 +384,7 @@ export async function exportTransactionsToExcel(
   ];
 
   // ─── Mise en forme cellules (styles) ───
-  // République du Bénin (ligne 0) : gras, taille 14, centré
+  // République (pays de l'école tenante) (ligne 0) : gras, taille 14, centré
   setCellStyle(ws, 'B1', { font: { bold: true, sz: 14 }, alignment: { horizontal: 'center' } });
   // Ministère (ligne 1) : gras, taille 11, centré
   setCellStyle(ws, 'B2', { font: { bold: true, sz: 11 }, alignment: { horizontal: 'center', wrapText: true } });
@@ -463,7 +496,7 @@ function setCellStyle(ws: any, cellRef: string, style: any) {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Export PDF — Encaissements (en-tête République du Bénin + tableau) */
+/*  Export PDF — Encaissements (en-tête officiel du pays + tableau)    */
 /* ------------------------------------------------------------------ */
 
 export async function exportTransactionsToPdf(
@@ -480,7 +513,7 @@ export async function exportTransactionsToPdf(
   // Précharger le logo de l'école
   const logoBase64 = await preloadSchoolLogo(header.schoolLogoUrl);
 
-  // ─── En-tête officiel République du Bénin ───
+  // ─── En-tête officiel (république + ministère du pays de l'école) ───
   drawOfficialHeader(doc, header, pageWidth, logoBase64);
 
   // ─── Titre du document ───
@@ -582,39 +615,183 @@ export async function exportTransactionsToPdf(
 }
 
 /* ------------------------------------------------------------------ */
-/*  En-tête officiel République du Bénin (commun à tous les PDF)       */
+/*  En-tête officiel du pays de l'école (commun à tous les PDF)        */
 /* ------------------------------------------------------------------ */
+
+/* ⭐ Batch 212 — Conversion hexadécimal → RGB (remplissage drapeaux du lib). */
+function hexToRgb(hex: string): [number, number, number] {
+  const m = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec((hex || '').trim());
+  if (!m) return [0, 0, 0];
+  let h = m[1];
+  if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+
+/* ⭐ Batch 212 — Extrait les points absolus d'un <path> SVG composé de
+   segments droits (M/m, L/l, H/h, V/v, Z/z) — suffit pour les étoiles des
+   drapeaux de la sous-région du lib document-header (aucune courbe). */
+function svgPathPoints(d: string): Array<[number, number]> {
+  const tokens = d.match(/[a-zA-Z]|[-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?/g) || [];
+  const pts: Array<[number, number]> = [];
+  let cmd = '';
+  let cx = 0;
+  let cy = 0;
+  let idx = 0;
+  const isNum = (t: string) => /^[+-]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?$/.test(t);
+  const num = () => {
+    if (idx < tokens.length && isNum(tokens[idx])) {
+      const v = parseFloat(tokens[idx]);
+      idx++;
+      return v;
+    }
+    return NaN;
+  };
+  while (idx < tokens.length) {
+    if (/^[a-zA-Z]$/.test(tokens[idx])) {
+      cmd = tokens[idx];
+      idx++;
+      if (cmd === 'Z' || cmd === 'z') {
+        if (pts.length > 0) pts.push([pts[0][0], pts[0][1]]);
+      }
+      continue;
+    }
+    switch (cmd) {
+      case 'M': case 'L': {
+        const x = num(); const y = num();
+        if (Number.isNaN(x) || Number.isNaN(y)) { idx++; continue; }
+        cx = x; cy = y;
+        pts.push([cx, cy]);
+        if (cmd === 'M') cmd = 'L'; // paires suivantes = lignes (sémantique SVG)
+        break;
+      }
+      case 'm': case 'l': {
+        const dx = num(); const dy = num();
+        if (Number.isNaN(dx) || Number.isNaN(dy)) { idx++; continue; }
+        cx += dx; cy += dy;
+        pts.push([cx, cy]);
+        if (cmd === 'm') cmd = 'l';
+        break;
+      }
+      case 'H': {
+        const x = num();
+        if (Number.isNaN(x)) { idx++; continue; }
+        cx = x; pts.push([cx, cy]);
+        break;
+      }
+      case 'h': {
+        const dx = num();
+        if (Number.isNaN(dx)) { idx++; continue; }
+        cx += dx; pts.push([cx, cy]);
+        break;
+      }
+      case 'V': {
+        const y = num();
+        if (Number.isNaN(y)) { idx++; continue; }
+        cy = y; pts.push([cx, cy]);
+        break;
+      }
+      case 'v': {
+        const dy = num();
+        if (Number.isNaN(dy)) { idx++; continue; }
+        cy += dy; pts.push([cx, cy]);
+        break;
+      }
+      default:
+        // Courbes / arcs non supportés (absents des drapeaux du lib)
+        idx++;
+        break;
+    }
+  }
+  return pts;
+}
+
+/* ⭐ Batch 212 — Dessine le drapeau du pays dans le PDF (jsPDF) en
+   interprétant le SVG du lib document-header : bandes <rect> + étoile <path>
+   (polygones à segments droits uniquement). Le drapeau occupe EXACTEMENT la
+   même boîte (x, y, w, h) que l'ancien drapeau béninois dessiné à la main. */
+function drawFlagFromSvg(doc: any, flagSvg: string, x: number, y: number, w: number, h: number): boolean {
+  const svg = flagSvg || '';
+  // ViewBox du lib : « 0 0 75 50 » (fallback identique si absent)
+  let vx = 0, vy = 0, vw = 75, vh = 50;
+  const vb = /viewBox="([\d.\s-]+)"/.exec(svg);
+  if (vb) {
+    const p = vb[1].trim().split(/\s+/).map(Number);
+    if (p.length === 4 && p.every((n) => !Number.isNaN(n))) {
+      vx = p[0]; vy = p[1]; vw = p[2]; vh = p[3];
+    }
+  }
+  const sx = (u: number) => x + ((u - vx) / vw) * w;
+  const sy = (u: number) => y + ((u - vy) / vh) * h;
+
+  let drew = false;
+
+  // 1) Bandes rectangulaires du drapeau
+  const rectRe = /<rect\b[^>]*>/g;
+  let m: RegExpExecArray | null;
+  while ((m = rectRe.exec(svg)) !== null) {
+    const tag = m[0];
+    const num = (name: string, dflt: number) => {
+      const r = new RegExp(`${name}="([\\d.\\-]+)"`).exec(tag);
+      return r ? parseFloat(r[1]) : dflt;
+    };
+    const fill = /fill="([^"]+)"/.exec(tag)?.[1] || '#000000';
+    const rx = num('x', 0);
+    const ry = num('y', 0);
+    const rw = num('width', 0);
+    const rh = num('height', 0);
+    if (rw <= 0 || rh <= 0) continue;
+    const [r, g, b] = hexToRgb(fill);
+    doc.setFillColor(r, g, b);
+    doc.rect(sx(rx), sy(ry), (rw / vw) * w, (rh / vh) * h, 'F');
+    drew = true;
+  }
+
+  // 2) Étoile(s) / motifs <path> — polygone rempli via doc.lines
+  const pathRe = /<path\b[^>]*>/g;
+  while ((m = pathRe.exec(svg)) !== null) {
+    const tag = m[0];
+    const d = /d="([^"]+)"/.exec(tag)?.[1] || '';
+    const fill = /fill="([^"]+)"/.exec(tag)?.[1] || '#000000';
+    const pts = svgPathPoints(d);
+    if (pts.length < 3) continue;
+    const [r, g, b] = hexToRgb(fill);
+    doc.setFillColor(r, g, b);
+    const segments: number[][] = [];
+    for (let i = 1; i < pts.length; i++) {
+      segments.push([sx(pts[i][0]) - sx(pts[i - 1][0]), sy(pts[i][1]) - sy(pts[i - 1][1])]);
+    }
+    try {
+      doc.lines(segments, sx(pts[0][0]), sy(pts[0][1]), 1, 'F', true);
+      drew = true;
+    } catch {
+      /* tracé indisponible — les bandes du drapeau restent dessinées */
+    }
+  }
+  return drew;
+}
 
 export function drawOfficialHeader(doc: any, header: SchoolHeader, pageWidth: number, logoBase64?: string | null) {
   const margin = 14;
   const headerWidth = pageWidth - 2 * margin;
   const colWidth = headerWidth / 3;
 
-  // ─── Colonne gauche : Drapeau du Bénin (dessiné en rectangles) ───
-  // Le drapeau du Bénin : bande verticale verte à gauche, deux bandes horizontales (jaune en haut, rouge en bas) à droite
+  // ⭐ Batch 212 — Colonne gauche : drapeau du pays de l'école (le SVG officiel
+  //    du lib document-header est interprété en bandes/étoile pour jsPDF).
   const flagX = margin + 12;
   const flagY = 14;
   const flagW = 18;
   const flagH = 12;
-  // Bande verte verticale (1/3 gauche)
-  doc.setFillColor(0, 122, 61); // vert
-  doc.rect(flagX, flagY, flagW / 3, flagH, 'F');
-  // Bande jaune horizontale (2/3 droite, haut)
-  doc.setFillColor(252, 209, 22); // jaune
-  doc.rect(flagX + flagW / 3, flagY, (flagW * 2) / 3, flagH / 2, 'F');
-  // Bande rouge horizontale (2/3 droite, bas)
-  doc.setFillColor(206, 17, 38); // rouge
-  doc.rect(flagX + flagW / 3, flagY + flagH / 2, (flagW * 2) / 3, flagH / 2, 'F');
+  drawFlagFromSvg(doc, getDocumentHeaderFor(header.schoolLevel).flagSvg, flagX, flagY, flagW, flagH);
 
   // ─── Colonne centre : République + Ministère + École ───
   const centerX = pageWidth / 2;
   let yPos = 14;
 
-  // République du Bénin
+  // République (pays de l'école tenante — ⭐ Batch 212)
   doc.setFont('times', 'bold');
   doc.setFontSize(12);
   doc.setTextColor(20, 20, 20);
-  doc.text('République du Bénin', centerX, yPos + 4, { align: 'center' });
+  doc.text(getRepublicLabel(header.schoolLevel), centerX, yPos + 4, { align: 'center' });
 
   // Séparateur design : ligne + losange + ligne
   drawDesignDivider(doc, centerX, yPos + 7, 60);
@@ -748,7 +925,7 @@ export async function exportStudentAccountsToExcel(
   const totalArrears = accounts.reduce((sum, a) => sum + (Number(a.actualArrears) || 0), 0);
 
   const data: any[][] = [
-    ['', 'République du Bénin', ''],
+    ['', getRepublicLabel(header.schoolLevel), ''],
     ['', getMinistryName(header.schoolLevel), ''],
     ['', header.schoolName || 'Établissement', ''],
     [header.schoolAddress || '', header.schoolPhone ? `Tél : ${header.schoolPhone}` : '', header.schoolEmail ? `Email : ${header.schoolEmail}` : ''],
@@ -1332,7 +1509,7 @@ export async function exportCashRegisterTransactionsToExcel(
   const transfersOut = transfers.filter((t) => t.fromCashRegisterId === register.id).reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
   const data: any[][] = [
-    ['', 'République du Bénin', ''],
+    ['', getRepublicLabel(header.schoolLevel), ''],
     ['', getMinistryName(header.schoolLevel), ''],
     ['', header.schoolName || 'Établissement', ''],
     [header.schoolAddress || '', header.schoolPhone ? `Tél : ${header.schoolPhone}` : '', header.schoolEmail ? `Email : ${header.schoolEmail}` : ''],
@@ -1588,7 +1765,7 @@ export async function exportAllCashRegistersToExcel(
   const XLSX = await loadXlsx();
 
   const data: any[][] = [
-    ['', 'République du Bénin', ''],
+    ['', getRepublicLabel(header.schoolLevel), ''],
     ['', getMinistryName(header.schoolLevel), ''],
     ['', header.schoolName || 'Établissement', ''],
     [header.schoolAddress || '', header.schoolPhone ? `Tél : ${header.schoolPhone}` : '', header.schoolEmail ? `Email : ${header.schoolEmail}` : ''],

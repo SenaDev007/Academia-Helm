@@ -609,31 +609,45 @@ export class StudentTransferService {
     });
 
     // ⭐ 4. Créer le nouvel élève dans l'école destination avec dossier complet
-    const newStudent = await this.prisma.student.create({
-      data: {
-        tenantId: request.targetSchoolId,
-        academicYearId: destinationYearId,
-        schoolLevelId: destSchoolLevelId || sourceStudent.schoolLevelId,
-        currentAcademicYearId: destinationYearId,
-        firstName: sourceStudent.firstName,
-        lastName: sourceStudent.lastName,
-        dateOfBirth: sourceStudent.dateOfBirth,
-        gender: sourceStudent.gender,
-        nationality: sourceStudent.nationality,
-        placeOfBirth: sourceStudent.placeOfBirth,
-        address: sourceStudent.address,
-        photoUrl: sourceStudent.photoUrl,
-        npi: sourceStudent.npi,
-        primaryLanguage: sourceStudent.primaryLanguage,
-        regimeType: sourceStudent.regimeType,
-        status: 'ACTIVE',
-        isActive: true,
-        globalStudentId: sourceStudent.globalStudentId, // ⭐ Conservation de l'ID global
-        // ⭐ 2026-11-27 — Matricule LOCAL de l'école d'accueil généré automatiquement
-        matricule: localMatricule,
-        studentCode: localMatricule,
-        enrollmentYear,
-      },
+    //    ⭐ 2026-12-04 (batch 211) — TRANSACTION ATOMIQUE avec le transfert de
+    //    l'identité globale : globalStudentId est @unique GLOBALEMENT et l'élève
+    //    source (TRANSFERRED — il quitte définitivement l'école) le portait
+    //    encore → la création de la copie destination échouait en 409 P2002
+    //    (« champ unique existe déjà ») — c'était LA dernière cause du
+    //    « l'élève n'arrive jamais chez la destination ». L'identité globale
+    //    SUIV l'élève : la source la libère (elle garde son matricule local et
+    //    son historique), la destination l'adopte.
+    const newStudent = await this.prisma.$transaction(async (tx) => {
+      await tx.student.update({
+        where: { id: sourceStudent.id },
+        data: { globalStudentId: null },
+      });
+      return tx.student.create({
+        data: {
+          tenantId: request.targetSchoolId,
+          academicYearId: destinationYearId,
+          schoolLevelId: destSchoolLevelId || sourceStudent.schoolLevelId,
+          currentAcademicYearId: destinationYearId,
+          firstName: sourceStudent.firstName,
+          lastName: sourceStudent.lastName,
+          dateOfBirth: sourceStudent.dateOfBirth,
+          gender: sourceStudent.gender,
+          nationality: sourceStudent.nationality,
+          placeOfBirth: sourceStudent.placeOfBirth,
+          address: sourceStudent.address,
+          photoUrl: sourceStudent.photoUrl,
+          npi: sourceStudent.npi,
+          primaryLanguage: sourceStudent.primaryLanguage,
+          regimeType: sourceStudent.regimeType,
+          status: 'ACTIVE',
+          isActive: true,
+          globalStudentId: sourceStudent.globalStudentId, // ⭐ Conservation de l'ID global (transféré de la source)
+          // ⭐ 2026-11-27 — Matricule LOCAL de l'école d'accueil généré automatiquement
+          matricule: localMatricule,
+          studentCode: localMatricule,
+          enrollmentYear,
+        },
+      });
     });
 
     // ⭐ 5. Copier les responsables légaux

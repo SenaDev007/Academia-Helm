@@ -13,6 +13,7 @@ import { Injectable, Logger, NotFoundException, BadRequestException } from '@nes
 import { PrismaService } from '../../database/prisma.service';
 import { StudentIdentifierService } from './student-identifier.service';
 import { PuppeteerPoolService } from '../../common/services/puppeteer-pool.service';
+import { DocumentHeaderService, DocumentTutelleTier } from '../../common/services/document-header.service';
 // ⭐ 2026-11-27 — signature + cachet du directeur (même moteur que bulletins)
 import { DocumentSealsService } from '../../settings/services/document-seals.service';
 // ⭐ 1.0.17 — liste officielle partagée (mêmes statuts que la « Liste des
@@ -42,6 +43,7 @@ export class StudentIdCardService {
     private readonly identifierService: StudentIdentifierService,
     private readonly puppeteerPool: PuppeteerPoolService,
     private readonly documentSeals: DocumentSealsService,
+    private readonly docHeader: DocumentHeaderService, // ⭐ batch 212 — en-têtes par pays
   ) {}
 
   // ═════════════════════════════════════════════════════════════════════════
@@ -1176,16 +1178,23 @@ export class StudentIdCardService {
     const schoolLevel = student.schoolLevel;
     const tenant = student.tenant;
 
-    // ── Ministère adapté au niveau scolaire (Bénin) ────────────────────────────
-    // Affiché dans l'en-tête de la carte recto (entre République et nom école).
+    // ── ⭐ Batch 212 — Ministère de tutelle selon le PAYS de l'école × le
+    // niveau (DocumentHeaderService) — plus de Bénin codé en dur. Le palier
+    // « supérieur » est assimilé au SECONDARY (le service central ne gère
+    // que préscolaire/primaire/secondaire, comme les référentiels pays).
     const levelUpper = (schoolLevel?.code || '').toUpperCase();
-    const isSuperieur = levelUpper === 'SUPERIEUR' || levelUpper === 'UNIVERSITY' || levelUpper === 'HIGHER';
-    const isSecondaire = levelUpper === 'SECONDAIRE' || levelUpper === 'SECONDARY' || levelUpper === 'SECOND';
-    const ministry = isSuperieur
-      ? "Ministère de l'Enseignement Supérieur et de la Recherche Scientifique"
-      : isSecondaire
-      ? "Ministère de l'Enseignement Secondaire, de la Formation Technique et Professionnelle, de la Reconversion et de l'Insertion des Jeunes"
-      : 'Ministère des Enseignements Maternel et Primaire';
+    const cardTier: DocumentTutelleTier =
+      levelUpper === 'SECONDAIRE' || levelUpper === 'SECONDARY' || levelUpper === 'SECOND' ||
+      levelUpper === 'SUPERIEUR' || levelUpper === 'UNIVERSITY' || levelUpper === 'HIGHER'
+        ? 'SECONDARY'
+        : 'PRIMARY';
+    const headerDoc = await this.docHeader.getDocumentHeader(
+      student.tenantId || student.tenant?.id,
+      cardTier,
+    );
+    const ministry = headerDoc.ministry;
+    const cardCountryCode = headerDoc.countryCode;
+    const cardRepublicLabel = headerDoc.republicLabel;
 
     // ── ⭐ 2026-11-13 — Identité secondaire ────────────────────────────────
     // Élève du niveau SECONDAIRE d'une école combinée dont le secondaire
@@ -1438,7 +1447,7 @@ export class StudentIdCardService {
     }
 
     /* ===== HEADER BLEU (style ancien — bande continue, pas de clip-path) ===== */
-    /* République + drapeau Bénin + ministère + nom école + slogan + logo */
+    /* République + drapeau du PAYS (⭐ batch 212) + ministère + nom école + slogan + logo */
     .card-header {
       flex-shrink: 0;
       height: 28%;
@@ -1459,10 +1468,7 @@ export class StudentIdCardService {
       overflow: hidden;
       flex-shrink: 0;
     }
-    .header-flag .flag-green { width: 50%; height: 100%; background: #15803d; }
-    .header-flag .flag-right { width: 50%; display: flex; flex-direction: column; }
-    .header-flag .flag-yellow { height: 50%; background: #facc15; }
-    .header-flag .flag-red { height: 50%; background: #dc2626; }
+    .header-flag img { width: 100%; height: 100%; object-fit: cover; }
     .header-center {
       flex: 1;
       text-align: center;
@@ -1902,17 +1908,13 @@ export class StudentIdCardService {
         <div class="card">
       <!-- ═══ HEADER BLEU (style ancien — bande continue, pas de clip-path) ═══ -->
       <div class="card-header">
-        <!-- Drapeau du Bénin à gauche -->
+      <!-- ⭐ Batch 212 : drapeau du PAYS de l'école (DocumentHeaderService) -->
         <div class="header-flag">
-          <div class="flag-green"></div>
-          <div class="flag-right">
-            <div class="flag-yellow"></div>
-            <div class="flag-red"></div>
-          </div>
+          <img src="${this.docHeader.flagDataUrl(cardCountryCode)}" alt="Drapeau" />
         </div>
         <!-- Centre : République + Ministère + École + Slogan -->
         <div class="header-center">
-          <div class="header-republic">RÉPUBLIQUE DU BÉNIN</div>
+          <div class="header-republic">${cardRepublicLabel.toUpperCase()}</div>
           <div class="header-ministry">${ministry}</div>
           <div class="header-school-name${displaySchoolName === schoolAcronym && displaySchoolName !== schoolName ? ' acronym' : ''}">${displaySchoolName}</div>
           <div class="header-slogan">${schoolSlogan}</div>

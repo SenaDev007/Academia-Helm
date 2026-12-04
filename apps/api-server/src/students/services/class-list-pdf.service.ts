@@ -3,10 +3,11 @@
  * CLASS LIST PDF SERVICE — Génération de listes de classe en PDF
  * ============================================================================
  *
- * Génère des PDF de listes d'élèves par classe avec l'en-tête officiel :
- *   - Maternelle/Primaire : "Ministère des Enseignements Maternel et Primaire"
- *   - Secondaire : "Ministère de l'Enseignement Secondaire, de la Formation
- *     Technique et Professionnelle, de la Reconversion et de l'Insertion des Jeunes"
+ * Génère des PDF de listes d'élèves par classe avec l'en-tête officiel du
+ * PAYS de l'école tenante (⭐ Batch 212 — DocumentHeaderService,
+ * tenant.countryId → countries ; plus de ministères béninois codés en dur) :
+ *   - Maternelle/Primaire : ministère de tutelle PRIMAIRE du pays
+ *   - Secondaire : ministère de tutelle SECONDAIRE du pays
  *
  * ⭐ Deux modes de génération :
  *   - 'physical' (défaut) : regroupe par classe PHYSIQUE (Class, table `classes`).
@@ -24,6 +25,8 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
 import { PuppeteerPoolService } from '../../common/services/puppeteer-pool.service';
 import { ConfigService } from '@nestjs/config';
+// ⭐ Batch 212 — en-têtes officiels par pays (République + ministère × palier)
+import { DocumentHeaderService, DocumentHeader } from '../../common/services/document-header.service';
 // ⭐ 2026-11-13 — Identité secondaire (écoles combinées) : helper partagé
 //    d'override du branding pour les documents du niveau SECONDAIRE.
 import {
@@ -46,7 +49,23 @@ export class ClassListPdfService {
     private readonly prisma: PrismaService,
     private readonly puppeteerPool: PuppeteerPoolService,
     private readonly configService: ConfigService,
+    private readonly docHeader: DocumentHeaderService, // ⭐ Batch 212 — en-têtes par pays
   ) {}
+
+  /**
+   * ⭐ Batch 212 — résout les DEUX en-têtes du pays (paliers primaire +
+   *    secondaire) pour choisir selon le niveau de CHAQUE classe dans les
+   *    PDF globaux (DocumentHeaderService — cache 5 min).
+   */
+  private async resolveDocumentHeaders(
+    tenantId: string,
+  ): Promise<{ primary: DocumentHeader; secondary: DocumentHeader }> {
+    const [primary, secondary] = await Promise.all([
+      this.docHeader.getDocumentHeader(tenantId, 'PRIMARY'),
+      this.docHeader.getDocumentHeader(tenantId, 'SECONDARY'),
+    ]);
+    return { primary, secondary };
+  }
 
   /**
    * Génère le PDF de la liste d'élèves d'une classe.
@@ -87,9 +106,12 @@ export class ClassListPdfService {
     }
 
     // 4. Construire le HTML
+    // ⭐ Batch 212 — en-tête du pays (palier selon le niveau de la classe)
+    const headers212 = await this.resolveDocumentHeaders(tenantId);
     const html = this.buildHtml({
       className: ctx.className,
       classNameSubtitle: ctx.classNameSubtitle,
+      header: isSecondary ? headers212.secondary : headers212.primary,
       schoolName: branding.schoolName,
       schoolLogo: branding.schoolLogo,
       schoolAddress: branding.schoolAddress,
@@ -184,6 +206,8 @@ export class ClassListPdfService {
     // 3. Récupérer le branding
     let branding = await this.getTenantBranding(tenantId);
     const isSecondary = schoolLevelCode.includes('SECONDAIRE');
+    // ⭐ Batch 212 — en-têtes du pays (primaire + secondaire)
+    const headers212 = await this.resolveDocumentHeaders(tenantId);
 
     // ⭐ 2026-11-13 — Identité secondaire : document du niveau SECONDAIRE →
     //    overlay de l'identité (nom/contacts/logo) si configurée. Overlay
@@ -220,6 +244,8 @@ export class ClassListPdfService {
       const bodyContent = this.buildBodyContent({
         className: ac.name,
         classNameSubtitle: `Classe officielle — ${enrollments.length} élève(s)`,
+        // ⭐ Batch 212 — en-tête du pays (palier selon le niveau)
+        header: isSecondary ? headers212.secondary : headers212.primary,
         schoolName: branding.schoolName,
         schoolLogo: branding.schoolLogo,
         schoolAddress: branding.schoolAddress,
@@ -324,6 +350,10 @@ ${allHtml.map((body) => `<div class="class-section">${body}</div>`).join('\n')}
     //    confondus) → identité par défaut (maternelle/primaire), PAS
     //    d'overlay — exigence produit.
     const branding = await this.getTenantBranding(tenantId);
+    // ⭐ Batch 212 — en-têtes du pays (primaire + secondaire) : le niveau
+    //    étant mixte dans un PDF global, on résout les DEUX paliers et on
+    //    choisit selon le niveau de CHAQUE classe dans la boucle.
+    const headers212 = await this.resolveDocumentHeaders(tenantId);
     const academicYear = await this.prisma.academicYear.findFirst({
       where: { id: academicYearId, tenantId },
     });
@@ -346,6 +376,8 @@ ${allHtml.map((body) => `<div class="class-section">${body}</div>`).join('\n')}
       const bodyContent = this.buildBodyContent({
         className: ac.name,
         classNameSubtitle: `Classe officielle — ${enrollments.length} élève(s)`,
+        // ⭐ Batch 212 — en-tête du pays selon le niveau de la classe
+        header: isSecondary ? headers212.secondary : headers212.primary,
         schoolName: branding.schoolName,
         schoolLogo: branding.schoolLogo,
         schoolAddress: branding.schoolAddress,
@@ -440,6 +472,10 @@ ${allHtml.map((body) => `<div class="class-section">${body}</div>`).join('\n')}
     //    tous niveaux) → identité par défaut (maternelle/primaire), PAS
     //    d'overlay — exigence produit.
     const branding = await this.getTenantBranding(tenantId);
+    // ⭐ Batch 212 — en-têtes du pays (primaire + secondaire) : le niveau
+    //    étant mixte dans un PDF global, on choisit selon le niveau de
+    //    CHAQUE section dans la boucle.
+    const headers212 = await this.resolveDocumentHeaders(tenantId);
     const academicYear = await this.prisma.academicYear.findFirst({
       where: { id: academicYearId, tenantId },
     });
@@ -466,6 +502,8 @@ ${allHtml.map((body) => `<div class="class-section">${body}</div>`).join('\n')}
       const bodyContent = this.buildBodyContent({
         className: cls.name,
         classNameSubtitle: `${subtitle} — ${enrollments.length} élève(s)`,
+        // ⭐ Batch 212 — en-tête du pays selon le niveau de la section
+        header: isSecondary ? headers212.secondary : headers212.primary,
         schoolName: branding.schoolName,
         schoolLogo: branding.schoolLogo,
         schoolAddress: branding.schoolAddress,
@@ -734,6 +772,8 @@ ${allHtml.map((body) => `<div class="class-section">${body}</div>`).join('\n')}
   private buildHtml(data: {
     className: string;
     classNameSubtitle?: string;
+    /** ⭐ Batch 212 — en-tête du pays de l'école (République + drapeau + ministère). */
+    header: DocumentHeader;
     schoolName: string;
     schoolLogo?: string | null;
     schoolAddress?: string | null;
@@ -846,6 +886,8 @@ ${this.buildBodyContent(data)}
   private buildBodyContent(data: {
     className: string;
     classNameSubtitle?: string;
+    /** ⭐ Batch 212 — en-tête du pays de l'école (République + drapeau + ministère). */
+    header: DocumentHeader;
     schoolName: string;
     schoolLogo?: string | null;
     schoolAddress?: string | null;
@@ -863,13 +905,13 @@ ${this.buildBodyContent(data)}
     }>;
     pageBreakAfter?: boolean;
   }): string {
-    const ministry = data.isSecondary
-      ? `Ministère de l'Enseignement Secondaire, de la Formation Technique et Professionnelle, de la Reconversion et de l'Insertion des Jeunes`
-      : `Ministère des Enseignements Maternel et Primaire`;
+    // ⭐ Batch 212 — ministère de tutelle du PAYS de l'école tenante, palier
+    //    selon le niveau de la classe (résolu par le DocumentHeaderService
+    //    dans les méthodes appelantes) — plus de libellés béninois en dur.
+    const ministry = data.header.ministry;
 
-    // Drapeau du Bénin en SVG data URL (vert | jaune/rouge)
-    const beninFlagSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40" viewBox="0 0 75 50"><rect width="30" height="50" fill="#008751"/><rect x="30" width="45" height="25" fill="#FCD116"/><rect x="30" y="25" width="45" height="25" fill="#E8112D"/></svg>`;
-    const beninFlag = `data:image/svg+xml;base64,${Buffer.from(beninFlagSvg).toString('base64')}`;
+    // ⭐ Batch 212 — drapeau du pays de l'école (data-URL du service central)
+    const flagDataUrl = data.header.flagDataUrl;
 
     // Logo de l'école à droite (si disponible, sinon initiales)
     const schoolLogoBlock = data.schoolLogo
@@ -905,10 +947,10 @@ ${this.buildBodyContent(data)}
     <table class="header-table">
       <tr>
         <td class="header-left">
-          <img src="${beninFlag}" alt="Drapeau du Bénin" style="width:50px;height:34px;" />
+          <img src="${flagDataUrl}" alt="Drapeau" style="width:50px;height:34px;" />
         </td>
         <td class="header-center">
-          <div class="republique">République du Bénin</div>
+          <div class="republique">${data.header.republicLabel}</div>
           <div class="divider"><div class="divider-line"></div><div class="divider-diamond"></div><div class="divider-line"></div></div>
           <div class="ministere">${ministry}</div>
           <div class="divider"><div class="divider-line"></div><div class="divider-diamond"></div><div class="divider-line"></div></div>

@@ -140,28 +140,40 @@ export class TenantSuspensionGuard implements CanActivate {
 
     let suspended = false;
     try {
+      // ⭐ 2026-12-04 (batch 211) — CORRECTIF CRITIQUE : le champ de relation
+      //    sur Tenant s'appelle « helmSubscriptions » (avec S) ; la garde
+      //    interrogeait « helmSubscription » → PrismaClientValidationError à
+      //    CHAQUE vérification → captée par le catch ci-dessous → fail-open
+      //    → la garde n'a JAMAIS bloqué la moindre écriture en production
+      //    (découvert par l'E2E lecture seule : 42/42 écritures passées sur
+      //    une école suspendue). Query corrigée + sources séparées.
       const tenant = await this.prisma.tenant.findUnique({
         where: { id: tenantId },
         select: {
           status: true,
           subscriptionStatus: true,
-          helmSubscription: { select: { status: true } },
+          helmSubscriptions: { select: { status: true } },
         },
       });
       if (!tenant) {
         suspended = false;
       } else {
+        const helmStatus = tenant.helmSubscriptions?.status;
         suspended =
           tenant.status === 'suspended' ||
           tenant.subscriptionStatus === 'SUSPENDED' ||
           tenant.subscriptionStatus === 'BLOCKED' ||
-          tenant.helmSubscription?.status === 'SUSPENDED' ||
-          tenant.helmSubscription?.status === 'BLOCKED';
+          helmStatus === 'SUSPENDED' ||
+          helmStatus === 'BLOCKED';
       }
     } catch (err: any) {
       // Fail-open : en cas d'erreur DB on ne bloque pas (les autres guards
-      // valident déjà l'authentification et le contexte).
-      this.logger.warn(`Suspension check failed for tenant ${tenantId}: ${err?.message}`);
+      // valident déjà l'authentification et le contexte). ⚠️ journalisé en
+      // ERROR (visible Railway) — un fail-open silencieux désactiverait la
+      // lecture seule sans personne ne s'en aperçoive (c'est arrivé).
+      this.logger.error(
+        `Suspension check FAILED (fail-open) tenant ${tenantId}: ${err?.message}`,
+      );
       return false;
     }
 

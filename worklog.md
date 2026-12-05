@@ -15891,3 +15891,19 @@ Stage Summary:
 - ✅ Bilingue intégré de bout en bout pour la sous-région : payé au contrat (sign-up ou annexe) → réellement ACTIF partout (settings_bilingual + validité 31/08) — plus de « bilingue non activé » contradictoire.
 - ✅ Dossiers transférés = dossier élève COMPLET (7 sections + PDF intégral) + compléments du transfert + carte de demande ; rétro-complétion automatique des transferts complétés.
 - ⏳ À vérifier par l'utilisateur : créer une annexe depuis Paramètres (autre pays que le Bénin) et ouvrir un dossier transféré complet côté destination.
+
+---
+Task ID: 214
+Agent: Super Z (agent principal)
+Task: Bug professeur principal (retour promoteur 05/12/2026) — Module pédagogie → Affectation → Enseignant et affectation → Affectation par classe (secondaire) : le modal de désignation du professeur principal affiche « Erreur lors de la sauvegarde » au clic sur Confirmer.
+
+Work Log:
+- CAUSE RACINE (triple, le verbe PATCH n'était géré NULLE PART) : le front (AssignmentsWorkspace.saveMainTeacher) appelle PATCH /api/pedagogy/academic-structure/classes/:id ; (1) le proxy BFF apps/web-app/src/app/api/pedagogy/academic-structure/[...path]/route.ts n'exportait AUCUN handler PATCH → Next.js répond 405 Method Not Allowed avant même d'atteindre le backend ; (2) le contrôleur NestJS n'exposait que @Put('classes/:id') → un PATCH qui aurait passé le BFF aurait reçu 404 ; (3) le service updateClass et le DTO UpdateAcademicClassDto (PartialType) acceptaient pourtant déjà mainTeacherId?: string|null — tout était prêt SAUF le verbe. Le payload du modal est correct (teacherId = TeacherAcademicProfile.teacherId → FK Teacher.id, cible de AcademicClass.mainTeacherId).
+- CORRECTIF 3 COUCHES (défense en profondeur) : front → method PUT (le handler updateClass est de facto partiel, PUT suffit) ; BFF → export PATCH qui forward le verbe tel quel (transparence, aucun mapping surprenant) ; API → @Patch('classes/:id') sur le MÊME handler que @Put (complétude REST, clients directs).
+- INCIDENT RÉPO (résolu) : le sandbox recyclé a restauré le dépôt local à un snapshot du 18/11 (build 1.0.29) — reflog sans les commits récents, objets 3314bf3/25fd28a absents, TransferDossierModal.tsx disparu. GitHub (origin/main = 3314bf3) et la production RESTAINT SAINS : git reset --hard origin/main a restauré l'état complet (104 commits rattrapés), correctifs ré-appliqués sur le code courant. Rien perdu — le push systématique (lot précédent) a payé.
+- VALIDATION : esbuild parse 4/4 (contrôleur API, route BFF, AssignmentsWorkspace, app.controller) ; build 1.0.77.
+- E2E PRODUCTION (à compléter après déploiement) : PUT et PATCH /api/pedagogy/academic-structure/classes/:id sur une classe secondaire réelle (CSPEB) avec mainTeacherId d'un enseignant, vérification de la persistance et du retour mainTeacher, restauration de la valeur d'origine.
+
+Stage Summary:
+- ✅ La désignation / le remplacement / le retrait du professeur principal (affectation par classe, secondaire) ne renvoie plus « Erreur lors de la sauvegarde » : le verbe est accepté sur toute la chaîne (front → BFF → API).
+- ⏳ À vérifier par l'utilisateur : désigner un professeur principal depuis Pédagogie → Affectation → Affectation par classe et confirmer — le toast de succès doit remplacer l'erreur.

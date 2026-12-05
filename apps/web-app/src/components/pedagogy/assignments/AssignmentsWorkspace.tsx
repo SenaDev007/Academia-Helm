@@ -397,7 +397,11 @@ export default function AssignmentsWorkspace() {
     setMainTeacherSaving(true);
     try {
       const res = await fetch(`/api/pedagogy/academic-structure/classes/${selectedOfficialClass.id}`, {
-        method: 'PATCH',
+        // ⭐ FIX lot 214 (2026-12-05) : l'endpoint n'accepte que PUT (contrôleur
+        //    academic-structure-prisma.controller.ts) et le proxy BFF n'exportait
+        //    pas de handler PATCH → 405 avant même le backend → « Erreur lors de
+        //    la sauvegarde » à la désignation du professeur principal (secondaire).
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({ mainTeacherId: teacherId }),

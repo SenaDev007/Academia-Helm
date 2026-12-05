@@ -9,6 +9,7 @@ import {
   Get,
   Post,
   Put,
+  Patch,
   Delete,
   Body,
   Param,
@@ -178,6 +179,7 @@ export class AcademicStructurePrismaController {
   }
 
   @Put('classes/:id')
+  @Patch('classes/:id') // ⭐ FIX lot 214 : même handler — le verbe PATCH (modal professeur principal) renvoyait 404/405 selon la couche
   async updateClass(
     @Param('id') id: string,
     @TenantId() tenantId: string,

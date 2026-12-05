@@ -82,6 +82,22 @@ export async function PUT(
   return forward(request, path ?? [], 'PUT');
 }
 
+/**
+ * ⭐ FIX lot 214 (2026-12-05) — PATCH avant absent : toute requête PATCH vers
+ *    ce module (ex. désignation du professeur principal, affectation par
+ *    classe) renvoyait 405 Method Not Allowed AVANT d'atteindre le backend,
+ *    d'où « Erreur lors de la sauvegarde ». Le handler forward PATCH tel quel
+ *    vers NestJS (le contrôleur API expose désormais aussi @Patch sur
+ *    classes/:id).
+ */
+export async function PATCH(
+  request: NextRequest,
+  { params }: { params: Promise<{ path: string[] }> }
+) {
+  const { path } = await params;
+  return forward(request, path ?? [], 'PATCH');
+}
+
 export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ path: string[] }> }

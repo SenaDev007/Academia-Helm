@@ -32,6 +32,18 @@ export class LoginDto {
   @IsString()
   tenant_id?: string;
 
+  /**
+   * ⭐ LOT 215 — sous-domaine école envoyé par le frontend (LoginPage).
+   *    Accepté pour compatibilité (le BFF le retire, mais un appel DIRECT à
+   *    l'API — script, mobile natif, intégration — recevait une 400
+   *    « property tenantSubdomain should not exist »). Sert de fallback pour
+   *    résoudre le tenant quand tenant_id est absent (resolveTenantId gère
+   *    UUID **et** slug).
+   */
+  @IsOptional()
+  @IsString()
+  tenantSubdomain?: string;
+
   @IsOptional()
   @IsEnum(PortalType)
   portal_type?: PortalType;

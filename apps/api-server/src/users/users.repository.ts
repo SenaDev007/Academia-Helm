@@ -71,7 +71,13 @@ export class UsersRepository {
   async updateLastLogin(id: string): Promise<void> {
     await this.prisma.user.update({
       where: { id },
-      data: { lastLogin: new Date() },
+      data: {
+        lastLogin: new Date(),
+        // ⭐ LOT 215 — purge du mot de passe temporaire RH après une connexion
+        //    réussie : le compte est « utilisé », un futur renvoi d'identifiants
+        //    regénérera un nouveau mot de passe.
+        tempPassword: null,
+      },
     });
   }
 

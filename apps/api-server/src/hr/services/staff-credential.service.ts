@@ -282,15 +282,25 @@ export class StaffCredentialService {
         username = staff.email.trim().toLowerCase();
       }
 
+      // ⭐ LOT 215 — identifiant affiché dans l'email selon le PORTAIL du rôle
+      //    (voir generateOrRegenerateCredentials) : portail ÉCOLE → adresse
+      //    email ; portail ENSEIGNANT → matricule.
+      const normalizedEmail = staff.email.trim().toLowerCase();
+      const isSchoolPortal = portal === Portal.ECOLE;
+      const mainIdentifier = isSchoolPortal ? normalizedEmail : username;
+
       // 5. Générer un mot de passe temporaire sécurisé
       const tempPassword = this.generateSecurePassword(await this.loadPasswordPolicy(tenantId));
       const hashedPassword = await bcrypt.hash(tempPassword, 10);
 
       // 6. Créer l'utilisateur dans la base
+      //    ⭐ tempPassword stockée → un renvoi ultérieur (compte jamais
+      //    connecté) ré-enverra CE MÊME mot de passe (ré-envoi convergent).
       const user = await this.prisma.user.create({
         data: {
           email: staff.email.trim().toLowerCase(),
           passwordHash: hashedPassword,
+          tempPassword,
           firstName: staff.firstName || '',
           lastName: staff.lastName || '',
           role: userRole,
@@ -329,7 +339,7 @@ export class StaffCredentialService {
           to: staff.email.trim().toLowerCase(),
           staffFirstName: staff.firstName || '',
           staffLastName: staff.lastName || '',
-          username,
+          username: mainIdentifier,
           password: tempPassword,
           userRole,
           portal,
@@ -339,6 +349,16 @@ export class StaffCredentialService {
           schoolLevel: staff.schoolLevel?.name || null,
           tenantId,
           staffId,
+          // ⭐ LOT 215 — double casquette (enseignant + affectation admin) :
+          //    le portail indiqué est ÉCOLE (identifiant = email) mais la
+          //    personne enseigne aussi → section portail enseignant (matricule).
+          hasTeacherPortal: isSchoolPortal && isTeacher,
+          teacherMatricule: isTeacher
+            ? (staff.tenantMatricule || staff.globalMatricule || staff.employeeNumber || '')
+            : '',
+          teacherPortalUrl: isSchoolPortal && isTeacher
+            ? `${loginUrl}/login?portal=teacher`.replace(/\/login\/login\?/, '/login?')
+            : '',
         });
         emailSent = true;
         this.logger.log(`📧 Credential email sent to ${staff.email}`);
@@ -467,14 +487,30 @@ export class StaffCredentialService {
             },
           })
         : null;
-      const hasTeacherProfile = !isTeacher && !!teacherProfile;
+      // ⭐ LOT 215 — accès Portail Enseignant : le staff EST enseignant
+      //    (roleType=TEACHER → identifiant = matricule) OU possède un profil
+      //    Teacher actif (cumul admin + enseignement). Dans les deux cas, quand
+      //    son rôle plateforme est administratif (portail ÉCOLE), l'email doit
+      //    donner LES DEUX identifiants : email (portail école) + matricule
+      //    (portail enseignant) — même mot de passe.
+      const hasTeacherPortalAccess = isTeacher || !!teacherProfile;
       const teacherMatricule = isTeacher
         ? (staff.tenantMatricule || staff.globalMatricule || staff.employeeNumber || '')
         : (teacherProfile?.matricule || '');
 
-      // 5. Générer un mot de passe temporaire sécurisé et le hasher
-      const tempPassword = this.generateSecurePassword(await this.loadPasswordPolicy(tenantId));
-      const hashedPassword = await bcrypt.hash(tempPassword, 10);
+      // ⭐ LOT 215 — identifiant principal selon le PORTAIL du rôle plateforme :
+      //    - Portail ÉCOLE (rôle administratif, y compris double casquette)
+      //        → identifiant = ADRESSE EMAIL (ce que loginSchool/auth login
+      //          acceptent nativement ; le matricule est aussi accepté depuis
+      //          le fix 215 du portail école, mais l'email reste la référence).
+      //    - Portail ENSEIGNANT (enseignant pur)
+      //        → identifiant = MATRICULE.
+      //    L'ancien comportement affichait « Matricule » dès que roleType=TEACHER
+      //    MÊME quand le portail indiqué était « Portail École » → la personne
+      //    tapait son matricule sur un formulaire « Email » → 401 systématique.
+      const isSchoolPortal = portal === Portal.ECOLE;
+      const mainIdentifier = isSchoolPortal ? normalizedEmail : username;
+      const loginLabel = isSchoolPortal ? 'Adresse email' : 'Matricule';
 
       // 6. Chercher si un user existe déjà avec cet email
       //    ⭐ NOTE : l'email est globalement unique (contrainte @unique sur User.email),
@@ -483,9 +519,100 @@ export class StaffCredentialService {
         where: { email: normalizedEmail },
       });
 
+      // 5. Mot de passe temporaire — ⭐ LOT 215 : RÉ-ENVOI CONVERGENT.
+      //    Si le compte n'a JAMAIS été utilisé (aucune connexion) et que le
+      //    mot de passe temporaire stocké correspond toujours au hash actif,
+      //    on RÉ-ENVOIE LE MÊME mot de passe au lieu d'en générer un nouveau.
+      //    → Tous les emails déjà reçus restent valides jusqu'à la première
+      //      connexion réussie : fin de la boucle « je renvoie les identifiants
+      //      → l'email précédent ne marche plus » (5 renvois le 2026-12-05).
+      //    tempPassword est vidée au premier login réussi (updateLastLogin) et
+      //    à toute réinitialisation de mot de passe → jamais exposée après usage.
+      let passwordUnchanged = false;
+      let tempPassword: string;
+      const storedTemp = (existingUser as any)?.tempPassword as string | null | undefined;
+      const neverUsed = !!existingUser && !existingUser.lastLogin;
+      if (neverUsed && storedTemp && existingUser.passwordHash) {
+        const stillMatches = await bcrypt
+          .compare(storedTemp, existingUser.passwordHash)
+          .catch(() => false);
+        if (stillMatches) {
+          tempPassword = storedTemp;
+          passwordUnchanged = true;
+          this.logger.log(`[generateOrRegenerate] ${normalizedEmail} : compte jamais utilisé → RÉ-ENVOI du même mot de passe (pas de rotation)`);
+        }
+      }
+      if (!passwordUnchanged) {
+        tempPassword = this.generateSecurePassword(await this.loadPasswordPolicy(tenantId));
+      }
+      const hashedPassword = await bcrypt.hash(tempPassword, 10);
+
       let userId: string;
       let action: 'created' | 'updated';
       let tenantTransferred = false;
+
+      // 7. Récupérer les infos du tenant pour l'email (nom, sous-domaine) —
+      //    nécessaire AVANT l'envoi (le chemin « mise à jour » envoie l'email
+      //    AVANT d'écrire le nouveau hash, voir ci-dessous).
+      const tenant = await this.prisma.tenant.findFirst({
+        where: { id: tenantId },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          subdomain: true,
+          schoolSettings: { select: { phone: true, email: true, address: true } },
+        },
+      });
+
+      const schoolSubdomain = tenant?.subdomain || tenant?.slug || '';
+      const schoolName = tenant?.name || 'Academia Helm';
+      const schoolLogoUrl = null;
+      const baseDomain = process.env.APP_PUBLIC_URL || process.env.FRONTEND_URL || 'https://academiahelm.com';
+
+      // Construire l'URL de connexion
+      let loginUrl: string;
+      if (schoolSubdomain) {
+        const domain = baseDomain.replace(/^https?:\/\//, '');
+        loginUrl = `https://${schoolSubdomain}.${domain}/login`;
+      } else {
+        loginUrl = `${baseDomain}/login`;
+      }
+
+      // 8. Paramètres de l'email d'identifiants (communs aux deux chemins)
+      const credentialEmailParams = {
+        to: normalizedEmail,
+        staffFirstName: staff.firstName || '',
+        staffLastName: staff.lastName || '',
+        username: mainIdentifier,
+        password: tempPassword,
+        userRole,
+        portal,
+        schoolName,
+        loginUrl,
+        isTeacher,
+        schoolLevel: staff.schoolLevel?.name || null,
+        logoUrl: schoolLogoUrl,
+        schoolContacts: tenant?.schoolSettings
+          ? {
+              phone: tenant.schoolSettings.phone || null,
+              email: tenant.schoolSettings.email || null,
+              address: tenant.schoolSettings.address || null,
+            }
+          : null,
+        isRegeneration: !!existingUser,
+        passwordUnchanged,
+        tenantId,
+        staffId,
+        // ⭐ Portail enseignant : section supplémentaire quand le personnel
+        //    enseigne ET a un portail école (double casquette) — le matricule
+        //    y est donné pour la connexion au portail enseignant.
+        hasTeacherPortal: isSchoolPortal && hasTeacherPortalAccess,
+        teacherMatricule,
+        teacherPortalUrl: isSchoolPortal && hasTeacherPortalAccess
+          ? loginUrl.replace('/login', '/login?portal=teacher')
+          : '',
+      };
 
       if (existingUser) {
         // ⭐ FIX CROSS-TENANT (bug « Utilisateur associé non trouvé » du portail
@@ -504,11 +631,47 @@ export class StaffCredentialService {
           );
         }
 
+        // ⭐ LOT 215 — EMAIL D'ABORD, écriture ensuite :
+        //    l'ancien ordre (update hash PUIS envoi) faisait qu'un échec d'envoi
+        //    (quota fournisseur…) laissait la base avec un mot de passe que
+        //    PERSONNE ne connaît — l'email précédent, lui, était déjà invalide
+        //    (cas réel : log FAILED du 2026-12-05 13:27 → verrouillage total).
+        //    Désormais, si l'envoi échoue, on NE TOUCHE PAS au compte : le mot
+        //    de passe précédent reste valable.
+        let emailSent = false;
+        let emailError: string | undefined;
+        try {
+          await this.sendCredentialEmail(credentialEmailParams);
+          emailSent = true;
+          this.logger.log(`📧 Credential email sent to ${normalizedEmail}${passwordUnchanged ? ' (identifiants inchangés — ré-envoi)' : ''}`);
+        } catch (emailErr: any) {
+          emailError = emailErr?.message || 'Erreur inconnue lors de l\'envoi de l\'email';
+          this.logger.error(`Failed to send credential email to ${normalizedEmail}: ${emailError} — mot de passe existant CONSERVÉ (aucune écriture)`);
+        }
+
+        if (!emailSent) {
+          return {
+            success: false,
+            message:
+              `L'email n'a PAS pu être envoyé à ${normalizedEmail}. ` +
+              (emailError ? `Cause : ${emailError}. ` : '') +
+              'AUCUN changement n\'a été appliqué : le mot de passe actuel du compte reste valable. ' +
+              'Réessayez plus tard (le fournisseur d\'emails a peut-être atteint son quota quotidien).',
+            userId: existingUser.id,
+            username: mainIdentifier,
+            email: normalizedEmail,
+            emailSent: false,
+            emailError,
+          };
+        }
+
         // ── Mise à jour du passwordHash (et du rôle / tenant / statut si nécessaire) ──
         await this.prisma.user.update({
           where: { id: existingUser.id },
           data: {
-            passwordHash: hashedPassword,
+            // ⭐ RÉ-ENVOI inchangé : hash et tempPassword déjà corrects — on ne
+            //    les réécrit pas (et on n'invalide rien).
+            ...(passwordUnchanged ? {} : { passwordHash: hashedPassword, tempPassword }),
             role: userRole,
             // ⭐ Toujours rattacher au tenant du staff (et non garder l'ancien)
             tenantId,
@@ -520,13 +683,16 @@ export class StaffCredentialService {
         });
         userId = existingUser.id;
         action = 'updated';
-        this.logger.log(`🔐 User updated: ${userId} (${normalizedEmail}) — password reset by admin${triggeredByUserId ? ` (${triggeredByUserId})` : ''}${tenantTransferred ? ' [tenant réassigné]' : ''}`);
+        this.logger.log(`🔐 User updated: ${userId} (${normalizedEmail}) — password ${passwordUnchanged ? 'INCHANGÉ (ré-envoi)' : 'reset'} by admin${triggeredByUserId ? ` (${triggeredByUserId})` : ''}${tenantTransferred ? ' [tenant réassigné]' : ''}`);
       } else {
         // ── Création d'un nouvel user ──
+        //    tempPassword stocké → un renvoi ultérieur (compte jamais connecté)
+        //    ré-enverra CE MÊME mot de passe au lieu d'en générer un autre.
         const newUser = await this.prisma.user.create({
           data: {
             email: normalizedEmail,
             passwordHash: hashedPassword,
+            tempPassword,
             firstName: staff.firstName || '',
             lastName: staff.lastName || '',
             role: userRole,
@@ -537,103 +703,54 @@ export class StaffCredentialService {
         userId = newUser.id;
         action = 'created';
         this.logger.log(`✅ User created: ${userId} (${normalizedEmail}) with role ${userRole}`);
+
+        // Email APRÈS la création (le compte doit exister) — échec non bloquant
+        // mais message honnête (le mot de passe n'est connu de personne).
+        try {
+          await this.sendCredentialEmail(credentialEmailParams);
+          this.logger.log(`📧 Credential creation email sent to ${normalizedEmail}`);
+        } catch (emailErr: any) {
+          const emailError = emailErr?.message || 'Erreur inconnue lors de l\'envoi de l\'email';
+          this.logger.error(`Failed to send credential email to ${normalizedEmail}: ${emailError}`);
+          return {
+            success: true,
+            message:
+              `Identifiants générés avec succès, MAIS l'email n'a PAS pu être envoyé à ${normalizedEmail}. ` +
+              `Cause : ${emailError}. ` +
+              'Le mot de passe a été changé — la personne ne le connaît pas. Réessayez l\'envoi plus tard ' +
+              '(le bouton reste utilisable : tant que la personne ne s\'est pas connectée, le MÊME mot de passe sera renvoyé).',
+            userId,
+            username: mainIdentifier,
+            email: normalizedEmail,
+            emailSent: false,
+            emailError,
+          };
+        }
       }
 
-      // 7. Récupérer les infos du tenant pour l'email (nom, sous-domaine, logo)
-      const tenant = await this.prisma.tenant.findFirst({
-        where: { id: tenantId },
-        select: {
-          id: true,
-          name: true,
-          slug: true,
-          subdomain: true,
-        },
-      });
-
-      const schoolSubdomain = tenant?.subdomain || tenant?.slug || '';
-      const schoolName = tenant?.name || 'Academia Helm';
-      const schoolLogoUrl = null;
-      const baseDomain = process.env.APP_PUBLIC_URL || process.env.FRONTEND_URL || 'https://academiahelm.com';
-
-      // Construire l'URL de connexion
-      let loginUrl: string;
-      if (schoolSubdomain) {
-        const domain = baseDomain.replace(/^https?:\/\//, '');
-        loginUrl = `https://${schoolSubdomain}.${domain}/login`;
-      } else {
-        loginUrl = `${baseDomain}/login`;
-      }
-
-      // 8. Envoyer l'email avec les credentials (même si l'user existait déjà — c'est une régénération)
-      let emailSent = false;
-      let emailError: string | undefined;
-      try {
-        await this.sendCredentialEmail({
-          to: normalizedEmail,
-          staffFirstName: staff.firstName || '',
-          staffLastName: staff.lastName || '',
-          username,
-          password: tempPassword,
-          userRole,
-          portal,
-          schoolName,
-          loginUrl,
-          isTeacher,
-          schoolLevel: staff.schoolLevel?.name || null,
-          logoUrl: schoolLogoUrl,
-          schoolContacts: tenant?.schoolSettings
-            ? {
-                phone: tenant.schoolSettings.phone || null,
-                email: tenant.schoolSettings.email || null,
-                address: tenant.schoolSettings.address || null,
-              }
-            : null,
-          isRegeneration: action === 'updated',
-          tenantId,
-          staffId,
-          // ⭐ Si le personnel a aussi un profil enseignant, on inclut les
-          // identifiants du portail enseignant dans le même email.
-          hasTeacherProfile,
-          teacherMatricule,
-          teacherPortalUrl: hasTeacherProfile ? loginUrl.replace('/login', '/login?portal=teacher') : '',
-        });
-        emailSent = true;
-        this.logger.log(`📧 Credential ${action === 'updated' ? 'reset' : 'creation'} email sent to ${normalizedEmail}${hasTeacherProfile ? ' (includes teacher portal credentials)' : ''}`);
-      } catch (emailErr: any) {
-        emailError = emailErr?.message || 'Erreur inconnue lors de l\'envoi de l\'email';
-        this.logger.error(`Failed to send credential email to ${normalizedEmail}: ${emailError}`);
-        // Non-blocking — les credentials sont créés/mis à jour même si l'email échoue
-      }
-
-      const messageParts = [`Identifiants ${action === 'updated' ? 'régénérés' : 'générés'} et envoyés par email à ${normalizedEmail}`];
-      if (hasTeacherProfile) {
+      // 9. Message de retour — ⭐ LOT 215 : ici, l'email a TOUJOURS été envoyé
+      //    avec succès (les échecs sont gérés dans chaque branche ci-dessus).
+      const messageParts = [
+        passwordUnchanged
+          ? `Identifiants RÉ-ENVOYÉS à ${normalizedEmail} — inchangés tant que la personne ne s'est pas connectée (les emails précédents restent valables)`
+          : `Identifiants ${action === 'updated' ? 'régénérés' : 'générés'} et envoyés par email à ${normalizedEmail}`,
+      ];
+      if (isSchoolPortal && hasTeacherPortalAccess) {
         messageParts.push(`+ identifiants portail enseignant (matricule: ${teacherMatricule})`);
       }
       if (tenantTransferred) {
         messageParts.push('— le compte existait dans un autre établissement : il a été rattaché à votre école');
       }
 
-      // ⭐ Message honnête quand l'email échoue : le mot de passe a bien été
-      //    régénéré, mais la personne ne le recevra PAS. On inclut la cause
-      //    exacte (ex: « You have reached your daily email sending quota. »)
-      //    pour que l'admin sache qu'il faut réessayer plus tard.
-      const emailFailedMessage =
-        `Identifiants ${action === 'updated' ? 'régénérés' : 'générés'} avec succès, MAIS l'email n'a PAS pu être envoyé à ${normalizedEmail}. ` +
-        (emailError ? `Cause : ${emailError}. ` : '') +
-        'Le mot de passe a été changé — la personne ne le connaît pas. Réessayez l\'envoi plus tard (le bouton reste utilisable) ou transmettez-lui les identifiants par un autre canal.';
-
       return {
         success: true,
-        message: emailSent
-          ? messageParts.join(' ')
-          : emailFailedMessage,
+        message: messageParts.join(' '),
         userId,
-        username,
+        username: mainIdentifier,
         email: normalizedEmail,
-        emailSent,
-        emailError,
-        hasTeacherProfile,
-        teacherMatricule: hasTeacherProfile ? teacherMatricule : undefined,
+        emailSent: true,
+        hasTeacherProfile: isSchoolPortal && hasTeacherPortalAccess,
+        teacherMatricule: isSchoolPortal && hasTeacherPortalAccess ? teacherMatricule : undefined,
       };
     } catch (error: any) {
       this.logger.error(`Error generating credentials for staff ${staffId}: ${error?.message}`);
@@ -773,9 +890,12 @@ export class StaffCredentialService {
     logoUrl?: string | null;
     schoolContacts?: { phone?: string | null; email?: string | null; address?: string | null } | null;
     isRegeneration?: boolean;
+    /** ⭐ LOT 215 — true si le mot de passe ré-envoyé est IDENTIQUE (compte jamais connecté) */
+    passwordUnchanged?: boolean;
     tenantId?: string;
     staffId?: string;
-    hasTeacherProfile?: boolean;
+    /** ⭐ LOT 215 — section « Portail Enseignant » (double casquette) dans l'email */
+    hasTeacherPortal?: boolean;
     teacherMatricule?: string;
     teacherPortalUrl?: string;
   }): Promise<void> {
@@ -792,16 +912,20 @@ export class StaffCredentialService {
       isTeacher,
       schoolLevel,
       isRegeneration = false,
+      passwordUnchanged = false,
       tenantId,
       staffId,
-      hasTeacherProfile = false,
+      hasTeacherPortal = false,
       teacherMatricule = '',
       teacherPortalUrl = '',
     } = params;
 
     const roleLabel = ROLE_LABELS[userRole] || userRole;
     const portalLabel = PORTAL_LABELS[portal] || 'Portail École';
-    const loginLabel = isTeacher ? 'Matricule' : 'Adresse email';
+    // ⭐ LOT 215 — le libellé du champ suit le PORTAIL : École → adresse email,
+    //    Enseignant → matricule. (L'ancien code affichait « Matricule » pour
+    //    tout staff roleType=TEACHER, même quand le portail indiqué était l'école.)
+    const loginLabel = portal === Portal.ECOLE ? 'Adresse email' : 'Matricule';
 
     // ─── Récupérer le branding complet du tenant ──────────────────────────
     // (logo via tenant_identity_profiles, pas le logoUrl null passé en param)
@@ -821,6 +945,10 @@ export class StaffCredentialService {
       loginUrl,
       schoolLevel,
       isRegeneration,
+      passwordUnchanged,
+      teacherPortal: hasTeacherPortal
+        ? { matricule: teacherMatricule, url: teacherPortalUrl }
+        : null,
     });
 
     const text = `
@@ -839,7 +967,7 @@ Portail : ${portalLabel}
 ${schoolLevel ? `Niveau scolaire : ${schoolLevel}` : ''}
 
 Connectez-vous : ${loginUrl}
-${hasTeacherProfile ? `
+${hasTeacherPortal ? `
 
 ═══════════════════════════════════════════
 PORTAIL ENSEIGNANT — Vos identifiants supplémentaires
@@ -852,10 +980,11 @@ Mot de passe : ${password} (identique à votre compte école)
 
 Connectez-vous au portail enseignant : ${teacherPortalUrl}
 
-IMPORTANT : Vous avez deux comptes avec le même mot de passe.
+IMPORTANT : Vous avez deux portails avec le même mot de passe.
 - Portail École : connectez-vous avec votre adresse email (${username})
 - Portail Enseignant : connectez-vous avec votre matricule (${teacherMatricule})
 ` : ''}
+${passwordUnchanged ? 'NOTE : vos identifiants sont INCHANGÉS — les emails précédents restent valables, utilisez les identifiants ci-dessus.\n' : isRegeneration ? 'IMPORTANT : ce mot de passe REMPLACE celui des éventuels emails précédents — n\'utilisez que celui de cet email.\n' : ''}
 IMPORTANT : Ce mot de passe est temporaire. Veuillez le modifier dès votre première connexion. Ne partagez jamais vos identifiants.
 
 — ${schoolName} — Academia Helm

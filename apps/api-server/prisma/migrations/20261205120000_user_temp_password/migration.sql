@@ -1,0 +1,21 @@
+-- ============================================================================
+-- LOT 215 — users.tempPassword : mot de passe temporaire RH en attente
+-- ============================================================================
+-- Problème : chaque « Envoyer identifiants » (RH > Personnel > Administration)
+-- RÉGÉNÈRE un nouveau mot de passe et invalide tous les emails précédents.
+-- En production, l'admin renvoie plusieurs fois (5 emails le 2026-12-05) :
+-- la personne n'arrive jamais à se connecter avec un email précédent
+-- (« identifiant ou mot de passe incorrect ») → boucle renvois/échecs.
+--
+-- Solution : conserver le mot de passe temporaire en clair TANT QUE la
+-- personne ne s'est pas connectée. Un nouveau clic « Envoyer identifiants »
+-- RÉ-ENVOIE LE MÊME mot de passe (plus de boucle : TOUS les emails de la
+-- conversation Gmail restent valides jusqu'à la première connexion réussie).
+-- La colonne est vidée au premier login réussi et à tout changement/réinit
+-- de mot de passe (elle ne contient JAMAIS un mot de passe actif après usage).
+--
+-- Colonne additionnelle nullable — aucun impact sur les lignes existantes.
+-- À appliquer AVANT le déploiement du code 1.0.79.
+-- ============================================================================
+
+ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "tempPassword" TEXT;

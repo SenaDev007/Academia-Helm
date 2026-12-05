@@ -710,6 +710,10 @@ export function renderCredentialEmail(
     schoolLevel?: string | null;
     /** true si régénération (réinitialisation), false si création initiale */
     isRegeneration?: boolean;
+    /** ⭐ LOT 215 — true si le mot de passe ré-envoyé est IDENTIQUE (compte jamais connecté) */
+    passwordUnchanged?: boolean;
+    /** ⭐ LOT 215 — section « Portail Enseignant » (double casquette) */
+    teacherPortal?: { matricule: string; url: string } | null;
   },
 ): { subject: string; html: string } {
   const action = data.isRegeneration ? 'Réinitialisation de vos identifiants' : 'Vos identifiants de connexion';
@@ -719,10 +723,19 @@ export function renderCredentialEmail(
     ? `Bonjour <strong>${escHtml(data.candidateFirstName)}</strong>, votre compte a été réinitialisé par l'administration de <strong style="color:#0D1F6E;">${escHtml(data.branding.schoolName)}</strong>. Vous trouverez ci-dessous vos nouveaux identifiants de connexion.`
     : `Votre intégration au sein de <strong style="color:#0D1F6E;">${escHtml(data.branding.schoolName)}</strong> est désormais finalisée. Votre contrat a été signé et votre dossier est activé sur la plateforme. Vous trouverez ci-dessous vos identifiants de connexion qui vous permettent d'accéder à votre espace personnel dès maintenant.`;
 
+  // ⭐ LOT 215 — avertissement sur la validité du mot de passe par rapport
+  //    aux éventuels emails précédents (fin des « j'ai utilisé le mauvais email »).
+  const freshnessNotice = data.passwordUnchanged
+    ? `<p style="margin:0 0 20px;color:#166534;font-size:13px;line-height:1.6;">✅ Vos identifiants sont <strong>inchangés</strong> — les emails précédents restent valables. Utilisez les identifiants ci-dessous.</p>`
+    : data.isRegeneration
+      ? `<p style="margin:0 0 20px;color:#b45309;font-size:13px;line-height:1.6;">⚠️ Ce mot de passe <strong>remplace</strong> celui des éventuels emails précédents — n'utilisez que celui de cet email.</p>`
+      : '';
+
   const body = `
     ${renderBadge(data.isRegeneration ? 'orange' : 'green', data.isRegeneration ? '🔄 Identifiants réinitialisés' : '✅ Compte créé')}
     <h2 style="margin:0 0 8px;color:#0f172a;font-size:20px;">Bonjour ${escHtml(data.candidateFirstName)},</h2>
     <p style="margin:0 0 20px;color:#475569;line-height:1.6;">${intro}</p>
+    ${freshnessNotice}
 
     <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:20px;">
       <tr><td style="padding:16px 20px;">
@@ -740,6 +753,17 @@ export function renderCredentialEmail(
     <div style="text-align:center;margin:28px 0 20px;">
       <a href="${escHtml(data.loginUrl)}" style="display:inline-block;background:#0D1F6E;color:#fff;padding:14px 32px;border-radius:8px;font-size:15px;font-weight:bold;text-decoration:none;">🔐 Se connecter à mon espace</a>
     </div>
+
+    ${data.teacherPortal && data.teacherPortal.matricule ? `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#f0f9ff;border:1px solid #7dd3fc;border-radius:8px;margin-bottom:16px;">
+      <tr><td style="padding:14px 18px;">
+        <p style="margin:0 0 8px;color:#0c4a6e;font-size:13px;font-weight:bold;">🎓 Portail Enseignant — vos identifiants supplémentaires</p>
+        <p style="margin:0 0 6px;color:#0c4a6e;font-size:12px;line-height:1.6;">Vous êtes également habilité(e) à enseigner. Pour le portail enseignant, connectez-vous avec votre <strong>matricule</strong> et le <strong>même mot de passe</strong> :</p>
+        <p style="margin:0;color:#0c4a6e;font-size:13px;line-height:1.6;">Matricule enseignant : <span style="font-family:monospace;font-size:14px;font-weight:bold;">${escHtml(data.teacherPortal.matricule)}</span><br/>
+        Lien : <a href="${escHtml(data.teacherPortal.url)}" style="color:#0D1F6E;word-break:break-all;">${escHtml(data.teacherPortal.url)}</a></p>
+      </td></tr>
+    </table>
+    ` : ''}
 
     <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#fef2f2;border:1px solid #fca5a5;border-radius:8px;margin-bottom:16px;">
       <tr><td style="padding:14px 18px;">

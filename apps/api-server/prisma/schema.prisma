@@ -1838,6 +1838,13 @@ model User {
   tenantId                                  String?
   email                                     String                            @unique
   passwordHash                              String?
+  // ⭐ Lot 215 — mot de passe temporaire RH (envoi d'identifiants) conservé
+  //    TANT QUE la personne ne s'est pas connectée : un nouveau clic
+  //    « Envoyer identifiants » RÉ-ENVOIE LE MÊME mot de passe au lieu d'en
+  //    régénérer un (les emails précédents restent valides → plus de boucle
+  //    renvois/échecs « identifiant ou mot de passe incorrect »).
+  //    Vidé au premier login réussi et à tout changement/réinitialisation.
+  tempPassword                              String?
   firstName                                 String?
   lastName                                  String?
   role                                      String?

@@ -153,6 +153,14 @@ export class AuthService {
 
   async login(loginDto: LoginDto, meta?: SessionPersistMeta) {
     try {
+      // ⭐ LOT 215 — tenantSubdomain (sous-domaine école) accepté comme fallback
+      //    de résolution du tenant : les appels DIRECTS à l'API (sans le BFF qui
+      //    retire ce champ) ne reçoivent plus de 400, et le tenant est résolu
+      //    par slug comme le ferait tenant_id.
+      if (!loginDto.tenant_id && loginDto.tenantSubdomain) {
+        loginDto.tenant_id = loginDto.tenantSubdomain;
+      }
+
       // ⭐ Recherche unifiée : accepte EMAIL ou MATRICULE comme identifiant.
       //    - Si l'identifiant contient '@' → recherche directe par email dans User
       //    - Sinon → recherche par matricule dans Staff, puis Teacher, puis User (email).
@@ -1741,7 +1749,7 @@ export class AuthService {
     await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id: user.id },
-        data: { passwordHash: hashedPassword },
+        data: { passwordHash: hashedPassword, tempPassword: null },
       }),
       this.prisma.passwordReset.update({
         where: { id: resetRecord.id },
@@ -1783,7 +1791,7 @@ export class AuthService {
 
       await this.prisma.user.update({
         where: { id: user.id },
-        data: { passwordHash: hashedPassword },
+        data: { passwordHash: hashedPassword, tempPassword: null },
       });
 
       this.logger.log(`Mot de passe réinitialisé (JWT) pour l'utilisateur: ${user.email}`);

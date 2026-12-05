@@ -103,29 +103,84 @@ export class PortalAuthService {
     }
     const tenantId = tenant.id;
 
-    // Trouver l'utilisateur (insensible à la casse)
-    const user = await this.prisma.user.findFirst({
-      where: {
-        email: { equals: (dto.email || '').trim().toLowerCase(), mode: 'insensitive' },
-        tenantId,
-        status: 'active',
-      },
-      include: {
-        userRoles: {
-          include: {
-            role: {
-              include: {
-                rolePermissions: {
-                  include: {
-                    permission: true,
-                  },
+    // ── Trouver l'utilisateur (⭐ LOT 215 : EMAIL **ou** MATRICULE) ──────────
+    //    L'email d'identifiants RH d'un personnel « double casquette »
+    //    (enseignant + affectation administrative) indique le MATRICULE comme
+    //    identifiant avec « Portail : Portail École » → la personne arrive ici
+    //    avec son matricule. L'ancien comportement (recherche par email seul)
+    //    renvoyait « Identifiants invalides » à CHAQUE tentative.
+    //    Résolution (mirroir de auth.service.login, MAIS scoped au tenant) :
+    //      - contient '@'       → User par email (+ tenant + statut actif)
+    //      - sinon (matricule)  → Staff par tenantMatricule / globalMatricule /
+    //      employeeNumber (ce tenant) → email du staff → User ;
+    //      fallback Teacher pédagogique par matricule → email → User.
+    const identifier = (dto.email || '').trim().toLowerCase();
+    const userWhere: any = {
+      tenantId,
+      status: 'active',
+    };
+    if (identifier.includes('@')) {
+      userWhere.email = { equals: identifier, mode: 'insensitive' };
+    }
+
+    const userInclude = {
+      userRoles: {
+        include: {
+          role: {
+            include: {
+              rolePermissions: {
+                include: {
+                  permission: true,
                 },
               },
             },
           },
         },
       },
-    });
+    };
+
+    let user: any = null;
+    if (identifier.includes('@')) {
+      user = await this.prisma.user.findFirst({
+        where: userWhere,
+        include: userInclude,
+      });
+    } else {
+      // Matricule → Staff (RH) de CE tenant → email → User
+      const staff = await this.prisma.staff.findFirst({
+        where: {
+          tenantId,
+          OR: [
+            { tenantMatricule: { equals: identifier, mode: 'insensitive' } },
+            { globalMatricule: { equals: identifier, mode: 'insensitive' } },
+            { employeeNumber: { equals: identifier, mode: 'insensitive' } },
+          ],
+        },
+        select: { email: true },
+      });
+      const candidateEmails: string[] = [];
+      if (staff?.email?.trim()) {
+        candidateEmails.push(staff.email.trim().toLowerCase());
+      }
+      // Fallback : matricule du Teacher pédagogique (peut diverger du RH)
+      const teacher = await this.prisma.teacher.findFirst({
+        where: {
+          tenantId,
+          matricule: { equals: identifier, mode: 'insensitive' },
+        },
+        select: { email: true },
+      });
+      if (teacher?.email?.trim()) {
+        candidateEmails.push(teacher.email.trim().toLowerCase());
+      }
+      for (const email of [...new Set(candidateEmails)]) {
+        user = await this.prisma.user.findFirst({
+          where: { tenantId, status: 'active', email: { equals: email, mode: 'insensitive' } },
+          include: userInclude,
+        });
+        if (user) break;
+      }
+    }
 
     if (!user) {
       throw new UnauthorizedException('Identifiants invalides');
@@ -205,9 +260,13 @@ export class PortalAuthService {
     const token = this.generatePortalToken(user, PortalType.SCHOOL);
 
     // Mettre à jour le dernier login
+    // ⭐ LOT 215 — purge du mot de passe temporaire RH : après une connexion
+    //    réussie, un nouveau « Envoyer identifiants » regénère un mot de passe
+    //    (le compte est considéré utilisé). tempPassword ne vit que tant que
+    //    la personne ne s'est JAMAIS connectée.
     await this.prisma.user.update({
       where: { id: user.id },
-      data: { lastLogin: new Date() },
+      data: { lastLogin: new Date(), tempPassword: null },
     });
 
     return {
@@ -443,9 +502,10 @@ export class PortalAuthService {
     const token = this.generatePortalToken(user, PortalType.TEACHER);
 
     // Mettre à jour le dernier login
+    // ⭐ LOT 215 — purge tempPassword au premier login enseignant réussi.
     await this.prisma.user.update({
       where: { id: user.id },
-      data: { lastLogin: new Date() },
+      data: { lastLogin: new Date(), tempPassword: null },
     });
 
     // ⭐ Filtre Rôles × Pistes × Niveaux — périmètre serveur dans la réponse

@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-import { IsString, IsEmail, IsOptional, IsEnum } from 'class-validator';
+import { IsString, IsOptional, IsEnum } from 'class-validator';
 
 export enum PortalType {
   SCHOOL = 'SCHOOL',
@@ -16,7 +16,15 @@ export class SchoolPortalLoginDto {
   @IsString()
   tenantId: string;
 
-  @IsEmail()
+  /**
+   * ⭐ LOT 215 — identifiant de connexion du Portail École :
+   *    adresse EMAIL (historique) OU MATRICULE RH (staff tenantMatricule /
+   *    globalMatricule / employeeNumber, ou matricule Teacher pédagogique).
+   *    L'ancien @IsEmail() rejetait le matricule avec une 400 avant même le
+   *    service — alors que l'email d'identifiants RH indique ce matricule
+   *    aux personnels « double casquette » (enseignant + administration).
+   */
+  @IsString()
   email: string;
 
   @IsString()

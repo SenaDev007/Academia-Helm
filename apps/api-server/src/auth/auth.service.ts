@@ -13,6 +13,8 @@ import { AccessRequestsService } from '../access-requests/access-requests.servic
 import { isSchoolTenantType, schoolTenantTypeFilter } from '../common/constants/school-tenant-types';
 // ⭐ 2026-11-27 — Suivi réel des appareils (Paramètres → Appareils autorisés)
 import { DeviceTrackingService } from './services/device-tracking.service';
+// ⭐ LOT 220 — indice « dernier email d'identifiants » sur échec de connexion
+import { buildLastCredentialHint } from './last-credential-hint';
 
 export type SessionPersistMeta = {
   ipAddress?: string;
@@ -241,8 +243,14 @@ export class AuthService {
       user.passwordHash,
     );
     if (!isPasswordValid) {
+      // ⭐ LOT 220 — on indique la date/heure EXACTE du dernier email
+      //    d'identifiants reçu : l'utilisateur qui a plusieurs emails
+      //    (renvois répétés) sait immédiatement lequel utiliser.
+      const hint = await buildLastCredentialHint(this.prisma, user.email);
       throw new UnauthorizedException(
-        'Identifiants invalides. Vérifiez votre identifiant et votre mot de passe (utilisez le mot de passe du DERNIER email d\'identifiants reçu).',
+        'Mot de passe incorrect.' +
+          (hint ||
+            ' Utilisez le mot de passe du DERNIER email d\'identifiants reçu.'),
       );
     }
 

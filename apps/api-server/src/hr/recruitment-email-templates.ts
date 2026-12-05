@@ -716,8 +716,33 @@ export function renderCredentialEmail(
     teacherPortal?: { matricule: string; url: string } | null;
   },
 ): { subject: string; html: string } {
-  const action = data.isRegeneration ? 'Réinitialisation de vos identifiants' : 'Vos identifiants de connexion';
-  const subject = `${data.branding.schoolName} — ${action}`;
+  // ⭐ LOT 220 — OBJET HORODATÉ : tous les renvois d'identifiants avaient le
+  //    MÊME objet (« … — Réinitialisation de vos identifiants ») → Gmail et
+  //    Outlook les regroupaient en UNE SEULE conversation et l'utilisateur
+  //    copiait le mot de passe d'un ANCIEN email (CSP Mon Avenir N'Dali,
+  //    2026-12-05 : 6 emails en 5 h, seul le dernier valide). Désormais :
+  //    - nouveau mot de passe → « 🔑 NOUVEAU mot de passe (jj/mm/aaaa à HHhMM) »
+  //      → threads séparés + le plus récent est immédiatement identifiable ;
+  //    - mot de passe inchangé (compte jamais connecté) → « Rappel … inchangé ».
+  //    L'heure est en UTC+1 (Afrique de l'Ouest), celle des boîtes Gmail des
+  //    écoles de la plateforme.
+  const nowLocal = new Date(Date.now() + 60 * 60 * 1000); // UTC+1
+  const stamp =
+    `${String(nowLocal.getUTCDate()).padStart(2, '0')}/` +
+    `${String(nowLocal.getUTCMonth() + 1).padStart(2, '0')}/${nowLocal.getUTCFullYear()}` +
+    ` à ${String(nowLocal.getUTCHours()).padStart(2, '0')}h${String(nowLocal.getUTCMinutes()).padStart(2, '0')}`;
+  // ⭐ L'ACTION DEVANT le nom de l'école : Gmail mobile n'affiche que les
+  //    ~40 premiers caractères de l'objet et le nom de l'école figure déjà
+  //    dans l'expéditeur (fromName = nom de l'école). L'essentiel —
+  //    « 🔑 NOUVEAU mot de passe (date/heure) » — doit rester visible.
+  const action = data.isRegeneration
+    ? (data.passwordUnchanged
+        ? `🔑 Rappel de vos identifiants — mot de passe INCHANGÉ (${stamp})`
+        : `🔑 NOUVEAU mot de passe (${stamp}) — Réinitialisation de vos identifiants`)
+    : 'Vos identifiants de connexion';
+  const subject = data.isRegeneration
+    ? `${action} — ${data.branding.schoolName}`
+    : `${data.branding.schoolName} — ${action}`;
 
   const intro = data.isRegeneration
     ? `Bonjour <strong>${escHtml(data.candidateFirstName)}</strong>, votre compte a été réinitialisé par l'administration de <strong style="color:#0D1F6E;">${escHtml(data.branding.schoolName)}</strong>. Vous trouverez ci-dessous vos nouveaux identifiants de connexion.`
@@ -725,10 +750,12 @@ export function renderCredentialEmail(
 
   // ⭐ LOT 215 — avertissement sur la validité du mot de passe par rapport
   //    aux éventuels emails précédents (fin des « j'ai utilisé le mauvais email »).
+  //    ⭐ LOT 220 — renvoi du libellé « 🔑 NOUVEAU mot de passe » : l'utilisateur
+  //    peut retrouver l'email par son objet même après en avoir reçu plusieurs.
   const freshnessNotice = data.passwordUnchanged
     ? `<p style="margin:0 0 20px;color:#166534;font-size:13px;line-height:1.6;">✅ Vos identifiants sont <strong>inchangés</strong> — les emails précédents restent valables. Utilisez les identifiants ci-dessous.</p>`
     : data.isRegeneration
-      ? `<p style="margin:0 0 20px;color:#b45309;font-size:13px;line-height:1.6;">⚠️ Ce mot de passe <strong>remplace</strong> celui des éventuels emails précédents — n'utilisez que celui de cet email.</p>`
+      ? `<p style="margin:0 0 20px;color:#b45309;font-size:13px;line-height:1.6;">⚠️ Ce mot de passe <strong>remplace</strong> celui des éventuels emails précédents — n'utilisez <strong>que celui de cet email</strong> (objet « 🔑 NOUVEAU mot de passe » du ${stamp}). Si vous avez reçu plusieurs emails similaires, utilisez uniquement celui dont l'objet porte la date/heure la plus récente.</p>`
       : '';
 
   const body = `

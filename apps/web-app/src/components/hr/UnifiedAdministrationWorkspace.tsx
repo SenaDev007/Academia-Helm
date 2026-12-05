@@ -856,6 +856,25 @@ export default function UnifiedAdministrationWorkspace() {
   // ── Envoyer identifiants ──────────────────────────────────────────────────
   const handleSendCredentials = async (assignment: AdminAssignment) => {
     if (!assignment.staffId) { setError('Aucun staff lié à cette affectation.'); return; }
+    // ⭐ LOT 220 — AVERTISSEMENT AVANT RENVOI : si le personnel a DÉJÀ un
+    //    compte, le renvoi génère un NOUVEAU mot de passe qui invalide
+    //    l'ancien (source des « mot de passe incorrect » répétés quand la
+    //    direction renvoie plusieurs fois et que l'utilisateur copie un
+    //    ancien email). On fait réfléchir avant de cliquer.
+    const name = assignment.staff
+      ? `${assignment.staff.firstName} ${assignment.staff.lastName}`.trim()
+      : 'du staff';
+    const hasAccount = !!staffList.find((s) => s.id === assignment.staffId)?.hasUserAccount;
+    if (hasAccount) {
+      if (!window.confirm(
+        `⚠️ ${name} a DÉJÀ des identifiants.\n\n` +
+        `Un NOUVEAU mot de passe va être généré : l'ancien cessera immédiatement de fonctionner. ` +
+        `${name} devra utiliser le mot de passe du DERNIER email reçu (objet « 🔑 NOUVEAU mot de passe »).\n\n` +
+        `Continuer ?`,
+      )) {
+        return;
+      }
+    }
     setSendingCredentials(assignment.id);
     setError(null);
     setSuccess(null);
@@ -864,9 +883,6 @@ export default function UnifiedAdministrationWorkspace() {
       //    quand l'email échoue (identifiants créés, mail non parti — ex: quota
       //    d'envoi quotidien du fournisseur atteint). On informe honnêtement.
       const res = await authedFetch<CredentialResponse>(`/api/hr/staff/${assignment.staffId}/generate-credentials`, { method: 'POST' });
-      const name = assignment.staff
-        ? `${assignment.staff.firstName} ${assignment.staff.lastName}`.trim()
-        : 'du staff';
       if (res?.emailSent === false) {
         const cause = res?.emailError || res?.message || 'cause inconnue';
         setError(`Email NON envoyé à ${name}. Cause : ${cause}. Les identifiants ont bien été générés — réessayez l'envoi plus tard.`);
@@ -888,6 +904,19 @@ export default function UnifiedAdministrationWorkspace() {
 
   // ── Envoyer identifiants à un enseignant ──────────────────────────────────
   const handleSendTeacherCredentials = async (staffId: string, staffName: string) => {
+    // ⭐ LOT 220 — même avertissement que l'équipe administrative avant un
+    //    renvoi qui fait tourner le mot de passe.
+    const hasAccount = !!staffList.find((s) => s.id === staffId)?.hasUserAccount;
+    if (hasAccount) {
+      if (!window.confirm(
+        `⚠️ ${staffName} a DÉJÀ des identifiants.\n\n` +
+        `Un NOUVEAU mot de passe va être généré : l'ancien cessera immédiatement de fonctionner. ` +
+        `${staffName} devra utiliser le mot de passe du DERNIER email reçu (objet « 🔑 NOUVEAU mot de passe »).\n\n` +
+        `Continuer ?`,
+      )) {
+        return;
+      }
+    }
     setSendingTeacherCredentials(staffId);
     setError(null);
     setSuccess(null);
@@ -973,7 +1002,10 @@ export default function UnifiedAdministrationWorkspace() {
       : `tout le personnel du niveau (${targets.length} membre(s))`;
     if (!window.confirm(
       `Envoyer les identifiants de connexion par email à ${label} ?\n\n` +
-      `Chaque membre recevra un email professionnel avec ses identifiants (nom d'utilisateur + mot de passe temporaire).`,
+      `Chaque membre recevra un email professionnel avec ses identifiants (nom d'utilisateur + mot de passe temporaire).` +
+      (mode === 'all'
+        ? `\n\n⚠️ Les membres qui ont DÉJÀ des identifiants recevront un NOUVEAU mot de passe qui remplacera l'ancien — prévenez-les d'utiliser le mot de passe du DERNIER email reçu.`
+        : ''),
     )) {
       return;
     }

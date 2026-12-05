@@ -951,8 +951,22 @@ export class StaffCredentialService {
         : null,
     });
 
+    // ⭐ LOT 220 — première ligne alignée sur le NOUVEL objet horodaté
+    //    (voir renderCredentialEmail) : « 🔑 NOUVEAU mot de passe (jj/mm/aaaa
+    //    à HHhMM) » pour distinguer les renvois dans une boîte Gmail.
+    const nowLocal = new Date(Date.now() + 60 * 60 * 1000); // UTC+1 (Afrique de l'Ouest)
+    const stamp =
+      `${String(nowLocal.getUTCDate()).padStart(2, '0')}/` +
+      `${String(nowLocal.getUTCMonth() + 1).padStart(2, '0')}/${nowLocal.getUTCFullYear()}` +
+      ` à ${String(nowLocal.getUTCHours()).padStart(2, '0')}h${String(nowLocal.getUTCMinutes()).padStart(2, '0')}`;
+    const textAction = isRegeneration
+      ? (passwordUnchanged
+          ? `🔑 Rappel de vos identifiants — mot de passe INCHANGÉ (${stamp})`
+          : `🔑 NOUVEAU mot de passe (${stamp}) — Réinitialisation de vos identifiants`)
+      : 'Vos identifiants de connexion';
+
     const text = `
-${schoolName} — ${isRegeneration ? 'Réinitialisation de vos identifiants' : 'Vos identifiants de connexion'}
+${isRegeneration ? `${textAction} — ${schoolName}` : `${schoolName} — ${textAction}`}
 
 Bonjour ${staffFirstName} ${staffLastName},
 
@@ -984,7 +998,7 @@ IMPORTANT : Vous avez deux portails avec le même mot de passe.
 - Portail École : connectez-vous avec votre adresse email (${username})
 - Portail Enseignant : connectez-vous avec votre matricule (${teacherMatricule})
 ` : ''}
-${passwordUnchanged ? 'NOTE : vos identifiants sont INCHANGÉS — les emails précédents restent valables, utilisez les identifiants ci-dessus.\n' : isRegeneration ? 'IMPORTANT : ce mot de passe REMPLACE celui des éventuels emails précédents — n\'utilisez que celui de cet email.\n' : ''}
+${passwordUnchanged ? 'NOTE : vos identifiants sont INCHANGÉS — les emails précédents restent valables, utilisez les identifiants ci-dessus.\n' : isRegeneration ? `IMPORTANT : ce mot de passe REMPLACE celui des éventuels emails précédents — n'utilisez QUE celui de cet email (objet « 🔑 NOUVEAU mot de passe » du ${stamp}). Si vous avez reçu plusieurs emails similaires, utilisez celui dont l'objet porte la date/heure la plus récente.\n` : ''}
 IMPORTANT : Ce mot de passe est temporaire. Veuillez le modifier dès votre première connexion. Ne partagez jamais vos identifiants.
 
 — ${schoolName} — Academia Helm

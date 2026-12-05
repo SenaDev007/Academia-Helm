@@ -18,6 +18,8 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../database/prisma.service';
+// ⭐ LOT 220 — indice « dernier email d'identifiants » sur échec de connexion
+import { buildLastCredentialHint } from '../../auth/last-credential-hint';
 import { PortalSessionService } from './portal-session.service';
 import { SmsService } from '../../communication/services/sms.service';
 import { EmailService } from '../../communication/services/email.service';
@@ -247,8 +249,13 @@ export class PortalAuthService {
       user.passwordHash,
     );
     if (!isPasswordValid) {
+      // ⭐ LOT 220 — date/heure exacte du dernier email d'identifiants :
+      //    l'utilisateur avec plusieurs emails de renvoi sait lequel utiliser.
+      const hint = await buildLastCredentialHint(this.prisma, user.email);
       throw new UnauthorizedException(
-        'Identifiants invalides. Vérifiez votre email ou matricule et votre mot de passe (utilisez le mot de passe du DERNIER email d\'identifiants reçu).',
+        'Mot de passe incorrect.' +
+          (hint ||
+            ' Utilisez le mot de passe du DERNIER email d\'identifiants reçu.'),
       );
     }
 
@@ -492,8 +499,12 @@ export class PortalAuthService {
       user.passwordHash,
     );
     if (!isPasswordValidTeacher) {
+      // ⭐ LOT 220 — date/heure exacte du dernier email d'identifiants.
+      const hint = await buildLastCredentialHint(this.prisma, user.email);
       throw new UnauthorizedException(
-        'Identifiants invalides. Vérifiez votre matricule et votre mot de passe (utilisez le mot de passe du DERNIER email d\'identifiants reçu).',
+        'Mot de passe incorrect.' +
+          (hint ||
+            ' Utilisez le mot de passe du DERNIER email d\'identifiants reçu.'),
       );
     }
 

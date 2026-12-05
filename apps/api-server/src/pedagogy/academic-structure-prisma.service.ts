@@ -1155,11 +1155,14 @@ export class AcademicStructurePrismaService {
 
   /**
    * Met à jour une section (subdivision A/B/C) — name, code, capacity.
+   * ⭐ LOT 217 — accepte désormais mainTeacherId (professeur principal PAR
+   *    SECTION : 6ème A et 6ème B peuvent en avoir deux différents). '' → null
+   *    (héritage de la classe officielle). L'enseignant doit appartenir au tenant.
    */
   async updateClassSection(
     id: string,
     tenantId: string,
-    data: { name?: string; code?: string; capacity?: number | null },
+    data: { name?: string; code?: string; capacity?: number | null; mainTeacherId?: string | null },
   ): Promise<any> {
     const section = await this.prisma.class.findFirst({
       where: { id, tenantId },
@@ -1180,6 +1183,25 @@ export class AcademicStructurePrismaService {
       }
     }
 
+    // ⭐ LOT 217 — professeur principal par section : '' → null (héritage),
+    //    sinon vérifier que le Teacher appartient bien au tenant.
+    let mainTeacherId: string | null | undefined;
+    if (data.mainTeacherId !== undefined) {
+      const raw = (data.mainTeacherId || '').trim();
+      if (!raw) {
+        mainTeacherId = null; // retirer la désignation → héritage classe officielle
+      } else {
+        const teacher = await this.prisma.teacher.findFirst({
+          where: { id: raw, tenantId },
+          select: { id: true },
+        });
+        if (!teacher) {
+          throw new BadRequestException(`Enseignant introuvable dans cet établissement.`);
+        }
+        mainTeacherId = teacher.id;
+      }
+    }
+
     return this.prisma.class.update({
       where: { id },
       data: {
@@ -1187,10 +1209,14 @@ export class AcademicStructurePrismaService {
         ...(data.name !== undefined ? { name: data.name } : {}),
         ...(data.code !== undefined ? { code: data.code } : {}),
         ...(data.capacity !== undefined ? { capacity: data.capacity } : {}),
+        ...(mainTeacherId !== undefined ? { mainTeacherId } : {}),
       },
       include: {
         officialClass: { select: { id: true, name: true, code: true } },
         schoolLevel: { select: { id: true, code: true, name: true } },
+        // ⭐ LOT 217 — le professeur principal de la section est exposé pour
+        //    l'affichage immédiat dans « Affectation par classe ».
+        mainTeacher: { select: { id: true, firstName: true, lastName: true } },
       },
     });
   }
@@ -1226,6 +1252,8 @@ export class AcademicStructurePrismaService {
           },
         },
         schoolLevel: { select: { id: true, code: true, name: true } },
+        // ⭐ LOT 217 — professeur principal PAR SECTION (override éventuel)
+        mainTeacher: { select: { id: true, firstName: true, lastName: true } },
       },
       orderBy: [
         { officialClass: { level: { orderIndex: 'asc' } } },

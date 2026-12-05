@@ -286,7 +286,17 @@ export class AcademicStructurePrismaController {
   async updateSection(
     @Param('id') id: string,
     @TenantId() tenantId: string,
-    @Body() body: { name?: string; code?: string; capacity?: number | null },
+    @Body() body: { name?: string; code?: string; capacity?: number | null; mainTeacherId?: string | null },
+  ) {
+    return this.service.updateClassSection(id, tenantId, body);
+  }
+
+  /** PATCH /sections/:id — alias PUT (métadonnées de route : handler séparé requis) */
+  @Patch('sections/:id')
+  async updateSectionPatch(
+    @Param('id') id: string,
+    @TenantId() tenantId: string,
+    @Body() body: { name?: string; code?: string; capacity?: number | null; mainTeacherId?: string | null },
   ) {
     return this.service.updateClassSection(id, tenantId, body);
   }

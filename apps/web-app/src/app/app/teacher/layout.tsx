@@ -32,7 +32,7 @@ import {
   LayoutDashboard, BookOpen, CalendarDays,
   Video, ClipboardList, MessageSquare, Loader2,
   FileEdit, Wallet,
-  Building2, LogOut, Menu, X, CalendarCheck, UserCog, NotebookPen,
+  Building2, LogOut, Menu, X, CalendarCheck, UserCog, NotebookPen, Settings,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { LogoutModal } from "@/components/auth/LogoutModal";
@@ -73,6 +73,11 @@ const TEACHER_MODULES = [
   { path: "/app/teacher/exams", label: "Examens & Notes", labelEn: "Exams & Grades", icon: FileEdit, desc: "Mes évaluations et saisie de notes", descEn: "My assessments and grade entry" },
   { path: "/app/teacher/educast", label: "EduCast", labelEn: "EduCast", icon: Video, desc: "Vidéos et contenus pédagogiques", descEn: "Educational videos and content" },
   { path: "/app/teacher/communication", label: "Helm Connect", labelEn: "Helm Connect", icon: MessageSquare, desc: "Communiquez. Collaborez. Restez connectés.", descEn: "Communicate. Collaborate. Stay connected." },
+  // ⭐ LOT 217 (2026-12-05) — PARAMÈTRES ENSEIGNANT : signature numérique
+  //    dessinée UNE FOIS, enregistrée au nom de l'enseignant et injectée
+  //    automatiquement dans les bulletins (évaluation / trimestriel / annuel)
+  //    — plus de workflow directeur → enseignant → signature manuelle.
+  { path: "/app/teacher/parametres", label: "Paramètres", labelEn: "Settings", icon: Settings, desc: "Ma signature numérique — enregistrée et injectée automatiquement dans les bulletins", descEn: "My digital signature — saved and auto-injected in report cards" },
 ];
 
 export default function TeacherLayout({ children }: { children: React.ReactNode }) {

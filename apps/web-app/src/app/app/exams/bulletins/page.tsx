@@ -612,6 +612,28 @@ function BulletinsContent() {
       .catch(() => {});
   }, [effectiveTenantId, academicYear?.id, selectedClassId, selectedPeriodId]);
 
+  // ⭐ LOT 217 (2026-12-05) — Professeur principal RÉSOLU DYNAMIQUEMENT pour la
+  //    classe affichée (override par section 6ème A ≠ 6ème B → héritage classe
+  //    officielle → fallback affectation) + sa signature numérique enregistrée
+  //    dans son portail. Pré-remplit la zone « Titulaire / Professeur principal »
+  //    de l'interface (évaluation + trimestriel + annuel) — plus de tracasseries
+  //    de signature manuelle : le système récupère tout seul.
+  const [classMainTeacher, setClassMainTeacher] = useState<{ teacherName: string | null; signatureUrl: string | null } | null>(null);
+  useEffect(() => {
+    if (!selectedClassId) { setClassMainTeacher(null); return; }
+    let cancelled = false;
+    apiClient.get(`/institutional-exams/bulletins/class/${selectedClassId}/main-teacher`)
+      .then((res) => {
+        if (cancelled) return;
+        setClassMainTeacher({
+          teacherName: res.data?.teacherName || null,
+          signatureUrl: res.data?.signatureUrl || null,
+        });
+      })
+      .catch(() => { if (!cancelled) setClassMainTeacher(null); });
+    return () => { cancelled = true; };
+  }, [selectedClassId]);
+
   const activeLevel = useMemo(() => {
     if (!scopeLevel) return null;
     return (availableLevels || []).find((l: any) => (l.code || '').toUpperCase() === scopeLevel && l.id !== 'ALL');
@@ -1933,7 +1955,8 @@ function BulletinsContent() {
                       generatingPdf={generatingPdf === student.id}
                       canDownload={!isTeacher}
                       directorSignature={workflowSignatures[student.id]?.directorSig}
-                      teacherSignature={workflowSignatures[student.id]?.teacherSig}
+                      teacherSignature={workflowSignatures[student.id]?.teacherSig ?? classMainTeacher?.signatureUrl ?? null}
+                      mainTeacherName={classMainTeacher?.teacherName ?? null}
                       selectedPeriodId={selectedPeriodId}
                       scopeLang={scopeLang}
                       nextTermStartDate={nextTermStartDateForCard}
@@ -2012,6 +2035,7 @@ function BulletinTwoPage({
   onGeneratePdf, generatingPdf, canDownload = true, directorSignature, teacherSignature,
   selectedPeriodId, scopeLang, nextTermStartDate, termEndingDate, isSecondaire, isSecondaryTrack, directorName,
   onWhatsAppBulletin, whatsappSending, enEvalLabels, secEvalLabels,
+  mainTeacherName,
 }: {
   student: StudentResult;
   bulletinData: BulletinData;
@@ -2037,6 +2061,8 @@ function BulletinTwoPage({
   isSecondaire?: boolean;           // ⭐ SECONDAIRE « Bulletin trimestriel » (consolidé CEG) — sinon standard primaire
   isSecondaryTrack?: boolean;       // ⭐ SECONDAIRE piste FR (les 2 onglets) — page 2 modèle secondaire
   directorName?: string | null;     // ⭐ Nom du directeur résolu depuis le module RH (administration)
+  // ⭐ LOT 217 — nom du professeur principal résolu dynamiquement (par section)
+  mainTeacherName?: string | null;
   // ⭐ 2026-11-24 — Libellés enrichis des colonnes EN (First CA/Second CA/
   //    Examination + mois de la date programmée) pour le tableau du Report Book.
   enEvalLabels?: { fca?: string; sca?: string; exam?: string };
@@ -2179,11 +2205,12 @@ function BulletinTwoPage({
               periodId={selectedPeriodId}
               directorName={directorName}
               academicYearId={academicYear?.id}
+              mainTeacherName={mainTeacherName}
             />
           ) : scopeLang === 'EN' && !isMaternelle ? (
-            <BulletinAnglophonePage2 student={student} bulletinData={bulletinData} signatures={{ teacherSig, directorSig, parentSig, setTeacherSig, setDirectorSig, setParentSig }} periodId={selectedPeriodId} nextTermStartDate={nextTermStartDate} directorName={directorName} academicYearId={academicYear?.id} />
+            <BulletinAnglophonePage2 student={student} bulletinData={bulletinData} signatures={{ teacherSig, directorSig, parentSig, setTeacherSig, setDirectorSig, setParentSig }} periodId={selectedPeriodId} nextTermStartDate={nextTermStartDate} directorName={directorName} academicYearId={academicYear?.id} mainTeacherName={mainTeacherName} />
           ) : (
-            <BulletinPage2 student={student} isMaternelle={isMaternelle} signatures={{ teacherSig, directorSig, parentSig, setTeacherSig, setDirectorSig, setParentSig }} periodId={selectedPeriodId} directorName={directorName} />
+            <BulletinPage2 student={student} isMaternelle={isMaternelle} signatures={{ teacherSig, directorSig, parentSig, setTeacherSig, setDirectorSig, setParentSig }} periodId={selectedPeriodId} directorName={directorName} mainTeacherName={mainTeacherName} />
           )}
         </div>
       </div>
@@ -3203,7 +3230,7 @@ function BulletinAnglophonePage1({
 //    Headmaster / Parent).
 
 function BulletinAnglophonePage2({
-  student, bulletinData, signatures, periodId, nextTermStartDate, directorName, academicYearId,
+  student, bulletinData, signatures, periodId, nextTermStartDate, directorName, academicYearId, mainTeacherName,
 }: {
   student: StudentResult;
   bulletinData: BulletinData;
@@ -3212,6 +3239,7 @@ function BulletinAnglophonePage2({
   nextTermStartDate?: string | null;
   directorName?: string | null;   // ⭐ Nom du directeur — résolu depuis le module RH
   academicYearId?: string;        // ⭐ 2026-09-29 — pour fetcher la conduite
+  mainTeacherName?: string | null; // ⭐ LOT 217 — professeur principal (par section)
 }) {
   // ⭐ Grille + stats de l'élève
   const tier = enTierFor(student.generalAverage);
@@ -3601,7 +3629,10 @@ function BulletinAnglophonePage2({
             )}
             <div className="border-t border-black mt-1 pt-1">
               <p className="text-[9px] font-bold text-blue-900">Class Teacher</p>
-              <p className="text-[8px] text-slate-500">Signature</p>
+              {/* ⭐ LOT 217 — nom du professeur principal résolu dynamiquement */}
+              {mainTeacherName
+                ? <p className="text-[8px] font-semibold text-slate-800">{mainTeacherName}</p>
+                : <p className="text-[8px] text-slate-500">Signature</p>}
             </div>
           </div>
           <div className="text-center">
@@ -3670,12 +3701,14 @@ function BulletinSecondairePage2({
   periodId,
   directorName,
   academicYearId,
+  mainTeacherName,
 }: {
   student: StudentResult;
   signatures: { teacherSig: string | null; directorSig: string | null; parentSig: string | null; setTeacherSig: (v: string | null) => void; setDirectorSig: (v: string | null) => void; setParentSig: (v: string | null) => void };
   periodId?: string;
   directorName?: string | null;
   academicYearId?: string;
+  mainTeacherName?: string | null;
 }) {
   // ⭐ 2026-09-28 — Annotations secondaires COMPLÈTES (assiduité, discipline,
   //    défauts majeurs, qualités remarquables, analyse/recommandations) avec
@@ -3954,6 +3987,17 @@ function BulletinSecondairePage2({
 
       {/* 4. Visa du Chef d'Établissement */}
       <div className="bg-white rounded-lg p-3 border border-slate-200">
+        {/* ⭐ LOT 217 — professeur principal résolu dynamiquement (par section) :
+            nom affiché dans l'interface + signature auto-embed dans le PDF. */}
+        {mainTeacherName && (
+          <div className="flex items-center justify-between gap-2 mb-2 px-2 py-1.5 rounded-lg bg-blue-50 border border-blue-100">
+            <p className="text-[10px] text-slate-600">
+              <span className="font-bold text-blue-900">Professeur principal : </span>
+              <span className="font-semibold text-slate-800">{mainTeacherName}</span>
+            </p>
+            <span className="text-[9px] text-emerald-600 font-semibold whitespace-nowrap">✓ Signature automatique au PDF</span>
+          </div>
+        )}
         <h4 className="text-xs font-bold text-slate-900 uppercase mb-3">Visa du Chef d'Établissement</h4>
         <div className="max-w-sm mx-auto text-center">
           <p className="text-[10px] font-bold text-slate-700 mb-1">Le Chef d'Établissement</p>
@@ -3996,7 +4040,7 @@ function BulletinSecondairePage2({
 
 // ─── Page 2: Appréciations + Signatures (Maternelle + Primaire) ────────────
 
-function BulletinPage2({ student, isMaternelle, signatures, periodId, directorName }: { student: StudentResult; isMaternelle: boolean; signatures: { teacherSig: string | null; directorSig: string | null; parentSig: string | null; setTeacherSig: (v: string | null) => void; setDirectorSig: (v: string | null) => void; setParentSig: (v: string | null) => void }; periodId?: string; directorName?: string | null }) {
+function BulletinPage2({ student, isMaternelle, signatures, periodId, directorName, mainTeacherName }: { student: StudentResult; isMaternelle: boolean; signatures: { teacherSig: string | null; directorSig: string | null; parentSig: string | null; setTeacherSig: (v: string | null) => void; setDirectorSig: (v: string | null) => void; setParentSig: (v: string | null) => void }; periodId?: string; directorName?: string | null; mainTeacherName?: string | null }) {
   // ⭐ Annotation state — loaded from backend + auto-save on blur
   const [assiduite, setAssiduite] = useState('');
   const [discipline, setDiscipline] = useState('');
@@ -4302,6 +4346,8 @@ function BulletinPage2({ student, isMaternelle, signatures, periodId, directorNa
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div className="text-center">
             <p className="text-[10px] font-bold text-slate-700 mb-1">Titulaire de la classe</p>
+            {/* ⭐ LOT 217 — nom du professeur principal résolu dynamiquement */}
+            {mainTeacherName && <p className="text-[10px] font-semibold text-slate-800 mb-1">{mainTeacherName}</p>}
             <div className="border border-slate-300 rounded-lg p-1 bg-slate-50/50">
               {signatures.teacherSig ? (
                 <div className="flex flex-col items-center">

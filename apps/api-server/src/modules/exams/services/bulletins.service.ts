@@ -635,6 +635,60 @@ export class BulletinsService {
     teacherUserId: string,
     evaluationTypeId?: string,
   ) {
+    // ⭐ LOT 217 (2026-12-05) — SIGNATURE AUTOMATIQUE : si aucune signature
+    //    dessinée n'est fournie (front portail enseignant), utiliser la
+    //    signature numérique enregistrée par l'enseignant dans son portail
+    //    (Paramètres → Ma signature — teachers.signatureUrl). Résolution :
+    //    Teacher par id (=teacherUserId si c'est déjà un Teacher) puis par
+    //    email du User connecté — même logique que pedagogy-space.
+    let effectiveSignature = (teacherSignature || '').trim();
+    if (!effectiveSignature) {
+      try {
+        let teacherId: string | null = null;
+        const direct = await this.prisma.teacher.findFirst({
+          where: { id: teacherUserId, tenantId },
+          select: { id: true, signatureUrl: true },
+        }).catch(() => null);
+        if (direct?.id) {
+          teacherId = direct.id;
+          effectiveSignature = direct.signatureUrl || '';
+        }
+        if (!effectiveSignature) {
+          const user = await this.prisma.user.findFirst({
+            where: { id: teacherUserId, tenantId },
+            select: { email: true },
+          }).catch(() => null);
+          if (user?.email) {
+            const byEmail = await this.prisma.teacher.findFirst({
+              where: { tenantId, email: { equals: user.email, mode: 'insensitive' } },
+              select: { id: true, signatureUrl: true },
+            }).catch(() => null);
+            if (byEmail) {
+              teacherId = byEmail.id;
+              effectiveSignature = byEmail.signatureUrl || '';
+            }
+          }
+        }
+        if (!effectiveSignature) {
+          this.logger.warn(
+            `teacher-sign sans signature fournie : aucun teachers.signatureUrl pour user ${teacherUserId}${teacherId ? ' (teacher ' + teacherId + ')' : ''} — signature refusée`,
+          );
+          return {
+            success: false,
+            signedCount: 0,
+            message:
+              "Aucune signature disponible : l'enseignant doit d'abord enregistrer sa signature dans son portail (Paramètres → Ma signature), ou la dessiner ici.",
+          };
+        }
+      } catch (e: any) {
+        this.logger.warn(`teacher-sign résolution signature auto : ${e?.message}`);
+        return {
+          success: false,
+          signedCount: 0,
+          message: 'Impossible de résoudre la signature enregistrée — réessayez en la dessinant.',
+        };
+      }
+    }
     const now = new Date();
     // ⭐ Construction du WHERE : par classe (via enrollment) + optionnellement
     //    par evaluationTypeId (si fourni — permet de signer un type d'éval précis)

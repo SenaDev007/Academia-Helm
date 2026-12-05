@@ -61,6 +61,10 @@ interface PhysicalClass {
   officialClassId: string;
   schoolLevelId: string;
   capacity?: number;
+  // ⭐ LOT 217 — professeur principal PAR SECTION (override éventuel de la
+  //    classe officielle) : 6ème A et 6ème B peuvent en avoir deux différents.
+  mainTeacherId?: string | null;
+  mainTeacher?: { id: string; firstName: string; lastName: string } | null;
 }
 
 interface ClassSubject {
@@ -270,6 +274,9 @@ export default function AssignmentsWorkspace() {
               officialClassId: ac.id,
               schoolLevelId: ac.level?.id || '',
               capacity: s.capacity,
+              // ⭐ LOT 217 — professeur principal de la section (override)
+              mainTeacherId: s.mainTeacherId ?? null,
+              mainTeacher: s.mainTeacher ?? null,
             });
           }
         }
@@ -389,31 +396,43 @@ export default function AssignmentsWorkspace() {
     regularSubjects.every(cs => (cs.assignments || []).some(a => a.classId === selectedPhysicalClassId || !a.classId));
 
   // ⭐ 2026-09-29 — Professeur Principal (Secondaire uniquement)
-  //    Récupéré depuis mainTeacherId sur AcademicClass.
-  const currentMainTeacher = selectedOfficialClass?.mainTeacher || null;
+  //    ⭐ LOT 217 (2026-12-05) — PAR SECTION physique : 6ème A et 6ème B
+  //    peuvent avoir deux professeurs principaux DIFFÉRENTS (l'école choisit).
+  //    Priorité à la désignation de la section ; sinon héritage de la classe
+  //    officielle (AcademicClass.mainTeacherId) pour la rétro-compatibilité.
+  const currentMainTeacher = selectedPhysicalClass?.mainTeacher || selectedOfficialClass?.mainTeacher || null;
 
   const saveMainTeacher = async (teacherId: string | null) => {
-    if (!selectedOfficialClass?.id) return;
+    if (!selectedPhysicalClass?.id) return;
     setMainTeacherSaving(true);
     try {
-      const res = await fetch(`/api/pedagogy/academic-structure/classes/${selectedOfficialClass.id}`, {
-        // ⭐ FIX lot 214 (2026-12-05) : l'endpoint n'accepte que PUT (contrôleur
-        //    academic-structure-prisma.controller.ts) et le proxy BFF n'exportait
-        //    pas de handler PATCH → 405 avant même le backend → « Erreur lors de
-        //    la sauvegarde » à la désignation du professeur principal (secondaire).
+      // ⭐ LOT 217 — la désignation est stockée SUR LA SECTION PHYSIQUE
+      //    (classes.mainTeacherId) et non plus sur la classe officielle —
+      //    désigner le professeur principal de 6ème A n'affecte plus 6ème B.
+      const res = await fetch(`/api/pedagogy/academic-structure/sections/${selectedPhysicalClass.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({ mainTeacherId: teacherId }),
       });
-      if (!res.ok) throw new Error('Erreur lors de la sauvegarde');
-      // Mettre à jour localement
-      setAcademicClasses(prev => prev.map(ac =>
-        ac.id === selectedOfficialClass.id
-          ? { ...ac, mainTeacherId: teacherId, mainTeacher: teacherId ? teachers.find(t => t.teacherId === teacherId)?.teacher || null : null }
-          : ac
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        throw new Error(err?.message || 'Erreur lors de la sauvegarde');
+      }
+      const updated: any = await res.json().catch(() => null);
+      // Mettre à jour localement LA SECTION CONCERNÉE uniquement
+      setPhysicalClasses(prev => prev.map(pc =>
+        pc.id === selectedPhysicalClass.id
+          ? {
+              ...pc,
+              mainTeacherId: teacherId,
+              mainTeacher: teacherId
+                ? (updated?.mainTeacher || teachers.find(t => t.teacherId === teacherId)?.teacher || null)
+                : null,
+            }
+          : pc
       ));
-      toast({ title: teacherId ? '✅ Professeur principal désigné' : '✅ Professeur principal retiré' });
+      toast({ title: teacherId ? '✅ Professeur principal désigné pour ' + selectedPhysicalClass.name : '✅ Professeur principal retiré' });
       setMainTeacherModalOpen(false);
     } catch (e: any) {
       toast({ title: 'Erreur', description: e.message || 'Erreur lors de la sauvegarde', variant: 'destructive' });
@@ -2051,11 +2070,15 @@ export default function AssignmentsWorkspace() {
             </div>
             <div className="p-4 space-y-3">
               <p className="text-sm text-slate-600">
-                Sélectionnez le professeur principal pour la classe <strong>{selectedOfficialClass?.name}</strong>.
+                Sélectionnez le professeur principal pour la classe <strong>{selectedPhysicalClass?.name}</strong>.
+                {/* ⭐ LOT 217 — chaque section a SON professeur principal */}
+                <span className="block text-[11px] text-slate-400 mt-1">
+                  La désignation s'applique à cette section uniquement — les autres sections (ex. 6ème B) peuvent avoir un autre professeur principal.
+                </span>
               </p>
               <select
                 id="main-teacher-select"
-                defaultValue={selectedOfficialClass?.mainTeacherId || ''}
+                defaultValue={selectedPhysicalClass?.mainTeacherId || ''}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               >
                 <option value="">— Sélectionner un enseignant —</option>

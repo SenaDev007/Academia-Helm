@@ -547,6 +547,36 @@ async function bootstrap() {
       logger.warn(`destinationStudentId ensure warning: ${e.message}`);
     }
 
+    // ─── Ensure classes.mainTeacherId (lot 217) ──────────────────────────────
+    // ⭐ 2026-12-05 — Professeur principal PAR SECTION physique (6ème A ≠ 6ème B)
+    //    : la colonne nullable mainTeacherId sur `classes` permet de désigner un
+    //    professeur principal DIFFÉRENT par section — null = hérite de la classe
+    //    officielle (AcademicClass.mainTeacherId). Idempotent (IF NOT EXISTS) —
+    //    s'applique automatiquement au boot (le mot de passe Neon a été tourné :
+    //    la migration ne peut plus être appliquée manuellement depuis la sandbox).
+    try {
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "classes" ADD COLUMN IF NOT EXISTS "mainTeacherId" TEXT`,
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE INDEX IF NOT EXISTS "classes_main_teacher_id_idx" ON "classes"("mainTeacherId")`,
+      );
+      // FK nullable → teachers(id) ON DELETE SET NULL — ajoutée si absente
+      const fk: any[] = await prisma.$queryRawUnsafe(
+        `SELECT 1 FROM pg_constraint WHERE conname = 'classes_mainTeacherId_fkey' LIMIT 1`,
+      );
+      if (!fk || fk.length === 0) {
+        await prisma.$executeRawUnsafe(
+          `ALTER TABLE "classes" ADD CONSTRAINT "classes_mainTeacherId_fkey"
+           FOREIGN KEY ("mainTeacherId") REFERENCES "teachers"("id")
+           ON DELETE SET NULL ON UPDATE CASCADE`,
+        );
+      }
+      logger.log('classes.mainTeacherId ensured (lot 217 — professeur principal par section)');
+    } catch (e: any) {
+      logger.warn(`classes.mainTeacherId ensure warning: ${e.message}`);
+    }
+
     // ─── Ensure pedagogy + discipline + risk-score tables exist (idempotent) ──
     // These tables may not be created by prisma migrate deploy if migrations
     // weren't applied. CREATE TABLE IF NOT EXISTS is idempotent.

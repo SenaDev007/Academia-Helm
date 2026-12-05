@@ -2529,6 +2529,11 @@ model Class {
   /// Lien vers la classe officielle (AcademicClass) dans le module Pédagogie
   /// Ex: CI/A → officialClassId = AcademicClass "CI"
   officialClassId            String?
+  /// ⭐ LOT 217 — Professeur principal PAR SECTION physique : 6ème A et 6ème B
+  ///    partagent la même AcademicClass (« 6ème ») mais peuvent avoir des
+  ///    professeurs principaux DIFFÉRENTS — l'école choisit. null = la section
+  ///    hérite de AcademicClass.mainTeacherId (rétro-compatibilité totale).
+  mainTeacherId              String?
   language                   String?
   name                       String
   code                       String
@@ -2548,6 +2553,9 @@ model Class {
   academicTrack              AcademicTrack?              @relation(fields: [academicTrackId], references: [id])
   /// Classe officielle (AcademicClass) dont cette classe physique découle
   officialClass              AcademicClass?              @relation("PhysicalClassOfficialClass", fields: [officialClassId], references: [id], onDelete: SetNull)
+  /// ⭐ LOT 217 — Professeur principal spécifique à cette section (prioritaire sur
+  ///    AcademicClass.mainTeacherId quand renseigné)
+  mainTeacher                Teacher?                    @relation("PhysicalClassMainTeacher", fields: [mainTeacherId], references: [id], onDelete: SetNull)
   academicYear               AcademicYear                @relation(fields: [academicYearId], references: [id])
   schoolLevel                SchoolLevel                 @relation(fields: [schoolLevelId], references: [id])
   tenant                     Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -2801,6 +2809,8 @@ model Teacher {
   lessonJournals             LessonJournal[]
   pedagogicalDocuments       PedagogicalDocument[]
   mainTeacherAcademicClasses AcademicClass[]             @relation("AcademicClassMainTeacher")
+  /// ⭐ LOT 217 — sections physiques dont cet enseignant est professeur principal
+  mainTeacherPhysicalClasses Class[]                     @relation("PhysicalClassMainTeacher")
   teacherAcademicProfiles    TeacherAcademicProfile[]
   subjectAssignments         SubjectAssignment[]
   teacherClassAssignments    TeacherClassAssignment[]

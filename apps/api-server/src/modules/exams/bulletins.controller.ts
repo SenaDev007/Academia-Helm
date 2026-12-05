@@ -128,7 +128,13 @@ export class BulletinsController {
   /**
    * Étape 3 : L'enseignant signe TOUS les bulletins de sa classe
    * POST /institutional-exams/bulletins/class/:classId/teacher-sign
-   * Body: { periodId, signature (base64), evaluationTypeId? }
+   * Body: { periodId, signature? (base64), evaluationTypeId? }
+   *
+   * ⭐ LOT 217 (2026-12-05) — signature OPTIONNELLE : si le front ne fournit
+   *    pas de signature dessinée, le service utilise AUTOMATIQUEMENT la
+   *    signature numérique enregistrée par l'enseignant dans son portail
+   *    (Paramètres → Ma signature — Teacher.signatureUrl). Plus besoin de
+   *    redessiner à chaque bulletin.
    *
    * ⭐ Si evaluationTypeId est fourni, seuls les bulletins de ce type d'éval sont signés.
    *    Sinon, tous les bulletins TEACHER_DISTRIBUTED de la classe sont signés (rétro-compat).
@@ -140,10 +146,10 @@ export class BulletinsController {
     @TenantId() tenantId: string,
     @AcademicYearId() academicYearId: string,
     @UserId() userId: string,
-    @Body() body: { periodId: string; signature: string; evaluationTypeId?: string },
+    @Body() body: { periodId: string; signature?: string; evaluationTypeId?: string },
   ) {
     return this.bulletinsService.teacherSignAllBulletins(
-      tenantId, academicYearId, body.periodId, classId, body.signature, userId,
+      tenantId, academicYearId, body.periodId, classId, body.signature || '', userId,
       body.evaluationTypeId,
     );
   }
@@ -212,6 +218,79 @@ export class BulletinsController {
     @Query('periodId') periodId: string,
   ) {
     return this.bulletinsService.getWorkflowStatus(tenantId, academicYearId, periodId, classId);
+  }
+
+  /**
+   * ⭐ LOT 217 (2026-12-05) — GET /institutional-exams/bulletins/class/:classId/main-teacher
+   *
+   * Professeur principal de la classe RÉSOLU DYNAMIQUEMENT pour l'UI des
+   * bulletins (interface directeur) :
+   *   1a. `classes`.mainTeacherId — override PAR SECTION (6ème A ≠ 6ème B)
+   *   1b. AcademicClass.mainTeacherId — héritage classe officielle
+   *   2.  TeacherClassAssignment par classId (fallback legacy)
+   *
+   * Retourne { teacherName, teacherGender, signatureUrl } — signatureUrl =
+   * signature numérique dessinée par l'enseignant dans son portail
+   * (Paramètres → Ma signature) : pré-remplit la zone « Titulaire » /
+   * « Professeur principal » de l'interface et du PDF.
+   */
+  @Get('class/:classId/main-teacher')
+  @Permissions('exams.read')
+  async getClassMainTeacher(
+    @Param('classId') classId: string,
+    @TenantId() tenantId: string,
+    @CurrentUser() user: any,
+    @Headers() headers: any,
+  ) {
+    const resolvedTenantId = tenantId || user?.tenantId || headers?.['x-tenant-id'];
+    if (!resolvedTenantId || !classId) {
+      return { teacherName: null, teacherGender: null, signatureUrl: null };
+    }
+    try {
+      // 1a — override par section physique (lot 217)
+      let mainTeacherId: string | null = null;
+      const physicalClass: any[] = await this.prisma.$queryRawUnsafe(
+        `SELECT "mainTeacherId", "officialClassId" FROM "classes" WHERE "id" = $1 LIMIT 1`,
+        classId,
+      ).catch(() => []);
+      mainTeacherId = physicalClass?.[0]?.mainTeacherId || null;
+
+      // 1b — héritage classe officielle
+      if (!mainTeacherId && physicalClass?.[0]?.officialClassId) {
+        const academicClass = await this.prisma.academicClass.findUnique({
+          where: { id: physicalClass[0].officialClassId },
+          select: { mainTeacherId: true },
+        }).catch(() => null);
+        mainTeacherId = academicClass?.mainTeacherId || null;
+      }
+
+      // 2 — fallback legacy TeacherClassAssignment par classId
+      if (!mainTeacherId) {
+        const tca = await this.prisma.teacherClassAssignment.findFirst({
+          where: { classId, tenantId: resolvedTenantId },
+          select: { teacherId: true },
+        }).catch(() => null);
+        mainTeacherId = tca?.teacherId || null;
+      }
+
+      if (!mainTeacherId) {
+        return { teacherName: null, teacherGender: null, signatureUrl: null };
+      }
+
+      const t = await this.prisma.teacher.findFirst({
+        where: { id: mainTeacherId, tenantId: resolvedTenantId },
+        select: { firstName: true, lastName: true, gender: true, signatureUrl: true },
+      }).catch(() => null);
+      if (!t) return { teacherName: null, teacherGender: null, signatureUrl: null };
+
+      const civility = t.gender === 'F' ? 'Mme' : (t.gender === 'M' ? 'M.' : '');
+      const name = civility
+        ? `${civility} ${(t.lastName || '').trim().toUpperCase()} ${(t.firstName || '').trim()}`.trim()
+        : `${(t.lastName || '').trim().toUpperCase()} ${(t.firstName || '').trim()}`.trim();
+      return { teacherName: name, teacherGender: t.gender || null, signatureUrl: t.signatureUrl || null };
+    } catch {
+      return { teacherName: null, teacherGender: null, signatureUrl: null };
+    }
   }
 
   /**
@@ -979,6 +1058,9 @@ export class BulletinsController {
     //    de l'élève (via StudentEnrollment → TeacherClassAssignment → Teacher)
     let teacherName: string | null = null;
     let teacherGender: string | null = null;
+    // ⭐ LOT 217 — signature du professeur principal (Teacher.signatureUrl)
+    //    récupérée automatiquement lors de la résolution Tier 1 ci-dessous.
+    let mainTeacherSignatureUrl: string | null = null;
     let studentAge: number | null = null;
     let admissionNumber: string | null = null;
     let directorName: string | null = null;
@@ -1080,18 +1162,35 @@ export class BulletinsController {
         //       rempli, par ex. écoles monolingues).
         const scopeLang = (body.scopeLang === 'EN') ? 'EN' : 'FR';
 
-        // Tier 1 — AcademicClass.mainTeacherId (Pédagogie > Affectation)
-        if (enrollment?.academicClassId) {
+        // Tier 1 — professeur principal RÉSOLU PAR SECTION puis classe officielle :
+        //   1a. `classes`.mainTeacherId (LOT 217) — la section physique (6ème A)
+        //       peut avoir SON propre professeur principal, différent de 6ème B.
+        //   1b. AcademicClass.mainTeacherId (Pédagogie > Affectation) — héritage.
+        //       C'est la source de vérité du module Pédagogie > Affectation.
+        if (enrollment?.classId || enrollment?.academicClassId) {
           try {
-            const academicClass = await this.prisma.academicClass.findUnique({
-              where: { id: enrollment.academicClassId },
-              select: { mainTeacherId: true, languageTrack: true, name: true },
-            }).catch(() => null);
+            // 1a — override par section physique (lot 217)
+            let resolvedMainTeacherId: string | null = null;
+            if (enrollment.classId) {
+              const physicalClass: any = await this.prisma.$queryRawUnsafe(
+                `SELECT "mainTeacherId" FROM "classes" WHERE "id" = $1 LIMIT 1`,
+                enrollment.classId,
+              ).catch(() => []);
+              resolvedMainTeacherId = physicalClass?.[0]?.mainTeacherId || null;
+            }
+            // 1b — héritage classe officielle (comportement historique)
+            if (!resolvedMainTeacherId && enrollment.academicClassId) {
+              const academicClass = await this.prisma.academicClass.findUnique({
+                where: { id: enrollment.academicClassId },
+                select: { mainTeacherId: true, languageTrack: true, name: true },
+              }).catch(() => null);
+              resolvedMainTeacherId = academicClass?.mainTeacherId || null;
+            }
 
-            if (academicClass?.mainTeacherId) {
+            if (resolvedMainTeacherId) {
               const mainTeacher = await this.prisma.teacher.findFirst({
-                where: { id: academicClass.mainTeacherId, tenantId: resolvedTenantId },
-                select: { firstName: true, lastName: true, gender: true, assignedLanguages: true },
+                where: { id: resolvedMainTeacherId, tenantId: resolvedTenantId },
+                select: { firstName: true, lastName: true, gender: true, assignedLanguages: true, signatureUrl: true },
               }).catch(() => null);
 
               if (mainTeacher) {
@@ -1108,6 +1207,9 @@ export class BulletinsController {
                   const civility = mainTeacher.gender === 'F' ? 'Mme' : (mainTeacher.gender === 'M' ? 'M.' : '');
                   teacherName = civility ? `${civility} ${last} ${first}`.trim() : `${last} ${first}`.trim();
                   teacherGender = mainTeacher.gender || null;
+                  // ⭐ LOT 217 — signature enregistrée par l'enseignant (portail
+                  //    enseignant → Paramètres) : auto-embed dans le bulletin.
+                  mainTeacherSignatureUrl = mainTeacher.signatureUrl || null;
                 }
               }
             }
@@ -1745,10 +1847,15 @@ export class BulletinsController {
       schoolPhone: schoolField('schoolPhone'),
       schoolEmail: schoolField('schoolEmail'),
       schoolSlogan: schoolField('schoolSlogan'),
-      // ⭐ Nom du titulaire : priorité au backend (résolu via Teacher),
-      //    fallback sur ce que le frontend a envoyé (pour rétro-compat)
+    // ⭐ Nom du titulaire : priorité au backend (résolu via Teacher),
+    //    fallback sur ce que le frontend a envoyé (pour rétro-compat)
       teacherName: teacherName || body.teacherName || null,
       teacherGender: teacherGender || body.teacherGender || null,
+      // ⭐ LOT 217 — SIGNATURE AUTOMATIQUE du professeur principal :
+      //    si le directeur n'a pas dessiné de signature dans l'UI, le PDF
+      //    embarque celle enregistrée par l'enseignant lui-même dans son
+      //    portail (Paramètres → Ma signature, Teacher.signatureUrl).
+      teacherSignature: body.teacherSignature || mainTeacherSignatureUrl || null,
       // ⭐ Champs anglophones : résolus backend (âge + admission number)
       studentAge: body.studentAge ?? studentAge,
       admissionNumber: body.admissionNumber || admissionNumber || body.studentMatricule || null,

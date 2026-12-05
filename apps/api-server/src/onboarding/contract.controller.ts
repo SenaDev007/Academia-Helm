@@ -925,6 +925,9 @@ export class ContractController {
       directorName: `${draft.promoterFirstName || ''} ${draft.promoterLastName || ''}`.trim(),
       schoolAddress: draft.city || '',
       schoolCity: draft.city || '',
+      // ⭐ Batch 213 — pays du CLIENT (sous-région) : identité, fiche
+      //    Article 1 (ligne Pays) et droit applicable du contrat
+      schoolCountry: draft.country || 'Bénin',
       schoolPhone: draft.promoterPhone || draft.phone || '',
       schoolEmail: draft.promoterEmail || draft.email || '',
       studentCount: (draft as any).estimatedStudentCount || 0,

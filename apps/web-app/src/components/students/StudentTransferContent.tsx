@@ -27,13 +27,15 @@ import {
   ArrowRightLeft, Send, Inbox, History as HistoryIcon,
   CheckCircle2, XCircle, Clock, Search, FileText, User,
   Loader2, AlertCircle, ArrowRight, Settings as SettingsIcon,
-  RefreshCw, Eye, Check, X, Download,
+  RefreshCw, Eye, Check, X, Download, FolderOpen,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { studentsService } from '@/services/students.service';
 import { toast } from '@/components/ui/toast';
 import TransferWizard from './TransferWizard';
 import FicheTransfertModal from './FicheTransfertModal';
+// ⭐ Batch 213 — dossier transféré = DOSSIER ÉLÈVE COMPLET + compléments + PDF
+import TransferDossierModal from './TransferDossierModal';
 
 type SubTab = 'OUTGOING' | 'INCOMING' | 'REQUESTS' | 'DOSSIERS' | 'HISTORY' | 'SETTINGS';
 
@@ -77,6 +79,9 @@ interface TransferRecord {
   requestedClassName?: string | null;
   destinationLocalMatricule?: string | null;
   sourceLocalMatricule?: string | null;
+  // ⭐ Batch 213 — élève créé dans l'école DESTINATION à l'exécution :
+  // le sous-onglet « Dossiers transférés » ouvre son dossier complet.
+  destinationStudentId?: string | null;
 }
 
 const STATUS_META: Record<string, { label: string; color: string }> = {
@@ -111,6 +116,21 @@ export default function StudentTransferContent() {
   const [dossierTransfer, setDossierTransfer] = useState<TransferRecord | null>(null);
   const [dossierData, setDossierData] = useState<any>(null);
   const [isLoadingDossier, setIsLoadingDossier] = useState(false);
+
+  // ⭐ Batch 213 — DOSSIER COMPLET (même rendu que l'onglet Dossier élève)
+  //    ouvert depuis les transferts COMPLETED : élève local de la destination
+  //    (destinationStudentId) si on est l'école d'accueil, sinon l'élève source
+  //    archivé « Transféré ». + bandeau compléments + PDF intégré.
+  const [fullDossier, setFullDossier] = useState<{
+    transfer: TransferRecord;
+    studentId: string;
+    isDestination: boolean;
+  } | null>(null);
+
+  // Identifiants des transferts ENTRANTS (je suis la destination) — le flag
+  // « entrant » est déterminé PAR CARTE (Historique/Dossiers mélangent les
+  // deux listes) au lieu du contexte global de l'onglet.
+  const incomingIds = useMemo(() => new Set(incoming.map(t => t.id)), [incoming]);
 
   // ⭐ 2026-11-27 — Finalisation côté destination : choix de la classe
   //    PHYSIQUE (section), comme le processus d'inscription.
@@ -259,6 +279,18 @@ export default function StudentTransferContent() {
     }
   };
 
+  // ⭐ Batch 213 — ouvrir le DOSSIER ÉLÈVE COMPLET d'un transfert complété :
+  //    côté destination → le NOUVEL élève local (dossier vivant, frais de
+  //    l'école d'accueil, bulletin à venir) ; côté source → l'élève archivé
+  //    (historique complet de son passage). Le PDF du dossier complet est
+  //    généré par le même bouton que l'onglet Dossier élève.
+  const openFullDossier = (t: TransferRecord, isCardIncoming: boolean) => {
+    const studentId = isCardIncoming && t.destinationStudentId
+      ? t.destinationStudentId
+      : t.student.id;
+    setFullDossier({ transfer: t, studentId, isDestination: isCardIncoming && !!t.destinationStudentId });
+  };
+
   // ─── Stats ───
   const stats = useMemo(() => ({
     outgoing: outgoing.length,
@@ -339,11 +371,29 @@ export default function StudentTransferContent() {
             <button
               onClick={() => handleViewDossier(t)}
               className="px-3 py-1.5 bg-slate-100 text-slate-700 rounded-lg text-[10px] font-bold uppercase tracking-wider hover:bg-slate-200 transition"
-              title="Voir le dossier complet"
+              title="Carte de demande — synthèse du transfert"
             >
               <Eye className="w-3.5 h-3.5 inline mr-1" />
               Dossier
             </button>
+
+            {/* ⭐ Batch 213 — DOSSIER ÉLÈVE COMPLET du transfert (7 sections +
+                PDF) : côté destination, le NOUVEL élève local ; côté source,
+                l'élève archivé. Visible dès que le transfert est exécuté. */}
+            {t.status === 'COMPLETED' && (
+              <button
+                onClick={() => openFullDossier(t, isIncoming)}
+                className="px-3 py-1.5 bg-blue-900 text-white rounded-lg text-[10px] font-bold uppercase tracking-wider hover:bg-blue-800 transition shadow-sm"
+                title={
+                  isIncoming && t.destinationStudentId
+                    ? "Dossier complet de l'élève inscrit dans votre établissement (identité, responsables, parcours, bulletins, frais, assiduité, documents) — PDF intégral"
+                    : 'Dossier complet archivé de l\'élève (identité, responsables, parcours, bulletins, frais, assiduité, documents) — PDF intégral'
+                }
+              >
+                <FolderOpen className="w-3.5 h-3.5 inline mr-1" />
+                Dossier complet
+              </button>
+            )}
 
             {/* Actions contextuelles selon le statut */}
             {isIncoming && t.status === 'SENT_TO_DESTINATION' && (
@@ -422,6 +472,21 @@ export default function StudentTransferContent() {
 
   return (
     <div className="space-y-4">
+      {/* ⭐ Batch 213 — DOSSIER COMPLET plein écran (transfert complété) :
+          même rendu que l'onglet Dossier élève + bandeau compléments. */}
+      {fullDossier && (
+        <TransferDossierModal
+          transfer={fullDossier.transfer}
+          studentId={fullDossier.studentId}
+          isDestination={fullDossier.isDestination}
+          onClose={() => setFullDossier(null)}
+          onViewRequestCard={() => {
+            const t = fullDossier.transfer;
+            setFullDossier(null);
+            handleViewDossier(t);
+          }}
+        />
+      )}
       {/* ⭐ Header — style white card cohérent avec les autres onglets */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="flex items-center justify-between p-4 bg-gradient-to-r from-blue-50 to-indigo-50">
@@ -553,7 +618,7 @@ export default function StudentTransferContent() {
               {currentList.length} résultat(s)
             </p>
           </div>
-          {currentList.map(t => renderTransferCard(t, isIncomingContext))}
+          {currentList.map(t => renderTransferCard(t, isIncomingContext || incomingIds.has(t.id)))}
         </div>
       )}
 

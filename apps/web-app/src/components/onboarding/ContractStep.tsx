@@ -250,12 +250,22 @@ export default function ContractStep({
   const totalYearOne = activationTotal + (annualFee + bilingualFee) * effSchoolsCount;
   const contractRef = `CT-AH-${new Date().getFullYear()}-${subdomain.toUpperCase().substring(0, 12)}`;
 
-  // ⭐ Batch 212 — République citée dans le contrat : pays choisi dans le
-  //    wizard (prop country = data.country), sinon pays du tenant courant
-  //    (contrat d'annexe depuis les paramètres — snapshot TenantContext),
+  // ⭐ Batch 212/213 — République citée dans le contrat : pays choisi dans le
+  //    wizard (prop country = data.country) ou le formulaire d'annexe
+  //    (paramètres), sinon pays du tenant courant (snapshot TenantContext),
   //    sinon Bénin (fallback du lib document-header).
+  //    ⚠️ Cette république concerne UNIQUEMENT le CLIENT (droit applicable,
+  //    Article 13) : le siège du PRESTATAIRE (YEHI OR Tech) est TOUJOURS
+  //    Parakou, République du Bénin — c'est l'opérateur de la plateforme.
   const contractRepublic =
     buildDocumentHeaderForCountry(countryNameToCode(country) || resolveCurrentCountryCode()).republicLabel;
+  // ⭐ Batch 213 — pays du CLIENT (nom simple : « Sénégal », pas « République
+  //    du Sénégal ») pour l'identité du Client et la fiche de souscription.
+  const clientCountryName = country?.trim() || '';
+  // ⭐ Batch 213 — le siège du Prestataire est FIXE (fait juridique de
+  //    l'opérateur) : « Parakou, République du Bénin », quel que soit le pays
+  //    du Client (le batch 212 le rendait à tort dynamique).
+  const providerSeatRepublic = 'République du Bénin';
 
   // ⭐ Échéancier de tranches (mode paiement par tranches) : montants nettoyés
   //    + total/solde pour l'Article 4 et les payloads de signature.
@@ -331,6 +341,9 @@ export default function ContractStep({
           contractData: {
             schoolName, promoterName, directorName: directorName || promoterName,
             schoolAddress, schoolCity, schoolPhone, schoolEmail,
+            // ⭐ Batch 213 — pays du CLIENT (sous-région) : le PDF backend en
+            //    tient compte (identité, fiche Article 1, droit applicable)
+            ...(country ? { schoolCountry: country } : {}),
             studentCount, planCode, planName, bilingual, subdomain,
             schoolsCount: effSchoolsCount,
             ...(effAnnexes.length > 0 ? { annexes: effAnnexes } : {}),
@@ -515,14 +528,14 @@ export default function ContractStep({
           </h2>
           <p className={articleText}>
             YEHI OR Tech, agence de services numériques (Digital Agency), dont le siège est situé à Parakou,
-            {contractRepublic}, représentée par M. <strong>AKPOVI TOHOU</strong> Sènakpon Dawes, en sa qualité de
+            {providerSeatRepublic}, représentée par M. <strong>AKPOVI TOHOU</strong> Sènakpon Dawes, en sa qualité de
             Directeur Technique et fondateur, dûment habilité(e) aux fins des présentes,
           </p>
           <p className={articleText}>
             ci-après dénommée <strong>« le Prestataire »</strong>, d&apos;une part,
           </p>
           <p className={articleText}>
-            <strong>{schoolName}</strong>, sise {schoolCity}, représentée par M./Mme <strong>{promoterName}</strong>,
+            <strong>{schoolName}</strong>, sise {schoolCity}{clientCountryName ? `, ${clientCountryName}` : ''}, représentée par M./Mme <strong>{promoterName}</strong>,
             en sa qualité de Promoteur, dûment habilité(e) aux fins des présentes,
           </p>
           <p className={articleText}>
@@ -569,6 +582,8 @@ export default function ContractStep({
               <tr><td className={`${tblTd} font-semibold`}>Directeur / Directrice</td><td className={tblTd}>{directorName || promoterName}</td></tr>
               <tr><td className={`${tblTd} font-semibold`}>Adresse complète</td><td className={tblTd}>{schoolAddress || schoolCity}</td></tr>
               <tr><td className={`${tblTd} font-semibold`}>Ville</td><td className={tblTd}>{schoolCity}</td></tr>
+              {/* ⭐ Batch 213 — pays du CLIENT (sous-région) sur la fiche */}
+              <tr><td className={`${tblTd} font-semibold`}>Pays</td><td className={tblTd}>{clientCountryName || 'Bénin'}</td></tr>
               <tr><td className={`${tblTd} font-semibold`}>Téléphone</td><td className={tblTd}>{schoolPhone}</td></tr>
               <tr><td className={`${tblTd} font-semibold`}>Adresse électronique (e-mail)</td><td className={tblTd}>{schoolEmail}</td></tr>
               <tr><td className={`${tblTd} font-semibold`}>Effectif estimé (nombre d&apos;élèves)</td><td className={tblTd}>{studentCount}</td></tr>
@@ -1072,7 +1087,7 @@ export default function ContractStep({
                 Le Prestataire
               </div>
               <p className="text-[10.5px] mb-1"><strong>Dénomination :</strong> YEHI OR Tech</p>
-              <p className="text-[10.5px] mb-1"><strong>Siège :</strong> Parakou, {contractRepublic}</p>
+              <p className="text-[10.5px] mb-1"><strong>Siège :</strong> Parakou, {providerSeatRepublic}</p>
               <p className="text-[10.5px] mb-1"><strong>Représenté par :</strong> M./Mme AKPOVI TOHOU S. D.</p>
               <p className="text-[10.5px] mb-1"><strong>Qualité :</strong> Directeur Technique et fondateur</p>
               <p className="text-[10.5px] mb-2"><strong>Signature et cachet de la société :</strong></p>
@@ -1104,7 +1119,7 @@ export default function ContractStep({
           </div>
 
           <p className="text-center text-[9px] text-slate-500 mt-6 border-t border-slate-200 pt-3">
-            YEHI OR Tech — Academia Helm · {SUPPORT_EMAIL} · www.academiahelm.com · Parakou, {contractRepublic}
+            YEHI OR Tech — Academia Helm · {SUPPORT_EMAIL} · www.academiahelm.com · Parakou, {providerSeatRepublic}
           </p>
         </div>
       </div>

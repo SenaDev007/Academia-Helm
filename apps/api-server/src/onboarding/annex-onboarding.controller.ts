@@ -62,6 +62,17 @@ export class CreateAnnexDraftDto {
   @IsIn(['MATERNELLE', 'PRIMAIRE', 'SECONDAIRE', 'MIXTE', 'mixte', 'SCHOOL'])
   schoolType: string;
 
+  /** ⭐ Batch 213 — PAYS de l'annexe (sous-région) : une annexe peut être dans
+   *    un AUTRE pays que l'école principale (ex : groupe Bénin + Sénégal).
+   *    Nom français du pays (miroir du wizard : 'Bénin', 'Côte d'Ivoire',
+   *    'Togo', 'Sénégal', 'Mali', 'Niger', 'Burkina Faso'). Vide = pays de
+   *    l'école courante du promoteur (comportement historique). */
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(80)
+  country?: string;
+
   /** Téléphone de contact de l'annexe. */
   @IsString()
   @MinLength(6)
@@ -146,6 +157,8 @@ export class AnnexOnboardingController {
         {
           annexName: dto.annexName,
           annexCity: dto.annexCity,
+          // ⭐ Batch 213 — pays de l'annexe (sous-région)
+          country: dto.country,
           schoolType: dto.schoolType,
           phone: dto.phone,
           email: dto.email,

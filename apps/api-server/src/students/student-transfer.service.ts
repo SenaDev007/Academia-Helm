@@ -794,6 +794,10 @@ export class StudentTransferService {
     }
 
     // ⭐ 9. Marquer le transfert comme complété (avec les deux matricules locaux)
+    //    ⭐ Batch 213 — destinationStudentId : l'élève créé chez la destination
+    //    est référencé sur le transfert → le sous-onglet « Dossiers transférés »
+    //    ouvre directement son DOSSIER COMPLET (7 sections, même rendu que
+    //    l'onglet Dossier élève) avec génération PDF.
     const res = await this.prisma.studentTransferRequest.update({
       where: { id: transferId },
       data: {
@@ -802,6 +806,7 @@ export class StudentTransferService {
         completedAt: new Date(),
         destinationLocalMatricule: localMatricule,
         sourceLocalMatricule: sourceStudent.matricule || sourceStudent.studentCode || null,
+        destinationStudentId: newStudent.id,
       },
     });
 

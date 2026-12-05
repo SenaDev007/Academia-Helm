@@ -34,9 +34,46 @@ import { formatCurrency } from '@/lib/utils';
 import { HELM_PLANS, HELM_ACTIVATION_FEE, BILINGUAL_ADDON, getAnnexActivationPricing } from '@/lib/services/HelmPricingService';
 import ContractStep from '@/components/onboarding/ContractStep';
 import { useToast } from '@/components/ui/use-toast';
+// ⭐ Batch 213 — sous-région : pays de l'annexe sélectionnable (7 pays),
+//    indicatif téléphonique + longueur nationale par pays (miroir wizard)
+import { COUNTRY_PHONE_SPECS, countryNameToCode, resolveCurrentCountryCode } from '@/lib/document-header';
+import FlagIcon from '@/components/ui/flag-icon';
 
 /** Rôles autorisés à activer le multi-écoles (miroir backend isStrategicRole). */
 const PROMOTER_ROLES = ['PROMOTER', 'PROMOTEUR', 'SCHOOL_OWNER', 'SUPER_DIRECTOR'];
+
+/** ⭐ Batch 213 — les 7 pays de la sous-région (miroir exact du wizard
+ *    d'inscription : mêmes libellés, mêmes indicatifs, même longueur
+ *    nationale). L'annexe peut être dans un AUTRE pays que l'école
+ *    principale (groupe sous-régional). */
+const SUB_REGION_COUNTRIES: { code: string; name: string }[] = [
+  { code: 'BJ', name: 'Bénin' },
+  { code: 'BF', name: 'Burkina Faso' },
+  { code: 'CI', name: "Côte d'Ivoire" },
+  { code: 'ML', name: 'Mali' },
+  { code: 'NE', name: 'Niger' },
+  { code: 'SN', name: 'Sénégal' },
+  { code: 'TG', name: 'Togo' },
+];
+
+/** Code pays → nom français (l'inverse de countryNameToCode du lib). */
+const codeToCountryName = (code: string): string =>
+  SUB_REGION_COUNTRIES.find((c) => c.code === code)?.name || 'Bénin';
+
+/** Spécifications téléphoniques du pays sélectionné (indicatif + longueur). */
+const annexPhoneSpec = (countryName: string) =>
+  COUNTRY_PHONE_SPECS[countryNameToCode(countryName) || 'BJ'] || COUNTRY_PHONE_SPECS.BJ;
+
+/** Normalise le numéro avec l'indicatif du pays (miroir du wizard). */
+const normalizeAnnexPhone = (phone: string, countryName: string): string => {
+  const cleaned = phone.trim().replace(/[\s\-()]/g, '');
+  if (!cleaned) return cleaned;
+  if (cleaned.startsWith('+')) return cleaned;
+  const { prefix } = annexPhoneSpec(countryName);
+  const codeWithoutPlus = prefix.substring(1);
+  if (cleaned.startsWith(codeWithoutPlus)) return '+' + cleaned;
+  return prefix + cleaned;
+};
 
 interface EligibilitySchool {
   tenantId: string;
@@ -79,6 +116,9 @@ interface EligibilityData {
 interface AnnexFormState {
   annexName: string;
   annexCity: string;
+  /** ⭐ Batch 213 — pays de l'annexe (sous-région) : détermine l'indicatif
+   *    téléphonique, la République et le ministère de tutelle du contrat. */
+  country: string;
   schoolType: string;
   phone: string;
   email: string;
@@ -204,9 +244,14 @@ export function MultiSchoolSettingsSection({ user, onSchoolCreated }: MultiSchoo
 
   const isPromoter = PROMOTER_ROLES.includes(user?.role || '');
 
+  // ⭐ Batch 213 — pays par défaut de l'annexe : celui de l'école courante
+  //    (snapshot TenantContext posé par le layout — sous-région), sinon Bénin.
+  //    Le promoteur peut le CHANGER : une annexe peut être dans un autre pays
+  //    de la sous-région que l'école principale.
   const [form, setForm] = useState<AnnexFormState>({
     annexName: '',
     annexCity: '',
+    country: codeToCountryName(resolveCurrentCountryCode() || 'BJ'),
     schoolType: 'MIXTE',
     phone: '',
     email: user?.email || '',
@@ -320,8 +365,29 @@ export function MultiSchoolSettingsSection({ user, onSchoolCreated }: MultiSchoo
       setError('La ville / quartier de l\'annexe est requise.');
       return;
     }
+    if (!form.country.trim()) {
+      setError('Le pays de l\'annexe est requis.');
+      return;
+    }
     if (!form.phone.trim()) {
       setError('Le téléphone de contact de l\'annexe est requis.');
+      return;
+    }
+    // ⭐ Batch 213 — validation PAR PAYS (miroir wizard) : longueur nationale
+    //    exacte après l'indicatif (Bénin/Côte d'Ivoire 10 · Sénégal 9 ·
+    //    Togo/Mali/Niger/Burkina 8 chiffres). normalizeAnnexPhone ajoute
+    //    l'indicatif du pays aux chiffres nationaux saisis.
+    const phoneSpec = annexPhoneSpec(form.country);
+    const normalizedPhone = normalizeAnnexPhone(form.phone, form.country);
+    const phoneDigits = normalizedPhone.replace(/\D/g, '');
+    const codeDigits = phoneSpec.prefix.substring(1);
+    const phoneValid = normalizedPhone.startsWith(phoneSpec.prefix)
+      && phoneDigits.length === codeDigits.length + phoneSpec.nationalLength;
+    if (!phoneValid) {
+      setError(
+        `Le numéro doit contenir ${phoneSpec.nationalLength} chiffres après l'indicatif ${phoneSpec.prefix} ` +
+        `(format : ${phoneSpec.prefix}${'X'.repeat(phoneSpec.nationalLength)}).`,
+      );
       return;
     }
     if (!form.email.trim() || !form.email.includes('@')) {
@@ -353,8 +419,11 @@ export function MultiSchoolSettingsSection({ user, onSchoolCreated }: MultiSchoo
         body: JSON.stringify({
           annexName: form.annexName.trim(),
           annexCity: form.annexCity.trim(),
+          // ⭐ Batch 213 — pays de l'annexe (sous-région) : transmis au draft,
+          //    au contrat et à l'activation (Republic + ministère de tutelle)
+          country: form.country.trim(),
           schoolType: form.schoolType,
-          phone: form.phone.trim(),
+          phone: normalizedPhone,
           email: form.email.trim(),
           planCode: form.planCode,
           estimatedStudentCount: form.estimatedStudentCount,
@@ -517,6 +586,8 @@ export function MultiSchoolSettingsSection({ user, onSchoolCreated }: MultiSchoo
       form: {
         annexName: d.schoolName || form.annexName,
         annexCity: d.city || form.annexCity,
+        // ⭐ Batch 213 — pays du draft repris (sous-région)
+        country: d.country || form.country,
         schoolType: d.schoolType || form.schoolType,
         phone: d.phone || form.phone,
         email: d.email || form.email,
@@ -586,6 +657,9 @@ export function MultiSchoolSettingsSection({ user, onSchoolCreated }: MultiSchoo
         promoterName={annexDraft.promoterName || user?.email || 'Promoteur'}
         schoolAddress={annexDraft.form.annexCity}
         schoolCity={annexDraft.form.annexCity}
+        // ⭐ Batch 213 — pays de l'annexe (sous-région) : République et
+        //    mentions du contrat alignées sur le pays CHOISI pour l'annexe
+        country={annexDraft.form.country}
         schoolPhone={annexDraft.form.phone}
         schoolEmail={annexDraft.form.email}
         studentCount={annexDraft.form.estimatedStudentCount}
@@ -831,17 +905,67 @@ export function MultiSchoolSettingsSection({ user, onSchoolCreated }: MultiSchoo
                 ))}
               </select>
             </div>
+            {/* ⭐ Batch 213 — PAYS de l'annexe (sous-région) : 7 pays, miroir du
+                wizard d'inscription. L'annexe peut être dans un autre pays que
+                l'école principale — le contrat, la République et le ministère
+                de tutelle s'y alignent automatiquement. */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Pays de l&apos;établissement <span className="text-red-600">*</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <FlagIcon
+                  code={countryNameToCode(form.country) || 'BJ'}
+                  size="sm"
+                  className="shrink-0 rounded-sm border border-slate-200"
+                />
+                <select
+                  value={form.country}
+                  onChange={(e) => setForm({ ...form, country: e.target.value })}
+                  aria-label="Pays de l'établissement"
+                  title="Pays de l'établissement"
+                  className="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-md focus:ring-2 focus:ring-slate-700"
+                >
+                  {SUB_REGION_COUNTRIES.map((c) => (
+                    <option key={c.code} value={c.name}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500">
+                République, ministère de tutelle et documents générés s&apos;alignent sur ce pays.
+              </p>
+            </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Téléphone de contact <span className="text-red-600">*</span>
               </label>
-              <input
-                type="tel"
-                value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md focus:ring-2 focus:ring-slate-700 focus:border-slate-700"
-                placeholder="+229 90 00 00 00"
-              />
+              {/* ⭐ Batch 213 — indicatif ADAPTATIF : le préfixe du pays choisi
+                  est affiché dans le champ (10 chiffres au Bénin/CI, 9 au
+                  Sénégal, 8 au Togo/Mali/Niger/Burkina). */}
+              <div className="flex items-center">
+                <span className="inline-flex items-center gap-1 px-2.5 py-2 text-sm font-semibold text-slate-600 bg-slate-100 border border-r-0 border-slate-300 rounded-l-md whitespace-nowrap">
+                  {annexPhoneSpec(form.country).prefix}
+                </span>
+                <input
+                  type="tel"
+                  value={form.phone.replace(annexPhoneSpec(form.country).prefix, '')}
+                  onChange={(e) => {
+                    const spec = annexPhoneSpec(form.country);
+                    let digits = e.target.value.replace(/[^0-9]/g, '');
+                    // Numéro collé AVEC l'indicatif (ex : 22997…) → le retirer
+                    const code = spec.prefix.substring(1);
+                    if (digits.startsWith(code) && digits.length > spec.nationalLength) {
+                      digits = digits.substring(code.length);
+                    }
+                    setForm({ ...form, phone: digits.substring(0, spec.nationalLength) });
+                  }}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-r-md focus:ring-2 focus:ring-slate-700 focus:border-slate-700"
+                  placeholder={`${'X'.repeat(annexPhoneSpec(form.country).nationalLength)} (${annexPhoneSpec(form.country).nationalLength} chiffres)`}
+                />
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Numéro national à {annexPhoneSpec(form.country).nationalLength} chiffres — indicatif {annexPhoneSpec(form.country).prefix} appliqué automatiquement.
+              </p>
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">

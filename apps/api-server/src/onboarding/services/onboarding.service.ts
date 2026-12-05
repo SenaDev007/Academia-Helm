@@ -1033,8 +1033,28 @@ export class OnboardingService {
 
     const draft = payment.draft;
 
-    if (!draft.promoterEmail || !draft.promoterPasswordHash) {
+    if (!draft.promoterEmail) {
       throw new BadRequestException('Promoter information is incomplete');
+    }
+
+    // ⭐ 2026-12-05 (batch 213) — ANNEXE depuis les paramètres : le promoteur
+    //    EXISTE DÉJÀ (son compte est réutilisé à l'activation — cf. §3 « Créer
+    //    ou réutiliser le promoteur » ci-dessous, qui gère précisément le cas
+    //    sans promoterPasswordHash). Exiger le hash ici bloquait TOUTE
+    //    création d'école annexe : la signature du contrat échouait en
+    //    « Promoter information is incomplete » (reproduit en production
+    //    05/12/2026) — l'école ne se créait jamais. Le hash n'est donc exigé
+    //    QUE pour un NOUVEAU compte (self-service signup).
+    if (!draft.promoterPasswordHash) {
+      const existingPromoter = await this.prisma.user.findUnique({
+        where: { email: draft.promoterEmail },
+        select: { id: true },
+      });
+      if (!existingPromoter) {
+        throw new BadRequestException(
+          'Promoter information is incomplete (mot de passe manquant pour un nouveau compte)',
+        );
+      }
     }
 
     if (!draft.selectedPlanId || !draft.priceSnapshot) {
@@ -1354,6 +1374,66 @@ export class OnboardingService {
 
           this.logger.log(
             `✅ Created bilingual tracks for tenant ${tenant.id}: FR and EN`
+          );
+
+          // ⭐ 2026-12-05 (batch 213) — BILINGUE INTÉGRÉ DE BOUT EN BOUT :
+          //    l'option est PAYÉE au contrat (Article 4 — supplément bilingue
+          //    encaissé, reçu émis) : on matérialise la VÉRITÉ BILINGUE dans
+          //    la source de vérité unique (settings_bilingual — batch 211) au
+          //    moment de l'activation. Sans cela, les surfaces de facturation
+          //    /renouvellement/Helm Connect (qui lisent settings_bilingual)
+          //    affichaient « bilingue non activé » à une école qui vient de le
+          //    payer — l'incohérence signalée sur CSPEB, pour TOUT pays de la
+          //    sous-région (sign-up wizard et écoles annexes des paramètres).
+          //    Validité : 31 août de l'année scolaire en cours (même règle que
+          //    BilingualSettingsService.computeBilingualExpiry) ; le
+          //    renouvellement N mois/années (batch 211) prolonge ensuite.
+          const bilingualFee = Number(pricing?.bilingualFee ?? 0) || 0;
+          const bilingualActivatedAt = new Date();
+          const expiryYear = bilingualActivatedAt.getMonth() <= 7
+            ? bilingualActivatedAt.getFullYear()
+            : bilingualActivatedAt.getFullYear() + 1;
+          const bilingualExpiresAt = new Date(expiryYear, 7, 31, 23, 59, 59, 999);
+          const existingBilingualSettings = await tx.settingsBilingual.findUnique({
+            where: { tenantId: tenant.id },
+            select: { id: true },
+          });
+          if (existingBilingualSettings) {
+            await tx.settingsBilingual.update({
+              where: { tenantId: tenant.id },
+              data: {
+                isEnabled: true,
+                activatedAt: bilingualActivatedAt,
+                expiresAt: bilingualExpiresAt,
+                isExpired: false,
+                otpActivatedAt: bilingualActivatedAt,
+                pricingSupplement: bilingualFee,
+                pendingOtpCode: null,
+                pendingOtpExpiresAt: null,
+                pendingOtpAttempts: 0,
+              },
+            });
+          } else {
+            await tx.settingsBilingual.create({
+              data: {
+                tenantId: tenant.id,
+                isEnabled: true,
+                separateSubjects: true,
+                separateGrades: true,
+                defaultLanguage: 'FR',
+                defaultUILanguage: 'FR',
+                migrationRequired: false,
+                billingImpactAcknowledged: true,
+                activatedAt: bilingualActivatedAt,
+                expiresAt: bilingualExpiresAt,
+                isExpired: false,
+                otpActivatedAt: bilingualActivatedAt,
+                pricingSupplement: bilingualFee,
+              },
+            });
+          }
+          this.logger.log(
+            `✅ Bilingue ACTIVÉ à l'activation (settings_bilingual) pour ${tenant.id} — validité jusqu'au ${bilingualExpiresAt.toISOString().substring(0, 10)}`,
           );
         } else {
           // Mode unilingue : créer uniquement le track FR (par défaut)
@@ -2443,6 +2523,9 @@ export class OnboardingService {
     data: {
       annexName: string;
       annexCity: string;
+      /** ⭐ Batch 213 — pays de l'annexe (sous-région) : optionnel — vide =
+       *    pays de l'école courante du promoteur (comportement historique). */
+      country?: string;
       schoolType: string;
       phone: string;
       email: string;
@@ -2514,13 +2597,23 @@ export class OnboardingService {
       throw new BadRequestException(ANNEX_NEGOTIATED_MESSAGE);
     }
 
-    // 3. Pays : celui du tenant courant du promoteur (annexe même pays)
-    const currentTenant = await this.prisma.tenant.findFirst({
-      where: { id: { in: Array.from(managedTenantIds) } },
-      select: { countryId: true, country: { select: { name: true } } },
-      orderBy: { createdAt: 'asc' },
-    });
-    const countryName = currentTenant?.country?.name || 'Bénin';
+    // 3. Pays : ⭐ Batch 213 — pays CHOISI dans le formulaire (sous-région :
+    //    l'annexe peut être dans un autre pays que l'école principale),
+    //    sinon celui du tenant courant du promoteur (comportement historique).
+    //    Le pays suit le draft → contrat (République/ministère), activation
+    //    (countryId + policies du pays) et documents générés de l'annexe.
+    const annexCountry = (data.country || '').trim();
+    let countryName: string;
+    if (annexCountry.length >= 2) {
+      countryName = annexCountry;
+    } else {
+      const currentTenant = await this.prisma.tenant.findFirst({
+        where: { id: { in: Array.from(managedTenantIds) } },
+        select: { countryId: true, country: { select: { name: true } } },
+        orderBy: { createdAt: 'asc' },
+      });
+      countryName = currentTenant?.country?.name || 'Bénin';
+    }
 
     // 4. Créer le draft (mono-école — l'annexe) via le flux standard
     const draft = await this.createDraft({

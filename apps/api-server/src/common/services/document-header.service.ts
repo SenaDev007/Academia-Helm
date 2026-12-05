@@ -161,6 +161,38 @@ const FLAG_SVGS: Record<string, string> = {
   BF: `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40" viewBox="0 0 75 50"><rect width="75" height="25" fill="#EF2B2D"/><rect y="25" width="75" height="25" fill="#009E49"/><path d="M37.5 21l1.9 5.85h6.15l-4.98 3.62 1.9 5.86-4.97-3.61-4.97 3.61 1.9-5.86-4.98-3.62h6.15z" fill="#FCD116"/></svg>`,
 };
 
+/**
+ * ⭐ Batch 213 — nom français du pays → code ISO 2 (fonction PURE, sans
+ *    injection) : utilisée par le CONTRAT d'abonnement (le pays vient du
+ *    DRAFT d'onboarding — le tenant n'existe pas encore à la génération).
+ */
+export function countryCodeForNamePure(countryName?: string | null): string {
+  const n = (countryName || '').trim().toLowerCase();
+  if (!n) return 'BJ';
+  const map: Record<string, string> = {
+    'bénin': 'BJ', benin: 'BJ',
+    'côte d\u2019ivoire': 'CI', 'côte d\'ivoire': 'CI', 'cote d\'ivoire': 'CI', 'côte d’ivoire': 'CI',
+    togo: 'TG', 'sénégal': 'SN', senegal: 'SN', mali: 'ML', niger: 'NE',
+    'burkina faso': 'BF', burkina: 'BF',
+  };
+  return map[n] || 'BJ';
+}
+
+/** ⭐ Batch 213 — libellé de la République depuis le nom du pays (fonction pure). */
+export function republicLabelForCountryNamePure(countryName?: string | null): string {
+  return REPUBLIC_LABELS[countryCodeForNamePure(countryName)] || REPUBLIC_LABELS.BJ;
+}
+
+/** ⭐ Batch 213 — nom d'affichage du pays (sans formule « République ») — pur. */
+export function countryDisplayNamePure(countryName?: string | null): string {
+  const code = countryCodeForNamePure(countryName);
+  const names: Record<string, string> = {
+    BJ: 'Bénin', CI: 'Côte d\u2019Ivoire', TG: 'Togo', SN: 'Sénégal',
+    ML: 'Mali', NE: 'Niger', BF: 'Burkina Faso',
+  };
+  return names[code] || (countryName || '').trim() || 'Bénin';
+}
+
 const FALLBACK_COUNTRY_CODE = 'BJ'; // Compatibilité écoles existantes sans pays
 
 @Injectable()
@@ -208,6 +240,26 @@ export class DocumentHeaderService {
     const country = await this.resolveCountry(tenantId);
     const code = country?.countryCode || FALLBACK_COUNTRY_CODE;
     return REPUBLIC_LABELS[code] || REPUBLIC_LABELS.BJ;
+  }
+
+  /**
+   * ⭐ Batch 213 — libellé de la République depuis le NOM FRANÇAIS du pays
+   *    (sans tenant) : utilisé par le CONTRAT d'abonnement, dont le pays
+   *    vient du DRAFT d'onboarding — le tenant n'existe pas encore à la
+   *    génération du contrat. Délègue à la fonction pure du module.
+   */
+  republicLabelForCountryName(countryName?: string | null): string {
+    return republicLabelForCountryNamePure(countryName);
+  }
+
+  /** ⭐ Batch 213 — nom d'affichage du pays (sans « République ») — délègue à la fonction pure. */
+  countryDisplayName(countryName?: string | null): string {
+    return countryDisplayNamePure(countryName);
+  }
+
+  /** ⭐ Batch 213 — nom français du pays → code ISO 2 (délègue à la fonction pure). */
+  countryCodeForName(countryName?: string | null): string {
+    return countryCodeForNamePure(countryName);
   }
 
   /** Ministère de tutelle selon le palier (méthode légère). */

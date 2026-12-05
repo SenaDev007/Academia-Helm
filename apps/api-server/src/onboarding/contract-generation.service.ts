@@ -33,6 +33,8 @@ import * as fs from 'fs';
 import * as https from 'https';
 // ⭐ Barème progressif du coût d'activation (écoles annexes — contrat Article 4)
 import { getAnnexActivationPricing, ANNEX_ACTIVATION_DISCOUNTS } from '../common/utils/annex-activation-pricing';
+// ⭐ Batch 213 — sous-région : République et pays du CLIENT dans le contrat
+import { republicLabelForCountryNamePure, countryDisplayNamePure } from '../common/services/document-header.service';
 
 export interface ContractInstallment {
   label: string;
@@ -53,6 +55,13 @@ export interface ContractData {
   directorName?: string;
   schoolAddress: string;
   schoolCity: string;
+  /** ⭐ Batch 213 — PAYS de l'établissement client (nom français — ex :
+   *    'Bénin', 'Côte d'Ivoire', 'Sénégal'…) : le contrat cite le pays du
+   *    Client (« sise {ville}, {pays} »), la ligne « Pays » de la fiche de
+   *    souscription (Article 1) et le droit applicable (Article 13).
+   *    Le siège du PRESTATAIRE (YEHI OR Tech — Parakou, République du Bénin)
+   *    reste FIXE : c'est l'opérateur de la plateforme. */
+  schoolCountry?: string;
   schoolPhone: string;
   schoolEmail: string;
   studentCount: number;
@@ -354,6 +363,14 @@ export class ContractGenerationService {
     const today = new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
     const nowIso = new Date().toISOString();
     const contractRef = `CT-AH-${new Date().getFullYear()}-${data.subdomain.toUpperCase().substring(0, 12)}`;
+    // ⭐ Batch 213 — sous-région : PAYS DU CLIENT (draft d'onboarding). Les
+    //    mentions du contrat qui concernent le CLIENT s'alignent sur son pays
+    //    (identité, fiche Article 1, droit applicable). Le siège du
+    //    PRESTATAIRE (YEHI OR Tech — Parakou, République du Bénin) reste FIXE.
+    const clientCountryLabel = data.schoolCountry
+      ? countryDisplayNamePure(data.schoolCountry)
+      : '';
+    const clientRepublicLabel = republicLabelForCountryNamePure(data.schoolCountry || 'Bénin');
     const isInstallments = data.paymentPlan === 'installments' && !!data.installments && data.installments.length > 0;
     const schedule = (data.installments || []).map((inst, i) => ({
       label: inst.label || (i === 0 ? 'Acompte à la signature' : `Tranche ${i + 1}`),
@@ -566,7 +583,7 @@ export class ContractGenerationService {
   <h2 class="parties">Entre les soussignés</h2>
   <p class="p">YEHI OR Tech, agence de services numériques (Digital Agency), dont le siège est situé à Parakou, République du Bénin, représentée par M. <strong>AKPOVI TOHOU</strong> Sènakpon Dawes, en sa qualité de Directeur Technique et fondateur, dûment habilité(e) aux fins des présentes,</p>
   <p class="p">ci-après dénommée <strong>« le Prestataire »</strong>, d'une part,</p>
-  <p class="p"><strong>${this.esc(data.schoolName)}</strong>, sise ${this.esc(data.schoolCity)}, représentée par M./Mme <strong>${this.esc(data.promoterName)}</strong>, en sa qualité de Promoteur, dûment habilité(e) aux fins des présentes,</p>
+  <p class="p"><strong>${this.esc(data.schoolName)}</strong>, sise ${this.esc(data.schoolCity)}${clientCountryLabel ? `, ${this.esc(clientCountryLabel)}` : ''}, représentée par M./Mme <strong>${this.esc(data.promoterName)}</strong>, en sa qualité de Promoteur, dûment habilité(e) aux fins des présentes,</p>
   <p class="p">ci-après dénommée <strong>« le Client »</strong>, d'autre part,</p>
   <p class="p">Ci-après désignées ensemble <strong>« les Parties »</strong> et individuellement <strong>« la Partie »</strong>. Il a été convenu ce qui suit :</p>
 
@@ -589,6 +606,7 @@ export class ContractGenerationService {
       <tr><td><strong>Directeur / Directrice</strong></td><td>${this.esc(data.directorName || data.promoterName)}</td></tr>
       <tr><td><strong>Adresse complète</strong></td><td>${this.esc(data.schoolAddress || data.schoolCity)}</td></tr>
       <tr><td><strong>Ville</strong></td><td>${this.esc(data.schoolCity)}</td></tr>
+      <tr><td><strong>Pays</strong></td><td>${this.esc(clientCountryLabel || 'Bénin')}</td></tr>
       <tr><td><strong>Téléphone</strong></td><td>${this.esc(data.schoolPhone)}</td></tr>
       <tr><td><strong>Adresse électronique (e-mail)</strong></td><td>${this.esc(data.schoolEmail)}</td></tr>
       <tr><td><strong>Effectif estimé (nombre d'élèves)</strong></td><td>${data.studentCount}</td></tr>
@@ -676,7 +694,7 @@ export class ContractGenerationService {
   <p class="p">Aucune des Parties n'est tenue responsable d'une inexécution ou d'un retard d'exécution de ses obligations dû à un cas de force majeure tel que défini par la législation et la jurisprudence béninoises. La Partie affectée en informe l'autre par écrit dans un délai raisonnable ; les Parties conviennent alors des modalités de continuation du contrat. À défaut d'accord, le contrat peut être résilié sans indemnité.</p>
 
   <h3 class="article">Article 13 — Droit applicable et juridiction</h3>
-  <p class="p">Le présent contrat est régi par le droit de la République du Bénin. En cas de différend relatif à sa formation, son interprétation, son exécution ou sa résiliation, les Parties s'efforcent de le résoudre à l'amiable dans un délai de trente (30) jours à compter de la notification écrite du différend. À défaut d'accord amiable, compétence est expressément attribuée aux juridictions de Parakou, nonobstant pluralité de défendeurs ou appel en garantie.</p>
+  <p class="p">Le présent contrat est régi par le droit de ${this.esc(clientRepublicLabel)}. En cas de différend relatif à sa formation, son interprétation, son exécution ou sa résiliation, les Parties s'efforcent de le résoudre à l'amiable dans un délai de trente (30) jours à compter de la notification écrite du différend. À défaut d'accord amiable, compétence est expressément attribuée aux juridictions de Parakou, nonobstant pluralité de défendeurs ou appel en garantie.</p>
 
   <h3 class="article">Article 14 — Dispositions diverses</h3>
   <p class="p">Le présent contrat et ses éventuels avenants expriment l'intégralité de l'accord des Parties sur son objet et se substituent à toute correspondance, proposition ou document antérieur. Toute modification doit faire l'objet d'un avenant écrit, daté et signé des deux Parties. Si l'une quelconque des stipulations du présent contrat était déclarée nulle ou inapplicable, les autres stipulations conserveraient toute leur force et leur portée. L'échéancier de paiement par tranches éventuellement complété en application de l'Article 4 fait partie intégrante du présent contrat.</p>

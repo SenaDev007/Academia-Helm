@@ -515,6 +515,38 @@ async function bootstrap() {
     }
     logger.log('subscription_renewal_otps table ensured');
 
+    // ─── Ensure student_transfer_requests.destinationStudentId (batch 213) ──
+    // ⭐ 2026-12-05 — Dossier transféré = DOSSIER ÉLÈVE COMPLET : l'élève créé
+    //    dans l'école destination à l'exécution du transfert est référencé
+    //    directement sur le transfert, pour que le sous-onglet « Dossiers
+    //    transférés » (module élève → Transfert et mobilité) ouvre son dossier
+    //    complet (7 sections — même rendu que l'onglet Dossier élève) + les
+    //    compléments du transfert (matricules, ID global, carte de demande)
+    //    avec génération PDF.
+    //    Idempotent : ALTER ... IF NOT EXISTS + RÉTRO-COMPLÉTION des
+    //    transferts COMPLETED antérieurs (par matricule local destination —
+    //    executeTransfer le stocke depuis le batch 205).
+    try {
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "student_transfer_requests" ADD COLUMN IF NOT EXISTS "destinationStudentId" TEXT`,
+      );
+      const backfillCount: number = await prisma.$executeRawUnsafe(
+        `UPDATE "student_transfer_requests" str
+         SET "destinationStudentId" = s."id"
+         FROM "students" s
+         WHERE str."status" = 'COMPLETED'
+           AND str."destinationStudentId" IS NULL
+           AND str."destinationLocalMatricule" IS NOT NULL
+           AND s."tenantId" = str."targetSchoolId"
+           AND s."matricule" = str."destinationLocalMatricule"`,
+      );
+      logger.log(
+        `student_transfer_requests.destinationStudentId ensured (rétro-complétion : ${backfillCount} transfert(s) COMPLETED)`,
+      );
+    } catch (e: any) {
+      logger.warn(`destinationStudentId ensure warning: ${e.message}`);
+    }
+
     // ─── Ensure pedagogy + discipline + risk-score tables exist (idempotent) ──
     // These tables may not be created by prisma migrate deploy if migrations
     // weren't applied. CREATE TABLE IF NOT EXISTS is idempotent.

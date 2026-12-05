@@ -15469,6 +15469,11 @@ model StudentTransferRequest {
   requestedBy               String?
   /// ADDENDUM §5.3 + §11 - Matricules locaux source et destination
   sourceLocalMatricule      String?
+  /// ⭐ Batch 213 — Élève créé dans l'école DESTINATION à l'exécution du
+  ///    transfert : le sous-onglet « Dossiers transférés » ouvre directement
+  ///    son DOSSIER COMPLET (7 sections — même rendu que l'onglet Dossier
+  ///    élève) + les compléments du transfert, avec génération PDF.
+  destinationStudentId      String?
   documents                 StudentTransferDocument[]
   messages                  StudentTransferMessage[]
   academicYear              AcademicYear                   @relation(fields: [academicYearId], references: [id])

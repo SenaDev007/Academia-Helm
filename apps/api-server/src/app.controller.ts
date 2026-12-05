@@ -2,6 +2,19 @@ import { Controller, Get, HttpStatus, HttpException } from '@nestjs/common';
 import { PrismaService } from './database/prisma.service';
 import { Public } from './auth/decorators/public.decorator';
 
+// ⭐ FIX 217 — version lue depuis package.json (plus jamais de marqueur figé :
+//    le « 1.0.79 » codé en dur par le lot 215 restait affiché alors que les
+//    builds 1.0.80/1.0.81 tournaient). Le SHA git reste le marqueur principal.
+const API_PACKAGE_VERSION: string = (() => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const pkg = require('../package.json');
+    return pkg?.version || 'unknown';
+  } catch {
+    return 'unknown';
+  }
+})();
+
 @Controller()
 export class AppController {
   constructor(private readonly prisma: PrismaService) {}
@@ -30,7 +43,8 @@ export class AppController {
       //    au build) : le marqueur « version » manuel était resté bloqué à
       //    1.0.21 alors que les builds 1.0.40+ tournaient — impossible de dater
       //    le code déployé. Le SHA règle définitivement la question.
-      version: '1.0.79',
+      // ⭐ FIX 217 — version dynamique depuis package.json (était figée à 1.0.79).
+      version: API_PACKAGE_VERSION,
       commit: process.env.RAILWAY_GIT_COMMIT_SHORT_SHA
         || (process.env.RAILWAY_GIT_COMMIT_SHA
           ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 7)

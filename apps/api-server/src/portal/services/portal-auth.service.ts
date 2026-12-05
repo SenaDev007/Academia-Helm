@@ -239,12 +239,17 @@ export class PortalAuthService {
       throw new UnauthorizedException('Mot de passe non configuré');
     }
 
+    // ⭐ LOT 218 — TRIM du mot de passe saisi (copier-coller depuis l'email
+    //    d'identifiants : espace/retour à la ligne final invisible qui cassait
+    //    bcrypt.compare → « mot de passe incorrect » injustifié).
     const isPasswordValid = await bcrypt.compare(
-      dto.password,
+      (dto.password || '').trim(),
       user.passwordHash,
     );
     if (!isPasswordValid) {
-      throw new UnauthorizedException('Identifiants invalides');
+      throw new UnauthorizedException(
+        'Identifiants invalides. Vérifiez votre email ou matricule et votre mot de passe (utilisez le mot de passe du DERNIER email d\'identifiants reçu).',
+      );
     }
 
     // Créer une session de portail
@@ -481,12 +486,15 @@ export class PortalAuthService {
       throw new UnauthorizedException('Mot de passe non configuré');
     }
 
-    const isPasswordValid = await bcrypt.compare(
-      dto.password,
+    // ⭐ LOT 218 — TRIM du mot de passe saisi (même règle que loginSchool).
+    const isPasswordValidTeacher = await bcrypt.compare(
+      (dto.password || '').trim(),
       user.passwordHash,
     );
-    if (!isPasswordValid) {
-      throw new UnauthorizedException('Identifiants invalides');
+    if (!isPasswordValidTeacher) {
+      throw new UnauthorizedException(
+        'Identifiants invalides. Vérifiez votre matricule et votre mot de passe (utilisez le mot de passe du DERNIER email d\'identifiants reçu).',
+      );
     }
 
     // Créer une session de portail
@@ -679,7 +687,7 @@ export class PortalAuthService {
           'Aucun mot de passe n\'a encore été envoyé pour ce compte. Contactez l\'administration de l\'école pour recevoir vos identifiants.',
         );
       }
-      const isPasswordValid = await bcrypt.compare(dto.password, user.passwordHash);
+      const isPasswordValid = await bcrypt.compare((dto.password || '').trim(), user.passwordHash); // ⭐ LOT 218 — trim copier-coller
       if (!isPasswordValid) {
         throw new UnauthorizedException('Identifiants invalides — vérifiez votre numéro et votre mot de passe');
       }
@@ -779,7 +787,7 @@ export class PortalAuthService {
           'Aucun mot de passe n\'a encore été envoyé pour ce compte. Contactez l\'administration de l\'école pour recevoir vos identifiants.',
         );
       }
-      const isPasswordValid = await bcrypt.compare(dto.password, user.passwordHash);
+      const isPasswordValid = await bcrypt.compare((dto.password || '').trim(), user.passwordHash); // ⭐ LOT 218 — trim copier-coller
       if (!isPasswordValid) {
         throw new UnauthorizedException('Identifiants invalides — vérifiez votre email et votre mot de passe');
       }
@@ -794,7 +802,7 @@ export class PortalAuthService {
       if (!user.passwordHash) {
         throw new UnauthorizedException('Mot de passe non configuré. Utilisez plutôt le code OTP.');
       }
-      const isPasswordValid = await bcrypt.compare(dto.password, user.passwordHash);
+      const isPasswordValid = await bcrypt.compare((dto.password || '').trim(), user.passwordHash); // ⭐ LOT 218 — trim copier-coller
       if (!isPasswordValid) {
         throw new UnauthorizedException('Identifiants invalides');
       }

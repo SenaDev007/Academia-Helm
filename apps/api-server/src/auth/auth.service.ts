@@ -215,7 +215,11 @@ export class AuthService {
         }
 
         if (!userEmail) {
-          throw new UnauthorizedException('Identifiant invalide');
+          // ⭐ LOT 218 — message FR clair (l'UI affiche le message backend
+          //    verbatim : il doit être compréhensible par l'école).
+          throw new UnauthorizedException(
+            'Identifiant introuvable. Vérifiez votre email ou votre matricule.',
+          );
         }
       }
 
@@ -223,13 +227,23 @@ export class AuthService {
       // userEmail est garanti non-null ici (les branches ci-dessus throw si null)
       const user = await this.usersService.findByEmail(userEmail!);
       if (!user) {
-        throw new UnauthorizedException('Invalid credentials');
+        throw new UnauthorizedException(
+          'Identifiants invalides. Vérifiez votre identifiant et votre mot de passe.',
+        );
       }
 
     // Verify password
-    const isPasswordValid = await bcrypt.compare(loginDto.password, user.passwordHash);
+    // ⭐ LOT 218 — TRIM du mot de passe saisi : un copier-coller depuis l'email
+    //    d'identifiants ajoute souvent un espace/retour à la ligne final qui
+    //    faisait échouer bcrypt.compare (« mot de passe incorrect » injustifié).
+    const isPasswordValid = await bcrypt.compare(
+      (loginDto.password || '').trim(),
+      user.passwordHash,
+    );
     if (!isPasswordValid) {
-      throw new UnauthorizedException('Invalid credentials');
+      throw new UnauthorizedException(
+        'Identifiants invalides. Vérifiez votre identifiant et votre mot de passe (utilisez le mot de passe du DERNIER email d\'identifiants reçu).',
+      );
     }
 
     // Vérifier si l'utilisateur est PLATFORM_OWNER

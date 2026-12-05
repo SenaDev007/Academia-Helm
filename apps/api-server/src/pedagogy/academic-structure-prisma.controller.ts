@@ -179,8 +179,23 @@ export class AcademicStructurePrismaController {
   }
 
   @Put('classes/:id')
-  @Patch('classes/:id') // ⭐ FIX lot 214 : même handler — le verbe PATCH (modal professeur principal) renvoyait 404/405 selon la couche
   async updateClass(
+    @Param('id') id: string,
+    @TenantId() tenantId: string,
+    @Body() body: UpdateAcademicClassDto,
+  ) {
+    return this.service.updateClass(id, tenantId, body as any);
+  }
+
+  /**
+   * ⭐ FIX lot 214 (2026-12-05) — route PATCH dédiée. NB : @Put + @Patch sur le
+   *    MÊME handler ne fonctionne PAS dans NestJS (les métadonnées de route sont
+   *    écrasées par le dernier décorateur exécuté — ordre bas-haut — seule la
+   *    route PUT était enregistrée, le PATCH restait en 404). Handler séparé
+   *    qui délègue au même service.
+   */
+  @Patch('classes/:id')
+  async updateClassPatch(
     @Param('id') id: string,
     @TenantId() tenantId: string,
     @Body() body: UpdateAcademicClassDto,

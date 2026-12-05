@@ -15907,3 +15907,4 @@ Work Log:
 Stage Summary:
 - ✅ La désignation / le remplacement / le retrait du professeur principal (affectation par classe, secondaire) ne renvoie plus « Erreur lors de la sauvegarde » : le verbe est accepté sur toute la chaîne (front → BFF → API).
 - ⏳ À vérifier par l'utilisateur : désigner un professeur principal depuis Pédagogie → Affectation → Affectation par classe et confirmer — le toast de succès doit remplacer l'erreur.
+- CORRECTIF 214-bis (E2E production) : PUT classes/:id → 200 + persistance + relation mainTeacher exposée ✓ (le bug utilisateur est réparé) ; MAIS @Put + @Patch sur le MÊME handler ne fonctionne PAS dans NestJS (métadonnées de route écrasées par le dernier décorateur exécuté, ordre bas-haut → seule la route PUT était enregistrée, PATCH restait en 404, reproduit en prod) → handler @Patch SÉPARé déléguant au même service ; build 1.0.78 ; E2E à re-exécuter après déploiement (verdict attendu : PUT 200 + PATCH 200).

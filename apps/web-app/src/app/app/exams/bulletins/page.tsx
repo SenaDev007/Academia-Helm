@@ -3758,15 +3758,36 @@ function BulletinSecondairePage2({
 
     // ⭐ Auto-générer la mention depuis la moyenne de l'élève
     if (student.generalAverage !== null && student.generalAverage !== undefined) {
-      // Récupérer les distinctions depuis les settings
+      // Récupérer les distinctions/mentions depuis les settings
+      // ⭐ LOT 219 — la config réelle (Paramètres académiques) stocke
+      //    « mentions » avec une « appreciation » qui EST la mention du
+      //    conseil (Félicitations du jury / Encouragements / Tableau
+      //    d'honneur / Avertissement…). L'ancien code ne lisait que
+      //    « config.distinctions » → la mention restait vide (« — »).
       fetch('/api/settings/academic-settings?levelCode=SECONDAIRE', { credentials: 'include' })
         .then(r => r.ok ? r.json() : null)
         .then(d => {
-          if (d?.config?.distinctions && Array.isArray(d.config.distinctions)) {
-            for (const dist of d.config.distinctions) {
+          const SANCTION_RE = /avertissement|blâme|blame|exclusion|mis en garde/i;
+          const legacy: any[] = Array.isArray(d?.config?.distinctions) ? d.config.distinctions : [];
+          const mentions: any[] = Array.isArray(d?.config?.mentions) ? d.config.mentions : [];
+          if (legacy.length > 0) {
+            for (const dist of legacy) {
               if (student.generalAverage! >= dist.minScore && student.generalAverage! <= dist.maxScore) {
                 setMentionLabel(dist.label);
-                setMentionType(dist.type);
+                setMentionType(dist.type === 'DISTINCTION' || dist.type === 'SANCTION'
+                  ? dist.type
+                  : (SANCTION_RE.test(`${dist.label || ''} ${dist.appreciation || ''}`) ? 'SANCTION' : 'DISTINCTION'));
+                break;
+              }
+            }
+          } else {
+            for (const m of mentions) {
+              if (student.generalAverage! >= m.minScore && student.generalAverage! <= m.maxScore) {
+                const text = String(m.appreciation || '').trim();
+                if (text) {
+                  setMentionLabel(text);
+                  setMentionType(SANCTION_RE.test(text) ? 'SANCTION' : 'DISTINCTION');
+                }
                 break;
               }
             }

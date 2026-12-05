@@ -265,21 +265,67 @@ export class DocumentSealsService {
       }
 
       // 2. Repli : staff_admin_assignments (DIRECTEUR, DIRECTEUR_ADJOINT,
-      //    PROVISEUR, DIRECTEUR_GENERAL actifs — niveau correspondant en priorité)
+      //    PROVISEUR, DIRECTEUR_GENERAL actifs)
+      //    ⭐ LOT 219 — RÉSOLUTION PAR NIVEAU (bug « cachet du directeur du
+      //    primaire sur le bulletin du secondaire ») : dans une école combinée,
+      //    le repli ne doit JAMAIS prendre un directeur affecté à un AUTRE
+      //    niveau. On reproduit la résolution du frontend (bulletins/page.tsx)
+      //    et de bulletins.controller (targetLevelCodes) :
+      //      MAT/MATERNELLE → MAT, MAT_PRI, ALL
+      //      PRI/PRIMAIRE   → PRI, MAT_PRI, ALL
+      //      SEC/SECONDAIRE → SEC, ALL
+      //    Si le niveau est connu mais qu'aucun directeur n'y est affecté,
+      //    on retourne des cachets VIDES (la zone « Chef d'établissement »
+      //    reste libre) — jamais le directeur d'un autre niveau.
       if (!holderName) {
-        const rows = await this.prisma.$queryRawUnsafe<any[]>(
-          `SELECT s."firstName", s."lastName", a."adminRole"
-           FROM staff_admin_assignments a
-           JOIN staff s ON s.id = a."staffId"
-           WHERE a."tenantId" = $1 AND a."isActive" = true
-             AND a."adminRole" = ANY($2::text[])
-           ORDER BY a."adminRole" ASC
-           LIMIT 1`,
-          tenantId, DIRECTOR_ROLE_CODES,
-        );
+        let levelCodes: string[] | null = null;
+        if (schoolLevelId) {
+          const lvRows = await this.prisma.$queryRawUnsafe<any[]>(
+            `SELECT code FROM school_levels WHERE id = $1 LIMIT 1`,
+            schoolLevelId,
+          ).catch(() => []);
+          const lc = String(lvRows?.[0]?.code || '').toUpperCase().trim();
+          levelCodes =
+            ['MAT', 'MATERNELLE'].includes(lc) ? ['MAT', 'MAT_PRI', 'ALL'] :
+            ['PRI', 'PRIMAIRE'].includes(lc) ? ['PRI', 'MAT_PRI', 'ALL'] :
+            ['SEC', 'SECONDAIRE'].includes(lc) ? ['SEC', 'ALL'] :
+            ['MAT_PRI'].includes(lc) ? ['MAT_PRI', 'ALL'] : null;
+        }
+
+        let rows: any[] = [];
+        if (levelCodes) {
+          rows = await this.prisma.$queryRawUnsafe<any[]>(
+            `SELECT s."firstName", s."lastName", a."adminRole"
+             FROM staff_admin_assignments a
+             JOIN staff s ON s.id = a."staffId"
+             WHERE a."tenantId" = $1 AND a."isActive" = true
+               AND a."adminRole" = ANY($2::text[])
+               AND a."schoolLevelCode" = ANY($3::text[])
+             ORDER BY a."adminRole" ASC
+             LIMIT 1`,
+            tenantId, DIRECTOR_ROLE_CODES, levelCodes,
+          ).catch(() => []);
+        } else {
+          // Niveau inconnu/absent : comportement historique (aucun filtre)
+          rows = await this.prisma.$queryRawUnsafe<any[]>(
+            `SELECT s."firstName", s."lastName", a."adminRole"
+             FROM staff_admin_assignments a
+             JOIN staff s ON s.id = a."staffId"
+             WHERE a."tenantId" = $1 AND a."isActive" = true
+               AND a."adminRole" = ANY($2::text[])
+             ORDER BY a."adminRole" ASC
+             LIMIT 1`,
+            tenantId, DIRECTOR_ROLE_CODES,
+          ).catch(() => []);
+        }
+
         if (rows?.[0]) {
           holderName = `${rows[0].firstName ?? ''} ${rows[0].lastName ?? ''}`.trim() || null;
           roleCode = rows[0].adminRole;
+        } else if (levelCodes) {
+          // Niveau connu, aucun directeur pour CE niveau → pas de cachet du tout
+          // (le directeur du primaire ne doit pas apparaître au secondaire).
+          return { ...EMPTY_SEALS };
         }
       }
 

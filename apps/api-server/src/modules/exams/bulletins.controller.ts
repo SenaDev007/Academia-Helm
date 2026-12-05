@@ -1567,21 +1567,85 @@ export class BulletinsController {
           const cfg = typeof settings[0].config === 'string'
             ? JSON.parse(settings[0].config)
             : settings[0].config;
-          if (cfg.distinctions && Array.isArray(cfg.distinctions)) {
-            // ⭐ 2026-09-28 — Stocker toutes les distinctions pour affichage
-            //    cases à cocher dans le bloc Conseil de classe du PDF
-            allDistinctions = cfg.distinctions.map((d: any) => ({
-              label: d.label,
-              type: d.type,
-              minScore: d.minScore,
-              maxScore: d.maxScore,
+
+          // ⭐ LOT 219 — MENTIONS DU CONSEIL DE CLASSE : la config réelle des
+          //    écoles (Paramètres académiques) stocke « mentions » :
+          //      [{ label: "Très Bien", minScore: 16, maxScore: 20,
+          //         appreciation: "Félicitations du jury" }, ... ]
+          //    Le bloc « Mention du conseil de classe » du bulletin doit lister
+          //    les MENTIONS DU CONSEIL définies par l'école :
+          //      - style « distinctions » (legacy) : {label, type, minScore, maxScore}
+          //        → utilisées telles quelles ;
+          //      - style « mentions » : la mention du conseil = l'APPRECIATION
+          //        (« Félicitations du jury », « Encouragements »,
+          //        « Tableau d'honneur », « Avertissement »…) ; une mention sans
+          //        appreciation (ex : « Passable ») ne produit pas de case.
+          //    Sanction si le texte contient avertissement/blâme/exclusion/mis en garde.
+          const SANCTION_RE = /avertissement|bl\u00e2me|blame|exclusion|mis en garde/i;
+          const typeOf = (d: any): 'DISTINCTION' | 'SANCTION' => {
+            if (d?.type === 'DISTINCTION' || d?.type === 'SANCTION') return d.type;
+            return SANCTION_RE.test(`${d?.label || ''} ${d?.appreciation || ''}`) ? 'SANCTION' : 'DISTINCTION';
+          };
+
+          const legacyDistinctions: any[] = Array.isArray(cfg.distinctions) ? cfg.distinctions : [];
+          const mentionsCfg: any[] = Array.isArray(cfg.mentions) ? cfg.mentions : [];
+
+          // Construire la liste de cases du bloc conseil
+          let councilItems: Array<{ label: string; type: 'DISTINCTION' | 'SANCTION'; minScore: number; maxScore: number }> = [];
+          if (legacyDistinctions.length > 0) {
+            councilItems = legacyDistinctions.map((d: any) => ({
+              label: d.label, type: typeOf(d),
+              minScore: d.minScore, maxScore: d.maxScore,
             }));
+          } else if (mentionsCfg.length > 0) {
+            // Cases = appreciations non vides (dédupliquées, sans doublon de libellé)
+            const seen = new Set<string>();
+            for (const m of mentionsCfg) {
+              const text = String(m?.appreciation || '').trim();
+              if (!text || seen.has(text.toLowerCase())) continue;
+              seen.add(text.toLowerCase());
+              councilItems.push({
+                label: text,
+                type: SANCTION_RE.test(text) ? 'SANCTION' : 'DISTINCTION',
+                minScore: Number(m?.minScore ?? 0),
+                maxScore: Number(m?.maxScore ?? 20),
+              });
+            }
+            // École sans appreciations définies → repli sur les labels
+            if (councilItems.length === 0) {
+              councilItems = mentionsCfg.map((m: any) => ({
+                label: m?.label || '', type: typeOf(m),
+                minScore: Number(m?.minScore ?? 0), maxScore: Number(m?.maxScore ?? 20),
+              }));
+            }
+          }
+
+          if (councilItems.length > 0) {
+            allDistinctions = councilItems;
+
+            // Case cochée = mention du conseil correspondant à la moyenne
             if (typeof body.generalAverage === 'number') {
-              for (const d of cfg.distinctions) {
-                if (body.generalAverage >= d.minScore && body.generalAverage <= d.maxScore) {
-                  distinctionLabel = d.label;
-                  distinctionType = d.type;
-                  break;
+              const avg = body.generalAverage;
+              if (legacyDistinctions.length > 0) {
+                // Style « distinctions » legacy : label de la distinction qui matche
+                for (const d of legacyDistinctions) {
+                  if (avg >= Number(d?.minScore ?? 0) && avg <= Number(d?.maxScore ?? 20)) {
+                    distinctionLabel = d.label;
+                    distinctionType = typeOf(d);
+                    break;
+                  }
+                }
+              } else {
+                // Style « mentions » : appreciation de la mention qui matche
+                for (const m of mentionsCfg) {
+                  if (avg >= Number(m?.minScore ?? 0) && avg <= Number(m?.maxScore ?? 20)) {
+                    const text = String(m?.appreciation || '').trim();
+                    if (text) {
+                      distinctionLabel = text;
+                      distinctionType = SANCTION_RE.test(text) ? 'SANCTION' : 'DISTINCTION';
+                    }
+                    break;
+                  }
                 }
               }
             }

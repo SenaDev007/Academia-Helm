@@ -760,6 +760,17 @@ export class AuthService {
     //      comme User lors de l'onboarding. On étend donc la recherche à User par email
     //      en dernier recours, pour que le promoteur puisse se connecter avec son email
     //      même s'il ne contient pas '@' (ou avec n'importe quel identifiant de fallback).
+    //
+    // ⭐⭐ LOT 220 — CORRECTIF MAJEUR : cette méthode est appelée par la
+    //    LocalStrategy du POST /auth/login (portail École via BFF), AVANT
+    //    login(). Jusqu'ici elle (1) ne trimait PAS le mot de passe (un
+    //    copier-coller avec espace final échouait alors que login() l'aurait
+    //    accepté) et (2) retournait null → la stratégie levait un
+    //    UnauthorizedException() SANS message → « Unauthorized » → l'UI
+    //    affichait le générique « Email ou mot de passe incorrect » sans
+    //    aucune guidance. Désormais : trim + messages FR précis (avec la
+    //    date/heure du dernier email d'identifiants), alignés sur login()
+    //    et les portails teacher/school.
     const identifier = (email || '').trim();
     let userEmail: string | null = null;
 
@@ -813,16 +824,36 @@ export class AuthService {
       }
 
       // 4. ⭐ Dernier recours: chercher dans User par matricule si on a ajouté
-      //    une colonne matricule à User (futur). Pour l'instant, return null.
-      if (!userEmail) return null;
+      //    une colonne matricule à User (futur). Pour l'instant, échec clair.
+      if (!userEmail) {
+        // ⭐ LOT 220 — message FR explicite (fin du « Unauthorized » nu).
+        throw new UnauthorizedException(
+          'Identifiant introuvable. Vérifiez votre email ou votre matricule.',
+        );
+      }
     }
 
     const user = await this.usersService.findByEmail(userEmail!);
-    if (user && (await bcrypt.compare(password, user.passwordHash))) {
-      const { passwordHash, ...result } = user;
-      return result;
+    if (!user) {
+      throw new UnauthorizedException(
+        'Identifiants invalides. Vérifiez votre identifiant et votre mot de passe.',
+      );
     }
-    return null;
+    // ⭐ LOT 220 — TRIM (parité avec login() et les portails school/teacher) :
+    //    un copier-coller depuis l'email d'identifiants ajoute souvent un
+    //    espace/retour à la ligne final qui cassait bcrypt.compare.
+    if (!(await bcrypt.compare((password || '').trim(), user.passwordHash))) {
+      // ⭐ LOT 220 — date/heure exacte du dernier email d'identifiants :
+      //    l'utilisateur qui a plusieurs emails de renvoi sait lequel utiliser.
+      const hint = await buildLastCredentialHint(this.prisma, user.email);
+      throw new UnauthorizedException(
+        'Mot de passe incorrect.' +
+          (hint ||
+            ' Utilisez le mot de passe du DERNIER email d\'identifiants reçu.'),
+      );
+    }
+    const { passwordHash, ...result } = user;
+    return result;
   }
 
   /**

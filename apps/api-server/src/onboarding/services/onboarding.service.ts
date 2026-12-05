@@ -1507,6 +1507,38 @@ export class OnboardingService {
       });
 
       if (promoter) {
+        // ⭐ Batch 213 — AVANT la bascule du tenantId par défaut : matérialiser
+        //    l'ANCIEN lien en UserTenant. Les promoteurs dont l'école
+        //    principale était portée par user.tenantId DIRECT (sans
+        //    user_tenants) perdaient leur école d'origine du groupe à la
+        //    création d'une annexe (tenantId basculé vers la nouvelle école,
+        //    ancien lien jamais repris dans user_tenants → le sélecteur
+        //    d'écoles et l'éligibilité multi-écoles ne voyaient PLUS que
+        //    l'annexe). L'ancien tenant rejoint le groupe explicitement.
+        const previousTenantId = promoter.tenantId;
+        if (previousTenantId && !tenants.some((t) => t.id === previousTenantId)) {
+          const existingPrevious = await tx.userTenant.findUnique({
+            where: { userId_tenantId: { userId: promoter.id, tenantId: previousTenantId } },
+          }).catch(() => null);
+          if (!existingPrevious) {
+            try {
+              await tx.userTenant.create({
+                data: {
+                  userId: promoter.id,
+                  tenantId: previousTenantId,
+                  role: 'PROMOTER',
+                  isActive: true,
+                },
+              });
+              this.logger.log(
+                `✅ Ancienne école ${previousTenantId} reprise dans le groupe du promoteur (UserTenant créé avant bascule)`,
+              );
+            } catch (e: any) {
+              this.logger.warn(`⚠️ UserTenant de l'ancienne école non créé (non bloquant): ${e.message}`);
+            }
+          }
+        }
+
         // Le user existe déjà — mettre à jour les infos et créer un UserTenant
         promoter = await tx.user.update({
           where: { id: promoter.id },

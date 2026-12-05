@@ -991,7 +991,7 @@ export default function ContractStep({
 
           <h3 className={articleTitle}>Article 13 — Droit applicable et juridiction</h3>
           <p className={articleText}>
-            Le présent contrat est régi par le droit de {contractRepublic}. En cas de différend relatif à sa
+            Le présent contrat est régi par le droit de la {contractRepublic}. En cas de différend relatif à sa
             formation, son interprétation, son exécution ou sa résiliation, les Parties s&apos;efforcent de le
             résoudre à l&apos;amiable dans un délai de trente (30) jours à compter de la notification écrite du
             différend. À défaut d&apos;accord amiable, compétence est expressément attribuée aux juridictions de

@@ -1204,6 +1204,10 @@ export class StudentIdCardService {
     // suivent automatiquement l'identité secondaire. Overlay null (élève non
     // secondaire ou identité non configurée) → profil inchangé.
     const cardTenantId = student.tenantId || student.tenant?.id;
+    // ⭐ FIX ReferenceError — `isSecondaire` était utilisé sans être défini
+    //    (tsc « Cannot find name », invisible avec swc typeCheck:false) :
+    //    cohérent avec cardTier calculé ci-dessus depuis schoolLevel.code.
+    const isSecondaire = cardTier === 'SECONDARY';
     if (isSecondaire && cardTenantId) {
       const overlay = await resolveLevelIdentityOverlay(this.prisma, cardTenantId, {
         isSecondary: true,

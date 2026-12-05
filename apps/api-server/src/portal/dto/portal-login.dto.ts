@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-import { IsString, IsOptional, IsEnum } from 'class-validator';
+import { IsString, IsEmail, IsOptional, IsEnum } from 'class-validator';
 
 export enum PortalType {
   SCHOOL = 'SCHOOL',

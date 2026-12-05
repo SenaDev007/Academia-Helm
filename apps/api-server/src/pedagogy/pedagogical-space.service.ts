@@ -1612,6 +1612,18 @@ ${SCHOOL_FONTS_CSS}
     const isDom2 = fiche.sheetType === 'DOMAINE_2';
     const strip = (html: string) => (html || '').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').trim() || '—';
 
+    // ⭐ FIX ReferenceError — le helper `rich` n'était défini que localement
+    //    dans l'autre méthode de génération PDF (primaire) : chaque fiche
+    //    maternelle levait « rich is not defined » (swc typeCheck:false ne
+    //    détecte pas ce cas). Même définition, même comportement.
+    const rich = (html: string): string => {
+      const clean = this.sanitizeRichHtml(html || '');
+      const textOnly = clean.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').trim();
+      const hasMedia = /<(img|svg|table|sup|sub|span[^>]*class="ah-(frac|op|math))/i.test(clean);
+      if (!clean || (!textOnly && !hasMedia)) return '—';
+      return clean;
+    };
+
     const dayNames = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
     const lessonDate = fiche.lessonDate ? new Date(fiche.lessonDate) : null;
     const lessonDateStr = lessonDate

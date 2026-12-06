@@ -304,7 +304,8 @@ export class StaffPrismaService {
               tenantId,
               role: { in: ['PROMOTER', 'PROMOTEUR', 'SCHOOL_OWNER'] },
             },
-            select: { firstName: true, lastName: true, email: true, phone: true },
+            // ⚠️ le modèle User n'a PAS de champ phone — ne pas le sélectionner
+            select: { firstName: true, lastName: true, email: true },
             orderBy: { createdAt: 'asc' },
           });
           if (promoterUser) {
@@ -321,7 +322,6 @@ export class StaffPrismaService {
                     firstName: promoterUser.firstName || 'Promoteur',
                     lastName: promoterUser.lastName || '',
                     email: promoterUser.email,
-                    phone: promoterUser.phone || null,
                     roleType: 'PROMOTEUR',
                     position: 'Promoteur / Fondateur',
                     status: 'ACTIVE',

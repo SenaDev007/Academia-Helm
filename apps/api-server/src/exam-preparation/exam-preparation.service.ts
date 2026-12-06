@@ -109,6 +109,84 @@ export class ExamPreparationService {
   }
 
   // ===========================================================================
+  // ⭐ lot 221 — MATIÈRES RÉELLEMENT ENSEIGNÉES (filtre secondaire)
+  //    Exigence promoteur : au secondaire, « un enseignant, une matière »
+  //    (paramétrage Pédagogie → Matières / Enseignants / Affectations).
+  //    Un enseignant du secondaire ne doit préparer que les épreuves de SES
+  //    matières — pas toutes les matières évaluées de ses classes.
+  //    Sources (union) :
+  //      1. teacher_subjects                     (matières globales du prof)
+  //      2. teacher_class_assignments → class_subjects (matière PAR classe)
+  //         — classId direct (classe physique) OU sections physiques de la
+  //           classe officielle (affectations itinérantes classId NULL)
+  // ===========================================================================
+
+  private async getTeacherTaughtSubjects(
+    tenantId: string,
+    academicYearId: string,
+    teacherId: string,
+  ): Promise<{ globalSubjectIds: Set<string>; byClassId: Map<string, Set<string>> }> {
+    const res = {
+      globalSubjectIds: new Set<string>(),
+      byClassId: new Map<string, Set<string>>(),
+    };
+    try {
+      // 1) Matières globales du profil (teacher_subjects)
+      const tsRows: any[] = await this.prisma.$queryRawUnsafe(
+        `SELECT "subjectId" FROM teacher_subjects
+         WHERE "tenantId" = $1 AND "academicYearId" = $2 AND "teacherId" = $3`,
+        tenantId, academicYearId, teacherId,
+      ).catch(() => []);
+      for (const r of tsRows || []) if (r?.subjectId) res.globalSubjectIds.add(r.subjectId);
+
+      // 2) Affectations par classe (teacher_class_assignments → class_subjects)
+      const tcaRows: any[] = await this.prisma.$queryRawUnsafe(
+        `SELECT tca."classId", cs."subjectId", cs."academicClassId", cs."classId" AS "csClassId"
+         FROM teacher_class_assignments tca
+         LEFT JOIN class_subjects cs ON cs."id" = tca."classSubjectId"
+         WHERE tca."tenantId" = $1 AND tca."academicYearId" = $2 AND tca."teacherId" = $3`,
+        tenantId, academicYearId, teacherId,
+      ).catch(() => []);
+
+      const subjectByAcademic = new Map<string, Set<string>>();
+      for (const r of tcaRows || []) {
+        if (!r?.subjectId) continue;
+        res.globalSubjectIds.add(r.subjectId);
+        const classIds = new Set<string>();
+        if (r.classId) classIds.add(r.classId);
+        if (r.csClassId) classIds.add(r.csClassId);
+        for (const cid of classIds) {
+          if (!res.byClassId.has(cid)) res.byClassId.set(cid, new Set());
+          res.byClassId.get(cid)!.add(r.subjectId);
+        }
+        if (r.academicClassId) {
+          if (!subjectByAcademic.has(r.academicClassId)) subjectByAcademic.set(r.academicClassId, new Set());
+          subjectByAcademic.get(r.academicClassId)!.add(r.subjectId);
+        }
+      }
+
+      // 3) Affectations itinérantes (classId NULL) → sections physiques
+      if (subjectByAcademic.size > 0) {
+        const acIds = Array.from(subjectByAcademic.keys());
+        const sections: any[] = await this.prisma.$queryRawUnsafe(
+          `SELECT "id", "officialClassId" FROM classes
+           WHERE "tenantId" = $1 AND "officialClassId" = ANY($2::text[])`,
+          tenantId, acIds,
+        ).catch(() => []);
+        for (const s of sections || []) {
+          const subs = subjectByAcademic.get(s.officialClassId);
+          if (!subs) continue;
+          if (!res.byClassId.has(s.id)) res.byClassId.set(s.id, new Set());
+          for (const sid of subs) res.byClassId.get(s.id)!.add(sid);
+        }
+      }
+    } catch {
+      // filet : retour partiel (les matières résolues jusqu'ici restent valables)
+    }
+    return res;
+  }
+
+  // ===========================================================================
   // 1. DÉTECTION — Évaluations programmées → épreuves à préparer
   //    (pattern « FichesAPreparer » du cahier journal)
   // ===========================================================================
@@ -166,6 +244,35 @@ export class ExamPreparationService {
       return { sessions: [], teacherClasses: classRows, stats: { totalSessions: 0, totalEpreuves: 0, epreuvesPreparees: 0, epreuvesManquantes: 0 } };
     }
 
+    // ⭐ lot 221 — FILTRE SECONDAIRE « un enseignant, une matière » :
+    //    pour les sessions SECONDARY, on ne garde que les matières
+    //    réellement enseignées par cet enseignant dans la classe concernée
+    //    (affectations Pédagogie) — ou les évaluations qui lui sont
+    //    directement assignées. Les sessions secondaire qui n'ont PLUS
+    //    aucune matière après filtrage disparaissent (elles ne le
+    //    concernent pas). Primaire / Maternelle : inchangé (le titulaire
+    //    prépare toutes les matières de sa classe).
+    const taught = await this.getTeacherTaughtSubjects(tenantId, academicYearId, teacherId);
+    const keptEvals: any[] = [];
+    for (const ev of evalRows) {
+      const isSecondarySession = /SECOND/i.test(String(ev.levelCode || ''));
+      if (!isSecondarySession) {
+        keptEvals.push(ev);
+        continue;
+      }
+      const directlyAssigned = !!ev.teacherId && ev.teacherId === teacherId;
+      // Matières du prof dans CETTE classe ; fallback : matières globales
+      // du prof (teacher_subjects) si l'affectation de la classe est absente.
+      const classSubjects = taught.byClassId.get(ev.classId) || taught.globalSubjectIds;
+      if (directlyAssigned || (classSubjects && classSubjects.has(ev.subjectId))) {
+        keptEvals.push(ev);
+      }
+    }
+
+    if (!keptEvals || keptEvals.length === 0) {
+      return { sessions: [], teacherClasses: classRows, stats: { totalSessions: 0, totalEpreuves: 0, epreuvesPreparees: 0, epreuvesManquantes: 0 } };
+    }
+
     // Blocs existants (pour rattacher les sessions déjà préparées)
     const blockRows: any = await this.prisma.$queryRawUnsafe(
       `SELECT b.*, COUNT(sh."id")::int AS "sheetsCount"
@@ -195,7 +302,7 @@ export class ExamPreparationService {
 
     // Groupement par session (classe × type × période)
     const sessionMap = new Map<string, any>();
-    for (const ev of evalRows) {
+    for (const ev of keptEvals) {
       const key = `${ev.classId}|${ev.evaluationTypeId || ''}|${ev.periodId || ''}`;
       if (!sessionMap.has(key)) {
         const periodStart = ev.periodStartDate ? new Date(ev.periodStartDate) : null;
@@ -341,12 +448,17 @@ export class ExamPreparationService {
     const { classId, evaluationTypeId, periodId } = body;
 
     // 1. Bloc existant ?
+    // ⭐ lot 221 : lookup scopé PAR ENSEIGNANT. Au secondaire (« un enseignant,
+    //    une matière »), chaque prof prépare SON bloc pour la session — sans ce
+    //    filtre, le 2e prof de la classe rejoignait le bloc du 1er (épreuves
+    //    mélangées) sans jamais le voir dans SA liste « Préparation des
+    //    épreuves » (getBlocks filtre b.teacherId).
     const existing: any = await this.prisma.$queryRawUnsafe(
       `SELECT * FROM exam_preparation_blocks
        WHERE "tenantId" = $1 AND "academicYearId" = $2 AND "classId" = $3
-         AND "evaluationTypeId" = $4 AND "periodId" = $5
+         AND "evaluationTypeId" = $4 AND "periodId" = $5 AND "teacherId" = $6
        LIMIT 1`,
-      tenantId, body.academicYearId, classId, evaluationTypeId || '', periodId || '',
+      tenantId, body.academicYearId, classId, evaluationTypeId || '', periodId || '', teacherId,
     ).catch(() => []);
 
     // 2. Récupérer les évaluations de la session (infos complètes)

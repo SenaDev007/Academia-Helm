@@ -224,7 +224,11 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
 
         {/* Navigation */}
         <nav className="flex-1 overflow-y-auto py-4 px-2 space-y-1">
-          {TEACHER_MODULES.map((mod) => {
+          {/* ⭐ lot 221 (fix) : on mappe visibleTeacherModules (filtrée par
+              niveau — la Planification annuelle est masquée pour un enseignant
+              du seul secondaire) et non TEACHER_MODULES : le filtre calculé
+              ligne ~143 n'était JAMAIS appliqué à la sidebar. */}
+          {visibleTeacherModules.map((mod) => {
             const isActive = pathname === mod.path || (mod.path !== "/app/teacher" && pathname.startsWith(mod.path));
             const Icon = mod.icon;
             return (

@@ -181,6 +181,46 @@ export class EvaluationsService {
   }
 
   /**
+   * ⭐ lot 221 — L'enseignant est-il affecté au SEUL secondaire ?
+   *    On inspecte les niveaux scolaires de TOUTES ses classes (affectations
+   *    directes + classes officielles des ClassSubject + sections physiques).
+   *    Toutes SECONDARY ⇒ true. Aucune classe résolue ⇒ false (pas de filtre).
+   *    (Miroir backend du hook frontend useSecondaryOnlyUser.)
+   */
+  private async teacherIsSecondaryOnly(
+    tenantId: string,
+    teacherId: string,
+    assignments: { classId: string | null; classSubjectId: string }[],
+    classSubjects: { id: string; subjectId: string; classId: string | null; academicClassId: string | null }[],
+  ): Promise<boolean> {
+    try {
+      const classIds = new Set<string>();
+      for (const a of assignments) if (a.classId) classIds.add(a.classId);
+      const academicClassIds = new Set<string>();
+      for (const cs of classSubjects) {
+        if (cs.classId) classIds.add(cs.classId);
+        if (cs.academicClassId) academicClassIds.add(cs.academicClassId);
+      }
+      if (academicClassIds.size > 0) {
+        const sections = await this.prisma.class.findMany({
+          where: { tenantId, officialClassId: { in: Array.from(academicClassIds) } },
+          select: { id: true },
+        });
+        for (const s of sections) classIds.add(s.id);
+      }
+      if (classIds.size === 0) return false;
+      const rows = await this.prisma.class.findMany({
+        where: { tenantId, id: { in: Array.from(classIds) } },
+        select: { schoolLevel: { select: { code: true } } },
+      });
+      if (rows.length === 0) return false;
+      return rows.every((r) => /SECOND/i.test(String(r.schoolLevel?.code || '')));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Liste les évaluations filtrées
    */
   async findAll(tenantId: string, academicYearId: string, filters: any) {
@@ -203,18 +243,31 @@ export class EvaluationsService {
     if (filters.periodId) where.periodId = filters.periodId;
     if (filters.subjectId) where.subjectId = filters.subjectId;
     if (filters.teacherId) {
-      // ⭐ Le frontend envoie user.id, mais evaluations.teacherId référence Teacher.id.
-      // On doit résoudre user.id → Teacher.id via email matching.
-      // (même pattern que pedagogical-space.service.ts resolveTeacherId)
-      const user = await this.prisma.user.findFirst({
+      // ⭐ Le frontend envoie users.id OU teachers.id (user.teacherId du
+      //    portail enseignant — exact pour les doubles casquettes).
+      //    ⭐ lot 221 (fix « Mes évaluations vide ») : un teachers.id direct
+      //    tombait dans le filtre « teacherId seul » (règle 1) — les
+      //    évaluations programmées par la direction (teacherId null) et les
+      //    règles d'affectations (classe × matière) étaient IGNORÉS → 0
+      //    évaluation affichée. On résout donc les DEUX cas vers Teacher.id.
+      //    (même pattern que pedagogical-space.service.ts resolveTeacherId)
+      const directTeacher = await this.prisma.teacher.findFirst({
         where: { id: filters.teacherId, tenantId },
-        select: { email: true },
+        select: { id: true },
       });
-      if (user?.email) {
-        const teacher = await this.prisma.teacher.findFirst({
-          where: { email: user.email, tenantId },
-          select: { id: true },
-        });
+      const user = directTeacher
+        ? null
+        : await this.prisma.user.findFirst({
+            where: { id: filters.teacherId, tenantId },
+            select: { email: true },
+          });
+      if (user?.email || directTeacher) {
+        const teacher = directTeacher
+          ? directTeacher
+          : await this.prisma.teacher.findFirst({
+              where: { email: user!.email, tenantId },
+              select: { id: true },
+            });
         if (teacher) {
           // ⭐ Clarification utilisateur (2026-09-15) : l'enseignant SPÉCIALISÉ
           // (ex : Anglais / Informatique dans les écoles non bilingues) ne doit
@@ -296,16 +349,44 @@ export class EvaluationsService {
               }
             }
 
-            if (pairConditions.length > 0 || teacherClassIds.length > 0) {
+            // ⭐ lot 221 — Enseignant du SECONDAIRE : « un enseignant, une
+            //    matière ». Les évaluations de ses classes SANS enseignant
+            //    assigné (rule 3) ne lui sont visibles QUE pour SES matières
+            //    (affectations Pédagogie). Sinon il verrait — et devrait
+            //    saisir les notes de — TOUTES les matières de ses classes.
+            //    Primaire / Maternelle : inchangé (le titulaire voit tout).
+            const unassignedInMyClasses: any[] = [];
+            if (teacherClassIds.length > 0) {
+              const isSecondaryOnly = await this.teacherIsSecondaryOnly(
+                tenantId, teacher.id, teacherAssignments, classSubjects,
+              );
+              const taughtSubjectIds = Array.from(new Set(
+                classSubjects.map((cs) => cs.subjectId).filter(Boolean) as string[],
+              ));
+              if (isSecondaryOnly && taughtSubjectIds.length > 0) {
+                unassignedInMyClasses.push({
+                  AND: [
+                    { teacherId: null },
+                    { classId: { in: teacherClassIds } },
+                    { subjectId: { in: taughtSubjectIds } },
+                  ],
+                });
+              } else {
+                unassignedInMyClasses.push({
+                  AND: [{ teacherId: null }, { classId: { in: teacherClassIds } }],
+                });
+              }
+            }
+
+            if (pairConditions.length > 0 || unassignedInMyClasses.length > 0) {
               where.OR = [
                 // (1) Évaluations où l'enseignant est directement assigné
                 { teacherId: teacher.id },
                 // (2) Évaluations correspondant à SES couples (classe × matière)
                 ...pairConditions,
                 // (3) Évaluations de ses classes SANS enseignant assigné
-                ...(teacherClassIds.length > 0
-                  ? [{ AND: [{ teacherId: null }, { classId: { in: teacherClassIds } }] }]
-                  : []),
+                //     (⭐ lot 221 : restreintes à SES matières au secondaire)
+                ...unassignedInMyClasses,
               ];
             } else {
               // Affectations sans classe résolue → filtrer par teacherId uniquement

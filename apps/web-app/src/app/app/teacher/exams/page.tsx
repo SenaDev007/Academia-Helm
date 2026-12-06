@@ -174,8 +174,14 @@ export default function TeacherExamsPage() {
         academicYearId: academicYear.id,
         teacherId: resolvedTeacherId || user?.id,
       };
-      // ⭐ schoolLevelId est optionnel — si 'ALL' ou non défini, ne pas filtrer
-      if (schoolLevel?.id && schoolLevel.id !== 'ALL') params.schoolLevelId = schoolLevel.id;
+      // ⭐ lot 221 (fix « Mes évaluations vide ») : ne PAS envoyer l'UUID de la
+      //    table education_levels (schoolLevel.id) — evaluations filtrait via
+      //    where.class.schoolLevelId qui référence la table school_levels ⇒
+      //    l'UUID ne matchait AUCUNE classe ⇒ 0 évaluation affichée.
+      //    On envoie schoolLevel.schoolLevelId (UUID school_levels, mappé par
+      //    /api/school-levels) ; absent ⇒ pas de filtre (aucun écran vide).
+      const slSchoolLevelId = (schoolLevel as any)?.schoolLevelId || null;
+      if (slSchoolLevelId && slSchoolLevelId !== 'ALL') params.schoolLevelId = slSchoolLevelId;
       const res = await institutionalExamsService.getEvaluations(params);
       setEvaluations(Array.isArray(res) ? res : []);
     } catch (err) {

@@ -19,6 +19,9 @@ import {
 } from "lucide-react";
 import { MyAttendanceCard } from "@/components/hr/MyAttendanceCard";
 import { SemainierNotificationBanner } from "@/components/pedagogy/production/SemainierNotificationBanner";
+// ⭐ lot 221 : la Planification annuelle (Maternelle + CI à CM2) est masquée
+//    pour un enseignant affecté au SEUL secondaire — dashboard ET sidebar.
+import { useSecondaryOnlyUser } from "@/hooks/useSecondaryOnlyUser";
 // ⭐ P4-final : dashboard bilingue — piste EN → interface 100% anglaise
 import { useL } from "@/lib/i18n/bilingual";
 
@@ -27,6 +30,8 @@ export default function TeacherDashboardPage() {
   const { academicYear } = useModuleContext();
   const { identity: school } = useSchoolIdentity();
   const L = useL();
+  // ⭐ lot 221 : hook AVANT tout return conditionnel (règle des hooks)
+  const isSecondaryOnly = useSecondaryOnlyUser();
   const [classes, setClasses] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -182,7 +187,12 @@ export default function TeacherDashboardPage() {
       <div>
         <h3 className="text-lg font-bold text-slate-900 mb-4">{L("Mes modules", "My modules")}</h3>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {modules.map((mod) => {
+          {/* ⭐ lot 221 : la Planification annuelle ne concerne que la
+              Maternelle et le Primaire (CI à CM2) — masquée pour un
+              enseignant du seul secondaire (sidebar + dashboard). */}
+          {modules
+            .filter((mod) => !(isSecondaryOnly && mod.href === "/app/teacher/annual-planning"))
+            .map((mod) => {
             const Icon = mod.icon;
             return (
               <Link

@@ -97,7 +97,8 @@ function translatePaymentMethod(method?: string): string {
     CARD: 'Carte bancaire',
     ONLINE: 'Paiement en ligne',
     FEDAPAY: 'FedaPay',
-    FEEXPAY: 'FeexPay',
+    // ⭐ LOT 225 — FedaPay partout (le code technique FEEXPAY reste en data)
+    FEEXPAY: 'FedaPay',
   };
   return map[method.toUpperCase()] || method;
 }

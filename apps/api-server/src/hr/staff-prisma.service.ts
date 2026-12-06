@@ -283,6 +283,52 @@ export class StaffPrismaService {
     levelAssigned?: string;
     includePromoter?: boolean;
   }) {
+    // ⭐ LOT 225 (exigence promoteur) — « il faut que son nom figure parmi les
+    //    membres du personnel pour qu'on puisse le donner dans l'application
+    //    comme étant le directeur » : quand includePromoter=true (RH >
+    //    Administration, modal « Affecter un poste administratif »), la fiche
+    //    Staff du PROMOTEUR est CRÉÉE AUTOMATIQUEMENT si elle n'existe pas
+    //    encore, à partir du compte User promoteur de l'école. Aucune école
+    //    n'a donc de manipulation à faire : le promoteur apparaît aussitôt
+    //    dans la liste du personnel et peut être affecté directeur d'un
+    //    niveau. Best-effort : un échec de création ne bloque pas la liste.
+    if (filters?.includePromoter) {
+      try {
+        const existingPromoter = await this.prisma.staff.findFirst({
+          where: { tenantId, roleType: 'PROMOTEUR' },
+          select: { id: true },
+        });
+        if (!existingPromoter) {
+          const promoterUser = await this.prisma.user.findFirst({
+            where: {
+              tenantId,
+              role: { in: ['PROMOTER', 'PROMOTEUR', 'SCHOOL_OWNER'] },
+            },
+            select: { firstName: true, lastName: true, email: true, phone: true },
+            orderBy: { createdAt: 'asc' },
+          });
+          if (promoterUser) {
+            const promoted = await this.prisma.staff.create({
+              data: {
+                tenantId,
+                firstName: promoterUser.firstName || 'Promoteur',
+                lastName: promoterUser.lastName || '',
+                email: promoterUser.email,
+                phone: promoterUser.phone || null,
+                roleType: 'PROMOTEUR',
+                position: 'Promoteur / Fondateur',
+                status: 'ACTIVE',
+              },
+              select: { id: true },
+            });
+            this.logger.log(`Fiche Staff PROMOTEUR créée automatiquement (${promoted.id}) pour le tenant ${tenantId}`);
+          }
+        }
+      } catch (err) {
+        this.logger.warn(`Auto-création fiche promoteur impossible (non bloquant): ${err?.message || err}`);
+      }
+    }
+
     const where: any = { tenantId };
     // Exclure le PROMOTEUR par défaut du comptage et de la liste du personnel
     // (il est le responsable, pas un employé compté dans l'effectif).

@@ -35,6 +35,8 @@
 
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
+// ⭐ LOT 225 — fléchage « Directrice » du cachet selon le sexe du titulaire
+import { isFemaleGender } from '../../common/constants/admin-roles';
 import { StampsSignaturesService } from './stamps-signatures.service';
 import * as fs from 'fs/promises';
 import * as path from 'path';
@@ -240,6 +242,8 @@ export class DocumentSealsService {
       let holderName: string | null = null;
       let signatureDataUrl: string | null = null;
       let roleCode = 'DIRECTEUR';
+      // ⭐ LOT 225 — sexe du titulaire (fléchage « DIRECTRICE » du cachet)
+      let holderGender: string | null = null;
 
       // 1. school_directors (niveau + langue, avec fallback)
       if (schoolLevelId) {
@@ -295,7 +299,7 @@ export class DocumentSealsService {
         let rows: any[] = [];
         if (levelCodes) {
           rows = await this.prisma.$queryRawUnsafe<any[]>(
-            `SELECT s."firstName", s."lastName", a."adminRole"
+            `SELECT s."firstName", s."lastName", s."gender", a."adminRole"
              FROM staff_admin_assignments a
              JOIN staff s ON s.id = a."staffId"
              WHERE a."tenantId" = $1 AND a."isActive" = true
@@ -308,7 +312,7 @@ export class DocumentSealsService {
         } else {
           // Niveau inconnu/absent : comportement historique (aucun filtre)
           rows = await this.prisma.$queryRawUnsafe<any[]>(
-            `SELECT s."firstName", s."lastName", a."adminRole"
+            `SELECT s."firstName", s."lastName", s."gender", a."adminRole"
              FROM staff_admin_assignments a
              JOIN staff s ON s.id = a."staffId"
              WHERE a."tenantId" = $1 AND a."isActive" = true
@@ -322,6 +326,8 @@ export class DocumentSealsService {
         if (rows?.[0]) {
           holderName = `${rows[0].firstName ?? ''} ${rows[0].lastName ?? ''}`.trim() || null;
           roleCode = rows[0].adminRole;
+          // ⭐ LOT 225 — sexe du titulaire pour le fléchage directrice/directeur
+          holderGender = String(rows[0].gender || '').trim().toUpperCase() || null;
         } else if (levelCodes) {
           // Niveau connu, aucun directeur pour CE niveau → pas de cachet du tout
           // (le directeur du primaire ne doit pas apparaître au secondaire).
@@ -341,7 +347,12 @@ export class DocumentSealsService {
       }
 
       // 4. Cachets nominatifs (générés à la demande) + institutionnel
-      const holderRole = ROLE_LABELS[roleCode] || 'DIRECTEUR';
+      // ⭐ LOT 225 — « Directrice » gravée si le titulaire du poste de
+      //    directeur est une femme (exigence promoteur). Le slug du fichier
+      //    cache reste 'directeur' (stabilité des fichiers existants).
+      const baseRole = ROLE_LABELS[roleCode] || 'DIRECTEUR';
+      const holderRole =
+        isFemaleGender(holderGender) && baseRole === 'DIRECTEUR' ? 'DIRECTRICE' : baseRole;
       const [nominative, institutional] = await Promise.all([
         this.getNominativeSeals(tenantId, holderName, holderRole, schoolLevelId ?? null),
         this.getInstitutionalCircular(tenantId, schoolLevelId ?? null),

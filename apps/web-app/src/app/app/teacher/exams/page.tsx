@@ -127,12 +127,28 @@ export default function TeacherExamsPage() {
   const [showNotifications, setShowNotifications] = useState(false);
 
   // Détecter le niveau scolaire depuis schoolLevel.code
-  // ⭐ Si schoolLevel est null ou 'ALL', déduire depuis les évaluations (BDD)
+  // ⭐ LOT 225 — le niveau qui compte est celui de la CLASSE réelle du groupe
+  //    ouvert (pour la fiche de saisie) et des évaluations chargées (pour la
+  //    liste) — PAS le niveau du PROFIL teacher : une dérive de données
+  //    (profil « Maternelle » mais titulaire CP A « Primaire ») affichait la
+  //    fiche QUALITATIVE TS/S/PS de maternelle pour une classe quantitative
+  //    du primaire. Hiérarchie : classe du groupe sélectionné → classes des
+  //    évaluations → contexte (profil) — le profil n'est qu'un dernier
+  //    filet quand aucune donnée de classe n'est disponible.
   const ctxLevelCode = (schoolLevel?.code || '').toUpperCase();
   const evalLevelCode = evaluations.length > 0
     ? (evaluations[0]?.class?.schoolLevel?.code || '').toUpperCase()
     : '';
-  const levelCode = (ctxLevelCode && ctxLevelCode !== 'ALL') ? ctxLevelCode : evalLevelCode;
+  const selectedGroupLevelCode = selectedGroup
+    ? (
+        selectedGroup.firstEvaluation?.class?.schoolLevel?.code
+        || evaluations.find((e) => e.class?.id === selectedGroup.classId)?.class?.schoolLevel?.code
+        || ''
+      ).toUpperCase()
+    : '';
+  const levelCode = selectedGroup
+    ? (selectedGroupLevelCode || evalLevelCode || (ctxLevelCode !== 'ALL' ? ctxLevelCode : ''))
+    : ((ctxLevelCode && ctxLevelCode !== 'ALL') ? ctxLevelCode : evalLevelCode);
   const isMaternelle = levelCode === 'MATERNELLE' || levelCode.includes('MATERN');
   const isPrimaire = levelCode === 'PRIMAIRE' || levelCode.includes('PRIM');
   const isSecondaire = levelCode === 'SECONDAIRE' || levelCode.includes('SECOND');

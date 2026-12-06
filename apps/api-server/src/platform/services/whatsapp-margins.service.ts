@@ -13,7 +13,7 @@
  *   - nombre de messages par catégorie (Utility / Marketing) ;
  *   - coût Meta estimé : messages × tarif `whatsapp_rates` × taux de change
  *     (`whatsapp_config.usd_to_xof`) — ou coût réel par crédit (creditCostXof) ;
- *   - revenu encaissé (paiements FeexPay confirmés) ;
+ *   - revenu encaissé (paiements confirmés — espèces/OTP depuis le lot 225, FeexPay historique) ;
  *   - marge brute = revenu − coût Meta estimé ;
  *   - taux de reclassement Marketing par école (alerte si > 5 %, CDC §8).
  * Export CSV (CDC §8).

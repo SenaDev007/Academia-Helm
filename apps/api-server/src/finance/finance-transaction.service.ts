@@ -15,6 +15,8 @@ import { PrismaService } from '../database/prisma.service';
 import { TransactionType, PaymentMethod } from '@prisma/client';
 import { ReceiptFinanceService } from './receipt-finance.service';
 import { ReceiptNotificationFinanceService } from './receipt-notification-finance.service';
+// ⭐ LOT 225 — envoi AUTOMATIQUE du reçu par l'API WhatsApp Cloud à l'encaissement
+import { WhatsAppCloudService } from '../communication/services/whatsapp-cloud.service';
 import { ArrearAccumulationService } from './arrear-accumulation.service';
 import { ArrearsMirrorService } from './arrears-mirror.service';
 import { StudentAccountService } from './student-account.service';
@@ -58,7 +60,52 @@ export class FinanceTransactionService {
     //    (cf. create ci-dessous). Aucune dépendance circulaire : le service de
     //    comptes n'importe pas FinanceTransactionService.
     private readonly studentAccountService: StudentAccountService,
+    // ⭐ LOT 225 — chaîne Cloud Meta (préférences école + quota crédits)
+    private readonly whatsappCloud: WhatsAppCloudService,
   ) {}
+
+  /**
+   * ⭐ LOT 225 (exigence promoteur) — ENVOI AUTOMATIQUE du reçu par l'API
+   * WhatsApp Cloud dès qu'un encaissement est enregistré.
+   * Conditions (toutes requises) :
+   *   - l'école a activé « envoi automatique du reçu » (Paramètres → WhatsApp) ;
+   *   - un plan WhatsApp est ACTIF avec du quota restant (> 0) ;
+   *   - la chaîne Cloud est activée (env Railway).
+   * Si le quota ne suffit plus, l'envoi automatique est refusé (journal
+   * « messages bloqués » de l'onglet WhatsApp) et l'école passe par le bouton
+   * d'envoi par LIEN WhatsApp du reçu — jamais d'échec silencieux.
+   */
+  private async maybeAutoSendReceiptWhatsapp(tenantId: string, transactionId: string, receiptNumber: string) {
+    try {
+      if (!this.whatsappCloud.enabled) return;
+      const sub = await this.prisma.schoolWhatsappSubscription.findUnique({
+        where: { tenantId },
+        select: { status: true, autoSendReceipts: true, creditsQuota: true, topupCredits: true, creditsUsed: true, creditsReserved: true },
+      });
+      if (!sub?.autoSendReceipts) return;
+      if (!['ACTIVE', 'QUOTA_REACHED'].includes(sub.status)) return;
+      const remaining = sub.creditsQuota + sub.topupCredits - sub.creditsUsed - sub.creditsReserved;
+      if (remaining <= 0) {
+        this.logger.log(`[Reçu auto WhatsApp] refusé pour ${receiptNumber} : quota épuisé — l'école peut passer par l'envoi par lien WhatsApp`);
+        return;
+      }
+      const result = await this.receiptNotificationService.sendReceiptNotifications(
+        transactionId,
+        tenantId,
+        ['whatsapp'],
+      );
+      const wa: any = (result as any)?.whatsapp;
+      if (wa?.status === 'sent') {
+        this.logger.log(`[Reçu auto WhatsApp] reçu ${receiptNumber} envoyé par l'API Cloud à ${wa.to}`);
+      } else if (wa?.status === 'blocked') {
+        this.logger.warn(`[Reçu auto WhatsApp] BLOQUÉ (quota/plan) pour ${receiptNumber} : ${wa.error || ''} — proposer l'envoi par lien WhatsApp`);
+      } else if (wa && wa.status !== 'skipped') {
+        this.logger.warn(`[Reçu auto WhatsApp] statut ${wa.status} pour ${receiptNumber} : ${wa.error || ''}`);
+      }
+    } catch (err: any) {
+      this.logger.warn(`[Reçu auto WhatsApp] non bloquant : ${err?.message || err}`);
+    }
+  }
 
   /** Expose prisma pour le controller (downloadReceipt, resendReceipt) */
   get prismaClient() {
@@ -829,6 +876,10 @@ export class FinanceTransactionService {
         this.logger.log(
           `Notifications auto pour ${tx.receiptNumber}: envoyées=[${sent.join(',')}] skip=[${skipped.join(',')}]`,
         );
+        // ⭐ LOT 225 — reçu envoyé AUTOMATIQUEMENT par l'API WhatsApp Cloud aux
+        //    parents si l'école a activé l'option et si son quota le permet ;
+        //    sinon l'école utilise le bouton d'envoi par lien WhatsApp du reçu.
+        return this.maybeAutoSendReceiptWhatsapp(tenantId, tx.id, tx.receiptNumber);
       })
       .catch((err) => {
         this.logger.error(`Échec génération reçu/notifications pour ${tx.receiptNumber}: ${err.message}`);
@@ -1064,9 +1115,12 @@ export class FinanceTransactionService {
     if (!data.skipReceiptSideEffects) {
       this.receiptFinanceService
         .generateForTransaction(result.id, tenantId)
-        .then(() =>
-          this.receiptNotificationService.sendReceiptNotifications(result.id, tenantId, ['email', 'helm_connect']),
-        )
+        .then(async () => {
+          await this.receiptNotificationService.sendReceiptNotifications(result.id, tenantId, ['email', 'helm_connect']);
+          // ⭐ LOT 225 — reçu d'arriéré envoyé AUTOMATIQUEMENT par l'API WhatsApp
+          //    Cloud si l'école a activé l'option et si son quota le permet.
+          await this.maybeAutoSendReceiptWhatsapp(tenantId, result.id, result.receiptNumber);
+        })
         .catch((err: any) => {
           this.logger.error(`Échec génération reçu/notifications pour ${result.receiptNumber}: ${err.message}`);
         });

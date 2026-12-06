@@ -347,17 +347,30 @@ export class EvaluationsService {
 
             // Couples (classId candidat × subjectId) — couvre sections physiques
             // ET classes officielles (les évaluations référencent les deux).
+            // ⭐ LOT 225 (« uniquement pour SA classe ») : l'expansion aux
+            //    sections sœurs (CP B, CP C…) ne s'applique qu'aux affectations
+            //    ITINÉRANTES (classId NULL). Un TITULAIRE de section (a.classId
+            //    = CP A) ne voit plus les évaluations de CP B/CP C — avant, les
+            //    sections physiques de TOUTE classe officielle de ses
+            //    affectations étaient ajoutées et le titulaire de CP A voyait
+            //    les évaluations des autres sections de « CP ».
             const pairConditions: any[] = [];
             for (const a of teacherAssignments) {
               const cs = csById.get(a.classSubjectId);
               if (!cs) continue;
               const cids = new Set<string>();
-              if (a.classId) cids.add(a.classId);
-              if (cs.classId) cids.add(cs.classId);
-              if (cs.academicClassId) {
-                cids.add(cs.academicClassId);
-                for (const sid of sectionsByAcademic.get(cs.academicClassId) || []) {
-                  cids.add(sid);
+              if (a.classId) {
+                // Titulaire de section : UNIQUEMENT sa section.
+                cids.add(a.classId);
+              } else {
+                // Itinérant « toutes sections » : sections physiques de la
+                // classe officielle + l'id officiel (filet de sécurité).
+                if (cs.classId) cids.add(cs.classId);
+                if (cs.academicClassId) {
+                  cids.add(cs.academicClassId);
+                  for (const sid of sectionsByAcademic.get(cs.academicClassId) || []) {
+                    cids.add(sid);
+                  }
                 }
               }
               for (const cid of cids) {
@@ -776,6 +789,13 @@ export class EvaluationsService {
     }
 
     // Étape 3 : récupérer les TeacherClassAssignment pour ces classSubjectId
+    // ⭐ LOT 225 (fix « CP A voit CP C ») : on récupère AUSSI la SECTION
+    //    physique (classId) de chaque affectation — un ClassSubject officiel
+    //    (ex : « CP » × Mathématiques) est PARTAGÉ entre les sections CP A,
+    //    CP B et CP C ; l'ancien code prenait « le premier trouvé » sans
+    //    orderBy ni filtre section et stampait le MÊME enseignant sur toutes
+    //    les sections (reproduit en production : les 9 évaluations de CP A
+    //    portées par la titulaire de CP C, 2026-12-06).
     const classSubjectIds = Array.from(csMap.values());
     const assignments = classSubjectIds.length > 0
       ? await this.prisma.teacherClassAssignment.findMany({
@@ -783,23 +803,46 @@ export class EvaluationsService {
             tenantId,
             academicYearId,
             classSubjectId: { in: classSubjectIds },
+            OR: [{ classId: { in: data.classIds } }, { classId: null }],
           },
-          select: { classSubjectId: true, teacherId: true },
+          select: { classSubjectId: true, teacherId: true, classId: true },
+          orderBy: { createdAt: 'asc' },
         })
       : [];
 
-    // Construire une map inverse : classSubjectId → teacherId (premier trouvé)
-    const csToTeacher = new Map<string, string>();
+    // ⭐ LOT 225 — résolution PAR SECTION avec priorité déterministe :
+    //   priorité 1 : affectation de la SECTION exacte (titulaire, classId =
+    //                section physique demandée) ;
+    //   priorité 2 : affectation itinérante « toutes sections » (classId
+    //                NULL sur le ClassSubject de la classe officielle) ;
+    //   priorité 3 : affectation d'une AUTRE section du même ClassSubject
+    //                (dernier recours — jamais avant les priorités 1/2,
+    //                c'était la cause du croisement CP A/CP C).
+    const sectionTeacher = new Map<string, string>(); // `${classId}|${classSubjectId}` → teacherId
+    const itinerantTeacher = new Map<string, string>(); // classSubjectId → teacherId
+    const otherSectionTeacher = new Map<string, string>(); // classSubjectId → teacherId
     for (const a of assignments) {
-      if (!csToTeacher.has(a.classSubjectId)) {
-        csToTeacher.set(a.classSubjectId, a.teacherId);
+      if (!a.teacherId) continue;
+      if (a.classId) {
+        const key = `${a.classId}|${a.classSubjectId}`;
+        if (!sectionTeacher.has(key)) sectionTeacher.set(key, a.teacherId);
+        if (!otherSectionTeacher.has(a.classSubjectId)) {
+          otherSectionTeacher.set(a.classSubjectId, a.teacherId);
+        }
+      } else if (!itinerantTeacher.has(a.classSubjectId)) {
+        itinerantTeacher.set(a.classSubjectId, a.teacherId);
       }
     }
 
     // Construire la map finale `${classId}|${subjectId}` → teacherId
     const teacherMap = new Map<string, string>();
     for (const [key, csId] of csMap.entries()) {
-      const teacherId = csToTeacher.get(csId);
+      const classId = key.split('|')[0];
+      const teacherId =
+        sectionTeacher.get(`${classId}|${csId}`) ??
+        itinerantTeacher.get(csId) ??
+        otherSectionTeacher.get(csId) ??
+        null;
       if (teacherId) {
         teacherMap.set(key, teacherId);
       }

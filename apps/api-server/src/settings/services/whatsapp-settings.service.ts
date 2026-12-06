@@ -25,14 +25,25 @@
 
 import { Injectable, Logger, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import * as crypto from 'crypto';
 import { PrismaService } from '../../database/prisma.service';
 import { WhatsappQuotaService, QuotaSnapshot, TOPUP_CREDITS, TOPUP_PRICE_XOF } from '../../communication/services/whatsapp-quota.service';
 import { WhatsAppCloudService } from '../../communication/services/whatsapp-cloud.service';
 import { WhatsappPhoneService } from '../../communication/services/whatsapp-phone.service';
 import { WHATSAPP_CLOUD_TEMPLATES } from '../../communication/services/whatsapp-cloud-templates';
+import { EmailService } from '../../communication/services/email.service';
 import { FeexPayService, FeexPayOperator } from '../../billing/services/feexpay.service';
 
 const OPERATORS: FeexPayOperator[] = ['MTN', 'MOOV', 'CELTIIS', 'CORIS', 'ORANGE', 'WAVE'];
+
+// ⭐ LOT 225 — abonnement/réabonnement MANUEL (paiement en espèces) : le code
+// OTP est envoyé sur le COMPTE ACADEMIA HELM (email YEHI OR Tech), comme dans
+// les autres onglets du module Paramètres (onglet Bilingue). L'école paie en
+// espèces, demande le code, l'admin communique le code, l'école le saisit →
+// le système vérifie, valide et active/renouvelle l'abonnement.
+const WHATSAPP_OTP_RECIPIENT_EMAIL = 's.akpovitohou@gmail.com';
+const WHATSAPP_OTP_VALIDITY_MINUTES = 30;
+const WHATSAPP_OTP_MAX_ATTEMPTS = 5;
 
 @Injectable()
 export class WhatsappSettingsService {
@@ -45,6 +56,7 @@ export class WhatsappSettingsService {
     private readonly cloud: WhatsAppCloudService,
     private readonly phone: WhatsappPhoneService,
     private readonly feexpay: FeexPayService,
+    private readonly emailService: EmailService,
   ) {}
 
   /* ═══════════════════════════ VUE D'ENSEMBLE ═══════════════════════════ */
@@ -121,38 +133,41 @@ export class WhatsappSettingsService {
     };
   }
 
-  /* ═══════════════════════════ CHECKOUT FEEXPAY ═════════════════════════ */
+  /* ══════════ PAIEMENT MANUEL (ESPÈCES + OTP) — LOT 225 ══════════ */
 
   /**
-   * Initie le paiement Mobile Money (FeexPay) d'un plan ou d'une recharge.
-   * L'activation n'a lieu qu'à la confirmation du webhook FeexPay (CDC §4.4, §11.5).
+   * Demande d'activation / renouvellement par PAIEMENT EN ESPÈCES (manuel).
+   * Aucun webhook de vérification : le système génère un code OTP à 6 chiffres
+   * et l'envoie PAR EMAIL sur le COMPTE ACADEMIA HELM (YEHI OR Tech). L'école
+   * paie en espèces, demande le code, l'admin communique le code après
+   * vérification du paiement ; l'école saisit le code → verifyManualPaymentOtp
+   * active ou renouvelle l'abonnement (pattern de l'onglet Bilingue des
+   * Paramètres — même mécanique, même destinataire).
    */
-  async checkout(
+  async requestManualPaymentOtp(
     tenantId: string,
-    body: { type: 'PLAN' | 'TOPUP'; planId?: string; billingCycle?: 'MONTHLY' | 'ANNUAL'; operator: string; phone: string; email?: string },
+    body: { type: 'PLAN' | 'TOPUP'; planId?: string; billingCycle?: 'MONTHLY' | 'ANNUAL' },
     userId?: string,
   ) {
-    const operator = String(body.operator || 'MTN').toUpperCase() as FeexPayOperator;
-    if (!OPERATORS.includes(operator)) {
-      throw new BadRequestException(`Opérateur non supporté : ${operator}`);
-    }
-    if (!body.phone) {
-      throw new BadRequestException('Numéro Mobile Money requis');
-    }
-
     let amount = 0;
     let description = '';
-    if (body.type === 'PLAN') {
+    let planName = '';
+    if (body.type === 'TOPUP') {
+      amount = TOPUP_PRICE_XOF;
+      description = `Recharge WhatsApp ${TOPUP_CREDITS} cr\u00e9dits`;
+    } else {
       if (!body.planId) throw new BadRequestException('Plan requis');
       const plan = await this.prisma.whatsappPlan.findUnique({ where: { id: body.planId } });
       if (!plan) throw new BadRequestException('Plan introuvable');
       const cycle = body.billingCycle === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
       amount = cycle === 'ANNUAL' ? plan.priceAnnualXof : plan.priceMonthlyXof;
-      description = `Academia Helm — Plan WhatsApp ${plan.name} (${cycle === 'ANNUAL' ? 'annuel' : 'mensuel'})`;
-    } else {
-      amount = TOPUP_PRICE_XOF;
-      description = `Academia Helm — Recharge WhatsApp ${TOPUP_CREDITS} crédits`;
+      planName = plan.name;
+      description = `Plan WhatsApp ${plan.name} (${cycle === 'ANNUAL' ? 'annuel' : 'mensuel'})`;
     }
+
+    const code = crypto.randomInt(100000, 999999).toString();
+    const codeHash = crypto.createHash('sha256').update(code).digest('hex');
+    const expiresAt = new Date(Date.now() + WHATSAPP_OTP_VALIDITY_MINUTES * 60 * 1000);
 
     const payment = await this.prisma.whatsappPlanPayment.create({
       data: {
@@ -162,47 +177,131 @@ export class WhatsappSettingsService {
         billingCycle: body.type === 'PLAN' ? (body.billingCycle === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY') : undefined,
         amount,
         currency: 'XOF',
-        reference: `WA-${Date.now()}-${Math.random().toString(36).slice(2, 10).toUpperCase()}`,
+        reference: `CASH-${Date.now()}-${Math.random().toString(36).slice(2, 10).toUpperCase()}`,
         status: 'PENDING',
-        operator,
-        payerPhone: body.phone,
+        operator: 'CASH',
+        paymentMode: 'cash',
+        pendingOtpCode: codeHash,
+        pendingOtpExpiresAt: expiresAt,
+        pendingOtpAttempts: 0,
       },
     });
 
-    // Paiement FeexPay depuis le compte marchand YEHI OR Tech (l'école paie la plateforme).
-    const result = await this.feexpay.createMobileMoneyPayment(
-      {
-        amount,
-        phoneNumber: body.phone,
-        operator,
-        email: body.email || `whatsapp+${tenantId}@academia-helm.com`,
-        description,
-      },
-      undefined, // shop plateforme (credentials YEHI OR Tech)
-      undefined, // pas de credentials tenant : c'est un paiement de plan plateforme
-    );
+    // Email du code au compte Academia Helm (comme l'OTP bilingue)
+    const tenant = await this.prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } });
+    const tenantName = tenant?.name || '\u00c9cole non identifi\u00e9e';
+    try {
+      await this.emailService.sendEmail({
+        to: WHATSAPP_OTP_RECIPIENT_EMAIL,
+        subject: `[Academia Helm] Code OTP WhatsApp Cloud \u2014 ${tenantName} (${description})`,
+        html: `
+          <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px;">
+            <h2 style="color: #1e3a8a;">Abonnement WhatsApp Cloud \u2014 paiement en esp\u00e8ces</h2>
+            <p>Une \u00e9cole d\u00e9clare avoir pay\u00e9 EN ESP\u00c8CES son abonnement WhatsApp Cloud API.</p>
+            <p><strong>\u00c9cole :</strong> ${tenantName}</p>
+            <p><strong>Objet :</strong> ${description}</p>
+            <p><strong>Montant :</strong> ${amount} FCFA</p>
+            <p><strong>R\u00e9f\u00e9rence :</strong> ${payment.reference}</p>
+            <p>Code OTP \u00e0 communiquer \u00e0 l'\u00e9cole (apr\u00e8s v\u00e9rification du paiement) :</p>
+            <div style="text-align: center; margin: 24px 0;">
+              <span style="display: inline-block; font-size: 32px; font-weight: bold; letter-spacing: 6px; color: #1e3a8a; background: #eff6ff; padding: 12px 24px; border-radius: 12px;">${code}</span>
+            </div>
+            <p style="color: #6b7280; font-size: 13px;">Ce code est valable ${WHATSAPP_OTP_VALIDITY_MINUTES} minutes (${WHATSAPP_OTP_MAX_ATTEMPTS} tentatives maximum). Si vous n'\u00eates pas \u00e0 l'origine de cette demande, ignorez cet email.</p>
+            <hr style="margin: 24px 0; border: none; border-top: 1px solid #e5e7eb;">
+            <p style="color: #9ca3af; font-size: 12px;">Academia Helm \u2014 YEHI OR Tech</p>
+          </div>
+        `,
+        text: `Abonnement WhatsApp Cloud (esp\u00e8ces) \u2014 \u00c9cole: ${tenantName} \u2014 ${description} \u2014 ${amount} FCFA \u2014 R\u00e9f ${payment.reference}. Code OTP: ${code} (valable ${WHATSAPP_OTP_VALIDITY_MINUTES} minutes).`,
+      });
+    } catch (err: any) {
+      this.logger.error(`[WhatsApp OTP] \u00c9chec d'envoi \u00e0 ${WHATSAPP_OTP_RECIPIENT_EMAIL}: ${err.message}`, err.stack);
+      await this.prisma.whatsappPlanPayment.delete({ where: { id: payment.id } });
+      throw new BadRequestException(`Impossible d'envoyer le code OTP au compte Academia Helm. R\u00e9essayez. D\u00e9tail : ${err.message}`);
+    }
+    this.logger.log(`[WhatsApp OTP] Code envoy\u00e9 \u00e0 ${WHATSAPP_OTP_RECIPIENT_EMAIL} pour ${tenantName} (${payment.reference}, ${amount} FCFA${userId ? `, user ${userId}` : ''})`);
 
-    if (!result.success || !result.reference) {
+    return {
+      paymentId: payment.id,
+      reference: payment.reference,
+      amount,
+      description,
+      planName: planName || undefined,
+      expiresAt,
+      message: `Un code de validation a \u00e9t\u00e9 envoy\u00e9 au compte Academia Helm. Contactez YEHI OR Tech pour l'obtenir (valable ${WHATSAPP_OTP_VALIDITY_MINUTES} minutes), puis saisissez-le ci-dessous.`,
+    };
+  }
+
+  /**
+   * V\u00e9rification du code OTP (paiement en esp\u00e8ces) \u2192 activation ou
+   * renouvellement de l'abonnement WhatsApp Cloud. Idempotent : une
+   * r\u00e9f\u00e9rence d\u00e9j\u00e0 valid\u00e9e est refus\u00e9e (le code est consomm\u00e9).
+   */
+  async verifyManualPaymentOtp(
+    tenantId: string,
+    body: { reference: string; code: string },
+    userId?: string,
+  ) {
+    const payment = await this.prisma.whatsappPlanPayment.findFirst({
+      where: { reference: body.reference, tenantId },
+    });
+    if (!payment) throw new BadRequestException('Paiement introuvable');
+    if (payment.status === 'SUCCESSFUL') {
+      throw new BadRequestException('Ce paiement a d\u00e9j\u00e0 \u00e9t\u00e9 valid\u00e9');
+    }
+    if (payment.status === 'FAILED') {
+      throw new BadRequestException('Ce paiement a \u00e9t\u00e9 annul\u00e9 \u2014 faites une nouvelle demande');
+    }
+    if (!payment.pendingOtpCode || !payment.pendingOtpExpiresAt) {
+      throw new BadRequestException('Aucun code OTP en attente pour ce paiement');
+    }
+    if (new Date(payment.pendingOtpExpiresAt).getTime() < Date.now()) {
+      throw new BadRequestException(`Code expir\u00e9 \u2014 demandez un nouveau code (valable ${WHATSAPP_OTP_VALIDITY_MINUTES} minutes)`);
+    }
+    if (payment.pendingOtpAttempts >= WHATSAPP_OTP_MAX_ATTEMPTS) {
       await this.prisma.whatsappPlanPayment.update({
         where: { id: payment.id },
         data: { status: 'FAILED' },
       });
-      throw new BadRequestException(result.message || 'Échec de l\u2019initialisation du paiement FeexPay');
+      throw new BadRequestException('Trop de tentatives \u2014 faites une nouvelle demande de code');
     }
 
-    // La référence FeexPay devient la clé d'idempotence du webhook.
+    const hashedInput = crypto.createHash('sha256').update(String(body.code || '').trim()).digest('hex');
+    if (hashedInput !== payment.pendingOtpCode) {
+      await this.prisma.whatsappPlanPayment.update({
+        where: { id: payment.id },
+        data: { pendingOtpAttempts: payment.pendingOtpAttempts + 1 },
+      });
+      const left = WHATSAPP_OTP_MAX_ATTEMPTS - payment.pendingOtpAttempts - 1;
+      throw new BadRequestException(
+        left > 0
+          ? `Code incorrect \u2014 ${left} tentative(s) restante(s)`
+          : 'Code incorrect \u2014 trop de tentatives, faites une nouvelle demande',
+      );
+    }
+
+    // Code valide \u2192 paiement confirm\u00e9 + activation / recharge (m\u00eame logique
+    // que la confirmation webhook : activatePlan / applyTopup).
     await this.prisma.whatsappPlanPayment.update({
       where: { id: payment.id },
-      data: { reference: result.reference },
+      data: {
+        status: 'SUCCESSFUL',
+        confirmedAt: new Date(),
+        pendingOtpCode: null,
+        pendingOtpExpiresAt: null,
+        pendingOtpAttempts: 0,
+      },
     });
-
+    if (payment.type === 'TOPUP') {
+      await this.quota.applyTopup(tenantId, payment.id);
+    } else if (payment.planId) {
+      await this.quota.activatePlan(tenantId, payment.planId, (payment.billingCycle as any) || 'MONTHLY', payment.id);
+    }
+    const snap = await this.quota.getSnapshot(tenantId);
+    this.logger.log(`[WhatsApp OTP] Paiement ${payment.reference} valid\u00e9 par code OTP (${payment.type}, ${payment.amount} FCFA) \u2014 \u00e9cole ${tenantId}${userId ? ` par user ${userId}` : ''}`);
     return {
-      paymentId: payment.id,
-      reference: result.reference,
-      status: 'PENDING',
-      amount,
-      description,
-      message: 'Paiement Mobile Money initié : confirmez la transaction sur votre téléphone. L\u2019activation suivra la confirmation FeexPay.',
+      status: 'SUCCESSFUL',
+      subscription: snap,
+      message: 'Paiement valid\u00e9 : l\'abonnement WhatsApp Cloud est actif avec son quota de cr\u00e9dits.',
     };
   }
 
@@ -367,6 +466,34 @@ export class WhatsappSettingsService {
   async setEmailFallback(tenantId: string, enabled: boolean) {
     await this.quota.setEmailFallback(tenantId, !!enabled);
     return { emailFallback: !!enabled };
+  }
+
+  /* ══════════ PRÉFÉRENCES D'ENVOI (LOT 225) ══════════ */
+
+  /**
+   * Préférences d'envoi de l'école : envoi par API Cloud PRIORITAIRE sur le
+   * lien WhatsApp + envoi automatique du reçu à l'encaissement. Le tout ne
+   * prend effet qu'avec un plan actif et sous réserve du quota restant —
+   * sinon le système refuse l'envoi Cloud et propose le lien WhatsApp.
+   */
+  async getPreferences(tenantId: string) {
+    const snap = await this.quota.getSnapshot(tenantId);
+    return {
+      cloudPreferred: snap.cloudPreferred !== false,
+      autoSendReceipts: !!snap.autoSendReceipts,
+      emailFallback: !!snap.emailFallback,
+      planActive: snap.hasSubscription && ['ACTIVE', 'QUOTA_REACHED'].includes(snap.status),
+      remaining: snap.remaining,
+      mode: this.cloud.mode,
+    };
+  }
+
+  async setPreferences(
+    tenantId: string,
+    prefs: { cloudPreferred?: boolean; autoSendReceipts?: boolean },
+  ) {
+    await this.quota.setSendPreferences(tenantId, prefs);
+    return this.getPreferences(tenantId);
   }
 
   /**

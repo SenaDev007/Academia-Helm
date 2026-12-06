@@ -15,10 +15,17 @@
  * Organisation par niveau scolaire typique :
  *   Maternelle  : Directeur, Surveillant, Secrétaire
  *   Primaire    : Directeur, Surveillant, Secrétaire, Comptable, Secrétaire-Comptable
- *   Secondaire  : Proviseur, Censeur, Surveillant Général, Intendant, Économe,
- *                 Secrétaire, Comptable, Secrétaire-Comptable,
- *                 Conseiller Pédagogique, Directeur des Études,
- *                 Responsable Scolarité, Responsable Orientations
+ *   Secondaire  : Directeur, Censeur, Surveillant Général, Économe,
+ *                 Secrétaire, Comptable, Secrétaire-Comptable
+ *
+ * ⭐ LOT 225 (demande promoteur) — la liste PROPOSÉE dans le modal « Affecter
+ *    un poste administratif » ne contient PLUS : Proviseur, Intendant,
+ *    Conseiller Pédagogique, Responsable Scolarité, Responsable Orientations.
+ *    « Directeur des Études » est remplacé par « Directeur » (si le titulaire
+ *    est de sexe féminin, le système écrit « Directrice » — voir
+ *    adminRoleLabelFor()). Les codes retirés RESTENT dans ADMIN_ROLES et
+ *    ADMIN_ROLE_LABELS pour l'affichage des affectations héritées et la
+ *    compatibilité des documents (bulletins, cachets, portails).
  *
  * Mode bilingue : chaque poste existe en piste FR et piste EN (indépendant).
  * Mode FUSED_MATERNELLE_PRIMAIRE : les postes Maternelle+Primaire sont fusionnés
@@ -124,12 +131,15 @@ export const ROLES_BY_LEVEL: Record<string, AdminRole[]> = {
     'SECRETAIRE_COMPTABLE',
     'COMPTABLE',
     'ECONOME',
-    'RESP_SCOLARITE',
     'AUTRE',
   ],
+  // ⭐ LOT 225 — Proviseur, Intendant, Conseiller Pédagogique, Responsable
+  //    Scolarité et Responsable Orientations retirés de la liste proposée ;
+  //    « Directeur des Études » remplacé par « Directeur ».
   SECONDAIRE: [
     'PROMOTEUR',
-    'PROVISEUR',
+    'DIRECTEUR',
+    'DIRECTEUR_GENERAL',
     'DIRECTEUR_ADJOINT',
     'CENSEUR',
     'SURVEILLANT_GENERAL',
@@ -138,11 +148,6 @@ export const ROLES_BY_LEVEL: Record<string, AdminRole[]> = {
     'SECRETAIRE_COMPTABLE',
     'COMPTABLE',
     'ECONOME',
-    'INTENDANT',
-    'DIRECTEUR_DES_ETUDES',
-    'CONSEILLER_PEDAGOGIQUE',
-    'RESP_SCOLARITE',
-    'RESPONSABLE_ORIENTATIONS',
     'AUTRE',
   ],
   MAT_PRI: [
@@ -153,7 +158,6 @@ export const ROLES_BY_LEVEL: Record<string, AdminRole[]> = {
     'SECRETAIRE_COMPTABLE',
     'COMPTABLE',
     'ECONOME',
-    'RESP_SCOLARITE',
     'AUTRE',
   ],
   ALL: ADMIN_ROLES as AdminRole[],
@@ -173,6 +177,9 @@ export const ROLES_BY_UNIT: Record<string, AdminRole[]> = {
 
 /**
  * Rôles de direction (pour filtrer les postes de direction).
+ * ⭐ Contient encore PROVISEUR / DIRECTEUR_DES_ETUDES pour la résolution des
+ *    affectations HÉRITÉES (bulletins, cachets) — mais ils ne sont plus
+ *    proposés dans la liste du modal (voir ROLES_BY_LEVEL).
  */
 export const DIRECTOR_ROLES: AdminRole[] = [
   'DIRECTEUR',
@@ -181,6 +188,45 @@ export const DIRECTOR_ROLES: AdminRole[] = [
   'PROVISEUR',
   'DIRECTEUR_DES_ETUDES',
 ];
+
+/**
+ * ⭐ LOT 225 — Libellé fléché selon le sexe du titulaire :
+ *    « si celui qui a été sélectionné comme étant directeur est de sexe
+ *    féminin, le système va systématiquement écrire directrice ; si la
+ *    personne est de sexe masculin, on garde directeur ».
+ *    Normalise les valeurs MALE/FEMALE (fiche staff) et M/F (anciens flux).
+ */
+export function isFemaleGender(gender?: string | null): boolean {
+  const g = String(gender || '').trim().toUpperCase();
+  return g === 'F' || g === 'FEMALE';
+}
+
+export function adminRoleLabelFor(role: string, gender?: string | null): string {
+  const label = ADMIN_ROLE_LABELS[role as AdminRole] || role;
+  if (!isFemaleGender(gender)) return label;
+  switch (role) {
+    case 'DIRECTEUR':
+      return 'Directrice';
+    case 'DIRECTEUR_GENERAL':
+      return 'Directrice Générale';
+    case 'DIRECTEUR_ADJOINT':
+      return 'Directrice Adjointe';
+    case 'DIRECTEUR_DES_ETUDES':
+      return 'Directrice des Études';
+    case 'PROVISEUR':
+      return 'La Proviseure';
+    case 'SURVEILLANT_GENERAL':
+      return 'Surveillante Générale';
+    case 'SURVEILLANT':
+      return 'Surveillante';
+    case 'CENSEUR':
+      return 'La Censeure';
+    case 'SECRETAIRE':
+      return 'Secrétaire';
+    default:
+      return label;
+  }
+}
 
 /**
  * Mapping entre les codes de niveaux (MATERNELLE/PRIMAIRE/SECONDAIRE) et les

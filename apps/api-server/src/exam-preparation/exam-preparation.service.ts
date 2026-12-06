@@ -75,6 +75,10 @@ export class ExamPreparationService {
       const byEmail = await this.prisma.teacher.findFirst({
         where: { tenantId, email: { equals: user.email, mode: 'insensitive' } },
         select: { id: true },
+        // ⭐ LOT 225 — déterministe : si plusieurs profils Teacher partagent le
+        //    même email (dérive RH↔Pédagogie), le plus récent gagne — plus de
+        //    profil arbitraire selon l'ordre de la base.
+        orderBy: { createdAt: 'desc' },
       }).catch(() => null);
       if (byEmail) return byEmail.id;
     }
@@ -204,13 +208,26 @@ export class ExamPreparationService {
 
     // Classes de l'enseignant : classes où il a une affectation (titulaire ou
     // spécialiste) + classes des évaluations qui lui sont assignées.
+    // ⭐ LOT 225 — les affectations ITINÉRANTES (classId NULL, « toutes
+    //    sections ») sont désormais EXPANSÉES vers leurs sections physiques :
+    //    avant, elles étaient exclues (`AND tca."classId" IS NOT NULL`) et un
+    //    spécialiste (ex : Anglais Maternelle) n'avait AUCUNE classe ici —
+    //    ses sessions ne venaient que du stamp teacherId des évaluations.
     const classRows: any = await this.prisma.$queryRawUnsafe(
       `SELECT DISTINCT c."id", c."name", sl."code" as "levelCode"
        FROM teacher_class_assignments tca
        JOIN classes c ON c."id" = tca."classId"
        LEFT JOIN school_levels sl ON sl."id" = c."schoolLevelId"
        WHERE tca."tenantId" = $1 AND tca."academicYearId" = $2 AND tca."teacherId" = $3
-         AND tca."classId" IS NOT NULL`,
+         AND tca."classId" IS NOT NULL
+       UNION
+       SELECT DISTINCT c."id", c."name", sl."code" as "levelCode"
+       FROM teacher_class_assignments tca
+       JOIN class_subjects cs ON cs."id" = tca."classSubjectId"
+       JOIN classes c ON c."officialClassId" = cs."academicClassId"
+       LEFT JOIN school_levels sl ON sl."id" = c."schoolLevelId"
+       WHERE tca."tenantId" = $1 AND tca."academicYearId" = $2 AND tca."teacherId" = $3
+         AND tca."classId" IS NULL AND cs."academicClassId" IS NOT NULL`,
       tenantId, academicYearId, teacherId,
     ).catch(() => []);
     const myClassIds = classRows.map((r: any) => r.id);

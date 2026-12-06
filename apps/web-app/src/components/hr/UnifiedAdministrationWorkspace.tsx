@@ -76,6 +76,7 @@ import { cn } from '@/lib/utils';
 import { toast } from '@/components/ui/toast';
 import {
   ADMIN_ROLE_LABELS, ROLES_BY_UNIT, ADMIN_UNIT_LABELS, LEVEL_CODE_TO_UNIT,
+  adminRoleLabelFor,
   type AdminRole,
 } from '@/lib/constants/admin-roles';
 // ⭐ 2026-11-23 — postes « Professeur de <matière> » dérivés des matières
@@ -114,6 +115,10 @@ interface StaffOption {
   roleType?: string | null;
   category?: string | null;
   employeeNumber?: string | null;
+  // ⭐ LOT 225 — sexe du membre du personnel (renvoyé par GET /hr/staff) :
+  //    pilote le fléchage « Directrice » quand une femme est affectée au
+  //    poste de directeur (exigence promoteur).
+  gender?: string | null;
   schoolLevelId?: string | null;
   schoolLevel?: { id: string; code: string; name?: string } | null;
   assignedLanguages?: string[] | null;
@@ -537,8 +542,12 @@ export default function UnifiedAdministrationWorkspace() {
       try {
         // On récupère TOUT le staff (pas de filtre status) et on filtre côté frontend
         // car l'API /api/hr/staff accepte un seul paramètre status à la fois.
+        // ⭐ LOT 225 — includePromoter=true : le PROMOTEUR de l'école figure
+        //    désormais dans la liste des membres du personnel (il peut être
+        //    affecté directeur d'un niveau — exigence promoteur). Le backend
+        //    crée automatiquement la fiche Staff du promoteur si elle manque.
         const staffData = await authedFetch<StaffOption[] | { items?: StaffOption[]; data?: StaffOption[] }>(
-          `/api/hr/staff?limit=500`,
+          `/api/hr/staff?limit=500&includePromoter=true`,
         );
         const allStaff = Array.isArray(staffData)
           ? staffData
@@ -761,7 +770,9 @@ export default function UnifiedAdministrationWorkspace() {
       // 1. functionLabel final (avec suffixe langue si bilingue)
       let finalFunctionLabel = form.functionLabel.trim();
       if (!finalFunctionLabel) {
-        finalFunctionLabel = ADMIN_ROLE_LABELS[form.adminRole as AdminRole] || form.adminRole;
+        // ⭐ LOT 225 — fléchage directeur/directrice selon le sexe du titulaire
+        const selStaff = staffList.find((s) => s.id === form.staffId);
+        finalFunctionLabel = adminRoleLabelFor(String(form.adminRole), selStaff?.gender);
       }
       if (isBilingual && form.language !== 'NONE') {
         const langSuffix = form.language === 'FR' ? ' (Francophone)' : ' (Anglophone)';
@@ -837,7 +848,8 @@ export default function UnifiedAdministrationWorkspace() {
 
       // 5. Succès
       const staffName = selectedStaff ? `${selectedStaff.firstName} ${selectedStaff.lastName}`.trim() : 'Staff';
-      const roleLabel = ADMIN_ROLE_LABELS[form.adminRole as AdminRole] || form.adminRole;
+      // ⭐ LOT 225 — fléchage selon le sexe (directrice pour une femme)
+      const roleLabel = adminRoleLabelFor(String(form.adminRole), selectedStaff?.gender);
       const credInfo = credentialsSent
         ? ' · Identifiants envoyés par email'
         : (form.sendCredentials
@@ -1478,7 +1490,8 @@ export default function UnifiedAdministrationWorkspace() {
         const level = schoolLevels.find((l) => l.code === unitLevelCode);
         educationLevelId = level?.id ?? null;
       }
-      const roleLabel = ADMIN_ROLE_LABELS[assignment.adminRole as AdminRole] || assignment.adminRole;
+      // ⭐ LOT 225 — fléchage selon le sexe du titulaire de l'affectation
+      const roleLabel = adminRoleLabelFor(String(assignment.adminRole), assignment.staff?.gender ?? null);
       // ⭐ On appelle l'endpoint generate avec un holderFirstName/LastName
       //    vide → le backend va créer/mettre à jour la ligne en
       //    signatureUrl=null, ce qui masquera la signature existante.
@@ -1525,7 +1538,9 @@ export default function UnifiedAdministrationWorkspace() {
         const level = schoolLevels.find((l) => l.code === unitLevelCode);
         educationLevelId = level?.id ?? null;
       }
-      const roleLabel = form.functionLabel.trim() || ADMIN_ROLE_LABELS[form.adminRole as AdminRole] || form.adminRole;
+      // ⭐ LOT 225 — fléchage selon le sexe du titulaire sélectionné
+      const roleLabel = form.functionLabel.trim()
+        || adminRoleLabelFor(String(form.adminRole), staffList.find((s) => s.id === form.staffId)?.gender);
       await authedFetch('/api/settings/signature/generate', {
         method: 'POST',
         body: {
@@ -1561,7 +1576,8 @@ export default function UnifiedAdministrationWorkspace() {
         const level = schoolLevels.find((l) => l.code === unitLevelCode);
         educationLevelId = level?.id ?? null;
       }
-      const roleLabel = ADMIN_ROLE_LABELS[assignment.adminRole as AdminRole] || assignment.adminRole;
+      // ⭐ LOT 225 — fléchage selon le sexe du titulaire de l'affectation
+      const roleLabel = adminRoleLabelFor(String(assignment.adminRole), assignment.staff?.gender ?? null);
       const data = await authedFetch<{ success: boolean; signatureUrl: string }>('/api/settings/signature/request-canva-link', {
         method: 'POST',
         body: {
@@ -2066,7 +2082,14 @@ export default function UnifiedAdministrationWorkspace() {
                           </TableHeader>
                           <TableBody>
                             {unitAssignments.map((a) => {
-                              const roleLabel = ADMIN_ROLE_LABELS[a.adminRole as AdminRole] || a.adminRole;
+                              // ⭐ LOT 225 — libellé fléché selon le sexe du titulaire
+                              //    (« Directrice » si femme, « Directeur » sinon) ;
+                              //    le sexe vient du staff de l'affectation, en
+                              //    secours de la liste chargée du personnel.
+                              const aGender = a.staff?.gender
+                                ?? staffList.find((s) => s.id === a.staffId)?.gender
+                                ?? null;
+                              const roleLabel = adminRoleLabelFor(String(a.adminRole), aGender);
                               const staffName = a.staff
                                 ? `${a.staff.firstName} ${a.staff.lastName}`.trim()
                                 : '—';
@@ -2143,7 +2166,7 @@ export default function UnifiedAdministrationWorkspace() {
                                         const level = schoolLevels.find((l) => l.code === unitLevelCode);
                                         educationLevelId = level?.id ?? null;
                                       }
-                                      const roleLabel = ADMIN_ROLE_LABELS[a.adminRole as AdminRole] || a.adminRole;
+                                      const roleLabel = adminRoleLabelFor(String(a.adminRole), a.staff?.gender ?? null);
                                       // ⭐ Matching flexible de la signature : on accepte
                                       //    plusieurs formulations du rôle car la DB peut
                                       //    contenir "Promoteur" (sans suffixe) alors que
@@ -3615,7 +3638,8 @@ export default function UnifiedAdministrationWorkspace() {
           {deleteAssignmentConfirm && (() => {
             const a = deleteAssignmentConfirm;
             const staffName = a.staff ? `${a.staff.firstName} ${a.staff.lastName}`.trim() : 'Membre du personnel';
-            const roleLabel = ADMIN_ROLE_LABELS[a.adminRole as AdminRole] || String(a.adminRole);
+            // ⭐ LOT 225 — fléchage selon le sexe du titulaire
+            const roleLabel = adminRoleLabelFor(String(a.adminRole), a.staff?.gender ?? null);
             const unitLabel = ADMIN_UNIT_LABELS[LEVEL_CODE_TO_UNIT[a.schoolLevelCode] || 'ALL'] || a.schoolLevelCode || 'Tous les niveaux';
             const initials = `${a.staff?.firstName?.[0] ?? ''}${a.staff?.lastName?.[0] ?? ''}`.toUpperCase() || '—';
             const formatDate = (d: string) => {

@@ -42,8 +42,10 @@ const PAYMENT_METHOD_LABELS: Record<string, string> = {
   CASH: "Espèces",
   MOBILE_MONEY: "Mobile Money",
   WIRE: "Virement",
-  FEDAPAY: "Fedapay",
-  FEEXPAY: "FeexPay",
+  FEDAPAY: "FedaPay",
+  // ⭐ LOT 225 — l'école utilise FedaPay (pas FeexPay) : les anciennes lignes
+  //    portant le code technique FEEXPAY restent lisibles mais affichent FedaPay.
+  FEEXPAY: "FedaPay",
   CARD: "Carte bancaire",
   BANK_TRANSFER: "Virement bancaire",
   ONLINE: "Paiement en ligne",

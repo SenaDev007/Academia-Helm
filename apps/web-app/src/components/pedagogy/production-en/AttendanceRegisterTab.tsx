@@ -1157,6 +1157,9 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
       )}
 
       {/* === PAGE 2 — Evaluation mensuelle (dynamic from Module Examen) === */}
+      {/* ⭐ LOT 225 — isMaternelle depuis la CLASSE SÉLECTIONNÉE en priorité
+          (register?.schoolLevelCode en secours) : si le registre échoue,
+          register est null → plus d'inversion qualitatif/quantitatif. */}
       {activeTab === "evaluation" && selectedClassId && (
         <MonthlyEvaluationTab
           tenantId={tenantId}
@@ -1168,7 +1171,12 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
           selectedYear={selectedYear}
           teacherName={teacherName}
           directorName={directorName}
-          isMaternelle={(register?.schoolLevelCode || '').toUpperCase() === 'MATERNELLE'}
+          isMaternelle={(
+            (classes.find((c: any) => c.classId === selectedClassId)?.schoolLevelCode
+              || register?.schoolLevelCode
+              || ''
+            ).toUpperCase() === 'MATERNELLE'
+          )}
           isReadOnly={!!isReadOnly}
         />
       )}

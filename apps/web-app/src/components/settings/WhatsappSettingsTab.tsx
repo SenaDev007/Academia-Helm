@@ -40,15 +40,6 @@ import { useAppSession } from "@/contexts/AppSessionContext";
 
 const cn = (...c: (string | boolean | undefined)[]) => c.filter(Boolean).join(" ");
 
-const OPERATORS = [
-  { code: "MTN", label: "MTN MoMo" },
-  { code: "MOOV", label: "Moov Money" },
-  { code: "CELTIIS", label: "CelTiis" },
-  { code: "CORIS", label: "Coris Money" },
-  { code: "ORANGE", label: "Orange Money" },
-  { code: "WAVE", label: "Wave" },
-];
-
 const STATUS_BADGES: Record<string, { label: string; cls: string }> = {
   QUEUED: { label: "En file", cls: "bg-slate-100 text-slate-700" },
   SENDING: { label: "Envoi en cours", cls: "bg-blue-50 text-blue-700" },
@@ -87,9 +78,15 @@ export default function WhatsappSettingsTab() {
   const [payments, setPayments] = useState<Array<Record<string, any>>>([]);
   const [templates, setTemplates] = useState<Array<Record<string, any>>>([]);
   const [checkout, setCheckout] = useState<CheckoutState | null>(null);
-  const [operator, setOperator] = useState("MTN");
-  const [phone, setPhone] = useState("");
+  // ⭐ LOT 225 — paiement MANUEL en espèces + code OTP vers le compte Academia Helm
+  const [otpStep, setOtpStep] = useState<"declare" | "code">("declare");
+  const [otpCode, setOtpCode] = useState("");
+  const [otpReference, setOtpReference] = useState<string | null>(null);
+  const [otpMessage, setOtpMessage] = useState<string | null>(null);
   const [paying, setPaying] = useState(false);
+  // ⭐ LOT 225 — préférences d'envoi (Cloud prioritaire sur le lien + reçu auto)
+  const [cloudPreferred, setCloudPreferred] = useState(true);
+  const [autoSendReceipts, setAutoSendReceipts] = useState(false);
   const [pollingRef, setPollingRef] = useState<string | null>(null);
   const [resending, setResending] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -111,6 +108,12 @@ export default function WhatsappSettingsTab() {
       setHistory((hist as any)?.items ?? []);
       setBlocked((blk as any)?.items ?? []);
       setPayments(pays as any ?? []);
+      // ⭐ LOT 225 — préférences d'envoi de l'école
+      try {
+        const prefs: any = await settingsService.getWhatsappPreferences(effectiveTenantId);
+        setCloudPreferred(prefs?.cloudPreferred !== false);
+        setAutoSendReceipts(!!prefs?.autoSendReceipts);
+      } catch { /* préférences optionnelles */ }
     } catch (e: any) {
       toast.error(e?.message || "Erreur de chargement du module WhatsApp");
     } finally {
@@ -148,32 +151,79 @@ export default function WhatsappSettingsTab() {
     }, 6000);
   };
 
-  const handleCheckout = async () => {
+  // ⭐ LOT 225 — étape 1 : déclarer le paiement en espèces → code OTP envoyé
+  // au compte Academia Helm (email YEHI OR Tech, pattern onglet Bilingue).
+  const handleDeclareCash = async () => {
     if (!checkout) return;
-    if (!phone || phone.replace(/\D/g, "").length < 8) {
-      toast.error("Numéro Mobile Money invalide");
-      return;
-    }
     setPaying(true);
     try {
-      const res: any = await settingsService.checkoutWhatsappPlan(
+      const res: any = await settingsService.requestWhatsappManualOtp(
         {
           type: checkout.type,
           planId: checkout.plan?.id,
           billingCycle: checkout.cycle,
-          operator,
-          phone,
         },
         effectiveTenantId,
       );
-      toast.success("Paiement initié", { description: res?.message || "Confirmez sur votre téléphone." });
-      setCheckout(null);
-      if (res?.reference) startPolling(res.reference);
+      setOtpReference(res?.reference ?? null);
+      setOtpMessage(res?.message || "Un code de validation a été envoyé au compte Academia Helm (YEHI OR Tech).");
+      setOtpStep("code");
+      toast.success("Demande enregistrée", { description: "Contactez YEHI OR Tech pour obtenir le code de validation." });
       loadAll();
     } catch (e: any) {
-      toast.error(e?.message || "Échec de l'initialisation du paiement");
+      toast.error(e?.message || "Échec de la demande de code");
     } finally {
       setPaying(false);
+    }
+  };
+
+  // ⭐ LOT 225 — étape 2 : saisir le code OTP reçu de l'admin → activation /
+  // renouvellement immédiat de l'abonnement WhatsApp Cloud.
+  const handleVerifyOtp = async () => {
+    if (!otpReference) return;
+    if (!otpCode || !/^\d{6}$/.test(otpCode.trim())) {
+      toast.error("Saisissez le code à 6 chiffres communiqué par YEHI OR Tech");
+      return;
+    }
+    setPaying(true);
+    try {
+      const res: any = await settingsService.verifyWhatsappManualOtp(
+        { reference: otpReference, code: otpCode.trim() },
+        effectiveTenantId,
+      );
+      toast.success("Abonnement activé", { description: res?.message || "Votre plan WhatsApp Cloud est actif." });
+      setCheckout(null);
+      setOtpStep("declare");
+      setOtpCode("");
+      setOtpReference(null);
+      setOtpMessage(null);
+      loadAll();
+    } catch (e: any) {
+      toast.error(e?.message || "Code invalide");
+    } finally {
+      setPaying(false);
+    }
+  };
+
+  // ⭐ LOT 225 — bascule des préférences d'envoi (Cloud prioritaire / reçu auto)
+  const togglePreference = async (key: "cloudPreferred" | "autoSendReceipts", enabled: boolean) => {
+    const prev = key === "cloudPreferred" ? cloudPreferred : autoSendReceipts;
+    // Optimiste puis repli en cas d'erreur
+    if (key === "cloudPreferred") setCloudPreferred(enabled);
+    else setAutoSendReceipts(enabled);
+    try {
+      const r: any = await settingsService.setWhatsappPreferences({ [key]: enabled }, effectiveTenantId);
+      if (typeof r?.cloudPreferred === "boolean") setCloudPreferred(r.cloudPreferred);
+      if (typeof r?.autoSendReceipts === "boolean") setAutoSendReceipts(r.autoSendReceipts);
+      toast.success(
+        key === "cloudPreferred"
+          ? (enabled ? "Envoi par API WhatsApp Cloud prioritaire" : "Priorité à l'envoi par lien WhatsApp")
+          : (enabled ? "Envoi automatique du reçu activé" : "Envoi automatique du reçu désactivé"),
+      );
+    } catch (e: any) {
+      if (key === "cloudPreferred") setCloudPreferred(prev);
+      else setAutoSendReceipts(prev);
+      toast.error(e?.message || "Erreur d'enregistrement");
     }
   };
 
@@ -325,6 +375,70 @@ export default function WhatsappSettingsTab() {
         </div>
       )}
 
+      {/* ─── 2-bis. Mode d'envoi (LOT 225 — exigence promoteur) ─── */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-2 mb-1">
+          <MessageCircle className="w-4 h-4 text-emerald-600" /> Mode d&apos;envoi WhatsApp
+        </h3>
+        <p className="text-xs text-slate-500 mb-3">
+          Paramétrez comment l&apos;école envoie ses messages WhatsApp. L&apos;envoi par
+          API Cloud (officiel Meta, automatique) PRIME sur l&apos;envoi par lien
+          WhatsApp tant que le quota de l&apos;école n&apos;est pas épuisé ; si le quota ne
+          suffit plus, le système refuse l&apos;envoi Cloud et vous propose de passer
+          par l&apos;envoi par lien WhatsApp.
+        </p>
+        <div className="space-y-3">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-slate-800">Envoi par API WhatsApp Cloud (prioritaire)</p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Les boutons d&apos;envoi (reçus, bulletins, notifications) utilisent l&apos;API
+                officielle de WhatsApp avec vos crédits. Désactivé → priorité à l&apos;envoi
+                par lien WhatsApp (ouverture manuelle, sans consommation de crédits).
+              </p>
+            </div>
+            <button
+              className={cn(
+                "relative w-11 h-6 rounded-full transition shrink-0",
+                cloudPreferred ? "bg-emerald-500" : "bg-slate-300",
+              )}
+              onClick={() => togglePreference("cloudPreferred", !cloudPreferred)}
+              title={cloudPreferred ? "API Cloud prioritaire" : "Lien WhatsApp prioritaire"}
+            >
+              <span className={cn(
+                "absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all",
+                cloudPreferred ? "left-[22px]" : "left-0.5",
+              )} />
+            </button>
+          </div>
+          <div className="flex items-start justify-between gap-4 border-t border-slate-100 pt-3">
+            <div>
+              <p className="text-sm font-medium text-slate-800">Envoi automatique du reçu à chaque encaissement</p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Dès qu&apos;un encaissement est enregistré, le message de paiement avec le
+                reçu part AUTOMATIQUEMENT aux parents par l&apos;API WhatsApp — si et
+                seulement si le quota de l&apos;école reste suffisant. Si le quota ne reste
+                pas, l&apos;envoi automatique est refusé et l&apos;école peut passer par
+                l&apos;envoi par lien WhatsApp (bouton de chaque reçu).
+              </p>
+            </div>
+            <button
+              className={cn(
+                "relative w-11 h-6 rounded-full transition shrink-0",
+                autoSendReceipts ? "bg-emerald-500" : "bg-slate-300",
+              )}
+              onClick={() => togglePreference("autoSendReceipts", !autoSendReceipts)}
+              title={autoSendReceipts ? "Reçu envoyé automatiquement" : "Reçu non automatique"}
+            >
+              <span className={cn(
+                "absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all",
+                autoSendReceipts ? "left-[22px]" : "left-0.5",
+              )} />
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* ─── 3. Catalogue des plans (CDC §4.3, §16) ─── */}
       <div className="bg-white border border-slate-200 rounded-xl p-4">
         <div className="flex items-center justify-between mb-3">
@@ -389,7 +503,7 @@ export default function WhatsappSettingsTab() {
                   onClick={() => setCheckout({ open: true, type: "PLAN", plan: p, cycle })}
                 >
                   <Smartphone className="w-3.5 h-3.5" />
-                  {p.isCurrent ? "Renouveler ce plan" : "Activer ce plan"}
+                  {p.isCurrent ? "Renouveler (espèces + code)" : "Activer (espèces + code)"}
                 </button>
               </div>
             );
@@ -410,56 +524,82 @@ export default function WhatsappSettingsTab() {
         </div>
       </div>
 
-      {/* ─── 4. Paiement en cours (modal FeexPay, CDC §4.4) ─── */}
+      {/* ─── 4. Abonnement MANUEL : espèces + code OTP (LOT 225) ─── */}
       {checkout && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => !paying && setCheckout(null)}>
           <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Smartphone className="w-5 h-5 text-emerald-600" />
-              {checkout.type === "TOPUP" ? "Recharge 500 crédits — 4 000 FCFA" : `Plan ${checkout.plan?.name} — ${fmtXof(checkout.cycle === "ANNUAL" ? checkout.plan?.priceAnnualXof ?? 0 : checkout.plan?.priceMonthlyXof ?? 0)}`}
+              {checkout.type === "TOPUP"
+                ? "Recharge 500 crédits — 4 000 FCFA"
+                : `Plan ${checkout.plan?.name} — ${fmtXof(checkout.cycle === "ANNUAL" ? checkout.plan?.priceAnnualXof ?? 0 : checkout.plan?.priceMonthlyXof ?? 0)}`}
             </h3>
-            <p className="text-xs text-slate-600">
-              Payez par Mobile Money. L&apos;activation est confirmée automatiquement par le webhook FeexPay — jamais par le retour du navigateur.
-            </p>
-            <div>
-              <label className="text-xs font-medium text-slate-700">Opérateur</label>
-              <div className="grid grid-cols-3 gap-1.5 mt-1">
-                {OPERATORS.map((op) => (
-                  <button
-                    key={op.code}
-                    className={cn(
-                      "text-[11px] font-medium rounded-lg border px-2 py-1.5 transition",
-                      operator === op.code ? "border-emerald-500 bg-emerald-50 text-emerald-800" : "border-slate-200 text-slate-600 hover:bg-slate-50",
-                    )}
-                    onClick={() => setOperator(op.code)}
-                  >
-                    {op.label}
+            {otpStep === "declare" ? (
+              <>
+                <p className="text-xs text-slate-600">
+                  Avez-vous payé <b>en espèces</b> auprès de YEHI OR Tech ? Le système
+                  n&apos;utilise pas de paiement en ligne ici : il envoie un
+                  <b> code de validation</b> sur le <b>compte Academia Helm</b> (comme pour
+                  les autres onglets des Paramètres). Contactez YEHI OR Tech après votre
+                  paiement pour obtenir le code, puis saisissez-le pour activer ou
+                  renouveler votre abonnement WhatsApp Cloud.
+                </p>
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs text-slate-600">
+                  <p className="font-semibold text-slate-700 mb-1">Procédure</p>
+                  <p>1. Payez en espèces et conservez votre reçu.</p>
+                  <p>2. Cliquez ci-dessous : un code OTP est envoyé au compte Academia Helm.</p>
+                  <p>3. Récupérez le code auprès de YEHI OR Tech (valable 30 minutes).</p>
+                  <p>4. Saisissez le code → votre abonnement est activé ou renouvelé aussitôt.</p>
+                </div>
+                <div className="flex gap-2 justify-end">
+                  <button className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg" onClick={() => setCheckout(null)} disabled={paying}>
+                    Annuler
                   </button>
-                ))}
-              </div>
-            </div>
-            <div>
-              <label className="text-xs font-medium text-slate-700">Numéro Mobile Money</label>
-              <input
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="Ex. 01 97 00 00 00"
-                className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
-            <div className="flex gap-2 justify-end">
-              <button className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg" onClick={() => setCheckout(null)} disabled={paying}>
-                Annuler
-              </button>
-              <button
-                className="bg-emerald-600 text-white text-sm font-semibold rounded-lg px-4 py-2 hover:bg-emerald-700 flex items-center gap-1.5 disabled:opacity-60"
-                onClick={handleCheckout}
-                disabled={paying}
-              >
-                {paying ? <Loader2 className="w-4 h-4 animate-spin" /> : <Smartphone className="w-4 h-4" />}
-                Payer {checkout.type === "TOPUP" ? "4 000 FCFA" : ""}
-              </button>
-            </div>
+                  <button
+                    className="bg-emerald-600 text-white text-sm font-semibold rounded-lg px-4 py-2 hover:bg-emerald-700 flex items-center gap-1.5 disabled:opacity-60"
+                    onClick={handleDeclareCash}
+                    disabled={paying}
+                  >
+                    {paying ? <Loader2 className="w-4 h-4 animate-spin" /> : <Smartphone className="w-4 h-4" />}
+                    J&apos;ai payé en espèces — obtenir le code
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs text-blue-900 flex items-start gap-2">
+                  <Info className="w-4 h-4 mt-0.5 shrink-0" />
+                  <span>{otpMessage}</span>
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-slate-700">Code de validation (6 chiffres)</label>
+                  <input
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    placeholder="••••••"
+                    inputMode="numeric"
+                    className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-center text-lg tracking-[8px] font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+                <div className="flex gap-2 justify-end">
+                  <button
+                    className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg"
+                    onClick={() => { setOtpStep("declare"); setOtpCode(""); setOtpReference(null); }}
+                    disabled={paying}
+                  >
+                    Retour
+                  </button>
+                  <button
+                    className="bg-emerald-600 text-white text-sm font-semibold rounded-lg px-4 py-2 hover:bg-emerald-700 flex items-center gap-1.5 disabled:opacity-60"
+                    onClick={handleVerifyOtp}
+                    disabled={paying || otpCode.length !== 6}
+                  >
+                    {paying ? <Loader2 className="w-4 h-4 animate-spin" /> : <BadgeCheck className="w-4 h-4" />}
+                    Valider et activer
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

@@ -1665,6 +1665,67 @@ function BulletinsContent() {
     } finally { setWhatsappSending(null); }
   };
 
+  // ⭐ LOT 225 — ENVOI GROUPÉ du bulletin de la classe par l'API officielle
+  //    WhatsApp Cloud de Meta : le système vérifie les numéros WhatsApp des
+  //    parents, ÉCARTÉ les élèves sans numéro configuré, puis envoie de façon
+  //    groupée aux parents dont le WhatsApp est configuré. Si le quota de
+  //    l'école ne suffit plus, le système refuse et propose de passer par
+  //    l'envoi par lien WhatsApp (même exigence pour les reçus finance).
+  const [groupCloudSending, setGroupCloudSending] = useState(false);
+  const [groupCloudResult, setGroupCloudResult] = useState<{
+    status: string;
+    started?: number;
+    remaining?: number;
+    needed?: number;
+    excludedNoPhone?: Array<{ studentId: string; studentName: string; parentName?: string | null }>;
+    message?: string;
+    error?: string;
+  } | null>(null);
+
+  const handleWhatsAppCloudGroup = async () => {
+    if (!selectedClassId) {
+      toastError(isEN ? 'Select a class first' : 'Sélectionnez d\'abord une classe', {
+        description: isEN ? 'Choose a class to send its report cards.' : 'Choisissez une classe pour envoyer ses bulletins.',
+      });
+      return;
+    }
+    setGroupCloudSending(true);
+    try {
+      const response = await apiClient.post('/institutional-exams/bulletins/whatsapp-send-cloud-group', {
+        classId: selectedClassId,
+        periodId: selectedPeriodId || null,
+        evaluationTypeId: selectedEvalTypeId || null,
+        periodName: selectedPeriodName || '',
+        evaluationTypeName: selectedEvalTypeEnriched || selectedEvalTypeName || '',
+        className: selectedClassName || '',
+        academicYearName: academicYear?.label || '',
+        language: scopeLang,
+      }, { timeout: 60000 });
+      const data: any = response.data || {};
+      if (data.status === 'QUOTA_INSUFFICIENT') {
+        // ⭐ Quota insuffisant → le système refuse et propose le lien WhatsApp
+        setGroupCloudResult(data);
+        return;
+      }
+      if (data.success) {
+        setGroupCloudResult(data);
+        toastSuccess(isEN ? 'Group send started' : 'Envoi groupé lancé', {
+          description: data.message || `${data.started} message(s) WhatsApp en cours d'envoi.`,
+        });
+        return;
+      }
+      toastError(isEN ? 'Group send failed' : 'Échec de l\'envoi groupé', {
+        description: data.error || 'Erreur inconnue',
+      });
+    } catch (err: any) {
+      toastError(isEN ? 'Group send failed' : 'Échec de l\'envoi groupé', {
+        description: err.response?.data?.message || err.message,
+      });
+    } finally {
+      setGroupCloudSending(false);
+    }
+  };
+
   const selectedClassName = classes.find(c => c.id === selectedClassId)?.name || '';
   const selectedPeriodName = periods.find(p => p.id === selectedPeriodId)?.name || '';
   const selectedEvalTypeName = evaluationTypes.find(t => t.id === selectedEvalTypeId)?.name || '';
@@ -1721,6 +1782,80 @@ function BulletinsContent() {
 
   return (
     <div className="space-y-4">
+      {/* ─── ⭐ LOT 225 — Modal résultat de l'envoi groupé WhatsApp Cloud ─── */}
+      {groupCloudResult && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setGroupCloudResult(null)}>
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-4 max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            {groupCloudResult.status === 'QUOTA_INSUFFICIENT' ? (
+              <>
+                <h3 className="text-base font-bold text-amber-700 flex items-center gap-2">
+                  <AlertCircle className="w-5 h-5" /> {isEN ? 'WhatsApp quota insufficient' : 'Quota WhatsApp insuffisant'}
+                </h3>
+                <p className="text-sm text-slate-700">
+                  {groupCloudResult.error}
+                </p>
+                {(groupCloudResult.excludedNoPhone?.length ?? 0) > 0 && (
+                  <div className="text-xs text-slate-500">
+                    <p className="font-semibold text-slate-700 mb-1">{isEN ? 'Parents without WhatsApp number (excluded):' : 'Parents sans numéro WhatsApp (écartés) :'}</p>
+                    <ul className="list-disc pl-4">
+                      {groupCloudResult.excludedNoPhone!.slice(0, 12).map((e) => (
+                        <li key={e.studentId}>{e.studentName}{e.parentName ? ` — ${e.parentName}` : ''}</li>
+                      ))}
+                    </ul>
+                    {groupCloudResult.excludedNoPhone!.length > 12 && (
+                      <p className="mt-1">… {isEN ? 'and' : 'et'} {groupCloudResult.excludedNoPhone!.length - 12} {isEN ? 'others' : 'autres'}</p>
+                    )}
+                  </div>
+                )}
+                <p className="text-xs text-slate-500">
+                  {isEN
+                    ? 'Use the individual WhatsApp link buttons to send by wa.me link, or recharge credits in Settings → WhatsApp.'
+                    : 'Utilisez les boutons individuels d\'envoi par lien WhatsApp (icône verte), ou rechargez vos crédits dans Paramètres → WhatsApp.'}
+                </p>
+                <div className="flex justify-end">
+                  <button className="px-4 py-2 text-sm font-semibold bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200" onClick={() => setGroupCloudResult(null)}>
+                    {isEN ? 'Close' : 'Fermer'}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h3 className="text-base font-bold text-emerald-700 flex items-center gap-2">
+                  <CheckCircle className="w-5 h-5" /> {isEN ? 'Group send started' : 'Envoi groupé lancé'}
+                </h3>
+                <p className="text-sm text-slate-700">{groupCloudResult.message}</p>
+                <p className="text-xs text-slate-500">
+                  {isEN
+                    ? 'Each message is tracked in Settings → WhatsApp → Send history (credits, Meta status). Failures can be retried from Blocked messages.'
+                    : 'Chaque message est tracé dans Paramètres → WhatsApp → Historique des envois (crédits, statut Meta). Les échecs sont renvoyables depuis Messages bloqués.'}
+                </p>
+                {(groupCloudResult.excludedNoPhone?.length ?? 0) > 0 && (
+                  <div className="text-xs bg-amber-50 border border-amber-200 rounded-lg p-3 text-amber-900">
+                    <p className="font-semibold mb-1">
+                      {isEN ? `Excluded — ${groupCloudResult.excludedNoPhone!.length} parent(s) without WhatsApp number:` : `Écartés — ${groupCloudResult.excludedNoPhone!.length} parent(s) sans numéro WhatsApp :`}
+                    </p>
+                    <ul className="list-disc pl-4">
+                      {groupCloudResult.excludedNoPhone!.slice(0, 12).map((e) => (
+                        <li key={e.studentId}>{e.studentName}{e.parentName ? ` — ${e.parentName}` : ''}</li>
+                      ))}
+                    </ul>
+                    {groupCloudResult.excludedNoPhone!.length > 12 && (
+                      <p className="mt-1">… {isEN ? 'and' : 'et'} {groupCloudResult.excludedNoPhone!.length - 12} {isEN ? 'others' : 'autres'}</p>
+                    )}
+                    <p className="mt-2">{isEN ? 'Send these individually with the green WhatsApp link button.' : 'Envoyez-les individuellement avec le bouton WhatsApp vert (lien).'}</p>
+                  </div>
+                )}
+                <div className="flex justify-end">
+                  <button className="px-4 py-2 text-sm font-semibold bg-emerald-600 text-white rounded-lg hover:bg-emerald-700" onClick={() => setGroupCloudResult(null)}>
+                    {isEN ? 'OK' : 'OK'}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="flex items-center gap-2 mb-2">
         <FileText className="w-5 h-5 text-blue-600" />
         <h2 className="text-lg font-bold text-gray-900">{isEN ? 'Report Cards' : 'Bulletins'}</h2>
@@ -1869,7 +2004,21 @@ function BulletinsContent() {
             </div>
           )}
           {bulletinData && bulletinData.results.length > 0 && !isTeacher && (
-            <div className="flex items-end">
+            <div className="flex items-end gap-2">
+              {/* ⭐ LOT 225 — envoi GROUPÉ par l'API WhatsApp Cloud : vérifie les
+                  numéros des parents, écarte ceux sans WhatsApp, envoie groupé
+                  aux parents configurés ; quota insuffisant → proposition du
+                  lien WhatsApp. */}
+              <Button
+                onClick={handleWhatsAppCloudGroup}
+                disabled={groupCloudSending}
+                title="Envoi groupé par l'API WhatsApp Cloud — uniquement aux parents dont le numéro WhatsApp est configuré"
+                className="bg-sky-600 hover:bg-sky-700 text-white font-bold px-4 py-2.5 rounded-lg shadow-sm w-full md:w-auto"
+              >
+                {groupCloudSending
+                  ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />{isEN ? 'Starting…' : 'Démarrage…'}</>
+                  : <><svg className="w-4 h-4 mr-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" /></svg>{isEN ? 'Group WhatsApp send (API)' : 'Envoi groupé WhatsApp (API)'}</>}
+              </Button>
               <Button onClick={handleGenerateAllPdf} className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-4 py-2.5 rounded-lg shadow-sm w-full md:w-auto">
                 <Printer className="w-4 h-4 mr-2" />{isEN ? 'Whole Class' : 'Toute la classe'}
               </Button>
@@ -5694,6 +5843,20 @@ function VueParMatiereTrimestriel({
                                 <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Préparation…</>
                               ) : (
                                 <><WhatsAppIcon className="w-4 h-4 mr-2" fill="currentColor" />Envoyer par WhatsApp</>
+                              )}
+                            </Button>
+                            {/* ⭐ LOT 225 — bouton INDIVIDUEL d'envoi par l'API WhatsApp
+                                Cloud au niveau de chaque élève (vue par matière). */}
+                            <Button
+                              onClick={() => handleSendWhatsAppCloud(student)}
+                              disabled={whatsappLoading === student.id || generatingPdf === student.id}
+                              title="Envoi direct par l'API officielle WhatsApp — le parent reçoit la notification automatiquement"
+                              className="bg-sky-600 hover:bg-sky-700 text-white text-sm font-bold px-4 py-2 rounded-lg shadow-sm"
+                            >
+                              {whatsappLoading === student.id ? (
+                                <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Envoi direct…</>
+                              ) : (
+                                <><svg className="w-4 h-4 mr-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" /></svg>Envoi API (direct)</>
                               )}
                             </Button>
                             <Button

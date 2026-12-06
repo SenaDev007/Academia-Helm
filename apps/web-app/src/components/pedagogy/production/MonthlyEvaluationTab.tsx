@@ -278,7 +278,15 @@ export function MonthlyEvaluationTab({
       setGroups(groupsWithGrades);
     } catch (err: any) {
       console.error('Erreur lors du chargement des évaluations:', err);
-      setError(err.message || 'Erreur lors du chargement des évaluations');
+      // ⭐ LOT 225 — diagnostic précis : statut HTTP + message serveur quand
+      //    disponibles (fin des « Erreur de chargement » muettes — le
+      //    promoteur doit voir LA cause : 403 permissions, 500 SQL, timeout…).
+      const status = err?.response?.status || err?.status;
+      const serverMsg = err?.response?.data?.message || err?.response?.data?.error;
+      const detail = status
+        ? `HTTP ${status}${serverMsg ? ` — ${typeof serverMsg === 'string' ? serverMsg : JSON.stringify(serverMsg)}` : ''}`
+        : (err?.message || 'Erreur lors du chargement des évaluations');
+      setError(detail);
       setGroups([]);
     } finally {
       setLoading(false);

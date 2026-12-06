@@ -11,7 +11,7 @@
  *   - nombre de messages par catégorie (Utility, Marketing) ;
  *   - coût Meta estimé (tarifs `whatsapp_rates` × taux de change, ou coût réel
  *     par crédit de `whatsapp_config`) ;
- *   - revenu encaissé (paiements FeexPay confirmés) ;
+ *   - revenu encaissé (paiements confirmés — espèces/OTP depuis le lot 225) ;
  *   - marge brute par école et au total ;
  *   - alerte quand le taux de reclassement en Marketing dépasse 5 % ;
  *   - export CSV.
@@ -83,7 +83,7 @@ export default function WhatsappMarginsPage() {
             <CloudCog className="w-5 h-5 text-sky-600" /> Marges WhatsApp — données internes YEHI OR Tech
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Coût Meta estimé, revenus FeexPay et marge brute par école. Jamais exposé aux écoles ni au site public (CDC §16.4).
+            Coût Meta estimé, revenus confirmés (espèces + OTP) et marge brute par école. Jamais exposé aux écoles ni au site public (CDC §16.4).
           </p>
         </div>
         <div className="flex items-center gap-2">

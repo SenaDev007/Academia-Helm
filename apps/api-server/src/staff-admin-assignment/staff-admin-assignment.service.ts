@@ -119,6 +119,8 @@ export class StaffAdminAssignmentService {
             email: true,
             phone: true,
             employeeNumber: true,
+            // ⭐ LOT 225 — sexe du titulaire pour le fléchage directeur/directrice
+            gender: true,
             // ⭐ Le modèle Staff n'a pas de champ photoUrl direct — les photos
             //    sont dans une table séparée StaffPhoto. On ne l'inclut pas ici
             //    car le frontend n'en a pas besoin pour l'affichage des affectations.
@@ -138,7 +140,7 @@ export class StaffAdminAssignmentService {
     await this.ensureTableExists();
     const row = await this.prisma.staffAdminAssignment.findFirst({
       where: { id, tenantId },
-      include: { staff: { select: { id: true, firstName: true, lastName: true, email: true, phone: true, employeeNumber: true } } },
+      include: { staff: { select: { id: true, firstName: true, lastName: true, email: true, phone: true, employeeNumber: true, gender: true } } },
     });
     if (!row) throw new NotFoundException('Affectation introuvable');
     return rowToAssignment(row);
@@ -249,7 +251,7 @@ export class StaffAdminAssignmentService {
       },
       include: {
         academicTrack: { select: { id: true, code: true, name: true } },
-        staff: { select: { id: true, firstName: true, lastName: true, email: true, phone: true, employeeNumber: true } },
+        staff: { select: { id: true, firstName: true, lastName: true, email: true, phone: true, employeeNumber: true, gender: true } },
       },
     });
 
@@ -383,7 +385,7 @@ export class StaffAdminAssignmentService {
       data: updateData,
       include: {
         academicTrack: { select: { id: true, code: true, name: true } },
-        staff: { select: { id: true, firstName: true, lastName: true, email: true, phone: true, employeeNumber: true } },
+        staff: { select: { id: true, firstName: true, lastName: true, email: true, phone: true, employeeNumber: true, gender: true } },
       },
     });
 

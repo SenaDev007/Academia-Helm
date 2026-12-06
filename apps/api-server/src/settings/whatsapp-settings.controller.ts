@@ -55,24 +55,79 @@ export class WhatsappSettingsController {
     return this.service.getPlans(tid);
   }
 
-  /** Initie un paiement FeexPay (plan ou recharge, CDC §4.4, §4.5). */
-  @Post('checkout')
-  @RequirePermission('PARAMETRES', 'write')
-  async checkout(
+  /**
+   * ⭐ LOT 225 — préférences d'envoi de l'école (section « Mode d'envoi ») :
+   *   - cloudPreferred   : envoi via l'API WhatsApp Cloud PRIORITAIRE sur le lien wa.me ;
+   *   - autoSendReceipts : envoi automatique du reçu à chaque encaissement.
+   */
+  @Get('preferences')
+  @RequirePermission('PARAMETRES', 'read')
+  async getPreferences(
     @TenantId() tenantId: string | undefined,
     @CurrentUser() user: any,
     @Req() req: Request,
     @Query('tenant_id') tenantQuery?: string,
-    @Body() body?: { type: 'PLAN' | 'TOPUP'; planId?: string; billingCycle?: 'MONTHLY' | 'ANNUAL'; operator?: string; phone?: string; email?: string },
   ) {
     const tid = this.resolveTid(tenantId, user, req, tenantQuery);
-    return this.service.checkout(tid, {
+    const snap = await this.service.getPreferences(tid);
+    return snap;
+  }
+
+  @Post('preferences')
+  @RequirePermission('PARAMETRES', 'write')
+  async setPreferences(
+    @TenantId() tenantId: string | undefined,
+    @CurrentUser() user: any,
+    @Req() req: Request,
+    @Query('tenant_id') tenantQuery?: string,
+    @Body() body?: { cloudPreferred?: boolean; autoSendReceipts?: boolean },
+  ) {
+    const tid = this.resolveTid(tenantId, user, req, tenantQuery);
+    return this.service.setPreferences(tid, {
+      cloudPreferred: body?.cloudPreferred,
+      autoSendReceipts: body?.autoSendReceipts,
+    });
+  }
+
+  /**
+   * ⭐ LOT 225 — abonnement / réabonnement MANUEL : paiement en ESPÈCES
+   * (aucun webhook) → code OTP envoyé sur le COMPTE ACADEMIA HELM
+   * (email YEHI OR Tech, pattern de l'onglet Bilingue des Paramètres).
+   */
+  @Post('manual-payment/request-otp')
+  @RequirePermission('PARAMETRES', 'write')
+  async requestManualPaymentOtp(
+    @TenantId() tenantId: string | undefined,
+    @CurrentUser() user: any,
+    @Req() req: Request,
+    @Query('tenant_id') tenantQuery?: string,
+    @Body() body?: { type: 'PLAN' | 'TOPUP'; planId?: string; billingCycle?: 'MONTHLY' | 'ANNUAL' },
+  ) {
+    const tid = this.resolveTid(tenantId, user, req, tenantQuery);
+    return this.service.requestManualPaymentOtp(tid, {
       type: body?.type === 'TOPUP' ? 'TOPUP' : 'PLAN',
       planId: body?.planId,
       billingCycle: body?.billingCycle === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY',
-      operator: body?.operator || 'MTN',
-      phone: body?.phone || '',
-      email: body?.email,
+    }, user?.id ?? user?.sub);
+  }
+
+  /** Vérification du code OTP → activation / renouvellement de l'abonnement. */
+  @Post('manual-payment/verify-otp')
+  @RequirePermission('PARAMETRES', 'write')
+  async verifyManualPaymentOtp(
+    @TenantId() tenantId: string | undefined,
+    @CurrentUser() user: any,
+    @Req() req: Request,
+    @Query('tenant_id') tenantQuery?: string,
+    @Body() body?: { reference?: string; code?: string },
+  ) {
+    const tid = this.resolveTid(tenantId, user, req, tenantQuery);
+    if (!body?.reference || !body?.code) {
+      throw new BadRequestException('Référence et code requis');
+    }
+    return this.service.verifyManualPaymentOtp(tid, {
+      reference: body.reference,
+      code: body.code,
     }, user?.id ?? user?.sub);
   }
 

@@ -18524,6 +18524,14 @@ model SchoolWhatsappSubscription {
   welcomeCreditsGranted Boolean @default(false) @map("welcome_credits_granted")
   /// Repli par e-mail si WhatsApp bloqué (désactivée par défaut, CDC §4.9)
   emailFallback Boolean @default(false) @map("email_fallback")
+  /// ⭐ LOT 225 — préférences d'envoi de l'école (Paramètres → WhatsApp) :
+  /// envoi via l'API Cloud PRIORITAIRE sur le lien wa.me (défaut vrai dès
+  /// qu'un plan est actif) — quand le quota ne suffit plus, le système
+  /// refuse et propose l'envoi par lien WhatsApp.
+  cloudPreferred   Boolean @default(true) @map("cloud_preferred")
+  /// ⭐ LOT 225 — envoi AUTOMATIQUE du reçu à chaque encaissement via l'API
+  /// Cloud (prime sur l'envoi par lien), si et seulement si le quota reste.
+  autoSendReceipts Boolean @default(false) @map("auto_send_receipts")
   blockedAt   DateTime? @map("blocked_at")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
@@ -18648,6 +18656,14 @@ model WhatsappPlanPayment {
   status       String   @default("PENDING") // PENDING | SUCCESSFUL | FAILED
   operator     String?
   payerPhone   String?  @map("payer_phone")
+  /// ⭐ LOT 225 — mode de paiement : feexpay (historique) | cash (espèces,
+  /// validation par code OTP envoyé au compte Academia Helm)
+  paymentMode  String   @default("feexpay") @map("payment_mode")
+  /// ⭐ LOT 225 — paiement ESPÈCES manuel : code OTP HASHÉ (jamais en clair),
+  /// valable 30 minutes, 5 tentatives maximum (pattern onglet Bilingue)
+  pendingOtpCode      String?   @map("pending_otp_code")
+  pendingOtpExpiresAt DateTime? @map("pending_otp_expires_at")
+  pendingOtpAttempts  Int       @default(0) @map("pending_otp_attempts")
   createdAt    DateTime @default(now()) @map("created_at")
   confirmedAt  DateTime? @map("confirmed_at")
 

@@ -100,6 +100,11 @@ export const ADMIN_ROLE_LABELS: Record<AdminRole, string> = {
 /**
  * Rôles typiquement disponibles par niveau scolaire.
  * Utilisé par l'UI pour filtrer les postes proposés selon le niveau sélectionné.
+ *
+ * ⭐ LOT 225 (demande promoteur) — Proviseur, Intendant, Conseiller Pédagogique,
+ *    Responsable Scolarité et Responsable Orientations retirés de la liste
+ *    PROPOSÉE ; « Directeur des Études » remplacé par « Directeur ». Les codes
+ *    restent dans ADMIN_ROLES/ADMIN_ROLE_LABELS pour les affectations héritées.
  */
 export const ROLES_BY_LEVEL: Record<string, AdminRole[]> = {
   MATERNELLE: [
@@ -119,12 +124,12 @@ export const ROLES_BY_LEVEL: Record<string, AdminRole[]> = {
     'SECRETAIRE_COMPTABLE',
     'COMPTABLE',
     'ECONOME',
-    'RESP_SCOLARITE',
     'AUTRE',
   ],
   SECONDAIRE: [
     'PROMOTEUR',
-    'PROVISEUR',
+    'DIRECTEUR',
+    'DIRECTEUR_GENERAL',
     'DIRECTEUR_ADJOINT',
     'CENSEUR',
     'SURVEILLANT_GENERAL',
@@ -133,11 +138,6 @@ export const ROLES_BY_LEVEL: Record<string, AdminRole[]> = {
     'SECRETAIRE_COMPTABLE',
     'COMPTABLE',
     'ECONOME',
-    'INTENDANT',
-    'DIRECTEUR_DES_ETUDES',
-    'CONSEILLER_PEDAGOGIQUE',
-    'RESP_SCOLARITE',
-    'RESPONSABLE_ORIENTATIONS',
     'AUTRE',
   ],
   MAT_PRI: [
@@ -148,7 +148,6 @@ export const ROLES_BY_LEVEL: Record<string, AdminRole[]> = {
     'SECRETAIRE_COMPTABLE',
     'COMPTABLE',
     'ECONOME',
-    'RESP_SCOLARITE',
     'AUTRE',
   ],
   ALL: ADMIN_ROLES as AdminRole[],
@@ -156,6 +155,9 @@ export const ROLES_BY_LEVEL: Record<string, AdminRole[]> = {
 
 /**
  * Rôles de direction (pour filtrer les postes de direction).
+ * ⭐ Contient encore PROVISEUR / DIRECTEUR_DES_ETUDES pour la résolution des
+ *    affectations HÉRITÉES (bulletins, cachets, portails) — ils ne sont plus
+ *    proposés dans la liste du modal (voir ROLES_BY_LEVEL).
  */
 export const DIRECTOR_ROLES: AdminRole[] = [
   'DIRECTEUR',
@@ -164,6 +166,40 @@ export const DIRECTOR_ROLES: AdminRole[] = [
   'PROVISEUR',
   'DIRECTEUR_DES_ETUDES',
 ];
+
+/**
+ * ⭐ LOT 225 — Libellé fléché selon le sexe du titulaire (miroir frontend) :
+ *    directrice si sexe féminin, directeur sinon. Normalise MALE/FEMALE et M/F.
+ */
+export function isFemaleGender(gender?: string | null): boolean {
+  const g = String(gender || '').trim().toUpperCase();
+  return g === 'F' || g === 'FEMALE';
+}
+
+export function adminRoleLabelFor(role: string, gender?: string | null): string {
+  const label = ADMIN_ROLE_LABELS[role as AdminRole] || role;
+  if (!isFemaleGender(gender)) return label;
+  switch (role) {
+    case 'DIRECTEUR':
+      return 'Directrice';
+    case 'DIRECTEUR_GENERAL':
+      return 'Directrice Générale';
+    case 'DIRECTEUR_ADJOINT':
+      return 'Directrice Adjointe';
+    case 'DIRECTEUR_DES_ETUDES':
+      return 'Directrice des Études';
+    case 'PROVISEUR':
+      return 'La Proviseure';
+    case 'SURVEILLANT_GENERAL':
+      return 'Surveillante Générale';
+    case 'SURVEILLANT':
+      return 'Surveillante';
+    case 'CENSEUR':
+      return 'La Censeure';
+    default:
+      return label;
+  }
+}
 
 /**
  * ⭐ Mapping AdminRole (staff_admin_assignments) → UserRole (plateforme)

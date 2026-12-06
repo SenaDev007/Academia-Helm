@@ -732,15 +732,53 @@ export async function getWhatsappPlans(tenantId?: string | null) {
 }
 
 /** Initie le paiement FeexPay d'un plan (Mobile Money) — l'activation suit le webhook. */
-export async function checkoutWhatsappPlan(
-  data: { type: 'PLAN' | 'TOPUP'; planId?: string; billingCycle?: 'MONTHLY' | 'ANNUAL'; operator: string; phone: string; email?: string },
+/**
+ * ⭐ LOT 225 — abonnement / réabonnement MANUEL (paiement en ESPÈCES) :
+ * étape 1 — déclarer le paiement → un code OTP à 6 chiffres est envoyé sur le
+ * COMPTE ACADEMIA HELM (email YEHI OR Tech, pattern de l'onglet Bilingue).
+ * Aucun webhook : le code est la preuve de validation de l'admin.
+ */
+export async function requestWhatsappManualOtp(
+  data: { type: 'PLAN' | 'TOPUP'; planId?: string; billingCycle?: 'MONTHLY' | 'ANNUAL' },
   tenantId?: string | null,
 ) {
   const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
-  return fetchWithAuth(`${BASE_URL}/whatsapp/checkout${qs}`, {
+  return fetchWithAuth(`${BASE_URL}/whatsapp/manual-payment/request-otp${qs}`, {
     method: 'POST',
     body: JSON.stringify(data),
-  }) as Promise<{ paymentId: string; reference: string; status: string; amount: number; message: string }>;
+  }) as Promise<{ paymentId: string; reference: string; amount: number; expiresAt: string; message: string }>;
+}
+
+/** ⭐ LOT 225 — étape 2 : vérifier le code OTP → activation / renouvellement. */
+export async function verifyWhatsappManualOtp(
+  data: { reference: string; code: string },
+  tenantId?: string | null,
+) {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
+  return fetchWithAuth(`${BASE_URL}/whatsapp/manual-payment/verify-otp${qs}`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  }) as Promise<{ status: string; subscription?: any; message: string }>;
+}
+
+/** ⭐ LOT 225 — préférences d'envoi (Cloud prioritaire sur le lien / reçu auto). */
+export async function getWhatsappPreferences(tenantId?: string | null) {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
+  return fetchWithAuth(`${BASE_URL}/whatsapp/preferences${qs}`) as Promise<{
+    cloudPreferred: boolean; autoSendReceipts: boolean; emailFallback: boolean;
+    planActive: boolean; remaining: number; mode: string;
+  }>;
+}
+
+export async function setWhatsappPreferences(
+  prefs: { cloudPreferred?: boolean; autoSendReceipts?: boolean },
+  tenantId?: string | null,
+) {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
+  return fetchWithAuth(`${BASE_URL}/whatsapp/preferences${qs}`, {
+    method: 'POST',
+    body: JSON.stringify(prefs),
+  }) as Promise<{ cloudPreferred: boolean; autoSendReceipts: boolean }>;
 }
 
 /** Sondage du statut d'un paiement (repli du webhook FeexPay). */

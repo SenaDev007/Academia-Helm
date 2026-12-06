@@ -51,6 +51,10 @@ export interface QuotaSnapshot {
   blockedAt?: Date | null;
   emailFallback: boolean;
   welcomeCreditsGranted: boolean;
+  /** ⭐ LOT 225 — envoi Cloud prioritaire sur le lien wa.me (préférence école) */
+  cloudPreferred: boolean;
+  /** ⭐ LOT 225 — envoi automatique du reçu à chaque encaissement */
+  autoSendReceipts: boolean;
 }
 
 /** Recharge officielle du CDC §3 : 500 crédits à 4 000 FCFA, valable 90 jours. */
@@ -236,6 +240,8 @@ export class WhatsappQuotaService {
         remaining: 0,
         emailFallback: false,
         welcomeCreditsGranted: false,
+        cloudPreferred: true,
+        autoSendReceipts: false,
       };
     }
     const remaining = Math.max(
@@ -259,6 +265,9 @@ export class WhatsappQuotaService {
       blockedAt: sub.blockedAt,
       emailFallback: sub.emailFallback,
       welcomeCreditsGranted: sub.welcomeCreditsGranted,
+      // ⭐ LOT 225 — préférences d'envoi de l'école
+      cloudPreferred: sub.cloudPreferred,
+      autoSendReceipts: sub.autoSendReceipts,
     };
   }
 
@@ -508,6 +517,39 @@ export class WhatsappQuotaService {
       note: `Recharge ${TOPUP_CREDITS} crédits (90 jours)${paymentId ? ` — paiement ${paymentId}` : ''}`,
     });
     return this.getSnapshot(tenantId);
+  }
+
+  /**
+   * ⭐ LOT 225 — préférences d'envoi de l'école (Paramètres → WhatsApp) :
+   *   - cloudPreferred   : envoi via l'API Cloud PRIORITAIRE sur le lien wa.me ;
+   *   - autoSendReceipts : envoi automatique du reçu à chaque encaissement.
+   * Le tout ne prend effet que si un plan est actif (sinon, tout envoi Cloud
+   * est bloqué et le système propose le lien WhatsApp).
+   */
+  async setSendPreferences(
+    tenantId: string,
+    prefs: { cloudPreferred?: boolean; autoSendReceipts?: boolean },
+  ): Promise<void> {
+    const data: any = {};
+    if (prefs.cloudPreferred !== undefined) data.cloudPreferred = !!prefs.cloudPreferred;
+    if (prefs.autoSendReceipts !== undefined) data.autoSendReceipts = !!prefs.autoSendReceipts;
+    if (Object.keys(data).length === 0) return;
+    await this.prisma.schoolWhatsappSubscription.upsert({
+      where: { tenantId },
+      // Pas de plan : les préférences s'appliqueront dès l'activation d'un plan.
+      create: {
+        tenantId,
+        planId: (await this.prisma.whatsappPlan.findFirst({ where: { code: 'depart' } }))?.id ?? '',
+        billingCycle: 'MONTHLY',
+        status: 'EXPIRED',
+        periodStart: new Date(),
+        periodEnd: new Date(),
+        creditsQuota: 0,
+        ...data,
+      },
+      update: data,
+    });
+    this.logger.log(`[WHATSAPP] Préférences d'envoi mises à jour pour ${tenantId} : ${JSON.stringify(data)}`);
   }
 
   /** Bascule du repli e-mail (CDC §4.9). */

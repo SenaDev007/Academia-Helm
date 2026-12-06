@@ -995,7 +995,166 @@ export class BulletinsController {
     @Body() body: any,
   ) {
     const resolvedTenantId = tenantId || user?.tenantId || user?.tenant_id || headers?.['x-tenant-id'] || headers?.['X-Tenant-Id'];
+    return this.sendOneBulletinCloud(resolvedTenantId, academicYearId, user, body);
+  }
 
+  /**
+   * ⭐ LOT 225 — ENVOI GROUPÉ par l'API WhatsApp Cloud (exigence promoteur).
+   * POST /institutional-exams/bulletins/whatsapp-send-cloud-group
+   *   body : { classId, periodId?, evaluationTypeId?, periodName?, evaluationTypeName?, studentName? }
+   *
+   * Comportement :
+   *   - le système VÉRIFIE les numéros WhatsApp (tuteur principal) de chaque
+   *     élève : les parents SANS numéro configuré sont ÉCARTÉS de l'envoi
+   *     groupé (liste retournée, ils restent envoyables par lien wa.me) ;
+   *   - si le QUOTA de l'école ne suffit pas pour tous les destinataires
+   *     écartés du non-configurés, l'envoi groupé est REFUSÉ
+   *     (status QUOTA_INSUFFICIENT) et l'UI propose de passer par l'envoi
+   *     par lien WhatsApp — aucun appel Meta inutile ;
+   *   - sinon chaque bulletin (PDF identique à « Générer PDF ») est rendu,
+   *     archivé, marqué PARENT_SENT et notifié au tuteur via le modèle
+   *     bulletin_disponible — le traitement part EN ARRIÈRE-PLAN pour ne pas
+   *     dépasser les délais HTTP sur les grandes classes ; chaque message est
+   *     tracé dans l'Historique des envois de l'onglet WhatsApp (crédits,
+   *     statut Meta) et les échecs de quota s'y retrouvent avec Renvoyer.
+   */
+  @Post('whatsapp-send-cloud-group')
+  @Permissions('exams.read')
+  async sendWhatsAppCloudGroup(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: any,
+    @Headers() headers: any,
+    @AcademicYearId() academicYearId: string,
+    @Body() body: any,
+  ) {
+    const resolvedTenantId = tenantId || user?.tenantId || user?.tenant_id || headers?.['x-tenant-id'] || headers?.['X-Tenant-Id'];
+    const classId = body?.classId;
+    if (!classId) {
+      throw new BadRequestException('classId requis pour l\'envoi groupé');
+    }
+
+    // 1. Élèves actifs de la classe (même filtre que « Envoyer aux parents »)
+    const enrollments = await this.prisma.studentEnrollment.findMany({
+      where: { tenantId: resolvedTenantId, academicYearId, classId, status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED'] } },
+      select: { studentId: true },
+    });
+    const studentIds = enrollments.map((e) => e.studentId).filter(Boolean);
+    if (studentIds.length === 0) {
+      throw new NotFoundException('Aucun élève actif dans cette classe');
+    }
+    const students = await this.prisma.student.findMany({
+      where: { id: { in: studentIds }, tenantId: resolvedTenantId },
+      select: { id: true, firstName: true, lastName: true, matricule: true },
+      orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
+    });
+
+    // 2. Tuteur principal de chaque élève — les numéros « configurés » (présents)
+    const guardians = await this.prisma.studentGuardian.findMany({
+      where: { studentId: { in: studentIds } },
+      include: { guardian: { select: { firstName: true, lastName: true, phone: true } } },
+      // ⭐ le tuteur PRIMAIRE d'abord (même priorité que l'envoi unitaire)
+      orderBy: { isPrimary: 'desc' },
+    });
+    const guardianByStudent = new Map<string, { phone: string | null; name: string | null }>();
+    for (const sg of guardians as any[]) {
+      const g = sg.guardian;
+      if (!g) continue;
+      const prev = guardianByStudent.get(sg.studentId);
+      const candidate = { phone: g.phone || null, name: `${g.firstName || ''} ${g.lastName || ''}`.trim() || null };
+      if (!prev) {
+        guardianByStudent.set(sg.studentId, candidate);
+      } else if (!prev.phone && candidate.phone) {
+        // priorité au premier tuteur AVEC numéro (sg.isPrimary déjà ordonné par la requête ?)
+        guardianByStudent.set(sg.studentId, candidate);
+      }
+    }
+
+    const withPhone: Array<{ studentId: string; studentName: string; matricule: string | null; phone: string; parentName: string | null }> = [];
+    const withoutPhone: Array<{ studentId: string; studentName: string; parentName: string | null }> = [];
+    for (const st of students) {
+      const studentName = `${st.firstName || ''} ${st.lastName || ''}`.trim() || st.matricule || st.id;
+      const g = guardianByStudent.get(st.id);
+      if (g?.phone) {
+        withPhone.push({ studentId: st.id, studentName, matricule: st.matricule || null, phone: g.phone, parentName: g.name });
+      } else {
+        withoutPhone.push({ studentId: st.id, studentName, parentName: g?.name || null });
+      }
+    }
+
+    // 3. Contrôle du QUOTA avant tout envoi : le quota doit couvrir TOUS les
+    //    destinataires configurés, sinon refus + proposition du lien WhatsApp.
+    const sub = await this.prisma.schoolWhatsappSubscription.findUnique({
+      where: { tenantId: resolvedTenantId },
+      select: { status: true, creditsQuota: true, topupCredits: true, creditsUsed: true, creditsReserved: true },
+    });
+    const remaining = sub
+      ? Math.max(0, sub.creditsQuota + sub.topupCredits - sub.creditsUsed - sub.creditsReserved)
+      : 0;
+    const planActive = !!sub && ['ACTIVE', 'QUOTA_REACHED'].includes(sub.status);
+    if (!planActive || remaining < withPhone.length) {
+      this.logger.warn(`[Bulletins groupé Cloud] refusé (classe ${classId}) : plan actif=${planActive}, restant=${remaining}, nécessaires=${withPhone.length}`);
+      return {
+        success: false,
+        status: 'QUOTA_INSUFFICIENT',
+        planActive,
+        remaining,
+        needed: withPhone.length,
+        excludedNoPhone: withoutPhone,
+        error: !planActive
+          ? 'Aucun plan WhatsApp actif — activez un plan dans Paramètres → WhatsApp ou passez par l\'envoi par lien WhatsApp.'
+          : `Quota insuffisant : ${remaining} crédit(s) restant(s) pour ${withPhone.length} parents configurés — rechargez ou passez par l\'envoi par lien WhatsApp.`,
+      };
+    }
+
+    // 4. Traitement EN ARRIÈRE-PLAN (rendu PDF par élève) — la réponse HTTP
+    //    repart immédiatement ; chaque message est visible dans l'Historique.
+    const periodLabel = body.periodName || body.evaluationTypeName || 'la période courante';
+    void (async () => {
+      let sent = 0;
+      let failed = 0;
+      for (const target of withPhone) {
+        try {
+          const result = await this.sendOneBulletinCloud(resolvedTenantId, academicYearId, user, {
+            ...body,
+            studentId: target.studentId,
+            studentName: target.studentName,
+            // ⭐ le backend résout l'élève par MATRICULE dans buildBulletinPdfPayload
+            studentMatricule: target.matricule || undefined,
+          });
+          if (result?.success) {
+            sent += 1;
+          } else {
+            failed += 1;
+            this.logger.warn(`[Bulletins groupé Cloud] ${target.studentName} : ${result?.error || result?.status || 'échec'}`);
+          }
+        } catch (err: any) {
+          failed += 1;
+          this.logger.error(`[Bulletins groupé Cloud] ${target.studentName} : ${err?.message || err}`);
+        }
+      }
+      this.logger.log(`[Bulletins groupé Cloud] classe ${classId} (${periodLabel}) : ${sent} envoyé(s), ${failed} échec(s), ${withoutPhone.length} écarté(s) sans numéro WhatsApp`);
+    })();
+
+    return {
+      success: true,
+      status: 'STARTED',
+      started: withPhone.length,
+      excludedNoPhone: withoutPhone,
+      periodLabel,
+      message: `Envoi groupé lancé pour ${withPhone.length} parent(s) configuré(s)${withoutPhone.length ? ` — ${withoutPhone.length} élève(s) écarté(s) sans numéro WhatsApp` : ''}. Chaque message est visible dans Paramètres → WhatsApp → Historique.`,
+    };
+  }
+
+  /**
+   * Envoi UNITAIRE d'un bulletin via la chaîne Cloud (extrait du lot 224,
+   * réutilisé par l'endpoint individuel ET l'envoi groupé LOT 225).
+   */
+  private async sendOneBulletinCloud(
+    resolvedTenantId: string | undefined,
+    academicYearId: string,
+    user: any,
+    body: any,
+  ) {
     const { pdfData, filename, studentId, schoolLevelId } =
       await this.buildBulletinPdfPayload(resolvedTenantId, academicYearId, body);
 

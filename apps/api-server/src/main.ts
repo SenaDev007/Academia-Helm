@@ -1028,6 +1028,16 @@ async function bootstrap() {
       `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'whatsapp_optins_tenant_id_fkey') THEN ALTER TABLE "whatsapp_optins" ADD CONSTRAINT "whatsapp_optins_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE CASCADE ON UPDATE CASCADE; END IF; END $$;`,
       `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'whatsapp_plan_payments_tenant_id_fkey') THEN ALTER TABLE "whatsapp_plan_payments" ADD CONSTRAINT "whatsapp_plan_payments_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE CASCADE ON UPDATE CASCADE; END IF; END $$;`,
       `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'whatsapp_plan_payments_plan_id_fkey') THEN ALTER TABLE "whatsapp_plan_payments" ADD CONSTRAINT "whatsapp_plan_payments_plan_id_fkey" FOREIGN KEY ("plan_id") REFERENCES "whatsapp_plans"("id") ON DELETE SET NULL ON UPDATE CASCADE; END IF; END $$;`,
+      // ⭐ LOT 225 — préférences d'envoi (Cloud prioritaire sur le lien + reçu auto)
+      `ALTER TABLE "school_whatsapp_subscriptions" ADD COLUMN IF NOT EXISTS "cloud_preferred" BOOLEAN NOT NULL DEFAULT true`,
+      `ALTER TABLE "school_whatsapp_subscriptions" ADD COLUMN IF NOT EXISTS "auto_send_receipts" BOOLEAN NOT NULL DEFAULT false`,
+      // ⭐ LOT 225 — abonnement/réabonnement MANUEL (espèces) + code OTP
+      `ALTER TABLE "whatsapp_plan_payments" ADD COLUMN IF NOT EXISTS "payment_mode" TEXT NOT NULL DEFAULT 'feexpay'`,
+      `ALTER TABLE "whatsapp_plan_payments" ADD COLUMN IF NOT EXISTS "pending_otp_code" TEXT`,
+      `ALTER TABLE "whatsapp_plan_payments" ADD COLUMN IF NOT EXISTS "pending_otp_expires_at" TIMESTAMP(3)`,
+      `ALTER TABLE "whatsapp_plan_payments" ADD COLUMN IF NOT EXISTS "pending_otp_attempts" INTEGER NOT NULL DEFAULT 0`,
+      // ⭐ LOT 225 (RH) — « Directeur des Études » devient « Directeur »
+      `UPDATE "staff_admin_assignments" SET "adminRole" = 'DIRECTEUR' WHERE "adminRole" = 'DIRECTEUR_DES_ETUDES'`,
     ];
     for (const stmt of whatsappCloudStatements) {
       try {

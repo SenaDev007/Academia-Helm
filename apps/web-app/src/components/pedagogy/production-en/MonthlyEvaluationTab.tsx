@@ -291,7 +291,13 @@ export function MonthlyEvaluationTab({
       setGroups(groupsWithGrades);
     } catch (err: any) {
       console.error('Error loading evaluations:', err);
-      setError(err.message || 'Error loading evaluations');
+      // ⭐ LOT 225 — diagnostic précis : statut HTTP + message serveur.
+      const status = err?.response?.status || err?.status;
+      const serverMsg = err?.response?.data?.message || err?.response?.data?.error;
+      const detail = status
+        ? `HTTP ${status}${serverMsg ? ` — ${typeof serverMsg === 'string' ? serverMsg : JSON.stringify(serverMsg)}` : ''}`
+        : (err?.message || 'Error loading evaluations');
+      setError(detail);
       setGroups([]);
     } finally {
       setLoading(false);

@@ -16079,3 +16079,15 @@ Work Log:
 
 Stage Summary:
 - ✅ La page Paramètres de TOUTES les écoles redevient fonctionnelle (cassée depuis le déploiement 1.0.90 du lot 224).
+
+---
+Task ID: 225-sexies (build Vercel réparé — cause racine du lot 224)
+Task: Le log de build Vercel (fourni par le promoteur) révèle la CAUSE RACINE de la page Paramètres cassée : le build web échouait DEPUIS LE LOT 224 sur « Export MailFallback doesn't exist in target module » (lucide-react 0.542 n'a pas d'icône MailFallback) → aucun déploiement web depuis le lot 224, l'ancien bundle (avec l'usage mais sans l'import du composant) restait servi.
+
+Work Log:
+- FIX WhatsappSettingsTab.tsx : MailFallback → Mail (import + usage).
+- NB : typescript.ignoreBuildErrors=true dans next.config.js — les erreurs de TYPES ne bloquent pas le build (d'où le ReferenceError livré) ; seule la résolution de module MailFallback bloquait.
+- Versions : web 1.0.88.
+
+Stage Summary:
+- ✅ Le build Vercel peut enfin réussir : le bundle livré contiendra l'onglet WhatsApp COMPLET + tous les correctifs web des lots 222-225 (jamais déployés).

@@ -32,7 +32,10 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import {
   Loader2, RefreshCw, CheckCircle2, AlertTriangle, XCircle, Clock,
   MessageCircle, BatteryFull, BatteryLow, BatteryCharging, Ban, Undo2,
-  MailFallback, Users, FileText, Smartphone, BadgeCheck, Info, Coins,
+  // ⭐ LOT 225 — MailFallback n'existe pas dans lucide-react 0.542 (le build
+  //    Vercel échouait sur ce symbole depuis le lot 224 → page Paramètres
+  //    inaccessible en production) — remplacé par Mail.
+  Mail, Users, FileText, Smartphone, BadgeCheck, Info, Coins,
 } from "lucide-react";
 import { toast } from "sonner";
 import * as settingsService from "@/services/settings.service";
@@ -607,7 +610,7 @@ export default function WhatsappSettingsTab() {
       {/* ─── 5. Option repli e-mail + consentement + modèles (CDC §4.9, §4.11, §10) ─── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <h4 className="text-sm font-semibold text-slate-800 flex items-center gap-2"><MailFallback className="w-4 h-4 text-blue-600" /> Repli par e-mail</h4>
+          <h4 className="text-sm font-semibold text-slate-800 flex items-center gap-2"><Mail className="w-4 h-4 text-blue-600" /> Repli par e-mail</h4>
           <p className="text-xs text-slate-500 mt-1 mb-2">Si WhatsApp est bloqué (quota), le message part par e-mail au lieu d&apos;être perdu.</p>
           <button
             className={cn(

@@ -185,11 +185,12 @@ export class WhatsappQuotaService {
 
       // Numéro émetteur par défaut (CDC §17.6) : la ligne est créée SANS identifiants
       // codés en dur — les identifiers viennent des variables d'environnement au boot.
-      const senderCount = await this.prisma.whatsappSender.count();
-      if (senderCount === 0) {
-        const envPhoneId = this.configService?.get?.('WHATSAPP_PHONE_NUMBER_ID', '') ?? '';
-        const envWabaId = this.configService?.get?.('WHATSAPP_WABA_ID', '') ?? '';
-        const envPhone = this.configService?.get?.('WHATSAPP_SENDER_PHONE', '') ?? '';
+      // Dès que YEHI OR Tech renseigne les env, la ligne par défaut est mise à jour.
+      const envPhoneId = this.configService?.get?.('WHATSAPP_PHONE_NUMBER_ID', '') ?? '';
+      const envWabaId = this.configService?.get?.('WHATSAPP_WABA_ID', '') ?? '';
+      const envPhone = this.configService?.get?.('WHATSAPP_SENDER_PHONE', '') ?? '';
+      const existingDefault = await this.prisma.whatsappSender.findFirst({ where: { isDefault: true } });
+      if (!existingDefault) {
         await this.prisma.whatsappSender.create({
           data: {
             countryIso: 'BJ',
@@ -200,6 +201,12 @@ export class WhatsappQuotaService {
             isDefault: true,
           },
         });
+      } else if (envPhoneId && (existingDefault.phoneNumberId === 'PENDING_CONFIG' || !existingDefault.phoneNumberId)) {
+        await this.prisma.whatsappSender.update({
+          where: { id: existingDefault.id },
+          data: { phoneNumberId: envPhoneId, wabaId: envWabaId || existingDefault.wabaId, phone: envPhone || existingDefault.phone, status: 'ACTIVE' },
+        });
+        this.logger.log('[WHATSAPP] Numéro émetteur par défaut configuré depuis les variables d\'environnement');
       }
     } catch (e: any) {
       this.logger.warn(`ensureSeedData : ${e?.message}`);

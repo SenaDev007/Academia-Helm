@@ -16003,3 +16003,17 @@ Stage Summary:
 - ✅ Examen : nouveau bouton « Envoi API (direct) » (3 vues bulletins) — le parent reçoit la notification WhatsApp automatiquement avec le lien du bulletin ; PARENT_SENT conservé ; wa.me conservé en secours.
 - ✅ 13/13 tests d'acceptation du CDC passés sur la base de production (atomicité du dernier crédit prouvée).
 - ⏳ Étapes YEHI OR Tech pour passer en LIVE (aucun changement de code) : (1) créer les 6 modèles dans WhatsApp Manager avec les payloads de src/communication/services/whatsapp-cloud-templates.ts puis les faire approuver ; (2) configurer Railway : WHATSAPP_WABA_ID=2031608634179909, WHATSAPP_PHONE_NUMBER_ID=1422870957582615, WHATSAPP_API_VERSION=v25.0, WHATSAPP_ACCESS_TOKEN (jeton permanent utilisateur système), WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN, puis WHATSAPP_CLOUD_MODE=live ; (3) déclarer le webhook https://api.academiahelm.com/api/whatsapp/webhook chez Meta (champs messages + statuts) ; (4) moyen de paiement valide dans WhatsApp Manager (sinon 131042) ; (5) premier test hello_world → Paramètres → WhatsApp → Synchroniser pour vérifier l'APPROVED.
+---
+Task ID: 224-bis (fix post-déploiement)
+Agent: Super Z (agent principal)
+Task: Correction du sélectionneur de numéro émetteur après vérification en production (build 1.0.90 en ligne, tables + plans + 6 modèles seedés vérifiés sur Neon).
+
+Work Log:
+- Vérifs post-déploiement : /health → 1.0.90 (commit 6dcd3e2, boot OK — build Railway passé) ; GET /api/public/whatsapp-plans → 4 plans exacts du CDC sans aucun champ coût/marge ; avantages CDC §16.2 remplis (7 par plan) ; 6 modèles seedés PENDING ; tarifs + config OK.
+- BUG attrapé : la ligne émetteur par défaut seedée « PENDING_CONFIG » (avant configuration des env par YEHI) aurait été utilisée comme Phone Number ID par resolveSender (le repli sans filtre de statut renvoyait la ligne non configurée) → l'appel Meta aurait échoué même avec les env renseignées.
+- FIX : resolveSender ignore les lignes « PENDING_CONFIG »/non-ACTIVE et retombe sur les variables d'environnement ; ensureSeedData met À JOUR la ligne par défaut avec les env dès qu'elles existent (log « Numéro émetteur par défaut configuré ») — la bascule live = poser les env dans Railway, redémarrer, zéro intervention DB.
+- Syntaxe + imports re-vérifiés OK.
+
+Stage Summary:
+- ✅ Build 1.0.90 vérifié EN PRODUCTION : santé OK, route publique conforme, seed complet (plans/avantages/6 modèles/tarifs/config).
+- ✅ Bascule live simplifiée : env Railway → boot met à jour l'émetteur → WHATSAPP_CLOUD_MODE=live → sync modèles après approbation Meta.

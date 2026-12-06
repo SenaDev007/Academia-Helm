@@ -520,17 +520,26 @@ export class WhatsAppCloudService {
     await this.quota.releaseReserved(tenantId, credits, logId, `Échec Meta ${errorCode}`);
   }
 
-  /** Numéro émetteur : senders par pays → défaut → env (CDC §17.6, §14). */
+  /** Numéro émetteur : senders par pays → défaut → env (CDC §17.6, §14).
+   * Les lignes non configurées (« PENDING_CONFIG ») sont ignorées : les variables
+   * d'environnement priment dès que YEHI OR Tech les renseigne. */
   async resolveSender(tenantId: string): Promise<{ phoneNumberId: string; wabaId: string }> {
     const iso = await this.phone.resolveTenantCountryIso(tenantId);
-    const sender =
-      (await this.prisma.whatsappSender.findFirst({ where: { countryIso: iso, status: 'ACTIVE' } })) ??
-      (await this.prisma.whatsappSender.findFirst({ where: { isDefault: true } }));
+    const isUsable = (s?: { phoneNumberId: string; wabaId: string; status: string } | null) =>
+      !!s && s.status === 'ACTIVE' && s.phoneNumberId !== 'PENDING_CONFIG' && s.wabaId !== 'PENDING_CONFIG';
+    const byCountry = await this.prisma.whatsappSender.findFirst({ where: { countryIso: iso, status: 'ACTIVE' } });
+    const byDefault = isUsable(byCountry as any)
+      ? null
+      : await this.prisma.whatsappSender.findFirst({ where: { isDefault: true, status: 'ACTIVE' } });
+    const sender = isUsable(byCountry as any) ? byCountry : isUsable(byDefault as any) ? byDefault : null;
     const phoneNumberId =
-      sender?.phoneNumberId ||
+      (sender && sender.phoneNumberId !== 'PENDING_CONFIG' ? sender.phoneNumberId : '') ||
       this.config.get<string>('WHATSAPP_PHONE_NUMBER_ID', '') ||
       '';
-    const wabaId = sender?.wabaId || this.config.get<string>('WHATSAPP_WABA_ID', '') || '';
+    const wabaId =
+      (sender && sender.wabaId !== 'PENDING_CONFIG' ? sender.wabaId : '') ||
+      this.config.get<string>('WHATSAPP_WABA_ID', '') ||
+      '';
     return { phoneNumberId, wabaId };
   }
 }

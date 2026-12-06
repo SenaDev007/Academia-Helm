@@ -728,6 +728,40 @@ export class StaffCredentialService {
         }
       }
 
+      // ⭐ LOT 222 — SYNCHRONISATION DU MIROIR ENSEIGNANT (teachers.email) :
+      //    la régénération écrit le compte User derrière staff.email, mais la
+      //    CONNEXION au portail enseignant résout le matricule via teachers.email.
+      //    Si les deux adresses ont dérivé (email changé dans un seul des deux
+      //    modules), l'enseignant ne peut pas se connecter avec le mot de passe
+      //    régénéré : le matricule le ramène vers l'ANCIEN compte (hint EmailLog
+      //    obsolète — cas réel Joseph CHALLA, CSP Mon Avenir Plus N'Dali,
+      //    2026-12-06 : hint « 10/09 à 10h49 » = ancien compte josephchalla88).
+      //    On resynchronise le miroir par matricule — best-effort, jamais
+      //    bloquant pour la génération d'identifiants.
+      try {
+        const staffMatricule =
+          staff.tenantMatricule || staff.globalMatricule || staff.employeeNumber || null;
+        if (staffMatricule) {
+          const mirror = await this.prisma.teacher.findFirst({
+            where: { tenantId, matricule: { equals: staffMatricule, mode: 'insensitive' } },
+            select: { id: true, email: true },
+          });
+          if (mirror && (mirror.email || '').trim().toLowerCase() !== normalizedEmail) {
+            await this.prisma.teacher.update({
+              where: { id: mirror.id },
+              data: { email: normalizedEmail },
+            });
+            this.logger.log(
+              `[generateOrRegenerate] Miroir Teacher ${mirror.id} : email resynchronisé (« ${mirror.email} » → « ${normalizedEmail} »)`,
+            );
+          }
+        }
+      } catch (syncErr: any) {
+        this.logger.warn(
+          `[generateOrRegenerate] synchro email miroir Teacher non bloquante : ${syncErr?.message}`,
+        );
+      }
+
       // 9. Message de retour — ⭐ LOT 215 : ici, l'email a TOUJOURS été envoyé
       //    avec succès (les échecs sont gérés dans chaque branche ci-dessus).
       const messageParts = [

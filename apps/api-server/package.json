@@ -1,6 +1,6 @@
 {
   "name": "academia-hub-api",
-  "version": "1.0.86",
+  "version": "1.0.87",
   "description": "Academia Helm - Backend API Server (NestJS)",
   "author": "YEHI OR Tech <yehiortech@gmail.com>",
   "private": true,

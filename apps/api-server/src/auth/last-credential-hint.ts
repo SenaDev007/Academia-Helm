@@ -69,3 +69,43 @@ export async function buildLastCredentialHint(
     return '';
   }
 }
+
+/**
+ * ⭐ LOT 222 — variante MULTI-CANDIDATS : quand un matricule peut résoudre
+ * vers PLUSIEURS comptes (email du Staff RH ≠ email du Teacher pédagogique,
+ * après un changement d'adresse dans un seul des deux modules), le hint doit
+ * refléter le compte le PLUS RÉCEMMENT approvisionné — sinon l'utilisateur
+ * voit « dernier email envoyé le 10/09 » alors que la régénération de
+ * la veille a bien envoyé un email (cas réel Joseph CHALLA / CSP Mon Avenir
+ * Plus N'Dali, 2026-12-06). On prend donc le EmailLog d'identifiants LE PLUS
+ * RÉCENT parmi tous les candidats.
+ */
+export async function buildLastCredentialHintBest(
+  prisma: PrismaService,
+  emails: string[],
+): Promise<string> {
+  try {
+    const list = (emails || [])
+      .map((e) => (e || '').trim())
+      .filter(Boolean);
+    if (list.length === 0) return '';
+    const last = await prisma.emailLog.findFirst({
+      where: {
+        recipient: { in: list, mode: 'insensitive' },
+        subCategory: {
+          in: ['reinitialisation_identifiants_staff', 'creation_identifiants_staff'],
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+    if (!last?.createdAt) return '';
+    const { date, time } = formatWestAfricaStamp(last.createdAt);
+    return (
+      ` Dernier email d'identifiants envoyé le ${date} à ${time} (heure locale) : ` +
+      `utilisez le mot de passe de l'email le PLUS RÉCENT (objet « 🔑 NOUVEAU mot de passe »).`
+    );
+  } catch {
+    return '';
+  }
+}

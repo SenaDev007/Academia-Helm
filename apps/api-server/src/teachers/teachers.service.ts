@@ -34,12 +34,33 @@ export class TeachersService {
   }
 
   async update(id: string, updateTeacherDto: UpdateTeacherDto, tenantId: string): Promise<Teacher> {
-    await this.findOne(id, tenantId);
+    const before = await this.findOne(id, tenantId);
     const updateData: any = { ...updateTeacherDto };
     if (updateTeacherDto.dateOfBirth !== undefined) {
       updateData.dateOfBirth = updateTeacherDto.dateOfBirth ? toDate(updateTeacherDto.dateOfBirth as any) : null;
     }
-    return this.teachersRepository.update(id, tenantId, updateData);
+    const updated = await this.teachersRepository.update(id, tenantId, updateData);
+    // ⭐ LOT 222 — SYNCHRO INVERSE RH : si l'EMAIL du Teacher a changé en
+    //    Pédagogie, la fiche Staff RH du même enseignant (retrouvée par
+    //    matricule) suit — sinon les deux adresses dérivent et la
+    //    régénération d'identifiants / la connexion par matricule ne visent
+    //    plus le même compte. Best-effort : jamais bloquant pour l'édition.
+    if (updateTeacherDto.email !== undefined) {
+      const oldEmail = (before as any)?.email || '';
+      const newEmail = (updateTeacherDto.email || '').trim().toLowerCase();
+      if (oldEmail.trim().toLowerCase() !== newEmail) {
+        try {
+          await this.teachersRepository.syncStaffEmailFromTeacher(
+            tenantId,
+            (updated as any)?.matricule,
+            newEmail || null,
+          );
+        } catch {
+          // jamais bloquant
+        }
+      }
+    }
+    return updated;
   }
 
   async delete(id: string, tenantId: string): Promise<void> {

@@ -19,7 +19,10 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../database/prisma.service';
 // ⭐ LOT 220 — indice « dernier email d'identifiants » sur échec de connexion
-import { buildLastCredentialHint } from '../../auth/last-credential-hint';
+import {
+  buildLastCredentialHint,
+  buildLastCredentialHintBest,
+} from '../../auth/last-credential-hint';
 import { PortalSessionService } from './portal-session.service';
 import { SmsService } from '../../communication/services/sms.service';
 import { EmailService } from '../../communication/services/email.service';
@@ -378,31 +381,40 @@ export class PortalAuthService {
       },
     });
 
+    // ── Email du Staff RH — ⭐ LOT 222 : résolu TOUJOURS (pas seulement en
+    //    fallback quand le Teacher est introuvable par matricule). L'email du
+    //    Staff est un candidat de connexion supplémentaire : quand teachers.email
+    //    a dérivé de staff.email (changement d'adresse dans un seul module), la
+    //    connexion par matricule tombait sur l'ANCIEN compte → « Mot de passe
+    //    incorrect. Dernier email envoyé le 10/09 à 10h49 » alors que la
+    //    régénération d'identifiants avait bien mis à jour le NOUVEAU compte
+    //    (cas réel Joseph CHALLA, CSP Mon Avenir Plus N'Dali, 2026-12-06).
+    let staffEmail: string | null = null;
+    const staffForCandidates = await this.prisma.staff.findFirst({
+      where: {
+        tenantId,
+        OR: [
+          { tenantMatricule: { equals: identifier, mode: 'insensitive' } },
+          { globalMatricule: { equals: identifier, mode: 'insensitive' } },
+          { employeeNumber: { equals: identifier, mode: 'insensitive' } },
+        ],
+      },
+      select: { email: true },
+    });
+    if (staffForCandidates?.email) {
+      staffEmail = staffForCandidates.email.trim().toLowerCase();
+    }
+
     // ── Fallback : matricule RH du Staff (tenantMatricule / globalMatricule /
     //    employeeNumber) si le matricule du Teacher pédagogique diverge ──
-    let staffEmail: string | null = null;
-    if (!teacher) {
-      const staff = await this.prisma.staff.findFirst({
+    if (!teacher && staffEmail) {
+      teacher = await this.prisma.teacher.findFirst({
         where: {
           tenantId,
-          OR: [
-            { tenantMatricule: { equals: identifier, mode: 'insensitive' } },
-            { globalMatricule: { equals: identifier, mode: 'insensitive' } },
-            { employeeNumber: { equals: identifier, mode: 'insensitive' } },
-          ],
+          email: { equals: staffEmail, mode: 'insensitive' },
+          status: 'active',
         },
-        select: { email: true },
       });
-      if (staff?.email) {
-        staffEmail = staff.email.trim().toLowerCase();
-        teacher = await this.prisma.teacher.findFirst({
-          where: {
-            tenantId,
-            email: { equals: staffEmail, mode: 'insensitive' },
-            status: 'active',
-          },
-        });
-      }
     }
 
     if (!teacher) {
@@ -412,7 +424,10 @@ export class PortalAuthService {
     }
 
     // ── Étape 2 : Trouver le compte User associé ──
-    //    Candidats email : email du Teacher, puis email du Staff (fallback).
+    //    ⭐ LOT 222 — TOUS les comptes candidats sont chargés (email du Teacher
+    //    + email du Staff RH) et le mot de passe est essayé sur CHACUN : le
+    //    premier qui correspond gagne. Fin des 401 sur l'ancien compte quand
+    //    les deux adresses ont dérivé.
     //    Recherche insensible à la casse (évite « Utilisateur associé non
     //    trouvé » si la casse diffère entre teachers.email et users.email).
     const candidateEmails = [
@@ -423,9 +438,9 @@ export class PortalAuthService {
       ),
     ];
 
-    let user = null;
+    const candidateUsers: any[] = [];
     for (const email of candidateEmails) {
-      user = await this.prisma.user.findFirst({
+      const candidate = await this.prisma.user.findFirst({
         where: {
           tenantId,
           email: { equals: email, mode: 'insensitive' },
@@ -447,16 +462,42 @@ export class PortalAuthService {
           },
         },
       });
-      if (user) break;
+      if (candidate) {
+        candidateUsers.push(candidate);
+      }
     }
 
-    if (!user) {
+    if (candidateUsers.length === 0) {
       throw new UnauthorizedException(
         'Compte utilisateur non configuré pour cet enseignant. Contactez l\'administration de votre école pour générer vos identifiants.',
       );
     }
 
-    // ── Étape 3 : Vérifier l'accès au portail enseignant ──
+    // ⭐ LOT 218/222 — TRIM du mot de passe saisi (même règle que loginSchool),
+    //    essayé sur chaque compte candidat.
+    const trimmedPasswordTeacher = (dto.password || '').trim();
+    let user: any = null;
+    for (const candidate of candidateUsers) {
+      if (!candidate.passwordHash) continue;
+      if (await bcrypt.compare(trimmedPasswordTeacher, candidate.passwordHash)) {
+        user = candidate;
+        break;
+      }
+    }
+
+    if (!user) {
+      // ⭐ LOT 220/222 — date/heure exacte du dernier email d'identifiants,
+      //    parmi TOUS les comptes candidats (le plus récent gagne).
+      const hint = await buildLastCredentialHintBest(this.prisma, candidateEmails);
+      throw new UnauthorizedException(
+        'Mot de passe incorrect.' +
+          (hint ||
+            ' Utilisez le mot de passe du DERNIER email d\'identifiants reçu.'),
+      );
+    }
+
+    // ── Étape 3 : Vérifier l'accès au portail enseignant (sur le compte qui a
+    //    matché) ──
     //    Accepté si :
     //      a) rôle enseignant (TEACHER, ENSEIGNANT, ...), OU
     //      b) rôle administratif/direction FR, EN ou niveau-spécifique —
@@ -486,26 +527,6 @@ export class PortalAuthService {
           'Accès refusé. Ce portail est réservé aux enseignants.',
         );
       }
-    }
-
-    // Vérifier le mot de passe
-    if (!user.passwordHash) {
-      throw new UnauthorizedException('Mot de passe non configuré');
-    }
-
-    // ⭐ LOT 218 — TRIM du mot de passe saisi (même règle que loginSchool).
-    const isPasswordValidTeacher = await bcrypt.compare(
-      (dto.password || '').trim(),
-      user.passwordHash,
-    );
-    if (!isPasswordValidTeacher) {
-      // ⭐ LOT 220 — date/heure exacte du dernier email d'identifiants.
-      const hint = await buildLastCredentialHint(this.prisma, user.email);
-      throw new UnauthorizedException(
-        'Mot de passe incorrect.' +
-          (hint ||
-            ' Utilisez le mot de passe du DERNIER email d\'identifiants reçu.'),
-      );
     }
 
     // Créer une session de portail

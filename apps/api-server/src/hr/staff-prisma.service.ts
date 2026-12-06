@@ -675,7 +675,14 @@ export class StaffPrismaService {
           updated.roleType === 'TEACHER' &&
           (updateData.position !== undefined ||
             updateData.schoolLevelId !== undefined ||
-            updateData.roleType !== undefined)
+            updateData.roleType !== undefined ||
+            // ⭐ LOT 222 — l'EMAIL fait partie des champs miroités : c'est LA
+            //    clé de résolution du portail enseignant (matricule →
+            //    teachers.email → compte User). Une dérive staff.email ≠
+            //    teachers.email rendait le mot de passe régénéré inutilisable
+            //    (connexion résolue sur l'ancien compte — cas réel Joseph
+            //    CHALLA, CSP Mon Avenir Plus N'Dali, 2026-12-06).
+            updateData.email !== undefined)
         ) {
           try {
             await this.syncTeacherMirrorOnUpdate(updated, tenantId, updateData);
@@ -701,18 +708,35 @@ export class StaffPrismaService {
     updateData: any,
   ) {
     const matricule = staff.tenantMatricule || staff.employeeNumber;
-    const orConditions: any[] = [];
-    if (staff.email) orConditions.push({ email: staff.email });
-    if (matricule) orConditions.push({ matricule });
-    if (orConditions.length === 0) return;
-
-    const mirror = await this.prisma.teacher.findFirst({
-      where: { tenantId, OR: orConditions },
-      select: { id: true },
-    });
+    // ⭐ LOT 222 — priorité au MATRICULE (identité stable) : après un
+    //    changement d'email, la recherche par l'ancienne adresse ne matche
+    //    plus, et matcher par la NOUVELLE adresse pourrait tomber sur un
+    //    autre teacher utilisant déjà cette adresse → on n'écraserait pas
+    //    le bon miroir. Matricule d'abord, email en repli.
+    let mirror: { id: string } | null = null;
+    if (matricule) {
+      mirror = await this.prisma.teacher.findFirst({
+        where: { tenantId, matricule },
+        select: { id: true },
+      });
+    }
+    if (!mirror && staff.email) {
+      mirror = await this.prisma.teacher.findFirst({
+        where: { tenantId, email: staff.email },
+        select: { id: true },
+      });
+    }
     if (!mirror) return;
 
     const mirrorData: any = {};
+    // ⭐ LOT 222 — EMAIL : suit le staff (chaîne vide → null). Le miroir
+    //    est retrouvé par matricule même après le changement d'adresse,
+    //    donc la nouvelle valeur est bien propagée.
+    if (updateData.email !== undefined) {
+      const em =
+        typeof updateData.email === 'string' ? updateData.email.trim().toLowerCase() : null;
+      mirrorData.email = em || null;
+    }
     // Poste (« Professeur de Français », « Instituteur(trice) du Primaire »…) :
     // suit le staff, y compris l'effacement (chaîne vide → null → pas de titre).
     if (updateData.position !== undefined) {
@@ -736,7 +760,7 @@ export class StaffPrismaService {
       data: mirrorData,
     });
     this.logger.log(
-      `Miroir Teacher ${mirror.id} synchronisé (poste: ${mirrorData.position ?? 'inchangé'})`,
+      `Miroir Teacher ${mirror.id} synchronisé (poste: ${mirrorData.position ?? 'inchangé'}${mirrorData.email !== undefined ? `, email: ${mirrorData.email ?? 'null'}` : ''})`,
     );
   }
 

@@ -13,8 +13,8 @@ import { AccessRequestsService } from '../access-requests/access-requests.servic
 import { isSchoolTenantType, schoolTenantTypeFilter } from '../common/constants/school-tenant-types';
 // ⭐ 2026-11-27 — Suivi réel des appareils (Paramètres → Appareils autorisés)
 import { DeviceTrackingService } from './services/device-tracking.service';
-// ⭐ LOT 220 — indice « dernier email d'identifiants » sur échec de connexion
-import { buildLastCredentialHint } from './last-credential-hint';
+// ⭐ LOT 220/222 — indice « dernier email d'identifiants » sur échec de connexion
+import { buildLastCredentialHintBest } from './last-credential-hint';
 
 export type SessionPersistMeta = {
   ipAddress?: string;
@@ -165,15 +165,25 @@ export class AuthService {
 
       // ⭐ Recherche unifiée : accepte EMAIL ou MATRICULE comme identifiant.
       //    - Si l'identifiant contient '@' → recherche directe par email dans User
-      //    - Sinon → recherche par matricule dans Staff, puis Teacher, puis User (email).
+      //    - Sinon → recherche par matricule dans Staff ET Teacher (⭐ LOT 222 :
+      //      les DEUX candidats sont collectés, pas l'un à la place de l'autre),
+      //      puis User (email).
       //    ⭐ FIX: Le promoteur n'a pas de ligne Staff — on étend la recherche à
       //    Teacher (matricule) et User (email) pour qu'il puisse se connecter.
       const identifier = (loginDto.email || '').trim();
-      let userEmail: string | null = null;
+      // ⭐ LOT 222 — comptes candidats : un matricule peut résoudre vers deux
+      //    emails différents (Staff RH vs Teacher pédagogique) quand l'adresse
+      //    a été changée dans un seul des deux modules (dérive). On essaie le
+      //    mot de passe sur CHAQUE compte candidat : le premier qui correspond
+      //    gagne. Avant ce correctif, seule l'email Staff était tentée →
+      //    « Mot de passe incorrect. Dernier email envoyé le 10/09 à 10h49 »
+      //    (l'ANCIEN compte) alors que la régénération avait bien écrit le
+      //    NOUVEAU compte (cas réel Joseph CHALLA, CSP Mon Avenir Plus, 06/12).
+      const candidateEmails: string[] = [];
 
       if (identifier.includes('@')) {
         // C'est un email → recherche directe
-        userEmail = identifier.toLowerCase();
+        candidateEmails.push(identifier.toLowerCase());
       } else {
         // 1. Chercher dans Staff par matricule
         const staff = await this.prisma.staff.findFirst({
@@ -187,36 +197,35 @@ export class AuthService {
           select: { email: true },
         });
         if (staff?.email) {
-          userEmail = staff.email.trim().toLowerCase();
+          candidateEmails.push(staff.email.trim().toLowerCase());
         }
 
-        // 2. Chercher dans Teacher par matricule
-        //    ⭐ FIX : le modèle Teacher n'a PAS de champ userId (liaison par email).
-        //    L'ancien `select: { userId: true }` provoquait une erreur de validation
-        //    Prisma (champ inconnu) → crash 500 quand un identifiant matricule
-        //    matchait un Teacher sans ligne Staff. On résout désormais par email.
-        if (!userEmail) {
-          const teacher = await this.prisma.teacher.findFirst({
-            where: { matricule: { equals: identifier, mode: 'insensitive' } },
-            select: { email: true },
-          });
-          if (teacher?.email) {
-            userEmail = teacher.email.trim().toLowerCase();
+        // 2. Chercher dans Teacher par matricule — ⭐ LOT 222 : TOUJOURS (le
+        //    lookup n'était fait qu'en fallback du Staff) ; le modèle Teacher
+        //    n'a PAS de champ userId (liaison par email) → résolution par email.
+        const teacher = await this.prisma.teacher.findFirst({
+          where: { matricule: { equals: identifier, mode: 'insensitive' } },
+          select: { email: true },
+        });
+        if (teacher?.email) {
+          const em = teacher.email.trim().toLowerCase();
+          if (!candidateEmails.includes(em)) {
+            candidateEmails.push(em);
           }
         }
 
         // 3. ⭐ FIX PROMOTER: Chercher dans User par email (fallback)
-        if (!userEmail) {
+        if (candidateEmails.length === 0) {
           const userByEmail = await this.prisma.user.findFirst({
             where: { email: { equals: identifier, mode: 'insensitive' } },
             select: { email: true },
           });
           if (userByEmail?.email) {
-            userEmail = userByEmail.email.trim().toLowerCase();
+            candidateEmails.push(userByEmail.email.trim().toLowerCase());
           }
         }
 
-        if (!userEmail) {
+        if (candidateEmails.length === 0) {
           // ⭐ LOT 218 — message FR clair (l'UI affiche le message backend
           //    verbatim : il doit être compréhensible par l'école).
           throw new UnauthorizedException(
@@ -225,34 +234,38 @@ export class AuthService {
         }
       }
 
-      // Find user by email (résolu depuis l'identifiant direct ou via Staff)
-      // userEmail est garanti non-null ici (les branches ci-dessus throw si null)
-      const user = await this.usersService.findByEmail(userEmail!);
+      // ⭐ LOT 222 — essai du mot de passe sur chaque compte candidat.
+      const trimmedPassword = (loginDto.password || '').trim();
+      let user: any = null;
+      let anyCandidateUser: any = null;
+      for (const candidateEmail of candidateEmails) {
+        const candidate = await this.usersService.findByEmail(candidateEmail);
+        if (!candidate) continue;
+        if (!anyCandidateUser) anyCandidateUser = candidate;
+        if (!candidate.passwordHash) continue;
+        // ⭐ LOT 218 — TRIM du mot de passe saisi (copier-coller depuis l'email
+        //    d'identifiants ajoute souvent un espace final).
+        if (await bcrypt.compare(trimmedPassword, candidate.passwordHash)) {
+          user = candidate;
+          break;
+        }
+      }
       if (!user) {
+        if (!anyCandidateUser) {
+          throw new UnauthorizedException(
+            'Identifiants invalides. Vérifiez votre identifiant et votre mot de passe.',
+          );
+        }
+        // ⭐ LOT 220/222 — on indique la date/heure EXACTE du dernier email
+        //    d'identifiants reçu, parmi TOUS les comptes candidats (le plus
+        //    récent gagne — fin du hint obsolète pointant sur l'ancien compte).
+        const hint = await buildLastCredentialHintBest(this.prisma, candidateEmails);
         throw new UnauthorizedException(
-          'Identifiants invalides. Vérifiez votre identifiant et votre mot de passe.',
+          'Mot de passe incorrect.' +
+            (hint ||
+              ' Utilisez le mot de passe du DERNIER email d\'identifiants reçu.'),
         );
       }
-
-    // Verify password
-    // ⭐ LOT 218 — TRIM du mot de passe saisi : un copier-coller depuis l'email
-    //    d'identifiants ajoute souvent un espace/retour à la ligne final qui
-    //    faisait échouer bcrypt.compare (« mot de passe incorrect » injustifié).
-    const isPasswordValid = await bcrypt.compare(
-      (loginDto.password || '').trim(),
-      user.passwordHash,
-    );
-    if (!isPasswordValid) {
-      // ⭐ LOT 220 — on indique la date/heure EXACTE du dernier email
-      //    d'identifiants reçu : l'utilisateur qui a plusieurs emails
-      //    (renvois répétés) sait immédiatement lequel utiliser.
-      const hint = await buildLastCredentialHint(this.prisma, user.email);
-      throw new UnauthorizedException(
-        'Mot de passe incorrect.' +
-          (hint ||
-            ' Utilisez le mot de passe du DERNIER email d\'identifiants reçu.'),
-      );
-    }
 
     // Vérifier si l'utilisateur est PLATFORM_OWNER
     const isOwner = this.isPlatformOwner(user);
@@ -772,10 +785,13 @@ export class AuthService {
     //    date/heure du dernier email d'identifiants), alignés sur login()
     //    et les portails teacher/school.
     const identifier = (email || '').trim();
-    let userEmail: string | null = null;
+    // ⭐ LOT 222 — candidats Staff ET Teacher (parité avec login()) : l'email
+    //    du Staff RH et celui du Teacher pédagogique peuvent avoir dérivé ;
+    //    on essaie le mot de passe sur chaque compte candidat.
+    const candidateEmails: string[] = [];
 
     if (identifier.includes('@')) {
-      userEmail = identifier.toLowerCase();
+      candidateEmails.push(identifier.toLowerCase());
     } else {
       // 1. Chercher dans Staff par matricule (RH module staff)
       const staff = await this.prisma.staff.findFirst({
@@ -789,23 +805,20 @@ export class AuthService {
         select: { email: true },
       });
       if (staff?.email) {
-        userEmail = staff.email.trim().toLowerCase();
+        candidateEmails.push(staff.email.trim().toLowerCase());
       }
 
-      // 2. Chercher dans Teacher par matricule (enseignants)
-      //    ⭐ FIX (2026-10-19) : le modèle Teacher n'a PAS de champ userId
-      //    (liaison par email). L'ancien `select: { userId: true }` provoquait
-      //    une erreur de validation Prisma → crash du login PARENT par
-      //    téléphone (identifiant sans '@' → résolution par matricule →
-      //    teacher.findFirst invalide). On résout par email, exactement comme
-      //    dans login() (même correctif, appliqué au doublon de validateUser).
-      if (!userEmail) {
-        const teacher = await this.prisma.teacher.findFirst({
-          where: { matricule: { equals: identifier, mode: 'insensitive' } },
-          select: { email: true },
-        });
-        if (teacher?.email) {
-          userEmail = teacher.email.trim().toLowerCase();
+      // 2. Chercher dans Teacher par matricule (enseignants) — ⭐ LOT 222 :
+      //    TOUJOURS (plus seulement en fallback du Staff). Le modèle Teacher
+      //    n'a PAS de champ userId (liaison par email) → résolution par email.
+      const teacher = await this.prisma.teacher.findFirst({
+        where: { matricule: { equals: identifier, mode: 'insensitive' } },
+        select: { email: true },
+      });
+      if (teacher?.email) {
+        const em = teacher.email.trim().toLowerCase();
+        if (!candidateEmails.includes(em)) {
+          candidateEmails.push(em);
         }
       }
 
@@ -813,19 +826,19 @@ export class AuthService {
       //    (le promoteur n'a ni Staff ni Teacher — il est créé comme User lors de
       //    l'onboarding. Si l'identifiant ressemble à un email partiel, ou si le
       //    promoteur tape son email sans '@' par erreur, on le trouve quand même.)
-      if (!userEmail) {
+      if (candidateEmails.length === 0) {
         const userByEmail = await this.prisma.user.findFirst({
           where: { email: { equals: identifier, mode: 'insensitive' } },
           select: { email: true },
         });
         if (userByEmail?.email) {
-          userEmail = userByEmail.email.trim().toLowerCase();
+          candidateEmails.push(userByEmail.email.trim().toLowerCase());
         }
       }
 
       // 4. ⭐ Dernier recours: chercher dans User par matricule si on a ajouté
       //    une colonne matricule à User (futur). Pour l'instant, échec clair.
-      if (!userEmail) {
+      if (candidateEmails.length === 0) {
         // ⭐ LOT 220 — message FR explicite (fin du « Unauthorized » nu).
         throw new UnauthorizedException(
           'Identifiant introuvable. Vérifiez votre email ou votre matricule.',
@@ -833,19 +846,33 @@ export class AuthService {
       }
     }
 
-    const user = await this.usersService.findByEmail(userEmail!);
-    if (!user) {
-      throw new UnauthorizedException(
-        'Identifiants invalides. Vérifiez votre identifiant et votre mot de passe.',
-      );
+    // ⭐ LOT 222 — essai du mot de passe sur chaque compte candidat (le
+    //    premier dont le hash correspond gagne).
+    const trimmedPassword = (password || '').trim();
+    let user: any = null;
+    let anyCandidateUser: any = null;
+    for (const candidateEmail of candidateEmails) {
+      const candidate = await this.usersService.findByEmail(candidateEmail);
+      if (!candidate) continue;
+      if (!anyCandidateUser) anyCandidateUser = candidate;
+      if (!candidate.passwordHash) continue;
+      // ⭐ LOT 220 — TRIM (parité avec login() et les portails school/teacher) :
+      //    un copier-coller depuis l'email d'identifiants ajoute souvent un
+      //    espace/retour à la ligne final qui cassait bcrypt.compare.
+      if (await bcrypt.compare(trimmedPassword, candidate.passwordHash)) {
+        user = candidate;
+        break;
+      }
     }
-    // ⭐ LOT 220 — TRIM (parité avec login() et les portails school/teacher) :
-    //    un copier-coller depuis l'email d'identifiants ajoute souvent un
-    //    espace/retour à la ligne final qui cassait bcrypt.compare.
-    if (!(await bcrypt.compare((password || '').trim(), user.passwordHash))) {
-      // ⭐ LOT 220 — date/heure exacte du dernier email d'identifiants :
-      //    l'utilisateur qui a plusieurs emails de renvoi sait lequel utiliser.
-      const hint = await buildLastCredentialHint(this.prisma, user.email);
+    if (!user) {
+      if (!anyCandidateUser) {
+        throw new UnauthorizedException(
+          'Identifiants invalides. Vérifiez votre identifiant et votre mot de passe.',
+        );
+      }
+      // ⭐ LOT 220/222 — date/heure exacte du dernier email d'identifiants,
+      //    parmi TOUS les comptes candidats (le plus récent gagne).
+      const hint = await buildLastCredentialHintBest(this.prisma, candidateEmails);
       throw new UnauthorizedException(
         'Mot de passe incorrect.' +
           (hint ||

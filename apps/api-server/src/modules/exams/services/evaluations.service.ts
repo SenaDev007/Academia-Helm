@@ -229,7 +229,19 @@ export class EvaluationsService {
       academicYearId,
     };
 
-    if (filters.schoolLevelId) where.class = { schoolLevelId: filters.schoolLevelId };
+    // ⭐ LOT 222 — filtre NIVEAU DIFFÉRÉ : pour un enseignant (teacherId),
+    //    le périmètre est défini par SES AFFECTATIONS (classe × matière).
+    //    Le schoolLevelId envoyé par le portail est le niveau du PROFIL
+    //    teacher — qui peut diverger du niveau réel de ses classes (dérive
+    //    de données réelle : profil rattaché « Maternelle » alors que sa
+    //    classe CP A est « Primaire » → where.class.schoolLevelId excluait
+    //    TOUTES ses évaluations → onglet « Mes évaluations » vide, cas
+    //    Joseph CHALLA / CSP Mon Avenir Plus N'Dali, 2026-12-06).
+    //    Le filtre niveau ne s'applique donc qu'aux appelants SANS teacherId
+    //    résolu (direction, secrétariat, bulletins…) — voir en bas de la
+    //    méthode (applyLevelFilter).
+    const levelFilterWanted: string | null = filters.schoolLevelId || null;
+    let teacherScopeResolved = false;
     if (filters.classId) where.classId = filters.classId;
     // ⭐ Accepter les statuses séparés par virgule (ex: 'OPEN_FOR_GRADING,SUBMITTED')
     if (filters.status) {
@@ -269,6 +281,10 @@ export class EvaluationsService {
               select: { id: true },
             });
         if (teacher) {
+          // ⭐ LOT 222 — périmètre enseignant RÉSOLU : les affectations sont
+          //    autoritaires, le filtre niveau (schoolLevelId) est ignoré pour
+          //    cet appelant (voir le commentaire en tête de méthode).
+          teacherScopeResolved = true;
           // ⭐ Clarification utilisateur (2026-09-15) : l'enseignant SPÉCIALISÉ
           // (ex : Anglais / Informatique dans les écoles non bilingues) ne doit
           // voir, pour la saisie des notes, QUE les évaluations de SA matière —
@@ -404,6 +420,15 @@ export class EvaluationsService {
         // User non trouvé → peut-être que teacherId est déjà un Teacher.id
         where.teacherId = filters.teacherId;
       }
+    }
+
+    // ⭐ LOT 222 — application du filtre niveau DIFFÉRÉ : uniquement pour les
+    //    appelants SANS périmètre enseignant résolu (direction, secrétariat,
+    //    bulletins…). Pour un enseignant, SES affectations définissent déjà
+    //    les classes visibles — le niveau de son PROFIL ne doit pas pouvoir
+    //    masquer ses classes réelles (dérive Maternelle/Primaire, CHALLA).
+    if (levelFilterWanted && !teacherScopeResolved) {
+      where.class = { schoolLevelId: levelFilterWanted };
     }
     if (filters.evaluationTypeId) where.evaluationTypeId = filters.evaluationTypeId;
     // ⭐ 2026-10-01 — Filtre par piste linguistique sur l'ÉVALUATION (pas sur

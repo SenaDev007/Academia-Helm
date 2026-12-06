@@ -174,14 +174,17 @@ export default function TeacherExamsPage() {
         academicYearId: academicYear.id,
         teacherId: resolvedTeacherId || user?.id,
       };
-      // ⭐ lot 221 (fix « Mes évaluations vide ») : ne PAS envoyer l'UUID de la
-      //    table education_levels (schoolLevel.id) — evaluations filtrait via
-      //    where.class.schoolLevelId qui référence la table school_levels ⇒
-      //    l'UUID ne matchait AUCUNE classe ⇒ 0 évaluation affichée.
-      //    On envoie schoolLevel.schoolLevelId (UUID school_levels, mappé par
-      //    /api/school-levels) ; absent ⇒ pas de filtre (aucun écran vide).
-      const slSchoolLevelId = (schoolLevel as any)?.schoolLevelId || null;
-      if (slSchoolLevelId && slSchoolLevelId !== 'ALL') params.schoolLevelId = slSchoolLevelId;
+      // ⭐ lot 221 : ne PAS envoyer l'UUID de la table education_levels —
+      //    evaluations filtrait via where.class.schoolLevelId (table
+      //    school_levels) ⇒ UUID sans correspondance ⇒ 0 évaluation.
+      // ⭐ lot 222 : ne PLUS envoyer schoolLevelId DU TOUT sur le portail
+      //    enseignant. Le teacherId est le périmètre autoritaire (ses
+      //    affectations classe × matière) ; le schoolLevelId du contexte
+      //    est le niveau du PROFIL teacher, qui peut diverger du niveau
+      //    réel de ses classes (cas réel : profil « Maternelle », classe
+      //    CP A « Primaire » ⇒ toutes les évaluations filtrées ⇒ onglet
+      //    « Mes évaluations » vide). Le backend ignore désormais aussi ce
+      //    filtre quand un teacherId résout (double ceinture).
       const res = await institutionalExamsService.getEvaluations(params);
       setEvaluations(Array.isArray(res) ? res : []);
     } catch (err) {
@@ -190,7 +193,7 @@ export default function TeacherExamsPage() {
     } finally {
       setLoading(false);
     }
-  }, [academicYear?.id, schoolLevel?.id, user?.id, resolvedTeacherId]);
+  }, [academicYear?.id, user?.id, resolvedTeacherId]);
 
   useEffect(() => { loadEvaluations(); }, [loadEvaluations]);
 
@@ -495,9 +498,12 @@ function TeacherGradingSheet({
         // Construire la map evaluationId → subjectId
         const evalToSubject = new Map<string, string>();
         try {
+          // ⭐ lot 222 — filtrer par CLASSID (et non schoolLevelId : un classId
+          //    dans le slot schoolLevelId ne matche AUCUN niveau → liste vide
+          //    → résolution des matières dégradée au fallback par ordre).
           const evalsRes = await institutionalExamsService.getEvaluations({
             academicYearId,
-            schoolLevelId: group.classId,
+            classId: group.classId,
           });
           const evalsWithSubject = (Array.isArray(evalsRes) ? evalsRes : []).filter(
             (ev: Evaluation) => group.evaluationIds.includes(ev.id)
@@ -639,9 +645,12 @@ function TeacherGradingSheet({
       // Refetch evaluations pour résoudre evaluationId → subjectId
       let evalsWithSubject: Evaluation[] = [];
       try {
+        // ⭐ lot 222 — CLASSID (et non schoolLevelId : un classId dans le slot
+        //    schoolLevelId → 0 évaluation → subjectId manquant à la
+        //    sauvegarde des notes).
         const evalsRes = await institutionalExamsService.getEvaluations({
           academicYearId,
-          schoolLevelId: group.classId,
+          classId: group.classId,
         });
         evalsWithSubject = (Array.isArray(evalsRes) ? evalsRes : []).filter(
           (e: Evaluation) => group.evaluationIds.includes(e.id)

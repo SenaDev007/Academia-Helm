@@ -308,20 +308,34 @@ export class StaffPrismaService {
             orderBy: { createdAt: 'asc' },
           });
           if (promoterUser) {
-            const promoted = await this.prisma.staff.create({
-              data: {
-                tenantId,
-                firstName: promoterUser.firstName || 'Promoteur',
-                lastName: promoterUser.lastName || '',
-                email: promoterUser.email,
-                phone: promoterUser.phone || null,
-                roleType: 'PROMOTEUR',
-                position: 'Promoteur / Fondateur',
-                status: 'ACTIVE',
-              },
-              select: { id: true },
-            });
-            this.logger.log(`Fiche Staff PROMOTEUR créée automatiquement (${promoted.id}) pour le tenant ${tenantId}`);
+            // employeeNumber est REQUIS et UNIQUE : code déterministe + repli
+            // aléatoire en cas de collision (jamais bloquant).
+            const base = `PROM-${String(tenantId).slice(0, 8).toUpperCase()}`;
+            let promoted: { id: string } | null = null;
+            for (const suffix of ['-0001', `-${Date.now().toString(36).toUpperCase()}`, `-${Math.random().toString(36).slice(2, 8).toUpperCase()}`]) {
+              try {
+                promoted = await this.prisma.staff.create({
+                  data: {
+                    tenantId,
+                    employeeNumber: `${base}${suffix}`,
+                    firstName: promoterUser.firstName || 'Promoteur',
+                    lastName: promoterUser.lastName || '',
+                    email: promoterUser.email,
+                    phone: promoterUser.phone || null,
+                    roleType: 'PROMOTEUR',
+                    position: 'Promoteur / Fondateur',
+                    status: 'ACTIVE',
+                  },
+                  select: { id: true },
+                });
+                break;
+              } catch (e: any) {
+                if (!String(e?.message || '').includes('Unique constraint')) throw e;
+              }
+            }
+            if (promoted) {
+              this.logger.log(`Fiche Staff PROMOTEUR créée automatiquement (${promoted.id}) pour le tenant ${tenantId}`);
+            }
           }
         }
       } catch (err) {

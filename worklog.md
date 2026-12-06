@@ -16044,3 +16044,13 @@ Stage Summary:
 - ✅ RH : liste de postes conforme, Directeur/Directrice selon le sexe, promoteur présent dans le personnel (auto-création de sa fiche).
 - ✅ WhatsApp Cloud : l'école paramètre l'envoi Cloud prioritaire sur le lien, le reçu part automatiquement à l'encaissement si le quota le permet, l'envoi groupé écarte les parents sans numéro et refuse avec proposition du lien si le quota est insuffisant, et l'abonnement se souscrit/renouvelle en ESPÈCES avec code OTP envoyé sur le compte Academia Helm.
 - ⏳ Après déploiement : E2E prod (tenant de recette) — préférences, OTP espèces (code lu dans EmailLog), refus groupé sans plan, puis activation plan → envoi groupé en simulation.
+
+---
+Task ID: 225-bis (fix E2E)
+Task: Auto-création fiche promoteur silencieusement échouée — employeeNumber REQUIS et UNIQUE (schéma Staff) absent du create → violation Prisma avalée par le best-effort.
+
+Work Log:
+- FIX staff-prisma.service findAllStaff : employeeNumber déterministe « PROM-{tenantId 8} » + replis de collision (timestamp, aléatoire) — jamais bloquant pour la liste.
+
+Stage Summary:
+- ✅ La fiche Staff du promoteur est désormais réellement créée à la première ouverture de RH > Administration (exigence « son nom doit figurer parmi le personnel »).

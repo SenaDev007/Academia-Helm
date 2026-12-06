@@ -16091,3 +16091,16 @@ Work Log:
 
 Stage Summary:
 - ✅ Le build Vercel peut enfin réussir : le bundle livré contiendra l'onglet WhatsApp COMPLET + tous les correctifs web des lots 222-225 (jamais déployés).
+
+---
+Task ID: 225-septies (vérification finale en production)
+Task: Vérification agent-browser du déploiement web réparé (dpl_vJNadEMgBetirSLEK81yP1nNf5Nz).
+
+Work Log:
+- Page Paramètres : les 11 onglets s'affichent (fin de « Erreur du module » présente depuis le lot 224).
+- Onglet WhatsApp vérifié visuellement : bandeau « Aucun plan WhatsApp actif » + section « Mode d'envoi WhatsApp » (toggle « Envoi par API WhatsApp Cloud (prioritaire) » + toggle « Envoi automatique du reçu à chaque encaissement ») + 4 plans (Départ 2 500/300, Standard 5 500/800, Établissement 14 000/2 500, Réseau 40 000/8 000) avec boutons « Activer (espèces + code) » + recharge 500 crédits/4 000 FCFA.
+- Modal d'abonnement vérifié : « Avez-vous payé en espèces auprès de YEHI OR Tech ?… Procédure (4 étapes) » — le code OTP est envoyé sur le compte Academia Helm.
+- API : 1.0.94 (commit 2fa9eae). E2E API 12/12 TOUT OK (lot 225-quater).
+
+Stage Summary:
+- ✅ LOT 225 entièrement déployé et vérifié (API + web) : anomalies enseignants finies + data-fix 2 648 évaluations, RH postes/directrice/promoteur, WhatsApp Cloud (préférences, reçu auto, envoi groupé, abonnement espèces+OTP), FedaPay partout, page Paramètres réparée.

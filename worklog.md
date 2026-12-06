@@ -16067,3 +16067,15 @@ Work Log:
 Stage Summary:
 - ✅ LOT 225 déployé et VÉRIFIÉ EN PRODUCTION (12/12) — versions 1.0.93 (API) / 1.0.85 (web).
 - ⏳ Validation humaine attendue : (1) Paramètres → WhatsApp : section « Mode d'envoi » (2 toggles), souscription en espèces + code OTP réel reçu sur s.akpovitohou@gmail.com ; (2) bulletins : bouton « Envoi groupé WhatsApp (API) » + modal des élèves écartés ; (3) encaissement avec « envoi automatique du reçu » activé → message WhatsApp automatique au parent ; (4) enseignant CP A : préparation d'examens + examens et notes sur SA classe, registre d'appel → évaluation mensuelle octobre.
+
+---
+Task ID: 225-quinquies (CRITIQUE — réparation production)
+Task: Vérification agent-browser en production → page Paramètres ENTIÈREMENT CASSÉE depuis le lot 224 : « ReferenceError: WhatsappSettingsTab is not defined » (Module Error Boundary → « Erreur du module ») — le composant était RENDU à settings/page.tsx:5863 mais JAMAIS importé.
+
+Work Log:
+- Reproduit via agent-browser (recette.promoteur2, /app/settings) : erreur console ReferenceError + Error Boundary.
+- FIX : import manquant ajouté dans settings/page.tsx (import WhatsappSettingsTab from '@/components/settings/WhatsappSettingsTab').
+- Versions 1.0.94 (API) / 1.0.86 (web).
+
+Stage Summary:
+- ✅ La page Paramètres de TOUTES les écoles redevient fonctionnelle (cassée depuis le déploiement 1.0.90 du lot 224).

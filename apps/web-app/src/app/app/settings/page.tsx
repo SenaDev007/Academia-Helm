@@ -36,6 +36,10 @@ import StampDesigner from '@/components/settings/StampDesigner';
 import SchoolCalendarConfigSection from '@/components/settings/SchoolCalendarConfigSection';
 // ⭐ Tâche 181 — onglet E-mail (envoi via le Gmail de chaque école)
 import { SchoolEmailTab } from '@/components/settings/SchoolEmailTab';
+// ⭐ LOT 225 — onglet WhatsApp (l'import manquait depuis le lot 224 →
+// « ReferenceError: WhatsappSettingsTab is not defined » → Erreur du module
+// sur TOUTE la page Paramètres en production).
+import WhatsappSettingsTab from '@/components/settings/WhatsappSettingsTab';
 import { PaymentsSettingsSection } from '@/components/settings/fedapay/PaymentsSettingsSection';
 import { useAppSession } from '@/contexts/AppSessionContext';
 import * as settingsService from '@/services/settings.service';

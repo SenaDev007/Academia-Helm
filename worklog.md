@@ -16054,3 +16054,16 @@ Work Log:
 
 Stage Summary:
 - ✅ La fiche Staff du promoteur est désormais réellement créée à la première ouverture de RH > Administration (exigence « son nom doit figurer parmi le personnel »).
+
+---
+Task ID: 225-quater (E2E prod TOUT OK)
+Task: Déploiement + vérification E2E du lot 225 en production (tenant de recette uniquement).
+
+Work Log:
+- Déploiements successifs : 1.0.91 (lot 225), 1.0.92 (employeeNumber promoteur), 1.0.93 (User n'a pas de champ phone — select Prisma invalide qui faisait échouer silencieusement l'auto-création de la fiche promoteur). Migration 20261206110000 appliquée sur Neon AVANT chaque déploiement (idempotente).
+- E2E scripts/e2e_lot225.py — 12/12 TOUT OK : /health 1.0.93 ; GET/POST preferences (cloudPreferred=true, autoSendReceipts=false par défaut) ; plan Départ trouvé ; demande OTP espèces → référence CASH-* + code 6 chiffres envoyé au compte Academia Helm (Resend, non journalisé — même pattern que l'OTP bilingue) ; vérification code → plan ACTIVE avec 400 crédits (300 Départ + 100 bienvenue) ; MAUVAIS code → 400 « 4 tentative(s) restante(s) » ; envoi groupé classe réelle → STARTED avec 0 démarrés et 3 élèves ÉCARTÉS (aucun numéro WhatsApp configuré — comportement exact demandé) ; fiche Staff PROMOTEUR auto-créée (14 membres au lieu de 13) ; nettoyage complet des lignes de recette.
+- Data-fix évaluations vérifié en prod : CP A → 9/9 évaluations de Joseph CHALLA (titulaire), CP B → BA-BONRE, CP C → BAGOU ; 0 évaluation MAT/PRIM stampée à un enseignant non affecté à la section (toutes écoles).
+
+Stage Summary:
+- ✅ LOT 225 déployé et VÉRIFIÉ EN PRODUCTION (12/12) — versions 1.0.93 (API) / 1.0.85 (web).
+- ⏳ Validation humaine attendue : (1) Paramètres → WhatsApp : section « Mode d'envoi » (2 toggles), souscription en espèces + code OTP réel reçu sur s.akpovitohou@gmail.com ; (2) bulletins : bouton « Envoi groupé WhatsApp (API) » + modal des élèves écartés ; (3) encaissement avec « envoi automatique du reçu » activé → message WhatsApp automatique au parent ; (4) enseignant CP A : préparation d'examens + examens et notes sur SA classe, registre d'appel → évaluation mensuelle octobre.

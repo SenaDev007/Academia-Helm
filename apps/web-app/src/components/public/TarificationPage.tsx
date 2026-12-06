@@ -26,11 +26,12 @@ import {
   Languages,
   Sparkles,
   Loader2,
-  MessageSquare,
   Mail,
   Phone,
   ExternalLink,
 } from 'lucide-react';
+// ⭐ Logo WhatsApp officiel (SVG inline) — carte tarification WhatsApp
+import { WhatsAppIcon } from '@/components/finance/OfficialIcons';
 import { motion } from 'framer-motion';
 import { Footer2 } from '@/components/ui/footer-2';
 
@@ -242,7 +243,7 @@ export default function TarificationPage() {
               <div className="bg-white rounded-2xl p-6 border-2 border-emerald-200 shadow-sm">
                 <div className="flex items-center gap-3 mb-3">
                   <div className="w-10 h-10 rounded-xl bg-emerald-100 flex items-center justify-center">
-                    <MessageSquare className="w-5 h-5 text-emerald-600" strokeWidth={2.5} />
+                    <WhatsAppIcon className="w-5 h-5" />
                   </div>
                   <h3 className="font-black text-[#0b2f73]">WhatsApp</h3>
                 </div>

@@ -17,10 +17,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+// ⭐ Logo WhatsApp officiel (SVG inline) — relances prospects WhatsApp
+import { WhatsAppIcon } from "@/components/finance/OfficialIcons";
 import {
   Users,
   Mail,
-  MessageCircle,
   Search,
   Loader2,
   RefreshCw,
@@ -375,7 +376,7 @@ function ProspectRow({
             <span className="truncate" title={prospect.email}>{prospect.email}</span>
           </span>
           <span className="inline-flex items-center gap-1.5 truncate">
-            <MessageCircle className="h-3.5 w-3.5 shrink-0 text-[#198754]" />
+            <WhatsAppIcon className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate" title={formatPhone(prospect.phoneNumber)}>
               {formatPhone(prospect.phoneNumber)}
             </span>
@@ -404,7 +405,7 @@ function ProspectRow({
               }}
               className="gap-1.5 text-xs bg-[#198754] hover:bg-[#198754]/90 text-white"
             >
-              <MessageCircle className="h-3.5 w-3.5" />
+              <WhatsAppIcon className="h-3.5 w-3.5" fill="currentColor" />
               WhatsApp
             </Button>
           ) : (
@@ -605,7 +606,7 @@ function ContactModal({
                       className="gap-1.5 bg-[#198754] hover:bg-[#198754]/90 text-white"
                       size="sm"
                     >
-                      <MessageCircle className="h-4 w-4" />
+                      <WhatsAppIcon className="h-4 w-4" fill="currentColor" />
                       Ouvrir WhatsApp
                     </Button>
                   )}

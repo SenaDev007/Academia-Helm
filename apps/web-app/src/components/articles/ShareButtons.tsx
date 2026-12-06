@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+// ⭐ Logo WhatsApp officiel — source unique : components/finance/OfficialIcons
+import { WhatsAppIcon } from '@/components/finance/OfficialIcons';
 
 interface ShareButtonsProps {
   url: string;
@@ -23,12 +25,9 @@ function IconLinkedIn(props: { className?: string }) {
   );
 }
 
+// ⭐ Logo WhatsApp officiel (via la source unique OfficialIcons) — couleur du parent
 function IconWhatsApp(props: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className={props.className} fill="currentColor">
-      <path d="M12.04 2C6.54 2 2.07 6.47 2.07 11.97c0 1.94.56 3.83 1.62 5.46L2 22l4.71-1.65a9.9 9.9 0 0 0 5.33 1.55h.01c5.5 0 9.97-4.47 9.97-9.97S17.54 2 12.04 2Zm5.78 14.1c-.24.69-1.4 1.34-1.94 1.42-.5.08-1.14.12-1.84-.11-.42-.14-.95-.31-1.64-.61-2.88-1.25-4.75-4.15-4.9-4.35-.15-.2-1.17-1.56-1.17-2.98 0-1.42.74-2.12 1.01-2.41.27-.29.59-.36.79-.36h.57c.18 0 .42-.07.66.5.24.58.82 2.02.89 2.17.07.15.12.32.02.52-.1.2-.15.32-.3.49-.15.17-.32.38-.46.5-.15.12-.3.25-.13.5.17.25.77 1.27 1.65 2.06 1.14 1.02 2.1 1.34 2.35 1.49.25.15.4.12.55-.07.15-.2.64-.75.81-1.01.17-.25.34-.21.57-.12.23.09 1.47.69 1.72.82.25.12.42.18.49.28.07.1.07.59-.17 1.28Z" />
-    </svg>
-  );
+  return <WhatsAppIcon className={props.className} fill="currentColor" />;
 }
 
 function IconX(props: { className?: string }) {

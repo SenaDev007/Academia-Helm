@@ -43,8 +43,10 @@ import {
   Quote, FileText, Sparkles, LogIn,
   Building2, GraduationCap, Users, Globe, ArrowRight, Star, Images,
   CheckCircle2, Award, BookOpen, Microscope, Palette, Trophy, Languages,
-  Baby, School, Library, Clock, Send, Image as ImageIcon, MessageCircle,
+  Baby, School, Library, Clock, Send, Image as ImageIcon,
 } from 'lucide-react';
+// ⭐ Logo WhatsApp officiel (SVG inline) — coordonnées WhatsApp site institutionnel
+import { WhatsAppIcon } from '@/components/finance/OfficialIcons';
 import { motion, AnimatePresence } from 'framer-motion';
 import Image from 'next/image';
 import LogoCircle from '@/components/ui/LogoCircle';
@@ -2317,7 +2319,7 @@ export default function InstitutionalWebsite({ schoolInfo, subdomain }: Props) {
                   {contactWhatsapp && (
                     <li className="flex items-start gap-3">
                       <div className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0" style={{ background: `#25D36618` }}>
-                        <MessageCircle className="w-4 h-4" style={{ color: '#128C7E' }} />
+                        <WhatsAppIcon className="w-4 h-4" fill="#128C7E" />
                       </div>
                       <div>
                         <p className="text-xs text-slate-500 uppercase tracking-wider">WhatsApp</p>

@@ -32,9 +32,11 @@ import { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
 import {
   CreditCard, CheckCircle2, AlertTriangle, Lock, Clock, Loader2,
-  ArrowRight, Zap, Languages, MessageCircle, RefreshCw, Building2,
+  ArrowRight, Zap, Languages, RefreshCw, Building2,
   ShieldCheck, CalendarDays, XCircle, Info,
 } from 'lucide-react';
+// ⭐ Logo WhatsApp officiel (SVG inline) — carte tarification communications
+import { WhatsAppIcon } from '@/components/finance/OfficialIcons';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -459,7 +461,7 @@ export default function HelmConnectBilling({
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <div className="flex items-center gap-2 mb-2">
-            <MessageCircle className="w-4 h-4 text-emerald-600" />
+            <WhatsAppIcon className="w-4 h-4" />
             <h4 className="text-sm font-bold text-slate-800">Communications</h4>
           </div>
           <ul className="space-y-1.5 text-xs text-slate-600">

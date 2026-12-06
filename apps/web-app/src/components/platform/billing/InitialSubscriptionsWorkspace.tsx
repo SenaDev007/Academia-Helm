@@ -12,11 +12,12 @@ import {
   Loader2,
   AlertCircle,
   Mail,
-  MessageSquare,
   Eye,
   X,
   Check,
 } from 'lucide-react';
+// ⭐ Logo WhatsApp officiel (SVG inline) — envoi des factures par WhatsApp
+import { WhatsAppIcon } from '@/components/finance/OfficialIcons';
 import { formatCurrency } from '@/lib/utils';
 import { usePlatformData } from '@/hooks/usePlatformData';
 import { PlatformLoading, PlatformError, PlatformEmpty } from '../PlatformStates';
@@ -556,7 +557,7 @@ export default function InitialSubscriptionsWorkspace() {
                                     onClick={() => openWhatsApp(sub)}
                                     className="flex items-center gap-2 w-full px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 transition-colors text-left"
                                   >
-                                    <MessageSquare className="w-4 h-4 text-slate-500" />
+                                    <WhatsAppIcon className="w-4 h-4" />
                                     Envoyer par WhatsApp
                                   </button>
                                   <button
@@ -749,7 +750,7 @@ export default function InitialSubscriptionsWorkspace() {
             <div className="flex items-center justify-between p-6 border-b border-slate-100">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 bg-emerald-50 text-emerald-600 rounded-xl flex items-center justify-center">
-                  <MessageSquare className="w-5 h-5" />
+                  <WhatsAppIcon className="w-5 h-5" />
                 </div>
                 <h2 className="text-lg font-bold text-blue-900">Envoyer par WhatsApp</h2>
               </div>
@@ -802,7 +803,7 @@ export default function InitialSubscriptionsWorkspace() {
                   disabled={waSubmitting}
                   className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed rounded-lg text-sm font-semibold text-white shadow-md transition-all"
                 >
-                  {waSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <MessageSquare className="w-4 h-4" />}
+                  {waSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <WhatsAppIcon className="w-4 h-4" fill="currentColor" />}
                   Envoyer
                 </button>
               </div>

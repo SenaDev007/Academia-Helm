@@ -31,8 +31,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
-  Eye, Download, Clock, MoreVertical, Mail, MessageSquare, Smartphone,
+  Eye, Download, Clock, MoreVertical, Mail, Smartphone,
 } from "lucide-react";
+// ⭐ Logo WhatsApp officiel (SVG inline) — boutons d'envoi des reçus
+import { WhatsAppIcon } from "@/components/finance/OfficialIcons";
 import { toast } from "sonner";
 import { financeService } from "@/services/finance.service";
 import { cn } from "@/lib/utils";
@@ -304,7 +306,7 @@ export function ParentPaymentHistory({
                         }
                         title="Envoyer par WhatsApp"
                       >
-                        <MessageSquare className="h-3.5 w-3.5 text-slate-600" />
+                        <WhatsAppIcon className="h-3.5 w-3.5" />
                       </Button>
                       {whatsappMenuId === t.id && (
                         <div className="absolute right-0 top-8 z-50 bg-white rounded-lg shadow-xl border border-slate-200 py-1 min-w-[180px]">
@@ -312,14 +314,14 @@ export function ParentPaymentHistory({
                             className="w-full text-left px-3 py-2 text-xs hover:bg-emerald-50 flex items-center gap-2"
                             onClick={() => handleWhatsAppLink(t)}
                           >
-                            <MessageSquare className="h-3.5 w-3.5" />
+                            <WhatsAppIcon className="h-3.5 w-3.5" />
                             Envoi rapide (lien)
                           </button>
                           <button
                             className="w-full text-left px-3 py-2 text-xs hover:bg-indigo-50 flex items-center gap-2"
                             onClick={() => handleWhatsAppAuto(t)}
                           >
-                            <MessageSquare className="h-3.5 w-3.5 opacity-60" />
+                            <WhatsAppIcon className="h-3.5 w-3.5 opacity-60" />
                             Envoi auto (API)
                           </button>
                         </div>

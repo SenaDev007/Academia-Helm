@@ -23,7 +23,7 @@ import { useSettingsBootstrapQuery } from '@/hooks/useSettingsBootstrapQuery';
 import { useSearchParams, usePathname, useRouter } from 'next/navigation';
 import NextImage from 'next/image';
 import {
-  Globe, Shield, Brain, MessageSquare, MessageCircle, CloudOff, History,
+  Globe, Shield, Brain, CloudOff, History,
   ToggleLeft, ToggleRight, Stamp, GraduationCap, Languages,
   Bell, Users, Calendar, Save, Loader2, CheckCircle, AlertCircle,
   Mail, UserCog, Lock, Key, Smartphone, CreditCard, Receipt, RefreshCw,
@@ -31,6 +31,8 @@ import {
   Pencil, CopyPlus, Layers, Wallet, Plus, X, Trash2,
   GitMerge, Split, Info, Clock, Building2
 } from 'lucide-react';
+// ⭐ Icône WhatsApp officielle (logo SVG inline, vert #25D366) — onglet WhatsApp
+import { WhatsAppIcon } from '@/components/finance/OfficialIcons';
 import { ModuleHeader } from '@/components/modules/blueprint';
 import StampDesigner from '@/components/settings/StampDesigner';
 import SchoolCalendarConfigSection from '@/components/settings/SchoolCalendarConfigSection';
@@ -2792,7 +2794,7 @@ export default function SettingsPage() {
     // ⭐ Tâche 181 — onglet E-mail (juste après Rôles, permission PARAMETRES:email)
     ...(canAccessSchoolEmail ? [{ id: 'email' as TabId, label: 'E-mail', icon: Mail }] : []),
     // ⭐ CDC YEHI OR Tech — onglet WhatsApp juste après l'onglet E-mail (§4)
-    ...(canAccessWhatsapp ? [{ id: 'whatsapp' as TabId, label: 'WhatsApp', icon: MessageCircle }] : []),
+    ...(canAccessWhatsapp ? [{ id: 'whatsapp' as TabId, label: 'WhatsApp', icon: WhatsAppIcon }] : []),
     { id: 'billing' as TabId, label: 'Facturation', icon: CreditCard },
     { id: 'security' as TabId, label: 'Sécurité', icon: Shield },
     // ⭐ Onglet Cachets supprimé — fusionné dans "Administration et Cachets"

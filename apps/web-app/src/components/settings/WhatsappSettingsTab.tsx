@@ -31,12 +31,14 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   Loader2, RefreshCw, CheckCircle2, AlertTriangle, XCircle, Clock,
-  MessageCircle, BatteryFull, BatteryLow, BatteryCharging, Ban, Undo2,
+  BatteryFull, BatteryLow, BatteryCharging, Ban, Undo2,
   // ⭐ LOT 225 — MailFallback n'existe pas dans lucide-react 0.542 (le build
   //    Vercel échouait sur ce symbole depuis le lot 224 → page Paramètres
   //    inaccessible en production) — remplacé par Mail.
   Mail, Users, FileText, Smartphone, BadgeCheck, Info, Coins,
 } from "lucide-react";
+// ⭐ Logo WhatsApp officiel (SVG inline) — aucune icône générique lucide
+import { WhatsAppIcon } from "@/components/finance/OfficialIcons";
 import { toast } from "sonner";
 import * as settingsService from "@/services/settings.service";
 import { useAppSession } from "@/contexts/AppSessionContext";
@@ -381,7 +383,7 @@ export default function WhatsappSettingsTab() {
       {/* ─── 2-bis. Mode d'envoi (LOT 225 — exigence promoteur) ─── */}
       <div className="bg-white border border-slate-200 rounded-xl p-4">
         <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-2 mb-1">
-          <MessageCircle className="w-4 h-4 text-emerald-600" /> Mode d&apos;envoi WhatsApp
+          <WhatsAppIcon className="w-4 h-4" /> Mode d&apos;envoi WhatsApp
         </h3>
         <p className="text-xs text-slate-500 mb-3">
           Paramétrez comment l&apos;école envoie ses messages WhatsApp. L&apos;envoi par

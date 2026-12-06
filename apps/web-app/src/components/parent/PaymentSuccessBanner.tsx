@@ -26,11 +26,11 @@
 
 import { useState } from "react";
 import {
-  CheckCircle2, Download, Mail, MessageSquare, X,
+  CheckCircle2, Download, Mail, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { financeService } from "@/services/finance.service";
-import { HelmConnectIcon } from "@/components/finance/OfficialIcons";
+import { HelmConnectIcon, WhatsAppIcon } from "@/components/finance/OfficialIcons";
 
 interface PaymentSuccessBannerProps {
   /** ID de la FinanceTransaction créée */
@@ -164,7 +164,7 @@ export function PaymentSuccessBanner({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-400 bg-slate-50 border border-slate-200 rounded-lg cursor-not-allowed opacity-50"
                 title="WhatsApp désactivé — utilisez Helm Connect"
               >
-                <MessageSquare className="h-3.5 w-3.5 grayscale" />
+                <WhatsAppIcon className="h-3.5 w-3.5 grayscale" />
                 WhatsApp
               </button>
               {/* ⭐ Helm Connect — REPLACES SMS */}

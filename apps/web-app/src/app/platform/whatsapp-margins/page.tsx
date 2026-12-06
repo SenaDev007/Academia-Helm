@@ -19,7 +19,9 @@
  */
 
 import { useState, useMemo } from 'react';
-import { Loader2, RefreshCw, Download, AlertTriangle, CloudCog } from 'lucide-react';
+import { Loader2, RefreshCw, Download, AlertTriangle } from 'lucide-react';
+// ⭐ Logo WhatsApp officiel (SVG inline) — page Marges WhatsApp
+import { WhatsAppIcon } from '@/components/finance/OfficialIcons';
 import { usePlatformData } from '@/hooks/usePlatformData';
 
 interface MarginRow {
@@ -80,7 +82,7 @@ export default function WhatsappMarginsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <CloudCog className="w-5 h-5 text-sky-600" /> Marges WhatsApp — données internes YEHI OR Tech
+            <WhatsAppIcon className="w-5 h-5" /> Marges WhatsApp — données internes YEHI OR Tech
           </h1>
           <p className="text-sm text-slate-500 mt-1">
             Coût Meta estimé, revenus confirmés (espèces + OTP) et marge brute par école. Jamais exposé aux écoles ni au site public (CDC §16.4).

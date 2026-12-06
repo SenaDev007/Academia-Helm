@@ -115,12 +115,37 @@ export class TeacherPortalAuthService {
     //    users.passwordHash (realm écoles/patronat) n'est JAMAIS comparé ici,
     //    sauf rétro-compatibilité pour les comptes enseignants créés AVANT
     //    l'isolation (bascule douce vers le credential isolé).
+    // ⭐ LOT 223 — AUTO-GUÉRISON DE DIVERGENCE : si la ligne credential existe
+    //    mais refuse le mot de passe alors que users.passwordHash (realm
+    //    école/RH) l'ACCEPTE, le realm enseignant est obsolète (mots de passe
+    //    écrits par la RH/la réinitialisation avant la convergence LOT 223).
+    //    On aligne le realm sur le hash actif ET on laisse la connexion
+    //    réussir : un enseignant qui connaît le mot de passe ACTIF de son
+    //    compte doit pouvoir se connecter — le système ne peut plus se
+    //    contredire lui-même (« mot de passe incorrect » alors que la
+    //    régénération vient de l'envoyer). Journalisé pour traçabilité.
     const credential = await this.prisma.teacherPortalCredential.findUnique({
       where: { userId: user.id },
     });
     let isPasswordValid = false;
     if (credential) {
       isPasswordValid = await bcrypt.compare(dto.password, credential.passwordHash);
+      if (!isPasswordValid && user.passwordHash) {
+        const matchesActiveUserHash = await bcrypt.compare(dto.password, user.passwordHash);
+        if (matchesActiveUserHash) {
+          await this.prisma.teacherPortalCredential
+            .update({
+              where: { userId: user.id },
+              data: { passwordHash: user.passwordHash, email: user.email },
+            })
+            .catch(() => undefined);
+          isPasswordValid = true;
+          this.logger.warn(
+            `🔧 Realm enseignant resynchronisé au login pour ${user.email} ` +
+            `(hash credential obsolète ≠ hash actif users — convergence LOT 223)`,
+          );
+        }
+      }
     } else if (user.passwordHash) {
       isPasswordValid = await bcrypt.compare(dto.password, user.passwordHash);
       if (isPasswordValid) {
@@ -440,7 +465,14 @@ export class TeacherPortalAuthService {
 
     await this.prisma.user.update({
       where: { id: user.id },
-      data: { lastLogin: new Date() },
+      data: {
+        lastLogin: new Date(),
+        // ⭐ LOT 223 — purge du mot de passe temporaire RH après une connexion
+        //    réussie (même sémantique que les portails école/plateforme via
+        //    usersRepository.updateLastLogin) : le compte est « utilisé », un
+        //    futur renvoi d'identifiants RH regénérera un nouveau mot de passe.
+        tempPassword: null,
+      },
     });
 
     // Périmètre serveur (Rôles × Pistes × Niveaux) — même contrat que loginTeacher

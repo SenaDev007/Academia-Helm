@@ -14,6 +14,7 @@
  */
 
 import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
+import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../database/prisma.service';
 import { StaffMatriculeService } from './staff-matricule.service';
 import { StorageService } from '../common/services/storage.service';
@@ -2139,6 +2140,212 @@ export class StaffPrismaService {
     emailSent?: boolean;
   }> {
     return this.credentialService.generateOrRegenerateCredentials(staffId, tenantId, triggeredByUserId);
+  }
+
+  /**
+   * ⭐ LOT 223 — DIAGNOSTIC DE CONNEXION D'UN PERSONNEL (LECTURE SEULE).
+   *
+   * Répond en un appel à la question de la direction :
+   * « Pourquoi M. X n'arrive-t-il pas à se connecter ? » — sans deviner.
+   *
+   * Pour chaque chemin de connexion RÉEL de l'application, le diagnostic
+   * reporte l'état des données qui décident du succès/échec :
+   *   - Portail École (email) : compte actif rattaché à l'établissement ?
+   *   - Portail Enseignant (matricule) : profil Teacher actif ? compte(s)
+   *     candidat(s) (teacher.email / staff.email) présents et actifs ?
+   *   - Espace enseignant autonome (email) : realm teacher_portal_credentials
+   *     présent et aligné (hash vérifié avec tempPassword quand la ligne est
+   *     encore « jamais connectée » — sinon heuristique updatedAt) ?
+   *   - Dérive d'email RH ↔ Pédagogie (cause n°1 des échecs post-régénération,
+   *     lot 222) — signalée explicitement.
+   *   - Dernier email d'identifiants réellement envoyé (EmailLog) — l'admin
+   *     sait si le mot de passe « le plus récent » existe et quand.
+   *
+   * Le service ne connaît PAS les mots de passe (jamais stockés en clair) :
+   * quand la ligne tempPassword est encore valable (compte jamais connecté),
+   * elle sert de preuve que le DERNIER email envoyé fonctionne ; une fois la
+   * première connexion faite, le statut « déjà connecté » prouve le succès.
+   */
+  async getCredentialsStatus(
+    tenantId: string,
+    staffId: string,
+  ) {
+    const staff = await this.prisma.staff.findFirst({
+      where: { id: staffId, tenantId },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        status: true,
+        roleType: true,
+        position: true,
+        tenantMatricule: true,
+        globalMatricule: true,
+        employeeNumber: true,
+      },
+    });
+    if (!staff) {
+      throw new NotFoundException('Personnel introuvable dans cet établissement');
+    }
+
+    const staffEmail = (staff.email || '').trim().toLowerCase();
+    const matricule =
+      staff.tenantMatricule || staff.globalMatricule || staff.employeeNumber || null;
+
+    // ── Profil Teacher pédagogique (résolution par matricule — loginTeacher) ──
+    const teacherRow = matricule
+      ? await this.prisma.teacher.findFirst({
+          where: {
+            tenantId,
+            matricule: { equals: matricule, mode: 'insensitive' },
+          },
+          select: { id: true, email: true, status: true, matricule: true },
+        })
+      : null;
+    const teacherEmail = ((teacherRow?.email || '') as string).trim().toLowerCase();
+
+    // ── Dérive d'email RH ↔ Pédagogie ──
+    const emailDrift = !!matricule && !!teacherRow && !!staffEmail && teacherEmail !== staffEmail;
+
+    // ── Comptes candidats (même mécanique que loginTeacher / auth.login) ──
+    const candidateEmails = [...new Set([staffEmail, teacherEmail].filter(Boolean))];
+
+    const accounts = [] as any[];
+    for (const email of candidateEmails) {
+      const user = await this.prisma.user.findFirst({
+        where: { email: { equals: email, mode: 'insensitive' } },
+        select: {
+          id: true,
+          email: true,
+          role: true,
+          status: true,
+          tenantId: true,
+          lastLogin: true,
+          updatedAt: true,
+          passwordHash: true,
+          tempPassword: true,
+        },
+      });
+      if (!user) {
+        accounts.push({
+          email,
+          exists: false,
+          detail: 'aucun compte utilisateur avec cette adresse',
+        });
+        continue;
+      }
+
+      // Realm enseignant autonome (si une ligne credential existe)
+      const realm = await this.prisma.teacherPortalCredential.findUnique({
+        where: { userId: user.id },
+        select: { updatedAt: true, passwordHash: true },
+      });
+
+      // Preuve « le dernier email envoyé fonctionne » : tempPassword encore
+      // valable (compte jamais connecté — purge au 1er login).
+      let lastEmailPasswordUsable: boolean | null = null;
+      if (!user.lastLogin && user.tempPassword && user.passwordHash) {
+        lastEmailPasswordUsable = await bcrypt
+          .compare(user.tempPassword, user.passwordHash)
+          .catch(() => false);
+      }
+
+      // Alignement du realm : prouvé via tempPassword quand disponible ;
+      // sinon heuristique updatedAt (le realm a été écrit à/après le compte).
+      let realmAligned: boolean | null = null;
+      if (realm && user.tempPassword && user.passwordHash) {
+        realmAligned = await bcrypt
+          .compare(user.tempPassword, realm.passwordHash)
+          .catch(() => false);
+      } else if (realm) {
+        realmAligned = realm.updatedAt >= user.updatedAt ? true : false;
+      }
+
+      // Dernier email d'identifiants réellement envoyé à cette adresse
+      const lastEmail = await this.prisma.emailLog.findFirst({
+        where: {
+          recipient: { equals: email, mode: 'insensitive' },
+          subCategory: {
+            in: ['reinitialisation_identifiants_staff', 'creation_identifiants_staff'],
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+      });
+
+      accounts.push({
+        email,
+        exists: true,
+        status: user.status,
+        role: user.role,
+        tenantMatched: user.tenantId === tenantId,
+        accountTenantId: user.tenantId,
+        lastLogin: user.lastLogin,
+        lastCredentialEmailAt: lastEmail?.createdAt || null,
+        lastEmailPasswordUsable,
+        hasTeacherRealm: !!realm,
+        realmAligned,
+      });
+    }
+
+    // ── Verdict global — même logique que loginTeacher/loginSchool ──
+    const activeAccount = accounts.find(
+      (a) => a.exists && a.status === 'active' && a.tenantMatched,
+    );
+    const matriculePathOk = matricule
+      ? !!teacherRow && teacherRow.status === 'active' && !!activeAccount
+      : null;
+
+    let verdict: 'ready' | 'blocked' | 'incomplete';
+    let summary: string;
+    if (!activeAccount) {
+      verdict = 'blocked';
+      summary =
+        'Aucun compte actif rattaché à cet établissement. Utilisez « Envoyer les identifiants » pour créer/rattacher le compte.';
+    } else if (matricule && matriculePathOk === false) {
+      verdict = 'blocked';
+      summary =
+        teacherRow?.status === 'active'
+          ? 'Le profil enseignant existe mais aucun compte actif ne correspond au matricule — vérifiez la dérive d\'email puis ré-envoyez les identifiants (la régénération resynchronise le miroir).'
+          : 'Profil enseignant pédagogique introuvable ou inactif pour ce matricule (Pédagogie > Enseignants) — le portail enseignant refusera la connexion.';
+    } else if (emailDrift) {
+      verdict = 'incomplete';
+      summary =
+        `Dérive d'email détectée (RH: ${staffEmail || '—'} ≠ Pédagogie: ${teacherEmail || '—'}). ` +
+        'Un ré-envoi d\'identifiants resynchronise automatiquement les deux fiches (LOT 222).';
+    } else if (activeAccount.realmAligned === false) {
+      verdict = 'incomplete';
+      summary =
+        'Realm enseignant autonome potentiellement obsolète — la première connexion sur le portail enseignant le resynchronisera automatiquement (LOT 223), ou ré-envoyez les identifiants.';
+    } else {
+      verdict = 'ready';
+      summary = activeAccount.lastLogin
+        ? 'Le compte a déjà servi à une connexion réussie — tout est en ordre.'
+        : activeAccount.lastEmailPasswordUsable === true
+          ? 'Le mot de passe du DERNIER email d\'identifiants envoyé est actif — la connexion fonctionnera.'
+          : 'Le compte est prêt. Si la personne n\'a jamais reçu d\'email utilisable, utilisez « Envoyer les identifiants ».';
+    }
+
+    return {
+      staff: {
+        id: staff.id,
+        name: `${staff.firstName || ''} ${staff.lastName || ''}`.trim(),
+        email: staff.email,
+        matricule,
+        status: staff.status,
+        roleType: staff.roleType,
+        position: staff.position,
+      },
+      teacherProfile: teacherRow
+        ? { id: teacherRow.id, email: teacherRow.email, status: teacherRow.status, matricule: teacherRow.matricule }
+        : null,
+      emailDrift,
+      candidateEmails,
+      accounts,
+      verdict,
+      summary,
+    };
   }
 
   /**

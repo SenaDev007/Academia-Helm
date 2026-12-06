@@ -162,6 +162,11 @@ interface AssignmentFormState {
  *  ⚆ emailSent=false → identifiants créés mais email NON parti (ex: quota
  *  d'envoi du fournisseur) : il faut l'afficher à l'utilisateur au lieu d'un
  *  faux « Identifiants envoyés ».
+ *  ⭐ LOT 223 — loginVerified : le backend a SIMULÉ les chemins de connexion
+ *  réels avec le mot de passe généré (portail école email, portail enseignant
+ *  matricule, espace enseignant autonome) — le système qui génère le mot de
+ *  passe ne peut plus déclarer ensuite qu'il est « incorrect » sans
+ *  contradiction détectée à la génération même.
  */
 interface CredentialResponse {
   success?: boolean;
@@ -173,6 +178,42 @@ interface CredentialResponse {
   emailError?: string;
   hasTeacherProfile?: boolean;
   teacherMatricule?: string;
+  loginVerified?: boolean;
+  verification?: string[];
+}
+
+/** ⭐ LOT 223 — Réponse de GET /api/hr/staff/:id/credentials-status
+ *  (diagnostic de connexion lecture seule — « pourquoi il ne peut pas se
+ *  connecter ? » en un clic, sans deviner). */
+interface CredentialsStatusResponse {
+  staff: {
+    id: string;
+    name: string;
+    email: string | null;
+    matricule: string | null;
+    status: string | null;
+    roleType?: string | null;
+    position?: string | null;
+  };
+  teacherProfile: { id: string; email: string | null; status: string | null; matricule: string | null } | null;
+  emailDrift: boolean;
+  candidateEmails: string[];
+  accounts: Array<{
+    email: string;
+    exists: boolean;
+    detail?: string;
+    status?: string;
+    role?: string;
+    tenantMatched?: boolean;
+    accountTenantId?: string | null;
+    lastLogin?: string | null;
+    lastCredentialEmailAt?: string | null;
+    lastEmailPasswordUsable?: boolean | null;
+    hasTeacherRealm?: boolean;
+    realmAligned?: boolean | null;
+  }>;
+  verdict: 'ready' | 'blocked' | 'incomplete';
+  summary: string;
 }
 
 const EMPTY_FORM: AssignmentFormState = {
@@ -891,8 +932,25 @@ export default function UnifiedAdministrationWorkspace() {
           title: 'Email non envoyé',
           description: `Cause : ${cause}. Réessayez plus tard (le fournisseur d'emails a peut-être atteint son quota quotidien d'envoi).`,
         });
+      } else if (res?.loginVerified === false) {
+        // ⭐ LOT 223 — vérification pré-vol : une anomalie de connexion a été
+        //    détectée par le backend AVANT que la personne n'essaie (realm
+        //    obsolète, dérive résiduelle, profil enseignant absent…). On
+        //    affiche le détail au lieu d'un succès aveugle.
+        const detail = (res?.verification || []).filter((v) => v.startsWith('✗')).join('\n');
+        setSuccess(res.message || 'Identifiants envoyés — vérification de connexion à revoir');
+        toast({
+          variant: 'warning',
+          title: 'Identifiants envoyés — mais connexion À VÉRIFIER',
+          description: detail || res.message || 'Le backend a détecté un chemin de connexion non fonctionnel.',
+        });
       } else {
-        setSuccess(`Identifiants envoyés à ${name}. Un email avec identifiant + mot de passe temporaire a été envoyé.`);
+        setSuccess(res.message || `Identifiants envoyés à ${name}. Un email avec identifiant + mot de passe temporaire a été envoyé.`);
+        toast({
+          variant: 'success',
+          title: 'Identifiants envoyés — connexion VÉRIFIÉE',
+          description: (res?.verification || []).join(' · ') || `Le mot de passe du dernier email fonctionne sur tous les portails de ${name}.`,
+        });
       }
     } catch (err: any) {
       setError(err.message || 'Erreur lors de l\'envoi des identifiants');
@@ -931,14 +989,79 @@ export default function UnifiedAdministrationWorkspace() {
           title: 'Email non envoyé',
           description: `Cause : ${cause}. Réessayez plus tard (le fournisseur d'emails a peut-être atteint son quota quotidien d'envoi).`,
         });
+      } else if (res?.loginVerified === false) {
+        // ⭐ LOT 223 — vérification pré-vol (voir handleSendCredentials)
+        const detail = (res?.verification || []).filter((v) => v.startsWith('✗')).join('\n');
+        setSuccess(res.message || 'Identifiants envoyés — vérification de connexion à revoir');
+        toast({
+          variant: 'warning',
+          title: 'Identifiants envoyés — mais connexion À VÉRIFIER',
+          description: detail || res.message || 'Le backend a détecté un chemin de connexion non fonctionnel.',
+        });
       } else {
-        setSuccess(`Identifiants envoyés à ${staffName}. Un email avec identifiant + mot de passe temporaire a été envoyé.`);
+        setSuccess(res.message || `Identifiants envoyés à ${staffName}.`);
+        toast({
+          variant: 'success',
+          title: 'Identifiants envoyés — connexion VÉRIFIÉE',
+          description: (res?.verification || []).join(' · ') || `Le mot de passe du dernier email fonctionne sur tous les portails de ${staffName}.`,
+        });
       }
     } catch (err: any) {
       setError(err.message || 'Erreur lors de l\'envoi des identifiants');
       toast({ variant: 'error', title: 'Échec envoi identifiants', description: err?.message });
     } finally {
       setSendingTeacherCredentials(null);
+    }
+  };
+
+  // ── ⭐ LOT 223 — DIAGNOSTIC DE CONNEXION (« Vérifier connexion ») ────────
+  //    Un clic répond à « pourquoi X n'arrive pas à se connecter ? » :
+  //    état de chaque chemin de connexion réel, dérive d'email RH ↔
+  //    Pédagogie, dernier email d'identifiants envoyé et preuve que son mot
+  //    de passe est actif. Lecture seule — ne change RIEN au compte.
+  const [checkingCredentials, setCheckingCredentials] = useState<string | null>(null);
+  const handleCheckCredentials = async (staffId: string, staffName: string) => {
+    setCheckingCredentials(staffId);
+    try {
+      const res = await authedFetch<CredentialsStatusResponse>(`/api/hr/staff/${staffId}/credentials-status`);
+      if (!res) throw new Error('réponse vide');
+      const lines: string[] = [];
+      res.accounts.forEach((a) => {
+        if (!a.exists) {
+          lines.push(`✗ ${a.email} — ${a.detail || 'aucun compte'}`);
+          return;
+        }
+        if (!a.tenantMatched) {
+          lines.push(`⚠ ${a.email} — compte actif dans un AUTRE établissement`);
+          return;
+        }
+        const realmPart = a.hasTeacherRealm
+          ? (a.realmAligned === false ? ' · realm enseignant obsolète (resynchronisé à la 1re connexion)' : ' · realm enseignant aligné')
+          : '';
+        const emailPart = a.lastCredentialEmailAt
+          ? ` · dernier email d'identifiants : ${new Date(a.lastCredentialEmailAt).toLocaleDateString('fr-FR')} ${new Date(a.lastCredentialEmailAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
+          : '';
+        const loginPart = a.lastLogin
+          ? ' · DÉJÀ CONNECTÉ ✓'
+          : (a.lastEmailPasswordUsable === true ? ' · mot de passe du dernier email ACTIF ✓' : '');
+        lines.push(`✓ ${a.email} (${a.status || '?'})${loginPart}${emailPart}${realmPart}`);
+      });
+      if (res.emailDrift) lines.push('⚠ Dérive d\'email RH ↔ Pédagogie détectée — un ré-envoi d\'identifiants la resynchronise');
+      if (res.teacherProfile && res.teacherProfile.status !== 'active') lines.push('⚠ Profil enseignant pédagogique INACTIF — le portail enseignant refusera le matricule');
+      const title =
+        res.verdict === 'ready' ? `Connexion OK — ${staffName}`
+          : res.verdict === 'incomplete' ? `Connexion À COMPLÉTER — ${staffName}`
+            : `Connexion BLOQUÉE — ${staffName}`;
+      toast({
+        variant: res.verdict === 'ready' ? 'success' : 'warning',
+        title,
+        description: `${res.summary}${lines.length ? '\n' + lines.join('\n') : ''}`,
+        autoClose: false,
+      });
+    } catch (err: any) {
+      toast({ variant: 'error', title: 'Diagnostic impossible', description: err?.message || 'Erreur inconnue' });
+    } finally {
+      setCheckingCredentials(null);
     }
   };
 
@@ -2148,6 +2271,23 @@ export default function UnifiedAdministrationWorkspace() {
                                         )}
                                         <span className="hidden md:inline">Identifiants</span>
                                       </button>
+                                      {/* ⭐ LOT 223 — diagnostic de connexion (lecture seule) :
+                                          répond à « pourquoi ce titulaire n'arrive pas à se
+                                          connecter ? » sans deviner ni régénérer le mot de passe. */}
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCheckCredentials(a.staffId, staffName)}
+                                        disabled={!a.staffId || checkingCredentials === a.staffId}
+                                        className="text-[10px] md:text-xs text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 px-2 py-1 rounded flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+                                        title="Diagnostiquer la connexion de ce titulaire (état des comptes, dérive d'email, dernier email d'identifiants) — lecture seule"
+                                      >
+                                        {checkingCredentials === a.staffId ? (
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                        ) : (
+                                          <CheckCircle2 className="w-3 h-3" />
+                                        )}
+                                        <span className="hidden md:inline">Vérifier connexion</span>
+                                      </button>
                                       <button
                                         type="button"
                                         onClick={() => handleDelete(a.id)}
@@ -2365,6 +2505,23 @@ export default function UnifiedAdministrationWorkspace() {
                                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                     ) : (
                                       <Mail className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                  {/* ⭐ LOT 223 — diagnostic de connexion (lecture seule) :
+                                      « pourquoi cet enseignant n'arrive pas à se connecter ? »
+                                      en un clic — état des comptes, dérive d'email RH ↔
+                                      Pédagogie, dernier email d'identifiants, realm enseignant. */}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCheckCredentials(staff.id, `${staff.firstName} ${staff.lastName}`)}
+                                    disabled={checkingCredentials === staff.id}
+                                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-emerald-600 hover:bg-emerald-50 border border-emerald-200 transition-all disabled:opacity-40"
+                                    title="Diagnostiquer la connexion de cet enseignant (lecture seule)"
+                                  >
+                                    {checkingCredentials === staff.id ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
                                     )}
                                   </button>
                                   {isAssignedHere ? (

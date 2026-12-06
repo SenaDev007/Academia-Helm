@@ -28,8 +28,23 @@ import { EmailService } from '../../communication/services/email.service';
 import { UserRole, ROLE_PORTAL_MAP, Portal } from '../../common/enums/user-role.enum';
 import { ADMIN_ROLE_TO_USER_ROLE, resolveUserRoleWithLevel, resolveAggregatedUserRole } from '../../common/constants/admin-roles';
 import { renderCredentialEmail, TenantBranding } from '../recruitment-email-templates';
+import { syncTeacherPortalRealm } from '../../common/utils/credential-realms';
+import type { RealmSyncResult } from '../../common/utils/credential-realms';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
+
+/** Verdicts de vérification pré-vol (LOT 223) — renvoyés à l'UI RH. */
+interface PreflightCheck {
+  path: string;
+  ok: boolean;
+  relevant: boolean;
+  detail?: string;
+}
+
+interface PreflightResult {
+  ok: boolean;
+  checks: PreflightCheck[];
+}
 
 /**
  * Politique de mot de passe chargée depuis les SecuritySettings du tenant.
@@ -311,6 +326,16 @@ export class StaffCredentialService {
 
       this.logger.log(`✅ User created: ${user.id} (${user.email}) with role ${userRole}`);
 
+      // ⭐ LOT 223 — CONVERGENCE DU REALM ENSEIGNANT AUTONOME : le mot de passe
+      //    vient d'être écrit dans users.passwordHash ; l'espace enseignant
+      //    autonome (teacher_portal_credentials) doit accepter le MÊME mot de
+      //    passe — sinon l'enseignant se connecte au portail école mais se fait
+      //    rejeter au portail autonome avec le même identifiant reçu par email.
+      const realmSync = await syncTeacherPortalRealm(this.prisma, user.id, hashedPassword);
+      if (realmSync.skipped) {
+        this.logger.log(`[createCredentials] realm enseignant non concerné : ${realmSync.reason}`);
+      }
+
       // 7. Récupérer les infos du tenant pour le sous-domaine
       const tenant = await this.prisma.tenant.findFirst({
         where: { id: tenantId },
@@ -411,6 +436,10 @@ export class StaffCredentialService {
     hasTeacherProfile?: boolean;
     teacherMatricule?: string;
     error?: string;
+    /** ⭐ LOT 223 — connexion simulée et VÉRIFIÉE sur tous les portails concernés. */
+    loginVerified?: boolean;
+    /** ⭐ LOT 223 — verdicts détaillés par chemin de connexion (« ✓ … » / « ✗ … »). */
+    verification?: string[];
   }> {
     try {
       // 1. Récupérer le staff avec toutes les infos nécessaires
@@ -550,6 +579,10 @@ export class StaffCredentialService {
       let userId: string;
       let action: 'created' | 'updated';
       let tenantTransferred = false;
+      // ⭐ LOT 223 — état de la convergence du realm enseignant autonome
+      //    (renseigné dans chaque branche d'écriture, consommé par la
+      //    vérification pré-vol et le message de retour).
+      let realmSync: RealmSyncResult = { synced: false };
 
       // 7. Récupérer les infos du tenant pour l'email (nom, sous-domaine) —
       //    nécessaire AVANT l'envoi (le chemin « mise à jour » envoie l'email
@@ -684,6 +717,22 @@ export class StaffCredentialService {
         userId = existingUser.id;
         action = 'updated';
         this.logger.log(`🔐 User updated: ${userId} (${normalizedEmail}) — password ${passwordUnchanged ? 'INCHANGÉ (ré-envoi)' : 'reset'} by admin${triggeredByUserId ? ` (${triggeredByUserId})` : ''}${tenantTransferred ? ' [tenant réassigné]' : ''}`);
+
+        // ⭐ LOT 223 — CONVERGENCE DU REALM ENSEIGNANT AUTONOME :
+        //    après CHAQUE écriture du hash, teacher_portal_credentials est
+        //    aligné (même en ré-envoi inchangé — guérit un realm obsolète
+        //    écrit par un build antérieur au lot 223). Sans cela, l'enseignant
+        //    recevait un mot de passe VALIDE au portail école mais REFUSÉ au
+        //    portail enseignant autonome — le symptôme « le même système qui a
+        //    généré le mot de passe dit qu'il est incorrect ».
+        //    ⭐ TOUJOURS synchroniser, même quand passwordUnchanged : le realm
+        //    doit suivre le hash ACTIF de users.
+        realmSync = await syncTeacherPortalRealm(this.prisma, userId, (passwordUnchanged ? (existingUser.passwordHash as string) : hashedPassword));
+        if (realmSync.skipped) {
+          this.logger.log(`[generateOrRegenerate] realm enseignant non concerné : ${realmSync.reason}`);
+        } else {
+          this.logger.log(`[generateOrRegenerate] realm enseignant autonome ${realmSync.created ? 'créé' : 'aligné'} pour ${normalizedEmail} (LOT 223)`);
+        }
       } else {
         // ── Création d'un nouvel user ──
         //    tempPassword stocké → un renvoi ultérieur (compte jamais connecté)
@@ -703,6 +752,14 @@ export class StaffCredentialService {
         userId = newUser.id;
         action = 'created';
         this.logger.log(`✅ User created: ${userId} (${normalizedEmail}) with role ${userRole}`);
+
+        // ⭐ LOT 223 — CONVERGENCE DU REALM ENSEIGNANT AUTONOME (voir branche
+        //    « updated » ci-dessus) : le nouveau compte doit accepter le mot de
+        //    passe sur TOUS les portails dès la création.
+        realmSync = await syncTeacherPortalRealm(this.prisma, userId, hashedPassword);
+        if (realmSync.skipped) {
+          this.logger.log(`[generateOrRegenerate] realm enseignant non concerné : ${realmSync.reason}`);
+        }
 
         // Email APRÈS la création (le compte doit exister) — échec non bloquant
         // mais message honnête (le mot de passe n'est connu de personne).
@@ -762,8 +819,25 @@ export class StaffCredentialService {
         );
       }
 
-      // 9. Message de retour — ⭐ LOT 215 : ici, l'email a TOUJOURS été envoyé
-      //    avec succès (les échecs sont gérés dans chaque branche ci-dessus).
+      // 9. ⭐ LOT 223 — VÉRIFICATION PRÉ-VOL (le cœur du « une fois pour toutes ») :
+      //    le système qui vient de générer le mot de passe SIMULE les chemins de
+      //    connexion réels avec ce mot de passe AVANT de déclarer le succès.
+      //    Toute anomalie (hash non écrit, realm enseignant obsolète, matricule
+      //    résolvant vers un compte sans le nouveau mot de passe) est détectée
+      //    ICI et remontée à la direction — plus jamais un faux « Identifiants
+      //    envoyés » suivi d'un « mot de passe incorrect » au login.
+      const preflight = await this.verifyGeneratedCredentials({
+        tempPassword,
+        userId,
+        normalizedEmail,
+        tenantId,
+        isSchoolPortal,
+        hasTeacherPortalAccess,
+        teacherMatricule,
+      });
+
+      // 10. Message de retour — ⭐ LOT 215 : ici, l'email a TOUJOURS été envoyé
+      //     avec succès (les échecs sont gérés dans chaque branche ci-dessus).
       const messageParts = [
         passwordUnchanged
           ? `Identifiants RÉ-ENVOYÉS à ${normalizedEmail} — inchangés tant que la personne ne s'est pas connectée (les emails précédents restent valables)`
@@ -776,6 +850,17 @@ export class StaffCredentialService {
         messageParts.push('— le compte existait dans un autre établissement : il a été rattaché à votre école');
       }
 
+      const failedChecks = preflight.checks.filter((c) => c.relevant && !c.ok);
+      if (preflight.ok) {
+        messageParts.push(
+          `✅ Connexion VÉRIFIÉE par le système sur ${preflight.checks.filter((c) => c.relevant).length} chemin(s) de connexion`,
+        );
+      } else {
+        messageParts.push(
+          `⚠️ Vérification de connexion : ${failedChecks.map((c) => `${c.path} — ${c.detail || 'échec'}`).join(' ; ')}`,
+        );
+      }
+
       return {
         success: true,
         message: messageParts.join(' '),
@@ -785,6 +870,11 @@ export class StaffCredentialService {
         emailSent: true,
         hasTeacherProfile: isSchoolPortal && hasTeacherPortalAccess,
         teacherMatricule: isSchoolPortal && hasTeacherPortalAccess ? teacherMatricule : undefined,
+        // ⭐ LOT 223 — preuves de connexion pour l'UI RH
+        loginVerified: preflight.ok,
+        verification: preflight.checks
+          .filter((c) => c.relevant)
+          .map((c) => `${c.ok ? '✓' : '✗'} ${c.path}${c.detail ? ` — ${c.detail}` : ''}`),
       };
     } catch (error: any) {
       this.logger.error(`Error generating credentials for staff ${staffId}: ${error?.message}`);
@@ -794,6 +884,162 @@ export class StaffCredentialService {
         error: error?.message,
       };
     }
+  }
+
+  /**
+   * ⭐ LOT 223 — VÉRIFICATION PRÉ-VOL DES IDENTIFIANTS GÉNÉRÉS.
+   *
+   * Simule les chemins de connexion RÉELS de l'application avec le mot de
+   * passe qui vient d'être généré, exactement comme les services de login
+   * le font (mêmes résolutions, mêmes comparaisons bcrypt) :
+   *
+   *   1. Compte User (hash actif)          → bcrypt.compare(users.passwordHash)
+   *   2. Portail École (email, ce tenant)  → user actif rattaché au tenant
+   *   3. Portail Enseignant (matricule)    → résolution teachers/staff par
+   *     matricule → comptes candidats → compare (même mécanique que
+   *     loginTeacher et /auth/login après les lots 218-222)
+   *   4. Espace enseignant autonome (email) → teacher_portal_credentials
+   *     (realm isolé — doit être aligné après la convergence LOT 223)
+   *
+   * Une seule règle : le système qui génère le mot de passe ne doit JAMAIS
+   * être le même système qui déclare ensuite ce mot de passe « incorrect ».
+   */
+  private async verifyGeneratedCredentials(params: {
+    tempPassword: string;
+    userId: string;
+    normalizedEmail: string;
+    tenantId: string;
+    isSchoolPortal: boolean;
+    hasTeacherPortalAccess: boolean;
+    teacherMatricule: string;
+  }): Promise<PreflightResult> {
+    const checks: PreflightCheck[] = [];
+    const pwd = params.tempPassword;
+
+    try {
+      // ── 1. Le compte User porte bien le nouveau hash ──
+      const user = await this.prisma.user.findUnique({
+        where: { id: params.userId },
+        select: { id: true, email: true, passwordHash: true, tenantId: true, status: true },
+      });
+      const hashOk = !!user?.passwordHash && await bcrypt.compare(pwd, user.passwordHash);
+      checks.push({
+        path: 'Compte utilisateur (hash actif)',
+        ok: hashOk,
+        relevant: true,
+        detail: hashOk ? undefined : 'le mot de passe généré ne correspond pas au hash enregistré',
+      });
+
+      // ── 2. Portail École — compte actif rattaché à CET établissement ──
+      const tenantUser = await this.prisma.user.findFirst({
+        where: {
+          email: { equals: params.normalizedEmail, mode: 'insensitive' },
+          tenantId: params.tenantId,
+          status: 'active',
+        },
+        select: { id: true, passwordHash: true },
+      });
+      const tenantOk = !!tenantUser?.passwordHash && await bcrypt.compare(pwd, tenantUser.passwordHash);
+      checks.push({
+        path: 'Portail École (email + mot de passe)',
+        ok: tenantOk,
+        relevant: params.isSchoolPortal,
+        detail: !tenantUser
+          ? 'compte actif introuvable dans cet établissement (rattachement)'
+          : (!tenantOk ? 'mot de passe refusé sur le portail École' : undefined),
+      });
+
+      // ── 3. Portail Enseignant (matricule) — même résolution que loginTeacher ──
+      if (params.hasTeacherPortalAccess && params.teacherMatricule) {
+        const teacherRow = await this.prisma.teacher.findFirst({
+          where: {
+            tenantId: params.tenantId,
+            matricule: { equals: params.teacherMatricule, mode: 'insensitive' },
+            status: 'active',
+          },
+          select: { id: true, email: true },
+        }).catch(() => null);
+
+        if (!teacherRow) {
+          checks.push({
+            path: 'Portail Enseignant (matricule)',
+            ok: false,
+            relevant: true,
+            detail: `profil enseignant actif introuvable pour le matricule ${params.teacherMatricule} — créez/activez le profil dans Pédagogie > Enseignants`,
+          });
+        } else {
+          // Candidats identiques à loginTeacher : teacher.email puis staff.email
+          const candidateEmails = [
+            ...new Set(
+              [teacherRow.email, params.normalizedEmail]
+                .filter((e): e is string => !!e && !!e.trim())
+                .map((e) => e.trim().toLowerCase()),
+            ),
+          ];
+          let matriculeOk = false;
+          let lastDetail = 'aucun compte actif trouvé pour les candidats du matricule';
+          for (const email of candidateEmails) {
+            const candidate = await this.prisma.user.findFirst({
+              where: {
+                tenantId: params.tenantId,
+                email: { equals: email, mode: 'insensitive' },
+                status: 'active',
+              },
+              select: { id: true, passwordHash: true, email: true },
+            });
+            if (!candidate?.passwordHash) {
+              lastDetail = `compte User absent/inactif pour ${email}`;
+              continue;
+            }
+            if (await bcrypt.compare(pwd, candidate.passwordHash)) {
+              matriculeOk = true;
+              break;
+            }
+            lastDetail = `mot de passe refusé pour le compte ${candidate.email}`;
+          }
+          checks.push({
+            path: `Portail Enseignant (matricule ${params.teacherMatricule})`,
+            ok: matriculeOk,
+            relevant: true,
+            detail: matriculeOk ? undefined : lastDetail,
+          });
+        }
+      }
+
+      // ── 4. Espace enseignant autonome (realm isolé) — doit être aligné ──
+      const realm = await this.prisma.teacherPortalCredential.findUnique({
+        where: { userId: params.userId },
+        select: { passwordHash: true },
+      }).catch(() => null);
+      if (realm?.passwordHash) {
+        const realmOk = await bcrypt.compare(pwd, realm.passwordHash);
+        checks.push({
+          path: 'Portail enseignant autonome (email)',
+          ok: realmOk,
+          relevant: true,
+          detail: realmOk ? undefined : 'realm enseignant désaligné — la convergence LOT 223 n\'a pas pris effet',
+        });
+      } else {
+        checks.push({
+          path: 'Portail enseignant autonome (email)',
+          ok: true,
+          relevant: false,
+          detail: 'aucun espace enseignant autonome pour ce compte — non concerné',
+        });
+      }
+    } catch (err: any) {
+      // La vérification ne doit jamais crasher la régénération : en cas
+      // d'erreur inattendue, on rapporte l'échec de vérification honnêtement.
+      checks.push({
+        path: 'Vérification pré-vol',
+        ok: false,
+        relevant: true,
+        detail: `erreur interne : ${err?.message}`,
+      });
+    }
+
+    const relevant = checks.filter((c) => c.relevant);
+    return { ok: relevant.length > 0 && relevant.every((c) => c.ok), checks };
   }
 
   /**

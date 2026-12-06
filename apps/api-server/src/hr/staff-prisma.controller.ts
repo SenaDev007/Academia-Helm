@@ -587,6 +587,30 @@ export class StaffPrismaController {
   }
 
   /**
+   * ⭐ LOT 223 — GET /hr/staff/:id/credentials-status
+   *
+   * DIAGNOSTIC DE CONNEXION (lecture seule) — répond en un clic à la question
+   * de la direction : « pourquoi ce personnel n'arrive-t-il pas à se
+   * connecter ? ». Reporte l'état réel de chaque chemin de connexion (portail
+   * école email, portail enseignant matricule, espace enseignant autonome),
+   * la dérive d'email RH ↔ Pédagogie, la date du dernier email d'identifiants
+   * envoyé et la preuve que ce dernier mot de passe est actif (tempPassword
+   * tant que la personne ne s'est pas connectée).
+   */
+  @Get(':id/credentials-status')
+  async getCredentialsStatus(
+    @GetTenant() tenant: any,
+    @Param('id') staffId: string,
+    @Query('tenantId') tenantIdFallback?: string,
+  ) {
+    const tid = tenant?.id ?? tenantIdFallback;
+    if (!tid) {
+      throw new BadRequestException('Tenant ID requis pour cette opération');
+    }
+    return this.staffService.getCredentialsStatus(tid, staffId);
+  }
+
+  /**
    * Synchronise les départements du personnel avec les départements paramétrés.
    * Met à jour staff.department pour tous les personnels selon les HrJob de l'établissement.
    */

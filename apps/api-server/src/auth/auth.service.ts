@@ -15,6 +15,7 @@ import { isSchoolTenantType, schoolTenantTypeFilter } from '../common/constants/
 import { DeviceTrackingService } from './services/device-tracking.service';
 // ⭐ LOT 220/222 — indice « dernier email d'identifiants » sur échec de connexion
 import { buildLastCredentialHintBest } from './last-credential-hint';
+import { syncTeacherPortalRealm } from '../common/utils/credential-realms';
 
 export type SessionPersistMeta = {
   ipAddress?: string;
@@ -1847,6 +1848,11 @@ export class AuthService {
       this.logger.warn(`Impossible d'invalider les sessions pour ${user.email}: ${e}`);
     }
 
+    // ⭐ LOT 223 — CONVERGENCE DU REALM ENSEIGNANT AUTONOME : le mot de passe
+    //    vient d'être réinitialisé (OTP) — l'espace enseignant autonome doit
+    //    accepter le MÊME mot de passe (règle : une écriture = tous les realms).
+    await syncTeacherPortalRealm(this.prisma, user.id, hashedPassword);
+
     this.logger.log(`Mot de passe réinitialisé avec succès pour l'utilisateur: ${user.email}`);
     return { message: "Votre mot de passe a été réinitialisé avec succès." };
   }
@@ -1873,6 +1879,10 @@ export class AuthService {
         where: { id: user.id },
         data: { passwordHash: hashedPassword, tempPassword: null },
       });
+
+      // ⭐ LOT 223 — CONVERGENCE DU REALM ENSEIGNANT AUTONOME (même règle que
+      //    le flux OTP) : une réinitialisation s'applique à TOUS les portails.
+      await syncTeacherPortalRealm(this.prisma, user.id, hashedPassword);
 
       this.logger.log(`Mot de passe réinitialisé (JWT) pour l'utilisateur: ${user.email}`);
       return { message: "Votre mot de passe a été réinitialisé avec succès." };

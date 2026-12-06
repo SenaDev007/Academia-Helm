@@ -1,0 +1,645 @@
+"use client";
+
+/**
+ * ============================================================================
+ * WhatsappSettingsTab — Onglet Paramètres → WhatsApp (CDC YEHI OR Tech §4, §16)
+ * ============================================================================
+ *
+ * Contenu (conforme au CDC) :
+ *   1. Bandeau de statut : Actif / Quota atteint (envois bloqués) / Expiré / Aucun plan.
+ *   2. Jauge : crédits utilisés, réservés et restants + date de remise à zéro.
+ *   3. Catalogue des quatre plans, bascule mensuel / annuel, boutons Activer
+ *      et Changer de plan (avantages et public visé stockés en base).
+ *   4. Paiement Mobile Money via FeexPay (MTN, Moov, CelTiis, Coris, Orange, Wave).
+ *      L'activation suit la confirmation du webhook FeexPay — JAMAIS le retour
+ *      du navigateur (CDC §4.4). Bouton « Vérifier le paiement » en repli.
+ *   5. Bouton Acheter 500 crédits (recharge 90 jours).
+ *   6. Historique de consommation : date, module, modèle, statut.
+ *   7. Liste des messages bloqués avec bouton Renvoyer (envoi MANUEL, jamais
+ *      automatique — une information périmée ne doit pas être livrée, CDC §4.7).
+ *   8. Seuils d'alerte 80 % et 100 % (bandeau + e-mail automatiques).
+ *   9. Option Repli par e-mail (désactivée par défaut, CDC §4.9).
+ *  10. Historique des paiements (reçus).
+ *  11. Statistiques de consentement : parents inscrits / désinscrits (STOP).
+ *  12. Modèles Meta : statuts d'approbation + synchronisation.
+ *
+ * CONFIDENTIALITÉ (CDC §16.4) : aucun champ de coût ou de marge n'est affiché —
+ * ces données internes YEHI OR Tech ne sortent jamais côté école.
+ * ============================================================================
+ */
+
+import { useState, useEffect, useCallback, useRef } from "react";
+import {
+  Loader2, RefreshCw, CheckCircle2, AlertTriangle, XCircle, Clock,
+  MessageCircle, BatteryFull, BatteryLow, BatteryCharging, Ban, Undo2,
+  MailFallback, Users, FileText, Smartphone, BadgeCheck, Info, Coins,
+} from "lucide-react";
+import { toast } from "sonner";
+import * as settingsService from "@/services/settings.service";
+import { useAppSession } from "@/contexts/AppSessionContext";
+
+const cn = (...c: (string | boolean | undefined)[]) => c.filter(Boolean).join(" ");
+
+const OPERATORS = [
+  { code: "MTN", label: "MTN MoMo" },
+  { code: "MOOV", label: "Moov Money" },
+  { code: "CELTIIS", label: "CelTiis" },
+  { code: "CORIS", label: "Coris Money" },
+  { code: "ORANGE", label: "Orange Money" },
+  { code: "WAVE", label: "Wave" },
+];
+
+const STATUS_BADGES: Record<string, { label: string; cls: string }> = {
+  QUEUED: { label: "En file", cls: "bg-slate-100 text-slate-700" },
+  SENDING: { label: "Envoi en cours", cls: "bg-blue-50 text-blue-700" },
+  ACCEPTED: { label: "Accepté par Meta", cls: "bg-blue-50 text-blue-700" },
+  SENT: { label: "Envoyé", cls: "bg-indigo-50 text-indigo-700" },
+  DELIVERED: { label: "Distribué", cls: "bg-emerald-50 text-emerald-700" },
+  READ: { label: "Lu", cls: "bg-emerald-100 text-emerald-800" },
+  FAILED: { label: "Échec", cls: "bg-red-50 text-red-700" },
+  BLOCKED_QUOTA: { label: "Bloqué (quota)", cls: "bg-amber-50 text-amber-700" },
+  BLOCKED_OPTOUT: { label: "Bloqué (désinscrit)", cls: "bg-rose-50 text-rose-700" },
+  INVALID_NUMBER: { label: "Numéro invalide", cls: "bg-rose-50 text-rose-700" },
+};
+
+const fmtDate = (d?: string | null) =>
+  d ? new Date(d).toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+const fmtDateTime = (d?: string | null) =>
+  d ? new Date(d).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—";
+const fmtXof = (n: number) => `${Number(n || 0).toLocaleString("fr-FR")} FCFA`;
+
+interface CheckoutState {
+  open: boolean;
+  type: "PLAN" | "TOPUP";
+  plan?: settingsService.WhatsappPlanCard;
+  cycle: "MONTHLY" | "ANNUAL";
+}
+
+export default function WhatsappSettingsTab() {
+  const { tenant } = useAppSession() as any;
+  const effectiveTenantId = tenant?.id as string | undefined;
+  const [loading, setLoading] = useState(true);
+  const [overview, setOverview] = useState<settingsService.WhatsappOverview | null>(null);
+  const [plans, setPlans] = useState<settingsService.WhatsappPlanCard[]>([]);
+  const [cycle, setCycle] = useState<"MONTHLY" | "ANNUAL">("MONTHLY");
+  const [history, setHistory] = useState<Array<Record<string, any>>>([]);
+  const [blocked, setBlocked] = useState<settingsService.WhatsappBlockedItem[]>([]);
+  const [payments, setPayments] = useState<Array<Record<string, any>>>([]);
+  const [templates, setTemplates] = useState<Array<Record<string, any>>>([]);
+  const [checkout, setCheckout] = useState<CheckoutState | null>(null);
+  const [operator, setOperator] = useState("MTN");
+  const [phone, setPhone] = useState("");
+  const [paying, setPaying] = useState(false);
+  const [pollingRef, setPollingRef] = useState<string | null>(null);
+  const [resending, setResending] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [ov, pl, hist, blk, pays] = await Promise.all([
+        settingsService.getWhatsappOverview(effectiveTenantId),
+        settingsService.getWhatsappPlans(effectiveTenantId),
+        settingsService.getWhatsappHistory(1, 15, effectiveTenantId),
+        settingsService.getWhatsappBlocked(effectiveTenantId),
+        settingsService.getWhatsappPayments(effectiveTenantId),
+      ]);
+      setOverview(ov as any);
+      setPlans((pl as any)?.plans ?? []);
+      setCycle(((pl as any)?.billingCycle === "ANNUAL" ? "ANNUAL" : "MONTHLY") as "MONTHLY" | "ANNUAL");
+      setHistory((hist as any)?.items ?? []);
+      setBlocked((blk as any)?.items ?? []);
+      setPayments(pays as any ?? []);
+    } catch (e: any) {
+      toast.error(e?.message || "Erreur de chargement du module WhatsApp");
+    } finally {
+      setLoading(false);
+    }
+  }, [effectiveTenantId]);
+
+  useEffect(() => {
+    loadAll();
+    // Sondage du statut d'un paiement en cours (repli du webhook FeexPay).
+    return () => {
+      if (pollTimer.current) clearInterval(pollTimer.current);
+    };
+  }, [loadAll]);
+
+  const startPolling = (reference: string) => {
+    setPollingRef(reference);
+    if (pollTimer.current) clearInterval(pollTimer.current);
+    pollTimer.current = setInterval(async () => {
+      try {
+        const st: any = await settingsService.getWhatsappPaymentStatus(reference, effectiveTenantId);
+        if (st?.status && st.status !== "PENDING") {
+          if (pollTimer.current) clearInterval(pollTimer.current);
+          setPollingRef(null);
+          if (st.status === "SUCCESSFUL") {
+            toast.success("Paiement confirmé", { description: "Votre plan WhatsApp est actif." });
+          } else {
+            toast.error("Paiement non abouti", { description: "Réessayez ou contactez l'école." });
+          }
+          loadAll();
+        }
+      } catch {
+        /* le webhook reste la source de vérité */
+      }
+    }, 6000);
+  };
+
+  const handleCheckout = async () => {
+    if (!checkout) return;
+    if (!phone || phone.replace(/\D/g, "").length < 8) {
+      toast.error("Numéro Mobile Money invalide");
+      return;
+    }
+    setPaying(true);
+    try {
+      const res: any = await settingsService.checkoutWhatsappPlan(
+        {
+          type: checkout.type,
+          planId: checkout.plan?.id,
+          billingCycle: checkout.cycle,
+          operator,
+          phone,
+        },
+        effectiveTenantId,
+      );
+      toast.success("Paiement initié", { description: res?.message || "Confirmez sur votre téléphone." });
+      setCheckout(null);
+      if (res?.reference) startPolling(res.reference);
+      loadAll();
+    } catch (e: any) {
+      toast.error(e?.message || "Échec de l'initialisation du paiement");
+    } finally {
+      setPaying(false);
+    }
+  };
+
+  const handleResend = async (id: string) => {
+    setResending(id);
+    try {
+      const r: any = await settingsService.resendWhatsappBlocked(id, effectiveTenantId);
+      if (r?.success) {
+        toast.success("Message renvoyé", { description: "Il repart par l'API WhatsApp dès que la file l'admet." });
+      } else {
+        toast.error("Renvoi impossible", { description: r?.error || "Vérifiez le quota et le plan." });
+      }
+      loadAll();
+    } catch (e: any) {
+      toast.error(e?.message || "Erreur de renvoi");
+    } finally {
+      setResending(null);
+    }
+  };
+
+  const handleSyncTemplates = async () => {
+    setSyncing(true);
+    try {
+      const r: any = await settingsService.syncWhatsappTemplates();
+      setTemplates(r?.templates ?? []);
+      toast.success(
+        r?.syncedFromMeta ? "Statuts synchronisés avec Meta" : "Statuts des modèles rechargés",
+        { description: r?.syncedFromMeta ? undefined : "La synchronisation Meta nécessite le mode live." },
+      );
+    } catch (e: any) {
+      toast.error(e?.message || "Erreur de synchronisation");
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const toggleEmailFallback = async (enabled: boolean) => {
+    try {
+      await settingsService.setWhatsappEmailFallback(enabled, effectiveTenantId);
+      setOverview((ov) => (ov ? { ...ov, subscription: { ...ov.subscription, emailFallback: enabled } } : ov));
+      toast.success(enabled ? "Repli par e-mail activé" : "Repli par e-mail désactivé");
+    } catch (e: any) {
+      toast.error(e?.message || "Erreur");
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-16 text-slate-500">
+        <Loader2 className="w-5 h-5 animate-spin mr-2" /> Chargement du module WhatsApp…
+      </div>
+    );
+  }
+
+  const gauge = overview?.gauge;
+  const banner = overview?.banner ?? "aucun_plan";
+  const isSimulation = overview?.mode === "simulation";
+
+  const bannerCfg: Record<string, { cls: string; icon: any; label: string; desc: string }> = {
+    actif: {
+      cls: "bg-emerald-50 border-emerald-200 text-emerald-900",
+      icon: CheckCircle2,
+      label: "WhatsApp actif",
+      desc: `Plan ${overview?.subscription?.planName ?? ""} — les notifications partent par l'API officielle de WhatsApp.`,
+    },
+    quota_atteint: {
+      cls: "bg-amber-50 border-amber-300 text-amber-900",
+      icon: BatteryLow,
+      label: "Quota atteint — envois bloqués",
+      desc: "Achetez une recharge de 500 crédits ou passez au plan supérieur pour débloquer les envois.",
+    },
+    expire: {
+      cls: "bg-rose-50 border-rose-300 text-rose-900",
+      icon: AlertTriangle,
+      label: "Plan expiré",
+      desc: "Réactivez votre plan pour que les envois WhatsApp reprennent.",
+    },
+    aucun_plan: {
+      cls: "bg-slate-50 border-slate-300 text-slate-700",
+      icon: Info,
+      label: "Aucun plan WhatsApp actif",
+      desc: "Activez un plan ci-dessous pour envoyer reçus, rappels, absences et bulletins par WhatsApp.",
+    },
+  };
+  const BannerIcon = bannerCfg[banner].icon;
+
+  return (
+    <div className="space-y-6">
+      {/* ─── 1. Bandeau de statut (CDC §4.1) ─── */}
+      <div className={cn("border rounded-xl p-4 flex items-start gap-3", bannerCfg[banner].cls)}>
+        <BannerIcon className="w-5 h-5 mt-0.5 shrink-0" />
+        <div className="flex-1">
+          <p className="font-semibold text-sm">{bannerCfg[banner].label}</p>
+          <p className="text-xs mt-0.5 opacity-80">{bannerCfg[banner].desc}</p>
+          {pollingRef && (
+            <p className="text-xs mt-1 flex items-center gap-1 font-medium">
+              <Loader2 className="w-3 h-3 animate-spin" /> Paiement {pollingRef} en cours de confirmation…
+            </p>
+          )}
+        </div>
+        <button
+          onClick={loadAll}
+          className="p-1.5 rounded-md hover:bg-white/60 transition"
+          title="Rafraîchir"
+        >
+          <RefreshCw className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* ─── 2. Jauge de consommation (CDC §4.2) ─── */}
+      {gauge && overview?.subscription?.hasSubscription && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-2">
+              <BatteryFull className="w-4 h-4 text-emerald-600" />
+              <h3 className="text-sm font-semibold text-slate-800">Consommation du cycle</h3>
+            </div>
+            <span className="text-xs text-slate-500">
+              Remise à zéro le <b>{fmtDate(gauge.resetDate)}</b>
+            </span>
+          </div>
+          <div className="h-3 w-full rounded-full bg-slate-100 overflow-hidden flex">
+            <div
+              className={cn(
+                "h-full",
+                gauge.usedPct >= 100 ? "bg-red-500" : gauge.usedPct >= 80 ? "bg-amber-500" : "bg-emerald-500",
+              )}
+              style={{ width: `${Math.min(100, gauge.usedPct)}%` }}
+            />
+            <div
+              className="h-full bg-blue-300"
+              style={{ width: `${Math.min(100 - Math.min(100, gauge.usedPct), (gauge.creditsReserved / Math.max(1, gauge.creditsQuota + gauge.topupCredits)) * 100)}%` }}
+            />
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-3 text-xs">
+            <div><p className="text-slate-500">Quota du plan</p><p className="font-bold text-slate-800">{gauge.creditsQuota}</p></div>
+            <div><p className="text-slate-500">Consommés</p><p className="font-bold text-slate-800">{gauge.creditsUsed}</p></div>
+            <div><p className="text-slate-500">Réservés (en cours)</p><p className="font-bold text-blue-700">{gauge.creditsReserved}</p></div>
+            <div><p className="text-slate-500">Restants</p><p className="font-bold text-emerald-700">{gauge.remaining}{gauge.topupCredits > 0 ? ` (+${gauge.topupCredits} recharge)` : ""}</p></div>
+          </div>
+          {overview.alertLevel >= 80 && (
+            <p className="mt-2 text-xs font-medium text-amber-700 flex items-center gap-1">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              {overview.alertLevel >= 100
+                ? "100 % du quota consommé — les envois sont bloqués. Un e-mail d'alerte a été envoyé à l'administrateur."
+                : "80 % du quota consommé — pensez à recharger. Un e-mail d'alerte a été envoyé à l'administrateur."}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* ─── 3. Catalogue des plans (CDC §4.3, §16) ─── */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
+            <Coins className="w-4 h-4 text-emerald-600" /> Plans d&apos;abonnement WhatsApp
+          </h3>
+          <div className="flex items-center gap-1 bg-slate-100 rounded-full p-0.5 text-xs">
+            <button
+              className={cn("px-3 py-1 rounded-full font-medium transition", cycle === "MONTHLY" ? "bg-white shadow text-slate-900" : "text-slate-500")}
+              onClick={() => setCycle("MONTHLY")}
+            >
+              Mensuel
+            </button>
+            <button
+              className={cn("px-3 py-1 rounded-full font-medium transition", cycle === "ANNUAL" ? "bg-white shadow text-slate-900" : "text-slate-500")}
+              onClick={() => setCycle("ANNUAL")}
+            >
+              Annuel <span className="text-emerald-600 font-semibold">(2 mois offerts)</span>
+            </button>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {plans.map((p) => {
+            const price = cycle === "ANNUAL" ? p.priceAnnualXof : p.priceMonthlyXof;
+            const credits = cycle === "ANNUAL" ? p.monthlyCredits * 12 : p.monthlyCredits;
+            return (
+              <div
+                key={p.id}
+                className={cn(
+                  "rounded-xl border p-4 flex flex-col gap-2 relative",
+                  p.isCurrent ? "border-emerald-400 bg-emerald-50/40" : "border-slate-200 bg-white",
+                )}
+              >
+                {p.isCurrent && (
+                  <span className="absolute -top-2 left-3 bg-emerald-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
+                    Plan actuel
+                  </span>
+                )}
+                <div>
+                  <p className="font-bold text-slate-900 text-sm">{p.name}</p>
+                  <p className="text-[11px] text-slate-500">{p.targetAudience}</p>
+                </div>
+                <p className="text-lg font-extrabold text-slate-900">
+                  {fmtXof(price)}
+                  <span className="text-[11px] font-medium text-slate-500"> / {cycle === "ANNUAL" ? "an" : "mois"}</span>
+                </p>
+                <p className="text-xs text-slate-600 font-medium">
+                  {credits.toLocaleString("fr-FR")} crédits{cycle === "ANNUAL" ? " pour l'année" : " / mois"}
+                </p>
+                <ul className="text-[11px] text-slate-600 space-y-1 flex-1">
+                  {(p.benefits ?? []).slice(0, 4).map((b, i) => (
+                    <li key={i} className="flex gap-1"><CheckCircle2 className="w-3 h-3 text-emerald-500 mt-0.5 shrink-0" />{b}</li>
+                  ))}
+                </ul>
+                <button
+                  className={cn(
+                    "mt-1 w-full text-xs font-semibold rounded-lg py-2 transition flex items-center justify-center gap-1.5",
+                    p.isCurrent
+                      ? "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      : "bg-emerald-600 text-white hover:bg-emerald-700",
+                  )}
+                  onClick={() => setCheckout({ open: true, type: "PLAN", plan: p, cycle })}
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  {p.isCurrent ? "Renouveler ce plan" : "Activer ce plan"}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        {/* Recharge (CDC §3, §4.5) */}
+        <div className="mt-3 flex items-center justify-between bg-indigo-50 border border-indigo-200 rounded-lg px-4 py-3">
+          <div className="text-xs text-indigo-900">
+            <p className="font-semibold">Recharge — 500 crédits à 4 000 FCFA</p>
+            <p className="opacity-75">Valable 90 jours, consommée après le quota du plan. Débloque les envois immédiatement.</p>
+          </div>
+          <button
+            className="bg-indigo-600 text-white text-xs font-semibold rounded-lg px-4 py-2 hover:bg-indigo-700 transition flex items-center gap-1.5 shrink-0"
+            onClick={() => setCheckout({ open: true, type: "TOPUP", cycle })}
+          >
+            <BatteryCharging className="w-4 h-4" /> Acheter 500 crédits
+          </button>
+        </div>
+      </div>
+
+      {/* ─── 4. Paiement en cours (modal FeexPay, CDC §4.4) ─── */}
+      {checkout && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => !paying && setCheckout(null)}>
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Smartphone className="w-5 h-5 text-emerald-600" />
+              {checkout.type === "TOPUP" ? "Recharge 500 crédits — 4 000 FCFA" : `Plan ${checkout.plan?.name} — ${fmtXof(checkout.cycle === "ANNUAL" ? checkout.plan?.priceAnnualXof ?? 0 : checkout.plan?.priceMonthlyXof ?? 0)}`}
+            </h3>
+            <p className="text-xs text-slate-600">
+              Payez par Mobile Money. L&apos;activation est confirmée automatiquement par le webhook FeexPay — jamais par le retour du navigateur.
+            </p>
+            <div>
+              <label className="text-xs font-medium text-slate-700">Opérateur</label>
+              <div className="grid grid-cols-3 gap-1.5 mt-1">
+                {OPERATORS.map((op) => (
+                  <button
+                    key={op.code}
+                    className={cn(
+                      "text-[11px] font-medium rounded-lg border px-2 py-1.5 transition",
+                      operator === op.code ? "border-emerald-500 bg-emerald-50 text-emerald-800" : "border-slate-200 text-slate-600 hover:bg-slate-50",
+                    )}
+                    onClick={() => setOperator(op.code)}
+                  >
+                    {op.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="text-xs font-medium text-slate-700">Numéro Mobile Money</label>
+              <input
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="Ex. 01 97 00 00 00"
+                className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg" onClick={() => setCheckout(null)} disabled={paying}>
+                Annuler
+              </button>
+              <button
+                className="bg-emerald-600 text-white text-sm font-semibold rounded-lg px-4 py-2 hover:bg-emerald-700 flex items-center gap-1.5 disabled:opacity-60"
+                onClick={handleCheckout}
+                disabled={paying}
+              >
+                {paying ? <Loader2 className="w-4 h-4 animate-spin" /> : <Smartphone className="w-4 h-4" />}
+                Payer {checkout.type === "TOPUP" ? "4 000 FCFA" : ""}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── 5. Option repli e-mail + consentement + modèles (CDC §4.9, §4.11, §10) ─── */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <h4 className="text-sm font-semibold text-slate-800 flex items-center gap-2"><MailFallback className="w-4 h-4 text-blue-600" /> Repli par e-mail</h4>
+          <p className="text-xs text-slate-500 mt-1 mb-2">Si WhatsApp est bloqué (quota), le message part par e-mail au lieu d&apos;être perdu.</p>
+          <button
+            className={cn(
+              "text-xs font-semibold rounded-full px-3 py-1.5 transition",
+              overview?.subscription?.emailFallback ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600",
+            )}
+            onClick={() => toggleEmailFallback(!overview?.subscription?.emailFallback)}
+          >
+            {overview?.subscription?.emailFallback ? "Activé" : "Désactivé (défaut)"}
+          </button>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <h4 className="text-sm font-semibold text-slate-800 flex items-center gap-2"><Users className="w-4 h-4 text-violet-600" /> Consentement</h4>
+          <div className="mt-2 flex gap-4 text-xs">
+            <div><p className="text-slate-500">Parents inscrits</p><p className="font-bold text-slate-800 text-base">{overview?.consentStats?.optedIn ?? 0}</p></div>
+            <div><p className="text-slate-500">Désinscrits (STOP)</p><p className="font-bold text-rose-600 text-base">{overview?.consentStats?.optedOut ?? 0}</p></div>
+            <div><p className="text-slate-500">Messages Cloud</p><p className="font-bold text-slate-800 text-base">{overview?.messagesTotal ?? 0}</p></div>
+          </div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <div className="flex items-center justify-between">
+            <h4 className="text-sm font-semibold text-slate-800 flex items-center gap-2"><BadgeCheck className="w-4 h-4 text-slate-600" /> Modèles Meta</h4>
+            <button
+              className="text-[11px] font-semibold text-slate-600 hover:bg-slate-100 rounded-lg px-2 py-1 flex items-center gap-1"
+              onClick={handleSyncTemplates}
+              disabled={syncing}
+            >
+              {syncing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />} Synchroniser
+            </button>
+          </div>
+          <p className="text-[11px] text-slate-500 mt-1">
+            {templates.length > 0 ? templates.map((t) => `${t.templateKey} (${t.metaStatus})`).join(" · ") : "Cliquez sur Synchroniser pour charger les statuts d'approbation."}
+          </p>
+          {isSimulation && (
+            <p className="text-[10px] text-amber-700 mt-1 flex items-center gap-1">
+              <Info className="w-3 h-3" /> Mode simulation : les envois sont acceptés sans appel réel à Meta (mise en service progressive).
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* ─── 6. Messages bloqués + Renvoyer (CDC §4.7) ─── */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-2 mb-3">
+          <Ban className="w-4 h-4 text-amber-600" /> Messages bloqués ou échoués
+        </h3>
+        {blocked.length === 0 ? (
+          <p className="text-xs text-slate-500">Aucun message bloqué — tous les envois sont partis.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-slate-500 border-b border-slate-200">
+                  <th className="py-2 pr-3 font-medium">Date</th>
+                  <th className="py-2 pr-3 font-medium">Destinataire</th>
+                  <th className="py-2 pr-3 font-medium">Module</th>
+                  <th className="py-2 pr-3 font-medium">Modèle</th>
+                  <th className="py-2 pr-3 font-medium">Motif</th>
+                  <th className="py-2 font-medium"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {blocked.map((b) => (
+                  <tr key={b.id} className="border-b border-slate-100">
+                    <td className="py-2 pr-3 whitespace-nowrap">{fmtDateTime(b.createdAt)}</td>
+                    <td className="py-2 pr-3">{b.recipientName || b.recipient}</td>
+                    <td className="py-2 pr-3">{b.module}</td>
+                    <td className="py-2 pr-3">{b.templateKey}</td>
+                    <td className="py-2 pr-3 text-amber-700">{b.blockedReason || b.errorMessage || b.status}</td>
+                    <td className="py-2">
+                      <button
+                        className="text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 rounded-lg px-2 py-1 flex items-center gap-1 disabled:opacity-50"
+                        onClick={() => handleResend(b.id)}
+                        disabled={resending === b.id}
+                        title="Renvoi manuel — jamais automatique (information périmée)"
+                      >
+                        {resending === b.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Undo2 className="w-3 h-3" />}
+                        Renvoyer
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* ─── 7. Historique de consommation (CDC §4.6) ─── */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-2 mb-3">
+          <Clock className="w-4 h-4 text-slate-500" /> Historique des envois
+        </h3>
+        {history.length === 0 ? (
+          <p className="text-xs text-slate-500">Aucun envoi WhatsApp Cloud pour le moment.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-slate-500 border-b border-slate-200">
+                  <th className="py-2 pr-3 font-medium">Date</th>
+                  <th className="py-2 pr-3 font-medium">Destinataire</th>
+                  <th className="py-2 pr-3 font-medium">Module</th>
+                  <th className="py-2 pr-3 font-medium">Modèle</th>
+                  <th className="py-2 pr-3 font-medium">Crédits</th>
+                  <th className="py-2 font-medium">Statut</th>
+                </tr>
+              </thead>
+              <tbody>
+                {history.map((h) => {
+                  const badge = STATUS_BADGES[h.status] ?? { label: h.status, cls: "bg-slate-100 text-slate-700" };
+                  return (
+                    <tr key={h.id} className="border-b border-slate-100">
+                      <td className="py-2 pr-3 whitespace-nowrap">{fmtDateTime(h.createdAt)}</td>
+                      <td className="py-2 pr-3">{h.recipientName || h.recipient}</td>
+                      <td className="py-2 pr-3">{h.module}</td>
+                      <td className="py-2 pr-3">{h.templateKey}</td>
+                      <td className="py-2 pr-3">{h.creditsBilled ?? h.creditsReserved ?? "—"}</td>
+                      <td className="py-2">
+                        <span className={cn("text-[10px] font-semibold px-2 py-0.5 rounded-full", badge.cls)}>{badge.label}</span>
+                        {h.errorMessage ? <span className="text-rose-600 ml-1" title={h.errorMessage}>?</span> : null}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* ─── 8. Paiements / reçus (CDC §4.10) ─── */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-2 mb-3">
+          <FileText className="w-4 h-4 text-slate-500" /> Paiements et reçus
+        </h3>
+        {payments.length === 0 ? (
+          <p className="text-xs text-slate-500">Aucun paiement pour le moment.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-slate-500 border-b border-slate-200">
+                  <th className="py-2 pr-3 font-medium">Date</th>
+                  <th className="py-2 pr-3 font-medium">Objet</th>
+                  <th className="py-2 pr-3 font-medium">Montant</th>
+                  <th className="py-2 pr-3 font-medium">Référence</th>
+                  <th className="py-2 font-medium">Statut</th>
+                </tr>
+              </thead>
+              <tbody>
+                {payments.map((p) => (
+                  <tr key={p.id} className="border-b border-slate-100">
+                    <td className="py-2 pr-3 whitespace-nowrap">{fmtDateTime(p.createdAt)}</td>
+                    <td className="py-2 pr-3">{p.type === "TOPUP" ? "Recharge 500 crédits" : `Plan ${p.planName || ""}${p.billingCycle === "ANNUAL" ? " (annuel)" : ""}`}</td>
+                    <td className="py-2 pr-3 font-semibold">{fmtXof(p.amount)}</td>
+                    <td className="py-2 pr-3 font-mono text-[10px]">{p.reference}</td>
+                    <td className="py-2">
+                      <span className={cn(
+                        "text-[10px] font-semibold px-2 py-0.5 rounded-full",
+                        p.status === "SUCCESSFUL" ? "bg-emerald-50 text-emerald-700" : p.status === "FAILED" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-700",
+                      )}>
+                        {p.status === "SUCCESSFUL" ? "Confirmé" : p.status === "FAILED" ? "Échoué" : "En attente"}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

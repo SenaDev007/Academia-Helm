@@ -38,6 +38,13 @@ import { TenantFeaturesModule } from '../tenant-features/tenant-features.module'
 import { PermissionGuard } from '../common/guards/permission.guard';
 import { CommunicationModule } from '../communication/communication.module';
 import { BilingualStructureService } from '../bilingual-structure/bilingual-structure.service';
+// ⭐ WhatsApp Cloud — onglet Paramètres → WhatsApp (CDC YEHI OR Tech §4)
+import { WhatsappSettingsService } from './services/whatsapp-settings.service';
+import { WhatsappSettingsController, PublicWhatsappPlansController } from './whatsapp-settings.controller';
+import { FeexPayService } from '../billing/services/feexpay.service';
+import { CredentialEncryptionService } from '../common/services/credential-encryption.service';
+import { ConfigService } from '@nestjs/config';
+import { PrismaService } from '../database/prisma.service';
 
 /**
  * Module Paramètres — Centre de contrôle stratégique d'Academia Helm
@@ -59,7 +66,7 @@ import { BilingualStructureService } from '../bilingual-structure/bilingual-stru
  */
 @Module({
   imports: [DatabaseModule, OrionModule, TenantFeaturesModule, CommunicationModule],
-  controllers: [SettingsController],
+  controllers: [SettingsController, WhatsappSettingsController, PublicWhatsappPlansController],
   providers: [
     PermissionGuard,
     GeneralSettingsService,
@@ -93,6 +100,14 @@ import { BilingualStructureService } from '../bilingual-structure/bilingual-stru
     ElectronicSignaturesService,
     SealGenerationService,
     DocumentSealsService,
+    // ⭐ WhatsApp Cloud (CDC §4) + paiement FeexPay des plans (factory : non exporté par BillingModule)
+    WhatsappSettingsService,
+    {
+      provide: FeexPayService,
+      inject: [ConfigService, PrismaService, CredentialEncryptionService],
+      useFactory: (config: ConfigService, prisma: PrismaService, enc: CredentialEncryptionService) =>
+        new FeexPayService(config, prisma, enc),
+    },
   ],
   exports: [
     RolesPermissionsBootstrapService,
@@ -122,6 +137,8 @@ import { BilingualStructureService } from '../bilingual-structure/bilingual-stru
     ElectronicSignaturesService,
     SealGenerationService,
     DocumentSealsService,
+    // ⭐ WhatsApp Cloud (CDC §4) — service exposé pour d'éventuels modules internes
+    WhatsappSettingsService,
   ],
 })
 export class SettingsModule {}

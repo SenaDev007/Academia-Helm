@@ -68,6 +68,8 @@ import {
   MonitorSmartphone,
   // ⭐ 2026-09-27 — Patronats fédérés (validation rattachements Academia Federis)
   Network,
+  // ⭐ CDC YEHI OR Tech §8 — Marges WhatsApp (données internes plateforme)
+  CloudCog,
 } from 'lucide-react';
 import type { User } from '@/types';
 import { useSchoolLevel } from '@/hooks/useSchoolLevel';
@@ -345,6 +347,7 @@ const ACADEMIA_HELM_MODULES = [
   { path: '/platform/initial-subscriptions', label: 'Souscriptions initiales', icon: Briefcase },
   { path: '/platform/billing', label: 'Facturation', icon: PieChart },
   { path: '/platform/payments', label: 'Paiements & Transactions', icon: CreditCard },
+  { path: '/platform/whatsapp-margins', label: 'Marges WhatsApp', icon: CloudCog }, // ⭐ CDC §8 — données internes YEHI OR Tech
   { path: '/platform/modules', label: 'Modules & Fonctions', icon: Zap },
   { path: '/platform/users', label: 'Utilisateurs plateforme', icon: Users },
   { path: '/platform/rbac', label: 'Rôles & Permissions', icon: Lock },

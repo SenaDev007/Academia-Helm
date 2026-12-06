@@ -43,6 +43,7 @@ import { Public } from '../../auth/decorators/public.decorator';
 import { PlatformService } from '../services/platform.service';
 import { SaisieMasterTestimonialService } from '../../saisiemaster/saisiemaster-testimonial.service';
 import { SaisieMasterService } from '../../saisiemaster/saisiemaster.service';
+import { WhatsappMarginsService } from '../services/whatsapp-margins.service';
 
 @Controller('platform')
 @Public()
@@ -53,6 +54,7 @@ export class PlatformController {
     private readonly platformService: PlatformService,
     private readonly saisieMasterTestimonialService: SaisieMasterTestimonialService,
     private readonly saisieMasterService: SaisieMasterService,
+    private readonly whatsappMarginsService: WhatsappMarginsService,
   ) {}
 
   /**
@@ -698,5 +700,25 @@ export class PlatformController {
   ) {
     this.assertAdminProxyRequest(adminEmail);
     return this.saisieMasterTestimonialService.delete(id);
+  }
+  /** GET /platform/whatsapp-margins?month=YYYY-MM — marge par école (CDC §8, données internes YEHI OR Tech). */
+  @Get('whatsapp-margins')
+  async getWhatsappMargins(
+    @Headers('x-platform-admin-email') adminEmail: string,
+    @Query('month') month?: string,
+  ) {
+    this.assertAdminProxyRequest(adminEmail);
+    return this.whatsappMarginsService.getMargins(month);
+  }
+
+  /** GET /platform/whatsapp-margins/export?month=YYYY-MM — export CSV (CDC §8). */
+  @Get('whatsapp-margins/export')
+  async exportWhatsappMargins(
+    @Headers('x-platform-admin-email') adminEmail: string,
+    @Query('month') month?: string,
+  ) {
+    this.assertAdminProxyRequest(adminEmail);
+    const csv = await this.whatsappMarginsService.exportCsv(month);
+    return { csv };
   }
 }

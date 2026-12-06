@@ -1,6 +1,6 @@
 {
   "name": "academia-hub-api",
-  "version": "1.0.89",
+  "version": "1.0.90",
   "description": "Academia Helm - Backend API Server (NestJS)",
   "author": "YEHI OR Tech <yehiortech@gmail.com>",
   "private": true,
@@ -103,7 +103,8 @@
     "typeorm": "^0.3.17",
     "uuid": "^9.0.1",
     "web-push": "^3.6.7",
-    "zod": "^3.23.8"
+    "zod": "^3.23.8",
+    "libphonenumber-js": "^1.13.18"
   },
   "optionalDependencies": {
     "better-sqlite3": "^9.2.2"

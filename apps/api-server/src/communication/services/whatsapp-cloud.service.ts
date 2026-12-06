@@ -1,0 +1,536 @@
+/**
+ * ============================================================================
+ * WHATSAPP CLOUD SERVICE — Service central d'envoi (CDC YEHI OR Tech §5, §15)
+ * ============================================================================
+ *
+ * Toute notification WhatsApp de l'application passe par `WhatsAppCloudService.send()`
+ * avec tenantId, module, templateKey, to, variables. Aucun module n'appelle Meta
+ * directement. Étapes d'un envoi (CDC §5) :
+ *
+ *   1. Vérifier le consentement du parent et l'absence de désinscription (STOP).
+ *   2. Vérifier que le modèle existe, qu'il est approuvé et dans la bonne langue.
+ *   3. Calculer le coût en crédits selon la catégorie déclarée du modèle.
+ *   4. Réserver les crédits dans une transaction atomique (§7). Solde insuffisant :
+ *      statut bloqué_quota, aucun appel à Meta, WHATSAPP_QUOTA_EXCEEDED renvoyé.
+ *   5. Mettre le message en file (table whatsapp_logs, worker dédié) avec limite
+ *      de débit globale et 6 s minimum entre deux messages au même destinataire.
+ *   6. Appeler l'API Meta. Succès : enregistrer le wamid, statut accepté.
+ *      Échec : appliquer la table des erreurs et libérer la réservation.
+ *   7. Sur les webhooks : delivered débite définitivement selon la catégorie
+ *      réellement facturée, failed libère la réservation.
+ *
+ * Modes (env WHATSAPP_CLOUD_MODE) :
+ *   - `simulation` (défaut) : Meta est simulé — un wamid SIM.xxx est produit et
+ *     les webhooks peuvent être injectés pour tester toute la chaîne sans
+ *     credentials. Permet la mise en service progressive de chaque école.
+ *   - `live` : appels réels https://graph.facebook.com/{WHATSAPP_API_VERSION}/…
+ *     jeton permanent WHATSAPP_ACCESS_TOKEN uniquement (jamais en dur, §14.5).
+ *
+ * Numéro émetteur : sélectionné dans `whatsapp_senders` selon le pays de l'école
+ * (CDC §17.6) avec repli sur la ligne par défaut puis sur les variables d'env.
+ * ============================================================================
+ */
+
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { PrismaService } from '../../database/prisma.service';
+import { WhatsappQuotaService } from './whatsapp-quota.service';
+import { WhatsappPhoneService } from './whatsapp-phone.service';
+import {
+  getCloudTemplate,
+  buildCloudSendComponents,
+  renderCloudTemplateBody,
+} from './whatsapp-cloud-templates';
+
+/** Statuts de vie d'un message Cloud. */
+export const WA_STATUS = {
+  QUEUED: 'QUEUED',
+  SENDING: 'SENDING',
+  ACCEPTED: 'ACCEPTED', // wamid reçu de Meta (accusé d'acceptation, pas de livraison)
+  SENT: 'SENT', // webhook
+  DELIVERED: 'DELIVERED',
+  READ: 'READ',
+  FAILED: 'FAILED',
+  BLOCKED_QUOTA: 'BLOCKED_QUOTA',
+  BLOCKED_OPTOUT: 'BLOCKED_OPTOUT',
+  INVALID_NUMBER: 'INVALID_NUMBER',
+} as const;
+
+export interface CloudSendParams {
+  tenantId: string;
+  /** finance | exams | pedagogy | students | hr | communication */
+  module: string;
+  templateKey: string;
+  /** Numéro brut du destinataire (parent). */
+  to: string;
+  /** Variables du corps par nom (var_1…) ou position (1…). */
+  variables: Record<string, string>;
+  recipientName?: string;
+  recipientType?: string; // PARENT | STAFF | ...
+  recipientId?: string;
+  relatedEntityId?: string;
+  relatedEntityType?: string;
+  triggeredBy?: string; // SYSTEM | STAFF | AUTOMATION
+  triggeredByUserId?: string;
+  urgent?: boolean;
+}
+
+export interface CloudSendResult {
+  success: boolean;
+  status: string;
+  logId?: string;
+  error?: string;
+  errorCode?: string;
+  /** Invitation à activer un plan (CDC §12.1). */
+  needsPlan?: boolean;
+}
+
+export interface MetaErrorInfo {
+  code: string;
+  message: string;
+  /** true → réessayer plus tard (garde en file), false → échec définitif (libère). */
+  retryable: boolean;
+}
+
+/**
+ * Table de correspondance des erreurs Meta (CDC §2.7) :
+ * statut du message, relance ou non, texte d'alerte pour l'administrateur.
+ */
+const META_ERROR_TABLE: Record<string, MetaErrorInfo> = {
+  '131026': { code: '131026', message: 'Numéro absent de WhatsApp — proposer le repli par e-mail', retryable: false },
+  '131047': { code: '131047', message: "Fenêtre de 24 heures expirée sans modèle approuvé", retryable: false },
+  '131048': { code: '131048', message: 'Limite anti-spam atteinte', retryable: true },
+  '131049': { code: '131049', message: 'Meta refuse de délivrer un message marketing à ce parent', retryable: false },
+  '131056': { code: '131056', message: 'Trop de messages vers le même parent (espacement 6 s insuffisant)', retryable: true },
+  '131042': { code: '131042', message: 'Problème de paiement du compte Meta WhatsApp Business', retryable: true },
+  '132000': { code: '132000', message: 'Variables du modèle incorrectes', retryable: false },
+  '132001': { code: '132001', message: 'Modèle introuvable', retryable: false },
+  '130429': { code: '130429', message: 'Débit dépassé (limite de messagerie Meta)', retryable: true },
+};
+
+export function mapMetaError(code: string | number | undefined, raw?: string): MetaErrorInfo {
+  const key = code != null ? String(code) : '';
+  if (key && META_ERROR_TABLE[key]) return META_ERROR_TABLE[key];
+  return {
+    code: key || 'UNKNOWN',
+    message: raw?.slice(0, 300) || 'Erreur Meta inconnue',
+    retryable: false,
+  };
+}
+
+@Injectable()
+export class WhatsAppCloudService {
+  private readonly logger = new Logger(WhatsAppCloudService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+    private readonly quota: WhatsappQuotaService,
+    private readonly phone: WhatsappPhoneService,
+  ) {}
+
+  /** simulation (défaut) | live. */
+  get mode(): 'simulation' | 'live' {
+    return (this.config.get<string>('WHATSAPP_CLOUD_MODE', 'simulation') as any) === 'live' ? 'live' : 'simulation';
+  }
+
+  get enabled(): boolean {
+    return this.config.get<string>('WHATSAPP_CLOUD_ENABLED', 'true') !== 'false';
+  }
+
+  get apiVersion(): string {
+    return this.config.get<string>('WHATSAPP_API_VERSION', 'v25.0');
+  }
+
+  /* ═══════════════════════ ENVOI (chaîne CDC §5) ═══════════════════════ */
+
+  async send(params: CloudSendParams): Promise<CloudSendResult> {
+    if (!this.enabled) {
+      return { success: false, status: 'DISABLED', error: 'Service WhatsApp Cloud désactivé (WHATSAPP_CLOUD_ENABLED=false)' };
+    }
+
+    const templateDef = getCloudTemplate(params.templateKey);
+    if (!templateDef) {
+      return { success: false, status: 'FAILED', error: `Modèle inconnu : ${params.templateKey}` };
+    }
+
+    /* ── 0. Numéro destinataire : normalisation multi-pays (CDC §17) ── */
+    const countryIso = await this.phone.resolveTenantCountryIso(params.tenantId);
+    const normalized = this.phone.normalize(params.to, countryIso);
+    if (!normalized.ok || !normalized.e164) {
+      await this.persistBlocked(params, templateDef, WA_STATUS.INVALID_NUMBER, normalized.reason || 'Numéro invalide');
+      return { success: false, status: WA_STATUS.INVALID_NUMBER, error: normalized.reason };
+    }
+
+    /* ── 1. Consentement + désinscription (CDC §5.1, §12.7) ── */
+    const optin = await this.assertOptin(params.tenantId, normalized.e164);
+    if (!optin.ok) {
+      await this.persistBlocked(params, templateDef, WA_STATUS.BLOCKED_OPTOUT, optin.reason!);
+      return { success: false, status: WA_STATUS.BLOCKED_OPTOUT, error: optin.reason };
+    }
+
+    /* ── 2. Modèle approuvé dans la bonne langue (CDC §5.2) ── */
+    const templateRow = await this.prisma.whatsappTemplate.findUnique({
+      where: { templateKey: params.templateKey },
+    });
+    const metaStatus = templateRow?.metaStatus ?? 'PENDING';
+    if (this.mode === 'live' && metaStatus !== 'APPROVED') {
+      return {
+        success: false,
+        status: 'FAILED',
+        error: `Modèle ${params.templateKey} non approuvé par Meta (statut : ${metaStatus}). Synchronisez les modèles depuis l'onglet WhatsApp.`,
+        errorCode: '132001',
+      };
+    }
+
+    /* ── 3. Coût en crédits selon la catégorie déclarée (CDC §5.3) ── */
+    const cost = templateRow?.creditCost ?? templateDef.creditCost;
+
+    /* ── 4. Réservation atomique — bloque sans appel Meta (CDC §5.4, §7) ── */
+    const snapshot = await this.quota.getSnapshot(params.tenantId);
+    if (!snapshot.hasSubscription || snapshot.status === 'EXPIRED' || snapshot.status === 'NONE') {
+      await this.persistBlocked(params, templateDef, WA_STATUS.BLOCKED_QUOTA, 'Aucun plan WhatsApp actif — activez un plan dans Paramètres');
+      return {
+        success: false,
+        status: WA_STATUS.BLOCKED_QUOTA,
+        needsPlan: true,
+        error: "Aucun plan WhatsApp actif pour cette école. Activez un plan dans Paramètres → WhatsApp.",
+        errorCode: 'WHATSAPP_QUOTA_EXCEEDED',
+      };
+    }
+    const reservation = await this.quota.reserveCredits(params.tenantId, cost);
+    if (!reservation.ok) {
+      await this.persistBlocked(params, templateDef, WA_STATUS.BLOCKED_QUOTA, 'Quota WhatsApp atteint — crédits épuisés');
+      return {
+        success: false,
+        status: WA_STATUS.BLOCKED_QUOTA,
+        needsPlan: true,
+        error: 'Quota WhatsApp atteint : achetez des crédits ou changez de plan (Paramètres → WhatsApp).',
+        errorCode: 'WHATSAPP_QUOTA_EXCEEDED',
+      };
+    }
+
+    /* ── 5. Mise en file (worker : débit, espacement, fenêtre) (CDC §5.5) ── */
+    const branding = await this.resolveBranding(params.tenantId);
+    const fullVariables: Record<string, string> = {
+      ...params.variables,
+      // CDC §10 : le corps commence par le nom de l'école et finit par son numéro.
+      school_name: params.variables.school_name || branding.schoolName,
+      contact_ecole: params.variables.contact_ecole || branding.schoolPhoneDisplay,
+    };
+    const messagePreview = renderCloudTemplateBody(templateDef, fullVariables);
+
+    const log = await this.prisma.whatsappLog.create({
+      data: {
+        tenantId: params.tenantId,
+        category: templateDef.category === 'MARKETING' ? 'COMMUNICATION' : 'SYSTEM',
+        subCategory: params.module,
+        module: params.module,
+        recipient: normalized.e164,
+        recipientName: params.recipientName,
+        recipientType: params.recipientType ?? 'PARENT',
+        recipientId: params.recipientId,
+        fromPhone: branding.senderPhoneDisplay,
+        message: messagePreview,
+        templateId: templateDef.metaName,
+        templateKey: params.templateKey,
+        templateLanguage: templateDef.language,
+        categoryDeclared: templateDef.category,
+        status: WA_STATUS.QUEUED,
+        provider: 'meta-cloud',
+        creditsReserved: cost,
+        variables: { ...fullVariables, __button_suffix: branding.schoolPhoneSuffix } as any,
+        triggeredBy: params.triggeredBy ?? 'SYSTEM',
+        triggeredByUserId: params.triggeredByUserId,
+        relatedEntityId: params.relatedEntityId,
+        relatedEntityType: params.relatedEntityType,
+        urgent: params.urgent ?? false,
+      },
+    });
+
+    // Trace la réservation dans le journal (append-only).
+    await this.quota.appendLedger({
+      tenantId: params.tenantId,
+      type: 'reserve',
+      credits: cost,
+      messageId: log.id,
+      category: templateDef.category,
+      balanceAfter: reservation.remaining ?? 0,
+      note: `Réservation ${params.templateKey}`,
+    });
+
+    return { success: true, status: WA_STATUS.QUEUED, logId: log.id };
+  }
+
+  /**
+   * Consentement du parent (CDC §5.1, §11.2).
+   * - STOP n'importe quand → bloqué, plus rien ne part (§12.7).
+   * - Un envoi effectué par l'école depuis l'application vaut consentement de
+   *   source « envoi_ecole » (les écoles joignent déjà leurs parents sur WhatsApp) ;
+   *   la désinscription reste immédiate et globale par numéro.
+   */
+  private async assertOptin(tenantId: string, e164: string): Promise<{ ok: boolean; reason?: string }> {
+    const globalOptout = await this.prisma.whatsappOptin.findFirst({
+      where: { phone: e164, optedOutAt: { not: null } },
+      select: { id: true },
+    });
+    if (globalOptout) {
+      return { ok: false, reason: 'Parent désinscrit (STOP) — plus aucun envoi WhatsApp' };
+    }
+    const existing = await this.prisma.whatsappOptin.findUnique({
+      where: { tenantId_phone: { tenantId, phone: e164 } },
+    });
+    if (existing) return { ok: true };
+    // Consentement de source école, daté et traçable (CDC §11.2 : date + source).
+    await this.prisma.whatsappOptin.create({
+      data: { tenantId, phone: e164, source: 'envoi_ecole', optedInAt: new Date() },
+    }).catch(() => undefined);
+    return { ok: true };
+  }
+
+  /** Numéro de l'école + nom (variables des modèles, CDC §10) + émetteur Meta. */
+  async resolveBranding(tenantId: string): Promise<{
+    schoolName: string;
+    schoolPhoneDisplay: string;
+    schoolPhoneSuffix: string;
+    senderPhoneDisplay: string;
+  }> {
+    let schoolName = 'L\u2019établissement';
+    let schoolPhoneDisplay = '';
+    try {
+      const profile = await this.prisma.tenantIdentityProfile.findFirst({
+        where: { tenantId, isActive: true },
+        orderBy: { version: 'desc' },
+        select: { schoolName: true, schoolAcronym: true, whatsapp: true, phonePrimary: true },
+      });
+      if (profile?.schoolName) schoolName = profile.schoolAcronym || profile.schoolName;
+      const rawPhone = profile?.whatsapp || profile?.phonePrimary || '';
+      if (rawPhone) {
+        const iso = await this.phone.resolveTenantCountryIso(tenantId);
+        const norm = this.phone.normalize(rawPhone, iso);
+        if (norm.ok && norm.e164) {
+          schoolPhoneDisplay = norm.e164;
+        }
+      }
+    } catch (e: any) {
+      this.logger.warn(`resolveBranding(${tenantId}) : ${e?.message}`);
+    }
+
+    // Émetteur : whatsapp_senders par pays (CDC §17.6) → défaut → env.
+    let senderPhoneDisplay = '';
+    try {
+      const iso = await this.phone.resolveTenantCountryIso(tenantId);
+      const sender = (await this.prisma.whatsappSender.findFirst({
+        where: { countryIso: iso, status: 'ACTIVE' },
+      })) ?? (await this.prisma.whatsappSender.findFirst({ where: { isDefault: true } }));
+      const envPhone = this.config.get<string>('WHATSAPP_SENDER_PHONE', '');
+      senderPhoneDisplay = sender?.phone || envPhone || '';
+    } catch (e: any) {
+      this.logger.warn(`resolveBranding sender(${tenantId}) : ${e?.message}`);
+    }
+
+    const suffix = (schoolPhoneDisplay || senderPhoneDisplay || '').replace(/\+/g, '');
+    return { schoolName, schoolPhoneDisplay, schoolPhoneSuffix: suffix, senderPhoneDisplay };
+  }
+
+  /** Message bloqué tracé (quota/consentement/numéro) — jamais perdu (CDC §4.7, §7.5). */
+  private async persistBlocked(
+    params: CloudSendParams,
+    templateDef: { metaName: string; category: string; language: string; bodyText: string },
+    status: string,
+    reason: string,
+  ): Promise<void> {
+    try {
+      await this.prisma.whatsappLog.create({
+        data: {
+          tenantId: params.tenantId,
+          category: 'SYSTEM',
+          subCategory: params.module,
+          module: params.module,
+          recipient: params.to,
+          recipientName: params.recipientName,
+          recipientType: params.recipientType ?? 'PARENT',
+          recipientId: params.recipientId,
+          message: renderCloudTemplateBody(templateDef as any, params.variables),
+          templateId: templateDef.metaName,
+          templateKey: params.templateKey,
+          templateLanguage: templateDef.language,
+          categoryDeclared: templateDef.category,
+          status,
+          blockedReason: reason,
+          provider: 'meta-cloud',
+          triggeredBy: params.triggeredBy ?? 'SYSTEM',
+          triggeredByUserId: params.triggeredByUserId,
+          relatedEntityId: params.relatedEntityId,
+          relatedEntityType: params.relatedEntityType,
+          urgent: params.urgent ?? false,
+        },
+      });
+    } catch (e: any) {
+      this.logger.warn(`persistBlocked : ${e?.message}`);
+    }
+  }
+
+  /* ═══════════════════════ APPEL META (worker) ══════════════════════════ */
+
+  /**
+   * Appel réel ou simulé vers Meta pour un message de la file.
+   * Retourne le wamid en cas d'acceptation (200) — CDC §15.5.
+   */
+  async callMeta(logId: string): Promise<{ ok: boolean; wamid?: string; error?: string; errorCode?: string }> {
+    const log = await this.prisma.whatsappLog.findUnique({ where: { id: logId } });
+    if (!log || !log.templateKey || !log.variables) {
+      return { ok: false, error: 'Message introuvable en file' };
+    }
+
+    // Claim atomique : un seul worker peut envoyer un message donné.
+    const claimed: Array<{ id: string }> | undefined = await this.prisma.$queryRawUnsafe(
+      `UPDATE whatsapp_logs SET "status" = 'SENDING', "updated_at" = NOW()
+       WHERE "id" = $1 AND "status" = 'QUEUED' RETURNING "id"`,
+      logId,
+    );
+    if (!claimed || claimed.length === 0) {
+      return { ok: false, error: 'déjà pris par un autre worker' };
+    }
+
+    const branding = await this.resolveBranding(log.tenantId);
+    const def = getCloudTemplate(log.templateKey);
+    if (!def) {
+      await this.failLog(logId, log.tenantId, log.creditsReserved ?? 1, '132001', 'Modèle inconnu');
+      return { ok: false, error: 'Modèle inconnu', errorCode: '132001' };
+    }
+
+    const sender = await this.resolveSender(log.tenantId);
+    if (this.mode === 'live' && !sender.phoneNumberId) {
+      await this.failLog(logId, log.tenantId, log.creditsReserved ?? 1, 'CONFIG', 'WHATSAPP_PHONE_NUMBER_ID manquant (mode live)');
+      return { ok: false, error: 'WHATSAPP_PHONE_NUMBER_ID manquant', errorCode: 'CONFIG' };
+    }
+
+    const variables = (log.variables as Record<string, string>) || {};
+    const payload: Record<string, any> = {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: log.recipient.replace(/\+/g, ''),
+      type: 'template',
+      template: {
+        name: def.metaName,
+        language: { code: def.language },
+        components: buildCloudSendComponents(def, variables, branding.schoolPhoneSuffix),
+      },
+    };
+
+    if (this.mode === 'simulation') {
+      // Simulation : acceptation immédiate, wamid factice — le webhook peut être
+      // injecté pour enchaîner sent/delivered/failed (chaîne complète testable).
+      const wamid = `SIM.${logId.replace(/-/g, '').slice(0, 20)}`;
+      await this.prisma.whatsappLog.update({
+        where: { id: logId },
+        data: { status: WA_STATUS.ACCEPTED, providerId: wamid, sentAt: new Date(), fromPhone: branding.senderPhoneDisplay },
+      });
+      return { ok: true, wamid };
+    }
+
+    // ── Mode live : POST https://graph.facebook.com/{version}/{PHONE_NUMBER_ID}/messages ──
+    const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
+    if (!token) {
+      await this.failLog(logId, log.tenantId, log.creditsReserved ?? 1, 'CONFIG', 'WHATSAPP_ACCESS_TOKEN manquant (mode live)');
+      return { ok: false, error: 'WHATSAPP_ACCESS_TOKEN manquant', errorCode: 'CONFIG' };
+    }
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 20000);
+      const res = await fetch(
+        `https://graph.facebook.com/${this.apiVersion}/${sender.phoneNumberId}/messages`,
+        {
+          method: 'POST',
+          headers: {
+            // En-têtes CDC §15.2 : Bearer + application/json.
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        },
+      );
+      clearTimeout(timeout);
+      const bodyText = await res.text();
+      if (res.ok) {
+        let parsed: any = {};
+        try { parsed = JSON.parse(bodyText); } catch { /* corps non JSON */ }
+        const wamid = parsed?.messages?.[0]?.id;
+        if (!wamid) {
+          // 200 sans wamid : réponse inattendue — échec définitif conservateur.
+          await this.failLog(logId, log.tenantId, log.creditsReserved ?? 1, 'META_RESPONSE', 'Réponse 200 sans wamid');
+          return { ok: false, error: 'Réponse Meta 200 sans wamid', errorCode: 'META_RESPONSE' };
+        }
+        await this.prisma.whatsappLog.update({
+          where: { id: logId },
+          data: { status: WA_STATUS.ACCEPTED, providerId: wamid, sentAt: new Date(), fromPhone: branding.senderPhoneDisplay },
+        });
+        return { ok: true, wamid };
+      }
+
+      // ── Erreur Meta : table de correspondance (CDC §2.7) ──
+      let code: string | undefined;
+      let message = bodyText.slice(0, 300);
+      try {
+        const parsed = JSON.parse(bodyText);
+        code = parsed?.error?.code ?? parsed?.error?.error_subcode;
+        message = parsed?.error?.message ?? message;
+      } catch { /* corps non JSON */ }
+      const err = mapMetaError(code, message);
+      if (err.retryable) {
+        // Réessai : remettre en file (le worker applique l'espacement), max 3 fois.
+        const retries = (log.retryCount ?? 0) + 1;
+        if (retries <= 3) {
+          await this.prisma.whatsappLog.update({
+            where: { id: logId },
+            data: { status: WA_STATUS.QUEUED, errorCode: err.code, errorMessage: err.message, retryCount: retries },
+          });
+          return { ok: false, error: err.message, errorCode: err.code };
+        }
+      }
+      await this.failLog(logId, log.tenantId, log.creditsReserved ?? 1, err.code, err.message);
+      return { ok: false, error: err.message, errorCode: err.code };
+    } catch (e: any) {
+      const retries = (log.retryCount ?? 0) + 1;
+      if (retries <= 3) {
+        await this.prisma.whatsappLog.update({
+          where: { id: logId },
+          data: { status: WA_STATUS.QUEUED, errorMessage: e?.message?.slice(0, 300), retryCount: retries },
+        });
+        return { ok: false, error: e?.message };
+      }
+      await this.failLog(logId, log.tenantId, log.creditsReserved ?? 1, 'NETWORK', e?.message?.slice(0, 300));
+      return { ok: false, error: e?.message, errorCode: 'NETWORK' };
+    }
+  }
+
+  /** Échec définitif : statut FAILED + libération des crédits réservés (CDC §5.6, §7). */
+  private async failLog(logId: string, tenantId: string, credits: number, errorCode: string, errorMessage: string): Promise<void> {
+    await this.prisma.whatsappLog.update({
+      where: { id: logId },
+      data: { status: WA_STATUS.FAILED, errorCode, errorMessage: errorMessage?.slice(0, 500) },
+    }).catch(async () => {
+      await this.prisma.whatsappLog.updateMany({
+        where: { id: logId },
+        data: { status: WA_STATUS.FAILED, errorCode, errorMessage: errorMessage?.slice(0, 500) },
+      });
+    });
+    await this.quota.releaseReserved(tenantId, credits, logId, `Échec Meta ${errorCode}`);
+  }
+
+  /** Numéro émetteur : senders par pays → défaut → env (CDC §17.6, §14). */
+  async resolveSender(tenantId: string): Promise<{ phoneNumberId: string; wabaId: string }> {
+    const iso = await this.phone.resolveTenantCountryIso(tenantId);
+    const sender =
+      (await this.prisma.whatsappSender.findFirst({ where: { countryIso: iso, status: 'ACTIVE' } })) ??
+      (await this.prisma.whatsappSender.findFirst({ where: { isDefault: true } }));
+    const phoneNumberId =
+      sender?.phoneNumberId ||
+      this.config.get<string>('WHATSAPP_PHONE_NUMBER_ID', '') ||
+      '';
+    const wabaId = sender?.wabaId || this.config.get<string>('WHATSAPP_WABA_ID', '') || '';
+    return { phoneNumberId, wabaId };
+  }
+}

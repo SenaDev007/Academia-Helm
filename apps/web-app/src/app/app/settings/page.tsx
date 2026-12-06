@@ -23,7 +23,7 @@ import { useSettingsBootstrapQuery } from '@/hooks/useSettingsBootstrapQuery';
 import { useSearchParams, usePathname, useRouter } from 'next/navigation';
 import NextImage from 'next/image';
 import {
-  Globe, Shield, Brain, MessageSquare, CloudOff, History,
+  Globe, Shield, Brain, MessageSquare, MessageCircle, CloudOff, History,
   ToggleLeft, ToggleRight, Stamp, GraduationCap, Languages,
   Bell, Users, Calendar, Save, Loader2, CheckCircle, AlertCircle,
   Mail, UserCog, Lock, Key, Smartphone, CreditCard, Receipt, RefreshCw,
@@ -161,7 +161,7 @@ function generateSamplePassword(form: any): string {
 }
 
 type TabId = 'identity' | 'group' | 'academic-year' | 'school-calendar' | 'structure' | 'admin-structure' | 'departments' | 'bilingual' | 'features' |
-             'roles' | 'email' | 'billing' | 'security' | 'seals' | 'appareils'
+             'roles' | 'email' | 'whatsapp' | 'billing' | 'security' | 'seals' | 'appareils'
              // Removed tabs (kept in type for URL compat): communication, payments, orion, atlas, offline, history
              | 'communication' | 'payments' | 'orion' | 'atlas' | 'offline' | 'history';
 
@@ -224,7 +224,7 @@ function ActionBadge({ action }: { action: string }) {
 
 const SETTINGS_TAB_IDS: TabId[] = [
   'identity', 'group', 'academic-year', 'structure', 'departments', 'bilingual', 'features',
-  'roles', 'email', 'billing', 'security', 'appareils',
+  'roles', 'email', 'whatsapp', 'billing', 'security', 'appareils',
   // school-calendar, admin-structure et seals conservés dans le type pour compat URL
   // mais retirés de l'affichage (fusionnés dans academic-year, departments)
   'school-calendar', 'admin-structure', 'seals',
@@ -309,6 +309,14 @@ export default function SettingsPage() {
     !!user?.role && (
       ['PLATFORM_OWNER', 'PLATFORM_ADMIN', 'PROMOTEUR', 'PROMOTER', 'DIRECTOR', 'DIRECTEUR', 'ADMIN'].includes(user.role) ||
       (Array.isArray(user.permissions) && user.permissions.includes('PARAMETRES_email'))
+    );
+
+  // ⭐ CDC YEHI OR Tech — onglet WhatsApp : même périmètre que l'onglet E-mail
+  //    (permission dédiée côté serveur settings/whatsapp/* — direction + admin).
+  const canAccessWhatsapp =
+    !!user?.role && (
+      ['PLATFORM_OWNER', 'PLATFORM_ADMIN', 'PROMOTEUR', 'PROMOTER', 'DIRECTOR', 'DIRECTEUR', 'ADMIN'].includes(user.role) ||
+      (Array.isArray(user.permissions) && user.permissions.includes('PARAMETRES_whatsapp'))
     );
 
   const [availableTenantsForPO, setAvailableTenantsForPO] = useState<{ tenantId: string; name?: string }[]>([]);
@@ -2779,6 +2787,8 @@ export default function SettingsPage() {
     { id: 'roles' as TabId, label: 'Rôles', icon: UserCog },
     // ⭐ Tâche 181 — onglet E-mail (juste après Rôles, permission PARAMETRES:email)
     ...(canAccessSchoolEmail ? [{ id: 'email' as TabId, label: 'E-mail', icon: Mail }] : []),
+    // ⭐ CDC YEHI OR Tech — onglet WhatsApp juste après l'onglet E-mail (§4)
+    ...(canAccessWhatsapp ? [{ id: 'whatsapp' as TabId, label: 'WhatsApp', icon: MessageCircle }] : []),
     { id: 'billing' as TabId, label: 'Facturation', icon: CreditCard },
     { id: 'security' as TabId, label: 'Sécurité', icon: Shield },
     // ⭐ Onglet Cachets supprimé — fusionné dans "Administration et Cachets"
@@ -5833,6 +5843,24 @@ export default function SettingsPage() {
                 </p>
               </div>
               <SchoolEmailTab />
+            </div>
+          </div>
+        );
+      case 'whatsapp':
+        // ⭐ CDC YEHI OR Tech §4 — onglet WhatsApp : plans d'abonnement, crédits,
+        //    blocage par quota, envoi direct par l'API officielle de Meta.
+        return (
+          <div className="space-y-6">
+            <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+              <div className="mb-4">
+                <h3 className="text-lg font-semibold text-gray-800">WhatsApp de l&apos;école</h3>
+                <p className="text-sm text-gray-600 mt-1">
+                  Envoyez reçus de paiement, rappels de scolarité, absences, bulletins et annonces aux parents
+                  par l&apos;API officielle de WhatsApp — depuis le numéro vérifié d&apos;Academia Helm, avec le nom
+                  de l&apos;école et un bouton « Répondre à l&apos;école ».
+                </p>
+              </div>
+              <WhatsappSettingsTab />
             </div>
           </div>
         );

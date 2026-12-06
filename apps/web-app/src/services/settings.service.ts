@@ -672,6 +672,137 @@ export async function disableAllModules(reason?: string, tenantId?: string | nul
 }
 
 // ============================================================================
+// WHATSAPP (CDC YEHI OR Tech — onglet Paramètres → WhatsApp, plans et quotas)
+// ============================================================================
+
+export interface WhatsappOverview {
+  banner: 'actif' | 'quota_atteint' | 'expire' | 'aucun_plan';
+  alertLevel: number;
+  mode: 'simulation' | 'live';
+  subscription: {
+    hasSubscription: boolean;
+    status: string;
+    planCode?: string;
+    planName?: string;
+    billingCycle?: string;
+    periodStart?: string;
+    periodEnd?: string;
+    creditsQuota: number;
+    creditsUsed: number;
+    creditsReserved: number;
+    topupCredits: number;
+    remaining: number;
+    emailFallback: boolean;
+    welcomeCreditsGranted: boolean;
+  };
+  gauge: {
+    creditsQuota: number;
+    creditsUsed: number;
+    creditsReserved: number;
+    topupCredits: number;
+    remaining: number;
+    usedPct: number;
+    resetDate?: string;
+    topupExpiresAt?: string;
+  };
+  consentStats: { optedIn: number; optedOut: number };
+  messagesTotal: number;
+}
+
+export interface WhatsappPlanCard {
+  id: string;
+  code: string;
+  name: string;
+  targetAudience?: string;
+  monthlyCredits: number;
+  priceMonthlyXof: number;
+  priceAnnualXof: number;
+  benefits?: string[];
+  isCurrent: boolean;
+}
+
+export async function getWhatsappOverview(tenantId?: string | null) {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
+  return fetchWithAuth(`${BASE_URL}/whatsapp${qs}`) as Promise<WhatsappOverview>;
+}
+
+export async function getWhatsappPlans(tenantId?: string | null) {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
+  return fetchWithAuth(`${BASE_URL}/whatsapp/plans${qs}`) as Promise<{ plans: WhatsappPlanCard[]; billingCycle: string }>;
+}
+
+/** Initie le paiement FeexPay d'un plan (Mobile Money) — l'activation suit le webhook. */
+export async function checkoutWhatsappPlan(
+  data: { type: 'PLAN' | 'TOPUP'; planId?: string; billingCycle?: 'MONTHLY' | 'ANNUAL'; operator: string; phone: string; email?: string },
+  tenantId?: string | null,
+) {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
+  return fetchWithAuth(`${BASE_URL}/whatsapp/checkout${qs}`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  }) as Promise<{ paymentId: string; reference: string; status: string; amount: number; message: string }>;
+}
+
+/** Sondage du statut d'un paiement (repli du webhook FeexPay). */
+export async function getWhatsappPaymentStatus(reference: string, tenantId?: string | null) {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
+  return fetchWithAuth(`${BASE_URL}/whatsapp/payments/${encodeURIComponent(reference)}/status${qs}`);
+}
+
+export async function getWhatsappPayments(tenantId?: string | null) {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
+  return fetchWithAuth(`${BASE_URL}/whatsapp/payments${qs}`);
+}
+
+export async function getWhatsappHistory(page = 1, pageSize = 20, tenantId?: string | null) {
+  const qs = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  if (tenantId) qs.set('tenant_id', tenantId);
+  return fetchWithAuth(`${BASE_URL}/whatsapp/history?${qs.toString()}`);
+}
+
+export async function getWhatsappBlocked(tenantId?: string | null) {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
+  return fetchWithAuth(`${BASE_URL}/whatsapp/blocked${qs}`) as Promise<{ items: WhatsappBlockedItem[] }>;
+}
+
+export interface WhatsappBlockedItem {
+  id: string;
+  createdAt: string;
+  recipient: string;
+  recipientName?: string;
+  module?: string;
+  templateKey?: string;
+  status: string;
+  errorCode?: string;
+  errorMessage?: string;
+  blockedReason?: string;
+}
+
+/** Renvoi MANUEL d'un message bloqué (jamais automatique, CDC §4.7). */
+export async function resendWhatsappBlocked(id: string, tenantId?: string | null) {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
+  return fetchWithAuth(`${BASE_URL}/whatsapp/blocked/${encodeURIComponent(id)}/resend${qs}`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export async function setWhatsappEmailFallback(enabled: boolean, tenantId?: string | null) {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
+  return fetchWithAuth(`${BASE_URL}/whatsapp/email-fallback${qs}`, {
+    method: 'POST',
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export async function syncWhatsappTemplates() {
+  return fetchWithAuth(`${BASE_URL}/whatsapp/sync-templates`, { method: 'POST', body: JSON.stringify({}) }) as Promise<{
+    syncedFromMeta: boolean;
+    templates: Array<{ templateKey: string; metaName: string; category: string; creditCost: number; metaStatus: string }>;
+  }>;
+}
+
+// ============================================================================
 // SÉCURITÉ
 // ============================================================================
 

@@ -1616,6 +1616,55 @@ function BulletinsContent() {
     } finally { setWhatsappSending(null); }
   };
 
+  // ⭐ CDC YEHI OR Tech §5/§10 — Envoi DIRECT du bulletin par l'API officielle
+  //    WhatsApp Cloud de Meta (modèle approuvé bulletin_disponible, crédits du
+  //    plan de l'école). Le parent reçoit la notification sur son téléphone
+  //    SANS manipulation manuelle — le lien wa.me reste disponible en parallèle.
+  const handleWhatsAppCloud = async (student: StudentResult) => {
+    if (!bulletinData) return;
+    setWhatsappSending(student.id);
+    try {
+      const sigs = {
+        teacherSig: workflowSignatures[student.id]?.teacherSig ?? null,
+        directorSig: workflowSignatures[student.id]?.directorSig ?? null,
+        parentSig: null as string | null,
+      };
+      const payload = await buildBulletinPayload(student, sigs);
+      const response = await apiClient.post('/institutional-exams/bulletins/whatsapp-send-cloud', payload, {
+        timeout: 120000,
+      });
+      const data: any = response.data || {};
+      const who = data.parentName || student.studentName || 'le parent';
+      if (data.status === 'NO_PHONE' || data.hasPhone === false) {
+        toastError(isEN ? 'No guardian phone number' : 'Numéro de tuteur manquant', {
+          description: `${who} — aucun numéro de téléphone WhatsApp n'est renseigné pour le tuteur. Ajoutez-le dans Élèves et scolarité > Familles.`,
+        });
+        return;
+      }
+      if (data.success) {
+        toastSuccess(isEN ? 'Report card sent by WhatsApp' : 'Bulletin envoyé par WhatsApp', {
+          description: (isEN
+            ? `WhatsApp notification sent to ${who}${data.phone ? ` (${data.phone})` : ''} — direct Meta Cloud API, no manual action required.`
+            : `Notification WhatsApp envoyée à ${who}${data.phone ? ` (${data.phone})` : ''} — API directe Meta, aucune manipulation requise.`),
+        });
+        return;
+      }
+      if (data.status === 'BLOCKED_QUOTA') {
+        toastError(isEN ? 'WhatsApp blocked — quota or plan' : 'WhatsApp bloqué — quota ou plan', {
+          description: (data.error || '') + (isEN ? ' Settings > WhatsApp to activate a plan.' : ' Paramètres → WhatsApp pour activer un plan ou recharger.'),
+        });
+        return;
+      }
+      toastError(isEN ? 'WhatsApp send failed' : 'Échec de l\'envoi WhatsApp', {
+        description: data.error || 'Erreur inconnue',
+      });
+    } catch (err: any) {
+      toastError(isEN ? 'WhatsApp send failed' : 'Échec de l\'envoi WhatsApp', {
+        description: err.response?.data?.message || err.message,
+      });
+    } finally { setWhatsappSending(null); }
+  };
+
   const selectedClassName = classes.find(c => c.id === selectedClassId)?.name || '';
   const selectedPeriodName = periods.find(p => p.id === selectedPeriodId)?.name || '';
   const selectedEvalTypeName = evaluationTypes.find(t => t.id === selectedEvalTypeId)?.name || '';
@@ -1925,17 +1974,31 @@ function BulletinsContent() {
                       + le lien du PDF — envoyé depuis le téléphone de l'école
                       vers le WhatsApp du parent, il reste à cliquer Envoyer. */}
                   {!isTeacher && (
-                    <button
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); handleWhatsAppBulletin(student); }}
-                      disabled={whatsappSending === student.id || generatingPdf === student.id}
-                      title={isEN ? 'Send report card by WhatsApp to the parent' : 'Envoyer le bulletin par WhatsApp au parent'}
-                      className="px-3 border-l border-slate-100 flex items-center justify-center text-emerald-600 hover:bg-emerald-50 transition-colors disabled:opacity-40"
-                    >
-                      {whatsappSending === student.id
-                        ? <Loader2 className="w-4 h-4 animate-spin" />
-                        : <WhatsAppIcon className="w-4 h-4" />}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); handleWhatsAppBulletin(student); }}
+                        disabled={whatsappSending === student.id || generatingPdf === student.id}
+                        title={isEN ? 'Send report card by WhatsApp (manual link)' : 'Envoyer le bulletin par WhatsApp (lien manuel)'}
+                        className="px-3 border-l border-slate-100 flex items-center justify-center text-emerald-600 hover:bg-emerald-50 transition-colors disabled:opacity-40"
+                      >
+                        {whatsappSending === student.id
+                          ? <Loader2 className="w-4 h-4 animate-spin" />
+                          : <WhatsAppIcon className="w-4 h-4" />}
+                      </button>
+                      {/* ⭐ CDC YEHI OR Tech — envoi DIRECT par l'API Meta (nuage) */}
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); handleWhatsAppCloud(student); }}
+                        disabled={whatsappSending === student.id || generatingPdf === student.id}
+                        title={isEN ? 'Send via WhatsApp official API (direct, no manual action)' : 'Envoi direct par l\'API officielle WhatsApp — aucune manipulation'}
+                        className="px-3 border-l border-slate-100 flex items-center justify-center text-sky-600 hover:bg-sky-50 transition-colors disabled:opacity-40"
+                      >
+                        {whatsappSending === student.id
+                          ? <Loader2 className="w-4 h-4 animate-spin" />
+                          : <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" /></svg>}
+                      </button>
+                    </>
                   )}
                 </div>
 
@@ -5361,6 +5424,43 @@ function VueParMatiereTrimestriel({
     }
   };
 
+  // ⭐ CDC YEHI OR Tech §5/§10 — Envoi DIRECT par l'API officielle WhatsApp Cloud
+  //    de Meta (vue par matière) — le parent reçoit la notification automatiquement.
+  const handleSendWhatsAppCloud = async (student: any) => {
+    setWhatsappLoading(student.id);
+    try {
+      const payload = buildVueParMatierePayload(student);
+      const response = await apiClient.post('/institutional-exams/bulletins/whatsapp-send-cloud', payload, {
+        timeout: 120000,
+      });
+      const data: any = response.data || {};
+      const who = data.parentName || student.studentName || 'le parent';
+      if (data.status === 'NO_PHONE' || data.hasPhone === false) {
+        toastError('Numéro de tuteur manquant', {
+          description: `${who} — aucun numéro de téléphone WhatsApp n'est renseigné pour le tuteur. Ajoutez-le dans Élèves et scolarité > Familles.`,
+        });
+        return;
+      }
+      if (data.success) {
+        toastSuccess('Bulletin envoyé par WhatsApp', {
+          description: `Notification WhatsApp envoyée à ${who}${data.phone ? ` (${data.phone})` : ''} — API directe Meta, aucune manipulation requise.`,
+        });
+        return;
+      }
+      if (data.status === 'BLOCKED_QUOTA') {
+        toastError('WhatsApp bloqué — quota ou plan', {
+          description: (data.error || '') + ' Paramètres → WhatsApp pour activer un plan ou recharger.',
+        });
+        return;
+      }
+      toastError('Échec de l\'envoi WhatsApp', { description: data.error || 'Erreur inconnue' });
+    } catch (err: any) {
+      toastError('Échec de l\'envoi WhatsApp', { description: err.response?.data?.message || err.message });
+    } finally {
+      setWhatsappLoading(null);
+    }
+  };
+
   // ⭐ 2026-11-23 — AUTO-ENVOI déclenché depuis la VUE GLOBALE (trimestriel) :
   //    quand le composant est monté avec autoSendStudentId (clic sur le bouton
   //    WhatsApp d'une ligne de la vue globale), on attend que les données de la
@@ -5973,6 +6073,43 @@ function VueParMatiereAnnuel({
     }
   };
 
+  // ⭐ CDC YEHI OR Tech §5/§10 — Envoi DIRECT du bulletin ANNUEL par l'API
+  //    officielle WhatsApp Cloud de Meta.
+  const handleSendWhatsAppCloudAnnual = async (student: any) => {
+    setWhatsappLoading(student.id);
+    try {
+      const payload = buildAnnualPayload(student);
+      const response = await apiClient.post('/institutional-exams/bulletins/whatsapp-send-cloud', payload, {
+        timeout: 120000,
+      });
+      const data: any = response.data || {};
+      const who = data.parentName || student.studentName || 'le parent';
+      if (data.status === 'NO_PHONE' || data.hasPhone === false) {
+        toastError('Numéro de tuteur manquant', {
+          description: `${who} — aucun numéro de téléphone WhatsApp n'est renseigné pour le tuteur. Ajoutez-le dans Élèves et scolarité > Familles.`,
+        });
+        return;
+      }
+      if (data.success) {
+        toastSuccess('Bulletin annuel envoyé par WhatsApp', {
+          description: `Notification WhatsApp envoyée à ${who}${data.phone ? ` (${data.phone})` : ''} — API directe Meta, aucune manipulation requise.`,
+        });
+        return;
+      }
+      if (data.status === 'BLOCKED_QUOTA') {
+        toastError('WhatsApp bloqué — quota ou plan', {
+          description: (data.error || '') + ' Paramètres → WhatsApp pour activer un plan ou recharger.',
+        });
+        return;
+      }
+      toastError('Échec de l\'envoi WhatsApp', { description: data.error || 'Erreur inconnue' });
+    } catch (err: any) {
+      toastError('Échec de l\'envoi WhatsApp', { description: err.response?.data?.message || err.message });
+    } finally {
+      setWhatsappLoading(null);
+    }
+  };
+
   // ⭐ 2026-11-23 — AUTO-ENVOI déclenché depuis la VUE GLOBALE (annuel) :
   //    quand le composant est monté avec autoSendStudentId (clic sur le bouton
   //    WhatsApp d'une ligne des moyennes annuelles), on attend le chargement
@@ -6107,6 +6244,20 @@ function VueParMatiereAnnuel({
                               {whatsappLoading === student.id
                                 ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Préparation…</>
                                 : <><WhatsAppIcon className="w-4 h-4 mr-2" fill="currentColor" />Envoyer par WhatsApp</>}
+                            </Button>
+                            {/* ⭐ CDC YEHI OR Tech — envoi DIRECT du bulletin annuel par
+                                l'API officielle WhatsApp Cloud de Meta. */}
+                            <Button
+                              onClick={() => handleSendWhatsAppCloudAnnual(student)}
+                              disabled={whatsappLoading === student.id || generatingPdf === student.id}
+                              title="Envoi direct par l'API officielle WhatsApp — le parent reçoit la notification automatiquement"
+                              className="bg-sky-600 hover:bg-sky-700 text-white text-sm font-bold px-4 py-2 rounded-lg shadow-sm"
+                            >
+                              {whatsappLoading === student.id ? (
+                                <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Envoi direct…</>
+                              ) : (
+                                <><svg className="w-4 h-4 mr-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" /></svg>Envoi API (direct)</>
+                              )}
                             </Button>
                             <Button onClick={() => handleGeneratePdf(student)} disabled={generatingPdf === student.id}
                               className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-4 py-2 rounded-lg shadow-sm">

@@ -21,6 +21,8 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../database/prisma.service';
 import { EmailService } from '../communication/services/email.service';
 import { WhatsAppService } from '../communication/services/whatsapp.service';
+// ⭐ WhatsApp Cloud API — envoi direct par l'API officielle de Meta (CDC YEHI OR Tech §5)
+import { WhatsAppCloudService } from '../communication/services/whatsapp-cloud.service';
 import { SmsService } from '../communication/services/sms.service';
 import { ReceiptFinanceService } from './receipt-finance.service';
 import { renderReceiptEmail } from './receipt-email-templates';
@@ -44,6 +46,7 @@ export class ReceiptNotificationFinanceService {
     private readonly receiptFinanceService: ReceiptFinanceService,
     private readonly emailService: EmailService,
     private readonly whatsappService: WhatsAppService,
+    private readonly whatsappCloudService: WhatsAppCloudService,
     private readonly smsService: SmsService,
     private readonly configService: ConfigService,
     // ⭐ Helm Connect finance notification service — replaces WhatsApp+SMS
@@ -396,9 +399,11 @@ export class ReceiptNotificationFinanceService {
   }
 
   /**
-   * Envoie le reçu par WhatsApp (message texte libre — pas de template dédié).
-   * TODO: créer un template payment_receipt sur Meta/Gupshup pour utiliser
-   * sendCategorized avec templateName + templateVariables.
+   * Envoie le reçu par WhatsApp — ⭐ API DIRECTE META (CDC YEHI OR Tech §5, §10)
+   * via le modèle approuvé `recu_paiement_scolarite` et le service central Cloud :
+   * consentement → modèle → coût en crédits → réservation atomique → file → Meta.
+   * Blocage sans plan/quota : statut 'blocked' + invitation à activer (CDC §12.1).
+   * Le flux hérité (Gupshup) reste disponible si WHATSAPP_CLOUD_ENABLED=false.
    */
   private async sendByWhatsApp(params: {
     to?: string;
@@ -415,10 +420,43 @@ export class ReceiptNotificationFinanceService {
     pdfBuffer?: Buffer | null;
     amountAppliedToArrears?: number;
     openArrearsTotal?: number;
-  }): Promise<{ status: 'sent' | 'failed' | 'skipped'; to?: string; error?: string }> {
+  }): Promise<{ status: 'sent' | 'failed' | 'skipped' | 'blocked'; to?: string; error?: string; needsPlan?: boolean }> {
     if (!params.to) {
       return { status: 'skipped', error: 'Aucun téléphone parent disponible' };
     }
+
+    // ── ⭐ Chaîne API directe Meta (service central Cloud, CDC §5) ──
+    if (this.whatsappCloudService.enabled) {
+      const amountStr = params.amount.toLocaleString('fr-FR');
+      const cloud = await this.whatsappCloudService.send({
+        tenantId: params.tenantId,
+        module: 'finance',
+        templateKey: 'recu_paiement_scolarite',
+        to: params.to,
+        variables: {
+          montant: amountStr,
+          eleve: params.studentName,
+          numero_recu: params.receiptNumber,
+        },
+        recipientName: params.parentName,
+        recipientType: 'PARENT',
+        relatedEntityId: params.transactionId,
+        relatedEntityType: 'FinanceTransaction',
+        triggeredBy: 'SYSTEM',
+      });
+      if (cloud.success) {
+        console.log(`[ReceiptNotif] WhatsApp Cloud accepté (${cloud.status}) pour ${params.receiptNumber} à ${params.to}`);
+        return { status: 'sent', to: params.to };
+      }
+      if (cloud.status === 'BLOCKED_QUOTA') {
+        return { status: 'blocked', to: params.to, error: cloud.error, needsPlan: cloud.needsPlan };
+      }
+      if (cloud.status === 'INVALID_NUMBER' || cloud.status === 'BLOCKED_OPTOUT') {
+        return { status: 'skipped', to: params.to, error: cloud.error };
+      }
+      return { status: 'failed', to: params.to, error: cloud.error };
+    }
+
 
     const dateStr = new Date(params.createdAt).toLocaleDateString('fr-FR', {
       day: '2-digit',

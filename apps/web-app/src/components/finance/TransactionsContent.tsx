@@ -578,7 +578,9 @@ export default function TransactionsContent() {
                                   try {
                                     const r = await financeService.resendReceipt(t.id, ['whatsapp']);
                                     const s = r?.channels?.whatsapp;
-                                    if (s?.status === 'skipped') toast({ title: 'Contact manquant', description: s.reason, variant: 'destructive' });
+                                    // ⭐ CDC YEHI OR Tech — API directe Meta : blocage sans plan/quota → invitation à activer (§12.1)
+                                    if (s?.status === 'blocked') toast({ title: 'WhatsApp bloqué', description: s.error || 'Aucun plan actif — activez un plan WhatsApp dans Paramètres → WhatsApp.', variant: 'destructive' });
+                                    else if (s?.status === 'skipped') toast({ title: 'Contact manquant', description: s.reason, variant: 'destructive' });
                                     else if (s?.status === 'failed') toast({ title: 'Échec d\'envoi', description: s.error || 'Échec de l\'envoi', variant: 'destructive' });
                                     else toast({ title: 'Reçu envoyé', description: `WhatsApp envoyé${s?.to ? ` à ${s.to}` : ''}` });
                                   } catch (e: any) { toast({ title: 'Erreur', description: e.message, variant: 'destructive' }); }

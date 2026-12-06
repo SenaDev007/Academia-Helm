@@ -469,6 +469,10 @@ model Tenant {
   weeklySemainierIncidents         WeeklySemainierIncident[]
   weeklySemainiers                 WeeklySemainier[]
   whatsappLogs                     WhatsappLog[]
+  whatsappSubscription             SchoolWhatsappSubscription?
+  whatsappCreditLedger             WhatsappCreditLedger[]
+  whatsappOptins                   WhatsappOptin[]
+  whatsappPlanPayments             WhatsappPlanPayment[]
   resourceUsages                   TenantResourceUsage[]             @relation("TenantResourceUsages")
   resourceAnnotations              TenantResourceAnnotation[]        @relation("TenantResourceAnnotations")
   lessonPlanVersions               LessonPlanVersion[]
@@ -529,6 +533,11 @@ model Country {
   currencyCode    String?
   currencySymbol  String?
   phonePrefix     String?
+  /// Fuseau horaire de l'école (CDC §17.3) : Africa/Porto-Novo (BJ, NE UTC+1),
+  /// Africa/Abidjan (CI, BF, ML, SN, TG UTC+0) — pilote la fenêtre d'envoi 07–20 h locale.
+  timezone        String?
+  /// Région tarifaire Meta (CDC §17.4) : « Rest of Africa » pour les 7 pays UEMOA
+  metaPricingRegion String? @map("meta_pricing_region")
   flagEmoji       String?
   isDefault       Boolean         @default(false)
   isActive        Boolean         @default(true)
@@ -9439,6 +9448,18 @@ model WhatsappLog {
   relatedEntityId   String?
   relatedEntityType String?
 
+  // ─── WhatsApp Cloud (CDC YEHI OR Tech — plans, quotas, crédits) ───
+  templateKey      String? @map("template_key") // recu_paiement_scolarite…
+  categoryDeclared String? @map("category_declared") // UTILITY | MARKETING
+  categoryBilled   String? @map("category_billed") // catégorie réellement facturée par Meta
+  errorCode        String? @map("error_code") // codes Meta (131026…)
+  creditsReserved  Int?    @map("credits_reserved")
+  creditsBilled    Int?    @map("credits_billed")
+  blockedReason    String? @map("blocked_reason")
+  variables        Json?   // variables du modèle pour l'historique + renvoi
+  urgent           Boolean @default(false)
+  retryCount       Int     @default(0) @map("retry_count")
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -9450,6 +9471,8 @@ model WhatsappLog {
   @@index([tenantId, module])
   @@index([threadId])
   @@index([tenantId, createdAt])
+  @@index([status, createdAt])
+  @@index([providerId])
   @@map("whatsapp_logs")
 }
 
@@ -18446,4 +18469,207 @@ model DistinctionRecord {
   @@index([verificationCode])
   @@index([code])
   @@map("distinction_records")
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// WHATSAPP CLOUD API — Plans d'abonnement, crédits et blocage par quota
+// (CDC « onglet WhatsApp, plans d'abonnement et blocage par quota » YEHI OR Tech)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Catalogue des plans WhatsApp (4 plans, prix/quotas en base, modifiables sans redéploiement).
+/// Ne contient AUCUN champ de coût/marge : les données internes YEHI OR Tech vivent
+/// uniquement côté whatsapp_rates + journal de crédits, exposées au super admin seulement.
+model WhatsappPlan {
+  id              String   @id @default(uuid())
+  code            String   @unique // depart | standard | etablissement | reseau
+  name            String
+  /// Public visé indicatif affiché sur la carte du plan (ex: "de 200 à 600 élèves")
+  targetAudience  String?  @map("target_audience")
+  /// Liste des avantages affichés sur la carte du plan
+  benefits        Json?
+  monthlyCredits  Int      @map("monthly_credits")
+  priceMonthlyXof Int      @map("price_monthly_xof")
+  priceAnnualXof  Int      @map("price_annual_xof")
+  sortOrder       Int      @default(0) @map("sort_order")
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  subscriptions SchoolWhatsappSubscription[]
+  payments      WhatsappPlanPayment[]
+
+  @@map("whatsapp_plans")
+}
+
+/// Souscription WhatsApp d'une école (une seule ligne active par école).
+/// Réservation atomique des crédits : UPDATE ... RETURNING (CDC §7).
+model SchoolWhatsappSubscription {
+  id         String   @id @default(uuid())
+  tenantId   String   @unique @map("tenant_id")
+  planId     String   @map("plan_id")
+  /// MONTHLY | ANNUAL
+  billingCycle String @default("MONTHLY") @map("billing_cycle")
+  /// NONE | ACTIVE | QUOTA_REACHED | EXPIRED
+  status     String   @default("ACTIVE")
+  periodStart DateTime @map("period_start")
+  periodEnd   DateTime @map("period_end")
+  creditsQuota    Int @default(0) @map("credits_quota")
+  creditsUsed     Int @default(0) @map("credits_used")
+  creditsReserved Int @default(0) @map("credits_reserved")
+  topupCredits    Int @default(0) @map("topup_credits")
+  /// Recharge de 500 crédits valable 90 jours
+  topupExpiresAt  DateTime? @map("topup_expires_at")
+  autoRenew   Boolean @default(false) @map("auto_renew")
+  /// Offre de bienvenue : 100 crédits une seule fois, à la première activation
+  welcomeCreditsGranted Boolean @default(false) @map("welcome_credits_granted")
+  /// Repli par e-mail si WhatsApp bloqué (désactivée par défaut, CDC §4.9)
+  emailFallback Boolean @default(false) @map("email_fallback")
+  blockedAt   DateTime? @map("blocked_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  plan    WhatsappPlan @relation(fields: [planId], references: [id])
+  tenant  Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@map("school_whatsapp_subscriptions")
+}
+
+/// Journal de crédits — ajout seul, jamais modifié (CDC §6.3).
+model WhatsappCreditLedger {
+  id           String   @id @default(uuid())
+  tenantId     String   @map("tenant_id")
+  /// grant | topup | reserve | debit | release | adjust | expire
+  type         String
+  credits      Int
+  messageId    String?  @map("message_id")
+  category     String?
+  balanceAfter Int      @map("balance_after")
+  note         String?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, type])
+  @@map("whatsapp_credit_ledger")
+}
+
+/// Métadonnées des modèles de messages Meta (statut d'approbation, coût en crédits).
+model WhatsappTemplate {
+  templateKey String   @id @map("template_key")
+  metaName    String   @map("meta_name")
+  language    String   @default("fr")
+  /// UTILITY | MARKETING | AUTHENTICATION
+  category    String   @default("UTILITY")
+  /// 1 crédit (Utility/Authentication) ou 6 crédits (Marketing)
+  creditCost  Int      @default(1) @map("credit_cost")
+  /// PENDING | APPROVED | REJECTED | PAUSED
+  metaStatus  String   @default("PENDING") @map("meta_status")
+  bodyPreview String?  @map("body_preview")
+  /// Noms des variables du corps dans l'ordre {{1}}..{{N}}
+  variables   Json?
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("whatsapp_templates")
+}
+
+/// Consentement WhatsApp du parent (CDC §6.6, §11.2). STOP = optedOutAt renseigné.
+model WhatsappOptin {
+  id        String   @id @default(uuid())
+  tenantId  String   @map("tenant_id")
+  parentId  String?  @map("parent_id")
+  phone     String // E.164
+  /// inscription | envoi_ecole | import | admin
+  source    String   @default("inscription")
+  optedInAt  DateTime @default(now()) @map("opted_in_at")
+  optedOutAt DateTime? @map("opted_out_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, phone])
+  @@index([phone])
+  @@map("whatsapp_optins")
+}
+
+/// Événements webhook Meta — idempotence (CDC §6.7). eventKey unique → dédoublonnage.
+model WhatsappWebhookEvent {
+  id          String   @id @default(uuid())
+  eventKey    String   @unique @map("event_key")
+  payload     Json
+  processedAt DateTime? @map("processed_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("whatsapp_webhook_events")
+}
+
+/// Tarifs Meta par catégorie et région — jamais codés en dur (CDC §2.4, §6.8).
+model WhatsappRate {
+  id            String   @id @default(uuid())
+  /// UTILITY | MARKETING | AUTHENTICATION
+  category      String
+  region        String   @default("Rest of Africa")
+  usdPerMessage Float    @map("usd_per_message")
+  effectiveFrom DateTime @default(now()) @map("effective_from")
+  isActive      Boolean  @default(true) @map("is_active")
+
+  @@index([category, region])
+  @@map("whatsapp_rates")
+}
+
+/// Numéros émetteurs par pays (CDC §17.6) — aujourd'hui 1 ligne par défaut (MTN Bénin).
+model WhatsappSender {
+  id            String   @id @default(uuid())
+  countryIso    String   @map("country_iso")
+  phoneNumberId String   @map("phone_number_id")
+  wabaId        String   @map("waba_id")
+  phone         String?
+  status        String   @default("ACTIVE")
+  isDefault     Boolean  @default(false) @map("is_default")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@map("whatsapp_senders")
+}
+
+/// Paiements des plans et recharges WhatsApp via FeexPay (CDC §6.9).
+model WhatsappPlanPayment {
+  id           String   @id @default(uuid())
+  tenantId     String   @map("tenant_id")
+  planId       String?  @map("plan_id")
+  /// PLAN | TOPUP | REACTIVATION
+  type         String   @default("PLAN")
+  billingCycle String?  @map("billing_cycle")
+  amount       Int // FCFA
+  currency     String   @default("XOF")
+  /// Référence FeexPay (unique, source d'idempotence du webhook)
+  reference    String   @unique
+  status       String   @default("PENDING") // PENDING | SUCCESSFUL | FAILED
+  operator     String?
+  payerPhone   String?  @map("payer_phone")
+  createdAt    DateTime @default(now()) @map("created_at")
+  confirmedAt  DateTime? @map("confirmed_at")
+
+  plan   WhatsappPlan? @relation(fields: [planId], references: [id])
+  tenant Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([status])
+  @@map("whatsapp_plan_payments")
+}
+
+/// Configuration globale du service WhatsApp Cloud (coût réel par crédit en base,
+/// limite de messagerie Meta, taux de change) — réglable sans redéploiement (CDC §3, §8).
+model WhatsappConfig {
+  id             String   @id @default(uuid())
+  /// Coût réel de référence par crédit délivré, en FCFA (défaut 2,6)
+  creditCostXof  Float    @default(2.6) @map("credit_cost_xof")
+  /// Taux de change USD → FCFA pour l'estimation du coût Meta
+  usdToXof       Float    @default(600) @map("usd_to_xof")
+  /// Limite de messagerie Meta du numéro (départ 250, paliers 1k/10k/100k)
+  metaDailyLimit Int      @default(250) @map("meta_daily_limit")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@map("whatsapp_config")
 }

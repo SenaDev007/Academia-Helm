@@ -11,6 +11,8 @@ import { DocumentSealsService } from '../../settings/services/document-seals.ser
 // ⭐ 2026-11-23 — Archivage des bulletins PDF (R2/S3 → URL publique) pour
 //    l'envoi WhatsApp aux parents + téléchargement depuis le portail parent.
 import { StorageService } from '../../common/services/storage.service';
+// ⭐ WhatsApp Cloud API — envoi direct par l'API officielle de Meta (CDC YEHI OR Tech §5/§10)
+import { WhatsAppCloudService } from '../../communication/services/whatsapp-cloud.service';
 import { Response } from 'express';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
@@ -36,6 +38,7 @@ export class BulletinsController {
     private readonly prisma: PrismaService,
     private readonly documentSealsService: DocumentSealsService,
     private readonly storageService: StorageService,
+    private readonly whatsappCloudService: WhatsAppCloudService,
   ) {}
 
   @Get('class/:classId')
@@ -959,6 +962,169 @@ export class BulletinsController {
       pdfUrl,
       filename,
       studentName,
+    };
+  }
+
+  /**
+   * ⭐ POST /institutional-exams/bulletins/whatsapp-send-cloud — CDC YEHI OR Tech §5/§10
+   *
+   * Envoi DIRECT du bulletin par l'API officielle WhatsApp Cloud de Meta via le
+   * service central WhatsAppCloudService (modèle approuvé `bulletin_disponible`,
+   * crédits du plan de l'école). Le parent reçoit la notification WhatsApp sur
+   * son téléphone SANS manipulation manuelle — fin du lien wa.me à cliquer
+   * depuis le téléphone de l'école (le lien wa.me reste disponible en parallèle).
+   *
+   * Chaîne : PDF (même gabarit « Générer PDF ») → archive publique (R2/S3 ou
+   * repli /bulletin/[token] 30 jours) → consentement → modèle → coût →
+   * réservation atomique → file → Meta (wamid) → statuts webhook (delivered
+   * débite, failed libère). Le bulletin est marqué PARENT_SENT (visible portail
+   * parent) exactement comme le flux lien wa.me.
+   *
+   * Réponse :
+   *   - success + status QUEUED/ACCEPTED → envoi parti (l'API Cloud est asynchrone)
+   *   - status BLOCKED_QUOTA + needsPlan → quota/plan manquant (invitation Paramètres → WhatsApp)
+   *   - hasPhone=false → aucun tuteur avec téléphone
+   */
+  @Post('whatsapp-send-cloud')
+  @Permissions('exams.read')
+  async sendWhatsAppCloud(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: any,
+    @Headers() headers: any,
+    @AcademicYearId() academicYearId: string,
+    @Body() body: any,
+  ) {
+    const resolvedTenantId = tenantId || user?.tenantId || user?.tenant_id || headers?.['x-tenant-id'] || headers?.['X-Tenant-Id'];
+
+    const { pdfData, filename, studentId, schoolLevelId } =
+      await this.buildBulletinPdfPayload(resolvedTenantId, academicYearId, body);
+
+    // 1. Rendre le PDF (même gabarit que « Générer PDF »)
+    const buffer = await this.pdfService.generateBulletin(pdfData);
+
+    // 2. Archiver en URL publique (R2/S3) + repli bulletin_pdf_shares —
+    //    le parent reçoit le lien de téléchargement DANS le message WhatsApp.
+    let pdfUrl: string | null = null;
+    let fallbackShareToken: string | null = null;
+    try {
+      const key = `bulletins/${resolvedTenantId}/${studentId || 'eleve'}/bulletin-${(body.periodId || 'periode')}${body.evaluationTypeId ? `-${body.evaluationTypeId}` : ''}.pdf`;
+      const stored = await this.storageService.uploadBuffer(buffer, key);
+      if (typeof stored === 'string' && /^https?:\/\//.test(stored)) pdfUrl = stored;
+    } catch {
+      // Storage indisponible — repli bulletin_pdf_shares ci-dessous
+    }
+    if (!pdfUrl && studentId) {
+      try {
+        const shareToken = crypto.randomBytes(24).toString('hex');
+        const periodIdForShare = body.periodId || null;
+        await this.prisma.bulletinPdfShare.deleteMany({
+          where: { tenantId: resolvedTenantId, studentId, periodId: periodIdForShare },
+        }).catch(() => null);
+        await this.prisma.bulletinPdfShare.create({
+          data: {
+            tenantId: resolvedTenantId,
+            academicYearId,
+            studentId,
+            periodId: periodIdForShare,
+            shareToken,
+            fileName: filename,
+            pdf: buffer,
+            expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+          },
+        });
+        this.prisma.bulletinPdfShare.deleteMany({
+          where: { expiresAt: { lt: new Date() } },
+        }).catch(() => null);
+        const frontendUrl = process.env.FRONTEND_URL || process.env.NEXT_PUBLIC_APP_URL || 'https://academiahelm.com';
+        pdfUrl = `${frontendUrl}/bulletin/${shareToken}`;
+        fallbackShareToken = shareToken;
+      } catch {
+        // Silent fail — le message part sans lien (rare : storage ET DB indisponibles)
+      }
+    }
+
+    // 3. Persistance + marquage PARENT_SENT (visible portail parent — même
+    //    garantie que le flux lien wa.me). Best-effort, jamais bloquant.
+    try {
+      const persistedReportCardId = await this.persistBulletinDocument(
+        resolvedTenantId, academicYearId, pdfData, buffer, studentId, schoolLevelId,
+        pdfUrl,
+      );
+      if (persistedReportCardId) {
+        await this.prisma.reportCard.update({
+          where: { id: persistedReportCardId },
+          data: {
+            status: 'PARENT_SENT',
+            sentToParentAt: new Date(),
+            sentToParentBy: user?.id || null,
+          },
+        }).catch(() => null);
+      }
+    } catch {
+      // Silent fail
+    }
+
+    // 4. Tuteur principal (même résolution que le module finance)
+    let parentPhone: string | null = null;
+    let parentName: string | null = null;
+    if (studentId) {
+      try {
+        const sgs: any[] = await this.prisma.studentGuardian.findMany({
+          where: { studentId },
+          include: { guardian: { select: { firstName: true, lastName: true, phone: true } } },
+        });
+        const primary = sgs.find((sg: any) => sg.isPrimary && sg.guardian?.phone)
+          || sgs.find((sg: any) => sg.guardian?.phone)
+          || sgs.find((sg: any) => sg.isPrimary && sg.guardian);
+        if (primary?.guardian) {
+          parentPhone = primary.guardian.phone || null;
+          parentName = `${primary.guardian.firstName || ''} ${primary.guardian.lastName || ''}`.trim() || null;
+        }
+      } catch {
+        // Silent fail
+      }
+    }
+    if (!parentPhone) {
+      return {
+        success: false,
+        status: 'NO_PHONE',
+        hasPhone: false,
+        error: 'Numéro de tuteur manquant',
+        parentName,
+        filename,
+      };
+    }
+
+    // 5. Envoi via la chaîne Cloud (CDC §5) — modèle bulletin_disponible.
+    const periodLabel = body.periodName || body.evaluationTypeName || 'la période courante';
+    const cloud = await this.whatsappCloudService.send({
+      tenantId: resolvedTenantId,
+      module: 'exams',
+      templateKey: 'bulletin_disponible',
+      to: parentPhone,
+      variables: {
+        periode: String(periodLabel),
+        eleve: body.studentName || 'l\'élève',
+        lien_bulletin: pdfUrl || '',
+      },
+      recipientName: parentName || undefined,
+      recipientType: 'PARENT',
+      recipientId: studentId || undefined,
+      relatedEntityId: studentId || undefined,
+      relatedEntityType: 'ReportCard',
+      triggeredBy: 'STAFF',
+      triggeredByUserId: user?.id,
+    });
+
+    return {
+      ...cloud,
+      phone: parentPhone,
+      parentName,
+      hasPhone: true,
+      pdfUrl,
+      fallbackShareToken,
+      filename,
+      studentName: body.studentName,
     };
   }
 

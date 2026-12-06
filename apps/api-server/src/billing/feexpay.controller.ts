@@ -34,6 +34,7 @@ import { GetTenant } from '../common/decorators/tenant.decorator';
 import { FeexPayService, FeexPayOperator } from './services/feexpay.service';
 import { PrismaService } from '../database/prisma.service';
 import { CredentialEncryptionService } from '../common/services/credential-encryption.service';
+import { WhatsappQuotaService } from '../communication/services/whatsapp-quota.service';
 
 @Controller('billing/feexpay')
 @UseGuards(JwtAuthGuard, TenantGuard)
@@ -44,6 +45,7 @@ export class FeexPayController {
     private readonly feexpayService: FeexPayService,
     private readonly prisma: PrismaService,
     private readonly encryptionService: CredentialEncryptionService,
+    private readonly whatsappQuota: WhatsappQuotaService, // ⭐ activation des plans WhatsApp (CDC §4.4)
   ) {}
 
   /**
@@ -130,6 +132,40 @@ export class FeexPayController {
         }
       } catch (err: any) {
         this.logger.error(`Failed to update OnlinePayment for ref=${reference}: ${err.message}`);
+      }
+
+      // 3. Check WhatsappPlanPayment (plans et recharges WhatsApp — CDC YEHI OR Tech §4.4).
+      //    L'activation ne suit QUE la confirmation webhook FeexPay, jamais le navigateur.
+      try {
+        const waPayment = await this.prisma.whatsappPlanPayment.findUnique({ where: { reference } });
+        if (waPayment && waPayment.status === 'PENDING') {
+          if (status === 'SUCCESSFUL') {
+            await this.prisma.whatsappPlanPayment.update({
+              where: { id: waPayment.id },
+              data: { status: 'SUCCESSFUL', confirmedAt: new Date() },
+            });
+            if (waPayment.type === 'TOPUP') {
+              await this.whatsappQuota.applyTopup(waPayment.tenantId, waPayment.id);
+              this.logger.log(`WhatsApp TOPUP ${waPayment.amount} FCFA activé pour ${waPayment.tenantId} (ref=${reference})`);
+            } else if (waPayment.planId) {
+              await this.whatsappQuota.activatePlan(
+                waPayment.tenantId,
+                waPayment.planId,
+                (waPayment.billingCycle as any) || 'MONTHLY',
+                waPayment.id,
+              );
+              this.logger.log(`WhatsApp PLAN activé pour ${waPayment.tenantId} (ref=${reference}, cycle=${waPayment.billingCycle})`);
+            }
+          } else {
+            await this.prisma.whatsappPlanPayment.update({
+              where: { id: waPayment.id },
+              data: { status: 'FAILED' },
+            });
+            this.logger.warn(`WhatsApp payment ${reference} FAILED (raison: ${body?.reason || '?'})`);
+          }
+        }
+      } catch (err: any) {
+        this.logger.error(`Failed to update WhatsappPlanPayment for ref=${reference}: ${err.message}`);
       }
     }
 

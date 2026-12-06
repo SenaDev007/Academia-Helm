@@ -33,6 +33,12 @@ import { ScheduledEmailDispatcherService } from './services/scheduled-email-disp
 // ⭐ V6 (spec §4/§6) — Canaux officiels automatiques + bootstrap périodique
 import { AutoChannelService } from './services/auto-channel.service';
 import { HelmConnectBootstrapService } from './services/helm-connect-bootstrap.service';
+// ⭐ WhatsApp Cloud API — service central CDC YEHI OR Tech (plans, crédits, Meta direct)
+import { WhatsAppCloudService } from './services/whatsapp-cloud.service';
+import { WhatsappQuotaService } from './services/whatsapp-quota.service';
+import { WhatsappPhoneService } from './services/whatsapp-phone.service';
+import { WhatsAppWorkerService } from './services/whatsapp-worker.service';
+import { WhatsappCloudWebhookController } from './whatsapp-cloud-webhook.controller';
 // ⭐ 2026-11-27 — Audiences de création manuelle (parents d'une classe, tous
 //    les parents, enseignants d'un niveau…) pour groupes et canaux manuels
 import { AudienceService } from './services/audience.service';
@@ -124,6 +130,7 @@ import { ChatAtlasService } from './services/chat-atlas.service';
     EmailLogController,
     WhatsAppLogController,
     WhatsAppWebhookController,
+    WhatsappCloudWebhookController, // ⭐ Webhook Meta Cloud signé (CDC §9 : /api/whatsapp/webhook)
     ScheduledEmailController,
     // ⭐ Chat (messagerie interne type WhatsApp)
     ChatController,
@@ -209,6 +216,11 @@ import { ChatAtlasService } from './services/chat-atlas.service';
     // ⭐ V6 (spec §4/§6) — Canaux officiels automatiques + bootstrap périodique
     AutoChannelService,
     HelmConnectBootstrapService,
+    // ⭐ WhatsApp Cloud (CDC YEHI OR Tech) — envoi direct API Meta + plans + crédits
+    WhatsAppCloudService,
+    WhatsappQuotaService,
+    WhatsappPhoneService,
+    WhatsAppWorkerService,
   ],
   exports: [
     EmailService,
@@ -246,6 +258,10 @@ import { ChatAtlasService } from './services/chat-atlas.service';
     //    l'onboarding via injection directe du module
     HelmConnectBootstrapService,
     AutoChannelService,
+    // ⭐ WhatsApp Cloud (CDC YEHI OR Tech) — exportés pour Settings, Finance, Examens, Plateforme
+    WhatsAppCloudService,
+    WhatsappQuotaService,
+    WhatsappPhoneService,
   ],
 })
 export class CommunicationModule implements OnModuleInit {

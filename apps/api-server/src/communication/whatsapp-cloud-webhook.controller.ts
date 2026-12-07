@@ -218,10 +218,14 @@ export class WhatsappCloudWebhookController {
     }
 
     // sent / delivered / read
+    // ⭐ 2026-12-07 — message d'ESSAI GRATUIT (2 offerts par abonnement) :
+    // marqué __trial_send à la mise en file, 0 crédit réservé → AUCUN débit
+    // définitif au delivered (l'essai est totalement gratuit pour l'école).
+    const isTrialSend = String((log.variables as any)?.__trial_send || '') === '1' || (log.creditsReserved ?? 0) === 0;
     const data: any = { status: mapping.status, categoryBilled: billedCategory };
     if (mapping.tsField) data[mapping.tsField] = new Date();
 
-    if (mapping.status === WA_STATUS.DELIVERED && log.status !== WA_STATUS.DELIVERED && log.status !== WA_STATUS.READ) {
+    if (!isTrialSend && mapping.status === WA_STATUS.DELIVERED && log.status !== WA_STATUS.DELIVERED && log.status !== WA_STATUS.READ) {
       // delivered débite DÉFINITIVEMENT selon la catégorie réellement facturée (CDC §5.7).
       const declared = (log.categoryDeclared || 'UTILITY').toUpperCase();
       const declaredCost = log.creditsReserved ?? 1;
@@ -231,7 +235,7 @@ export class WhatsappCloudWebhookController {
 
     await this.prisma.whatsappLog.update({ where: { id: log.id }, data });
 
-    if (mapping.status === WA_STATUS.DELIVERED && log.status !== WA_STATUS.DELIVERED && log.status !== WA_STATUS.READ) {
+    if (!isTrialSend && mapping.status === WA_STATUS.DELIVERED && log.status !== WA_STATUS.DELIVERED && log.status !== WA_STATUS.READ) {
       const declared = (log.categoryDeclared || 'UTILITY').toUpperCase();
       const declaredCost = log.creditsReserved ?? 1;
       const billedCost = billedCategory === 'MARKETING' ? 6 : billedCategory === 'UTILITY' || billedCategory === 'AUTHENTICATION' ? 1 : declaredCost;

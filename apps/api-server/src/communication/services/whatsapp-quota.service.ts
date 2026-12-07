@@ -55,6 +55,8 @@ export interface QuotaSnapshot {
   cloudPreferred: boolean;
   /** ⭐ LOT 225 — envoi automatique du reçu à chaque encaissement */
   autoSendReceipts: boolean;
+  /** ⭐ 2026-12-07 — essais gratuits API Cloud restants (2 par abonnement) */
+  trialSendsRemaining: number;
 }
 
 /** Recharge officielle du CDC §3 : 500 crédits à 4 000 FCFA, valable 90 jours. */
@@ -63,6 +65,13 @@ export const TOPUP_PRICE_XOF = 4000;
 export const TOPUP_VALIDITY_DAYS = 90;
 /** Offre de bienvenue : 100 crédits, une seule fois à la première activation. */
 export const WELCOME_CREDITS = 100;
+/**
+ * ⭐ 2026-12-07 (retour promoteur) — 2 essais GRATUITS d'envoi par API Cloud
+ * accordés À CHAQUE abonnement (activation ou renouvellement) : 1 essai =
+ * 1 message Cloud réel sans consommation de crédits, pour que chaque école
+ * puisse tester l'API officielle à chaque souscription.
+ */
+export const TRIAL_SENDS_PER_SUBSCRIPTION = 2;
 
 /** Les plans officiels du CDC §3 — seedés au boot, modifiables en base sans redéploiement. */
 export const DEFAULT_PLANS = [
@@ -242,6 +251,7 @@ export class WhatsappQuotaService {
         welcomeCreditsGranted: false,
         cloudPreferred: true,
         autoSendReceipts: false,
+        trialSendsRemaining: 0,
       };
     }
     const remaining = Math.max(
@@ -268,6 +278,8 @@ export class WhatsappQuotaService {
       // ⭐ LOT 225 — préférences d'envoi de l'école
       cloudPreferred: sub.cloudPreferred,
       autoSendReceipts: sub.autoSendReceipts,
+      // ⭐ 2026-12-07 — essais gratuits API Cloud restants
+      trialSendsRemaining: sub.trialSendsRemaining ?? 0,
     };
   }
 
@@ -452,6 +464,8 @@ export class WhatsappQuotaService {
         creditsReserved: 0,
         topupCredits: 0,
         welcomeCreditsGranted: true,
+        // ⭐ 2026-12-07 — 2 essais gratuits à CHAQUE abonnement
+        trialSendsRemaining: TRIAL_SENDS_PER_SUBSCRIPTION,
         blockedAt: null,
       },
       update: {
@@ -464,6 +478,8 @@ export class WhatsappQuotaService {
         creditsUsed: 0,
         creditsReserved: 0,
         welcomeCreditsGranted: existing?.welcomeCreditsGranted || true,
+        // ⭐ 2026-12-07 — remis à 2 à chaque activation / renouvellement
+        trialSendsRemaining: TRIAL_SENDS_PER_SUBSCRIPTION,
         blockedAt: null,
       },
     });
@@ -487,8 +503,45 @@ export class WhatsappQuotaService {
         note: 'Offre de bienvenue (100 crédits, une seule fois)',
       });
     }
+    // ⭐ 2026-12-07 — trace des 2 essais gratuits remis à chaque abonnement
+    await this.appendLedger({
+      tenantId,
+      type: 'adjust',
+      credits: 0,
+      category: 'UTILITY',
+      balanceAfter: creditsQuota + welcomeCredits + sub.topupCredits,
+      note: `${TRIAL_SENDS_PER_SUBSCRIPTION} essais gratuits d'envoi API Cloud remis à l'abonnement`,
+    });
     this.logger.log(`[WHATSAPP] Plan ${plan.code} activé pour l'école ${tenantId} (${billingCycle})`);
     return this.getSnapshot(tenantId);
+  }
+
+  /**
+   * ⭐ 2026-12-07 — consomme 1 essai gratuit d'envoi API Cloud (2 offerts par
+   * abonnement). Atomique : renvoie true si un essai était disponible et a été
+   * décrémenté, false sinon (aucun effet de bord).
+   */
+  async consumeTrialSend(tenantId: string): Promise<boolean> {
+    const rows: Array<{ trial_sends_remaining: number }> | undefined = await this.prisma.$queryRawUnsafe(
+      `UPDATE school_whatsapp_subscriptions
+       SET "trial_sends_remaining" = "trial_sends_remaining" - 1, "updated_at" = NOW()
+       WHERE "tenant_id" = $1 AND "trial_sends_remaining" > 0
+       RETURNING "trial_sends_remaining"`,
+      tenantId,
+    );
+    const ok = !!rows && rows.length > 0;
+    if (ok) {
+      await this.appendLedger({
+        tenantId,
+        type: 'adjust',
+        credits: 0,
+        category: 'UTILITY',
+        balanceAfter: -1,
+        note: `Essai gratuit d'envoi API Cloud consommé (${rows![0].trial_sends_remaining} restant(s))`,
+      });
+      this.logger.log(`[WHATSAPP] Essai gratuit consommé pour ${tenantId} — ${rows![0].trial_sends_remaining} restant(s)`);
+    }
+    return ok;
   }
 
   /** Recharge de 500 crédits à 4 000 FCFA, valable 90 jours, consommée après le quota (CDC §3). */

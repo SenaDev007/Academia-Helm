@@ -18532,6 +18532,10 @@ model SchoolWhatsappSubscription {
   /// ⭐ LOT 225 — envoi AUTOMATIQUE du reçu à chaque encaissement via l'API
   /// Cloud (prime sur l'envoi par lien), si et seulement si le quota reste.
   autoSendReceipts Boolean @default(false) @map("auto_send_receipts")
+  /// ⭐ 2026-12-07 — 2 essais gratuits d'envoi par API Cloud accordés À CHAQUE
+  /// activation / renouvellement d'abonnement (remis à 2 à chaque
+  /// activatePlan). Un essai = 1 message Cloud sans consommation de crédits.
+  trialSendsRemaining Int @default(0) @map("trial_sends_remaining")
   blockedAt   DateTime? @map("blocked_at")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
@@ -18657,8 +18661,15 @@ model WhatsappPlanPayment {
   operator     String?
   payerPhone   String?  @map("payer_phone")
   /// ⭐ LOT 225 — mode de paiement : feexpay (historique) | cash (espèces,
-  /// validation par code OTP envoyé au compte Academia Helm)
+  /// validation par code OTP envoyé au compte Academia Helm) | fedapay
+  /// (paiement EN LIGNE, même passerelle que le sign-up, argent sur le
+  /// compte YEHI OR Tech, confirmation par webhook + vérification)
   paymentMode  String   @default("feexpay") @map("payment_mode")
+  /// ⭐ 2026-12-07 — paiement EN LIGNE FedaPay : transaction FedaPay + URL de
+  /// checkout renvoyées à la création (le paiement part sur la page FedaPay,
+  /// le retour se fait par webhook / vérification de statut).
+  transactionId String?  @map("transaction_id")
+  paymentUrl    String?  @map("payment_url")
   /// ⭐ LOT 225 — paiement ESPÈCES manuel : code OTP HASHÉ (jamais en clair),
   /// valable 30 minutes, 5 tentatives maximum (pattern onglet Bilingue)
   pendingOtpCode      String?   @map("pending_otp_code")

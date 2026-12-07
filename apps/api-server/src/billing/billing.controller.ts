@@ -30,6 +30,15 @@ import { Public } from '../auth/decorators/public.decorator';
 //    pour éviter une dépendance statique BillingModule → FederisModule (cycle :
 //    FederisModule importe déjà BillingModule pour la passerelle FedaPay).
 import { FederisFedapayService, FEDERIS_TX_TYPE } from '../federis/federis-fedapay.service';
+// ⭐ 2026-12-07 — Paiement EN LIGNE des abonnements / recharges WhatsApp Cloud
+//    (Paramètres → WhatsApp) : même passerelle FedaPay que le sign-up. Les
+//    transactions marquées metadata.type='whatsapp_plan' sont confirmées par
+//    WhatsappSettingsService.confirmPayment (idempotent). Résolution runtime
+//    via ModuleRef comme Federis (le service vit dans SettingsModule).
+import { WhatsappSettingsService } from '../settings/services/whatsapp-settings.service';
+
+/** metadata.type des transactions FedaPay WhatsApp (abonnement/recharge Cloud). */
+const WHATSAPP_TX_TYPE = 'whatsapp_plan';
 
 @Controller('billing')
 export class BillingController {
@@ -171,6 +180,26 @@ export class BillingController {
       return federisFedapayService.handleWebhook(rawBody, signatureHeader, body);
     }
 
+    // ⭐ 2026-12-07 — ROUTAGE WHATSAPP : abonnement / recharge WhatsApp Cloud
+    //    payés EN LIGNE (Paramètres → WhatsApp, passerelle FedaPay du sign-up).
+    //    confirmation idempotente par référence → activation du plan / de la
+    //    recharge (confirmPayment est sans effet si déjà confirmé).
+    if (this.extractWebhookTransactionType(data) === WHATSAPP_TX_TYPE) {
+      const waMeta = this.extractWebhookTransactionMetadata(data);
+      const waReference = waMeta.reference ?? data?.reference ?? transactionReference;
+      this.logger.log(
+        `🔀 Transaction WhatsApp détectée (ref ${waReference}, event ${type}) → confirmation de l'abonnement WhatsApp Cloud`,
+      );
+      const whatsappSettingsService = this.moduleRef.get(WhatsappSettingsService, { strict: false });
+      if (waReference) {
+        const approved = type === 'transaction.approved' || type === 'transaction.completed';
+        await whatsappSettingsService.confirmPayment(String(waReference), approved ? 'SUCCESSFUL' : 'FAILED');
+      } else {
+        this.logger.warn('⚠️ Webhook WhatsApp sans référence — confirmation impossible');
+      }
+      return { received: true };
+    }
+
     switch (type) {
       case 'transaction.approved':
       case 'transaction.completed':
@@ -199,6 +228,15 @@ export class BillingController {
    * qui peuvent être objets ou JSON string — pattern normalizeMetadata Federis).
    */
   private extractWebhookTransactionType(transaction: any): string | null {
+    const meta = this.extractWebhookTransactionMetadata(transaction);
+    return typeof meta.type === 'string' && meta.type.length > 0 ? meta.type : null;
+  }
+
+  /**
+   * Fusionne metadata + custom_metadata d'une transaction webhook (objets ou
+   * JSON string) — même pattern normalizeMetadata Federis.
+   */
+  private extractWebhookTransactionMetadata(transaction: any): Record<string, any> {
     const read = (v: unknown): Record<string, any> => {
       if (v == null) return {};
       if (typeof v === 'string') {
@@ -211,11 +249,10 @@ export class BillingController {
       }
       return typeof v === 'object' && !Array.isArray(v) ? { ...(v as Record<string, any>) } : {};
     };
-    const meta = {
+    return {
       ...read(transaction?.metadata),
       ...read(transaction?.custom_metadata),
     };
-    return typeof meta.type === 'string' && meta.type.length > 0 ? meta.type : null;
   }
 
   /**

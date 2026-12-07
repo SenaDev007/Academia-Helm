@@ -1036,6 +1036,13 @@ async function bootstrap() {
       `ALTER TABLE "whatsapp_plan_payments" ADD COLUMN IF NOT EXISTS "pending_otp_code" TEXT`,
       `ALTER TABLE "whatsapp_plan_payments" ADD COLUMN IF NOT EXISTS "pending_otp_expires_at" TIMESTAMP(3)`,
       `ALTER TABLE "whatsapp_plan_payments" ADD COLUMN IF NOT EXISTS "pending_otp_attempts" INTEGER NOT NULL DEFAULT 0`,
+      // ⭐ 2026-12-07 — paiement EN LIGNE FedaPay (même passerelle que le
+      // sign-up) : transaction FedaPay + URL de checkout sur le paiement.
+      `ALTER TABLE "whatsapp_plan_payments" ADD COLUMN IF NOT EXISTS "transaction_id" TEXT`,
+      `ALTER TABLE "whatsapp_plan_payments" ADD COLUMN IF NOT EXISTS "payment_url" TEXT`,
+      // ⭐ 2026-12-07 — 2 essais gratuits d'envoi API Cloud à chaque abonnement
+      // (remis à 2 par activatePlan, décrémentés à chaque essai consommé).
+      `ALTER TABLE "school_whatsapp_subscriptions" ADD COLUMN IF NOT EXISTS "trial_sends_remaining" INTEGER NOT NULL DEFAULT 0`,
       // ⭐ LOT 225 (RH) — « Directeur des Études » devient « Directeur »
       `UPDATE "staff_admin_assignments" SET "adminRole" = 'DIRECTEUR' WHERE "adminRole" = 'DIRECTEUR_DES_ETUDES'`,
     ];

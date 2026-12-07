@@ -5862,8 +5862,7 @@ export default function SettingsPage() {
                 <h3 className="text-lg font-semibold text-gray-800">WhatsApp de l&apos;école</h3>
                 <p className="text-sm text-gray-600 mt-1">
                   Envoyez reçus de paiement, rappels de scolarité, absences, bulletins et annonces aux parents
-                  par l&apos;API officielle de WhatsApp — depuis le numéro vérifié d&apos;Academia Helm, avec le nom
-                  de l&apos;école et un bouton « Répondre à l&apos;école ».
+                  par l&apos;API officielle de WhatsApp.
                 </p>
               </div>
               <WhatsappSettingsTab />

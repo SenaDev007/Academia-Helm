@@ -90,6 +90,30 @@ export class WhatsappSettingsController {
   }
 
   /**
+   * ⭐ 2026-12-07 — abonnement / recharge payés EN LIGNE (même passerelle
+   * FedaPay que le sign-up) : crée le paiement PENDING + la session FedaPay
+   * et renvoie l'URL de checkout. L'activation suit la confirmation webhook /
+   * vérification de statut — JAMAIS le retour du navigateur. L'option
+   * espèces + code reste disponible (manual-payment/request-otp).
+   */
+  @Post('online-payment')
+  @RequirePermission('PARAMETRES', 'write')
+  async createOnlinePayment(
+    @TenantId() tenantId: string | undefined,
+    @CurrentUser() user: any,
+    @Req() req: Request,
+    @Query('tenant_id') tenantQuery?: string,
+    @Body() body?: { type: 'PLAN' | 'TOPUP'; planId?: string; billingCycle?: 'MONTHLY' | 'ANNUAL' },
+  ) {
+    const tid = this.resolveTid(tenantId, user, req, tenantQuery);
+    return this.service.createOnlinePayment(tid, {
+      type: body?.type === 'TOPUP' ? 'TOPUP' : 'PLAN',
+      planId: body?.planId,
+      billingCycle: body?.billingCycle === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY',
+    }, user?.id ?? user?.sub);
+  }
+
+  /**
    * ⭐ LOT 225 — abonnement / réabonnement MANUEL : paiement en ESPÈCES
    * (aucun webhook) → code OTP envoyé sur le COMPTE ACADEMIA HELM
    * (email YEHI OR Tech, pattern de l'onglet Bilingue des Paramètres).

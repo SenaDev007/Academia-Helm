@@ -186,9 +186,17 @@ export class WhatsAppCloudService {
     /* ── 3. Coût en crédits selon la catégorie déclarée (CDC §5.3) ── */
     const cost = templateRow?.creditCost ?? templateDef.creditCost;
 
-    /* ── 4. Réservation atomique — bloque sans appel Meta (CDC §5.4, §7) ── */
+    /* ── 4. Essais gratuits puis réservation atomique (CDC §5.4, §7) ──
+     * ⭐ 2026-12-07 (retour promoteur) : À CHAQUE abonnement, 2 essais GRATUITS
+     * d'envoi par API Cloud. Ils partent EN PREMIER (1 essai = 1 message réel
+     * sans consommation de crédits) ; ensuite seulement le quota payé est
+     * réservé. Si aucun essai et aucun crédit → envoi bloqué, aucun appel Meta. */
     const snapshot = await this.quota.getSnapshot(params.tenantId);
-    if (!snapshot.hasSubscription || snapshot.status === 'EXPIRED' || snapshot.status === 'NONE') {
+    let trialSend = false;
+    if (snapshot.hasSubscription && (snapshot.trialSendsRemaining ?? 0) > 0) {
+      trialSend = await this.quota.consumeTrialSend(params.tenantId);
+    }
+    if (!trialSend && (!snapshot.hasSubscription || snapshot.status === 'EXPIRED' || snapshot.status === 'NONE')) {
       await this.persistBlocked(params, templateDef, WA_STATUS.BLOCKED_QUOTA, 'Aucun plan WhatsApp actif — activez un plan dans Paramètres');
       return {
         success: false,
@@ -198,8 +206,10 @@ export class WhatsAppCloudService {
         errorCode: 'WHATSAPP_QUOTA_EXCEEDED',
       };
     }
-    const reservation = await this.quota.reserveCredits(params.tenantId, cost);
-    if (!reservation.ok) {
+    const reservation = trialSend
+      ? { ok: true, remaining: snapshot.remaining }
+      : await this.quota.reserveCredits(params.tenantId, cost);
+    if (!trialSend && !reservation.ok) {
       await this.persistBlocked(params, templateDef, WA_STATUS.BLOCKED_QUOTA, 'Quota WhatsApp atteint — crédits épuisés');
       return {
         success: false,
@@ -212,8 +222,12 @@ export class WhatsAppCloudService {
 
     /* ── 5. Mise en file (worker : débit, espacement, fenêtre) (CDC §5.5) ── */
     const branding = await this.resolveBranding(params.tenantId);
+    // ⭐ 2026-12-07 — purge du marqueur d'essai entrant (un renvoi est re-jugé
+    // à l'étape 4 : jamais hérité du message d'origine).
+    const incomingVars: Record<string, string> = { ...params.variables };
+    delete incomingVars.__trial_send;
     const fullVariables: Record<string, string> = {
-      ...params.variables,
+      ...incomingVars,
       // CDC §10 : le corps commence par le nom de l'école et finit par son numéro.
       school_name: params.variables.school_name || branding.schoolName,
       contact_ecole: params.variables.contact_ecole || branding.schoolPhoneDisplay,
@@ -238,8 +252,16 @@ export class WhatsAppCloudService {
         categoryDeclared: templateDef.category,
         status: WA_STATUS.QUEUED,
         provider: 'meta-cloud',
-        creditsReserved: cost,
-        variables: { ...fullVariables, __button_suffix: branding.schoolPhoneSuffix } as any,
+        // ⭐ 2026-12-07 — essai gratuit : 0 crédit réservé → aucun débit au
+        // webhook delivered (1 essai = 1 message sans consommation de crédits).
+        creditsReserved: trialSend ? 0 : cost,
+        variables: {
+          ...fullVariables,
+          __button_suffix: branding.schoolPhoneSuffix,
+          // ⭐ 2026-12-07 — marqueur d'essai gratuit : le webhook « delivered »
+          // saute le débit de crédits pour ce message (lecture par le contrôleur).
+          ...(trialSend ? { __trial_send: '1' } : {}),
+        } as any,
         triggeredBy: params.triggeredBy ?? 'SYSTEM',
         triggeredByUserId: params.triggeredByUserId,
         relatedEntityId: params.relatedEntityId,
@@ -252,11 +274,13 @@ export class WhatsAppCloudService {
     await this.quota.appendLedger({
       tenantId: params.tenantId,
       type: 'reserve',
-      credits: cost,
+      credits: trialSend ? 0 : cost,
       messageId: log.id,
       category: templateDef.category,
       balanceAfter: reservation.remaining ?? 0,
-      note: `Réservation ${params.templateKey}`,
+      note: trialSend
+        ? `Essai gratuit API Cloud (2 offerts par abonnement) — ${params.templateKey}`
+        : `Réservation ${params.templateKey}`,
     });
 
     return { success: true, status: WA_STATUS.QUEUED, logId: log.id };

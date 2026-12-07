@@ -42,6 +42,10 @@ import { BilingualStructureService } from '../bilingual-structure/bilingual-stru
 import { WhatsappSettingsService } from './services/whatsapp-settings.service';
 import { WhatsappSettingsController, PublicWhatsappPlansController } from './whatsapp-settings.controller';
 import { FeexPayService } from '../billing/services/feexpay.service';
+// ⭐ 2026-12-07 — paiement EN LIGNE FedaPay de l'abonnement WhatsApp (même
+// passerelle que le sign-up) : FedaPayService est exporté par BillingModule
+// (aucun cycle : aucun module importé par BillingModule n'importe SettingsModule).
+import { BillingModule } from '../billing/billing.module';
 import { CredentialEncryptionService } from '../common/services/credential-encryption.service';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../database/prisma.service';
@@ -65,7 +69,7 @@ import { PrismaService } from '../database/prisma.service';
  * - Historique & audit
  */
 @Module({
-  imports: [DatabaseModule, OrionModule, TenantFeaturesModule, CommunicationModule],
+  imports: [DatabaseModule, OrionModule, TenantFeaturesModule, CommunicationModule, BillingModule],
   controllers: [SettingsController, WhatsappSettingsController, PublicWhatsappPlansController],
   providers: [
     PermissionGuard,

@@ -694,6 +694,8 @@ export interface WhatsappOverview {
     remaining: number;
     emailFallback: boolean;
     welcomeCreditsGranted: boolean;
+    /** ⭐ 2026-12-07 — essais gratuits API Cloud restants */
+    trialSendsRemaining?: number;
   };
   gauge: {
     creditsQuota: number;
@@ -707,6 +709,9 @@ export interface WhatsappOverview {
   };
   consentStats: { optedIn: number; optedOut: number };
   messagesTotal: number;
+  /** ⭐ 2026-12-07 — essais gratuits API Cloud (2 offerts par abonnement) */
+  trialSendsRemaining?: number;
+  trialSendsPerSubscription?: number;
 }
 
 export interface WhatsappPlanCard {
@@ -732,6 +737,35 @@ export async function getWhatsappPlans(tenantId?: string | null) {
 }
 
 /** Initie le paiement FeexPay d'un plan (Mobile Money) — l'activation suit le webhook. */
+/**
+ * ⭐ 2026-12-07 (retour promoteur) — abonnement / recharge payés EN LIGNE :
+ * crée la session FedaPay (même passerelle que le sign-up, l'argent est
+ * encaissé directement sur le compte YEHI OR Tech) et renvoie l'URL de
+ * checkout. L'activation suit la confirmation webhook / vérification de
+ * statut — JAMAIS le retour du navigateur.
+ */
+export async function createWhatsappOnlinePayment(
+  data: { type: 'PLAN' | 'TOPUP'; planId?: string; billingCycle?: 'MONTHLY' | 'ANNUAL' },
+  tenantId?: string | null,
+) {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
+  return fetchWithAuth(`${BASE_URL}/whatsapp/online-payment${qs}`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  }) as Promise<{
+    paymentId: string;
+    reference: string;
+    amount: number;
+    currency: string;
+    description?: string;
+    planName?: string;
+    paymentUrl?: string;
+    transactionId?: string | number;
+    status: string;
+    message?: string;
+  }>;
+}
+
 /**
  * ⭐ LOT 225 — abonnement / réabonnement MANUEL (paiement en ESPÈCES) :
  * étape 1 — déclarer le paiement → un code OTP à 6 chiffres est envoyé sur le

@@ -1209,10 +1209,96 @@ export class FedaPayService implements OnModuleInit {
   }
 
   /**
+   * ⭐ 2026-12-07 (retour promoteur) — Crée une session de paiement FedaPay
+   * pour l'abonnement / la recharge WhatsApp Cloud d'une école
+   * (Paramètres → WhatsApp). MÊME PASSERELLE que le sign-up :
+   *   - l'argent est encaissé directement sur le compte YEHI OR Tech ;
+   *   - la confirmation arrive par le webhook FedaPay (metadata.type =
+   *     'whatsapp_plan', routé dans BillingController) + vérification de
+   *     statut (poll) — JAMAIS le retour du navigateur.
+   * Le paiement (whatsapp_plan_payments) est DÉJÀ créé en PENDING par
+   * WhatsappSettingsService.createOnlinePayment ; cette méthode ouvre la
+   * transaction FedaPay et renvoie l'URL de checkout pleine page.
+   */
+  async createWhatsappPaymentSession(input: {
+    tenantId: string;
+    paymentId: string;
+    reference: string;
+    /** Montant RÉEL en FCFA/XOF (DB) — plafonné côté FedaPay en sandbox. */
+    amount: number;
+    currency: string;
+    description: string;
+    customer: {
+      email: string;
+      firstname?: string;
+      lastname?: string;
+      phone_number?: string;
+      countryName?: string;
+    };
+  }): Promise<{ transactionId: number | string; reference: string; paymentUrl?: string; amount: number; status: string }> {
+    const frontendUrl = (this.configService.get<string>('FRONTEND_URL') || '').trim().replace(/\/$/, '');
+    const apiUrl = (this.configService.get<string>('API_URL') || '').trim().replace(/\/$/, '');
+
+    if (!frontendUrl || !apiUrl || !isValidUrl(frontendUrl) || !isValidUrl(apiUrl)) {
+      throw new BadRequestException('FRONTEND_URL et API_URL doivent être configurés');
+    }
+
+    const webhookUrl = this.buildFedaPayWebhookUrl();
+    const imageUrl = `${frontendUrl}/images/Souscription%20initiale.jpg`;
+
+    // Plafonnement sandbox : même règle que le sign-up (limite API test
+    // 20 000 XOF). Le montant RÉEL reste en DB (whatsapp_plan_payments.amount).
+    const SANDBOX_MAX = 20000;
+    let fedapayAmount = Math.max(1, Math.round(Number(input.amount) || 0));
+    if (!this.isLiveMode && fedapayAmount > SANDBOX_MAX) {
+      fedapayAmount = SANDBOX_MAX;
+      this.logger.warn(
+        `⚠️ WhatsApp payment ${input.reference} : sandbox cap ${input.amount} → ${fedapayAmount} XOF (montant réel conservé en DB)`,
+      );
+    }
+
+    // Retour navigateur → onglet WhatsApp des Paramètres ; la référence porte
+    // le composant en charge du reprise de sondage (wa_payment=...).
+    const callbackUrl = `${frontendUrl}/app/settings?tab=whatsapp&wa_payment=${encodeURIComponent(input.reference)}`;
+    const cancelUrl = `${frontendUrl}/app/settings?tab=whatsapp&wa_payment=${encodeURIComponent(`cancelled:${input.reference}`)}`;
+
+    // metadata.type='whatsapp_plan' est répercuté dans custom_metadata
+    // (webhookKeys de createTransaction) → routage du webhook BillingController.
+    const transaction = await this.createTransaction({
+      amount: fedapayAmount,
+      currency: input.currency || 'XOF',
+      description: input.description,
+      callbackUrl,
+      cancelUrl,
+      imageUrl,
+      metadata: {
+        type: 'whatsapp_plan',
+        reference: input.reference,
+        paymentId: input.paymentId,
+        tenantId: input.tenantId,
+        webhookUrl,
+      },
+      customer: input.customer,
+    });
+
+    this.logger.log(
+      `💳 WhatsApp payment session created: ${input.reference} → FedaPay tx ${transaction.transactionId} (${transaction.paymentUrl || 'sans URL'})`,
+    );
+
+    return {
+      transactionId: transaction.transactionId,
+      reference: transaction.reference,
+      paymentUrl: transaction.paymentUrl,
+      amount: fedapayAmount,
+      status: transaction.status || 'pending',
+    };
+  }
+
+  /**
    * Crée une session de paiement pour le renouvellement mensuel/annuel
-   * 
+   *
    * ⚠️ CRITIQUE : Le montant est calculé côté serveur via PricingService
-   * 
+   *
    * Documentation FedaPay : https://docs.fedapay.com/api/transactions#create-a-transaction
    */
   async createRenewalPaymentSession(subscriptionId: string) {

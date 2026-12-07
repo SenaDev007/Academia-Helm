@@ -33,6 +33,11 @@ import { WhatsappPhoneService } from '../../communication/services/whatsapp-phon
 import { WHATSAPP_CLOUD_TEMPLATES } from '../../communication/services/whatsapp-cloud-templates';
 import { EmailService } from '../../communication/services/email.service';
 import { FeexPayService, FeexPayOperator } from '../../billing/services/feexpay.service';
+// ⭐ 2026-12-07 — paiement EN LIGNE de l'abonnement WhatsApp via FedaPay
+// (même passerelle que le sign-up : l'argent est encaissé directement sur le
+// compte YEHI OR Tech). FedaPayService est exporté par BillingModule.
+import { FedaPayService } from '../../billing/services/fedapay.service';
+import { TRIAL_SENDS_PER_SUBSCRIPTION } from '../../communication/services/whatsapp-quota.service';
 
 const OPERATORS: FeexPayOperator[] = ['MTN', 'MOOV', 'CELTIIS', 'CORIS', 'ORANGE', 'WAVE'];
 
@@ -57,6 +62,7 @@ export class WhatsappSettingsService {
     private readonly phone: WhatsappPhoneService,
     private readonly feexpay: FeexPayService,
     private readonly emailService: EmailService,
+    private readonly fedapay: FedaPayService,
   ) {}
 
   /* ═══════════════════════════ VUE D'ENSEMBLE ═══════════════════════════ */
@@ -104,6 +110,9 @@ export class WhatsappSettingsService {
         optedOut: optouts,
       },
       messagesTotal: messagesCount,
+      // ⭐ 2026-12-07 — essais gratuits API Cloud (2 offerts par abonnement)
+      trialSendsRemaining: snap.trialSendsRemaining ?? 0,
+      trialSendsPerSubscription: TRIAL_SENDS_PER_SUBSCRIPTION,
     };
   }
 
@@ -131,6 +140,129 @@ export class WhatsappSettingsService {
       })),
       billingCycle: snap?.billingCycle ?? 'MONTHLY',
     };
+  }
+
+  /* ══════════ PAIEMENT EN LIGNE (FEDAPAY) — 2026-12-07 ══════════ */
+
+  /**
+   * ⭐ 2026-12-07 (retour promoteur) — Abonnement / recharge WhatsApp payés
+   * EN LIGNE, exactement comme le paiement du sign-up Onboarding : une
+   * session FedaPay est créée (page de paiement Mobile Money MTN / Moov /
+   * Orange / Wave…), l'argent est encaissé directement sur le compte YEHI OR
+   * Tech et l'activation suit la confirmation webhook / vérification de
+   * statut — JAMAIS le retour du navigateur (même règle que le CDC §4.4).
+   * L'option ESPÈCES + code reste disponible (requestManualPaymentOtp).
+   */
+  async createOnlinePayment(
+    tenantId: string,
+    body: { type: 'PLAN' | 'TOPUP'; planId?: string; billingCycle?: 'MONTHLY' | 'ANNUAL' },
+    userId?: string,
+  ) {
+    // 1. Montant + description — même grille que l'espèces (aucun tarif côté frontend).
+    let amount = 0;
+    let description = '';
+    let planName = '';
+    if (body.type === 'TOPUP') {
+      amount = TOPUP_PRICE_XOF;
+      description = `Recharge WhatsApp ${TOPUP_CREDITS} crédits`;
+    } else {
+      if (!body.planId) throw new BadRequestException('Plan requis');
+      const plan = await this.prisma.whatsappPlan.findUnique({ where: { id: body.planId } });
+      if (!plan) throw new BadRequestException('Plan introuvable');
+      const cycle = body.billingCycle === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
+      amount = cycle === 'ANNUAL' ? plan.priceAnnualXof : plan.priceMonthlyXof;
+      planName = plan.name;
+      description = `Plan WhatsApp ${plan.name} (${cycle === 'ANNUAL' ? 'annuel' : 'mensuel'})`;
+    }
+    if (amount <= 0) throw new BadRequestException('Montant invalide');
+
+    // 2. Identité du payeur : demandeur connecté, sinon profil d'identité de l'école.
+    const [userRow, profile] = await Promise.all([
+      userId
+        ? this.prisma.user.findUnique({
+            where: { id: userId },
+            select: { email: true, firstName: true, lastName: true },
+          })
+        : Promise.resolve(null),
+      this.prisma.tenantIdentityProfile.findFirst({
+        where: { tenantId, isActive: true },
+        orderBy: { version: 'desc' },
+        select: { email: true, phonePrimary: true, whatsapp: true, schoolName: true },
+      }),
+    ]);
+    const customer = {
+      email: userRow?.email || profile?.email || '',
+      firstname: userRow?.firstName || undefined,
+      lastname: userRow?.lastName || undefined,
+      phone_number: profile?.whatsapp || profile?.phonePrimary || undefined,
+      countryName: undefined as string | undefined,
+    };
+    if (!customer.email) {
+      throw new BadRequestException("Adresse e-mail du payeur introuvable — renseignez l'e-mail de l'école dans les Paramètres");
+    }
+
+    // 3. Paiement PENDING en base (payment_mode 'fedapay') puis transaction FedaPay.
+    const tenant = await this.prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } });
+    const tenantName = tenant?.name || profile?.schoolName || 'École';
+    const reference = `WA-ONL-${Date.now()}-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
+    const payment = await this.prisma.whatsappPlanPayment.create({
+      data: {
+        tenantId,
+        planId: body.type === 'PLAN' ? body.planId : undefined,
+        type: body.type === 'TOPUP' ? 'TOPUP' : 'PLAN',
+        billingCycle: body.type === 'PLAN' ? (body.billingCycle === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY') : undefined,
+        amount,
+        currency: 'XOF',
+        reference,
+        status: 'PENDING',
+        operator: 'FEDAPAY',
+        paymentMode: 'fedapay',
+      },
+    });
+
+    try {
+      const session = await this.fedapay.createWhatsappPaymentSession({
+        tenantId,
+        paymentId: payment.id,
+        reference,
+        amount,
+        currency: 'XOF',
+        description: `Abonnement WhatsApp Academia Helm — ${tenantName}`,
+        customer,
+      });
+      await this.prisma.whatsappPlanPayment.update({
+        where: { id: payment.id },
+        data: {
+          transactionId: session.transactionId ? String(session.transactionId) : null,
+          paymentUrl: session.paymentUrl ?? null,
+        },
+      });
+      this.logger.log(
+        `[WHATSAPP] Paiement EN LIGNE créé ${reference} (${payment.type}, ${amount} FCFA) pour ${tenantName}${userId ? ` par user ${userId}` : ''}`,
+      );
+      return {
+        paymentId: payment.id,
+        reference,
+        amount,
+        currency: 'XOF',
+        description,
+        planName: planName || undefined,
+        paymentUrl: session.paymentUrl,
+        transactionId: session.transactionId,
+        status: 'PENDING',
+        message: session.paymentUrl
+          ? 'Redirection vers la page de paiement sécurisée FedaPay…'
+          : 'Session créée mais URL de paiement absente — contactez le support Academia Helm.',
+      };
+    } catch (err: any) {
+      // Transaction FedaPay impossible → le paiement repasse en FAILED (jamais activé).
+      await this.prisma.whatsappPlanPayment.update({
+        where: { id: payment.id },
+        data: { status: 'FAILED' },
+      }).catch(() => undefined);
+      this.logger.error(`[WHATSAPP] Échec session FedaPay ${reference} : ${err?.message}`, err?.stack);
+      throw new BadRequestException(`Impossible d'initialiser le paiement en ligne : ${err?.message || 'erreur FedaPay'}`);
+    }
   }
 
   /* ══════════ PAIEMENT MANUEL (ESPÈCES + OTP) — LOT 225 ══════════ */
@@ -338,19 +470,42 @@ export class WhatsappSettingsService {
     return { processed: true };
   }
 
-  /** Sondage de statut FeexPay (repli si le webhook traîne). */
+  /**
+   * Sondage de statut d'un paiement (repli du webhook) : paiement EN LIGNE
+   * FedaPay → statut réel interrogé auprès de FedaPay ; Mobile Money FeexPay
+   * (historique) → statut FeexPay. Idempotent via confirmPayment.
+   */
   async pollPayment(tenantId: string, reference: string) {
     const payment = await this.prisma.whatsappPlanPayment.findFirst({
       where: { reference, tenantId },
     });
     if (!payment) throw new BadRequestException('Paiement introuvable');
     if (payment.status === 'PENDING') {
-      const remote = await this.feexpay.getTransactionStatus(reference);
-      const remoteStatus = String(remote?.status || '').toUpperCase();
-      if (remoteStatus === 'SUCCESSFUL') {
-        await this.confirmPayment(reference, 'SUCCESSFUL');
-      } else if (remoteStatus === 'FAILED') {
-        await this.confirmPayment(reference, 'FAILED');
+      if (payment.paymentMode === 'fedapay') {
+        // ⭐ 2026-12-07 — paiement EN LIGNE FedaPay (comme le sign-up).
+        // verifyTransactionStatus peut échouer (réseau) : on ne casse pas le
+        // sondage, le webhook reste la source de vérité première.
+        if (payment.transactionId) {
+          try {
+            const remote = await this.fedapay.verifyTransactionStatus(payment.transactionId);
+            const st = String(remote?.status || '').toLowerCase();
+            if (st === 'approved' || st === 'completed') {
+              await this.confirmPayment(reference, 'SUCCESSFUL');
+            } else if (st === 'declined' || st === 'failed' || st === 'canceled') {
+              await this.confirmPayment(reference, 'FAILED');
+            }
+          } catch (e: any) {
+            this.logger.warn(`[WHATSAPP] Vérification FedaPay ${reference} : ${e?.message}`);
+          }
+        }
+      } else {
+        const remote = await this.feexpay.getTransactionStatus(reference);
+        const remoteStatus = String(remote?.status || '').toUpperCase();
+        if (remoteStatus === 'SUCCESSFUL') {
+          await this.confirmPayment(reference, 'SUCCESSFUL');
+        } else if (remoteStatus === 'FAILED') {
+          await this.confirmPayment(reference, 'FAILED');
+        }
       }
     }
     const fresh = await this.prisma.whatsappPlanPayment.findUnique({ where: { reference } });
@@ -360,6 +515,7 @@ export class WhatsappSettingsService {
       type: fresh?.type,
       amount: fresh?.amount,
       confirmedAt: fresh?.confirmedAt,
+      paymentMode: fresh?.paymentMode,
     };
   }
 
@@ -444,6 +600,9 @@ export class WhatsappSettingsService {
     }
     const vars = { ...(log.variables as Record<string, string>) };
     delete vars.__button_suffix;
+    // ⭐ 2026-12-07 — le marqueur d'essai gratuit ne doit PAS survivre au renvoi :
+    // le message re-joué est re-jugé normalement (essai restant ou crédits payés).
+    delete vars.__trial_send;
     const result = await this.cloud.send({
       tenantId,
       module: log.module || 'communication',

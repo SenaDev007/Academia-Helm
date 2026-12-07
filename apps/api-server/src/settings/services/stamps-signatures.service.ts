@@ -344,11 +344,14 @@ export class StampsSignaturesService {
     await fs.mkdir(stampsDir, { recursive: true });
 
     const svg = this.buildNominativeStampSvg(holderName, holderRole);
-    const stampPath = path.join(stampsDir, `${roleSlug}.png`);
+    // ⭐ HOTFIX 2026-12-07 — suffixe -v2 : invalide le cache PNG des cachets
+    //    générés AVANT la correction des débordements (les anciens fichiers
+    //    restent sur disque mais ne sont plus jamais lus).
+    const stampPath = path.join(stampsDir, `${roleSlug}-v2.png`);
     // ⭐ TRANSPARENT background for nominative stamps
     await this.svgToPng(svg, stampPath, 840, 300, true);
 
-    const stampUrl = `${STAMPS_DIR}/${tenantId}/${levelFolder}/nominative/${roleSlug}.png`;
+    const stampUrl = `${STAMPS_DIR}/${tenantId}/${levelFolder}/nominative/${roleSlug}-v2.png`;
     this.logger.log(`Cachet nominatif généré: tenant=${tenantId} role=${roleSlug} name="${holderName}"`);
     return { stampUrl, generatedAt: new Date().toISOString() };
   }
@@ -432,17 +435,19 @@ export class StampsSignaturesService {
 
     // 1. Cachet CIRCULAIRE nominatif (rôle au centre)
     const circularSvg = this.buildNominativeCircularStampSvg(data, holderRole);
-    const circularPath = path.join(stampsDir, `${roleSlug}-circular.png`);
+    // ⭐ HOTFIX 2026-12-07 — suffixe -v2 : invalide le cache PNG des cachets
+    //    d'avant correction des débordements (rôle 2 lignes, nom abrégé).
+    const circularPath = path.join(stampsDir, `${roleSlug}-v2-circular.png`);
     // ⭐ TRANSPARENT background — no white fill
     await this.svgToPng(circularSvg, circularPath, 700, 700, true);
-    const circularStampUrl = `${STAMPS_DIR}/${tenantId}/${levelFolder}/nominative/${roleSlug}-circular.png`;
+    const circularStampUrl = `${STAMPS_DIR}/${tenantId}/${levelFolder}/nominative/${roleSlug}-v2-circular.png`;
 
     // 2. Cachet RECTANGULAIRE nominatif (nom + rôle)
     const rectangularSvg = this.buildNominativeStampSvg(holderName, holderRole);
-    const rectangularPath = path.join(stampsDir, `${roleSlug}.png`);
+    const rectangularPath = path.join(stampsDir, `${roleSlug}-v2.png`);
     // ⭐ TRANSPARENT background
     await this.svgToPng(rectangularSvg, rectangularPath, 840, 300, true);
-    const rectangularStampUrl = `${STAMPS_DIR}/${tenantId}/${levelFolder}/nominative/${roleSlug}.png`;
+    const rectangularStampUrl = `${STAMPS_DIR}/${tenantId}/${levelFolder}/nominative/${roleSlug}-v2.png`;
 
     this.logger.log(`Cachets générés pour staff: tenant=${tenantId} role=${roleSlug} name="${holderName}" → circulaire=${circularStampUrl} rectangulaire=${rectangularStampUrl}`);
 
@@ -592,9 +597,11 @@ export class StampsSignaturesService {
       if (!match) return null;
       const levelFolder = match[1];
       const roleSlug = match[2];
+      // ⭐ HOTFIX 2026-12-07 — aligné sur les filenames -v2 (invalidation du
+      //    cache des cachets d'avant correction des débordements).
       const fileName = type === 'nominative_circular'
-        ? `${roleSlug}-circular.png`
-        : `${roleSlug}.png`;
+        ? `${roleSlug}-v2-circular.png`
+        : `${roleSlug}-v2.png`;
       return path.join(cwd, STAMPS_DIR, tenantId, levelFolder, 'nominative', fileName);
     }
     const levelFolder = educationLevelIdOrSignatureId ?? 'global';
@@ -688,23 +695,106 @@ export class StampsSignaturesService {
    *                    adresse, téléphone pour les arcs).
    * @param holderRole  Rôle du titulaire affiché au centre (ex: "PROMOTEUR").
    */
+  /**
+   * ⭐ HOTFIX 2026-12-07 (retour promoteur) — LARGEUR ESTIMÉE d'un texte Georgia
+   *    bold majuscules (les longueurs exactes dépendent de la police de rendu ;
+   *    on prend une moyenne prudente de 0,60 em par caractère + letter-spacing).
+   *    Sert à éviter les débordements (« SECRÉTAIRE-COMPTABLE » hors du cachet).
+   */
+  private estimateTextWidth(text: string, fontSize: number, letterSpacing = 0): number {
+    const clean = String(text || '').replace(/&[a-z]+;/g, 'x');
+    return clean.length * (0.6 * fontSize + letterSpacing);
+  }
+
+  /**
+   * ⭐ HOTFIX 2026-12-07 — découpe un texte long en DEUX lignes équilibrées.
+   *   - Par défaut (rôle du cachet) : coupe au TIRET d'abord
+   *     (« SECRÉTAIRE-COMPTABLE » → « SECRÉTAIRE » / « COMPTABLE »), sinon espace.
+   *   - spaceFirst=true (nom du titulaire) : coupe à l'ESPACE d'abord — un
+   *     prénom composé (« Jean-Baptiste ») ne doit jamais être coupé en deux.
+   */
+  private splitTwoLines(text: string, spaceFirst = false): [string, string | null] {
+    const raw = String(text || '').trim();
+    if (!raw) return ['—', null];
+    const hasSpace = raw.includes(' ');
+    const hasHyphen = raw.includes('-');
+    const sep = (spaceFirst && hasSpace) || (hasSpace && !hasHyphen)
+      ? ' '
+      : hasHyphen
+        ? '-'
+        : hasSpace
+          ? ' '
+          : '';
+    if (sep) {
+      const parts = raw.split(sep).filter(Boolean);
+      if (parts.length >= 2) {
+        let best = 1;
+        let bestDiff = Infinity;
+        for (let i = 1; i < parts.length; i++) {
+          const left = parts.slice(0, i).join(sep);
+          const diff = Math.abs(left.length - (raw.length - left.length - 1));
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            best = i;
+          }
+        }
+        return [parts.slice(0, best).join(sep), parts.slice(best).join(sep)];
+      }
+    }
+    return [raw, null];
+  }
+
+  /**
+   * ⭐ HOTFIX 2026-12-07 (retour promoteur) — ABRÉVIATION d'un nom trop long
+   *    pour un cachet rectangulaire : on garde le PREMIER prénom complet, les
+   *    prénoms suivants deviennent des INITIALES, le nom de famille reste
+   *    complet. Ex : « M. Jean-Baptiste Koffi AHOUANSOU » → « Jean-B. K.
+   *    AHOUANSOU ». La civilité (M., Mme, Mlle…) est retirée. Les noms courts
+   *    (≤2 tokens) sont inchangés.
+   */
+  private abbreviateHolderName(holderName: string): string {
+    const cleaned = String(holderName || '').replace(/\s+/g, ' ').trim();
+    if (!cleaned) return 'NOM';
+    let tokens = cleaned.split(' ');
+    const CIVILITIES = ['M', 'MR', 'MME', 'MLLE', 'MRS', 'DR', 'PROF', 'PROFESSEUR'];
+    while (
+      tokens.length > 2 &&
+      CIVILITIES.includes(tokens[0].toUpperCase().replace(/\./g, ''))
+    ) {
+      tokens = tokens.slice(1);
+    }
+    if (tokens.length <= 2) return tokens.join(' ');
+    const lastName = tokens[tokens.length - 1];
+    const firstGiven = tokens[0];
+    const initials = tokens.slice(1, -1).map((t) => `${(t[0] || '').toUpperCase()}.`);
+    return `${firstGiven} ${initials.join(' ')} ${lastName}`.trim();
+  }
+
   private buildNominativeCircularStampSvg(data: IdentityProfileData, holderRole: string): string {
     const acronym = this.escapeXml(data.schoolAcronym || data.schoolName || 'Établissement');
     const phone = this.escapeXml([data.phonePrimary, data.phoneSecondary].filter(Boolean).join(' • ') || '');
     const addressParts = [phone, data.city, data.country].filter(Boolean);
     const addressLine = this.escapeXml(addressParts.join(' — '));
     const red = StampsSignaturesService.STAMP_RED;
-    const roleText = this.escapeXml((holderRole || 'FONCTION').toUpperCase());
 
-    // ⭐ Adaptive font size for acronym: if long, reduce to fit the arc
-    const acronymLen = (data.schoolAcronym || data.schoolName || '').length;
-    const arcFontSize = acronymLen > 20 ? 36 : acronymLen > 15 ? 44 : acronymLen > 10 ? 52 : 60;
-
-    // ⭐ Taille de police adaptative pour le rôle au centre (selon longueur)
-    //    "PROMOTEUR" = 9 chars → 56px
-    //    "SECRÉTAIRE-COMPTABLE" = 20 chars → 32px
-    const roleLen = roleText.length;
-    const roleFontSize = roleLen > 18 ? 32 : roleLen > 12 ? 40 : roleLen > 8 ? 48 : 56;
+    // ⭐ HOTFIX 2026-12-07 — rôle du centre sur 1 ou 2 LIGNES centrées : le
+    //    « SECRÉTAIRE-COMPTABLE » sur une seule ligne débordait du cercle
+    //    intérieur (r=213 → largeur utile ≈ 380 px). Découpe au tiret/espace,
+    //    taille adaptative calculée sur la ligne la plus longue, deux lignes
+    //    verticalement centrées autour du milieu (350).
+    const roleRaw = (holderRole || 'FONCTION').toUpperCase();
+    const [roleSplit1, roleSplit2] = this.splitTwoLines(roleRaw);
+    const roleLines = roleSplit2 ? [roleSplit1, roleSplit2] : [roleSplit1];
+    const longestRoleLine = roleLines.reduce((a, b) => (b.length > a.length ? b : a), roleSplit1);
+    let roleFontSize = 56;
+    while (roleFontSize > 22 && this.estimateTextWidth(longestRoleLine, roleFontSize, 2) > 380) {
+      roleFontSize -= 4;
+    }
+    const roleTextAttrs = `font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="${roleFontSize}" text-anchor="middle" dominant-baseline="middle" fill="${red}" letter-spacing="2"`;
+    const roleTextSvg =
+      roleLines.length === 2
+        ? `<text x="350" y="336" ${roleTextAttrs}>${this.escapeXml(roleLines[0])}</text>\n    <text x="350" y="404" ${roleTextAttrs}>${this.escapeXml(roleLines[1])}</text>`
+        : `<text x="350" y="370" ${roleTextAttrs}>${this.escapeXml(roleLines[0])}</text>`;
 
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 700" style="--ink-color:${red};">
   <defs>
@@ -735,9 +825,10 @@ export class StampsSignaturesService {
     <!-- Star decorations at 3 o'clock and 9 o'clock -->
     <path d="M 608.50 333.00 L 613.07 345.43 L 625.50 350.00 L 613.07 354.57 L 608.50 367.00 L 603.93 354.57 L 591.50 350.00 L 603.93 345.43 Z" fill="${red}"/>
     <path d="M 91.50 333.00 L 96.07 345.43 L 108.50 350.00 L 96.07 354.57 L 91.50 367.00 L 86.93 354.57 L 74.50 350.00 L 86.93 345.43 Z" fill="${red}"/>
-    <!-- ⭐ Center: ROLE of the holder (PROMOTEUR / DIRECTEUR / etc.) —
-         replaces the logo of the institutional stamp. -->
-    <text x="350" y="370" font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="${roleFontSize}" text-anchor="middle" dominant-baseline="middle" fill="${red}" letter-spacing="2">${roleText}</text>
+    <!-- ⭐ Center: ROLE of the holder (PROMOTEUR / DIRECTEUR / SECRÉTAIRE-
+         COMPTABLE sur 2 lignes…) — replaces the logo of the institutional
+         stamp. HOTFIX 2026-12-07 : 1 ou 2 lignes centrées, taille adaptative. -->
+    ${roleTextSvg}
   </g>
 </svg>`;
   }
@@ -784,13 +875,64 @@ export class StampsSignaturesService {
    * for a specific person (Director, Comptable, Secrétaire, etc.).
    * Uses the same ink-stamp effect as the institutional stamps.
    *
+   * ⭐ HOTFIX 2026-12-07 (retour promoteur) — FIN DES DÉBORDEMENTS :
+   *   - nom trop long → abréviation (1er prénom + initiales des autres
+   *     prénoms + nom de famille — cf. abbreviateHolderName) ;
+   *   - taille de police adaptative sur la ligne la plus longue ;
+   *   - repli sur 2 lignes pour le nom ET pour le rôle si nécessaire.
+   *
    * @param holderName  e.g. "M. Jean Dupont"
    * @param holderRole  e.g. "DIRECTEUR" or "SECRÉTAIRE-COMPTABLE"
    */
   private buildNominativeStampSvg(holderName: string, holderRole: string): string {
-    const name = this.escapeXml(holderName || 'Nom');
-    const role = this.escapeXml(holderRole || 'FONCTION');
     const red = StampsSignaturesService.STAMP_RED;
+    const usableWidth = 700; // cadre intérieur 772 px − marge de sécurité
+
+    // ── Nom : abréviation puis 1-2 lignes à taille adaptative ──
+    //    Une seule ligne tant qu'une police lisible (≥ 44 px) suffit ;
+    //    sinon repli sur 2 lignes (coupe au tiret/espace).
+    const shortName = this.abbreviateHolderName(holderName || 'NOM');
+    const [nameSplit1, nameSplit2] = this.splitTwoLines(shortName, true);
+    let singleFs = 82;
+    while (singleFs > 38 && this.estimateTextWidth(shortName, singleFs, 1) > usableWidth) {
+      singleFs -= 4;
+    }
+    const useTwoNameLines = singleFs < 44 && !!nameSplit2;
+    const nameLines = useTwoNameLines ? [nameSplit1, nameSplit2 as string] : [shortName];
+    const longestNameLine = nameLines.reduce((a, b) => (b.length > a.length ? b : a), nameLines[0]);
+    let nameFontSize = 82;
+    while (nameFontSize > 38 && this.estimateTextWidth(longestNameLine, nameFontSize, 1) > usableWidth) {
+      nameFontSize -= 4;
+    }
+    const nameAttrs = `font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="${nameFontSize}" text-anchor="middle" dominant-baseline="middle" fill="${red}" letter-spacing="1"`;
+
+    // ── Rôle : 1-2 lignes à taille adaptative (letter-spacing 4) ──
+    const roleRaw = String(holderRole || 'FONCTION').toUpperCase();
+    const [roleSplit1, roleSplit2] = this.splitTwoLines(roleRaw);
+    const roleLines = roleSplit2 ? [roleSplit1, roleSplit2] : [roleSplit1];
+    const longestRoleLine = roleLines.reduce((a, b) => (b.length > a.length ? b : a), roleSplit1);
+    let roleFontSize = 32;
+    while (roleFontSize > 18 && this.estimateTextWidth(longestRoleLine, roleFontSize, 4) > usableWidth) {
+      roleFontSize -= 2;
+    }
+    const roleAttrs = `font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="${roleFontSize}" text-anchor="middle" dominant-baseline="middle" fill="${red}" letter-spacing="4"`;
+
+    // ── Positions verticales du bloc (centrées dans le cadre 840×300) ──
+    let nameYs: number[];
+    let roleYs: number[];
+    if (nameLines.length === 2) {
+      nameYs = [112, 168];
+      roleYs = roleLines.length === 2 ? [216, 254] : [226];
+    } else {
+      nameYs = [138];
+      roleYs = roleLines.length === 2 ? [188, 232] : [208];
+    }
+    const nameSvg = nameLines
+      .map((line, i) => `<text x="420" y="${nameYs[i]}" ${nameAttrs}>${this.escapeXml(line)}</text>`)
+      .join('\n    ');
+    const roleSvg = roleLines
+      .map((line, i) => `<text x="420" y="${roleYs[i]}" ${roleAttrs}>${this.escapeXml(line)}</text>`)
+      .join('\n    ');
 
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 300" style="--ink-color:${red};">
   <defs>
@@ -807,8 +949,8 @@ export class StampsSignaturesService {
   <g transform="rotate(-1 420 150)" filter="url(#inkStampEffect)">
     <rect x="16" y="16" width="808" height="268" rx="36" fill="none" stroke="${red}" stroke-width="12"/>
     <rect x="34" y="34" width="772" height="232" rx="26" fill="none" stroke="${red}" stroke-width="5"/>
-    <text x="420" y="138" font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="82" text-anchor="middle" dominant-baseline="middle" fill="${red}" letter-spacing="1">${name}</text>
-    <text x="420" y="208" font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="32" text-anchor="middle" dominant-baseline="middle" fill="${red}" letter-spacing="4">${role}</text>
+    ${nameSvg}
+    ${roleSvg}
   </g>
 </svg>`;
   }

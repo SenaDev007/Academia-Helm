@@ -766,6 +766,55 @@ export async function createWhatsappOnlinePayment(
   }>;
 }
 
+// ─── ⭐ 2026-12-07 — MA SIGNATURE DE DIRECTION (directeur / directrice) ───
+// Même mécanique que « Ma signature numérique » du portail enseignant :
+// dessinée UNE FOIS dans Paramètres → Identité, apposée AUTOMATIQUEMENT sur
+// les bulletins de tous les élèves du périmètre du directeur (le directeur du
+// primaire signe la maternelle + le primaire ; le directeur du secondaire
+// signe le secondaire ; le promoteur signe tous les niveaux). Le backend
+// écrit school_directors.signatureDataUrl — déjà lu en priorité par la
+// génération des bulletins (PDF) et leur affichage.
+
+export interface DirectorSignatureLevel {
+  id: string;
+  code?: string | null;
+  name?: string | null;
+}
+
+export interface DirectorSignatureInfo {
+  signatureDataUrl: string | null;
+  hasDirectorProfile: boolean;
+  isPromoter?: boolean;
+  isDirector?: boolean;
+  adminRole?: string | null;
+  holderName?: string | null;
+  targetLevels?: DirectorSignatureLevel[];
+}
+
+export async function getDirectorSignature(tenantId?: string | null) {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
+  return fetchWithAuth(`${BASE_URL}/director-signature${qs}`) as Promise<DirectorSignatureInfo>;
+}
+
+export async function saveDirectorSignature(
+  signatureDataUrl: string,
+  tenantId?: string | null,
+) {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
+  return fetchWithAuth(`${BASE_URL}/director-signature${qs}`, {
+    method: 'POST',
+    body: JSON.stringify({ signatureDataUrl }),
+  }) as Promise<{ success: boolean; message?: string; targetLevels?: DirectorSignatureLevel[] }>;
+}
+
+export async function deleteDirectorSignature(tenantId?: string | null) {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
+  return fetchWithAuth(`${BASE_URL}/director-signature${qs}`, { method: 'DELETE' }) as Promise<{
+    success: boolean;
+    message?: string;
+  }>;
+}
+
 /**
  * ⭐ LOT 225 — abonnement / réabonnement MANUEL (paiement en ESPÈCES) :
  * étape 1 — déclarer le paiement → un code OTP à 6 chiffres est envoyé sur le

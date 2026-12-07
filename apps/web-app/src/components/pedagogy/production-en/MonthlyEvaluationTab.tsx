@@ -251,14 +251,26 @@ export function MonthlyEvaluationTab({
             statuses: [],
             firstEvaluation: ev,
             gradesByEvaluation: {},
+            // ⭐ HOTFIX 2026-12-07 — « Cannot set properties of undefined (setting
+            //    '<evaluationId>') » : subjectByEvalId (optionnel) n'était jamais
+            //    initialisé dans le littéral du groupe → TypeError au chargement
+            //    → « Erreur de chargement » sur le sous-onglet. Même fix que la
+            //    variante francophone + pages exams/*.
+            subjectByEvalId: {},
           });
         }
         const g = groupMap.get(key)!;
         if (ev.subject?.id && !g.subjects.find(s => s.id === ev.subject!.id)) {
           g.subjects.push({ id: ev.subject.id, name: ev.subject.name });
         }
-        // ⭐ V10d — mapping explicite evaluationId → subjectId (robuste aux doublons)
-        if (ev.subject?.id) g.subjectByEvalId![ev.id] = ev.subject.id;
+        // ⭐ V10d + HOTFIX 2026-12-07 — mapping explicite evaluationId → subjectId
+        //    (robuste aux doublons) avec initialisation défensive : plus JAMAIS
+        //    de « Cannot set properties of undefined » même si un autre chemin
+        //    de construction du groupe oublie le champ.
+        if (ev.subject?.id) {
+          if (!g.subjectByEvalId) g.subjectByEvalId = {};
+          g.subjectByEvalId[ev.id] = ev.subject.id;
+        }
         if (!g.evaluationIds.includes(ev.id)) g.evaluationIds.push(ev.id);
         if (!g.statuses.includes(ev.status)) g.statuses.push(ev.status);
       }

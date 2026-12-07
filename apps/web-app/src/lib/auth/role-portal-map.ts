@@ -609,12 +609,21 @@ export function getVisibleModulesForRole(role: string): {
 
   // ⭐ Rôles qui ont accès à TOUS les modules (y compris Settings)
   // Le promoteur est propriétaire de l'école — il voit TOUT, sans exception.
+  // ⭐ HOTFIX 2026-12-07 (retour promoteur) — le rôle stocké peut être
+  //    niveau-spécifié par l'agrégation backend (ex: 'PROMOTEUR_MAT_PRI',
+  //    historique 'SECRETAIRE_MAT_PRI'…) : on dérive le rôle de BASE (sans le
+  //    suffixe de niveau) et un promoteur reste plein accès quel que soit le
+  //    cumul de postes. Sans ce filet, Finance et RH disparaissaient de la
+  //    sidebar d'un promoteur dont user.role portait un suffixe de niveau.
+  const LEVEL_SUFFIX_RE = /_(MAT_PRI|MATERNELLE|PRIMAIRE|SECONDAIRE|MAT|PRI|SEC|GEN|EN)$/;
+  const baseRole = role.replace(LEVEL_SUFFIX_RE, '');
   const FULL_ACCESS_ROLES = [
     'PROMOTER', 'PROMOTEUR', 'SCHOOL_OWNER', 'SCHOOL_ADMIN',
     'PLATFORM_OWNER', 'PLATFORM_SUPER_ADMIN', 'PLATFORM_ADMIN',
     'SUPER_ADMIN', 'SUPER_DIRECTOR', 'admin',
   ];
-  const isFullAccess = FULL_ACCESS_ROLES.includes(role) || hasAll;
+  const isPromoterRole = baseRole === 'PROMOTEUR' || baseRole === 'PROMOTER';
+  const isFullAccess = FULL_ACCESS_ROLES.includes(role) || FULL_ACCESS_ROLES.includes(baseRole) || isPromoterRole || hasAll;
 
   // ⭐ Rôles qui ont accès aux Paramètres (Settings)
   // SEULS le promoteur, l'admin, le platform owner et le responsable IT y ont accès.
@@ -684,7 +693,10 @@ export function getVisibleModulesForRole(role: string): {
     showStudentModules: true, // La plupart des rôles école ont accès aux élèves
     showExamModules: isFullAccess || EXAM_ROLES.includes(role),
     showParentModules: false,
-    showSettingsModules: SETTINGS_ACCESS_ROLES.includes(role),
+    showSettingsModules:
+      SETTINGS_ACCESS_ROLES.includes(role) ||
+      SETTINGS_ACCESS_ROLES.includes(baseRole) ||
+      isPromoterRole,
     showSupplementaryModules: isFullAccess || FINANCE_ROLES.includes(role) || COMMUNICATION_ROLES.includes(role),
   };
 }

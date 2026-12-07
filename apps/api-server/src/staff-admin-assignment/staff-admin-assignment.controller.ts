@@ -151,7 +151,15 @@ export class StaffAdminAssignmentController {
 
     // Prendre le premier rôle actif (un staff peut avoir plusieurs affectations
     // mais généralement un seul rôle principal par niveau)
-    const adminRole = assignments[0].adminRole;
+    // ⭐ HOTFIX 2026-12-07 (retour promoteur) — le rôle PROMOTEUR prime TOUJOURS
+    //    sur les autres postes cumulés : assignments[0] dépend de l'ordre de
+    //    list() et un promoteur cumulant « Directeur » pouvait exposer
+    //    adminRole=DIRECTEUR ici → la sidebar masquait Finance et RH
+    //    (hasModuleAccess ROLE_MODULES[DIRECTEUR] sans 'finance'/'hr').
+    const assignmentsAdminRoles = assignments.map((a: any) => String(a.adminRole || '').toUpperCase());
+    const adminRole = assignmentsAdminRoles.includes('PROMOTEUR') || assignmentsAdminRoles.includes('PROMOTER')
+      ? 'PROMOTEUR'
+      : assignments[0].adminRole;
 
     // Résoudre les niveaux scolaires
     const schoolLevelCodes = await this.service.resolveAdminLevelsForStaff(tenantId, staff.id);

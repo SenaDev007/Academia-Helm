@@ -699,13 +699,27 @@ export class StaffCredentialService {
         }
 
         // ── Mise à jour du passwordHash (et du rôle / tenant / statut si nécessaire) ──
+        // ⭐ HOTFIX 2026-12-07 (retour promoteur) — NE JAMAIS rabaisser le rôle
+        //    d'un PROMOTEUR/PROMOTER/SUPER_ADMIN/PLATFORM_* : le promoteur est
+        //    le propriétaire de l'école. Avant ce garde, la régénération
+        //    d'identifiants réécrivait role: userRole (agrégé) — un promoteur
+        //    cumulant un poste de direction se retrouvait DIRECTEUR/COMPTABLE/
+        //    SECRETAIRE… → modules Finance et RH disparus de sa sidebar
+        //    (même règle que staff-admin-assignment.service [create]).
+        const PROTECTED_ROLES = ['PROMOTEUR', 'PROMOTER', 'SUPER_ADMIN', 'PLATFORM_OWNER', 'PLATFORM_ADMIN'];
+        const roleDowngradeBlocked = PROTECTED_ROLES.includes(existingUser.role || '');
+        if (roleDowngradeBlocked) {
+          this.logger.log(
+            `[generateOrRegenerate] ${normalizedEmail} : rôle existant ${existingUser.role} PROTÉGÉ — conservé (pas d'écrasement par ${userRole})`,
+          );
+        }
         await this.prisma.user.update({
           where: { id: existingUser.id },
           data: {
             // ⭐ RÉ-ENVOI inchangé : hash et tempPassword déjà corrects — on ne
             //    les réécrit pas (et on n'invalide rien).
             ...(passwordUnchanged ? {} : { passwordHash: hashedPassword, tempPassword }),
-            role: userRole,
+            ...(roleDowngradeBlocked ? {} : { role: userRole }),
             // ⭐ Toujours rattacher au tenant du staff (et non garder l'ancien)
             tenantId,
             status: 'active',

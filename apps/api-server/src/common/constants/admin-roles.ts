@@ -219,6 +219,14 @@ export function adminRoleLabelFor(role: string, gender?: string | null): string 
  *    par niveau (un SECRETAIRE_COMPTABLE_PRIMAIRE ne voit que le Primaire).
  */
 export const ADMIN_ROLE_TO_USER_ROLE: Record<string, string> = {
+  // ⭐ HOTFIX 2026-12-07 (retour promoteur) — PROMOTEUR/PROMOTER cartographiés :
+  //    AVANT, l'absence de ces clés faisait retomber resolveUserRoleWithLevel /
+  //    resolveAggregatedUserRole sur le fallback 'SECRETAIRE' dès qu'un
+  //    promoteur avait une affectation (user.role = SECRETAIRE(_MAT_PRI)…), ou
+  //    sur le poste de direction cumulé (DIRECTEUR…) — d'où la disparition des
+  //    modules Finance et RH de la sidebar du promoteur concerné.
+  PROMOTEUR: 'PROMOTEUR',
+  PROMOTER: 'PROMOTEUR',
   DIRECTEUR: 'DIRECTEUR',
   DIRECTEUR_GENERAL: 'DIRECTEUR',
   DIRECTEUR_ADJOINT: 'DIRECTEUR',
@@ -250,6 +258,13 @@ export const ADMIN_ROLE_TO_USER_ROLE: Record<string, string> = {
  */
 export function resolveUserRoleWithLevel(adminRole: string, schoolLevelCode: string): string {
   const baseRole = ADMIN_ROLE_TO_USER_ROLE[adminRole] || 'SECRETAIRE';
+
+  // ⭐ HOTFIX 2026-12-07 — le PROMOTEUR n'est JAMAIS niveau-spécifique : le
+  //    propriétaire de l'école administre TOUS les niveaux (cf.
+  //    getSchoolLevelFilter côté frontend : « Le promoteur n'est JAMAIS
+  //    filtré par niveau scolaire »). Un suffixe _MAT/_PRI/_SEC/
+  //    _MAT_PRI poserait un périmètre AccessScopeGuard sur ses données.
+  if (baseRole === 'PROMOTEUR') return 'PROMOTEUR';
 
   // ⭐ Construire le rôle niveau-spécifique (ex: SECRETAIRE_COMPTABLE_MAT_PRI)
   const levelSpecificRole = `${baseRole}_${schoolLevelCode}`;
@@ -289,10 +304,21 @@ export function resolveUserRoleWithLevel(adminRole: string, schoolLevelCode: str
  * @returns Le UserRole agrégé
  */
 const ADMIN_ROLE_PRIORITY: string[] = [
+  // ⭐ HOTFIX 2026-12-07 (retour promoteur) — PROMOTEUR en PREMIER : le
+  //    promoteur est le PROPRIÉTAIRE de l'école, son profil est le PLUS
+  //    englobant. Avant ce fix il était en avant-dernier : un promoteur qui
+  //    détient AUSSI un poste de direction (Directeur, Comptable…) était
+  //    agrégé vers CE poste (resolveAggregatedUserRole) → user.role devenait
+  //    DIRECTEUR/… à la création/régénération d'identifiants → les modules
+  //    Finance et RH disparaissaient de sa sidebar (showFinanceModules /
+  //    showHrModules = false dans role-portal-map). Même règle que le garde
+  //    PROTECTED_ROLES de staff-admin-assignment.service (create) : le rôle
+  //    d'un promoteur ne doit JAMAIS être rabaissé par un autre poste.
+  'PROMOTEUR',
   'DIRECTEUR_GENERAL', 'DIRECTEUR', 'PROVISEUR', 'DIRECTEUR_DES_ETUDES', 'DIRECTEUR_ADJOINT',
   'CENSEUR', 'SURVEILLANT_GENERAL', 'SURVEILLANT',
   'ECONOME', 'INTENDANT', 'SECRETAIRE_COMPTABLE', 'COMPTABLE',
-  'SECRETAIRE', 'RESP_SCOLARITE', 'RESPONSABLE_ORIENTATIONS', 'CONSEILLER_PEDAGOGIQUE', 'PROMOTEUR', 'AUTRE',
+  'SECRETAIRE', 'RESP_SCOLARITE', 'RESPONSABLE_ORIENTATIONS', 'CONSEILLER_PEDAGOGIQUE', 'AUTRE',
 ];
 
 const LEVEL_CODE_TO_SET: Record<string, string[]> = {
@@ -332,6 +358,10 @@ export function resolveAggregatedUserRole(
     }
   }
   const baseRole = ADMIN_ROLE_TO_USER_ROLE[best.adminRole] || 'SECRETAIRE';
+
+  // ⭐ HOTFIX 2026-12-07 — le promoteur (propriétaire) reste PROMOTEUR générique,
+  //    quel que soit le cumul de postes ou l'union des niveaux administrés.
+  if (baseRole === 'PROMOTEUR') return 'PROMOTEUR';
 
   // 2. Union des niveaux administrés
   const levelSet = new Set<string>();

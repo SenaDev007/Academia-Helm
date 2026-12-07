@@ -138,6 +138,230 @@ export class SettingsController {
   }
 
   // ============================================================================
+  // ⭐ 2026-12-07 (retour promoteur) — MA SIGNATURE DE DIRECTION
+  // ============================================================================
+  // Même mécanique que « Ma signature numérique » du portail enseignant
+  // (dessinée UNE FOIS, apposée AUTOMATIQUEMENT) mais pour le directeur /
+  // la directrice, via la table school_directors — déjà lue en PRIORITÉ par
+  // bulletins.controller (signatureDataUrl canvas > signatureUploadedUrl) et
+  // DocumentSealsService.getDirectorSeals → la signature apparaît d'elle-même
+  // sur TOUS les bulletins du périmètre du directeur :
+  //   - Directeur du PRIMAIRE → bulletins MATERNELLE + PRIMAIRE ;
+  //   - Directeur du SECONDAIRE → bulletins SECONDAIRE ;
+  //   - PROMOTEUR → tous les niveaux de l'école.
+  // Routes (résolues à partir du COMPTE CONNECTÉ — jamais d'un tenant_id
+  // client) : GET/POST/DELETE settings/director-signature.
+  // ============================================================================
+
+  /** Rôles admin considérés comme poste de DIRECTION (avec cumul possible). */
+  private static readonly DIRECTOR_ADMIN_ROLES = [
+    'DIRECTEUR', 'DIRECTEUR_GENERAL', 'DIRECTEUR_ETABLISSEMENT', 'PROVISEUR',
+    'DIRECTEUR_ADJOINT', 'DIRECTEUR_MATERNELLE', 'DIRECTEUR_PRIMAIRE',
+    'DIRECTEUR_SECONDAIRE', 'DIRECTEUR_MAT_PRI', 'DIRECTOR',
+  ];
+
+  /**
+   * Résout le PÉRIMÈTRE de signature du compte connecté : staff lié (par
+   * email, même résolution que /staff-admin-assignments/my-context),
+   * affectations actives, rôle promoteur/directeur, niveaux cibles.
+   */
+  private async resolveDirectorSignatureScope(tenantId: string, user: any) {
+    const email = String(user?.email || '').trim().toLowerCase();
+    const staff = email
+      ? await this.prisma.staff.findFirst({
+          where: { tenantId, email },
+          select: { id: true, firstName: true, lastName: true },
+        }).catch(() => null)
+      : null;
+
+    const assignments = staff
+      ? await this.prisma.staffAdminAssignment.findMany({
+          where: { staffId: staff.id, tenantId, isActive: true },
+          select: { adminRole: true, schoolLevelCode: true },
+        }).catch(() => [])
+      : [];
+
+    const adminRoles = assignments.map((a: any) => String(a.adminRole || '').toUpperCase());
+    const levelCodes = assignments.map((a: any) => String(a.schoolLevelCode || '').toUpperCase());
+    const userRole = String(user?.role || '').toUpperCase();
+    const userRoleBase = userRole.replace(/_(MAT_PRI|MATERNELLE|PRIMAIRE|SECONDAIRE|MAT|PRI|SEC|GEN|EN)$/, '');
+
+    const isPromoter =
+      userRole === 'PROMOTEUR' || userRole === 'PROMOTER' ||
+      adminRoles.includes('PROMOTEUR') || adminRoles.includes('PROMOTER');
+    const isDirector =
+      adminRoles.some((r) => SettingsController.DIRECTOR_ADMIN_ROLES.includes(r)) ||
+      SettingsController.DIRECTOR_ADMIN_ROLES.includes(userRoleBase);
+
+    const levels = await this.prisma.schoolLevel.findMany({
+      where: { tenantId, isActive: true },
+      select: { id: true, code: true, name: true },
+      orderBy: { code: 'asc' },
+    }).catch(() => [] as Array<{ id: string; code: string | null; name: string | null }>);
+
+    // Niveaux cibles selon le périmètre :
+    //   PROMOTEUR (ou pas de fiche staff) → TOUS les niveaux de l'école ;
+    //   DIRECTEUR → union des niveaux administrés, avec la règle du promoteur :
+    //   le directeur du PRIMAIRE signe aussi les bulletins de la MATERNELLE.
+    let target = levels;
+    if (!isPromoter && isDirector && staff) {
+      const wanted = new Set<string>();
+      for (const c of levelCodes) {
+        if (c === 'MAT' || c === 'MATERNELLE') wanted.add('MATERNELLE');
+        else if (c === 'PRI' || c === 'PRIMAIRE') wanted.add('PRIMAIRE');
+        else if (c === 'SEC' || c === 'SECONDAIRE') wanted.add('SECONDAIRE');
+        else if (c === 'MAT_PRI') { wanted.add('MATERNELLE'); wanted.add('PRIMAIRE'); }
+        else if (c === 'ALL') { wanted.add('MATERNELLE'); wanted.add('PRIMAIRE'); wanted.add('SECONDAIRE'); }
+      }
+      // ⭐ Exigence promoteur : directeur du primaire → bulletins maternelle + primaire
+      if (wanted.has('PRIMAIRE') && !wanted.has('SECONDAIRE')) wanted.add('MATERNELLE');
+      const filtered = levels.filter((l: any) => wanted.has(String(l.code || '').toUpperCase()));
+      if (filtered.length > 0) target = filtered;
+    }
+
+    const displayName = staff
+      ? `${staff.firstName || ''} ${staff.lastName || ''}`.trim()
+      : `${user?.firstName || ''} ${user?.lastName || ''}`.trim();
+
+    return { staff, assignments, isPromoter, isDirector, levels, target, displayName };
+  }
+
+  /** GET settings/director-signature — signature actuelle + périmètre. */
+  @Get('director-signature')
+  async getDirectorSignature(
+    @TenantId() tenantId: string | undefined,
+    @CurrentUser() user: any,
+    @Request() req: any,
+  ) {
+    const tid = this.resolveTid(tenantId, user, req);
+    const scope = await this.resolveDirectorSignatureScope(tid, user);
+    let signatureDataUrl: string | null = null;
+    if (scope.target.length > 0) {
+      const ids = scope.target.map((l: any) => l.id);
+      const rows: any = await this.prisma.$queryRawUnsafe(
+        `SELECT "schoolLevelId", "language", "signatureDataUrl", "fullName"
+         FROM school_directors
+         WHERE "tenantId" = $1 AND "schoolLevelId" = ANY($2::text[])
+           AND "isActive" = true AND "signatureDataUrl" IS NOT NULL
+         ORDER BY "language" ASC`,
+        tid, ids,
+      ).catch(() => []);
+      signatureDataUrl = rows?.[0]?.signatureDataUrl ?? null;
+    }
+    return {
+      signatureDataUrl,
+      hasDirectorProfile: scope.isPromoter || scope.isDirector,
+      isPromoter: scope.isPromoter,
+      isDirector: scope.isDirector,
+      adminRole: scope.assignments?.[0]?.adminRole ?? user?.role ?? null,
+      holderName: scope.displayName,
+      targetLevels: scope.target.map((l: any) => ({ id: l.id, code: l.code, name: l.name })),
+    };
+  }
+
+  /**
+   * POST settings/director-signature — dessinée une fois, apposée partout.
+   * Upsert de school_directors pour CHAQUE niveau cible × FR/EN en ne
+   * touchant QUE la signature (fullName/staffId existants préservés).
+   */
+  @Post('director-signature')
+  async saveDirectorSignature(
+    @TenantId() tenantId: string | undefined,
+    @CurrentUser() user: any,
+    @Request() req: any,
+    @Body() body: { signatureDataUrl?: string },
+  ) {
+    const tid = this.resolveTid(tenantId, user, req);
+    const signature = String(body?.signatureDataUrl || '').trim();
+    if (!signature) {
+      throw new BadRequestException('signatureDataUrl est requis');
+    }
+    if (signature.length > 1_500_000) {
+      throw new BadRequestException('Signature trop volumineuse — redessinez-la (500 Ko max après compression)');
+    }
+    const scope = await this.resolveDirectorSignatureScope(tid, user);
+    if (scope.target.length === 0) {
+      throw new ForbiddenException(
+        "Aucun poste de direction détecté pour ce compte — la signature de direction est réservée au directeur / à la directrice de l'école",
+      );
+    }
+
+    const crypto = await import('crypto');
+    let written = 0;
+    for (const level of scope.target) {
+      for (const language of ['FR', 'EN']) {
+        await this.prisma.$executeRawUnsafe(
+          `INSERT INTO school_directors
+             (id, "tenantId", "schoolLevelId", "language", "fullName",
+              "signatureDataUrl", "staffId", "isActive", "createdAt", "updatedAt")
+           VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, true, NOW(), NOW())
+           ON CONFLICT ("tenantId", "schoolLevelId", "language") DO UPDATE SET
+             "signatureDataUrl" = $6,
+             "fullName" = COALESCE(school_directors."fullName", NULLIF($5, '')),
+             "staffId" = COALESCE(school_directors."staffId", $7),
+             "isActive" = true,
+             "updatedAt" = NOW()`,
+          crypto.randomUUID(), tid, level.id, language, scope.displayName, signature, scope.staff?.id ?? null,
+        ).catch(async (err: any) => {
+          // Filet : la contrainte unique peut porter des noms différents selon
+          // l'historique — upsert manuel dans ce cas.
+          this.logger.warn(`director-signature upsert ${level.code}/${language} conflict-path : ${err?.message}`);
+          const existing: any = await this.prisma.$queryRawUnsafe(
+            `SELECT id FROM school_directors
+             WHERE "tenantId" = $1 AND "schoolLevelId" = $2 AND "language" = $3 LIMIT 1`,
+            tid, level.id, language,
+          ).catch(() => []);
+          if (existing?.[0]?.id) {
+            await this.prisma.$executeRawUnsafe(
+              `UPDATE school_directors SET "signatureDataUrl" = $1, "isActive" = true, "updatedAt" = NOW()
+               WHERE id = $2`,
+              signature, existing[0].id,
+            );
+          } else {
+            await this.prisma.$executeRawUnsafe(
+              `INSERT INTO school_directors
+                 (id, "tenantId", "schoolLevelId", "language", "fullName",
+                  "signatureDataUrl", "staffId", "isActive", "createdAt", "updatedAt")
+               VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, true, NOW(), NOW())`,
+              crypto.randomUUID(), tid, level.id, language, scope.displayName, signature, scope.staff?.id ?? null,
+            );
+          }
+        });
+        written += 1;
+      }
+    }
+
+    this.logger.log(
+      `[director-signature] Signature de direction enregistrée pour ${scope.displayName} (${tid}) — ${written} lignes school_directors, niveaux : ${scope.target.map((l: any) => l.code).join(', ')}`,
+    );
+    return {
+      success: true,
+      message: `Signature enregistrée — elle sera apposée automatiquement sur les bulletins ${scope.isPromoter ? 'de TOUS les élèves (tous niveaux)' : `des élèves ${scope.target.map((l: any) => l.name || l.code).join(' et ')}`}.`,
+      targetLevels: scope.target.map((l: any) => ({ id: l.id, code: l.code, name: l.name })),
+    };
+  }
+
+  /** DELETE settings/director-signature — retire la signature du directeur. */
+  @Delete('director-signature')
+  async deleteDirectorSignature(
+    @TenantId() tenantId: string | undefined,
+    @CurrentUser() user: any,
+    @Request() req: any,
+  ) {
+    const tid = this.resolveTid(tenantId, user, req);
+    const scope = await this.resolveDirectorSignatureScope(tid, user);
+    if (scope.target.length > 0) {
+      const ids = scope.target.map((l: any) => l.id);
+      await this.prisma.$executeRawUnsafe(
+        `UPDATE school_directors SET "signatureDataUrl" = NULL, "updatedAt" = NOW()
+         WHERE "tenantId" = $1 AND "schoolLevelId" = ANY($2::text[]) AND "isActive" = true`,
+        tid, ids,
+      ).catch(() => undefined);
+    }
+    return { success: true, message: 'Signature supprimée — redessinez-la pour réactiver l\'apposition automatique.' };
+  }
+
+  // ============================================================================
   // IDENTITÉ ÉTABLISSEMENT — SOURCE LÉGALE DE VÉRITÉ VERSIONNÉE
   // ============================================================================
 

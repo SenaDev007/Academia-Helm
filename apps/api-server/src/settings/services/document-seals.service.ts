@@ -150,9 +150,12 @@ export class DocumentSealsService {
   ): Promise<{ circular: string | null; rectangular: string | null }> {
     const levelFolder = educationLevelId ?? 'global';
     const slug = roleSlug(holderRole);
+    // ⭐ HOTFIX 2026-12-07 — filenames -v2 : les cachets nominatifs sont
+    //    régénérés une fois avec le rendu corrigé (rôle sur 2 lignes, nom
+    //    abrégé) ; les anciens PNG (-v1) ne sont plus jamais lus.
     const baseDir = path.join(process.cwd(), 'uploads/tenant-stamps', tenantId, levelFolder, 'nominative');
-    const circularAbs = path.join(baseDir, `${slug}-circular.png`);
-    const rectangularAbs = path.join(baseDir, `${slug}.png`);
+    const circularAbs = path.join(baseDir, `${slug}-v2-circular.png`);
+    const rectangularAbs = path.join(baseDir, `${slug}-v2.png`);
 
     try {
       const [circularOk, rectangularOk] = await Promise.all([
@@ -169,8 +172,8 @@ export class DocumentSealsService {
     }
 
     const [circular, rectangular] = await Promise.all([
-      this.fileToDataUrl(`uploads/tenant-stamps/${tenantId}/${levelFolder}/nominative/${slug}-circular.png`),
-      this.fileToDataUrl(`uploads/tenant-stamps/${tenantId}/${levelFolder}/nominative/${slug}.png`),
+      this.fileToDataUrl(`uploads/tenant-stamps/${tenantId}/${levelFolder}/nominative/${slug}-v2-circular.png`),
+      this.fileToDataUrl(`uploads/tenant-stamps/${tenantId}/${levelFolder}/nominative/${slug}-v2.png`),
     ]);
     return { circular, rectangular };
   }

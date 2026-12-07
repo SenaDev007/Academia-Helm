@@ -42,6 +42,12 @@ import { SchoolEmailTab } from '@/components/settings/SchoolEmailTab';
 // « ReferenceError: WhatsappSettingsTab is not defined » → Erreur du module
 // sur TOUTE la page Paramètres en production).
 import WhatsappSettingsTab from '@/components/settings/WhatsappSettingsTab';
+// ⭐ 2026-12-07 (retour promoteur) — MA SIGNATURE DE DIRECTION : le directeur /
+//    la directrice dessine sa signature UNE FOIS (Paramètres → Identité) et
+//    elle est apposée automatiquement sur les bulletins de tous les élèves de
+//    son périmètre (primaire → maternelle+primaire ; secondaire → secondaire ;
+//    promoteur → tous les niveaux).
+import DirectorSignatureCard from '@/components/settings/DirectorSignatureCard';
 import { PaymentsSettingsSection } from '@/components/settings/fedapay/PaymentsSettingsSection';
 import { useAppSession } from '@/contexts/AppSessionContext';
 import * as settingsService from '@/services/settings.service';
@@ -2810,6 +2816,11 @@ export default function SettingsPage() {
           <div className="space-y-4">
             {/* ⭐ Localisation GPS école — pour pointage géolocalisé des enseignants */}
             <SchoolGeolocationSettings />
+
+            {/* ⭐ 2026-12-07 (retour promoteur) — Ma signature de direction :
+                dessinée une fois, apposée automatiquement sur les bulletins de
+                tous les élèves du périmètre du directeur / de la directrice. */}
+            <DirectorSignatureCard />
 
             {/* Header avec version actuelle */}
             <div className="bg-gradient-to-r from-blue-600 to-blue-700 rounded-lg p-4 text-white">

@@ -50,6 +50,13 @@ interface SchoolBrandingPluginShape {
     tagline?: string | null;
   }): Promise<void>;
   clearSchoolBranding(): Promise<void>;
+  /** ⭐ REPRISE DIRECTE — méthodes optionnelles : les APK publiées AVANT le
+   *  correctif 2026-12-08 ne les exposent pas. Feature-detect obligatoire
+   *  (typeof === 'function') avant chaque appel — compatibilité descendante
+   *  garantie : sur une vieille APK, le démarrage repasse simplement par
+   *  /portal comme avant (aucune erreur). */
+  setResumeHost?(options: { host: string }): Promise<void>;
+  clearResumeHost?(): Promise<void>;
 }
 
 /** Navy officiel Academia Helm (cohérent avec capacitor.config.ts). */
@@ -136,6 +143,44 @@ export async function clearSchoolBranding(): Promise<void> {
     await branding.clearSchoolBranding();
   } catch (err) {
     console.warn('[school-branding] reset native impossible :', err);
+  }
+}
+
+/**
+ * ⭐ REPRISE DIRECTE AU DÉMARRAGE DE L'APK — pousse l'hôte de l'école
+ * connectée vers la coquille native (SchoolBrandingStore, SharedPreferences).
+ * Au prochain démarrage à froid, MainActivity charge DIRECTEMENT
+ * https://{host}/ (page institutionnelle de l'école) au lieu de /portal :
+ * plus de passage par le portail central, plus de chaîne de redirections,
+ * plus de boucles de loading à l'ouverture (retour promoteur mobile).
+ *
+ * No-op silencieux hors coquille Capacitor (navigateur classique) et sur une
+ * APK plus ancienne que le plugin (feature-detect). La validation du format
+ * (sous-domaine école de academiahelm.com) est refaite côté natif.
+ */
+export async function pushNativeResumeHost(host: string): Promise<void> {
+  const plugins = nativePlugins();
+  if (!plugins) return;
+  const branding = plugins.SchoolBranding as SchoolBrandingPluginShape | undefined;
+  if (!branding || typeof branding.setResumeHost !== 'function') return;
+  try {
+    await branding.setResumeHost({ host });
+  } catch (err) {
+    console.warn('[school-branding] hôte de reprise natif non mémorisé :', err);
+  }
+}
+
+/** Efface l'hôte de reprise directe côté natif (déconnexion). No-op hors
+ *  coquille / sur une APK plus ancienne. */
+export async function clearNativeResumeHost(): Promise<void> {
+  const plugins = nativePlugins();
+  if (!plugins) return;
+  const branding = plugins.SchoolBranding as SchoolBrandingPluginShape | undefined;
+  if (!branding || typeof branding.clearResumeHost !== 'function') return;
+  try {
+    await branding.clearResumeHost();
+  } catch (err) {
+    console.warn('[school-branding] effacement hôte de reprise natif impossible :', err);
   }
 }
 

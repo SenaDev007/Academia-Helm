@@ -38,6 +38,14 @@
  */
 
 import { isMobileDevice } from '@/lib/pwa/mobile-experience';
+// ⭐ REPRISE DIRECTE NATIVE (déc. 2026 — retour promoteur « boucles de loading
+//    sur mobile ») : en plus du cookie partagé, pousse l'hôte école vers la
+//    coquille Capacitor (SharedPreferences) pour que le démarrage à froid de
+//    l'APK charge DIRECTEMENT la page institutionnelle sans passer par /portal.
+import {
+  pushNativeResumeHost,
+  clearNativeResumeHost,
+} from '@/lib/mobile/school-branding';
 
 /** Nom du cookie de reprise (partagé sur le domaine de base). */
 const NATIVE_RESUME_COOKIE = 'ah_native_resume';
@@ -117,6 +125,10 @@ export function writeNativeResumeHint(): void {
   if (!isTenantSessionHost(host)) return;
 
   writeResumeHintCookie(host);
+  // ⭐ Coquille native : mémorise l'hôte pour le démarrage direct de l'APK
+  //    (no-op hors coquille Capacitor). Fire-and-forget : ne bloque jamais
+  //    le rendu.
+  void pushNativeResumeHost(host);
 }
 
 /**
@@ -144,6 +156,9 @@ export function writeResumeHint(host: string): void {
   } catch {
     // localStorage indisponible — le cookie reste
   }
+  // ⭐ Coquille native : mémorise l'hôte pour le démarrage direct de l'APK
+  //    (no-op hors coquille Capacitor — navigateur desktop inchangé).
+  void pushNativeResumeHost(host);
 }
 
 /** Écrit le cookie de reprise pour l'hôte donné (depuis n'importe quel
@@ -210,4 +225,7 @@ export function clearNativeResumeHint(): void {
   } catch {
     // best-effort
   }
+  // ⭐ Coquille native : efface l'hôte de reprise → le prochain démarrage de
+  //    l'APK repasse par /portal (flux de choix d'école normal).
+  void clearNativeResumeHost();
 }

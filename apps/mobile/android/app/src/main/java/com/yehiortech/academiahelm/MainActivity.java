@@ -15,7 +15,8 @@ import com.getcapacitor.BridgeActivity;
 /**
  * Coquille native Academia Helm.
  *
- * Anti « page blanche » (correctif du 2026-10-19) :
+ * Anti « page blanche » (correctif du 2026-10-19) + anti « boucles de
+ * loading » (correctif du 2026-12-08 — retour promoteur mobile) :
  *
  *  1. Fond du WebView NAVY (#0B2F73) — le WebView Android est BLANC par
  *     défaut ; plus aucun blanc pendant les chargements et redirections
@@ -23,19 +24,32 @@ import com.getcapacitor.BridgeActivity;
  *
  *  2. Écran de chargement NATIF « logo + spinner »
  *     (res/layout/loading_overlay.xml) posé au-dessus du WebView dès le
- *     premier frame : il couvre le démarrage à froid ET chaque navigation
- *     complète, et se retire dès que la page distante (Vercel) est peinte.
- *     Les icônes système (réseau/batterie/heure) restent visibles : elles
- *     sont dessinées par SystemUI AU-DESSUS des fenêtres de l'application.
+ *     premier frame : il couvre UNIQUEMENT le démarrage à froid et se
+ *     retire dès que la page distante (Vercel) est peinte.
+ *     ⭐ 2026-12-08 — l'overlay ne se ré-affiche PLUS à chaque navigation
+ *     complète : le WebView conserve l'affichage de la page courante
+ *     jusqu'à ce que la suivante soit prête (comportement navigateur,
+ *     identique à la version web de bureau). Avant : chaque saut de la
+ *     chaîne /portal → école → /login → /app ré-affichait l'overlay
+ *     plein écran (progress < 100) → l'utilisateur ne voyait QUE des
+ *     boucles de loading, au démarrage comme après connexion ou à
+ *     l'entrée dans l'application.
  *
  *     Couplé à capacitor.config.ts : launchShowDuration = 0 → plus de
  *     plancher artificiel de 4 s ; la splash système cède la place à cet
  *     overlay dès le premier frame dessiné, l'attente visible correspond
  *     exactement au temps de chargement réel.
+ *
+ *  3. ⭐ REPRISE DIRECTE (2026-12-08) — si le web a mémorisé l'hôte de
+ *     l'école connectée (SchoolBrandingStore.setResumeHost, écrit par le
+ *     plugin SchoolBranding depuis /app), le démarrage à froid charge
+ *     DIRECTEMENT https://{ecole}.academiahelm.com/ (page institutionnelle
+ *     — retour promoteur nov. 2026) au lieu de /portal : plus une seule
+ *     étape intermédiaire, une seule attente de chargement.
  */
 public class MainActivity extends BridgeActivity {
 
-    /** Durée max d'affichage de l'overlay pour UNE navigation (garde-fou réseau mort). */
+    /** Durée max d'affichage de l'overlay au DÉMARRAGE À FROID (garde-fou réseau mort). */
     private static final long LOADING_TIMEOUT_MS = 25_000L;
 
     /** Intervalle de surveillance de la progression du WebView. */
@@ -48,10 +62,20 @@ public class MainActivity extends BridgeActivity {
     private View loadingOverlay;
     private long overlayShownSince = 0L;
 
+    /** ⭐ 2026-12-08 — l'overlay ne couvre que le démarrage à froid ; dès la
+     *  première page peinte (ou le garde-fou de temporisation), il est retiré
+     *  DÉFINITIVEMENT pour la session : les navigations suivantes adoptent le
+     *  comportement navigateur (la page courante reste affichée, comme la
+     *  version web). */
+    private boolean coldStartOverlayActive = true;
+
     /**
-     * Surveille le WebView : cache l'overlay quand la page est peinte
-     * (progression 100 % + contenu rendu), le ré-affiche à chaque nouvelle
-     * navigation complète, et déclenche le garde-fou de temporisation.
+     * Surveille le WebView : cache l'overlay quand la PREMIÈRE page (démarrage
+     * à froid) est peinte (progression 100 % + contenu rendu), puis arrête la
+     * surveillance — plus JAMAIS de ré-affichage plein écran sur les
+     * navigations suivantes (login, reprise de session, retour de paiement,
+     * changement de portail) : le WebView garde l'ancienne page peinte, exact
+     * comme un navigateur web.
      */
     private final Runnable watchLoading = new Runnable() {
         @Override
@@ -60,9 +84,9 @@ public class MainActivity extends BridgeActivity {
                 // Activité détruite : ne rien planter, ne rien replanifier.
                 return;
             }
-            WebView webView = (getBridge() != null) ? getBridge().getWebView() : null;
-            if (webView != null) {
-                if (loadingOverlay.getVisibility() == View.VISIBLE) {
+            if (coldStartOverlayActive) {
+                WebView webView = (getBridge() != null) ? getBridge().getWebView() : null;
+                if (webView != null) {
                     boolean painted =
                         webView.getProgress() >= 100
                         && webView.getContentHeight() > 0
@@ -71,16 +95,14 @@ public class MainActivity extends BridgeActivity {
                         System.currentTimeMillis() - overlayShownSince > LOADING_TIMEOUT_MS;
                     if (painted || timedOut) {
                         loadingOverlay.setVisibility(View.GONE);
+                        coldStartOverlayActive = false;
+                        return; // surveillance terminée — plus rien à surveiller
                     }
-                } else if (webView.getProgress() < 100) {
-                    // Nouvelle navigation complète (redirection de login,
-                    // reprise de session, retour de paiement…) → écran de
-                    // chargement.
-                    overlayShownSince = System.currentTimeMillis();
-                    loadingOverlay.setVisibility(View.VISIBLE);
                 }
+                handler.postDelayed(this, POLL_INTERVAL_MS);
             }
-            handler.postDelayed(this, POLL_INTERVAL_MS);
+            // coldStartOverlayActive == false → boucle terminée, aucun
+            // re-affichage : les navigations suivantes sont transparentes.
         }
     };
 
@@ -109,6 +131,21 @@ public class MainActivity extends BridgeActivity {
         //    l'overlay de chargement affiche SON logo et SA couleur dès le
         //    démarrage à froid (avant même que le WebView ne peigne la page).
         applySchoolBrandingToLoadingOverlay(loadingOverlay);
+
+        // 3) ⭐ REPRISE DIRECTE — l'hôte de l'école connectée est mémorisé par
+        //    le web (plugin SchoolBranding.setResumeHost) : charger directement
+        //    sa page institutionnelle au lieu de /portal. La loadUrl ci-dessous
+        //    REMPLACE la navigation vers server.url déjà lancée par le Bridge
+        //    (dernière loadUrl gagnante) — zéro étape intermédiaire, zéro
+        //    boucle de loading. Sans hôte mémorisé (première utilisation,
+        //    après logout) : /portal inchangé.
+        String resumeHost = SchoolBrandingStore.getResumeHost(this);
+        if (resumeHost != null && !resumeHost.trim().isEmpty()) {
+            WebView webViewForResume = (getBridge() != null) ? getBridge().getWebView() : null;
+            if (webViewForResume != null) {
+                webViewForResume.loadUrl("https://" + resumeHost.trim() + "/");
+            }
+        }
 
         handler.postDelayed(watchLoading, POLL_INTERVAL_MS);
     }

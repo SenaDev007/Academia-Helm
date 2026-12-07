@@ -559,15 +559,23 @@ export default function PortalPage() {
       <main className="relative z-[1] pb-6 pt-16 sm:pt-20 md:pt-22">
         <div className="mx-auto max-w-7xl px-3 sm:px-4 lg:px-6">
 
-          {/* ── Layout : BeninMap (majeur) + Portails (compact latéral) ── */}
+          {/* ── Layout — ⭐ 2026-12-08 (retour promoteur mobile) : les BOUTONS
+              PORTAILS viennent EN PREMIER (avant la carte du Bénin) — en
+              colonne mobile (flex-col), order-1/order-2 placent le panneau
+              portails avant la carte ; sur desktop (lg:flex-row) lg:order-1/
+              lg:order-2 restaurent la grille historique : carte à gauche
+              (68 %) + portails à droite (32 %). BeninMap — composant
+              INTACT, seul l'ordre visuel change. ── */}
           <div className="flex w-full flex-col gap-4 lg:flex-row lg:items-stretch lg:gap-5">
 
-            {/* ── Colonne gauche : Carte du Bénin — espace majeur (INTACTE) ── */}
+            {/* ── Carte du Bénin — espace majeur (INTACTE) — 2e position
+                visuelle sur mobile (order-2), à GAUCHE sur desktop
+                (lg:order-1) ── */}
             <motion.div
               initial={shouldReduceMotion ? false : { opacity: 0, x: -16 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: dur, ease: 'easeOut' }}
-              className="w-full lg:w-[68%]"
+              className="w-full order-2 lg:order-1 lg:w-[68%]"
             >
               <div
                 className="rounded-xl border bg-white p-3 shadow-lg sm:p-4"
@@ -608,12 +616,15 @@ export default function PortalPage() {
               </div>
             </motion.div>
 
-            {/* ── Colonne droite : Panneau portails compact ── */}
+            {/* ── ⭐ Panneau portails compact — VISUELLEMENT EN PREMIER sur
+                mobile (order-1 — retour promoteur : « les différents boutons
+                portail doivent apparaître d'abord, avant la carte du Bénin »),
+                à DROITE sur desktop (lg:order-2) ── */}
             <motion.div
               initial={shouldReduceMotion ? false : { opacity: 0, x: 16 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ delay: shouldReduceMotion ? 0 : 0.1, duration: dur, ease: 'easeOut' }}
-              className="w-full lg:w-[32%] flex flex-col gap-3"
+              className="w-full order-1 lg:order-2 lg:w-[32%] flex flex-col gap-3"
             >
               {/* Titre compact */}
               <div className="text-center lg:text-left">

@@ -12,13 +12,18 @@ import java.io.File;
  * ============================================================================
  *
  * Stocke l'identité de l'école actuellement sélectionnée par l'utilisateur
- * (nom, URL du logo, couleur principale, sous-titre). Alimente :
+ * (nom, URL du logo, couleur principale, sous-titre) + l'HÔTE de reprise de
+ * session. Alimente :
  *
  *   1. le widget « Branding de l'école » (SchoolWidgetProvider) ;
  *   2. l'écran de chargement natif de MainActivity (logo de l'école dès le
  *      démarrage à froid, avant même que le WebView ne peigne la page) ;
  *   3. la barre de statut (couleur école, pilotée par le web via le plugin
- *      StatusBar — le store sert uniquement au natif).
+ *      StatusBar — le store sert uniquement au natif) ;
+ *   4. ⭐ la REPRISE DIRECTE au démarrage (MainActivity charge directement
+ *      https://{host}/ — page institutionnelle de l'école — au lieu de
+ *      server.url /portal : plus de passage par le portail central, plus de
+ *      chaîne de redirections, plus de boucles de loading à l'ouverture).
  *
  * Écrit par SchoolBrandingPlugin (pont web → natif, appelé par le web après
  * /auth/select-tenant ou /context/bootstrap) ; vidé au logout via
@@ -38,6 +43,10 @@ public final class SchoolBrandingStore {
     private static final String KEY_LOGO_DOWNLOADED_URL = "logoDownloadedUrl";
     private static final String KEY_PRIMARY_COLOR = "primaryColor";
     private static final String KEY_TAGLINE = "tagline";
+    /** ⭐ Hôte tenant mémorisé pour la reprise directe au démarrage (ex:
+     *  lepalmaresplus.academiahelm.com) — écrit par le web, lu par
+     *  MainActivity avant tout chargement du WebView. */
+    private static final String KEY_RESUME_HOST = "resumeHost";
 
     /** Navy officiel Academia Helm — fallback quand aucune couleur valide. */
     public static final int DEFAULT_PRIMARY = 0xFF0B2F73;
@@ -101,6 +110,24 @@ public final class SchoolBrandingStore {
 
     public static void setLogoDownloadedUrl(Context context, String url) {
         prefs(context).edit().putString(KEY_LOGO_DOWNLOADED_URL, url).apply();
+    }
+
+    /** ⭐ Hôte de reprise mémorisé (null si aucun — le démarrage chargera
+     *  server.url /portal comme avant). */
+    public static String getResumeHost(Context context) {
+        return prefs(context).getString(KEY_RESUME_HOST, null);
+    }
+
+    /** ⭐ Mémorise (ou efface avec null) l'hôte de reprise directe. La
+     *  validation du format est faite par SchoolBrandingPlugin. */
+    public static void setResumeHost(Context context, String host) {
+        SharedPreferences.Editor editor = prefs(context).edit();
+        if (host == null || host.trim().isEmpty()) {
+            editor.remove(KEY_RESUME_HOST);
+        } else {
+            editor.putString(KEY_RESUME_HOST, host.trim().toLowerCase());
+        }
+        editor.apply();
     }
 
     /** Emplacement du logo téléchargé (cache disque de l'app). */

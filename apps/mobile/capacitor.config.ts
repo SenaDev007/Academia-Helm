@@ -70,8 +70,11 @@ const config: CapacitorConfig = {
       // du chargement réseau (d'où les « pages blanches » longues). Désormais
       // la splash système cède immédiatement la place à l'écran de chargement
       // NATIF (logo + spinner) géré par MainActivity (loading_overlay.xml),
-      // qui couvre TOUT le chargement réel et se retire dès que la page est
-      // peinte. ⚠️ Modifier cette valeur exige `npx cap sync android`.
+      // qui couvre le chargement réel du DÉMARRAGE À FROID uniquement et se
+      // retire dès que la page est peinte — les navigations suivantes adoptent
+      // le comportement navigateur (page courante conservée, comme le web ;
+      // correctif « boucles de loading » déc. 2026).
+      // ⚠️ Modifier cette valeur exige `npx cap sync android`.
       launchShowDuration: 0,
       launchAutoHide: true,
       backgroundColor: '#0B2F73',

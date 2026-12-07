@@ -46,8 +46,8 @@ export interface MetaTemplate {
   templateType: 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT';
   /** Cas d'usage court (2-3 mots) pour labellisation Meta. */
   useCase: string;
-  /** Module d'origine (hr, students, pedagogy). */
-  module: 'hr' | 'students' | 'pedagogy' | 'finance' | 'discipline';
+  /** Module d'origine (hr, students, pedagogy, finance, discipline, communication, platform). */
+  module: 'hr' | 'students' | 'pedagogy' | 'finance' | 'discipline' | 'communication' | 'platform';
   /** Header TEXT court (≤ 60 caractères). */
   header: string;
   /** Corps du message avec placeholders nommés {{var_name}}. */
@@ -855,6 +855,272 @@ La Direction`,
     bodyPlaceholderCount: 7,
     callerParamCount: 7,
     sampleBody: '[M. ADANDE],[Aicha ADANDE],[CSPEB],[Retard repeté],[2],[20],[Erreur de saisie]',
+  },
+
+  // ─── 24. Absence enregistrée (Vie Scolaire — registre d'appel) ───────────
+  // Notifie le parent quand l'élève est marqué absent par l'enseignant.
+  // Template référencé par helm-connect-bridge.service.ts (notifyAbsenceCreated).
+  {
+    elementName: 'absence_created',
+    category: 'UTILITY',
+    templateType: 'TEXT',
+    useCase: 'Absence parent notification',
+    module: 'students',
+    header: 'Absence enregistree',
+    body: `Bonjour {{1}},
+
+Nous vous informons que {{2}} a ete marque(e) absent(e) le {{3}} a {{4}}.
+
+Justification : {{5}}
+
+Si l'absence etait prevue ou si vous disposez d'un justificatif, merci de contacter l'administration dans les plus brefs delais.
+
+Cordialement,
+La Direction`,
+    footer: FOOTER,
+    language: 'fr',
+    bodyVariables: ["parent_name", "student_name", "absence_date", "school_name", "justification"],
+    bodyPlaceholderCount: 5,
+    callerParamCount: 4,
+    sampleBody: '[M. ADANDE],[Aicha ADANDE],[07/12/2026],[CSPEB],[Rendez-vous medical]',
+    buttons: BUTTONS_URL,
+    buttonParamCount: 3,
+  },
+
+  // ─── 25. Bulletin publié (Examens & Bulletins) ───────────────────────────
+  // Notifie le parent quand le bulletin de son enfant est publié.
+  // Template référencé par helm-connect-bridge.service.ts (notifyBulletinPublished).
+  {
+    elementName: 'bulletin_published',
+    category: 'UTILITY',
+    templateType: 'TEXT',
+    useCase: 'Bulletin published parent notification',
+    module: 'pedagogy',
+    header: 'Bulletin disponible',
+    body: `Bonjour {{1}},
+
+Le bulletin de {{2}} pour {{3}} est desormais disponible a {{4}}.
+
+Vous pouvez le consulter et le telecharger depuis votre espace parent Academia Helm, rubrique Bulletin.
+
+Cordialement,
+La Direction`,
+    footer: FOOTER,
+    language: 'fr',
+    bodyVariables: ["parent_name", "student_name", "period_name", "school_name"],
+    bodyPlaceholderCount: 4,
+    callerParamCount: 3,
+    sampleBody: '[M. ADANDE],[Aicha ADANDE],[Premier trimestre 2026-2027],[CSPEB]',
+    buttons: BUTTONS_URL,
+    buttonParamCount: 3,
+  },
+
+  // ─── 26. Examen programmé (Examens) ──────────────────────────────────────
+  // Notifie le parent quand un examen/composition est programmé.
+  // Template référencé par helm-connect-bridge.service.ts (notifyExamScheduled).
+  {
+    elementName: 'exam_scheduled',
+    category: 'UTILITY',
+    templateType: 'TEXT',
+    useCase: 'Exam scheduled parent notification',
+    module: 'pedagogy',
+    header: 'Examen programme',
+    body: `Bonjour {{1}},
+
+Un examen est programme a {{2}} pour votre enfant.
+
+Examen : {{3}}
+Type : {{4}}
+Date : {{5}}
+
+Merci de vous assurer que votre enfant est bien prepare(e) et present(e) le jour venu.
+
+Cordialement,
+La Direction`,
+    footer: FOOTER,
+    language: 'fr',
+    bodyVariables: ["parent_name", "school_name", "exam_name", "exam_type", "exam_date"],
+    bodyPlaceholderCount: 5,
+    callerParamCount: 4,
+    sampleBody: '[M. ADANDE],[CSPEB],[Composition du premier trimestre],[Composition],[15/12/2026]',
+    buttons: BUTTONS_URL,
+    buttonParamCount: 3,
+  },
+
+  // ─── 27. Relance scolarité niveau 1 (Finance — Recouvrement) ─────────────
+  // Rappel amiable : un solde reste à régler.
+  // Correspond au niveau PREMIERE_RELANCE de recovery-notification-finance.service.ts
+  // (actuellement message texte libre — câblage template au prochain lot).
+  {
+    elementName: 'relance_scolarite_1',
+    category: 'UTILITY',
+    templateType: 'TEXT',
+    useCase: 'Fee balance first reminder',
+    module: 'finance',
+    header: 'Rappel de paiement',
+    body: `Bonjour {{1}},
+
+Nous vous rappelons qu'un solde reste a regler pour les frais scolaires de votre enfant a {{6}}.
+
+Eleve : {{2}}
+Classe : {{3}}
+Frais concernes : {{4}}
+Solde restant : {{5}} FCFA
+Annee scolaire : {{7}}
+
+Merci de bien vouloir proceder au reglement dans les meilleurs delais. Pour toute question, contactez l'administration de l'etablissement.
+
+Cordialement,
+La Direction`,
+    footer: FOOTER,
+    language: 'fr',
+    bodyVariables: ["parent_name", "student_name", "class_name", "fee_label", "balance_due", "school_name", "academic_year_name"],
+    bodyPlaceholderCount: 7,
+    callerParamCount: 6,
+    sampleBody: '[M. ADANDE],[Aicha ADANDE],[6eme A],[Frais de scolarite - Decembre],[21 000],[CSPEB],[2026-2027]',
+    buttons: BUTTONS_URL,
+    buttonParamCount: 3,
+  },
+
+  // ─── 28. Relance scolarité niveau 2 (Finance — Recouvrement) ─────────────
+  // Rappel urgent après relance 1 sans réponse.
+  // Correspond au niveau DEUXIEME_RELANCE de recovery-notification-finance.service.ts.
+  {
+    elementName: 'relance_scolarite_2',
+    category: 'UTILITY',
+    templateType: 'TEXT',
+    useCase: 'Fee balance urgent reminder',
+    module: 'finance',
+    header: 'Rappel urgent de paiement',
+    body: `Bonjour {{1}},
+
+Malgre notre precedent rappel, le solde des frais scolaires de votre enfant a {{6}} reste impaye.
+
+Eleve : {{2}}
+Classe : {{3}}
+Frais concernes : {{4}}
+Solde restant : {{5}} FCFA
+Annee scolaire : {{7}}
+
+Nous vous invitons a regulariser cette situation dans les plus brefs delais afin d'eviter toute mesure conservatoire (blocage de l'acces aux resultats).
+
+Cordialement,
+La Direction`,
+    footer: FOOTER,
+    language: 'fr',
+    bodyVariables: ["parent_name", "student_name", "class_name", "fee_label", "balance_due", "school_name", "academic_year_name"],
+    bodyPlaceholderCount: 7,
+    callerParamCount: 6,
+    sampleBody: '[M. ADANDE],[Aicha ADANDE],[6eme A],[Frais de scolarite - Decembre],[21 000],[CSPEB],[2026-2027]',
+    buttons: BUTTONS_URL,
+    buttonParamCount: 3,
+  },
+
+  // ─── 29. Mise en demeure (Finance — Recouvrement, niveau final) ──────────
+  // Dernier avertissement avant mesures administratives.
+  // Correspond au niveau MISE_EN_DEMEURE de recovery-notification-finance.service.ts.
+  {
+    elementName: 'mise_en_demeure',
+    category: 'UTILITY',
+    templateType: 'TEXT',
+    useCase: 'Final payment demand',
+    module: 'finance',
+    header: 'Mise en demeure finale',
+    body: `Bonjour {{1}},
+
+Apres plusieurs rappels restes sans suite, nous sommes au regret de vous informer qu'une mise en demeure finale est emise par {{6}} pour les frais scolaires de votre enfant.
+
+Eleve : {{2}}
+Classe : {{3}}
+Frais concernes : {{4}}
+Solde restant : {{5}} FCFA
+Annee scolaire : {{7}}
+
+Sans regularisation sous 8 jours, des mesures administratives seront engagees : suspension des services de l'etablissement et blocage de l'acces aux resultats scolaires.
+
+Cordialement,
+La Direction`,
+    footer: FOOTER,
+    language: 'fr',
+    bodyVariables: ["parent_name", "student_name", "class_name", "fee_label", "balance_due", "school_name", "academic_year_name"],
+    bodyPlaceholderCount: 7,
+    callerParamCount: 6,
+    sampleBody: '[M. ADANDE],[Aicha ADANDE],[6eme A],[Frais de scolarite - Decembre],[21 000],[CSPEB],[2026-2027]',
+    buttons: BUTTONS_URL,
+    buttonParamCount: 3,
+  },
+
+  // ─── 30. Facture d'abonnement (Plateforme → direction d'école) ───────────
+  // Envoyé par la PLATEFORME Academia Helm à la direction de l'école
+  // (Facturation plateforme + Abonnements initiaux). Pas d'auto-injection
+  // school_name : le destinataire EST l'établissement.
+  // Correspond à platform.service.ts sendInvoiceWhatsApp (actuellement texte libre).
+  {
+    elementName: 'facture_abonnement',
+    category: 'UTILITY',
+    templateType: 'TEXT',
+    useCase: 'Platform subscription invoice',
+    module: 'platform',
+    header: 'Facture d abonnement Academia Helm',
+    body: `Bonjour {{1}},
+
+Veuillez trouver ci-apres votre facture pour votre abonnement Academia Helm.
+
+Facture n° : {{2}}
+Description : {{3}}
+Montant : {{4}} FCFA
+Date d emission : {{5}}
+Echeance de paiement : {{6}}
+
+Le reglement peut etre effectue en ligne par FedaPay ou en especes aupres de votre agent Academia Helm. Apres paiement en especes, un code d activation a 6 chiffres vous sera envoye par email pour confirmer votre abonnement.
+
+Merci pour votre confiance.
+L equipe Academia Helm`,
+    footer: FOOTER,
+    language: 'fr',
+    bodyVariables: ["etablissement", "invoice_number", "description", "amount", "issue_date", "due_date"],
+    bodyPlaceholderCount: 6,
+    callerParamCount: 6,
+    sampleBody: '[College d Enseignement General de Porto-Novo],[AH-SUB-2026-00012],[Abonnement Annuel - Plan Croissance],[180 000],[01/12/2026],[31/12/2026]',
+    buttons: [
+      { type: 'URL', text: 'Payer en ligne', urlTemplate: 'https://academiahelm.com', varName: 'subdomain' },
+      { type: 'URL', text: 'Nous ecrire sur WhatsApp', urlTemplate: 'https://wa.me/{{1}}', varName: 'whatsapp_number' },
+      { type: 'URL', text: 'Appeler le support', urlTemplate: 'https://wa.me/{{1}}', varName: 'phone_number' },
+    ],
+    buttonParamCount: 3,
+  },
+
+  // ─── 31. Annonce d'école (Communication) ─────────────────────────────────
+  // Diffusion d'une annonce de l'établissement aux parents via l'API Cloud.
+  // À câbler dans le module Communication (annonces) — contenu informatif,
+  // catégorie UTILITY (Meta peut la reclasse MARKETING selon le contenu).
+  {
+    elementName: 'annonce_ecole',
+    category: 'UTILITY',
+    templateType: 'TEXT',
+    useCase: 'School announcement to parents',
+    module: 'communication',
+    header: 'Nouvelle annonce',
+    body: `Bonjour {{1}},
+
+Une nouvelle annonce a ete publiee par {{2}}.
+
+Titre : {{3}}
+
+{{4}}
+
+Pour toute question, contactez l'administration de l'etablissement.
+
+Cordialement,
+La Direction`,
+    footer: FOOTER,
+    language: 'fr',
+    bodyVariables: ["parent_name", "school_name", "announcement_title", "announcement_body"],
+    bodyPlaceholderCount: 4,
+    callerParamCount: 3,
+    sampleBody: '[M. ADANDE],[CSPEB],[Reunion de parents du 20 decembre],[La reunion de parents du premier trimestre se tiendra le samedi 20 decembre a 9h dans la cour de l etablissement.]',
+    buttons: BUTTONS_URL,
+    buttonParamCount: 3,
   },
 ];
 

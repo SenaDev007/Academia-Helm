@@ -9,7 +9,10 @@ import '../../core/models/models.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import 'dashboard/dashboard_screen.dart';
+import 'cms/cms_screen.dart';
+import 'connect/connect_screen.dart';
 import 'discipline/discipline_screen.dart';
+import 'federis/federis_screen.dart';
 import 'exams/exams_screen.dart';
 import 'finance/finance_screen.dart';
 import 'hr/hr_screen.dart';
@@ -248,6 +251,12 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
         return const PedagogyModuleScreen();
       case '/app/discipline':
         return const DisciplineModuleScreen();
+      case '/app/communication':
+        return const ConnectModuleScreen();
+      case '/app/federis':
+        return const FederisModuleScreen();
+      case '/app/cms':
+        return const CmsModuleScreen();
       case '/app/exams':
         return const ExamsModuleScreen();
       case '/app/finance':

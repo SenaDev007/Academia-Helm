@@ -1,0 +1,205 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/auth/auth_controller.dart';
+import '../../../core/theme/helm_palette.dart';
+import 'pedagogy_shared.dart';
+import 'pedagogy_tab_annual_planning.dart';
+import 'pedagogy_tab_dashboard.dart';
+import 'pedagogy_tab_materials.dart';
+import 'pedagogy_tab_space.dart';
+import 'pedagogy_tab_subjects.dart';
+import 'pedagogy_tab_teachers.dart';
+import 'pedagogy_tab_timetables.dart';
+import 'pedagogy_tab_validation.dart';
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Module Organisation Pédagogique — réplique de `pedagogy-tabs.tsx` (web).
+//
+// En-tête : « Organisation Pédagogique » — « Structure, matières, EDT,
+// planification et validation des documents pédagogiques ».
+// 10 onglets avec les labels exacts du web (piste FR + 2 onglets piste EN) ;
+// l'onglet « Gestion de salle » masqué côté web (hidden: true) n'est pas
+// repris. Chaque onglet est autonome et charge ses propres données (mêmes
+// endpoints NestJS que le web).
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Les 10 onglets du web — labels exacts (`pedagogy-tabs.tsx`, hors hidden).
+const List<({String id, String label})> kPedagogyTabs =
+    <({String id, String label})>[
+  (id: 'dashboard', label: 'Dashboard'),
+  (id: 'subjects', label: 'Matières & programmes'),
+  (id: 'teachers-academic', label: 'Enseignants & Affectations'),
+  (id: 'timetables', label: 'Emploi du temps'),
+  (id: 'annual-planning', label: 'Planification annuelle'),
+  (id: 'pedagogical-materials', label: 'Matériel Pédagogique'),
+  (id: 'teacher-space', label: 'Espace Pédagogie'),
+  (id: 'director-space', label: 'Validation Direction'),
+  (id: 'teacher-space-en', label: 'Pedagogical Space'),
+  (id: 'director-space-en', label: 'Director Validation'),
+];
+
+class PedagogyModuleScreen extends ConsumerStatefulWidget {
+  const PedagogyModuleScreen({super.key, this.initialTab});
+
+  final String? initialTab;
+
+  @override
+  ConsumerState<PedagogyModuleScreen> createState() => _PedagogyModuleScreenState();
+}
+
+class _PedagogyModuleScreenState extends ConsumerState<PedagogyModuleScreen> {
+  String _activeTab = 'dashboard';
+
+  @override
+  void initState() {
+    super.initState();
+    final String? t = widget.initialTab;
+    if (t != null && kPedagogyTabs.any((({String id, String label}) e) => e.id == t)) {
+      _activeTab = t;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String role = ref.watch(authControllerProvider).user?.role ?? '';
+    final bool isTeacher = role.trim().toUpperCase().startsWith('TEACHER');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        // ── En-tête du module (comme le web) ──
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Text(
+                'Organisation Pédagogique',
+                style: TextStyle(
+                  fontSize: 18.5,
+                  fontWeight: FontWeight.w800,
+                  color: HelmPalette.navy900,
+                  letterSpacing: -0.3,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                isTeacher
+                    ? 'Espace pédagogique enseignant — classes, cahiers, fiches'
+                    : 'Structure, matières, EDT, planification et validation',
+                style: const TextStyle(
+                    fontSize: 11.5, color: HelmPalette.graphite500),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // ── Barre d'onglets scrollable (labels exacts web) ──
+        _TabBar(
+          active: _activeTab,
+          onSelect: (String id) => setState(() => _activeTab = id),
+        ),
+        const SizedBox(height: 12),
+
+        // ── Contenu (chaque onglet est autonome) ──
+        Expanded(child: _TabContent(active: _activeTab)),
+      ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Barre d'onglets — chips scrollables horizontalement (style module RH).
+// ─────────────────────────────────────────────────────────────────────────────
+class _TabBar extends StatelessWidget {
+  const _TabBar({required this.active, required this.onSelect});
+
+  final String active;
+  final ValueChanged<String> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 38,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        itemCount: kPedagogyTabs.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (BuildContext context, int i) {
+          final ({String id, String label}) tab = kPedagogyTabs[i];
+          final bool isActive = tab.id == active;
+          return Material(
+            color: isActive ? HelmPalette.navySite : Colors.white,
+            borderRadius: BorderRadius.circular(19),
+            child: InkWell(
+              onTap: () => onSelect(tab.id),
+              borderRadius: BorderRadius.circular(19),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(19),
+                  border: Border.all(
+                    color: isActive
+                        ? HelmPalette.navySite
+                        : HelmPalette.navySite.withValues(alpha: 0.25),
+                  ),
+                ),
+                child: Center(
+                  child: Text(
+                    tab.label,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,
+                      color: isActive ? Colors.white : HelmPalette.graphite700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Aiguillage des onglets. Les 2 onglets de la piste anglophone
+// (teacher-space-en / director-space-en) partagent les mêmes endpoints et
+// workspaces que la piste FR (référence unique, comme le web).
+// ─────────────────────────────────────────────────────────────────────────────
+class _TabContent extends StatelessWidget {
+  const _TabContent({required this.active});
+
+  final String active;
+
+  @override
+  Widget build(BuildContext context) {
+    switch (active) {
+      case 'dashboard':
+        return const PedagogyDashboardTab();
+      case 'subjects':
+        return const PedagogySubjectsTab();
+      case 'teachers-academic':
+        return const PedagogyTeachersTab();
+      case 'timetables':
+        return const PedagogyTimetablesTab();
+      case 'annual-planning':
+        return const PedagogyAnnualPlanningTab();
+      case 'pedagogical-materials':
+        return const PedagogyMaterialsTab();
+      case 'teacher-space':
+        return const PedagogySpaceTab();
+      case 'teacher-space-en':
+        return const PedagogySpaceTab(isEnglishTrack: true);
+      case 'director-space':
+        return const PedagogyValidationTab();
+      case 'director-space-en':
+        return const PedagogyValidationTab(isEnglishTrack: true);
+      default:
+        return const PedagogyDashboardTab();
+    }
+  }
+}

@@ -13,6 +13,7 @@ import 'exams/exams_screen.dart';
 import 'finance/finance_screen.dart';
 import 'hr/hr_screen.dart';
 import 'module_placeholder.dart';
+import 'pedagogy/pedagogy_screen.dart';
 import 'students/students_screen.dart';
 
 /// Shell école — transposé de `PilotageLayout` + `AdminPortalShell` :
@@ -242,6 +243,8 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
     switch (m.route) {
       case '/app/students':
         return const StudentsModuleScreen();
+      case '/app/pedagogy':
+        return const PedagogyModuleScreen();
       case '/app/exams':
         return const ExamsModuleScreen();
       case '/app/finance':

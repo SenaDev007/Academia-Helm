@@ -1,7 +1,7 @@
 name: academia_helm
 description: "Academia Helm — Application mobile native Flutter (réplique du portail web, multi-tenant)."
 publish_to: "none"
-version: 1.0.8+15
+version: 1.0.9+16
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -18,6 +18,13 @@ dependencies:
   dio: ^5.7.0
   flutter_secure_storage: ^9.2.2
   shared_preferences: ^2.3.2
+
+  # ─ Fichiers & médias (parité web : pièces d'admission, photo wizard,
+  #    import Excel des élèves, téléchargement du template) ─
+  file_picker: ^8.1.6
+  image_picker: ^1.1.2
+  share_plus: ^10.1.2
+  path_provider: ^2.1.4
 
   # ─ UI ─
   google_fonts: ^6.2.1

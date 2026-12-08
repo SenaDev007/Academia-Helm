@@ -54,9 +54,16 @@ class FinanceModuleScreen extends ConsumerStatefulWidget {
   /// Onglet initial — la route `/app/finance/payments` (module
   /// « Encaissements » du secrétaire-comptable) ouvre directement l'onglet
   /// correspondant, comme le web.
-  const FinanceModuleScreen({super.key, this.initialTab = 'dashboard'});
+  ///
+  /// [presetStudentId] — navigation croisée « Régime & Finance » du module
+  /// Élèves (miroir de `/app/finance/accounts?studentId=…`) : l'onglet
+  /// Comptes élèves pré-sélectionne le compte de cet élève dès le chargement.
+  const FinanceModuleScreen({super.key,
+      this.initialTab = 'dashboard',
+      this.presetStudentId});
 
   final String initialTab;
+  final String? presetStudentId;
 
   @override
   ConsumerState<FinanceModuleScreen> createState() => _FinanceModuleScreenState();
@@ -163,7 +170,10 @@ class _FinanceModuleScreenState extends ConsumerState<FinanceModuleScreen> {
         const SizedBox(height: 12),
 
         // ── Contenu (chaque onglet est autonome) ──
-        Expanded(child: _TabContent(active: _activeTab)),
+        Expanded(child: _TabContent(
+          active: _activeTab,
+          presetStudentId: widget.presetStudentId,
+        )),
       ],
     );
   }
@@ -371,9 +381,10 @@ class _TabBar extends StatelessWidget {
 // Aiguillage du contenu — chaque onglet charge ses propres données.
 // ─────────────────────────────────────────────────────────────────────────────
 class _TabContent extends StatelessWidget {
-  const _TabContent({required this.active});
+  const _TabContent({required this.active, this.presetStudentId});
 
   final String active;
+  final String? presetStudentId;
 
   @override
   Widget build(BuildContext context) {
@@ -383,7 +394,7 @@ class _TabContent extends StatelessWidget {
       case 'fees':
         return const FinanceFeesTab();
       case 'accounts':
-        return const FinanceAccountsTab();
+        return FinanceAccountsTab(presetStudentId: presetStudentId);
       case 'payments':
         return const FinancePaymentsTab();
       case 'recovery':

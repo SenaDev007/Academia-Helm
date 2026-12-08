@@ -1,23 +1,32 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/constants/api_constants.dart';
 import '../../../core/theme/helm_palette.dart';
+import '../finance/finance_accounts_focus_page.dart';
 import 'students_controller.dart';
 import 'students_models.dart';
+import 'students_tab_import.dart';
 import 'students_widgets.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet « Inscriptions » — réplique de EnrollmentsContent.tsx.
 //
 //  • 5 stats (Inscrits, Nouveaux, Réinscrits, En attente, Total).
-//  • Toolbar : recherche, Excel global, PDF global, Réinscription lot,
-//    Nouvelle inscription (wizard complet preRegister → admit → guardians).
+//  • Toolbar : recherche, Excel global, PDF global, Importer (Excel wizard),
+//    Réinscription lot, Nouvelle inscription (wizard complet
+//    preRegister → admit → guardians, avec étape Photo).
 //  • Arborescence NIVEAU → CLASSE OFFICIELLE → table N°|Nom et Prénom(s)|
 //    Matricule|Sexe|Type|Statut|Actions (colonnes web) + section non affectés.
 //  • Actions par ligne : Valider, Éditer/Compléter, Générer matricule,
-//    Réinscrire, bascule Nouveau↔Ancien, Supprimer (PRE_REGISTERED/ADMITTED).
+//    Réinscrire, bascule Nouveau↔Ancien, Régime & Finance (navigation croisée
+//    vers Comptes élèves avec pré-sélection de l'élève), Supprimer
+//    (PRE_REGISTERED/ADMITTED).
 // ═══════════════════════════════════════════════════════════════════════════
 
 final DateFormat _kIsoDate = DateFormat('yyyy-MM-dd');
@@ -232,6 +241,24 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
           return;
         }
       }
+      // Photo — miroir des 3 cas web (suppression / nouvelle photo / rien).
+      final Object? photoAction = result['photoAction'];
+      if (photoAction == 'remove') {
+        final String? errPhoto = await ctrl.repo.deletePhoto(e.studentId);
+        if (!mounted) return;
+        if (errPhoto != null) {
+          showError(context, 'Échec de la suppression de la photo : $errPhoto');
+          return;
+        }
+      } else if (photoAction is String && photoAction.startsWith('data:')) {
+        final String? errPhoto =
+            await ctrl.repo.uploadPhoto(e.studentId, photoAction);
+        if (!mounted) return;
+        if (errPhoto != null) {
+          showError(context, 'Échec de l\u2019upload de la photo : $errPhoto');
+          return;
+        }
+      }
       showSuccess(context, 'Inscription mise à jour');
       await ctrl.reloadEnrollments();
     }
@@ -266,6 +293,54 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
     showSuccess(context, 'Inscription créée — matricule et compte financier générés');
     await ctrl.reloadEnrollments();
     await ctrl.reloadStatistics();
+  }
+
+  /// Wizard « Importer » — réplique mobile d'ImportElevesModal.tsx :
+  /// template Excel selon les classes sélectionnées, preview serveur avec
+  /// rapprochement anti-doublons, puis import réel (élèves + comptes).
+  Future<void> _openImportWizard() async {
+    final StudentsController ctrl = ref.read(studentsModuleProvider.notifier);
+    final StudentsState st = ref.read(studentsModuleProvider);
+    final String? yearId = await ctrl.currentYearId();
+    if (yearId == null || !mounted) {
+      if (mounted) showError(context, 'Année académique introuvable');
+      return;
+    }
+    // Nom de l'année courante (encarts preview « pour l'année … »).
+    final String yearName = st.years
+            ?.where((YearOption y) => y.id == yearId)
+            .map((YearOption y) => y.name)
+            .firstOrNull ??
+        '';
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (BuildContext ctx) => StudentsImportSheet(
+        yearId: yearId,
+        yearName: yearName,
+        onSuccess: () async {
+          await ctrl.reloadEnrollments();
+          await ctrl.reloadStatistics();
+        },
+      ),
+    );
+  }
+
+  /// « Régime & Finance » — navigation croisée inter-modules (miroir du
+  /// `router.push('/app/finance/accounts?studentId=…')` web) : ouvre le
+  /// module Finances sur l'onglet Comptes élèves avec pré-sélection du
+  /// compte de l'élève (détail + transactions + encaissement).
+  void _openFinanceForStudent(Enrollment e) {
+    Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<void>(
+        builder: (BuildContext ctx) =>
+            FinanceAccountsFocusPage(studentId: e.studentId),
+      ),
+    );
   }
 
   // ── Petits dialogs de sélection ──
@@ -465,6 +540,15 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
               },
             ),
             PillButton(
+              label: 'Importer',
+              icon: Icons.upload_file_outlined,
+              compact: true,
+              color: const Color(0xFF6D28D9),
+              bg: const Color(0xFFF5F3FF),
+              border: const Color(0xFFDDD6FE),
+              onPressed: _openImportWizard,
+            ),
+            PillButton(
               label: 'Réinscription lot',
               icon: Icons.restart_alt,
               compact: true,
@@ -603,6 +687,7 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
                                   : 'NEW'),
                           'Type mis à jour — régime recalculé');
                     },
+                    onFinance: _openFinanceForStudent,
                     onDelete: _deleteStudent,
                   ),
               ],
@@ -742,6 +827,7 @@ class _OfficialClassBlock extends StatelessWidget {
     required this.onMatricule,
     required this.onReEnroll,
     required this.onToggleType,
+    required this.onFinance,
     required this.onDelete,
   });
 
@@ -757,6 +843,7 @@ class _OfficialClassBlock extends StatelessWidget {
   final Future<void> Function(Enrollment) onMatricule;
   final Future<void> Function(Enrollment) onReEnroll;
   final Future<void> Function(Enrollment) onToggleType;
+  final void Function(Enrollment) onFinance;
   final Future<void> Function(Enrollment) onDelete;
 
   @override
@@ -924,6 +1011,7 @@ class _OfficialClassBlock extends StatelessWidget {
                           onMatricule: onMatricule,
                           onReEnroll: onReEnroll,
                           onToggleType: onToggleType,
+                          onFinance: onFinance,
                           onDelete: onDelete,
                         ),
                       ],
@@ -946,6 +1034,7 @@ class _RowActions extends StatelessWidget {
     required this.onMatricule,
     required this.onReEnroll,
     required this.onToggleType,
+    required this.onFinance,
     required this.onDelete,
   });
 
@@ -956,6 +1045,7 @@ class _RowActions extends StatelessWidget {
   final Future<void> Function(Enrollment) onMatricule;
   final Future<void> Function(Enrollment) onReEnroll;
   final Future<void> Function(Enrollment) onToggleType;
+  final void Function(Enrollment) onFinance;
   final Future<void> Function(Enrollment) onDelete;
 
   Widget _btn(IconData icon, String tip, Color color, VoidCallback? onTap) {
@@ -1003,6 +1093,10 @@ class _RowActions extends StatelessWidget {
               : const Color(0xFF2563EB),
           () => onToggleType(e),
         ),
+        // « Régime & Finance » — navigation croisée vers Comptes élèves
+        // (/app/finance/accounts?studentId=…) avec pré-sélection du compte.
+        _btn(Icons.account_balance_wallet_outlined, 'Régime & Finance',
+            const Color(0xFF059669), () => onFinance(e)),
         if (deletable)
           _btn(Icons.delete_outline, 'Supprimer définitivement',
               const Color(0xFFDC2626), () => onDelete(e)),
@@ -1037,6 +1131,104 @@ class _EditEnrollmentDialogState extends State<_EditEnrollmentDialog> {
   final TextEditingController _addressCtrl = TextEditingController();
   String _gender = '';
   bool _repair = false;
+
+  // Photo — 3 cas distincts (miroir exact du FIX 2026-09-23 web) :
+  //   1. SUPPRIMÉE (bouton Retirer alors qu'une photo existait) → DELETE /photo.
+  //   2. NOUVELLE (data URL différente de l'existante) → POST /upload-photo.
+  //   3. INCHANGÉE → rien (évite de réécrire la même photo).
+  String? _photoPreview;
+  bool _photoBusy = false;
+  final ImagePicker _imagePicker = ImagePicker();
+  String get _initialPhoto => widget.enrollment.photoUrl ?? '';
+
+  @override
+  void initState() {
+    super.initState();
+    _photoPreview = _initialPhoto;
+  }
+
+  /// Action photo à exécuter après la sauvegarde (null = rien, comme le web).
+  String? get _photoAction {
+    final String current = _photoPreview ?? '';
+    if (current.isEmpty && _initialPhoto.isNotEmpty) return 'remove';
+    if (current.isNotEmpty &&
+        current != _initialPhoto &&
+        current.startsWith('data:')) {
+      return current;
+    }
+    return null;
+  }
+
+  Future<void> _pickPhoto(ImageSource source) async {
+    setState(() => _photoBusy = true);
+    try {
+      final XFile? file = await _imagePicker.pickImage(
+        source: source,
+        maxWidth: 600,
+        imageQuality: 80,
+      );
+      if (file == null) {
+        if (mounted) setState(() => _photoBusy = false);
+        return;
+      }
+      final List<int> bytes = await file.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        _photoPreview = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+        _photoBusy = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _photoBusy = false);
+        showError(context, 'Impossible d\u2019accéder à la caméra/galerie : $e');
+      }
+    }
+  }
+
+  Widget _photoWidget(double size) {
+    final String p = _photoPreview ?? '';
+    if (p.isEmpty) {
+      return Container(
+        height: size,
+        width: size,
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          color: Color(0xFFF1F5F9),
+        ),
+        child: Icon(Icons.person_outline, size: size * 0.4,
+            color: HelmPalette.borderInput),
+      );
+    }
+    if (p.startsWith('data:')) {
+      return Container(
+        height: size,
+        width: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: const Color(0xFFBFDBFE), width: 3),
+          image: DecorationImage(
+            image: MemoryImage(base64Decode(p.split(',').last)),
+            fit: BoxFit.cover,
+          ),
+        ),
+      );
+    }
+    return Container(
+      height: size,
+      width: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: const Color(0xFFBFDBFE), width: 3),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Image.network(
+        p,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => const Icon(Icons.person_outline,
+            size: 34, color: HelmPalette.borderInput),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1082,6 +1274,72 @@ class _EditEnrollmentDialogState extends State<_EditEnrollmentDialog> {
                   label: 'Adresse',
                   controller: _addressCtrl,
                   hint: 'Ex : Cotonou, Quartier Akpakpa'),
+              const SizedBox(height: 12),
+
+              // ── Photo d'identité (remplacer / retirer, comme le web) ──
+              Row(
+                children: <Widget>[
+                  _photoWidget(72),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        const Text('Photo d\u2019identité',
+                            style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: HelmPalette.graphite700)),
+                        const SizedBox(height: 2),
+                        Text(
+                            (_photoPreview ?? '').isEmpty
+                                ? 'Aucune photo — ajoutez-en une depuis le '
+                                    'téléphone.'
+                                : 'Photo actuelle — remplacez-la ou retirez-la.',
+                            style: const TextStyle(
+                                fontSize: 10,
+                                color: HelmPalette.graphite500)),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: <Widget>[
+                            PillButton(
+                              label: 'Caméra',
+                              icon: Icons.photo_camera_outlined,
+                              compact: true,
+                              onPressed: _photoBusy
+                                  ? null
+                                  : () => _pickPhoto(ImageSource.camera),
+                            ),
+                            PillButton(
+                              label: 'Galerie',
+                              icon: Icons.photo_library_outlined,
+                              compact: true,
+                              onPressed: _photoBusy
+                                  ? null
+                                  : () => _pickPhoto(ImageSource.gallery),
+                            ),
+                            if ((_photoPreview ?? '').isNotEmpty)
+                              PillButton(
+                                label: 'Retirer',
+                                icon: Icons.delete_outline,
+                                compact: true,
+                                color: const Color(0xFFBE123C),
+                                bg: const Color(0xFFFFF1F2),
+                                border: const Color(0xFFFECDD3),
+                                onPressed: _photoBusy
+                                    ? null
+                                    : () => setState(
+                                        () => _photoPreview = ''),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
               const SizedBox(height: 8),
               CheckboxListTile(
                 value: _repair,
@@ -1118,6 +1376,8 @@ class _EditEnrollmentDialogState extends State<_EditEnrollmentDialog> {
                 'address': _addressCtrl.text.trim(),
             },
             'repair': _repair,
+            // 'remove' | data URL | null (inchangée) — miroir des 3 cas web.
+            'photoAction': _photoAction,
           }),
           style: TextButton.styleFrom(foregroundColor: const Color(0xFF2563EB)),
           child: const Text('Enregistrer',
@@ -1129,9 +1389,12 @@ class _EditEnrollmentDialogState extends State<_EditEnrollmentDialog> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Wizard « Nouvelle inscription » — 4 étapes mobiles
-// (identité → responsables → affectation → récap) ; l'étape photo du web
-// reste web-first (pas de sélecteur de fichiers sur mobile).
+// Wizard « Nouvelle inscription » — 5 étapes mobiles
+// (identité → photo → responsables → affectation → récap), miroir exact du
+// StudentEnrollmentForm.tsx. La photo est prise à la caméra ou choisie dans
+// la galerie (image_picker, JPEG compressé), puis uploadée en arrière-plan
+// via POST /students/:id/upload-photo — la persistance student_photos est
+// identique au web.
 // Chaîne backend identique : preRegister → admit → guardians (PLAT).
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -1187,6 +1450,11 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
   String _gender = '';
   String _enrollmentType = 'NEW';
 
+  // Photo (étape 2 du wizard web) — data URL base64 JPEG compressé.
+  String? _photoDataUrl;
+  bool _photoBusy = false;
+  final ImagePicker _imagePicker = ImagePicker();
+
   // Responsables
   final List<_GuardianDraft> _guardians = <_GuardianDraft>[_GuardianDraft()];
   bool _createParentAccounts = true;
@@ -1197,9 +1465,10 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
 
   static const List<({int num, String label})> _steps = <({int num, String label})>[
     (num: 1, label: 'Identité'),
-    (num: 2, label: 'Responsables'),
-    (num: 3, label: 'Classe'),
-    (num: 4, label: 'Récapitulatif'),
+    (num: 2, label: 'Photo'),
+    (num: 3, label: 'Responsables'),
+    (num: 4, label: 'Classe'),
+    (num: 5, label: 'Récapitulatif'),
   ];
 
   @override
@@ -1256,7 +1525,11 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
     return true;
   }
 
-  bool _validateStep2() {
+  /// Étape 2 — Photo : optionnelle (le web n'impose pas de photo pour
+  /// créer l'élève rapidement).
+  bool _validateStep2() => true;
+
+  bool _validateStep3() {
     final bool allComplete = _guardians.every((_GuardianDraft g) => g.complete);
     if (!allComplete) {
       setState(() =>
@@ -1268,7 +1541,7 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
     return true;
   }
 
-  bool _validateStep3() {
+  bool _validateStep4() {
     if (_levelId.isEmpty) {
       setState(() =>
           _error = 'Le niveau scolaire est obligatoire (FK school_levels).');
@@ -1278,10 +1551,42 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
     return true;
   }
 
+  // ── Photo : caméra ou galerie (image_picker, JPEG ≤ 600 px, qualité 80) ──
+  Future<void> _pickPhoto(ImageSource source) async {
+    setState(() => _photoBusy = true);
+    try {
+      final XFile? file = await _imagePicker.pickImage(
+        source: source,
+        maxWidth: 600,
+        imageQuality: 80,
+      );
+      if (file == null) {
+        if (mounted) setState(() => _photoBusy = false);
+        return;
+      }
+      final List<int> bytes = await file.readAsBytes();
+      final String dataUrl =
+          'data:image/jpeg;base64,${base64Encode(bytes)}';
+      if (!mounted) return;
+      setState(() {
+        _photoDataUrl = dataUrl;
+        _photoBusy = false;
+        _error = null;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _photoBusy = false;
+          _error = 'Impossible d\u2019accéder à la caméra/galerie : $e';
+        });
+      }
+    }
+  }
+
   Future<void> _submit() async {
     if (!_validateStep1() ||
-        !_validateStep2() ||
-        !_validateStep3()) {
+        !_validateStep3() ||
+        !_validateStep4()) {
       return;
     }
     setState(() {
@@ -1370,6 +1675,21 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
           'createAccount': _createParentAccounts,
           'sendCredentials': _createParentAccounts,
         });
+      }
+
+      // 4. Photo d'identité — upload en ARRIÈRE-PLAN (ne bloque pas la fin de
+      //    l'inscription), exactement comme le web (uploadPhoto séparé →
+      //    persistance student_photos) ; le reste de la chaîne est déjà
+      //    terminé, un échec réseau n'annule pas l'inscription.
+      final String? photo = _photoDataUrl;
+      if (photo != null && photo.isNotEmpty) {
+        unawaited(repo.uploadPhoto(studentId, photo).then((String? err) {
+          if (err != null && mounted) {
+            showError(context,
+                'Inscription créée, mais l\u2019upload de la photo a échoué '
+                '($err). Vous pourrez la joindre depuis la fiche élève.');
+          }
+        }));
       }
 
       if (mounted) Navigator.of(context).pop('');
@@ -1500,9 +1820,10 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
                       const SizedBox(height: 12),
                     ],
                     if (_step == 1) ..._buildStep1(),
-                    if (_step == 2) ..._buildStep2(),
-                    if (_step == 3) ..._buildStep3(),
-                    if (_step == 4) ..._buildStep4(),
+                    if (_step == 2) ..._buildPhotoStep(),
+                    if (_step == 3) ..._buildStep2(),
+                    if (_step == 4) ..._buildStep3(),
+                    if (_step == 5) ..._buildStep4(),
                   ],
                 ),
               ),
@@ -1533,10 +1854,10 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
                   Expanded(
                     flex: 2,
                     child: SolidButton(
-                      label: _step == 4
+                      label: _step == 5
                           ? (_submitting ? 'Inscription...' : 'Finaliser l\'inscription')
                           : 'Continuer',
-                      icon: _step == 4 ? Icons.check : null,
+                      icon: _step == 5 ? Icons.check : null,
                       isLoading: _submitting,
                       onPressed: _submitting
                           ? null
@@ -1545,10 +1866,11 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
                                 1 => _validateStep1(),
                                 2 => _validateStep2(),
                                 3 => _validateStep3(),
+                                4 => _validateStep4(),
                                 _ => true,
                               };
                               if (!ok) return;
-                              if (_step == 4) {
+                              if (_step == 5) {
                                 _submit();
                               } else {
                                 setState(() => _step++);
@@ -1564,6 +1886,122 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
       ),
     );
   }
+
+  /// Étape 2 — Photo (miroir de l'étape 2 du StudentEnrollmentForm web) :
+  /// aperçu circulaire, prise caméra, choix galerie, suppression (✕).
+  /// La photo est optionnelle — « Aucune photo et caméra inactive : proposer
+  /// upload + caméra » comme le web.
+  List<Widget> _buildPhotoStep() => <Widget>[
+        Center(
+          child: Column(
+            children: <Widget>[
+              const SizedBox(height: 8),
+              if (_photoBusy)
+                const Padding(
+                  padding: EdgeInsets.all(40),
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else if (_photoDataUrl != null) ...<Widget>[
+                // Aperçu photo si déjà prise + bouton suppression (✕ web).
+                Stack(
+                  alignment: Alignment.topRight,
+                  children: <Widget>[
+                    Container(
+                      height: 132,
+                      width: 132,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                            color: const Color(0xFFBFDBFE), width: 4),
+                        image: DecorationImage(
+                          image:
+                              MemoryImage(base64Decode(_photoDataUrl!.split(',').last)),
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Retirer la photo',
+                      onPressed: () => setState(() => _photoDataUrl = null),
+                      icon: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFDC2626),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.close,
+                            size: 14, color: Colors.white),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const Text('Photo enregistrée — elle apparaîtra sur la carte '
+                    'scolaire et le dossier élève.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 11, color: HelmPalette.graphite500)),
+              ] else ...<Widget>[
+                // Pas de photo : proposer caméra + galerie.
+                Container(
+                  height: 132,
+                  width: 132,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Color(0xFFF1F5F9),
+                  ),
+                  child: const Icon(Icons.person_outline,
+                      size: 52, color: HelmPalette.borderInput),
+                ),
+                const SizedBox(height: 14),
+                const Text('Photo d\u2019identité (optionnelle)',
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.graphite700)),
+                const SizedBox(height: 4),
+                const Text(
+                    'PNG ou JPG — cadrage face, fond uni de préférence. '
+                    'Recadrée et compressée automatiquement (≤ 600 px).',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 10.5, color: HelmPalette.graphite500)),
+                const SizedBox(height: 14),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: SolidButton(
+                        label: 'Prendre une photo',
+                        icon: Icons.photo_camera_outlined,
+                        height: 40,
+                        onPressed: () => _pickPhoto(ImageSource.camera),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: PillButton(
+                        label: 'Depuis la galerie',
+                        icon: Icons.photo_library_outlined,
+                        onPressed: () => _pickPhoto(ImageSource.gallery),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 10),
+              const Text(
+                'La photo est envoyée via l\u2019endpoint dédié '
+                '(upload-photo) après la création de l\u2019élève — un échec '
+                'réseau n\u2019annule pas l\u2019inscription.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 9.5, height: 1.45,
+                    color: HelmPalette.graphite500),
+              ),
+            ],
+          ),
+        ),
+      ];
 
   List<Widget> _buildStep1() => <Widget>[
         Row(
@@ -1836,6 +2274,7 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
                 '${_birthDate.text} ${_placeOfBirth.text.isNotEmpty ? ' à ${_placeOfBirth.text}' : ''}'),
             _recapRow('Genre', _gender.isEmpty ? '—' : (_gender == 'M' ? 'Masculin' : 'Féminin')),
             _recapRow('NPI', _npi.text.isEmpty ? '—' : _npi.text),
+            _recapRow('Photo', _photoDataUrl == null ? 'Non fournie' : 'Jointe'),
             _recapRow('Type',
                 _enrollmentType == 'NEW' ? 'Nouvel élève' : 'Ancien élève'),
             _recapRow('Niveau', levelLabel),

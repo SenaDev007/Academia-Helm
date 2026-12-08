@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -1291,6 +1295,23 @@ class _AdmissionDetailSheetState extends ConsumerState<_AdmissionDetailSheet> {
   List<AdmissionInterview>? _interviews;
   bool _loading = true;
 
+  // Formulaire d'ajout d'une pièce justificative (parité du web).
+  bool _showAddDoc = false;
+  bool _uploadingDoc = false;
+  String _docType = 'BIRTH_CERTIFICATE';
+  PlatformFile? _docFile;
+  int? _docSize;
+  String? _docMime;
+  String? _docDataUrl;
+
+  /// MIME autorisés côté backend (IMAGE_OR_PDF_DATA_URL_PIPE) — miroir
+  /// exact de la liste `allowedMime` du web.
+  static const Set<String> kAllowedMimes = <String>{
+    'image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif',
+    'image/avif', 'application/pdf', 'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  };
+
   @override
   void initState() {
     super.initState();
@@ -1323,6 +1344,113 @@ class _AdmissionDetailSheetState extends ConsumerState<_AdmissionDetailSheet> {
     _reload();
     // La liste des admissions du tab doit aussi refléter les statuts fins.
     ref.read(studentsModuleProvider.notifier).reloadAdmissions();
+  }
+
+  // ── Ajout d'une pièce justificative (sélecteur natif + data URL base64) ──
+
+  /// Sélection du fichier — images, PDF, Word (.doc/.docx), comme le
+  /// `accept` de l'input web ; limite 20 Mo (IMAGE_OR_PDF_DATA_URL_PIPE).
+  Future<void> _pickDocument() async {
+    try {
+      final FilePickerResult? result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const <String>[
+          'pdf', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'doc', 'docx',
+        ],
+        withData: false,
+      );
+      if (result == null || result.files.isEmpty) return;
+      final PlatformFile pf = result.files.single;
+      List<int> bytes = const <int>[];
+      if ((pf.path ?? '').isNotEmpty) {
+        bytes = await File(pf.path!).readAsBytes();
+      } else if (pf.bytes != null) {
+        bytes = pf.bytes!;
+      }
+      if (bytes.isEmpty) {
+        showError(widget.outerContext, 'Fichier vide ou illisible.');
+        return;
+      }
+      // Limite 20 Mo (alignée sur IMAGE_OR_PDF_DATA_URL_PIPE côté backend).
+      const int maxBytes = 20 * 1024 * 1024;
+      if (bytes.length > maxBytes) {
+        showError(widget.outerContext,
+            'Fichier trop volumineux — la taille maximale est de 20 Mo.');
+        return;
+      }
+      final String ext = (pf.extension ?? pf.name.split('.').last)
+          .toLowerCase();
+      final String mime = _mimeFromExtension(ext);
+      if (!kAllowedMimes.contains(mime)) {
+        showError(widget.outerContext,
+            'Type de fichier non autorisé — formats acceptés : images '
+            '(JPEG, PNG, WebP, GIF), PDF, Word (.doc, .docx).');
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _docFile = pf;
+        _docSize = bytes.length;
+        _docMime = mime;
+        _docDataUrl = 'data:$mime;base64,${base64Encode(bytes)}';
+      });
+    } catch (e) {
+      showError(widget.outerContext, 'Sélection impossible : $e');
+    }
+  }
+
+  String _mimeFromExtension(String ext) {
+    switch (ext) {
+      case 'pdf':
+        return 'application/pdf';
+      case 'jpg':
+      case 'jpeg':
+        return 'image/jpeg';
+      case 'png':
+        return 'image/png';
+      case 'webp':
+        return 'image/webp';
+      case 'gif':
+        return 'image/gif';
+      case 'avif':
+        return 'image/avif';
+      case 'doc':
+        return 'application/msword';
+      case 'docx':
+        return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      default:
+        return 'application/octet-stream';
+    }
+  }
+
+  /// Upload — POST /students/admissions/:id/documents avec le payload JSON
+  /// exact du web : { documentType, fileName, fileDataUrl, mimeType, fileSize }.
+  Future<void> _uploadDocument() async {
+    if (_docDataUrl == null || _docFile == null) return;
+    final String fileName = _docFile!.name;
+    setState(() => _uploadingDoc = true);
+    final StudentsRepository repo =
+        ref.read(studentsModuleProvider.notifier).repo;
+    final String? err = await repo.createAdmissionDocument(
+      admissionId: widget.admission.id,
+      documentType: _docType,
+      fileName: fileName,
+      fileDataUrl: _docDataUrl!,
+      mimeType: _docMime ?? 'application/octet-stream',
+      fileSize: _docSize ?? 0,
+    );
+    if (!mounted) return;
+    setState(() {
+      _uploadingDoc = false;
+      if (err == null) {
+        _showAddDoc = false;
+        _docFile = null;
+        _docSize = null;
+        _docMime = null;
+        _docDataUrl = null;
+      }
+    });
+    _toast(err == null, err ?? 'Document uploadé — $fileName');
   }
 
   @override
@@ -1424,9 +1552,148 @@ class _AdmissionDetailSheetState extends ConsumerState<_AdmissionDetailSheet> {
                               style: const TextStyle(
                                   fontSize: 10.5,
                                   color: HelmPalette.graphite500)),
+                        PillButton(
+                          label: _showAddDoc ? 'Annuler' : '+ Ajouter',
+                          icon: _showAddDoc ? Icons.close : Icons.add,
+                          compact: true,
+                          onPressed: () =>
+                              setState(() => _showAddDoc = !_showAddDoc),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 9),
+
+                    // ── Formulaire d'ajout d'une pièce (sélecteur de
+                    //    fichiers natif — parité du web : type de document +
+                    //    fichier image/PDF/Word ≤ 20 Mo, data URL base64) ──
+                    if (_showAddDoc) ...<Widget>[
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(11),
+                          border: Border.all(color: HelmPalette.borderInput),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            HelmSelect(
+                              label: 'Type de document',
+                              value: _docType,
+                              items: const <({String value, String label})>[
+                                (value: 'BIRTH_CERTIFICATE',
+                                    label: 'Acte de naissance sécurisé'),
+                                (value: 'ID_PHOTO',
+                                    label: 'Photo d\u2019identité'),
+                                (value: 'NPI',
+                                    label: 'NPI (Numéro d\u2019Identification Personnelle)'),
+                                (value: 'REPORT_CARD',
+                                    label: 'Bulletin précédent'),
+                                (value: 'SCHOOL_CERTIFICATE',
+                                    label: 'Certificat de scolarité'),
+                              ],
+                              onChanged: (String? v) =>
+                                  setState(() => _docType = v ?? 'BIRTH_CERTIFICATE'),
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: PillButton(
+                                    label: _docFile == null
+                                        ? 'Choisir un fichier'
+                                        : 'Changer de fichier',
+                                    icon: Icons.attach_file,
+                                    compact: true,
+                                    onPressed: _uploadingDoc
+                                        ? null
+                                        : _pickDocument,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                SolidButton(
+                                  label: 'Uploader',
+                                  icon: Icons.cloud_upload_outlined,
+                                  height: 34,
+                                  isLoading: _uploadingDoc,
+                                  onPressed: (_docFile == null ||
+                                          _uploadingDoc)
+                                      ? null
+                                      : _uploadDocument,
+                                ),
+                              ],
+                            ),
+                            if (_docFile != null) ...<Widget>[
+                              const SizedBox(height: 9),
+                              Container(
+                                padding: const EdgeInsets.all(9),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEFF6FF),
+                                  borderRadius: BorderRadius.circular(9),
+                                  border: Border.all(
+                                      color: const Color(0xFFBFDBFE)),
+                                ),
+                                child: Row(
+                                  children: <Widget>[
+                                    const Icon(Icons.insert_drive_file_outlined,
+                                        size: 15,
+                                        color: Color(0xFF2563EB)),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: <Widget>[
+                                          Text(_docFile!.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: HelmPalette
+                                                      .graphite700)),
+                                          Text(
+                                              '${((_docSize ?? 0) / 1024).round()} Ko · ${_docMime ?? 'Type inconnu'}',
+                                              style: const TextStyle(
+                                                  fontSize: 9.5,
+                                                  color: HelmPalette
+                                                      .graphite500)),
+                                        ],
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Retirer ce fichier',
+                                      visualDensity: VisualDensity.compact,
+                                      icon: const Icon(Icons.close,
+                                          size: 15,
+                                          color: Color(0xFFDC2626)),
+                                      onPressed: _uploadingDoc
+                                          ? null
+                                          : () => setState(() {
+                                                _docFile = null;
+                                                _docSize = null;
+                                                _docMime = null;
+                                                _docDataUrl = null;
+                                              }),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 7),
+                            const Text(
+                              'Formats acceptés : images (JPEG, PNG, WebP, GIF), '
+                              'PDF, Word (.doc, .docx) — taille maximale 20 Mo.',
+                              style: TextStyle(
+                                  fontSize: 9.5, height: 1.4,
+                                  color: HelmPalette.graphite500),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+
                     if (_loading)
                       const Center(
                           child: Padding(
@@ -1529,9 +1796,10 @@ class _AdmissionDetailSheetState extends ConsumerState<_AdmissionDetailSheet> {
                         ),
                     const SizedBox(height: 6),
                     const Text(
-                      'L\'ajout de fichiers (photos, PDF scannés) reste web-first : '
-                      'les documents peuvent être validés, refusés et supprimés '
-                      'ici, et joints depuis la plateforme web.',
+                      'Ajout mobile : toucher « + Ajouter » pour joindre une '
+                      'pièce depuis le stockage du téléphone (photo, scan PDF, '
+                      'Word) — puis valider, refuser ou supprimer chaque '
+                      'document, comme sur la plateforme web.',
                       style: TextStyle(
                           fontSize: 10.5, height: 1.45,
                           color: HelmPalette.graphite500),

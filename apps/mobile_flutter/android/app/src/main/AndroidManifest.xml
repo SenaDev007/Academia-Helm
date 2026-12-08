@@ -1,5 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Photo d'identité du wizard d'inscription (image_picker, prise de vue
+         caméra) — la galerie/le sélecteur de documents passent par le Photo
+         Picker Android et ne requièrent aucune permission. -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
 
     <application
         android:label="Academia Helm"

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 
 import '../../../core/constants/api_constants.dart';
@@ -264,6 +266,27 @@ class StudentsRepository {
           data: <String, dynamic>{'admissionIds': ids}));
 
   // ── Admissions : documents ──
+
+  /// Ajout d'une pièce justificative — POST /students/admissions/:id/documents
+  /// avec le fichier en data URL base64 (payload JSON identique au web :
+  /// { documentType, fileName, fileDataUrl, mimeType, fileSize }).
+  Future<String?> createAdmissionDocument({
+    required String admissionId,
+    required String documentType,
+    required String fileName,
+    required String fileDataUrl,
+    required String mimeType,
+    required int fileSize,
+  }) =>
+      _mutate(() => _dio.post<dynamic>(
+          '/students/admissions/$admissionId/documents',
+          data: <String, dynamic>{
+            'documentType': documentType,
+            'fileName': fileName,
+            'fileDataUrl': fileDataUrl,
+            'mimeType': mimeType,
+            'fileSize': fileSize,
+          }));
 
   Future<String?> validateAdmissionDocument(String documentId) =>
       _mutate(() => _dio.post<dynamic>(
@@ -532,6 +555,102 @@ class StudentsRepository {
       _mutate(() => _dio.post<dynamic>(
           '/students/class-list/$classId/pdf/generate',
           data: <String, dynamic>{'academicYearId': academicYearId, 'mode': mode}));
+
+  // ── Photo d'identité (wizard + fiche élève) ──
+
+  /// Upload de la photo d'identité — POST /students/:id/upload-photo
+  /// { photoDataUrl } — data URL base64, comme le web (student_photos).
+  Future<String?> uploadPhoto(String studentId, String photoDataUrl) =>
+      _mutate(() => _dio.post<dynamic>(
+          '/students/$studentId/upload-photo',
+          data: <String, dynamic>{'photoDataUrl': photoDataUrl},
+          options: Options(sendTimeout: const Duration(seconds: 60),
+              receiveTimeout: const Duration(seconds: 60))));
+
+  /// Suppression de la photo — DELETE /students/:id/photo (idempotent).
+  Future<String?> deletePhoto(String studentId) =>
+      _mutate(() => _dio.delete<dynamic>('/students/$studentId/photo'));
+
+  // ── Import Excel en masse (wizard Inscriptions — ImportElevesModal) ──
+
+  /// GET /students/import/classes — classes configurées pour l'année,
+  /// groupées par niveau côté écran (TemplateClassOption backend).
+  Future<List<ImportClassOption>?> importClasses(String academicYearId) async {
+    final dynamic data = await _getRaw('/students/import/classes',
+        query: <String, dynamic>{'academicYearId': academicYearId});
+    final List<dynamic> list =
+        data is List ? data : (data is Map ? data['data'] as List<dynamic>? ?? const [] : const []);
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(ImportClassOption.fromJson)
+        .where((ImportClassOption c) => c.id.isNotEmpty)
+        .toList();
+  }
+
+  /// GET /students/import/template — binaire .xlsx du template multi-feuilles
+  /// (une feuille par classe sélectionnée), à partager/enregistrer.
+  Future<Uint8List?> downloadImportTemplate({
+    required String academicYearId,
+    List<String> classIds = const <String>[],
+  }) async {
+    try {
+      final Response<dynamic> res = await _dio.get<List<int>>(
+        '/students/import/template',
+        queryParameters: <String, dynamic>{
+          'academicYearId': academicYearId,
+          if (classIds.isNotEmpty) 'classIds': classIds,
+        },
+        options: Options(
+          responseType: ResponseType.bytes,
+          receiveTimeout: const Duration(seconds: 120),
+        ),
+      );
+      final dynamic d = res.data;
+      if (d is Uint8List) return d;
+      if (d is List<int>) return Uint8List.fromList(d);
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// POST /students/import/preview — validation + rapprochement intelligent
+  /// (anti-doublons : DOB → téléphone → nom). Timeout 60 s comme le web.
+  Future<Object?> importPreview(String fileDataUrl, String academicYearId) async {
+    try {
+      final Response<dynamic> res = await _dio.post<dynamic>(
+        '/students/import/preview',
+        data: <String, dynamic>{
+          'fileDataUrl': fileDataUrl,
+          'academicYearId': academicYearId,
+        },
+        options: Options(sendTimeout: const Duration(seconds: 90),
+            receiveTimeout: const Duration(seconds: 60)),
+      );
+      return res.data;
+    } on DioException catch (e) {
+      throw Exception(_dioMessage(e));
+    }
+  }
+
+  /// POST /students/import/run — création élèves + inscriptions + comptes
+  /// financiers (3 min de timeout, comme le web).
+  Future<Object?> importRun(String fileDataUrl, String academicYearId) async {
+    try {
+      final Response<dynamic> res = await _dio.post<dynamic>(
+        '/students/import/run',
+        data: <String, dynamic>{
+          'fileDataUrl': fileDataUrl,
+          'academicYearId': academicYearId,
+        },
+        options: Options(sendTimeout: const Duration(seconds: 120),
+            receiveTimeout: const Duration(seconds: 180)),
+      );
+      return res.data;
+    } on DioException catch (e) {
+      throw Exception(_dioMessage(e));
+    }
+  }
 
   /// Génération en masse — matricules + comptes financiers + admissions
   /// pour tous les élèves qui n'en ont pas (bouton « Zap » de la web).

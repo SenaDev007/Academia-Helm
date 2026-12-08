@@ -529,6 +529,7 @@ class Enrollment {
   final String? schoolLevelId;
   final String? gender;
   final String studentStatus;
+  final String? photoUrl; // student.photoUrl — aperçu + édition photo
 
   const Enrollment({
     required this.id,
@@ -546,6 +547,7 @@ class Enrollment {
     this.schoolLevelId,
     this.gender,
     this.studentStatus = 'ACTIVE',
+    this.photoUrl,
   });
 
   String get genderLabel {
@@ -582,6 +584,7 @@ class Enrollment {
       schoolLevelId: _s(cls['schoolLevelId']),
       gender: _s(student['gender']),
       studentStatus: _s(student['status']) ?? 'ACTIVE',
+      photoUrl: _s(student['photoUrl']),
     );
   }
 }
@@ -617,6 +620,277 @@ class ClassOption {
       levelId: _s(level['id'] ?? json['schoolLevelId']),
       levelLabel: _s(level['label'] ?? level['name'] ?? level['code']),
       levelCode: _s(level['code']),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Import Excel en masse — wizard « Importer » (miroir d'ImportElevesModal.tsx)
+//   GET  /students/import/classes  → ImportClassOption (TemplateClassOption)
+//   POST /students/import/preview  → ImportPreviewResult (+match intelligent)
+//   POST /students/import/run      → ImportRunResult
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Option du sélecteur de classes du template (TemplateClassOption backend).
+class ImportClassOption {
+  final String id;
+  final String name;
+  final String? code;
+  final String? levelId;
+  final String? levelName;
+  final int? levelOrder;
+  final String? officialClassName;
+
+  const ImportClassOption({
+    required this.id,
+    required this.name,
+    this.code,
+    this.levelId,
+    this.levelName,
+    this.levelOrder,
+    this.officialClassName,
+  });
+
+  factory ImportClassOption.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> level =
+        json['schoolLevel'] is Map<String, dynamic>
+            ? json['schoolLevel'] as Map<String, dynamic>
+            : const {};
+    return ImportClassOption(
+      id: _s(json['id']) ?? '',
+      name: _s(json['name']) ?? '',
+      code: _s(json['code']),
+      levelId: _s(level['id']),
+      levelName: _s(level['name']),
+      levelOrder: json['schoolLevel'] != null && level['order'] != null
+          ? _i(level['order'])
+          : null,
+      officialClassName: _s(json['officialClassName']),
+    );
+  }
+}
+
+/// Rapprochement avec un élève EXISTANT (import intelligent anti-doublons).
+class ImportPreviewMatch {
+  final String? existingMatricule;
+  final String? existingClassName;
+  final String? confidence; // 'DOB' | 'PHONE' | 'NAME'
+  final String? action; // 'UPDATE_INFO' | 'MOVE_CLASS' | 'REENROLL'
+  final List<String> warnings;
+
+  const ImportPreviewMatch({
+    this.existingMatricule,
+    this.existingClassName,
+    this.confidence,
+    this.action,
+    this.warnings = const <String>[],
+  });
+
+  factory ImportPreviewMatch.fromJson(Map<String, dynamic> json) {
+    return ImportPreviewMatch(
+      existingMatricule: _s(json['existingMatricule']),
+      existingClassName: _s(json['existingClassName']),
+      confidence: _s(json['confidence']),
+      action: _s(json['action']),
+      warnings: (json['warnings'] as List<dynamic>? ?? const [])
+          .map(_s)
+          .whereType<String>()
+          .toList(),
+    );
+  }
+}
+
+/// Une ligne du fichier Excel après validation serveur.
+class ImportPreviewRow {
+  final int rowIndex;
+  final String? sheetName;
+  final String firstName;
+  final String lastName;
+  final String? dateOfBirth;
+  final String? gender;
+  final String schoolLevelName;
+  final String className;
+  final bool? isNewStudent;
+  final String? guardianName;
+  final List<String> errors;
+  final bool isValid;
+  final List<String> warnings;
+  final ImportPreviewMatch? match;
+
+  const ImportPreviewRow({
+    required this.rowIndex,
+    this.sheetName,
+    required this.firstName,
+    required this.lastName,
+    this.dateOfBirth,
+    this.gender,
+    required this.schoolLevelName,
+    required this.className,
+    this.isNewStudent,
+    this.guardianName,
+    this.errors = const <String>[],
+    required this.isValid,
+    this.warnings = const <String>[],
+    this.match,
+  });
+
+  String get fullName => '$lastName $firstName'.trim();
+
+  factory ImportPreviewRow.fromJson(Map<String, dynamic> json) {
+    return ImportPreviewRow(
+      rowIndex: _i(json['rowIndex']),
+      sheetName: _s(json['sheetName']),
+      firstName: _s(json['firstName']) ?? '',
+      lastName: _s(json['lastName']) ?? '',
+      dateOfBirth: _s(json['dateOfBirth']),
+      gender: _s(json['gender']),
+      schoolLevelName: _s(json['schoolLevelName']) ?? '',
+      className: _s(json['className']) ?? '',
+      isNewStudent: json['isNewStudent'] is bool
+          ? json['isNewStudent'] as bool
+          : null,
+      guardianName: _s(json['guardianName']),
+      errors: (json['errors'] as List<dynamic>? ?? const [])
+          .map(_s)
+          .whereType<String>()
+          .toList(),
+      isValid: json['isValid'] == true,
+      warnings: (json['warnings'] as List<dynamic>? ?? const [])
+          .map(_s)
+          .whereType<String>()
+          .toList(),
+      match: json['match'] is Map<String, dynamic>
+          ? ImportPreviewMatch.fromJson(json['match'] as Map<String, dynamic>)
+          : null,
+    );
+  }
+}
+
+/// Résultat du preview — totaux, répartitions et feuilles ignorées.
+class ImportPreviewResult {
+  final int totalRows;
+  final int validRows;
+  final int invalidRows;
+  final List<ImportPreviewRow> rows;
+  final List<String> skippedSheets;
+  final int newStudents;
+  final int oldStudents;
+  final int created;
+  final int updatedInfo;
+  final int movedClass;
+  final int reenrolled;
+
+  const ImportPreviewResult({
+    required this.totalRows,
+    required this.validRows,
+    required this.invalidRows,
+    required this.rows,
+    this.skippedSheets = const <String>[],
+    required this.newStudents,
+    required this.oldStudents,
+    required this.created,
+    required this.updatedInfo,
+    required this.movedClass,
+    required this.reenrolled,
+  });
+
+  factory ImportPreviewResult.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> summary =
+        json['summary'] is Map<String, dynamic>
+            ? json['summary'] as Map<String, dynamic>
+            : const {};
+    return ImportPreviewResult(
+      totalRows: _i(json['totalRows']),
+      validRows: _i(json['validRows']),
+      invalidRows: _i(json['invalidRows']),
+      rows: (json['rows'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(ImportPreviewRow.fromJson)
+          .toList(),
+      skippedSheets: (json['skippedSheets'] as List<dynamic>? ?? const [])
+          .map(_s)
+          .whereType<String>()
+          .toList(),
+      newStudents: _i(summary['newStudents']),
+      oldStudents: _i(summary['oldStudents']),
+      created: _i(summary['created'] ?? summary['newStudents']),
+      updatedInfo: _i(summary['updatedInfo']),
+      movedClass: _i(summary['movedClass']),
+      reenrolled: _i(summary['reenrolled']),
+    );
+  }
+}
+
+/// Résultat final de l'import — par élève (action effectuée ou échec).
+class ImportRunResult {
+  final int totalRows;
+  final int succeeded;
+  final int failed;
+  final int created;
+  final int updatedInfo;
+  final int movedClass;
+  final int reenrolled;
+  final List<ImportRunRow> results;
+
+  const ImportRunResult({
+    required this.totalRows,
+    required this.succeeded,
+    required this.failed,
+    required this.created,
+    required this.updatedInfo,
+    required this.movedClass,
+    required this.reenrolled,
+    required this.results,
+  });
+
+  bool get hasFailures => failed > 0;
+
+  factory ImportRunResult.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> summary =
+        json['summary'] is Map<String, dynamic>
+            ? json['summary'] as Map<String, dynamic>
+            : const {};
+    return ImportRunResult(
+      totalRows: _i(json['totalRows']),
+      succeeded: _i(json['succeeded']),
+      failed: _i(json['failed']),
+      created: _i(summary['created']),
+      updatedInfo: _i(summary['updatedInfo']),
+      movedClass: _i(summary['movedClass']),
+      reenrolled: _i(summary['reenrolled']),
+      results: (json['results'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(ImportRunRow.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class ImportRunRow {
+  final int rowIndex;
+  final String? sheetName;
+  final String studentName;
+  final bool success;
+  final String? error;
+  final String? message;
+
+  const ImportRunRow({
+    required this.rowIndex,
+    this.sheetName,
+    required this.studentName,
+    required this.success,
+    this.error,
+    this.message,
+  });
+
+  factory ImportRunRow.fromJson(Map<String, dynamic> json) {
+    return ImportRunRow(
+      rowIndex: _i(json['rowIndex']),
+      sheetName: _s(json['sheetName']),
+      studentName: _s(json['studentName']) ?? '',
+      success: json['success'] == true,
+      error: _s(json['error']),
+      message: _s(json['message']),
     );
   }
 }

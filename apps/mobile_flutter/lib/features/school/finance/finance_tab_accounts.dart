@@ -97,7 +97,14 @@ const Map<String, ({Color bg, Color fg})> _kStatusColors =
 // Widget public
 // ═══════════════════════════════════════════════════════════════════════════
 class FinanceAccountsTab extends ConsumerStatefulWidget {
-  const FinanceAccountsTab({super.key});
+  /// Navigation croisée « Régime & Finance » (module Élèves →
+  /// /app/finance/accounts?studentId=… web) : dès que les comptes sont
+  /// chargés, le compte de cet élève est ouvert (détail + transactions),
+  /// en paginant si nécessaire — miroir exact du useEffect web
+  /// `accounts.find(a => a.studentId === preselectStudentId)`.
+  const FinanceAccountsTab({super.key, this.presetStudentId});
+
+  final String? presetStudentId;
 
   @override
   ConsumerState<FinanceAccountsTab> createState() => _FinanceAccountsTabState();
@@ -127,6 +134,7 @@ class _FinanceAccountsTabState extends ConsumerState<FinanceAccountsTab> {
   double _sumArrears = 0;
   List<_Account> _accounts = const <_Account>[];
   Timer? _debounce;
+  bool _presetConsumed = false;
 
   @override
   void initState() {
@@ -207,6 +215,51 @@ class _FinanceAccountsTabState extends ConsumerState<FinanceAccountsTab> {
       _sumBalance = page.balance;
       _sumArrears = page.actualArrears;
     });
+    // Pré-sélection « Régime & Finance » — toujours après le frame courant
+    // (la feuille de détail ne doit jamais s'ouvrir pendant un build).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _consumePresetStudent();
+    });
+  }
+
+  /// Navigation croisée « Régime & Finance » : ouvre le compte de l'élève
+  /// ciblé dès qu'il apparaît dans une page chargée (pagine silencieusement
+  /// s'il n'est pas sur la première page — l'élève est garanti trouvé
+  /// tant que son compte existe pour l'année).
+  Future<void> _consumePresetStudent() async {
+    final String preset = widget.presetStudentId ?? '';
+    if (preset.isEmpty || _presetConsumed || !mounted) return;
+    final _Account? hit = _accounts
+        .where((_Account a) => a.studentId == preset)
+        .firstOrNull;
+    if (hit != null) {
+      _presetConsumed = true;
+      _openAccountSheet(hit);
+      return;
+    }
+    if (_page < _totalPages) {
+      final int next = _page + 1;
+      final _AccountsPage? more = await _repo.accounts(
+        academicYearId: _yearId,
+        page: next,
+        limit: 50,
+        classId: _filterClassId,
+        status: _filterStatus,
+        search: _searchCtrl.text.trim(),
+        includeWithdrawn: _showWithdrawn,
+      );
+      if (!mounted) return;
+      if (more != null && more.items.isNotEmpty) {
+        setState(() {
+          _page = next;
+          _accounts = <_Account>[..._accounts, ...more.items];
+          _totalPages = more.totalPages;
+        });
+        await _consumePresetStudent();
+      }
+    } else {
+      _presetConsumed = true;
+    }
   }
 
   /// « Charger plus » — pagination serveur page/limit identiques au web.

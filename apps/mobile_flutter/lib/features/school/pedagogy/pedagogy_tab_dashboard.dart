@@ -227,7 +227,7 @@ class _PedagogyDashboardTabState extends ConsumerState<PedagogyDashboardTab> {
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(4),
                                   child: LinearProgressIndicator(
-                                    value: (p.rate / 100).clamp(0.0, 1.0),
+                                    value: (p.rate / 100).clamp(0.0, 1.0).toDouble(),
                                     minHeight: 8,
                                     backgroundColor: HelmPalette.mist,
                                     valueColor: AlwaysStoppedAnimation<Color>(

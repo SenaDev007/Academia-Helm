@@ -336,7 +336,7 @@ class _HomeworkTile extends StatelessWidget {
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
               child: LinearProgressIndicator(
-                value: doneRatio.clamp(0.0, 1.0),
+                value: doneRatio.clamp(0.0, 1.0).toDouble(),
                 minHeight: 6,
                 backgroundColor: HelmPalette.mist,
                 valueColor:

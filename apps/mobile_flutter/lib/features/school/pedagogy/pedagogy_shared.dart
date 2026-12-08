@@ -105,7 +105,7 @@ class PedaRateBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final double v = (rate.toDouble() / 100).clamp(0.0, 1.0);
+    final double v = (rate.toDouble() / 100).clamp(0.0, 1.0).toDouble();
     final Color color = rate >= 75
         ? const Color(0xFF059669)
         : rate >= 50

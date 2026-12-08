@@ -1,0 +1,138 @@
+import 'dart:convert';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/models.dart';
+
+/// Stockage de session — tokens dans le coffre sécurisé Android
+/// (Keystore / EncryptedSharedPreferences), préférences non sensibles
+/// dans SharedPreferences.
+class SessionStore {
+  static const FlutterSecureStorage _secure = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
+
+  static const String _kAccess = 'ah_access_token';
+  static const String _kRefresh = 'ah_refresh_token';
+  static const String _kServerSession = 'ah_server_session_id';
+  static const String _kUser = 'ah_user';
+  static const String _kTenant = 'ah_tenant';
+  static const String _kPortalType = 'ah_portal_type';
+  static const String _kSelectedSchool = 'ah_selected_school';
+  static const String _kRememberEmail = 'ah_remember_email';
+  static const String _kLastEmail = 'ah_last_email';
+
+  SharedPreferences? _prefs;
+
+  Future<SharedPreferences> get _sharedPrefs async {
+    _prefs ??= await SharedPreferences.getInstance();
+    return _prefs!;
+  }
+
+  // ── Tokens ──
+  Future<void> saveTokens({
+    required String accessToken,
+    required String refreshToken,
+  }) async {
+    await _secure.write(key: _kAccess, value: accessToken);
+    await _secure.write(key: _kRefresh, value: refreshToken);
+  }
+
+  Future<String?> readAccessToken() => _secure.read(key: _kAccess);
+  Future<String?> readRefreshToken() => _secure.read(key: _kRefresh);
+
+  Future<void> saveServerSessionId(String? id) async {
+    if (id == null || id.isEmpty) return;
+    await _secure.write(key: _kServerSession, value: id);
+  }
+
+  Future<String?> readServerSessionId() => _secure.read(key: _kServerSession);
+
+  // ── Utilisateur / tenant / portail ──
+  Future<void> saveUser(UserModel user) =>
+      _secure.write(key: _kUser, value: jsonEncode(user.toJson()));
+
+  Future<UserModel?> readUser() async {
+    final String? raw = await _secure.read(key: _kUser);
+    if (raw == null) return null;
+    try {
+      return UserModel.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveTenant(TenantModel? tenant) async {
+    if (tenant == null) return;
+    await _secure.write(key: _kTenant, value: jsonEncode(tenant.toJson()));
+  }
+
+  Future<TenantModel?> readTenant() async {
+    final String? raw = await _secure.read(key: _kTenant);
+    if (raw == null) return null;
+    try {
+      return TenantModel.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> savePortalType(String portalType) =>
+      _secure.write(key: _kPortalType, value: portalType);
+
+  Future<String?> readPortalType() => _secure.read(key: _kPortalType);
+
+  // ── École choisie sur le portail (session de connexion) ──
+  Future<void> saveSelectedSchool(PublicSchool school) =>
+      _secure.write(key: _kSelectedSchool, value: jsonEncode(<String, dynamic>{
+        'id': school.id,
+        'name': school.name,
+        'slug': school.effectiveSlug,
+        'subdomain': school.subdomain,
+        'logoUrl': school.logoUrl,
+        'city': school.city,
+        'schoolType': school.schoolType,
+        'country': school.country,
+      }));
+
+  Future<PublicSchool?> readSelectedSchool() async {
+    final String? raw = await _secure.read(key: _kSelectedSchool);
+    if (raw == null) return null;
+    try {
+      return PublicSchool.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> clearSelectedSchool() => _secure.delete(key: _kSelectedSchool);
+
+  // ── Mémorisation de l'identifiant par école (comme le web) ──
+  Future<void> setRememberEmail(bool value) =>
+      _sharedPrefs.then((SharedPreferences p) => p.setBool(_kRememberEmail, value));
+
+  Future<bool> rememberEmailEnabled() =>
+      _sharedPrefs.then((SharedPreferences p) => p.getBool(_kRememberEmail) ?? false);
+
+  Future<void> saveLastEmail(String email) =>
+      _sharedPrefs.then((SharedPreferences p) => p.setString(_kLastEmail, email.trim().toLowerCase()));
+
+  Future<String?> readLastEmail() =>
+      _sharedPrefs.then((SharedPreferences p) => p.getString(_kLastEmail));
+
+  // ── Purge complète (déconnexion) ──
+  Future<void> clearSession() async {
+    await _secure.delete(key: _kAccess);
+    await _secure.delete(key: _kRefresh);
+    await _secure.delete(key: _kServerSession);
+    await _secure.delete(key: _kUser);
+    await _secure.delete(key: _kTenant);
+    await _secure.delete(key: _kPortalType);
+  }
+}
+
+final Provider<SessionStore> sessionStoreProvider = Provider<SessionStore>((Ref ref) {
+  return SessionStore();
+});

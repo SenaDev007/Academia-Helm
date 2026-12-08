@@ -1,0 +1,12 @@
+# Fichiers de signature — JAMAIS commités (identique à apps/mobile)
+keystore.properties
+*.keystore
+*.jks
+
+gradle-wrapper.jar
+.gradle/
+build/
+local.properties
+captures/
+.externalNativeBuild
+.cxx

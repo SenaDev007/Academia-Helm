@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Navy PWA par défaut (helm.navy #0D1F6E) — cohérent avec le splash Flutter. -->
+    <color name="launch_navy">#0D1F6E</color>
+</resources>

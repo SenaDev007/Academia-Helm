@@ -1,0 +1,575 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/auth/auth_controller.dart';
+import '../../core/constants/api_constants.dart';
+import '../../core/models/models.dart';
+import '../../core/storage/session_store.dart';
+import '../../core/theme/helm_palette.dart';
+import '../../shared/widgets/helm_widgets.dart';
+import '../portal/portal_screen.dart';
+
+/// Écran de connexion — transposé de `LoginPage.tsx` (web) :
+///  • branding de l'école sélectionnée (logo, nom) ;
+///  • 3 onglets : École / Enseignant / Parent / Élève ;
+///  • identifiant = email OU matricule (résolu côté serveur) ;
+///  • mémorisation de l'identifiant par établissement ;
+///  • 2FA TOTP si `requires2fa`.
+class LoginScreen extends ConsumerStatefulWidget {
+  const LoginScreen({super.key});
+
+  @override
+  ConsumerState<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends ConsumerState<LoginScreen> {
+  PortalType _tab = PortalType.school;
+  bool _loading = false;
+  bool _obscure = true;
+  bool _remember = true;
+  String? _error;
+
+  PublicSchool? _school;
+  final TextEditingController _identifier = TextEditingController();
+  final TextEditingController _password = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSchool();
+  }
+
+  Future<void> _loadSchool() async {
+    final SessionStore store = ref.read(sessionStoreProvider);
+    final PublicSchool? school = await store.readSelectedSchool();
+    if (!mounted) return;
+    setState(() => _school = school);
+    final String? lastEmail = await store.readLastEmail();
+    if (!mounted) return;
+    if (lastEmail != null && lastEmail.isNotEmpty) {
+      _identifier.text = lastEmail;
+    }
+    setState(() {});
+    if (school != null && school.effectiveSlug.isNotEmpty) {
+      _loadTenantColors(school.effectiveSlug);
+    }
+  }
+
+  /// Couleurs officielles du tenant (même mécanique que
+  /// `useSchoolBranding` web) — adapte le thème de toute l'app.
+  Future<void> _loadTenantColors(String slug) async {
+    try {
+      final dynamic res = await ref
+          .read(apiClientProvider)
+          .dio
+          .get<dynamic>('${ApiConstants.schoolBySubdomain}/$slug');
+      if (res.data is! Map<String, dynamic>) return;
+      final Map<String, dynamic> data = res.data as Map<String, dynamic>;
+      ref.read(tenantBrandingProvider.notifier).state = TenantBranding(
+        name: (data['name'] ?? data['schoolName'] ?? _school?.name ?? '').toString(),
+        slug: (data['slug'] ?? slug).toString(),
+        logoUrl: data['logoUrl']?.toString(),
+        primary: HelmPalette.parseHex(
+            data['primaryColor']?.toString(), HelmPalette.navy800),
+        secondary: HelmPalette.parseHex(
+            data['secondaryColor']?.toString(), HelmPalette.gold500),
+        city: data['city']?.toString(),
+        schoolType: data['schoolType']?.toString(),
+      );
+    } catch (_) {
+      // Branding indisponible : on garde la palette officielle.
+    }
+  }
+
+  bool get _isEmailLike => _identifier.text.contains('@');
+
+  String? _validate() {
+    final String id = _identifier.text.trim();
+    final String pwd = _password.text;
+    if (id.isEmpty) {
+      return _tab == PortalType.teacher
+          ? 'Saisissez votre matricule enseignant.'
+          : 'Saisissez votre identifiant.';
+    }
+    if (_isEmailLike && !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(id)) {
+      return "Format d'email invalide.";
+    }
+    if (pwd.isEmpty) {
+      if (_tab == PortalType.parent) {
+        return 'Mot de passe requis — utilisez celui reçu par SMS ou email.';
+      }
+      return 'Saisissez votre mot de passe.';
+    }
+    return null;
+  }
+
+  Future<void> _submit() async {
+    final String? validationError = _validate();
+    if (validationError != null) {
+      setState(() => _error = validationError);
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+
+    final SessionStore store = ref.read(sessionStoreProvider);
+    await store.setRememberEmail(_remember);
+    if (_remember) {
+      await store.saveLastEmail(_identifier.text.trim());
+    }
+
+    final LoginOutcome outcome = await ref.read(authControllerProvider.notifier).login(
+          identifier: _identifier.text.trim(),
+          password: _password.text,
+          tenantId: _school?.id ?? '',
+          portalType: _tab.apiValue,
+        );
+
+    if (!mounted) return;
+    setState(() => _loading = false);
+
+    switch (outcome) {
+      case LoginOutcome.success:
+        // Le routeur redirige automatiquement vers le shell du rôle.
+        break;
+      case LoginOutcome.twoFactorRequired:
+        context.push('/two-factor');
+        break;
+      case LoginOutcome.failure:
+        setState(() => _error =
+            ref.read(authControllerProvider).lastError ?? 'Une erreur est survenue.');
+        break;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(gradient: HelmPalette.loginBackdrop),
+        child: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                // ── Retour au portail ──
+                Row(
+                  children: <Widget>[
+                    IconButton(
+                      onPressed: () => context.go('/portal'),
+                      icon: const Icon(Icons.arrow_back, size: 20),
+                      color: HelmPalette.graphite700,
+                    ),
+                    const Spacer(),
+                    const HelmLogo(size: 34),
+                    const SizedBox(width: 10),
+                    RichText(
+                      textScaler: const TextScaler.linear(0.85),
+                      text: TextSpan(
+                        children: <InlineSpan>[
+                          TextSpan(
+                            text: 'Academia ',
+                            style: TextStyle(
+                              color: Colors.black.withValues(alpha: 0.75),
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15,
+                            ),
+                          ),
+                          const TextSpan(
+                            text: 'Helm',
+                            style: TextStyle(
+                              color: HelmPalette.gold600,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+
+                // ── Carte héro école (dégradé 155° navy→blue) ──
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    gradient: HelmPalette.heroCardGradient,
+                    borderRadius: BorderRadius.circular(18),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: HelmPalette.navySite.withValues(alpha: 0.30),
+                        blurRadius: 22,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      SchoolLogoAvatar(
+                        logoUrl: _school?.logoUrl,
+                        size: 52,
+                        radius: 14,
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              _school?.name ?? 'Academia Helm',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w800,
+                                height: 1.2,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              (_school?.city != null && _school!.city!.isNotEmpty)
+                                  ? '${_school!.city!}${_school!.typeLabel.isNotEmpty ? ' · ${_school!.typeLabel}' : ''}'
+                                  : 'Plateforme de pilotage éducatif',
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.72),
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+
+                // ── Onglets de portail ──
+                _buildTabs(),
+                const SizedBox(height: 14),
+
+                // ── Formulaire ──
+                FadeSlideIn(
+                  child: Container(
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: HelmPalette.navySite.withValues(alpha: 0.10)),
+                      boxShadow: HelmPalette.cardShadow,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          _tab == PortalType.teacher
+                              ? 'Connexion enseignant'
+                              : _tab == PortalType.parent
+                                  ? 'Connexion parent / élève'
+                                  : 'Connexion école',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: HelmPalette.navy900,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _tab == PortalType.parent
+                              ? 'Identifiant et mot de passe communiqués par l\'établissement.'
+                              : 'Utilisez vos identifiants fournis par l\'établissement.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: HelmPalette.graphite500.withValues(alpha: 0.95),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+
+                        // Identifiant
+                        Text(
+                          _tab == PortalType.teacher
+                              ? 'Matricule enseignant'
+                              : _tab == PortalType.parent
+                                  ? 'Téléphone ou email'
+                                  : 'Email ou matricule',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: HelmPalette.graphite700,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: _identifier,
+                          keyboardType: _tab == PortalType.teacher
+                              ? TextInputType.text
+                              : TextInputType.emailAddress,
+                          textInputAction: TextInputAction.next,
+                          onChanged: (_) => setState(() {}),
+                          decoration: InputDecoration(
+                            hintText: _tab == PortalType.teacher
+                                ? 'ECOLE-26-00001'
+                                : _tab == PortalType.parent
+                                    ? 'parent@exemple.com ou +229 90 00 00 00'
+                                    : 'votre@email.com',
+                            prefixIcon: Icon(
+                              _tab == PortalType.teacher
+                                  ? Icons.badge_outlined
+                                  : Icons.alternate_email,
+                              size: 19,
+                              color: HelmPalette.navySite,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide:
+                                  const BorderSide(color: HelmPalette.borderInput),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide:
+                                  const BorderSide(color: HelmPalette.borderInput),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: const BorderSide(
+                                  color: HelmPalette.navySite, width: 1.7),
+                            ),
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+
+                        // Mot de passe
+                        const Text(
+                          'Mot de passe',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: HelmPalette.graphite700,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: _password,
+                          obscureText: _obscure,
+                          onSubmitted: (_) => _submit(),
+                          decoration: InputDecoration(
+                            hintText: '••••••••',
+                            prefixIcon: const Icon(Icons.lock_outline,
+                                size: 19, color: HelmPalette.navySite),
+                            suffixIcon: IconButton(
+                              onPressed: () => setState(() => _obscure = !_obscure),
+                              icon: Icon(
+                                _obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                                size: 19,
+                                color: HelmPalette.graphite500,
+                              ),
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide:
+                                  const BorderSide(color: HelmPalette.borderInput),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide:
+                                  const BorderSide(color: HelmPalette.borderInput),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: const BorderSide(
+                                  color: HelmPalette.navySite, width: 1.7),
+                            ),
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+
+                        // Mémoriser + mot de passe oublié
+                        Row(
+                          children: <Widget>[
+                            SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: Checkbox(
+                                value: _remember,
+                                activeColor: HelmPalette.navySite,
+                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                onChanged: (bool? v) =>
+                                    setState(() => _remember = v ?? false),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                'Mémoriser mon identifiant',
+                                style: TextStyle(
+                                    fontSize: 12, color: HelmPalette.graphite700),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => context.push('/forgot-password'),
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 6),
+                                minimumSize: const Size(40, 36),
+                              ),
+                              child: const Text(
+                                'Mot de passe oublié ?',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: HelmPalette.navy700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+
+                        // Erreur
+                        if (_error != null) ...<Widget>[
+                          const SizedBox(height: 8),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(11),
+                            decoration: BoxDecoration(
+                              color: HelmPalette.crimson500.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                  color: HelmPalette.crimson500.withValues(alpha: 0.25)),
+                            ),
+                            child: Row(
+                              children: <Widget>[
+                                const Icon(Icons.error_outline,
+                                    color: HelmPalette.crimson500, size: 17),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _error!,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: HelmPalette.crimson600,
+                                      height: 1.3,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 14),
+
+                        GradientButton(
+                          label: 'Se connecter',
+                          onPressed: _submit,
+                          loading: _loading,
+                          height: 50,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Center(
+                  child: Text(
+                    'Session sécurisée — vos identifiants restent sur votre appareil.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: HelmPalette.graphite500.withValues(alpha: 0.7),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTabs() {
+    final List<PortalType> tabs = <PortalType>[
+      PortalType.school,
+      PortalType.teacher,
+      PortalType.parent,
+    ];
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: HelmPalette.navySite.withValues(alpha: 0.10)),
+        boxShadow: HelmPalette.cardShadow,
+      ),
+      child: Row(
+        children: tabs
+            .map((PortalType t) => _TabChip(
+                  label: t.title,
+                  icon: t.icon,
+                  active: _tab == t,
+                  onTap: () => setState(() => _tab = t),
+                ))
+            .toList(),
+      ),
+    );
+  }
+}
+
+class _TabChip extends StatelessWidget {
+  const _TabChip({
+    required this.label,
+    required this.icon,
+    required this.active,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+          height: 44,
+          decoration: BoxDecoration(
+            gradient: active ? HelmPalette.brandGradient : null,
+            color: active ? null : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          alignment: Alignment.center,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(
+                icon,
+                size: 15,
+                color: active ? Colors.white : HelmPalette.graphite500,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                  color: active ? Colors.white : HelmPalette.graphite500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

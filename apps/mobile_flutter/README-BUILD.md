@@ -1,0 +1,129 @@
+# Academia Helm — Application mobile Flutter
+
+Réécriture native Flutter de l'app mobile, **en parallèle** de la coquille
+Capacitor existante (`apps/mobile`). La version web reste la référence
+fonctionnelle unique : chaque module mobile est répliqué onglet par onglet,
+en conformité stricte avec `apps/web-app`.
+
+## Identité Play Store — STRICTEMENT IDENTIQUE à la version Capacitor
+
+| Élément | Valeur |
+|---|---|
+| `applicationId` / namespace | `com.yehiortech.academiahelm` |
+| Alias du keystore | `academiahelm` |
+| Fichier de signature | `android/keystore.properties` + `android/app/academia-helm-release.keystore` |
+| `minSdk` | **23** (valeur historique Capacitor — ne pas augmenter) |
+| `targetSdk` / `compileSdk` | 35 |
+| Version actuelle | **versionCode 14 / versionName 1.0.7** (pubspec.yaml `version: 1.0.7+14`) |
+
+> Le Play Store a refusé le versionCode 13 (« Le code de version 13 a déjà
+> été utilisé ») → ce projet démarre à **14**. Pour la livraison suivante,
+> incrémenter dans `pubspec.yaml` : `version: 1.0.8+15`, etc.
+> Le `android/app/build.gradle` lit automatiquement `flutter.versionCode`
+> / `flutter.versionName` depuis `local.properties` (généré par l'outil
+> Flutter à partir du pubspec).
+
+## Mise en place (Windows, une seule fois)
+
+1. Installer le SDK Flutter stable + Android Studio (plugin Flutter/Dart).
+2. Copier les secrets de signature depuis la version Capacitor :
+
+   ```powershell
+   copy apps\mobile\android\keystore.properties apps\mobile_flutter\android\keystore.properties
+   copy apps\mobile\android\app\academia-helm-release.keystore apps\mobile_flutter\android\app\academia-helm-release.keystore
+   ```
+
+   Ces deux fichiers sont **gitignorés** — jamais commités.
+3. Ouvrir `apps/mobile_flutter` dans Android Studio (ou terminal) :
+
+   ```powershell
+   cd apps\mobile_flutter
+   flutter pub get
+   ```
+
+## Construire l'AAB signé (Play Store)
+
+```powershell
+cd apps\mobile_flutter
+flutter build appbundle --release
+```
+
+Produit : `build\app\outputs\bundle\release\app-release.aab`
+(sans `keystore.properties` le build reste debug-signé — ne pas livrer tel quel).
+
+Vérifier la signature si besoin :
+
+```powershell
+& "$env:JAVA_HOME\bin\jarsigner.exe" -verify build\app\outputs\bundle\release\app-release.aab
+```
+
+Installer sur un appareil branché (test) :
+
+```powershell
+flutter install --release
+```
+
+## Architecture du projet
+
+```
+lib/
+├── main.dart                 — bootstrap + style barre d'état
+├── app.dart                  — MaterialApp + go_router (redirection par rôle)
+├── core/
+│   ├── constants/api_constants.dart   — endpoints (api.academiahelm.com/api)
+│   ├── theme/helm_palette.dart        — palette officielle (navy/blue/gold…)
+│   ├── theme/helm_theme.dart          — thème M3 + swatch dynamique tenant
+│   ├── theme/helm_motion.dart         — durées/courbes (0.16/0.22/0.32 s)
+│   ├── api/api_client.dart            — dio + Bearer + X-AH-Native-App + refresh single-flight
+│   ├── api/api_exception.dart         — messages d'erreur FR (PORTAL_MISMATCH…)
+│   ├── storage/session_store.dart     — tokens en Keystore sécurisée
+│   ├── models/models.dart             — User/Tenant/PublicSchool/KPI consolidés
+│   ├── auth/auth_controller.dart      — login, 2FA, resume, select-tenant, logout
+│   ├── auth/role_portal_map.dart      — rôle → route d'accueil + libellés FR
+│   └── auth/school_modules.dart       — modules par rôle (labels exacts web)
+├── shared/widgets/           — HelmLogo animé, GradientButton, HelmCard…
+└── features/
+    ├── splash/               — splash navy + halo or pulsant
+    ├── portal/               — 4 cartes portails + recherche d'école (bottom sheet)
+    ├── auth/                 — connexion (3 onglets), 2FA TOTP, mot de passe oublié 3 étapes
+    ├── promoteur/            — Vue stratégique groupe (KPIs consolidés animés)
+    ├── school/               — shell école par rôle (drawer + bottom nav)
+    ├── teacher/ parent/ platform/ — shells listés (portage à venir)
+    └── public/               — pré-inscription (lien web officiel)
+```
+
+## Flux d'authentification (identique au web)
+
+- `POST /api/auth/login` `{email, password, tenant_id, portal_type}` avec
+  en-tête **`X-AH-Native-App: 1`** → refresh token **90 jours** (au lieu de 7).
+- `requires2fa` → écran code 6 chiffres → `POST /api/auth/2fa/verify-login`.
+- Promoteur multi-écoles : `GET /api/auth/available-tenants` puis
+  `POST /api/auth/select-tenant {tenant_id}` (JWT enrichi + année académique).
+- Access token 15 min → sur 401, refresh **single-flight** automatique puis relance.
+- Sur 403 `PORTAL_MISMATCH` : message clair invitant au bon portail.
+
+## Thème adaptatif par tenant
+
+- À la sélection de l'école puis au login, l'app interroge
+  `GET /api/public/schools/by-subdomain/{slug}` et applique
+  `primaryColor`/`secondaryColor` à tout le thème (même mécanique que
+  `useSchoolBranding` web). Palette de repli : navy `#0D3B85`, or `#F2C94C`.
+
+## Feuille de route (portage module par module)
+
+| # | Livraison | État |
+|---|---|---|
+| 1 | Fondations (thème, API, session, routing) | ✅ fait |
+| 2 | Portail public + recherche d'école + connexion + 2FA + mot de passe oublié | ✅ fait |
+| 3 | Vue stratégique promoteur (KPIs consolidés, entrée par établissement) | ✅ fait |
+| 4 | Shells par rôle (directeur, secrétaire, secrétaire-comptable, comptable, surveillant, censeur, enseignant, parent, plateforme) | ✅ squelettes navigables |
+| 5 | Tableau de bord école (PilotageDashboardV2 : KPIs, graphiques, alertes) | 🔜 module suivant |
+| 6 | Élèves & Scolarité (6 sections web) | 🔜 |
+| 7 | Finances & Économat (14 onglets) | 🔜 |
+| 8 | Examens, Notes & Bulletins (15 onglets) | 🔜 |
+| 9 | RH & Paie (12 onglets) | 🔜 |
+| 10 | Organisation Pédagogique (11 onglets) | 🔜 |
+| 11 | Helm Connect (chat) + notifications push (Firebase) | 🔜 |
+| 12 | Vie Scolaire, Cantine, Shop, Site Institutionnel | 🔜 |
+
+Chaque module est livré onglet par onglet, validé contre la version web.

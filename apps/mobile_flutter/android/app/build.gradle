@@ -1,0 +1,103 @@
+plugins {
+    id "com.android.application"
+    id "kotlin-android"
+    id "dev.flutter.flutter-gradle-plugin"
+}
+
+def localProperties = new Properties()
+def localPropertiesFile = rootProject.file("local.properties")
+if (localPropertiesFile.exists()) {
+    localPropertiesFile.withReader("UTF-8") { reader ->
+        localProperties.load(reader)
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// VERSION — source de vérité : pubspec.yaml (version: 1.0.7+14)
+// Valeurs de repli alignées sur le ticket Play Store :
+//   « Le code de version 13 a déjà été utilisé » → prochaine livraison ≥ 14.
+// ═══════════════════════════════════════════════════════════════════════════
+def flutterVersionCode = localProperties.getProperty("flutter.versionCode")
+if (flutterVersionCode == null) {
+    flutterVersionCode = "14"
+}
+
+def flutterVersionName = localProperties.getProperty("flutter.versionName")
+if (flutterVersionName == null) {
+    flutterVersionName = "1.0.7"
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SIGNATURE RELEASE — identique à la version Capacitor (apps/mobile).
+// Les secrets sont lus depuis android/keystore.properties (FICHIER GITIGNORE,
+// jamais commité) — mêmes clés, mêmes mots de passe, même alias :
+//
+//   storeFile=academia-helm-release.keystore   ← chemin relatif à app/
+//   storePassword=********
+//   keyAlias=academiahelm
+//   keyPassword=********
+//
+// Copier ce fichier (et le .keystore) depuis apps/mobile/android/ pour
+// produire un AAB signé publiable sur le Play Store existant.
+// ═══════════════════════════════════════════════════════════════════════════
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+
+android {
+    // Package définitif Play Store — DOIT rester identique à la version
+    // Capacitor pour remplacer l'app existante sur le même listing.
+    namespace "com.yehiortech.academiahelm"
+    compileSdk 35
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+
+    kotlinOptions {
+        jvmTarget = "11"
+    }
+
+    defaultConfig {
+        applicationId "com.yehiortech.academiahelm"
+        // ⚠️ minSdk 23 = valeur historique de la version Capacitor
+        // (variables.gradle). Ne PAS augmenter : les utilisateurs déjà
+        // installés doivent pouvoir mettre à jour l'app sur le Play Store.
+        minSdk 23
+        targetSdk 35
+        versionCode flutterVersionCode.toInteger()
+        versionName flutterVersionName
+    }
+
+    signingConfigs {
+        if (keystorePropertiesFile.exists()) {
+            release {
+                storeFile file(keystoreProperties['storeFile'])
+                storePassword keystoreProperties['storePassword']
+                keyAlias keystoreProperties['keyAlias']
+                keyPassword keystoreProperties['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            if (keystorePropertiesFile.exists()) {
+                signingConfig signingConfigs.release
+            } else {
+                // Sans keystore.properties : build debug-signé (compile partout,
+                // ne pas livrer tel quel sur le Play Store).
+                signingConfig signingConfigs.debug
+            }
+        }
+    }
+}
+
+flutter {
+    source "../.."
+}

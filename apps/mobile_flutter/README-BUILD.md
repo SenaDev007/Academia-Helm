@@ -118,7 +118,7 @@ lib/
 | 3 | Vue stratégique promoteur (KPIs consolidés, entrée par établissement) | ✅ fait |
 | 4 | Shells par rôle (directeur, secrétaire, secrétaire-comptable, comptable, surveillant, censeur, enseignant, parent, plateforme) | ✅ squelettes navigables |
 | 5 | Tableau de bord école (PilotageDashboardV2 : KPIs, graphiques, alertes) | ✅ fait |
-| 6 | Élèves & Scolarité (12 onglets web) | 🔶 5 onglets cœur faits, 7 en attente |
+| 6 | Élèves & Scolarité (12 onglets web) | ✅ fait — 12/12 onglets (Tableau de Bord, Admissions, Inscriptions, Affectations & Mouvements, Liste des Élèves, Sorties & Abandons, Cartes Scolaires, Dossiers Élèves, Familles, Transferts & Mobilité, Certificats de Scolarité, Educmaster) |
 | 7 | Finances & Économat (14 onglets) | 🔜 module suivant |
 | 8 | Examens, Notes & Bulletins (15 onglets) | 🔜 |
 | 9 | RH & Paie (12 onglets) | 🔜 |

@@ -35,10 +35,10 @@ class ConsolidatedReport {
     final Map<String, dynamic> weighted = _map(json['weightedAverage']);
     final List<dynamic> items = alertsNode['items'] as List<dynamic>? ?? const [];
     return ConsolidatedReport(
-      enrollmentTotal: _n(enrollment['total']),
-      attendanceRate: _n(attendance['rate']),
-      revenueTotal: _n(revenue['total']),
-      weightedAverage: _n(weighted['value']),
+      enrollmentTotal: _n(enrollment['total']) ?? 0,
+      attendanceRate: _n(attendance['rate']) ?? 0,
+      revenueTotal: _n(revenue['total']) ?? 0,
+      weightedAverage: _n(weighted['value']) ?? 0,
       alertsCount: (_n(alertsNode['count']) ?? 0).toInt(),
       alerts: items
           .whereType<Map<String, dynamic>>()

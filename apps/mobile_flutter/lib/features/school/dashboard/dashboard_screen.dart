@@ -28,7 +28,6 @@ final NumberFormat _nf = NumberFormat.decimalPattern('fr');
 
 String _formatNumber(num v) => _nf.format(v);
 String _formatCurrency(num v) => '${_nf.format(v)} F CFA';
-String _formatPercent(num v) => '${v.toStringAsFixed(1)}%';
 
 /// Clamp 0..1 avec borne minimale — `num.clamp` renvoie `num`, les widgets
 /// Flutter attendent un `double` strict.
@@ -237,11 +236,8 @@ class _Tw {
   static const Color red50 = Color(0xFFFEF2F2);
   static const Color red100 = Color(0xFFFEE2E2);
   static const Color orange700 = Color(0xFFC2410C);
-  static const Color orange500 = Color(0xFFF97316);
   static const Color pink700 = Color(0xFFBE185D);
-  static const Color pink500 = Color(0xFFEC4899);
   static const Color pink50 = Color(0xFFFDF2F8);
-  static const Color pink100 = Color(0xFFFCE7F3);
   static const Color rose900Header = Color(0xFF881337);
   static const Color rose800Header = Color(0xFF9F1239);
   static const Color rose700 = Color(0xFFBE123C);
@@ -251,10 +247,8 @@ class _Tw {
   static const Color rose200 = Color(0xFFFECDD3);
   static const Color indigo900Header = Color(0xFF312E81);
   static const Color indigo700Header = Color(0xFF4338CA);
-  static const Color indigo100Text = Color(0xFFC7D2FE);
   static const Color purple900Header = Color(0xFF581C87);
   static const Color purple700Header = Color(0xFF7E22CE);
-  static const Color purple100Text = Color(0xFFE9D5FF);
   static const Color purple700 = Color(0xFF7E22CE);
   static const Color purple50 = Color(0xFFFAF5FF);
   static const Color slate900 = Color(0xFF0F172A);
@@ -1922,7 +1916,7 @@ class _TuitionSection extends StatelessWidget {
         title: 'Personnalisations de frais de scolarité',
         subtitle:
             'Élèves bénéficiant d\u2019un tarif personnalisé • ${d.totalOverrides} élève(s) concerné(s)',
-        icon: Icons.coins_outlined,
+        icon: Icons.savings_outlined,
         gradient: const <Color>[Color(0xFFB45309), Color(0xFFD97706)],
         headerTextColor: Colors.white,
         child: Column(
@@ -2990,7 +2984,7 @@ const List<_QuickModule> _kQuickAccess = <_QuickModule>[
   ),
   _QuickModule(
     'Examens & Notes', 'Évaluations, bulletins, moyennes',
-    Icons.graduation_cap_outlined, _Tw.amber600, _Tw.amber50, _Tw.amber100,
+    Icons.school_outlined, _Tw.amber600, _Tw.amber50, _Tw.amber100,
   ),
   _QuickModule(
     'Personnel, RH & Paie', 'Effectifs, salaires, congés',

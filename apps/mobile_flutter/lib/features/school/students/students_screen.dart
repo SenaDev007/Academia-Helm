@@ -2,11 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
-import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'students_controller.dart';
 import 'students_models.dart';
+import 'students_tab_assignments.dart';
+import 'students_tab_cards.dart';
+import 'students_tab_certificates.dart';
+import 'students_tab_dossiers.dart';
+import 'students_tab_educmaster.dart';
+import 'students_tab_families.dart';
+import 'students_tab_transfers.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Élèves & Scolarité — réplique de `StudentsModulePage.tsx` (web).
@@ -223,6 +229,20 @@ class _TabContent extends StatelessWidget {
         return _ClassListsTab(state: state, searchCtrl: searchCtrl);
       case 'movements':
         return _MovementsTab(state: state);
+      case 'assignments':
+        return const StudentsAssignmentsTab();
+      case 'cards':
+        return const StudentsCardsTab();
+      case 'dossiers':
+        return const StudentsDossiersTab();
+      case 'families':
+        return const StudentsFamiliesTab();
+      case 'transfers':
+        return const StudentsTransfersTab();
+      case 'certificates':
+        return const StudentsCertificatesTab();
+      case 'educmaster':
+        return const StudentsEducmasterTab();
       default:
         final String label = kStudentsTabs
             .firstWhere((({String id, String label}) t) => t.id == state.activeTab,
@@ -562,7 +582,7 @@ class _AdmissionsTab extends ConsumerWidget {
         Row(
           children: <Widget>[
             Expanded(
-              child: _MiniStat('Total Demandes', list.length, HelmPalette.blue700, HelmPalette.blue50),
+              child: _MiniStat('Total Demandes', list.length, const Color(0xFF1D4ED8), const Color(0xFFEFF6FF)),
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -814,7 +834,7 @@ class _EnrollmentsTab extends StatelessWidget {
                 const Color(0xFF166534), const Color(0xFFDCFCE7))),
             const SizedBox(width: 6),
             Expanded(child: _MiniStat('Nouveaux', countType('NEW'),
-                HelmPalette.blue700, HelmPalette.blue50)),
+                const Color(0xFF1D4ED8), const Color(0xFFEFF6FF))),
             const SizedBox(width: 6),
             Expanded(child: _MiniStat('Réinscrits', countType('RE_ENROLLMENT'),
                 const Color(0xFF3730A3), const Color(0xFFE0E7FF))),

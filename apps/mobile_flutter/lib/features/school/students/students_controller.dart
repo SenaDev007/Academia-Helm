@@ -105,9 +105,11 @@ const List<({String id, String label})> kStudentsTabs = <({String id, String lab
   (id: 'educmaster', label: 'Educmaster'),
 ];
 
-/// Onglets déjà portés (les autres affichent un espace réservé élégant).
+/// Onglets déjà portés — les 12 onglets du web sont répliqués.
 const Set<String> kStudentsPortedTabs = <String>{
   'dashboard', 'admissions', 'enrollments', 'class-lists', 'movements',
+  'assignments', 'cards', 'dossiers', 'families', 'transfers',
+  'certificates', 'educmaster',
 };
 
 class StudentsController extends StateNotifier<StudentsState> {

@@ -62,6 +62,10 @@ import { SchoolDirectorsController } from './school-directors.controller';
 import { SchoolDirectorsService } from './school-directors.service';
 import { DirectorSignatureController } from './director-signature.controller';
 import { DirectorSignatureService } from './director-signature.service';
+// ⭐ 2026-12-08 — « Ma signature » self-service pour TOUS les métiers
+// (secrétaire, comptable, secrétaire-comptable, censeur, surveillant…)
+import { StaffSignatureController } from './staff-signature.controller';
+import { StaffSignatureService } from './staff-signature.service';
 import { TaxesModule } from './taxes/taxes.module';
 import { BillingModule } from '../billing/billing.module';
 import { ContractSettingsService } from './services/contract-settings.service';
@@ -106,6 +110,7 @@ import { InternshipsController } from './internships.controller';
     StaffCardService,
     SchoolDirectorsService,
     DirectorSignatureService,
+    StaffSignatureService,
   ],
   controllers: [
     StaffPrismaController,
@@ -133,6 +138,7 @@ import { InternshipsController } from './internships.controller';
     StaffCardPublicController,
     SchoolDirectorsController,
     DirectorSignatureController,
+    StaffSignatureController,
   ],
   exports: [
     StaffPrismaService,

@@ -299,6 +299,8 @@ export const ADMIN_PORTALS: Record<AdminPortalKey, AdminPortalConfig> = {
       // ⭐ 2026-09-27 — PATRONATS FÉDÉRÉS : le secrétariat traite les demandes
       //    de rattachement des patronats (accusés de réception, PV)
       { path: '/app/federis', label: 'Patronats & Examens fédérés', labelEn: 'Federated Patronats & Exams', icon: 'Network', desc: "Demandes de rattachement des patronats — validation, examens nationaux", descEn: 'Patronat link requests — approval, national exams' },
+      // ⭐ 2026-12-08 — MODULE PARAMÈTRES : « Ma signature » du secrétaire
+      { path: '/app/secretaire/settings', label: 'Paramètres', labelEn: 'Settings', icon: 'Settings', desc: 'Ma signature de secrétaire (appliquée automatiquement sur mes documents)', descEn: 'My secretary signature (auto-applied to my documents)' },
     ],
   },
 
@@ -347,6 +349,9 @@ export const ADMIN_PORTALS: Record<AdminPortalKey, AdminPortalConfig> = {
       //    actuelle (HR_ROLES inclut SECRETAIRE_COMPTABLE) — parité conservée.
       { path: '/app/hr', label: 'Personnel, RH & Paie', labelEn: 'Staff, HR & Payroll', icon: 'UserCog', desc: 'Staff, contrats, paie, CNSS', descEn: 'Staff, contracts, payroll, CNSS', featureCode: 'HR_PAYROLL' },
       { path: '/app/communication', label: 'Helm Connect', labelEn: 'Helm Connect', icon: 'MessageSquare', desc: 'Communication & collaboration', descEn: 'Communication & collaboration', featureCode: 'COMMUNICATION' },
+      // ⭐ 2026-12-08 — MODULE PARAMÈTRES : « Ma signature » du secrétaire-
+      //    comptable — appliquée aux reçus de paiement + reçus d'achat Shop
+      { path: '/app/secretaire-comptable/settings', label: 'Paramètres', labelEn: 'Settings', icon: 'Settings', desc: 'Ma signature (reçus de paiement + reçus d\u2019achat Academia Shop)', descEn: 'My signature (payment + purchase receipts)' },
     ],
   },
 
@@ -371,6 +376,9 @@ export const ADMIN_PORTALS: Record<AdminPortalKey, AdminPortalConfig> = {
       { path: '/app/students', label: 'Élèves & Scolarité', labelEn: 'Students & Enrollment', icon: 'Users', desc: 'Effectifs, dossiers', descEn: 'Headcount, records', featureCode: 'STUDENTS' },
       { path: '/app/exams', label: 'Examens, Notes & Bulletins', labelEn: 'Exams, Grades & Report Cards', icon: 'GraduationCap', desc: 'Bulletins, impressions', descEn: 'Report cards, printing', featureCode: 'EXAMS' },
       { path: '/app/communication', label: 'Helm Connect', labelEn: 'Helm Connect', icon: 'MessageSquare', desc: 'Communication & collaboration', descEn: 'Communication & collaboration', featureCode: 'COMMUNICATION' },
+      // ⭐ 2026-12-08 — MODULE PARAMÈTRES : « Ma signature » du comptable —
+      //    appliquée aux reçus de paiement + reçus d'achat Academia Shop
+      { path: '/app/comptable/settings', label: 'Paramètres', labelEn: 'Settings', icon: 'Settings', desc: 'Ma signature (reçus de paiement + reçus d\u2019achat Academia Shop)', descEn: 'My signature (payment + purchase receipts)' },
     ],
   },
 
@@ -398,6 +406,8 @@ export const ADMIN_PORTALS: Record<AdminPortalKey, AdminPortalConfig> = {
       { path: '/app/censeur', label: 'Espace Censeur', labelEn: 'Censor Space', icon: 'ClipboardCheck', desc: 'Visites de classes, conseils de classe (Secondaire)', descEn: 'Class visits, class councils (Secondary)', requiresSecondary: true },
       { path: '/app/exams', label: 'Examens, Notes & Bulletins', labelEn: 'Exams, Grades & Report Cards', icon: 'GraduationCap', desc: 'Surveillance des examens', descEn: 'Exam invigilation', featureCode: 'EXAMS' },
       { path: '/app/communication', label: 'Helm Connect', labelEn: 'Helm Connect', icon: 'MessageSquare', desc: 'Communication & collaboration', descEn: 'Communication & collaboration', featureCode: 'COMMUNICATION' },
+      // ⭐ 2026-12-08 — MODULE PARAMÈTRES : « Ma signature » du surveillant
+      { path: '/app/surveillant/settings', label: 'Paramètres', labelEn: 'Settings', icon: 'Settings', desc: 'Ma signature de surveillant (appliquée automatiquement sur mes documents)', descEn: 'My head monitor signature (auto-applied to my documents)' },
     ],
   },
 
@@ -425,6 +435,8 @@ export const ADMIN_PORTALS: Record<AdminPortalKey, AdminPortalConfig> = {
       { path: '/app/discipline', label: 'Vie Scolaire', labelEn: 'School Life', icon: 'Shield', desc: 'Conduite, sanctions (Secondaire)', descEn: 'Conduct, sanctions (Secondary)', requiresSecondary: true },
       { path: '/app/students', label: 'Élèves & Scolarité', labelEn: 'Students & Enrollment', icon: 'Users', desc: 'Effectifs, dossiers', descEn: 'Headcount, records', featureCode: 'STUDENTS' },
       { path: '/app/communication', label: 'Helm Connect', labelEn: 'Helm Connect', icon: 'MessageSquare', desc: 'Communication & collaboration', descEn: 'Communication & collaboration', featureCode: 'COMMUNICATION' },
+      // ⭐ 2026-12-08 — MODULE PARAMÈTRES : « Ma signature » du censeur
+      { path: '/app/censeur/settings', label: 'Paramètres', labelEn: 'Settings', icon: 'Settings', desc: 'Ma signature de censeur (appliquée automatiquement sur mes documents)', descEn: 'My censor signature (auto-applied to my documents)' },
     ],
   },
 };

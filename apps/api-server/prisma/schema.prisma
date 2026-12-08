@@ -5689,6 +5689,12 @@ model Staff {
   noticePeriodDays          Int?
   /// Date du dernier jour travaillé
   lastWorkingDate           DateTime?
+  /// ⭐ Signature self-service du staff (base64 data URL ≤ ~1,5 Mo) — module
+  ///    Paramètres « Ma signature » de CHAQUE métier (secrétaire, comptable,
+  ///    secrétaire-comptable, censeur, surveillant, économome, intendant…).
+  ///    Injectée automatiquement : reçus de paiement (Finance) + reçus d'achat
+  ///    (Academia Shop) via DocumentSealsService.getAccountantSeals.
+  signatureDataUrl          String?
   createdAt                 DateTime                   @default(now())
   updatedAt                 DateTime                   @updatedAt
   employeeCNSS              EmployeeCNSS?

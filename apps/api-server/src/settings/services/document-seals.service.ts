@@ -340,8 +340,49 @@ export class DocumentSealsService {
 
       if (!holderName) return { ...EMPTY_SEALS };
 
-      // 3. Signature : school_directors d'abord, sinon signature persistée
-      //    (tenant_signatures — rôle « Directeur* » signé via lien email)
+      // 3. Signature : school_directors d'abord, sinon signature self-service
+      //    du staff relié (staff.signatureDataUrl — « Ma signature » du module
+      //    Paramètres), sinon signature persistée (tenant_signatures — rôle
+      //    « Directeur* » signé via lien email)
+      if (!signatureDataUrl) {
+        // ⭐ 2026-12-08 — signature self-service du staff relié à la fiche /
+        //    à l'affectation (le directeur dessine SA signature dans Paramètres)
+        const staffSigRows = await this.prisma.$queryRawUnsafe<any[]>(
+          `SELECT sd."staffId" AS "ficheStaffId", s."signatureDataUrl"
+           FROM school_directors sd
+           LEFT JOIN staff s ON s.id = sd."staffId"
+           WHERE sd."tenantId" = $1 AND sd."isActive" = true
+             AND ($2::text IS NULL OR sd."schoolLevelId" = $2::text)
+             AND s."signatureDataUrl" IS NOT NULL
+           LIMIT 1`,
+          tenantId, schoolLevelId ?? null,
+        ).catch(() => []);
+        const direct = staffSigRows?.[0]?.signatureDataUrl;
+        if (direct) {
+          signatureDataUrl = String(direct).startsWith('data:')
+            ? direct
+            : await this.fileToDataUrl(direct);
+        }
+      }
+      if (!signatureDataUrl) {
+        // Fallback : staff des affectations DIRECTEUR actives (même niveau)
+        const assignSigRows = await this.prisma.$queryRawUnsafe<any[]>(
+          `SELECT s."signatureDataUrl"
+           FROM staff_admin_assignments a
+           JOIN staff s ON s.id = a."staffId"
+           WHERE a."tenantId" = $1 AND a."isActive" = true
+             AND a."adminRole" = ANY($2::text[])
+             AND s."signatureDataUrl" IS NOT NULL
+           LIMIT 1`,
+          tenantId, DIRECTOR_ROLE_CODES,
+        ).catch(() => []);
+        const fromAssign = assignSigRows?.[0]?.signatureDataUrl;
+        if (fromAssign) {
+          signatureDataUrl = String(fromAssign).startsWith('data:')
+            ? fromAssign
+            : await this.fileToDataUrl(fromAssign);
+        }
+      }
       if (!signatureDataUrl) {
         signatureDataUrl = await this.findPersistedSignature(
           tenantId, schoolLevelId ?? null,
@@ -402,7 +443,7 @@ export class DocumentSealsService {
       // Titulaire du poste comptable : priorité au niveau exact (MAT/PRI/SEC
       // ou MAT_PRI qui couvre MAT+PRI), sinon MAT_PRI/ALL, sinon n'importe quel.
       const rows = await this.prisma.$queryRawUnsafe<any[]>(
-        `SELECT s."firstName", s."lastName", s.email, a."adminRole", a."schoolLevelCode"
+        `SELECT a."staffId", s."firstName", s."lastName", s.email, a."adminRole", a."schoolLevelCode"
          FROM staff_admin_assignments a
          JOIN staff s ON s.id = a."staffId"
          WHERE a."tenantId" = $1 AND a."isActive" = true
@@ -432,11 +473,32 @@ export class DocumentSealsService {
       const roleCode: string = row.adminRole;
       const holderRole = ROLE_LABELS[roleCode] || 'COMPTABLE';
 
-      // Signature persistée (tenant_signatures — « Lien signature » RH)
-      const signatureDataUrl = await this.findPersistedSignature(
-        tenantId, schoolLevelId ?? null,
-        (r) => r.includes('comptable') || r.includes('econome') || r.includes('intendant') || r.includes('tresorier'),
-      );
+      // ⭐ 2026-12-08 — Signature self-service EN PRIORITÉ : le titulaire
+      //    (comptable / secrétaire-comptable) dessine SA signature UNE FOIS
+      //    dans SON module Paramètres (« Ma signature » — staff.signatureDataUrl).
+      //    Repli historique : tenant_signatures (flux « Lien signature »).
+      let signatureDataUrl: string | null = null;
+      try {
+        const sigRows = await this.prisma.$queryRawUnsafe<any[]>(
+          `SELECT s."signatureDataUrl"
+           FROM staff s
+           WHERE s.id = $1 AND s."signatureDataUrl" IS NOT NULL
+           LIMIT 1`,
+          (row as any).staffId,
+        ).catch(() => []);
+        const sig = sigRows?.[0]?.signatureDataUrl;
+        if (sig) {
+          signatureDataUrl = String(sig).startsWith('data:') ? sig : await this.fileToDataUrl(sig);
+        }
+      } catch {
+        signatureDataUrl = null;
+      }
+      if (!signatureDataUrl) {
+        signatureDataUrl = await this.findPersistedSignature(
+          tenantId, schoolLevelId ?? null,
+          (r) => r.includes('comptable') || r.includes('econome') || r.includes('intendant') || r.includes('tresorier'),
+        );
+      }
 
       const [nominative, institutional] = await Promise.all([
         this.getNominativeSeals(tenantId, holderName, holderRole, schoolLevelId ?? null),

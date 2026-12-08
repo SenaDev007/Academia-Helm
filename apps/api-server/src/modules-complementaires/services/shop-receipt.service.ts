@@ -23,6 +23,10 @@ import * as path from 'path';
 import * as QRCode from 'qrcode';
 import { PrismaService } from '../../database/prisma.service';
 import { PuppeteerPoolService } from '../../common/services/puppeteer-pool.service';
+// ⭐ 2026-12-08 — Signature + cachets du comptable / secrétaire-comptable sur
+//    les reçus d'achat Academia Shop (même chaîne que les reçus de paiement
+//    Finance — DocumentSealsService.getAccountantSeals).
+import { DocumentSealsService } from '../../settings/services/document-seals.service';
 // ⭐ 2026-11-13 — Identité secondaire (écoles combinées) : helper partagé
 //    d'override du branding pour les reçus des élèves du niveau SECONDAIRE.
 import {
@@ -38,6 +42,7 @@ export class ShopReceiptService {
     private readonly prisma: PrismaService,
     private readonly puppeteerPool: PuppeteerPoolService,
     private readonly configService: ConfigService,
+    private readonly documentSealsService: DocumentSealsService,
   ) {}
 
   /**
@@ -144,6 +149,40 @@ export class ShopReceiptService {
     const verifyUrl = `${publicUrl}/api/shop/receipt/verify?token=${verificationToken}`;
     const qrCodeDataUrl = await QRCode.toDataURL(verifyUrl, { width: 120, margin: 1 });
 
+    // 4.bis ⭐ 2026-12-08 — SIGNATURES DU REÇU D'ACHAT :
+    //    - Trésorier (comptable / secrétaire-comptable) résolu dynamiquement
+    //      via staff_admin_assignments + signature self-service
+    //      (staff.signatureDataUrl — « Ma signature » du module Paramètres)
+    //      + cachets nominatifs — même chaîne que les reçus de paiement Finance.
+    //    - Signature du VENDEUR si celui-ci a enregistré sa propre signature.
+    //    Non bloquant : sans signature si échec.
+    let treasurer: any = null;
+    try {
+      treasurer = await this.documentSealsService.getAccountantSeals(
+        tenantId, studentSchoolLevelId,
+      );
+    } catch {
+      treasurer = null;
+    }
+    let sellerSignatureDataUrl: string | null = null;
+    try {
+      if (sale.seller?.id) {
+        const sellerStaff = await this.prisma.$queryRawUnsafe<any[]>(
+          `SELECT "signatureDataUrl" FROM staff
+           WHERE "tenantId" = $1 AND "userId" = $2
+             AND "signatureDataUrl" IS NOT NULL
+           LIMIT 1`,
+          tenantId, sale.seller.id,
+        ).catch(() => []);
+        const sig = sellerStaff?.[0]?.signatureDataUrl;
+        if (sig && String(sig).startsWith('data:')) {
+          sellerSignatureDataUrl = sig;
+        }
+      }
+    } catch {
+      sellerSignatureDataUrl = null;
+    }
+
     // 5. Construire le HTML du reçu
     const html = this.buildReceiptHTML({
       sale,
@@ -151,6 +190,8 @@ export class ShopReceiptService {
       qrCodeDataUrl,
       verificationToken,
       className,
+      treasurer,
+      sellerSignatureDataUrl,
     });
 
     // 6. Convertir en PDF via Puppeteer
@@ -244,8 +285,26 @@ export class ShopReceiptService {
     qrCodeDataUrl: string;
     verificationToken: string;
     className?: string;
+    /** ⭐ 2026-12-08 — trésorier (comptable / secrétaire-comptable) + cachets */
+    treasurer?: {
+      holderName: string | null;
+      holderRole: string | null;
+      signatureDataUrl: string | null;
+      nominativeCircularDataUrl: string | null;
+      nominativeRectangularDataUrl: string | null;
+    } | null;
+    /** ⭐ 2026-12-08 — signature self-service du vendeur (staff.signatureDataUrl) */
+    sellerSignatureDataUrl?: string | null;
   }): string {
-    const { sale, branding, qrCodeDataUrl, verificationToken, className } = params;
+    const {
+      sale,
+      branding,
+      qrCodeDataUrl,
+      verificationToken,
+      className,
+      treasurer,
+      sellerSignatureDataUrl,
+    } = params;
     const student = sale.student;
     const studentName = student
       ? `${student.lastName} ${student.firstName}`
@@ -432,10 +491,23 @@ export class ShopReceiptService {
       <img src="${qrCodeDataUrl}" alt="QR code de vérification" />
       <div class="qr-label">Scannez pour vérifier</div>
     </div>
-    <div class="stamp">
-      <div>Signature du vendeur</div>
-      <div class="stamp-line">&nbsp;</div>
+    <div class="stamp" style="text-align:center;">
+      <div style="font-weight:700;">Signature du vendeur</div>
+      <div style="width:170px;margin:3px auto 0;text-align:center;line-height:0;">
+        ${sellerSignatureDataUrl ? `<img src="${sellerSignatureDataUrl}" style="display:block;margin:0 auto 2px;max-height:44px;max-width:85%;object-fit:contain;" />` : ''}
+      </div>
+      <div class="stamp-line">${sellerName}</div>
     </div>
+    ${treasurer?.holderName ? `
+    <div class="stamp" style="text-align:center;">
+      <div style="font-weight:700;">${treasurer.holderRole || 'Le Comptable'}</div>
+      <div style="width:190px;margin:3px auto 0;text-align:center;line-height:0;">
+        ${treasurer.signatureDataUrl ? `<img src="${treasurer.signatureDataUrl}" style="display:block;margin:0 auto 2px;max-height:44px;max-width:85%;object-fit:contain;z-index:2;" />` : ''}
+        ${treasurer.nominativeCircularDataUrl ? `<img src="${treasurer.nominativeCircularDataUrl}" style="display:block;margin:0 auto;height:80px;width:80px;object-fit:contain;opacity:0.92;" />` : ''}
+        ${treasurer.nominativeRectangularDataUrl ? `<img src="${treasurer.nominativeRectangularDataUrl}" style="display:block;margin:2px auto 0;max-height:34px;max-width:106px;object-fit:contain;opacity:0.95;" />` : ''}
+      </div>
+      <div class="stamp-line">${treasurer.holderName}</div>
+    </div>` : ''}
   </div>
 
   <div class="verification-info">

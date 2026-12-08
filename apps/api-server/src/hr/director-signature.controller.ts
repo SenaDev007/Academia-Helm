@@ -37,7 +37,7 @@ export class DirectorSignatureController {
     if (!uid) throw new BadRequestException('Utilisateur non identifié');
     const resolvedTenantId = tenantId || user?.tenantId;
     if (!resolvedTenantId) throw new BadRequestException('Tenant non identifié');
-    return this.service.getMySignature(resolvedTenantId, uid, user?.role);
+    return this.service.getMySignature(resolvedTenantId, uid, user?.role, user?.email);
   }
 
   @Post()
@@ -51,7 +51,7 @@ export class DirectorSignatureController {
     const resolvedTenantId = tenantId || user?.tenantId;
     if (!resolvedTenantId) throw new BadRequestException('Tenant non identifié');
     if (!body?.signatureDataUrl) throw new BadRequestException('signatureDataUrl est requis');
-    return this.service.saveMySignature(resolvedTenantId, uid, body.signatureDataUrl, user?.role);
+    return this.service.saveMySignature(resolvedTenantId, uid, body.signatureDataUrl, user?.role, user?.email);
   }
 
   @Delete()
@@ -63,6 +63,6 @@ export class DirectorSignatureController {
     if (!uid) throw new BadRequestException('Utilisateur non identifié');
     const resolvedTenantId = tenantId || user?.tenantId;
     if (!resolvedTenantId) throw new BadRequestException('Tenant non identifié');
-    return this.service.deleteMySignature(resolvedTenantId, uid);
+    return this.service.deleteMySignature(resolvedTenantId, uid, user?.email);
   }
 }

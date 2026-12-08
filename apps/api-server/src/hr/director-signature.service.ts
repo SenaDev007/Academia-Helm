@@ -17,15 +17,23 @@
  * Résolution des niveaux dirigés par l'utilisateur connecté (dans l'ordre) :
  *   1. Fiches school_directors existantes liées au staff de l'utilisateur
  *      (staffId) — cas normal (fiche créée par le promoteur dans Paramètres).
- *   2. staff_admin_assignments actives (DIRECTEUR, DIRECTEUR_ADJOINT,
+ *   2. ⭐ 2026-12-08 — Fiches school_directors rattachées PAR EMAIL ou PAR NOM
+ *      (fiches créées sans lien staff — cas « promoteur aussi directeur » : le
+ *      promoteur s'est ajouté comme directeur dans Paramètres sans dossier
+ *      staff, ou l'école a créé la fiche au nom du promoteur) ; par niveau.
+ *      → le module « Ma signature » apparaît dans l'UI du promoteur en double
+ *        casquette et la signature est appliquée à TOUS les bulletins.
+ *   3. staff_admin_assignments actives (DIRECTEUR, DIRECTEUR_ADJOINT,
  *      DIRECTEUR_GENERAL, PROVISEUR) → expansion du code de niveau :
  *      MAT→Maternelle, PRI→Primaire, SEC→Secondaire,
  *      MAT_PRI→Maternelle+Primaire (fusion), ALL→tous les niveaux.
- *   3. Suffixe du rôle de session (DIRECTEUR_MAT_PRI, DIRECTEUR_SECONDAIRE…)
+ *   4. Suffixe du rôle de session (DIRECTEUR_MAT_PRI, DIRECTEUR_SECONDAIRE…)
  *      — défense en profondeur.
  *
  * Si aucune fiche n'existe, POST crée une fiche par niveau dirigé
- * (fullName résolu depuis le Staff — source de vérité).
+ * (fullName résolu depuis le Staff — source de vérité). Si l'utilisateur
+ * n'a PAS de dossier staff (ex. promoteur-directeur), la fiche est créée
+ * avec son nom utilisateur — la chaîne getDirectorSeals lit school_directors.
  * ============================================================================
  */
 
@@ -34,6 +42,15 @@ import * as crypto from 'crypto';
 import { PrismaService } from '../database/prisma.service';
 
 const DIRECTOR_ROLE_CODES = ['DIRECTEUR', 'DIRECTEUR_ADJOINT', 'DIRECTEUR_GENERAL', 'PROVISEUR'];
+
+/** Normalisation floue de noms (accents, casse, espaces/tirets) */
+function normalizeName(raw: string | null | undefined): string {
+  return (raw || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z]/g, '');
+}
 
 export interface DirectorSignatureLevel {
   ficheId: string | null;
@@ -76,6 +93,23 @@ export class DirectorSignatureService {
     return rows?.[0] ?? null;
   }
 
+  /** Identité de l'utilisateur connecté (fallback promoteur-directeur sans dossier staff). */
+  private async getUserIdentity(tenantId: string, userId: string): Promise<{ email: string | null; fullName: string | null }> {
+    const rows = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT email, "firstName", "lastName"
+       FROM users
+       WHERE "tenantId" = $1 AND id = $2
+       LIMIT 1`,
+      tenantId, userId,
+    ).catch(() => []);
+    const u = rows?.[0];
+    if (!u) return { email: null, fullName: null };
+    return {
+      email: u.email ? String(u.email) : null,
+      fullName: `${u.firstName || ''} ${u.lastName || ''}`.trim() || null,
+    };
+  }
+
   /** Codes de niveau effectifs (défense en profondeur) depuis le rôle session. */
   private roleSuffixToLevelCodes(role?: string | null): string[] | null {
     if (!role) return null;
@@ -91,14 +125,22 @@ export class DirectorSignatureService {
 
   /**
    * Niveaux dirigés (UUIDs school_levels) pour l'utilisateur connecté.
-   * Ordre : fiches existantes → affectations actives → suffixe du rôle.
+   * Ordre : fiches existantes (staffId) → fiches par email/nom (promoteur-
+   * directeur sans dossier staff) → affectations actives → suffixe du rôle.
    */
   private async resolveDirectedLevelIds(
     tenantId: string,
     userId: string,
     role?: string | null,
-  ): Promise<{ staff: any | null; ficheLevelIds: string[]; assignmentLevelIds: string[] }> {
+    userEmail?: string | null,
+    userFullName?: string | null,
+  ): Promise<{ staff: any | null; user: { email: string | null; fullName: string | null }; ficheLevelIds: string[]; nameMatchedLevelIds: string[]; assignmentLevelIds: string[] }> {
     const staff = await this.getStaffForUser(tenantId, userId);
+    // Identité utilisateur (email + nom) : depuis le JWT si fourni, sinon DB
+    let identity = { email: userEmail ?? null, fullName: userFullName ?? null };
+    if (!identity.email && !identity.fullName) {
+      identity = await this.getUserIdentity(tenantId, userId);
+    }
 
     // 1. Fiches school_directors existantes (staffId)
     let ficheLevelIds: string[] = [];
@@ -112,7 +154,43 @@ export class DirectorSignatureService {
       ficheLevelIds = (rows || []).map((r) => r.schoolLevelId).filter(Boolean);
     }
 
-    // 2. Affectations administratives actives
+    // 2. ⭐ Fiches rattachées PAR EMAIL ou PAR NOM — cas « promoteur aussi
+    //    directeur » : la fiche a été créée sans lien staff (staffId NULL)
+    //    mais porte le nom / l'email de l'utilisateur connecté.
+    let nameMatchedLevelIds: string[] = [];
+    if (ficheLevelIds.length === 0) {
+      const emailCandidates = [staff?.email, identity.email]
+        .filter((e) => e && String(e).trim())
+        .map((e) => String(e).toLowerCase().trim());
+      const nameCandidates = [identity.fullName]
+        .filter((n) => n && String(n).trim())
+        .map((n) => normalizeName(n));
+      if (staff) {
+        const staffName = normalizeName(`${staff.firstName || ''} ${staff.lastName || ''}`);
+        if (staffName.length >= 6) nameCandidates.push(staffName);
+      }
+      if (emailCandidates.length > 0 || nameCandidates.length > 0) {
+        const fiches = await this.prisma.$queryRawUnsafe<any[]>(
+          `SELECT sd."schoolLevelId", sd."email", sd."fullName"
+           FROM school_directors sd
+           WHERE sd."tenantId" = $1 AND sd."isActive" = true`,
+          tenantId,
+        ).catch(() => []);
+        for (const f of fiches || []) {
+          if (!f?.schoolLevelId) continue;
+          const ficheEmail = String(f.email || '').toLowerCase().trim();
+          const ficheName = normalizeName(f.fullName);
+          const emailMatch = !!ficheEmail && emailCandidates.includes(ficheEmail);
+          const nameMatch =
+            !!ficheName && nameCandidates.some((n) => n.length >= 6 && ficheName === n);
+          if ((emailMatch || nameMatch) && !nameMatchedLevelIds.includes(f.schoolLevelId)) {
+            nameMatchedLevelIds.push(f.schoolLevelId);
+          }
+        }
+      }
+    }
+
+    // 3. Affectations administratives actives
     let assignmentLevelIds: string[] = [];
     if (staff) {
       const assigns = await this.prisma.$queryRawUnsafe<any[]>(
@@ -146,8 +224,12 @@ export class DirectorSignatureService {
       }
     }
 
-    // 3. Défense en profondeur : suffixe du rôle de session
-    if (ficheLevelIds.length === 0 && assignmentLevelIds.length === 0) {
+    // 4. Défense en profondeur : suffixe du rôle de session
+    if (
+      ficheLevelIds.length === 0 &&
+      nameMatchedLevelIds.length === 0 &&
+      assignmentLevelIds.length === 0
+    ) {
       const suffixCodes = this.roleSuffixToLevelCodes(role);
       if (suffixCodes) {
         const levels = await this.prisma.$queryRawUnsafe<any[]>(
@@ -160,16 +242,23 @@ export class DirectorSignatureService {
       }
     }
 
-    return { staff, ficheLevelIds, assignmentLevelIds };
+    return { staff, user: identity, ficheLevelIds, nameMatchedLevelIds, assignmentLevelIds };
   }
 
   // ─── GET — état actuel de la signature du directeur connecté ─────────────
 
-  async getMySignature(tenantId: string, userId: string, role?: string | null): Promise<DirectorSignatureState> {
-    const { staff, ficheLevelIds, assignmentLevelIds } = await this.resolveDirectedLevelIds(tenantId, userId, role);
+  async getMySignature(
+    tenantId: string,
+    userId: string,
+    role?: string | null,
+    userEmail?: string | null,
+    userFullName?: string | null,
+  ): Promise<DirectorSignatureState> {
+    const { staff, ficheLevelIds, nameMatchedLevelIds, assignmentLevelIds } =
+      await this.resolveDirectedLevelIds(tenantId, userId, role, userEmail, userFullName);
 
     const allLevelIds: string[] = [];
-    for (const id of [...ficheLevelIds, ...assignmentLevelIds]) {
+    for (const id of [...ficheLevelIds, ...nameMatchedLevelIds, ...assignmentLevelIds]) {
       if (!allLevelIds.includes(id)) allLevelIds.push(id);
     }
 
@@ -190,17 +279,17 @@ export class DirectorSignatureService {
     const levelById = new Map<string, any>();
     for (const l of levels || []) levelById.set(l.id, l);
 
-    // Fiches existantes sur ces niveaux (toutes langues)
-    const fiches = staff
-      ? await this.prisma.$queryRawUnsafe<any[]>(
-          `SELECT sd.*, sl.code AS "schoolLevelCode", sl.name AS "schoolLevelName"
-           FROM school_directors sd
-           LEFT JOIN school_levels sl ON sl.id = sd."schoolLevelId"
-           WHERE sd."tenantId" = $1 AND sd."staffId" = $2 AND sd."isActive" = true
-             AND sd."schoolLevelId" = ANY($3::text[])`,
-          tenantId, staff.id, allLevelIds,
-        ).catch(() => [])
-      : [];
+    // Fiches existantes sur ces niveaux (toutes langues) — liées au staff
+    // OU rattachées par email/nom (fiches sans staffId, promoteur-directeur)
+    const fiches = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT sd.*, sl.code AS "schoolLevelCode", sl.name AS "schoolLevelName"
+       FROM school_directors sd
+       LEFT JOIN school_levels sl ON sl.id = sd."schoolLevelId"
+       WHERE sd."tenantId" = $1 AND sd."isActive" = true
+         AND sd."schoolLevelId" = ANY($2::text[])
+         AND ($3::boolean = true OR sd."staffId" = $4::text OR sd."staffId" IS NULL)`,
+      tenantId, allLevelIds, !!staff, staff?.id ?? null,
+    ).catch(() => []);
 
     const outLevels: DirectorSignatureLevel[] = [];
     let signature: string | null = null;
@@ -208,7 +297,14 @@ export class DirectorSignatureService {
     for (const levelId of allLevelIds) {
       const lv = levelById.get(levelId);
       const levelFiches = (fiches || []).filter((f) => f.schoolLevelId === levelId);
-      const frFiche = levelFiches.find((f) => (f.language || 'FR').toUpperCase() === 'FR') || levelFiches[0] || null;
+      // Priorité à MA fiche (staffId), sinon fiche rattachée par nom/email
+      const myFiche =
+        (staff ? levelFiches.find((f) => f.staffId === staff.id) : null) ||
+        levelFiches.find((f) => !f.staffId) ||
+        levelFiches[0] ||
+        null;
+      const frFiche =
+        levelFiches.find((f) => (f.language || 'FR').toUpperCase() === 'FR') || myFiche;
       const sig = frFiche ? (frFiche.signatureDataUrl || frFiche.signatureUploadedUrl || null) : null;
       if (!signature && sig) signature = sig;
       outLevels.push({
@@ -239,6 +335,8 @@ export class DirectorSignatureService {
     userId: string,
     signatureDataUrl: string,
     role?: string | null,
+    userEmail?: string | null,
+    userFullName?: string | null,
   ): Promise<DirectorSignatureState> {
     if (!signatureDataUrl || typeof signatureDataUrl !== 'string') {
       throw new BadRequestException('signatureDataUrl est requis');
@@ -251,15 +349,11 @@ export class DirectorSignatureService {
       throw new BadRequestException('Signature trop volumineuse (max ~1,5 Mo).');
     }
 
-    const { staff, ficheLevelIds, assignmentLevelIds } = await this.resolveDirectedLevelIds(tenantId, userId, role);
-    if (!staff) {
-      throw new BadRequestException(
-        'Aucun dossier personnel (staff) relié à ce compte — impossible d\u2019enregistrer la signature. Contactez le promoteur.',
-      );
-    }
+    const { staff, user: identity, ficheLevelIds, nameMatchedLevelIds, assignmentLevelIds } =
+      await this.resolveDirectedLevelIds(tenantId, userId, role, userEmail, userFullName);
 
     const levelIds: string[] = [];
-    for (const id of [...ficheLevelIds, ...assignmentLevelIds]) {
+    for (const id of [...ficheLevelIds, ...nameMatchedLevelIds, ...assignmentLevelIds]) {
       if (!levelIds.includes(id)) levelIds.push(id);
     }
     if (levelIds.length === 0) {
@@ -268,8 +362,14 @@ export class DirectorSignatureService {
       );
     }
 
-    const fullName = `${staff.firstName || ''} ${staff.lastName || ''}`.trim();
-    const functionLabel = staff.position || 'DIRECTEUR';
+    // Identité affichée sur la fiche : dossier staff (source de vérité), sinon
+    // nom de l'utilisateur connecté (promoteur-directeur sans dossier staff).
+    const fullName = staff
+      ? `${staff.firstName || ''} ${staff.lastName || ''}`.trim() || identity.fullName || 'DIRECTEUR'
+      : (identity.fullName || 'DIRECTEUR').trim();
+    const functionLabel = staff?.position || 'DIRECTEUR';
+    const ownerStaffId = staff?.id ?? null;
+    const ownerEmail = staff?.email || identity.email || null;
 
     for (const levelId of levelIds) {
       // Upsert sur la fiche FR (langue par défaut) + synchroniser la fiche EN
@@ -289,30 +389,28 @@ export class DirectorSignatureService {
            SET "signatureDataUrl" = $1, "signatureUploadedUrl" = NULL,
                "fullName" = COALESCE(NULLIF($2, ''), school_directors."fullName"),
                "functionLabel" = COALESCE(NULLIF($3, ''), school_directors."functionLabel"),
-               "staffId" = $4, "updatedAt" = NOW()
-           WHERE id = $5`,
-          signatureDataUrl, fullName, functionLabel, staff.id, fr.id,
+               "staffId" = COALESCE($4::text, school_directors."staffId"),
+               "email" = COALESCE(NULLIF($5, ''), school_directors."email"),
+               "updatedAt" = NOW()
+           WHERE id = $6`,
+          signatureDataUrl, fullName, functionLabel, ownerStaffId, ownerEmail, fr.id,
         ).catch(() => undefined);
       } else {
+        // ⭐ Pas de ON CONFLICT : la table school_directors n'a AUCUNE contrainte
+        //    unique — l'existence vient d'être vérifiée ci-dessus ; un doublon
+        //    résiduel frapperait une erreur SQL50 avec ON CONFLICT et ferait
+        //    échouer l'enregistrement en silence.
         const id = crypto.randomUUID();
         await this.prisma.$executeRawUnsafe(
           `INSERT INTO school_directors (id, "tenantId", "schoolLevelId", "language",
              "fullName", "functionLabel", "email", "phone",
              "signatureDataUrl", "signatureUploadedUrl", "staffId",
              "isActive", "createdAt", "updatedAt")
-           VALUES ($1, $2, $3, 'FR', $4, $5, $6, $7, $8, NULL, $9, true, NOW(), NOW())
-           ON CONFLICT ("tenantId", "schoolLevelId", "language") DO UPDATE SET
-             "signatureDataUrl" = $8,
-             "signatureUploadedUrl" = NULL,
-             "fullName" = COALESCE(NULLIF($4, ''), school_directors."fullName"),
-             "functionLabel" = COALESCE(NULLIF($5, ''), school_directors."functionLabel"),
-             "staffId" = $9,
-             "isActive" = true,
-             "updatedAt" = NOW()`,
-          id, tenantId, levelId, fullName, functionLabel, staff.email || null, staff.phone || null,
-          signatureDataUrl, staff.id,
+           VALUES ($1, $2, $3, 'FR', $4, $5, $6, NULL, $7, NULL, $8::text, true, NOW(), NOW())`,
+          id, tenantId, levelId, fullName, functionLabel, ownerEmail,
+          signatureDataUrl, ownerStaffId,
         ).catch((e) => {
-          this.logger.warn(`[DirectorSignature] upsert fiche FR ${levelId} : ${e?.message}`);
+          this.logger.warn(`[DirectorSignature] insert fiche FR ${levelId} : ${e?.message}`);
         });
       }
 
@@ -321,22 +419,57 @@ export class DirectorSignatureService {
           `UPDATE school_directors
            SET "signatureDataUrl" = $1, "signatureUploadedUrl" = NULL,
                "fullName" = COALESCE(NULLIF($2, ''), school_directors."fullName"),
-               "staffId" = $3, "updatedAt" = NOW()
+               "staffId" = COALESCE($3::text, school_directors."staffId"),
+               "updatedAt" = NOW()
            WHERE id = $4`,
-          signatureDataUrl, fullName, staff.id, en.id,
+          signatureDataUrl, fullName, ownerStaffId, en.id,
         ).catch(() => undefined);
       }
     }
 
-    this.logger.log(`[DirectorSignature] signature enregistrée pour staff ${staff.id} sur ${levelIds.length} niveau(x)`);
-    return this.getMySignature(tenantId, userId, role);
+    this.logger.log(`[DirectorSignature] signature enregistrée (staff=${ownerStaffId ?? 'sans dossier'}) sur ${levelIds.length} niveau(x)`);
+    return this.getMySignature(tenantId, userId, role, userEmail, userFullName);
   }
 
   // ─── DELETE — supprimer la signature du directeur connecté ───────────────
 
-  async deleteMySignature(tenantId: string, userId: string): Promise<{ success: boolean }> {
+  async deleteMySignature(
+    tenantId: string,
+    userId: string,
+    userEmail?: string | null,
+  ): Promise<{ success: boolean }> {
     const staff = await this.getStaffForUser(tenantId, userId);
-    if (!staff) return { success: false };
+    if (!staff) {
+      // Promoteur-directeur sans dossier staff : effacer uniquement les fiches
+      // qui portent SON nom / email (jamais celles d'un autre directeur).
+      const identity = await this.getUserIdentity(tenantId, userId);
+      const mine = normalizeName(identity.fullName);
+      const emailCandidates = [userEmail, identity.email]
+        .filter((e) => e && String(e).trim())
+        .map((e) => String(e).toLowerCase().trim());
+      const fiches = await this.prisma.$queryRawUnsafe<any[]>(
+        `SELECT id, "fullName", "email" FROM school_directors
+         WHERE "tenantId" = $1 AND "isActive" = true AND "staffId" IS NULL`,
+        tenantId,
+      ).catch(() => []);
+      const myIds = (fiches || [])
+        .filter((f) => {
+          const fe = String(f.email || '').toLowerCase().trim();
+          if (fe && emailCandidates.includes(fe)) return true;
+          const fn = normalizeName(f.fullName);
+          return !!fn && mine.length >= 6 && fn === mine;
+        })
+        .map((f) => f.id);
+      for (const id of myIds) {
+        await this.prisma.$executeRawUnsafe(
+          `UPDATE school_directors
+           SET "signatureDataUrl" = NULL, "signatureUploadedUrl" = NULL, "updatedAt" = NOW()
+           WHERE id = $1`,
+          id,
+        ).catch(() => undefined);
+      }
+      return { success: true };
+    }
     await this.prisma.$executeRawUnsafe(
       `UPDATE school_directors
        SET "signatureDataUrl" = NULL, "signatureUploadedUrl" = NULL, "updatedAt" = NOW()

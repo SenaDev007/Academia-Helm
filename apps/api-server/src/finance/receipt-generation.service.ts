@@ -15,6 +15,9 @@ import { PuppeteerPoolService } from '../common/services/puppeteer-pool.service'
 import { ReceiptNotificationService } from './receipt-notification.service';
 import { AdministrativeSealsService } from '../settings/services/administrative-seals.service';
 import { ElectronicSignaturesService } from '../settings/services/electronic-signatures.service';
+// ⭐ 2026-12-08 — Signature du trésorier (comptable / secrétaire-comptable,
+//    self-service « Ma signature » ou tenant_signatures) sur les reçus Payment
+import { DocumentSealsService } from '../settings/services/document-seals.service';
 import { Prisma } from '@prisma/client';
 import * as crypto from 'crypto';
 // Puppeteer loaded dynamically to avoid OOM at startup (lazy import)
@@ -31,6 +34,7 @@ export class ReceiptGenerationService {
     private readonly notificationService: ReceiptNotificationService,
     private readonly sealsService: AdministrativeSealsService,
     private readonly signaturesService: ElectronicSignaturesService,
+    private readonly documentSealsService: DocumentSealsService,
     private readonly puppeteerPool: PuppeteerPoolService,
   ) {
     // Créer le dossier de stockage s'il n'existe pas
@@ -200,8 +204,20 @@ export class ReceiptGenerationService {
       } : null,
     };
 
+    // ⭐ 2026-12-08 — TRÉSORIER (comptable / secrétaire-comptable) : cachets +
+    //    signature injectés dans le pied du reçu (non bloquant).
+    let treasurer: any = null;
+    try {
+      treasurer = await this.documentSealsService.getAccountantSeals(
+        payment.tenantId,
+        enrollment?.schoolLevelId ?? null,
+      );
+    } catch {
+      treasurer = null;
+    }
+
     // Générer le HTML du reçu
-    const html = this.generateReceiptHTML(receiptData);
+    const html = this.generateReceiptHTML(receiptData, treasurer);
 
     // Créer le dossier tenant/année
     const tenantDir = path.join(this.receiptsDir, payment.tenantId);
@@ -229,7 +245,13 @@ export class ReceiptGenerationService {
   /**
    * Génère le HTML du reçu
    */
-  private generateReceiptHTML(data: any): string {
+  private generateReceiptHTML(data: any, treasurer?: {
+    holderName: string | null;
+    holderRole: string | null;
+    signatureDataUrl: string | null;
+    nominativeCircularDataUrl: string | null;
+    nominativeRectangularDataUrl: string | null;
+  } | null): string {
     return `
 <!DOCTYPE html>
 <html>
@@ -384,6 +406,16 @@ export class ReceiptGenerationService {
     <p>Ce reçu est généré automatiquement et fait foi.</p>
     ${data.qrCodeUrl ? `<p>QR Code de vérification: ${data.qrCodeUrl}</p>` : ''}
     <p>Mention légale: Reçu officiel - Non modifiable</p>
+    ${treasurer?.holderName ? `
+    <div style="margin-top:18px;font-size:11px;color:#475569;">
+      <div style="font-weight:700;">${treasurer.holderRole || 'Le Comptable'} : ${treasurer.holderName}</div>
+      <div style="width:220px;margin:4px auto 0;text-align:center;line-height:0;">
+        ${treasurer.signatureDataUrl ? `<img src="${treasurer.signatureDataUrl}" style="display:block;margin:0 auto 2px;max-height:46px;max-width:85%;object-fit:contain;" />` : ''}
+        ${treasurer.nominativeCircularDataUrl ? `<img src="${treasurer.nominativeCircularDataUrl}" style="display:inline-block;margin:0 4px;height:78px;width:78px;object-fit:contain;opacity:0.92;" />` : ''}
+        ${treasurer.nominativeRectangularDataUrl ? `<img src="${treasurer.nominativeRectangularDataUrl}" style="display:inline-block;margin:0 4px;max-height:34px;max-width:110px;object-fit:contain;opacity:0.95;" />` : ''}
+      </div>
+      <div style="margin-top:6px;border-top:1px dashed #cbd5e1;display:inline-block;padding-top:4px;min-width:180px;">Signature &amp; cachet</div>
+    </div>` : ''}
   </div>
 
   ${data.sealVersion ? `

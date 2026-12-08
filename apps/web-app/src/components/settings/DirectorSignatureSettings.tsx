@@ -85,7 +85,15 @@ export default function DirectorSignatureSettings({
         setState(null);
         return;
       }
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        // ⭐ FIX (retour promoteur : « la zone pour faire la signature ne charge
+        //    pas ») — une erreur backend ne doit JAMAIS masquer silencieusement
+        //    la zone : on affiche l'erreur + un bouton Réessayer.
+        setLoadError(data?.message || `Erreur ${res.status} — service indisponible`);
+        setState(null);
+        return;
+      }
       setState({
         staffName: data?.staffName ?? null,
         functionLabel: data?.functionLabel ?? null,
@@ -100,6 +108,7 @@ export default function DirectorSignatureSettings({
       }
     } catch (e: any) {
       setLoadError(e?.message || 'Erreur de chargement');
+      setState(null);
     } finally {
       setLoading(false);
     }
@@ -165,6 +174,29 @@ export default function DirectorSignatureSettings({
     );
   }
 
+  // ⭐ Erreur visible + Réessayer (jamais de disparition silencieuse — retour
+  //    promoteur : « la zone pour faire la signature ne charge pas »)
+  if (loadError) {
+    return (
+      <div className="p-4 rounded-lg border border-red-200 bg-red-50 flex items-start gap-3">
+        <AlertTriangle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
+        <div className="flex-1">
+          <p className="text-sm font-semibold text-red-800 mb-1">
+            Impossible de charger votre signature de directeur
+          </p>
+          <p className="text-xs text-red-700 mb-2">{loadError}</p>
+          <button
+            type="button"
+            onClick={load}
+            className="text-xs font-semibold text-red-700 hover:text-red-900 underline"
+          >
+            Réessayer
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (notDirector || !state) {
     if (forceVisible) {
       return (
@@ -225,10 +257,6 @@ export default function DirectorSignatureSettings({
             : 'Aucune signature enregistrée pour ces niveaux'}
         </span>
       </div>
-
-      {loadError && (
-        <div className="p-3 rounded-md bg-red-50 border border-red-200 text-red-800 text-sm">{loadError}</div>
-      )}
 
       {/* Signature actuelle */}
       {current && !showDrawing && (

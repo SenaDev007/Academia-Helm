@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+// ⭐ 2026-12-08 — DocumentSealsService (SettingsModule) : signature + cachets
+//    du comptable / secrétaire-comptable sur les reçus d'achat Academia Shop
+import { SettingsModule } from '../settings/settings.module';
 import { CanteenService } from './services/canteen.service';
 import { TransportService } from './services/transport.service';
 import { LibraryService } from './services/library.service';
@@ -22,7 +25,7 @@ import { CanteenBusinessController } from './canteen-business.controller';
  *    par CommonModule) — pas besoin de le re-déclarer ici.
  */
 @Module({
-  imports: [],
+  imports: [SettingsModule],
   controllers: [ModulesComplementairesController, CanteenBusinessController],
   providers: [
     CanteenService,

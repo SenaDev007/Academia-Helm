@@ -108,6 +108,35 @@ function calculateDemiJourneesMois(month: number, year: number, holidays: string
   return total;
 }
 
+// ⭐ 2026-12-08 — Extraire les observations persistées du relevé annuel.
+// Source 1 : colonne dédiée monthly_summaries.observations (JSONB map
+// « month-year » → texte). Source 2 (filet, anciens enregistrements) :
+// champ observations embarqué dans chaque ligne de monthlyData.
+function extractObservations(summaryData: any): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!summaryData) return out;
+  try {
+    const raw = summaryData.observations;
+    if (raw) {
+      const map = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (map && typeof map === 'object') {
+        for (const [k, v] of Object.entries(map)) out[k] = String(v ?? '');
+      }
+    }
+  } catch { /* ignore */ }
+  try {
+    const rows = typeof summaryData.monthlyData === 'string'
+      ? JSON.parse(summaryData.monthlyData)
+      : (summaryData.monthlyData || []);
+    for (const d of rows) {
+      if (!d?.month || !d?.year) continue;
+      const key = `${d.month}-${d.year}`;
+      if (d.observations && out[key] === undefined) out[key] = String(d.observations);
+    }
+  } catch { /* ignore */ }
+  return out;
+}
+
 // ⭐ Calculer la date réelle pour une cellule (semaine, jour) du registre
 // Retourne { date: Date | null, inMonth: boolean, dateStr: string }
 // inMonth = false si le jour est hors du mois (à griser)
@@ -192,10 +221,25 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
   const [students, setStudents] = useState<any[]>([]);
   const [evaluation, setEvaluation] = useState<any>(null);
   const [summary, setSummary] = useState<any>(null);
+  // ⭐ 2026-12-08 — Observations ÉDITABLES du relevé annuel (demande
+  //    promoteur) : map « month-year » → texte, persistée dans la colonne
+  //    dédiée monthly_summaries.observations (survit au refresh).
+  const [observations, setObservations] = useState<Record<string, string>>({});
+  const [savingObservations, setSavingObservations] = useState(false);
 
   // ⭐ Signatures (comme dans le module RH — contrats)
   const [teacherSignature, setTeacherSignature] = useState<string | null>(null);
   const [directorSignature, setDirectorSignature] = useState<string | null>(null);
+  // ⭐ 2026-12-08 — SIGNATURES AUTOMATIQUES (demande promoteur) :
+  //    - officialSeals : nom + signature du directeur/directrice du niveau de
+  //      la classe (maternelle/primaire) + cachet, résolus côté serveur par la
+  //      MÊME chaîne que les bulletins (school_directors → tenant_stamps) —
+  //      ce qui a été paramétré dans « Ma signature de direction » apparaît
+  //      automatiquement, sans redessin.
+  //    - settingsTeacherSignature : signature de l'enseignant configurée dans
+  //      SON module Paramètres (« Ma signature numérique »).
+  const [officialSeals, setOfficialSeals] = useState<any>(null);
+  const [settingsTeacherSignature, setSettingsTeacherSignature] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -315,8 +359,14 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
         `/api/pedagogy-space/monthly-summaries?academicYearId=${academicYearId}&classId=${selectedClassId}`,
         { credentials: "include" }
       );
-      if (sumRes.ok) setSummary(await sumRes.json());
-      else setSummary(null);
+      if (sumRes.ok) {
+        const sumData = await sumRes.json();
+        setSummary(sumData);
+        setObservations(extractObservations(sumData));
+      } else {
+        setSummary(null);
+        setObservations({});
+      }
     } catch (e: any) {
       toast.error("Erreur", { description: e.message });
     } finally {
@@ -358,6 +408,40 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
       } catch { /* silent */ }
     })();
   }, []);
+
+  // ⭐ 2026-12-08 — Sceaux officiels du niveau de la classe : signature + nom
+  //    du directeur/directrice (paramétrés dans SON module Paramètres via
+  //    « Ma signature de direction ») + cachet de la maternelle ou du
+  //    primaire. Résolution identique aux bulletins (getDirectorSeals) →
+  //    affichage AUTOMATIQUE dans la section signature du registre.
+  useEffect(() => {
+    if (!selectedClassId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/pedagogy-space/class-official-seals?classId=${selectedClassId}`, { credentials: "include" });
+        const data = res.ok ? await res.json() : null;
+        if (!cancelled) setOfficialSeals(data);
+      } catch { if (!cancelled) setOfficialSeals(null); }
+    })();
+    return () => { cancelled = true; };
+  }, [selectedClassId]);
+
+  // ⭐ 2026-12-08 — Signature de l'enseignant connecté, configurée dans SON
+  //    module Paramètres (« Ma signature numérique ») : injectée
+  //    automatiquement dans la section signature (plus de redessin par mois).
+  useEffect(() => {
+    if (!user?.id) return;
+    (async () => {
+      try {
+        const res = await fetch(`/api/pedagogy-space/teacher-signature?userId=${user.id}`, { credentials: "include" });
+        if (res.ok) {
+          const data = await res.json();
+          setSettingsTeacherSignature(data.signatureUrl || null);
+        }
+      } catch { /* silencieux */ }
+    })();
+  }, [user?.id]);
 
   // ⭐ Quand les jours fériés changent, recalculer totalPresencesPossibles
   // et totalPresenceEffectif pour TOUS les élèves.
@@ -447,7 +531,10 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
         credentials: "include",
         body: JSON.stringify({
           studentsData: students,
-          demiJourneeMois: register.demiJourneeMois || 0,
+          // ⭐ FIX 2026-12-08 — persister la valeur CALENDAIRE recalculée
+          //    (avant : register.demiJourneeMois, gonflée par la synchro
+          //    appel journalier : demi-jours × élèves).
+          demiJourneeMois: demiJourneeMois || 0,
           presencePossibleMois: totalPoss,
           totalAbsencesMois: totalAbs,
           totalPresencesEffectivesMois: totalEff,
@@ -594,8 +681,13 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
     setRegister({ ...register, [field]: value });
   };
 
-  const refreshSummary = async () => {
-    if (!selectedClassId) return;
+  // ⭐ 2026-12-08 — RELEVÉ AUTOMATIQUE ET DYNAMIQUE (demande promoteur) :
+  //    recalcul serveur dès l'entrée dans l'onglet « Tableau de relevés
+  //    annuel » (mois de l'année scolaire déduits côté API, chaque ligne
+  //    recalculée depuis le registre du mois). Le bouton « Actualiser »
+  //    reste disponible (mode verbeux).
+  const refreshSummary = useCallback(async (silent = false) => {
+    if (!selectedClassId || !academicYearId) return;
     try {
       const res = await fetch("/api/pedagogy-space/monthly-summaries/refresh", {
         method: "POST",
@@ -603,12 +695,44 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
         credentials: "include",
         body: JSON.stringify({ academicYearId, classId: selectedClassId }),
       });
-      if (!res.ok) throw new Error();
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setSummary(data);
-      toast.success("✅ Tableau de relevés actualisé");
+      // Les observations saisies ne sont PAS écrasées : elles vivent dans la
+      // colonne dédiée et l'état local fait foi jusqu'à enregistrement.
+      if (!silent) toast.success("✅ Tableau de relevés actualisé");
+    } catch (e: any) {
+      if (!silent) toast.error("Erreur", { description: e.message });
+    }
+  }, [selectedClassId, academicYearId]);
+
+  // Auto-refresh silencieux à l'entrée de l'onglet (et au changement de classe)
+  useEffect(() => {
+    if (activeTab === "summary" && selectedClassId && academicYearId) {
+      refreshSummary(true);
+    }
+  }, [activeTab, selectedClassId, academicYearId, refreshSummary]);
+
+  // ⭐ 2026-12-08 — Observation ÉDITABLE par mois : enregistrée
+  //    automatiquement à la sortie du champ (PUT monthly-summaries/observations).
+  const saveObservations = async () => {
+    if (!selectedClassId || !academicYearId) return;
+    setSavingObservations(true);
+    try {
+      const res = await fetch("/api/pedagogy-space/monthly-summaries/observations", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ academicYearId, classId: selectedClassId, observations }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setSummary(data);
+      toast.success("✅ Observations enregistrées");
     } catch (e: any) {
       toast.error("Erreur", { description: e.message });
+    } finally {
+      setSavingObservations(false);
     }
   };
 
@@ -1094,24 +1218,50 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
             </div>
           </div>
 
-          {/* === Signatures (comme dans le module RH — contrats) === */}
+          {/* === Signatures (récupérées AUTOMATIQUEMENT — 2026-12-08) ===
+               Signature + cachet du directeur : paramétrés dans le module
+               Paramètres de la direction (« Ma signature de direction »),
+               résolus par niveau (maternelle/primaire) côté serveur.
+               Signature du titulaire : paramétrée dans le module Paramètres
+               de l'enseignant (« Ma signature numérique »).
+               Le dessin à la main reste possible en repli (persisté dans le
+               registre, prioritaire sur les signatures paramétrées). */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-6">
-            {/* Signature Directeur */}
+            {/* Signature Directeur (+ cachet automatiques) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-sm font-bold text-slate-800">Le Directeur / La Directrice</div>
-                  <div className="text-xs text-slate-500">{directorName || 'Nom du directeur'} — Signature et cachet</div>
+                  <div className="text-xs text-slate-500">
+                    {officialSeals?.directorName || directorName || 'Nom du directeur'} — Signature et cachet
+                    {officialSeals?.directorSignature && !directorSignature && (
+                      <span className="ml-2 inline-flex items-center px-1.5 py-0.5 bg-blue-100 text-blue-700 text-[10px] font-bold rounded">
+                        auto — Paramètres
+                      </span>
+                    )}
+                  </div>
                 </div>
-                {directorSignature && (
+                {(directorSignature || officialSeals?.directorSignature) && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-100 text-emerald-700 text-xs font-bold rounded-full">
                     <CheckCircle2 className="h-3 w-3" /> Signé
                   </span>
                 )}
               </div>
-              {directorSignature ? (
-                <div className="border-2 border-emerald-300 bg-emerald-50/30 rounded-xl p-2">
-                  <img src={directorSignature} alt="Signature Directeur" className="max-h-32 mx-auto" />
+              {(directorSignature || officialSeals?.directorSignature) ? (
+                <div className="border-2 border-emerald-300 bg-emerald-50/30 rounded-xl p-2 flex items-center justify-center gap-3">
+                  <img
+                    src={directorSignature || officialSeals?.directorSignature}
+                    alt="Signature Directeur"
+                    className="max-h-32"
+                  />
+                  {/* ⭐ Cachet de la maternelle / du primaire (automatique) */}
+                  {(officialSeals?.stampCircular || officialSeals?.stampRectangular) && (
+                    <img
+                      src={officialSeals.stampCircular || officialSeals.stampRectangular}
+                      alt="Cachet de l'établissement"
+                      className="max-h-28"
+                    />
+                  )}
                 </div>
               ) : (
                 <SignatureCanvas
@@ -1128,27 +1278,38 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
                   onClick={() => setDirectorSignature(null)}
                   className="text-xs text-red-500 hover:underline"
                 >
-                  Effacer la signature
+                  Effacer la signature dessinée (retour à la signature paramétrée)
                 </button>
               )}
             </div>
 
-            {/* Signature Titulaire */}
+            {/* Signature Titulaire (auto depuis Paramètres) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-sm font-bold text-slate-800">Le Titulaire de la classe</div>
-                  <div className="text-xs text-slate-500">{teacherName || 'Nom du titulaire'} — Signature</div>
+                  <div className="text-xs text-slate-500">
+                    {teacherName || 'Nom du titulaire'} — Signature
+                    {settingsTeacherSignature && !teacherSignature && (
+                      <span className="ml-2 inline-flex items-center px-1.5 py-0.5 bg-blue-100 text-blue-700 text-[10px] font-bold rounded">
+                        auto — Paramètres
+                      </span>
+                    )}
+                  </div>
                 </div>
-                {teacherSignature && (
+                {(teacherSignature || settingsTeacherSignature) && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-100 text-emerald-700 text-xs font-bold rounded-full">
                     <CheckCircle2 className="h-3 w-3" /> Signé
                   </span>
                 )}
               </div>
-              {teacherSignature ? (
+              {(teacherSignature || settingsTeacherSignature) ? (
                 <div className="border-2 border-emerald-300 bg-emerald-50/30 rounded-xl p-2">
-                  <img src={teacherSignature} alt="Signature Titulaire" className="max-h-32 mx-auto" />
+                  <img
+                    src={teacherSignature || settingsTeacherSignature || undefined}
+                    alt="Signature Titulaire"
+                    className="max-h-32 mx-auto"
+                  />
                 </div>
               ) : (
                 <SignatureCanvas
@@ -1165,7 +1326,7 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
                   onClick={() => setTeacherSignature(null)}
                   className="text-xs text-red-500 hover:underline"
                 >
-                  Effacer la signature
+                  Effacer la signature dessinée (retour à la signature paramétrée)
                 </button>
               )}
             </div>
@@ -1212,8 +1373,13 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
               <p className="text-sm text-slate-600 mt-1">
                 Classe : <strong>{selectedClass?.className || "—"}</strong>
               </p>
+              <p className="text-xs text-slate-400 mt-1">
+                Rempli automatiquement à partir des registres d'appel de chaque mois —
+                les observations se conservent à la sortie du champ.
+                {savingObservations && " Enregistrement…"}
+              </p>
             </div>
-            <button onClick={refreshSummary}
+            <button onClick={() => refreshSummary()}
               className="flex items-center gap-2 px-3 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm font-semibold">
               <RefreshCw className="h-4 w-4" />
               Actualiser
@@ -1246,47 +1412,75 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
                 </tr>
               </thead>
               <tbody>
-                {MONTHS.map(m => {
-                  const data = monthlyData.find(d => d.month === m.value);
+                {/* ⭐ 2026-12-08 — Les MOIS de l'année scolaire et les valeurs de
+                    chaque ligne viennent du serveur (refreshMonthlySummary) :
+                    colonne Mois automatique (startDate → endDate de l'année
+                    scolaire), chaque ligne recalculée depuis le registre du
+                    mois (demi-jours calendaires avec jours fériés déduits,
+                    totaux, % présences, élèves ≤ 4 / &gt; 4, imputables). */}
+                {monthlyData.map((d: any) => {
+                  const obsKey = `${d.month}-${d.year}`;
                   return (
-                    <tr key={m.value} className="hover:bg-slate-50">
-                      <td className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase">{m.label}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center">{data?.demiJoursClasse ?? "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center">{data?.totalElevesFrequentes ?? "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center">{data?.totalPresencesPossibles ?? "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center text-red-600">{data?.totalAbsences ?? "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center text-emerald-600">{data?.nombrePresences ?? "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center font-bold text-emerald-700">{data?.pourcentagePresences !== undefined ? `${data.pourcentagePresences}%` : "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center">{data?.nombreElevesJamaisManque ?? "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center">{data?.nombreElevesManquePlusDe4 ?? "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center">{data?.totalAbsencesImputables ?? "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-[10px] text-slate-500">{data?.observations || "—"}</td>
+                    <tr key={obsKey} className="hover:bg-slate-50">
+                      <td className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase whitespace-nowrap">
+                        {MONTH_NAMES[d.month] || d.month}{d.year ? ` ${d.year}` : ""}
+                      </td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{d.demiJoursClasse ?? "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{d.totalElevesFrequentes ?? "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{d.totalPresencesPossibles ?? "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center text-red-600">{d.totalAbsences ?? "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center text-emerald-600">{d.nombrePresences ?? "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center font-bold text-emerald-700">{d.pourcentagePresences != null ? `${d.pourcentagePresences}%` : "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{d.nombreElevesJamaisManque ?? "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{d.nombreElevesManquePlusDe4 ?? "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{d.totalAbsencesImputables ?? "—"}</td>
+                      <td className="border border-slate-300 px-1 py-1">
+                        <input
+                          type="text"
+                          value={observations[obsKey] ?? ""}
+                          onChange={(e) => setObservations(prev => ({ ...prev, [obsKey]: e.target.value }))}
+                          onBlur={saveObservations}
+                          placeholder="—"
+                          className="w-full min-w-[140px] px-2 py-1 text-xs bg-transparent hover:bg-slate-100 focus:bg-white border-0 rounded focus:ring-1 focus:ring-blue-300 focus:outline-none"
+                        />
+                      </td>
                     </tr>
                   );
                 })}
-                {/* Ligne moyenne générale */}
-                <tr className="bg-slate-100 font-bold">
-                  <td className="border border-slate-300 px-2 py-2 uppercase">Moyenne générale</td>
-                  <td className="border border-slate-300 px-2 py-2 text-center">{monthlyData.length > 0 ? (monthlyData.reduce((s, d) => s + (d.demiJoursClasse || 0), 0) / monthlyData.length).toFixed(1) : "—"}</td>
-                  <td className="border border-slate-300 px-2 py-2 text-center">{monthlyData.length > 0 ? (monthlyData.reduce((s, d) => s + (d.totalElevesFrequentes || 0), 0) / monthlyData.length).toFixed(0) : "—"}</td>
-                  <td className="border border-slate-300 px-2 py-2 text-center">{monthlyData.reduce((s, d) => s + (d.totalPresencesPossibles || 0), 0) || "—"}</td>
-                  <td className="border border-slate-300 px-2 py-2 text-center text-red-600">{monthlyData.reduce((s, d) => s + (d.totalAbsences || 0), 0) || "—"}</td>
-                  <td className="border border-slate-300 px-2 py-2 text-center text-emerald-600">{monthlyData.reduce((s, d) => s + (d.nombrePresences || 0), 0) || "—"}</td>
-                  <td className="border border-slate-300 px-2 py-2 text-center text-emerald-700">
-                    {monthlyData.length > 0 ? (monthlyData.reduce((s, d) => s + (d.pourcentagePresences || 0), 0) / monthlyData.length).toFixed(2) : "—"}%
-                  </td>
-                  <td className="border border-slate-300 px-2 py-2 text-center">{monthlyData.reduce((s, d) => s + (d.nombreElevesJamaisManque || 0), 0) || "—"}</td>
-                  <td className="border border-slate-300 px-2 py-2 text-center">{monthlyData.reduce((s, d) => s + (d.nombreElevesManquePlusDe4 || 0), 0) || "—"}</td>
-                  <td className="border border-slate-300 px-2 py-2 text-center">{monthlyData.reduce((s, d) => s + (d.totalAbsencesImputables || 0), 0) || "—"}</td>
-                  <td className="border border-slate-300 px-2 py-2 text-[10px] text-slate-500">Totaux annuels</td>
-                </tr>
+                {/* Ligne moyenne générale — ⭐ automatique, calculée sur les
+                    mois AVEC données (les mois sans registre ne tirent pas
+                    les moyennes vers le bas) */}
+                {(() => {
+                  const dataRows = monthlyData.filter((d: any) => d.hasData);
+                  const avg = (sel: (d: any) => number) =>
+                    dataRows.length > 0 ? (dataRows.reduce((s: number, d: any) => s + (sel(d) || 0), 0) / dataRows.length).toFixed(1) : "—";
+                  const sum = (sel: (d: any) => number) =>
+                    dataRows.reduce((s: number, d: any) => s + (sel(d) || 0), 0);
+                  return (
+                    <tr className="bg-slate-100 font-bold">
+                      <td className="border border-slate-300 px-2 py-2 uppercase">Moyenne générale</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{avg((d) => d.demiJoursClasse)}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{dataRows.length > 0 ? avg((d) => d.totalElevesFrequentes) : "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{sum((d) => d.totalPresencesPossibles) || "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center text-red-600">{sum((d) => d.totalAbsences) || "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center text-emerald-600">{sum((d) => d.nombrePresences) || "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center text-emerald-700">
+                        {dataRows.length > 0 ? (dataRows.reduce((s: number, d: any) => s + (d.pourcentagePresences || 0), 0) / dataRows.length).toFixed(2) : "—"}%
+                      </td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{sum((d) => d.nombreElevesJamaisManque) || "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{sum((d) => d.nombreElevesManquePlusDe4) || "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{sum((d) => d.totalAbsencesImputables) || "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-[10px] text-slate-500">Totaux annuels</td>
+                    </tr>
+                  );
+                })()}
               </tbody>
             </table>
           </div>
 
           {monthlyData.length === 0 && (
             <div className="text-center text-sm text-slate-500 py-6 italic">
-              Aucune donnée mensuelle disponible. Cliquez sur "Actualiser" pour recalculer à partir des registres d'appel existants.
+              Aucune donnée mensuelle disponible. Le tableau se remplit automatiquement dès qu'un registre d'appel existe pour un mois de l'année scolaire.
             </div>
           )}
         </div>

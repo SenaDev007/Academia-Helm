@@ -2237,6 +2237,30 @@ ${SCHOOL_FONTS_CSS}
     const pctP = totalPoss > 0 ? Math.round((totalEff / totalPoss) * 10000) / 100 : 0;
     const pctA = totalPoss > 0 ? Math.round((totalAbs / totalPoss) * 10000) / 100 : 0;
 
+    // ⭐ FIX 2026-12-08 — `demiJourneeMois` = demi-jours CALENDAIRES du mois
+    //    (jours fériés du registre déduits), PAS le total de la colonne
+    //    (demi-jours × élèves). Avant ce fix, la colonne stockée était gonflée
+    //    (ex: 44 × 12 élèves = 528) et le tableau de relevés annuel affichait
+    //    « Demi-jours de classe » faux. Le récapitulatif à l'écran n'utilise
+    //    pas cette colonne (le client recalcule) → aucun impact visuel ici.
+    const registerHolidays: string[] = (() => {
+      try {
+        const raw = (register as any)?.holidays;
+        if (Array.isArray(raw)) return raw;
+        if (typeof raw === 'string' && raw) return JSON.parse(raw);
+      } catch { /* ignore */ }
+      return [];
+    })();
+    let holidayDemiJournees = 0;
+    for (const h of registerHolidays) {
+      const hd = new Date(`${h}T12:00:00`);
+      if (Number.isNaN(hd.getTime()) || hd.getMonth() + 1 !== month || hd.getFullYear() !== year) continue;
+      const dow = hd.getDay();
+      if (dow < 1 || dow > 5) continue;
+      holidayDemiJournees += DEMI_JOURS_PAR_JOUR[dow] || 0;
+    }
+    const demiJourneesCalendaires = Math.max(0, totalDemiJourneesMois - holidayDemiJournees);
+
     // ⭐ 8. Sauvegarder le registre
     await this.prisma.$executeRawUnsafe(
       `UPDATE "attendance_registers"
@@ -2250,7 +2274,7 @@ ${SCHOOL_FONTS_CSS}
            "updatedAt" = NOW()
        WHERE "id" = $8`,
       JSON.stringify(studentsData),
-      totalPoss,
+      demiJourneesCalendaires,
       totalPoss,
       totalAbs,
       totalEff,
@@ -7779,8 +7803,8 @@ ${SCHOOL_FONTS_CSS}
     const id = crypto.randomUUID();
     await this.prisma.$executeRawUnsafe(
       `INSERT INTO "monthly_summaries"
-       ("id", "tenantId", "academicYearId", "classId", "monthlyData", "createdAt", "updatedAt")
-       VALUES ($1, $2, $3, $4, $5, NOW(), NOW())`,
+       ("id", "tenantId", "academicYearId", "classId", "monthlyData", "observations", "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, '{}'::jsonb, NOW(), NOW())`,
       id, tenantId, academicYearId, classId, JSON.stringify([]),
     );
 
@@ -7791,32 +7815,123 @@ ${SCHOOL_FONTS_CSS}
     return created[0];
   }
 
+  /**
+   * ⭐ 2026-12-08 — Demi-jours de classe CALENDAIRES côté serveur.
+   * Miroir exact de calculateDemiJourneesMois() du frontend
+   * (AttendanceRegisterTab) : Lun/Mar/Jeu/Ven = 2 demi-jours, Mer = 1,
+   * week-ends exclus, jours fériés du registre déduits.
+   * Indispensable : syncAttendanceToRegister persiste `demiJourneeMois` =
+   * demi-jours × nb élèves (total de la colonne) — la colonne « Demi-jours de
+   * classe » du relevé annuel était donc gonflée (ex: 44 × 12 élèves).
+   */
+  private computeCalendarDemiJournees(month: number, year: number, holidays: string[]): number {
+    const DEMI_JOURS: Record<number, number> = { 1: 2, 2: 2, 3: 1, 4: 2, 5: 2 };
+    const daysInMonth = new Date(year, month, 0).getDate();
+    let total = 0;
+    const holidaySet = new Set(holidays);
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dow = new Date(year, month - 1, day).getDay(); // 0=dim … 6=sam
+      if (dow < 1 || dow > 5) continue; // week-ends exclus
+      const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      if (holidaySet.has(dateStr)) continue; // jours fériés déduits
+      total += DEMI_JOURS[dow] || 0;
+    }
+    return total;
+  }
+
   /// Régénère le tableau de relevés mensuels annuel à partir des registres
   /// d'appel de tous les mois de l'année académique.
+  /// ⭐ 2026-12-08 (demande promoteur) — le tableau devient AUTOMATIQUE :
+  ///   1. La colonne Mois est dérivée de l'année scolaire (startDate →
+  ///      endDate) : chaque mois de l'année a sa ligne, même sans registre ;
+  ///   2. Chaque ligne est recalculée depuis le registre du mois
+  ///      (demi-jours calendaires, totaux, % présences, élèves ≤ 4 / > 4
+  ///      demi-jours manqués, absences imputables) ;
+  ///   3. Les observations saisies par l'enseignant (colonne `observations`
+  ///      JSONB, clé « month-year ») sont PRÉSERVÉES — plus de mapping sur
+  ///      rejectionReason écrasé à chaque refresh.
   async refreshMonthlySummary(
     tenantId: string,
     academicYearId: string,
     classId: string,
   ) {
-    // Récupérer tous les registres d'appel validés (ou tous) pour cette classe
+    // Récupérer tous les registres d'appel (tous statuts) pour cette classe
     const registers: any = await this.prisma.$queryRawUnsafe(
       `SELECT * FROM "attendance_registers"
        WHERE "tenantId" = $1 AND "academicYearId" = $2 AND "classId" = $3
        ORDER BY "year" ASC, "month" ASC`,
       tenantId, academicYearId, classId,
     );
+    const registerByMonthKey = new Map<string, any>();
+    for (const reg of registers) {
+      registerByMonthKey.set(`${reg.month}-${reg.year}`, reg);
+    }
+
+    // Mois de l'année scolaire (startDate → endDate) — la colonne Mois devient
+    // automatique : Sept 2025, Oct 2025 … Juil 2026 selon l'année scolaire.
+    const yearRow: any = await this.prisma.$queryRawUnsafe(
+      `SELECT "startDate", "endDate", "label" FROM "academic_years" WHERE "id" = $1 LIMIT 1`,
+      academicYearId,
+    ).catch(() => []);
+    const schoolYearMonths: Array<{ month: number; year: number }> = [];
+    if (yearRow?.[0]?.startDate && yearRow?.[0]?.endDate) {
+      const start = new Date(yearRow[0].startDate);
+      const end = new Date(yearRow[0].endDate);
+      const cur = new Date(start.getFullYear(), start.getMonth(), 1);
+      while (cur <= end) {
+        schoolYearMonths.push({ month: cur.getMonth() + 1, year: cur.getFullYear() });
+        cur.setMonth(cur.getMonth() + 1);
+      }
+    }
+    // Filet : année scolaire illisible → mois des registres existants
+    if (schoolYearMonths.length === 0) {
+      for (const reg of registers) schoolYearMonths.push({ month: reg.month, year: reg.year });
+    }
+
+    // Observations saisies (clé « month-year » → texte) — préservées
+    const summary = await this.getOrCreateMonthlySummary(tenantId, academicYearId, classId);
+    let savedObservations: Record<string, string> = {};
+    try {
+      const raw = summary.observations;
+      if (raw) {
+        savedObservations = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      }
+    } catch { savedObservations = {}; }
 
     const monthlyData: any[] = [];
-    for (const reg of registers) {
+    for (const { month, year } of schoolYearMonths) {
+      const reg = registerByMonthKey.get(`${month}-${year}`);
+      if (!reg) {
+        // Mois sans registre : ligne vide (les « — » s'affichent côté client)
+        monthlyData.push({
+          month, year, hasData: false,
+          demiJoursClasse: null,
+          totalElevesFrequentes: null,
+          totalPresencesPossibles: null,
+          totalAbsences: null,
+          nombrePresences: null,
+          pourcentagePresences: null,
+          nombreElevesJamaisManque: null,
+          nombreElevesManquePlusDe4: null,
+          totalAbsencesImputables: null,
+          observations: savedObservations[`${month}-${year}`] ?? null,
+        });
+        continue;
+      }
       const studentsData = typeof reg.studentsData === 'string'
         ? JSON.parse(reg.studentsData)
         : (reg.studentsData || []);
-      const stats = this.computeAttendanceStats(studentsData, reg.demiJourneeMois || 0);
+      const holidays: string[] = Array.isArray(reg.holidays)
+        ? reg.holidays
+        : (typeof reg.holidays === 'string' && reg.holidays ? JSON.parse(reg.holidays) : []);
+      // ⭐ Demi-jours de classe = valeur CALENDAIRE (registres anciens :
+      //    colonne gonflée demi-jours × élèves) — recalcul systématique.
+      const demiJoursClasse = this.computeCalendarDemiJournees(month, year, holidays);
+      const stats = this.computeAttendanceStats(studentsData, demiJoursClasse);
 
       monthlyData.push({
-        month: reg.month,
-        year: reg.year,
-        demiJoursClasse: reg.demiJourneeMois,
+        month, year, hasData: true,
+        demiJoursClasse,
         totalElevesFrequentes: studentsData.length,
         totalPresencesPossibles: stats.presencePossibleMois,
         totalAbsences: stats.totalAbsencesMois,
@@ -7825,12 +7940,11 @@ ${SCHOOL_FONTS_CSS}
         nombreElevesJamaisManque: stats.nombreElevesJamaisManque,
         nombreElevesManquePlusDe4: stats.nombreElevesManquePlusDe4,
         totalAbsencesImputables: stats.totalAbsencesImputables,
-        observations: reg.rejectionReason || null,
+        observations: savedObservations[`${month}-${year}`] ?? null,
       });
     }
 
-    // Upsert dans monthly_summaries
-    const summary = await this.getOrCreateMonthlySummary(tenantId, academicYearId, classId);
+    // Upsert dans monthly_summaries (observations NON touchées ici)
     await this.prisma.$executeRawUnsafe(
       `UPDATE "monthly_summaries"
        SET "monthlyData" = $1::jsonb, "updatedAt" = NOW()
@@ -7843,6 +7957,72 @@ ${SCHOOL_FONTS_CSS}
       summary.id,
     );
     return updated[0];
+  }
+
+  /// ⭐ 2026-12-08 — Colonne Observation du relevé annuel ÉDITABLE.
+  /// Persiste la map « month-year » → texte dans monthly_summaries.observations
+  /// (JSONB) en fusionnant avec l'existant ; le refresh ne l'écrase plus.
+  async updateMonthlySummaryObservations(
+    tenantId: string,
+    academicYearId: string,
+    classId: string,
+    observations: Record<string, string>,
+  ) {
+    const summary = await this.getOrCreateMonthlySummary(tenantId, academicYearId, classId);
+    let merged: Record<string, string> = {};
+    try {
+      const raw = summary.observations;
+      if (raw) merged = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    } catch { merged = {}; }
+    for (const [key, value] of Object.entries(observations || {})) {
+      const text = String(value ?? '').trim();
+      if (text) merged[key] = text;
+      else delete merged[key]; // champ vidé → observation supprimée
+    }
+    await this.prisma.$executeRawUnsafe(
+      `UPDATE "monthly_summaries"
+       SET "observations" = $1::jsonb, "updatedAt" = NOW()
+       WHERE "id" = $2`,
+      JSON.stringify(merged), summary.id,
+    );
+    const updated: any = await this.prisma.$queryRawUnsafe(
+      `SELECT * FROM "monthly_summaries" WHERE "id" = $1`,
+      summary.id,
+    );
+    return updated[0];
+  }
+
+  /// ⭐ 2026-12-08 — Sceaux officiels d'une classe pour le REGISTRE D'APPEL :
+  /// nom + signature du directeur/directrice du niveau (maternelle/primaire)
+  /// et cachet — MÊME résolution que les bulletins (getDirectorSeals :
+  /// school_directors niveau+langue → repli affectations scopées par niveau →
+  /// cachets nominatifs/institutionnel), pour que la section signature du
+  /// registre récupère AUTOMATIQUEMENT ce qui a été paramétré dans
+  /// Paramètres > Identité (Ma signature de direction) sans re-dessin.
+  async getClassOfficialSeals(tenantId: string, classId: string) {
+    const rows: any = await this.prisma.$queryRawUnsafe(
+      `SELECT c."id", c."name", c."schoolLevelId", sl."code" AS "schoolLevelCode", sl."name" AS "schoolLevelName"
+       FROM "classes" c
+       LEFT JOIN "school_levels" sl ON sl."id" = c."schoolLevelId"
+       WHERE c."id" = $1 AND c."tenantId" = $2 LIMIT 1`,
+      classId, tenantId,
+    );
+    if (!rows?.[0]) {
+      throw new NotFoundException('Classe introuvable');
+    }
+    const cls = rows[0];
+    const seals = await this.documentSealsService.getDirectorSeals(tenantId, cls.schoolLevelId ?? null);
+    return {
+      classId: cls.id,
+      className: cls.name,
+      schoolLevelCode: cls.schoolLevelCode ?? null,
+      schoolLevelName: cls.schoolLevelName ?? null,
+      directorName: seals.holderName ?? null,
+      directorRole: seals.holderRole ?? null,
+      directorSignature: seals.signatureDataUrl ?? null,
+      stampCircular: seals.nominativeCircularDataUrl ?? seals.institutionalCircularDataUrl ?? null,
+      stampRectangular: seals.nominativeRectangularDataUrl ?? null,
+    };
   }
 
   // ===========================================================================

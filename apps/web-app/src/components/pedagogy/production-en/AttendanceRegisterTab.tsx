@@ -108,6 +108,35 @@ function calculateDemiJourneesMois(month: number, year: number, holidays: string
   return total;
 }
 
+// ⭐ 2026-12-08 — Extract persisted observations of the annual summary table.
+// Source 1: dedicated monthly_summaries.observations column (JSONB map
+// "month-year" → text). Source 2 (safety net, old records): observations
+// field embedded in each monthlyData row.
+function extractObservations(summaryData: any): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!summaryData) return out;
+  try {
+    const raw = summaryData.observations;
+    if (raw) {
+      const map = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (map && typeof map === 'object') {
+        for (const [k, v] of Object.entries(map)) out[k] = String(v ?? '');
+      }
+    }
+  } catch { /* ignore */ }
+  try {
+    const rows = typeof summaryData.monthlyData === 'string'
+      ? JSON.parse(summaryData.monthlyData)
+      : (summaryData.monthlyData || []);
+    for (const d of rows) {
+      if (!d?.month || !d?.year) continue;
+      const key = `${d.month}-${d.year}`;
+      if (d.observations && out[key] === undefined) out[key] = String(d.observations);
+    }
+  } catch { /* ignore */ }
+  return out;
+}
+
 // ⭐ Calculer la date réelle pour une cellule (semaine, jour) du registre
 // Retourne { date: Date | null, inMonth: boolean, dateStr: string }
 // inMonth = false si le jour est hors du mois (à griser)
@@ -192,10 +221,23 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
   const [students, setStudents] = useState<any[]>([]);
   const [evaluation, setEvaluation] = useState<any>(null);
   const [summary, setSummary] = useState<any>(null);
+  // ⭐ 2026-12-08 — EDITABLE observations of the annual summary table:
+  //    "month-year" → text map, persisted in the dedicated
+  //    monthly_summaries.observations column (survives refresh).
+  const [observations, setObservations] = useState<Record<string, string>>({});
+  const [savingObservations, setSavingObservations] = useState(false);
 
   // ⭐ Signatures (comme dans le module RH — contrats)
   const [teacherSignature, setTeacherSignature] = useState<string | null>(null);
   const [directorSignature, setDirectorSignature] = useState<string | null>(null);
+  // ⭐ 2026-12-08 — AUTOMATIC signatures (promoter request):
+  //    - officialSeals: name + signature of the director of the class level
+  //      (nursery/primary) + stamp, resolved server-side through the SAME
+  //      chain as report cards (school_directors → tenant_stamps).
+  //    - settingsTeacherSignature: teacher's signature configured in THEIR
+  //      Settings module ("Ma signature numérique").
+  const [officialSeals, setOfficialSeals] = useState<any>(null);
+  const [settingsTeacherSignature, setSettingsTeacherSignature] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -313,8 +355,14 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
         `/api/pedagogy-space/monthly-summaries?academicYearId=${academicYearId}&classId=${selectedClassId}`,
         { credentials: "include" }
       );
-      if (sumRes.ok) setSummary(await sumRes.json());
-      else setSummary(null);
+      if (sumRes.ok) {
+        const sumData = await sumRes.json();
+        setSummary(sumData);
+        setObservations(extractObservations(sumData));
+      } else {
+        setSummary(null);
+        setObservations({});
+      }
     } catch (e: any) {
       toast.error("Error", { description: e.message });
     } finally {
@@ -356,6 +404,38 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
       } catch { /* silent */ }
     })();
   }, []);
+
+  // ⭐ 2026-12-08 — Official seals of the class level: signature + name of the
+  //    director (configured in THEIR Settings via "Ma signature de
+  //    direction") + nursery/primary stamp. Same resolution as report cards
+  //    (getDirectorSeals) → automatic display in the register signature area.
+  useEffect(() => {
+    if (!selectedClassId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/pedagogy-space/class-official-seals?classId=${selectedClassId}`, { credentials: "include" });
+        const data = res.ok ? await res.json() : null;
+        if (!cancelled) setOfficialSeals(data);
+      } catch { if (!cancelled) setOfficialSeals(null); }
+    })();
+    return () => { cancelled = true; };
+  }, [selectedClassId]);
+
+  // ⭐ 2026-12-08 — Connected teacher's signature configured in THEIR Settings
+  //    module: automatically injected in the signature area (no re-drawing).
+  useEffect(() => {
+    if (!user?.id) return;
+    (async () => {
+      try {
+        const res = await fetch(`/api/pedagogy-space/teacher-signature?userId=${user.id}`, { credentials: "include" });
+        if (res.ok) {
+          const data = await res.json();
+          setSettingsTeacherSignature(data.signatureUrl || null);
+        }
+      } catch { /* silent */ }
+    })();
+  }, [user?.id]);
 
   // ⭐ Quand les jours fériés changent, recalculer totalPresencesPossibles
   // et totalPresenceHeadcount pour TOUS les élèves.
@@ -445,7 +525,10 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
         credentials: "include",
         body: JSON.stringify({
           studentsData: students,
-          demiJourneeMois: register.demiJourneeMois || 0,
+          // ⭐ FIX 2026-12-08 — persist the recalculated CALENDAR value
+          //    (before: register.demiJourneeMois, inflated by the daily
+          //    attendance sync: half-days × students).
+          demiJourneeMois: demiJourneeMois || 0,
           presencePossibleMois: totalPoss,
           totalAbsencesMois: totalAbs,
           totalPresencesEffectivesMois: totalEff,
@@ -592,8 +675,12 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
     setRegister({ ...register, [field]: value });
   };
 
-  const refreshSummary = async () => {
-    if (!selectedClassId) return;
+  // ⭐ 2026-12-08 — AUTOMATIC AND DYNAMIC summary (promoter request):
+  //    server recompute as soon as the "Annual monthly summary" tab is opened
+  //    (school-year months derived API-side, each row recomputed from that
+  //    month's register). The "Refresh" button stays (verbose mode).
+  const refreshSummary = useCallback(async (silent = false) => {
+    if (!selectedClassId || !academicYearId) return;
     try {
       const res = await fetch("/api/pedagogy-space/monthly-summaries/refresh", {
         method: "POST",
@@ -601,12 +688,44 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
         credentials: "include",
         body: JSON.stringify({ academicYearId, classId: selectedClassId }),
       });
-      if (!res.ok) throw new Error();
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setSummary(data);
-      toast.success("✅ Summary table refreshed");
+      // Typed observations are NOT overwritten: they live in the dedicated
+      // column and the local state is authoritative until saved.
+      if (!silent) toast.success("✅ Summary table refreshed");
+    } catch (e: any) {
+      if (!silent) toast.error("Error", { description: e.message });
+    }
+  }, [selectedClassId, academicYearId]);
+
+  // Silent auto-refresh when entering the tab (and on class change)
+  useEffect(() => {
+    if (activeTab === "summary" && selectedClassId && academicYearId) {
+      refreshSummary(true);
+    }
+  }, [activeTab, selectedClassId, academicYearId, refreshSummary]);
+
+  // ⭐ 2026-12-08 — EDITABLE per-month observation: saved automatically on
+  //    blur (PUT monthly-summaries/observations).
+  const saveObservations = async () => {
+    if (!selectedClassId || !academicYearId) return;
+    setSavingObservations(true);
+    try {
+      const res = await fetch("/api/pedagogy-space/monthly-summaries/observations", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ academicYearId, classId: selectedClassId, observations }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setSummary(data);
+      toast.success("✅ Observations saved");
     } catch (e: any) {
       toast.error("Error", { description: e.message });
+    } finally {
+      setSavingObservations(false);
     }
   };
 
@@ -1084,17 +1203,36 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-sm font-bold text-slate-800">The Director</div>
-                  <div className="text-xs text-slate-500">{directorName || 'Director\'s name'} — Signature and stamp</div>
+                  <div className="text-xs text-slate-500">
+                    {officialSeals?.directorName || directorName || 'Director\'s name'} — Signature and stamp
+                    {officialSeals?.directorSignature && !directorSignature && (
+                      <span className="ml-2 inline-flex items-center px-1.5 py-0.5 bg-blue-100 text-blue-700 text-[10px] font-bold rounded">
+                        auto — Settings
+                      </span>
+                    )}
+                  </div>
                 </div>
-                {directorSignature && (
+                {(directorSignature || officialSeals?.directorSignature) && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-100 text-emerald-700 text-xs font-bold rounded-full">
                     <CheckCircle2 className="h-3 w-3" /> Signed
                   </span>
                 )}
               </div>
-              {directorSignature ? (
-                <div className="border-2 border-emerald-300 bg-emerald-50/30 rounded-xl p-2">
-                  <img src={directorSignature} alt="Director signature" className="max-h-32 mx-auto" />
+              {(directorSignature || officialSeals?.directorSignature) ? (
+                <div className="border-2 border-emerald-300 bg-emerald-50/30 rounded-xl p-2 flex items-center justify-center gap-3">
+                  <img
+                    src={directorSignature || officialSeals?.directorSignature}
+                    alt="Director signature"
+                    className="max-h-32"
+                  />
+                  {/* ⭐ Nursery / primary stamp (automatic) */}
+                  {(officialSeals?.stampCircular || officialSeals?.stampRectangular) && (
+                    <img
+                      src={officialSeals.stampCircular || officialSeals.stampRectangular}
+                      alt="School stamp"
+                      className="max-h-28"
+                    />
+                  )}
                 </div>
               ) : (
                 <SignatureCanvas
@@ -1111,7 +1249,7 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
                   onClick={() => setDirectorSignature(null)}
                   className="text-xs text-red-500 hover:underline"
                 >
-                  Clear signature
+                  Clear drawn signature (revert to configured signature)
                 </button>
               )}
             </div>
@@ -1121,17 +1259,28 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-sm font-bold text-slate-800">The Class Teacher</div>
-                  <div className="text-xs text-slate-500">{teacherName || 'Teacher\'s name'} — Signature</div>
+                  <div className="text-xs text-slate-500">
+                    {teacherName || 'Teacher\'s name'} — Signature
+                    {settingsTeacherSignature && !teacherSignature && (
+                      <span className="ml-2 inline-flex items-center px-1.5 py-0.5 bg-blue-100 text-blue-700 text-[10px] font-bold rounded">
+                        auto — Settings
+                      </span>
+                    )}
+                  </div>
                 </div>
-                {teacherSignature && (
+                {(teacherSignature || settingsTeacherSignature) && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-100 text-emerald-700 text-xs font-bold rounded-full">
                     <CheckCircle2 className="h-3 w-3" /> Signed
                   </span>
                 )}
               </div>
-              {teacherSignature ? (
+              {(teacherSignature || settingsTeacherSignature) ? (
                 <div className="border-2 border-emerald-300 bg-emerald-50/30 rounded-xl p-2">
-                  <img src={teacherSignature} alt="Teacher signature" className="max-h-32 mx-auto" />
+                  <img
+                    src={teacherSignature || settingsTeacherSignature || undefined}
+                    alt="Teacher signature"
+                    className="max-h-32 mx-auto"
+                  />
                 </div>
               ) : (
                 <SignatureCanvas
@@ -1148,7 +1297,7 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
                   onClick={() => setTeacherSignature(null)}
                   className="text-xs text-red-500 hover:underline"
                 >
-                  Clear signature
+                  Clear drawn signature (revert to configured signature)
                 </button>
               )}
             </div>
@@ -1192,8 +1341,13 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
               <p className="text-sm text-slate-600 mt-1">
                 Class: <strong>{translateClassName(selectedClass?.className) || "—"}</strong>
               </p>
+              <p className="text-xs text-slate-400 mt-1">
+                Filled automatically from each month's attendance register —
+                observations are saved when leaving the field.
+                {savingObservations && " Saving…"}
+              </p>
             </div>
-            <button onClick={refreshSummary}
+            <button onClick={() => refreshSummary()}
               className="flex items-center gap-2 px-3 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm font-semibold">
               <RefreshCw className="h-4 w-4" />
               Refresh
@@ -1226,47 +1380,75 @@ export function AttendanceRegisterTab({ tenantId, academicYearId, teacherId }: A
                 </tr>
               </thead>
               <tbody>
-                {MONTHS.map(m => {
-                  const data = monthlyData.find(d => d.month === m.value);
+                {/* ⭐ 2026-12-08 — School-year months and row values come from
+                    the server (refreshMonthlySummary): automatic Month column
+                    (academic year startDate → endDate), each row recomputed
+                    from that month's register (calendar half-days with public
+                    holidays deducted, totals, % presences, ≤ 4 / > 4 students,
+                    attributable absences). */}
+                {monthlyData.map((d: any) => {
+                  const obsKey = `${d.month}-${d.year}`;
                   return (
-                    <tr key={m.value} className="hover:bg-slate-50">
-                      <td className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase">{m.label}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center">{data?.demiDaysClass ?? "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center">{data?.totalElevesFrequentes ?? "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center">{data?.totalPresencesPossibles ?? "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center text-red-600">{data?.totalAbsences ?? "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center text-emerald-600">{data?.nombrePresences ?? "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center font-bold text-emerald-700">{data?.pourcentagePresences !== undefined ? `${data.pourcentagePresences}%` : "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center">{data?.nombreElevesJamaisManque ?? "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center">{data?.nombreElevesManquePlusDe4 ?? "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-center">{data?.totalAbsencesImputables ?? "—"}</td>
-                      <td className="border border-slate-300 px-2 py-2 text-[10px] text-slate-500">{data?.observations || "—"}</td>
+                    <tr key={obsKey} className="hover:bg-slate-50">
+                      <td className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase whitespace-nowrap">
+                        {MONTH_NAMES[d.month] || d.month}{d.year ? ` ${d.year}` : ""}
+                      </td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{d.demiJoursClasse ?? "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{d.totalElevesFrequentes ?? "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{d.totalPresencesPossibles ?? "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center text-red-600">{d.totalAbsences ?? "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center text-emerald-600">{d.nombrePresences ?? "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center font-bold text-emerald-700">{d.pourcentagePresences != null ? `${d.pourcentagePresences}%` : "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{d.nombreElevesJamaisManque ?? "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{d.nombreElevesManquePlusDe4 ?? "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{d.totalAbsencesImputables ?? "—"}</td>
+                      <td className="border border-slate-300 px-1 py-1">
+                        <input
+                          type="text"
+                          value={observations[obsKey] ?? ""}
+                          onChange={(e) => setObservations(prev => ({ ...prev, [obsKey]: e.target.value }))}
+                          onBlur={saveObservations}
+                          placeholder="—"
+                          className="w-full min-w-[140px] px-2 py-1 text-xs bg-transparent hover:bg-slate-100 focus:bg-white border-0 rounded focus:ring-1 focus:ring-blue-300 focus:outline-none"
+                        />
+                      </td>
                     </tr>
                   );
                 })}
-                {/* General average row */}
-                <tr className="bg-slate-100 font-bold">
-                  <td className="border border-slate-300 px-2 py-2 uppercase">General average</td>
-                  <td className="border border-slate-300 px-2 py-2 text-center">{monthlyData.length > 0 ? (monthlyData.reduce((s, d) => s + (d.demiDaysClass || 0), 0) / monthlyData.length).toFixed(1) : "—"}</td>
-                  <td className="border border-slate-300 px-2 py-2 text-center">{monthlyData.length > 0 ? (monthlyData.reduce((s, d) => s + (d.totalElevesFrequentes || 0), 0) / monthlyData.length).toFixed(0) : "—"}</td>
-                  <td className="border border-slate-300 px-2 py-2 text-center">{monthlyData.reduce((s, d) => s + (d.totalPresencesPossibles || 0), 0) || "—"}</td>
-                  <td className="border border-slate-300 px-2 py-2 text-center text-red-600">{monthlyData.reduce((s, d) => s + (d.totalAbsences || 0), 0) || "—"}</td>
-                  <td className="border border-slate-300 px-2 py-2 text-center text-emerald-600">{monthlyData.reduce((s, d) => s + (d.nombrePresences || 0), 0) || "—"}</td>
-                  <td className="border border-slate-300 px-2 py-2 text-center text-emerald-700">
-                    {monthlyData.length > 0 ? (monthlyData.reduce((s, d) => s + (d.pourcentagePresences || 0), 0) / monthlyData.length).toFixed(2) : "—"}%
-                  </td>
-                  <td className="border border-slate-300 px-2 py-2 text-center">{monthlyData.reduce((s, d) => s + (d.nombreElevesJamaisManque || 0), 0) || "—"}</td>
-                  <td className="border border-slate-300 px-2 py-2 text-center">{monthlyData.reduce((s, d) => s + (d.nombreElevesManquePlusDe4 || 0), 0) || "—"}</td>
-                  <td className="border border-slate-300 px-2 py-2 text-center">{monthlyData.reduce((s, d) => s + (d.totalAbsencesImputables || 0), 0) || "—"}</td>
-                  <td className="border border-slate-300 px-2 py-2 text-[10px] text-slate-500">Annual totals</td>
-                </tr>
+                {/* General average row — ⭐ automatic, computed over months
+                    WITH data only (months without a register don't drag the
+                    averages down) */}
+                {(() => {
+                  const dataRows = monthlyData.filter((d: any) => d.hasData);
+                  const avg = (sel: (d: any) => number) =>
+                    dataRows.length > 0 ? (dataRows.reduce((s: number, d: any) => s + (sel(d) || 0), 0) / dataRows.length).toFixed(1) : "—";
+                  const sum = (sel: (d: any) => number) =>
+                    dataRows.reduce((s: number, d: any) => s + (sel(d) || 0), 0);
+                  return (
+                    <tr className="bg-slate-100 font-bold">
+                      <td className="border border-slate-300 px-2 py-2 uppercase">General average</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{avg((d) => d.demiJoursClasse)}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{dataRows.length > 0 ? avg((d) => d.totalElevesFrequentes) : "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{sum((d) => d.totalPresencesPossibles) || "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center text-red-600">{sum((d) => d.totalAbsences) || "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center text-emerald-600">{sum((d) => d.nombrePresences) || "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center text-emerald-700">
+                        {dataRows.length > 0 ? (dataRows.reduce((s: number, d: any) => s + (d.pourcentagePresences || 0), 0) / dataRows.length).toFixed(2) : "—"}%
+                      </td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{sum((d) => d.nombreElevesJamaisManque) || "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{sum((d) => d.nombreElevesManquePlusDe4) || "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-center">{sum((d) => d.totalAbsencesImputables) || "—"}</td>
+                      <td className="border border-slate-300 px-2 py-2 text-[10px] text-slate-500">Annual totals</td>
+                    </tr>
+                  );
+                })()}
               </tbody>
             </table>
           </div>
 
           {monthlyData.length === 0 && (
             <div className="text-center text-sm text-slate-500 py-6 italic">
-              No monthly data available. Click "Refresh" to recalculate from existing attendance registers.
+              No monthly data available. The table fills automatically as soon as an attendance register exists for a school-year month.
             </div>
           )}
         </div>

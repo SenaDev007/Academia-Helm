@@ -156,10 +156,24 @@ export class StaffAdminAssignmentController {
     //    list() et un promoteur cumulant « Directeur » pouvait exposer
     //    adminRole=DIRECTEUR ici → la sidebar masquait Finance et RH
     //    (hasModuleAccess ROLE_MODULES[DIRECTEUR] sans 'finance'/'hr').
+    // ⭐ FIX 2026-12-08 (double casquette promoteur + directeur) — DEUXIÈME voie
+    //    de détection : le rôle du COMPTE connecté (users.role). Un promoteur
+    //    cumulant la direction peut n'avoir AUCUNE affectation PROMOTEUR (sa
+    //    casquette promoteur ne vit que dans users.role) → l'ancien code
+    //    retournait assignments[0].adminRole = DIRECTEUR et la sidebar masquait
+    //    Finance, RH, Helm Connect, Site Institutionnel ET Paramètres. La
+    //    fonction promoteur PRIME : users.role promoteur ⇒ adminRole PROMOTEUR,
+    //    quelles que soient les affectations de direction cumulées.
+    const LEVEL_SUFFIX_RE = /_(MAT_PRI|MATERNELLE|PRIMAIRE|SECONDAIRE|MAT|PRI|SEC|GEN|EN)$/;
+    const userBaseRole = String(user?.role || '').replace(LEVEL_SUFFIX_RE, '').toUpperCase();
+    const isPromoteurUser = ['PROMOTEUR', 'PROMOTER', 'SCHOOL_OWNER'].includes(userBaseRole);
     const assignmentsAdminRoles = assignments.map((a: any) => String(a.adminRole || '').toUpperCase());
-    const adminRole = assignmentsAdminRoles.includes('PROMOTEUR') || assignmentsAdminRoles.includes('PROMOTER')
-      ? 'PROMOTEUR'
-      : assignments[0].adminRole;
+    const adminRole =
+      isPromoteurUser ||
+      assignmentsAdminRoles.includes('PROMOTEUR') ||
+      assignmentsAdminRoles.includes('PROMOTER')
+        ? 'PROMOTEUR'
+        : assignments[0].adminRole;
 
     // Résoudre les niveaux scolaires
     const schoolLevelCodes = await this.service.resolveAdminLevelsForStaff(tenantId, staff.id);

@@ -268,6 +268,18 @@ export class AuthService {
         );
       }
 
+      // ⭐ FIX 2026-12-08 (double casquette promoteur) — AUTO-RÉPARATION du
+      //    rôle : des versions antérieures pouvaient avoir raboté users.role
+      //    d'un promoteur vers un poste de direction (DIRECTEUR[_NIVEAU]) via
+      //    l'agrégation ADMIN_ROLE_PRIORITY. Le hotfix 2026-12-07 empêche les
+      //    nouvelles régressions mais ne répare PAS les lignes déjà corrompues.
+      //    À chaque login, si une affectation admin PROMOTEUR active existe
+      //    pour ce compte, users.role est restauré à PROMOTEUR (fonction
+      //    promoteur PRIME) et le rôle réparé part DANS la session — le
+      //    promoteur récupère tous ses modules dès cette connexion, sans
+      //    deuxième reconnexion. Best-effort : ne JAMAIS bloquer le login.
+      user = await this.reconcilePromoteurRole(user);
+
     // Vérifier si l'utilisateur est PLATFORM_OWNER
     const isOwner = this.isPlatformOwner(user);
 
@@ -1028,6 +1040,71 @@ export class AuthService {
     if (platformOwnerEmail && user.email === platformOwnerEmail) return true;
     if (user.role === 'PLATFORM_OWNER' || user.role === 'SUPER_ADMIN') return true;
     return false;
+  }
+
+  /**
+   * ⭐ FIX 2026-12-08 (double casquette promoteur) — AUTO-RÉPARATION du rôle
+   * promoteur au login.
+   *
+   * Historique : l'agrégation de rôles (ADMIN_ROLE_PRIORITY) a, dans des
+   * versions antérieures, raboté users.role de promoteurs cumulant un poste de
+   * direction vers DIRECTEUR[_NIVEAU] (à la création/régénération
+   * d'identifiants RH ou à la modification d'une affectation). Le hotfix
+   * 2026-12-07 (PROMOTEUR priorité 1 + garde PROTECTED_ROLES) empêche les
+   * NOUVELLES régressions mais n'a réparé AUCUNE ligne déjà corrompue en base.
+   *
+   * Cette méthode, appelée au login APRÈS vérification du mot de passe :
+   *   1. Ne touche pas aux comptes déjà promoteur ni aux rôles plateforme ;
+   *   2. Cherche une affectation admin PROMOTEUR/PROMOTER/SCHOOL_OWNER active
+   *      liée au compte (Staff par tenantId+email → staff_admin_assignments) ;
+   *   3. Si trouvée et users.role différent → UPDATE users.role='PROMOTEUR' et
+   *      renvoie l'objet user corrigé, pour que le JWT/la session créés par
+   *      CE login portent déjà le rôle réparé (une seule reconnexion suffit).
+   *
+   * Best-effort : toute erreur est loguée et ignorée — jamais de blocage.
+   */
+  private async reconcilePromoteurRole(user: any): Promise<any> {
+    try {
+      const role = String(user?.role || '');
+      if (!role) return user;
+      // Rôle de base sans suffixe de niveau (PROMOTEUR_MAT_PRI → PROMOTEUR)
+      const baseRole = role.replace(/_(MAT_PRI|MATERNELLE|PRIMAIRE|SECONDAIRE|MAT|PRI|SEC|GEN|EN)$/, '').toUpperCase();
+      // Déjà promoteur, ou rôle plateforme/protégé → rien à faire
+      if (
+        ['PROMOTEUR', 'PROMOTER', 'SCHOOL_OWNER',
+         'PLATFORM_OWNER', 'PLATFORM_ADMIN', 'PLATFORM_SUPER_ADMIN', 'SUPER_ADMIN'].includes(baseRole)
+      ) {
+        return user;
+      }
+      if (!user.tenantId || !user.email) return user;
+
+      const staff = await this.prisma.staff.findFirst({
+        where: { tenantId: user.tenantId, email: user.email },
+        select: { id: true },
+      });
+      if (!staff) return user;
+
+      const promoteurAssignment = await this.prisma.staffAdminAssignment.findFirst({
+        where: {
+          tenantId: user.tenantId,
+          staffId: staff.id,
+          isActive: true,
+          adminRole: { in: ['PROMOTEUR', 'PROMOTER', 'SCHOOL_OWNER'], mode: 'insensitive' },
+        },
+        select: { id: true },
+      });
+      if (!promoteurAssignment) return user;
+
+      await this.prisma.user.update({ where: { id: user.id }, data: { role: 'PROMOTEUR' } });
+      this.logger.warn(
+        `reconcilePromoteurRole: users.role restauré PROMOTEUR (était '${role}') pour ${user.email} ` +
+        `(affectation promoteur ${promoteurAssignment.id}) — double casquette : la fonction promoteur prime.`,
+      );
+      return { ...user, role: 'PROMOTEUR' };
+    } catch (error) {
+      this.logger.error(`reconcilePromoteurRole: échec best-effort (${error?.message}) — login poursuivi sans réparation`);
+      return user;
+    }
   }
 
   /** Rôle exposé dans le JWT et les réponses API (évite SUPER_DIRECTOR pour le compte dev owner) */

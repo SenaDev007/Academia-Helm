@@ -1045,6 +1045,9 @@ async function bootstrap() {
       `ALTER TABLE "school_whatsapp_subscriptions" ADD COLUMN IF NOT EXISTS "trial_sends_remaining" INTEGER NOT NULL DEFAULT 0`,
       // ⭐ LOT 225 (RH) — « Directeur des Études » devient « Directeur »
       `UPDATE "staff_admin_assignments" SET "adminRole" = 'DIRECTEUR' WHERE "adminRole" = 'DIRECTEUR_DES_ETUDES'`,
+      // ⭐ 2026-12-08 — Observations ÉDITABLES du relevé annuel (registre
+      // d'appel) : map « month-year » → texte, séparée de monthlyData.
+      `ALTER TABLE "monthly_summaries" ADD COLUMN IF NOT EXISTS "observations" JSONB NOT NULL DEFAULT '{}'::jsonb`,
     ];
     for (const stmt of whatsappCloudStatements) {
       try {

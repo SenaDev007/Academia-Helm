@@ -508,14 +508,23 @@ export default function PilotageSidebar({
     return 'dashboard';
   };
 
+  // ⭐ 2026-12-08 (double casquette promoteur + directeur) — quand le CONTEXTE
+  //    ADMIN expose un promoteur (my-context renvoie PROMOTEUR dès que
+  //    users.role est promoteur OU qu'une affectation PROMOTEUR existe), la
+  //    fonction promoteur PRIME : TOUS les modules sont visibles, sans égards
+  //    pour users.role (qui peut être figé, suffixé ou historiquement raboté
+  //    vers un poste de direction) ni pour le filtre par rôle getVisibleModulesForRole.
+  const isPromoteurContext =
+    adminContext?.adminRole === 'PROMOTEUR' || adminContext?.adminRole === 'PROMOTER';
+
   const mainModules = useMemo(
     () => MAIN_MODULES.filter((m) => {
       const moduleKey = pathToModuleKey(m.path);
       const featureOk = !m.featureCode || loading || enabledSet.has(m.featureCode);
-      const roleOk = !m.roles || !user?.role || (m.roles as string[]).includes(user.role);
-      const accredOk = filterModuleByVisibility(m.path, moduleVisibility);
+      const roleOk = isPromoteurContext || !m.roles || !user?.role || (m.roles as string[]).includes(user.role);
+      const accredOk = isPromoteurContext || filterModuleByVisibility(m.path, moduleVisibility);
       // ⭐ Filtrage par contexte admin (rôle + niveau scolaire strict)
-      const adminOk = hasModuleAccess(adminContext, moduleKey);
+      const adminOk = isPromoteurContext || hasModuleAccess(adminContext, moduleKey);
       // ⭐ Filtrage par niveau Secondaire activé (Vie Scolaire, Censeur, Directeur)
       const secondaryOk = !m.requiresSecondary || secondaryEnabled;
       // ⭐ 2026-09-16 — ACCRÉDITATION PROMOTEUR : un module explicitement
@@ -528,16 +537,16 @@ export default function PilotageSidebar({
       const promoted = moduleKey !== 'dashboard' && !!adminContext?.extraModules?.includes(moduleKey);
       return featureOk && secondaryOk && adminOk && (promoted || (roleOk && accredOk));
     }),
-    [enabledSet, loading, user?.role, moduleVisibility, adminContext, secondaryEnabled],
+    [enabledSet, loading, user?.role, moduleVisibility, adminContext, secondaryEnabled, isPromoteurContext],
   );
 
   const supplementaryModules = useMemo(
     () => SUPPLEMENTARY_MODULES.filter((m) => {
       const featureOk = !m.featureCode || loading || enabledSet.has(m.featureCode);
-      const accredOk = filterModuleByVisibility(m.path, moduleVisibility);
+      const accredOk = isPromoteurContext || filterModuleByVisibility(m.path, moduleVisibility);
       return featureOk && accredOk;
     }),
-    [enabledSet, loading, moduleVisibility],
+    [enabledSet, loading, moduleVisibility, isPromoteurContext],
   );
 
   const publicSiteModules = useMemo(() => PUBLIC_SITE_MODULES, []);

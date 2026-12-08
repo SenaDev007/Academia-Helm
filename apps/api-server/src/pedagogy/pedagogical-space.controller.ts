@@ -1005,6 +1005,40 @@ export class PedagogicalSpaceController {
     return this.service.refreshMonthlySummary(tenantId, body.academicYearId, body.classId);
   }
 
+  /// ⭐ 2026-12-08 — Colonne Observation du relevé annuel ÉDITABLE.
+  /// Body : { academicYearId, classId, observations: { "12-2025": "texte…" } }
+  /// Fusion avec les observations déjà persistées ; valeur vide = suppression.
+  @Put('monthly-summaries/observations')
+  async updateMonthlySummaryObservations(
+    @TenantId() tenantId: string,
+    @Body() body: {
+      academicYearId: string;
+      classId: string;
+      observations: Record<string, string>;
+    },
+  ) {
+    if (!body?.academicYearId || !body?.classId) {
+      throw new BadRequestException('academicYearId et classId sont requis');
+    }
+    return this.service.updateMonthlySummaryObservations(
+      tenantId, body.academicYearId, body.classId, body.observations || {},
+    );
+  }
+
+  /// ⭐ 2026-12-08 — Sceaux officiels d'une classe (registre d'appel) :
+  /// nom + signature du directeur/directrice du niveau + cachet, résolus par
+  /// la MÊME chaîne que les bulletins (Paramètres > Ma signature de direction).
+  /// La section signature du registre les affiche automatiquement — l'enseignant
+  /// n'a plus rien à redessiner quand la direction s'est signée.
+  @Get('class-official-seals')
+  async getClassOfficialSeals(
+    @TenantId() tenantId: string,
+    @Query('classId') classId: string,
+  ) {
+    if (!classId) throw new BadRequestException('classId est requis');
+    return this.service.getClassOfficialSeals(tenantId, classId);
+  }
+
   // ===========================================================================
   // VALIDATION DIRECTION — Cahier Journal, Fiches, Registres, Évaluations
   // ===========================================================================

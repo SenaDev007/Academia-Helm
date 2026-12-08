@@ -18035,11 +18035,17 @@ model MonthlySummary {
   classId         String
 
   // Données mensuelles (JSON):
-  // [{ month: 9, demiJoursClasse, totalElevesFrequentes,
+  // [{ month: 9, year: 2025, hasData, demiJoursClasse, totalElevesFrequentes,
   //    totalPresencesPossibles, totalAbsences, nombrePresences,
   //    pourcentagePresences, nombreElevesJamaisManque,
   //    nombreElevesManquePlusDe4, totalAbsencesImputables, observations }]
   monthlyData     Json     @default("[]")
+
+  // ⭐ 2026-12-08 — Observations ÉDITABLES du relevé annuel (demande
+  //    promoteur) : map JSONB « month-year » → texte saisi par l'enseignant.
+  //    Séparée de monthlyData (régénéré à chaque refresh) pour ne jamais
+  //    perdre la saisie manuelle ; le refresh la renvoie fusionnée.
+  observations    Json     @default("{}")
 
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt

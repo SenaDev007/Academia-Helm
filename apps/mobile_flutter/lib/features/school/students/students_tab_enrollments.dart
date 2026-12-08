@@ -1,0 +1,1881 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+
+import '../../../core/constants/api_constants.dart';
+import '../../../core/theme/helm_palette.dart';
+import 'students_controller.dart';
+import 'students_models.dart';
+import 'students_widgets.dart';
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Onglet « Inscriptions » — réplique de EnrollmentsContent.tsx.
+//
+//  • 5 stats (Inscrits, Nouveaux, Réinscrits, En attente, Total).
+//  • Toolbar : recherche, Excel global, PDF global, Réinscription lot,
+//    Nouvelle inscription (wizard complet preRegister → admit → guardians).
+//  • Arborescence NIVEAU → CLASSE OFFICIELLE → table N°|Nom et Prénom(s)|
+//    Matricule|Sexe|Type|Statut|Actions (colonnes web) + section non affectés.
+//  • Actions par ligne : Valider, Éditer/Compléter, Générer matricule,
+//    Réinscrire, bascule Nouveau↔Ancien, Supprimer (PRE_REGISTERED/ADMITTED).
+// ═══════════════════════════════════════════════════════════════════════════
+
+final DateFormat _kIsoDate = DateFormat('yyyy-MM-dd');
+
+String _typeLabel(String? t) => switch (t) {
+      'NEW' => 'Nouveau',
+      'REPEAT' => 'Ancien',
+      'RE_ENROLLMENT' => 'Réinscription',
+      'PROMOTED' => 'Promu',
+      'PROMOTION' => 'Promu',
+      'DIRECT' => 'Direct',
+      'REINTEGRATED' => 'Réintégré',
+      'TRANSFER' => 'Transféré',
+      null => '—',
+      _ => t,
+    };
+
+class StudentsEnrollmentsTab extends ConsumerStatefulWidget {
+  const StudentsEnrollmentsTab({super.key});
+
+  @override
+  ConsumerState<StudentsEnrollmentsTab> createState() =>
+      _StudentsEnrollmentsTabState();
+}
+
+class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  final Set<String> _expandedLevels = <String>{};
+  final Set<String> _expandedClasses = <String>{};
+  final Set<String> _bulkSelection = <String>{};
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _toggleBulk(String studentId) {
+    setState(() => _bulkSelection.contains(studentId)
+        ? _bulkSelection.remove(studentId)
+        : _bulkSelection.add(studentId));
+  }
+
+  void _selectAllVisible(List<Enrollment> visible) {
+    setState(() {
+      final bool allSelected =
+          visible.isNotEmpty && visible.every((Enrollment e) => _bulkSelection.contains(e.studentId));
+      if (allSelected) {
+        _bulkSelection.clear();
+      } else {
+        for (final Enrollment e in visible) {
+          if (e.studentId.isNotEmpty) _bulkSelection.add(e.studentId);
+        }
+      }
+    });
+  }
+
+  String _webUrl(String path) =>
+      '${ApiConstants.webAppBase}${ApiConstants.webApiPrefix}$path';
+
+  // ── Actions ──
+
+  Future<void> _run(Future<String?> Function() action, String success,
+      {bool reloadStudentsToo = false}) async {
+    final StudentsController ctrl = ref.read(studentsModuleProvider.notifier);
+    setState(() => _busy = true);
+    final String? err = await action();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (err != null) {
+      showError(context, err);
+      return;
+    }
+    showSuccess(context, success);
+    await ctrl.reloadEnrollments();
+    if (reloadStudentsToo) await ctrl.reloadStudents();
+  }
+
+  Future<void> _validate(Enrollment e) => _run(
+      () => ref
+          .read(studentsModuleProvider.notifier)
+          .repo
+          .batchUpdateStatus(<String>[e.studentId], 'ACTIVE'),
+      'Inscription validée');
+
+  Future<void> _generateMatricule(Enrollment e) => _run(
+      () => ref
+          .read(studentsModuleProvider.notifier)
+          .repo
+          .generateMatricule(e.studentId),
+      'Matricule généré');
+
+  Future<void> _deleteStudent(Enrollment e) async {
+    final bool ok = await confirmDialog(
+      context,
+      title: 'Supprimer l\'élève',
+      message:
+          'Supprimer définitivement « ${e.studentName} » et toutes ses données '
+          'liées ? Seuls les élèves pré-inscrits/admis sans paiements peuvent '
+          'être supprimés.',
+      confirmLabel: 'Supprimer',
+      confirmColor: const Color(0xFFDC2626),
+      icon: Icons.delete_outline,
+    );
+    if (!ok || !mounted) return;
+    await _run(
+        () => ref
+            .read(studentsModuleProvider.notifier)
+            .repo
+            .deleteStudent(e.studentId),
+        'Élève supprimé');
+  }
+
+  // ── Modals ──
+
+  Future<void> _openReEnroll(Enrollment e) async {
+    final StudentsController ctrl = ref.read(studentsModuleProvider.notifier);
+    final StudentsState st = ref.read(studentsModuleProvider);
+    final String? yearId = await ctrl.currentYearId();
+    if (yearId == null || !mounted) {
+      if (mounted) showError(context, 'Année académique introuvable');
+      return;
+    }
+    // Classes officielles dédupliquées depuis l'arbre all-classes.
+    final List<({String id, String label})> classes =
+        <({String id, String label})>[];
+    for (final ClassNode cl in st.classes ?? const <ClassNode>[]) {
+      if (cl.officialClassId != null &&
+          !classes.any((({String id, String label}) c) => c.id == cl.officialClassId)) {
+        classes.add((id: cl.officialClassId!, label: cl.officialClassName ?? cl.name));
+      }
+    }
+    final String? classId = await _pickClassDialog(
+        'Réinscrire ${e.studentName}',
+        'Choisissez la classe pour la réinscription.',
+        classes,
+        e.officialClassName);
+    if (classId == null || !mounted) return;
+    final String schoolLevelId = e.schoolLevelId ?? '';
+    await _run(
+        () => ctrl.repo.reEnroll(
+            studentId: e.studentId,
+            academicYearId: yearId,
+            schoolLevelId: schoolLevelId,
+            classId: classId),
+        '${e.studentName} réinscrit');
+  }
+
+  Future<void> _openBulkReEnroll() async {
+    if (_bulkSelection.isEmpty) return;
+    final StudentsController ctrl = ref.read(studentsModuleProvider.notifier);
+    final StudentsState st = ref.read(studentsModuleProvider);
+    final String? fromYear = await ctrl.currentYearId();
+    if (fromYear == null || !mounted) return;
+    final List<YearOption>? years = await ctrl.repo.academicYears();
+    final List<YearOption> targets =
+        (years ?? const <YearOption>[]).where((YearOption y) => y.id != fromYear).toList();
+    if (!mounted) return;
+    if (targets.isEmpty) {
+      showError(context, 'Aucune année cible disponible — créez d\'abord la '
+          'nouvelle année scolaire dans Paramètres.');
+      return;
+    }
+    final String? toYear = await _pickYearDialog(targets);
+    if (toYear == null || !mounted) return;
+    final String schoolLevelId =
+        (st.classes ?? const <ClassNode>[]).map((ClassNode c) => c.levelId ?? '').firstWhere(
+              (String id) => id.isNotEmpty,
+              orElse: () => '',
+            );
+    await _run(
+        () => ctrl.repo.batchPromote(
+            studentIds: _bulkSelection.toList(),
+            fromAcademicYearId: fromYear,
+            toAcademicYearId: toYear,
+            schoolLevelId: schoolLevelId),
+        '${_bulkSelection.length} élève(s) réinscrit(s)');
+    setState(_bulkSelection.clear);
+  }
+
+  Future<void> _openEdit(Enrollment e) async {
+    final StudentsController ctrl = ref.read(studentsModuleProvider.notifier);
+    final String? yearId = await ctrl.currentYearId();
+    if (yearId == null || !mounted) return;
+    final Map<String, dynamic>? result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (BuildContext ctx) => _EditEnrollmentDialog(enrollment: e),
+    );
+    if (result == null || !mounted) return;
+    if (result['action'] == 'save') {
+      final Map<String, dynamic> identity =
+          result['identity'] as Map<String, dynamic>;
+      final String? err =
+          await ctrl.repo.updateStudent(e.studentId, identity);
+      if (!mounted) return;
+      if (err != null) {
+        showError(context, err);
+        return;
+      }
+      if (result['repair'] == true) {
+        final String levelId = (result['schoolLevelId'] as String?) ??
+            e.schoolLevelId ??
+            '';
+        final String? err2 = await ctrl.repo.repairEnrollment(
+            studentId: e.studentId,
+            academicYearId: yearId,
+            schoolLevelId: levelId);
+        if (!mounted) return;
+        if (err2 != null) {
+          showError(context, err2);
+          return;
+        }
+      }
+      showSuccess(context, 'Inscription mise à jour');
+      await ctrl.reloadEnrollments();
+    }
+  }
+
+  Future<void> _openCreateWizard() async {
+    final StudentsController ctrl = ref.read(studentsModuleProvider.notifier);
+    final StudentsState st = ref.read(studentsModuleProvider);
+    final String? yearId = await ctrl.currentYearId();
+    if (yearId == null || !mounted) {
+      if (mounted) showError(context, 'Année académique introuvable');
+      return;
+    }
+    final String? err = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (BuildContext ctx) => _EnrollmentWizardSheet(
+        yearId: yearId,
+        levels: st.schoolLevels ?? const <SchoolLevelOption>[],
+        classes: st.classes ?? const <ClassNode>[],
+      ),
+    );
+    if (err == null || !mounted) return;
+    if (err.isNotEmpty) {
+      showError(context, err);
+      return;
+    }
+    showSuccess(context, 'Inscription créée — matricule et compte financier générés');
+    await ctrl.reloadEnrollments();
+    await ctrl.reloadStatistics();
+  }
+
+  // ── Petits dialogs de sélection ──
+
+  Future<String?> _pickClassDialog(String title, String subtitle,
+      List<({String id, String label})> classes, String? initial) async {
+    return showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(title,
+            style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
+        content: SizedBox(
+          width: 340,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(subtitle,
+                  style: const TextStyle(
+                      fontSize: 12, color: HelmPalette.graphite500)),
+              const SizedBox(height: 12),
+              if (classes.isEmpty)
+                const Text('Aucune classe officielle disponible.',
+                    style: TextStyle(fontSize: 12.5)),
+              for (final ({String id, String label}) c in classes)
+                ListTile(
+                  dense: true,
+                  leading: Icon(Icons.class_outlined,
+                      size: 17,
+                      color: c.id == initial
+                          ? const Color(0xFF2563EB)
+                          : HelmPalette.graphite500),
+                  title: Text(c.label,
+                      style: const TextStyle(fontSize: 13)),
+                  onTap: () => Navigator.of(ctx).pop(c.id),
+                ),
+            ],
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Annuler')),
+        ],
+      ),
+    );
+  }
+
+  Future<String?> _pickYearDialog(List<YearOption> years) {
+    return showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Année cible de la réinscription',
+            style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
+        content: SizedBox(
+          width: 320,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              for (final YearOption y in years)
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.event_repeat,
+                      size: 17, color: Color(0xFF2563EB)),
+                  title: Text(y.name, style: const TextStyle(fontSize: 13)),
+                  onTap: () => Navigator.of(ctx).pop(y.id),
+                ),
+            ],
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Annuler')),
+        ],
+      ),
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Rendu
+  // ─────────────────────────────────────────────────────────────────────────
+
+  @override
+  Widget build(BuildContext context) {
+    final StudentsState st = ref.watch(studentsModuleProvider);
+    final StudentsController ctrl = ref.read(studentsModuleProvider.notifier);
+    final List<Enrollment> all = st.enrollments ?? const <Enrollment>[];
+    final StudentStatistics? s = st.statistics;
+    final String query = _searchCtrl.text.trim().toLowerCase();
+
+    int countType(String t) =>
+        all.where((Enrollment e) => e.enrollmentType == t).length;
+    final int pending = all
+        .where((Enrollment e) =>
+            e.status == 'PENDING' || e.status == 'PRE_REGISTERED')
+        .length;
+
+    // Arborescence NIVEAU → CLASSE OFFICIELLE → élèves (mode official web).
+    final Map<String, Map<String, List<Enrollment>>> tree =
+        <String, Map<String, List<Enrollment>>>{};
+    for (final Enrollment e in all) {
+      final String level = (e.levelLabel != null && e.levelLabel!.isNotEmpty)
+          ? e.levelLabel!
+          : 'Autres niveaux';
+      final String key = e.officialClassName ?? e.className ?? 'Non affectés';
+      tree.putIfAbsent(level, () => <String, List<Enrollment>>{})
+          .putIfAbsent(key, () => <Enrollment>[])
+          .add(e);
+    }
+    final List<String> levelKeys = tree.keys.toList()
+      ..sort((String a, String b) => a.toLowerCase().compareTo(b.toLowerCase()));
+
+    String match(String v) => v.toLowerCase().contains(query);
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+      children: <Widget>[
+        // ── 5 stats (ordre/couleurs web) ──
+        Row(
+          children: <Widget>[
+            Expanded(child: miniStatNum(
+                'Inscrits', s?.active ?? 0, const Color(0xFF166534), const Color(0xFFDCFCE7))),
+            const SizedBox(width: 6),
+            Expanded(child: miniStatNum('Nouveaux', countType('NEW'),
+                const Color(0xFF1D4ED8), const Color(0xFFEFF6FF))),
+            const SizedBox(width: 6),
+            Expanded(child: miniStatNum('Réinscrits', countType('RE_ENROLLMENT'),
+                const Color(0xFF3730A3), const Color(0xFFE0E7FF))),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: <Widget>[
+            Expanded(child: miniStatNum('En attente', pending,
+                const Color(0xFF9A3412), const Color(0xFFFFEDD5))),
+            const SizedBox(width: 6),
+            Expanded(child: miniStatNum('Total', all.length,
+                HelmPalette.navy700, const Color(0xFFEFF6FF))),
+            const SizedBox(width: 6),
+            const Expanded(child: SizedBox.shrink()),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // ── Toolbar ──
+        SearchField(
+          controller: _searchCtrl,
+          hint: 'Rechercher un élève ou matricule...',
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 9),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: <Widget>[
+            PillButton(
+              label: 'Excel global',
+              icon: Icons.grid_on_outlined,
+              compact: true,
+              color: const Color(0xFF047857),
+              bg: const Color(0xFFECFDF5),
+              border: const Color(0xFFA7F3D0),
+              onPressed: () async {
+                final String? yearId = await ctrl.currentYearId();
+                if (yearId != null && mounted) {
+                  openWebLinkSheet(
+                    context,
+                    title: 'Excel global — toutes les classes officielles',
+                    url: _webUrl(
+                        '/students/export/global-excel?academicYearId=$yearId'),
+                    hint: 'ToutesClasses.xlsx — une feuille par classe.',
+                  );
+                }
+              },
+            ),
+            PillButton(
+              label: 'PDF global',
+              icon: Icons.picture_as_pdf_outlined,
+              compact: true,
+              color: const Color(0xFFBE123C),
+              bg: const Color(0xFFFFF1F2),
+              border: const Color(0xFFFECDD3),
+              onPressed: () async {
+                final String? yearId = await ctrl.currentYearId();
+                if (yearId != null && mounted) {
+                  openWebLinkSheet(
+                    context,
+                    title: 'PDF global — toutes les classes officielles',
+                    url: _webUrl(
+                        '/students/export/global-pdf?academicYearId=$yearId'),
+                    hint: 'Listes_ToutesClasses.pdf — page-break par classe.',
+                  );
+                }
+              },
+            ),
+            PillButton(
+              label: 'Réinscription lot',
+              icon: Icons.restart_alt,
+              compact: true,
+              color: const Color(0xFF4338CA),
+              bg: const Color(0xFFEEF2FF),
+              border: const Color(0xFFC7D2FE),
+              onPressed:
+                  _bulkSelection.isEmpty ? null : _openBulkReEnroll,
+            ),
+            SolidButton(
+              label: 'Nouvelle',
+              icon: Icons.person_add_alt,
+              height: 34,
+              onPressed: _openCreateWizard,
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // ── Barre d'actions multiples ──
+        if (_bulkSelection.isNotEmpty) ...<Widget>[
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEFF6FF),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFBFDBFE)),
+            ),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                Text('${_bulkSelection.length} sélectionnée(s)',
+                    style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF1E3A8A))),
+                PillButton(
+                  label: 'Tout désélectionner',
+                  compact: true,
+                  color: const Color(0xFF1D4ED8),
+                  bg: Colors.white,
+                  border: const Color(0xFFBFDBFE),
+                  onPressed: () => setState(_bulkSelection.clear),
+                ),
+                PillButton(
+                  label: 'Marquer anciens',
+                  icon: Icons.refresh,
+                  compact: true,
+                  color: const Color(0xFF92400E),
+                  bg: const Color(0xFFFFFBEB),
+                  border: const Color(0xFFFDE68A),
+                  onPressed: _busy
+                      ? null
+                      : () => _bulkUpdateType('REPEAT'),
+                ),
+                PillButton(
+                  label: 'Marquer nouveaux',
+                  icon: Icons.person_add_alt,
+                  compact: true,
+                  color: const Color(0xFF1D4ED8),
+                  bg: const Color(0xFFEFF6FF),
+                  border: const Color(0xFFBFDBFE),
+                  onPressed: _busy
+                      ? null
+                      : () => _bulkUpdateType('NEW'),
+                ),
+                PillButton(
+                  label: 'Supprimer',
+                  icon: Icons.delete_outline,
+                  compact: true,
+                  color: const Color(0xFFBE123C),
+                  bg: const Color(0xFFFFF1F2),
+                  border: const Color(0xFFFECDD3),
+                  onPressed: _busy ? null : _bulkDelete,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+
+        // ── Arborescence NIVEAU → CLASSE OFFICIELLE ──
+        if (st.enrollmentsLoading && st.enrollments == null)
+          const ShimmerBox(width: double.infinity, height: 260, radius: 14)
+        else if (all.isEmpty)
+          const EmptyState(message: 'Aucune inscription enregistrée')
+        else
+          for (final String level in levelKeys)
+            _LevelGroup(
+              levelName: level,
+              expanded: _expandedLevels.contains(level) || query.isNotEmpty,
+              onToggle: () => setState(() =>
+                  _expandedLevels.contains(level)
+                      ? _expandedLevels.remove(level)
+                      : _expandedLevels.add(level)),
+              classBlocks: <Widget>[
+                for (final String key in (tree[level] ?? <String, List<Enrollment>>{})
+                    .keys
+                    .toList()
+                  ..sort())
+                  _OfficialClassBlock(
+                    className: key,
+                    students: query.isEmpty
+                        ? tree[level]![key]!
+                        : tree[level]![key]!
+                            .where((Enrollment e) =>
+                                match(e.studentName) ||
+                                match(e.matricule ?? e.studentCode ?? ''))
+                            .toList(),
+                    expanded:
+                        _expandedClasses.contains(key) || query.isNotEmpty,
+                    onToggle: () => setState(() =>
+                        _expandedClasses.contains(key)
+                            ? _expandedClasses.remove(key)
+                            : _expandedClasses.add(key)),
+                    bulkSelection: _bulkSelection,
+                    onToggleBulk: _toggleBulk,
+                    busy: _busy,
+                    onValidate: _validate,
+                    onEdit: _openEdit,
+                    onMatricule: _generateMatricule,
+                    onReEnroll: _openReEnroll,
+                    onToggleType: (Enrollment e) async {
+                      final StudentsController c =
+                          ref.read(studentsModuleProvider.notifier);
+                      final String? yearId = await c.currentYearId();
+                      if (yearId == null || !mounted) return;
+                      await _run(
+                          () => c.repo.updateEnrollmentType(
+                              studentId: e.studentId,
+                              academicYearId: yearId,
+                              enrollmentType: e.enrollmentType == 'NEW'
+                                  ? 'REPEAT'
+                                  : 'NEW'),
+                          'Type mis à jour — régime recalculé');
+                    },
+                    onDelete: _deleteStudent,
+                  ),
+              ],
+            ),
+      ],
+    );
+  }
+
+  Future<void> _bulkUpdateType(String type) async {
+    final StudentsController ctrl = ref.read(studentsModuleProvider.notifier);
+    final String? yearId = await ctrl.currentYearId();
+    if (yearId == null || !mounted) return;
+    int done = 0;
+    for (final String studentId in _bulkSelection) {
+      final String? err = await ctrl.repo.updateEnrollmentType(
+          studentId: studentId, academicYearId: yearId, enrollmentType: type);
+      if (err == null) done++;
+    }
+    if (!mounted) return;
+    showSuccess(context, '$done élève(s) marqué(s) '
+        '${type == 'REPEAT' ? 'anciens' : 'nouveaux'} — régimes recalculés');
+    await ctrl.reloadEnrollments();
+  }
+
+  Future<void> _bulkDelete() async {
+    final bool ok = await confirmDialog(
+      context,
+      title: 'Supprimer les élèves sélectionnés',
+      message:
+          'Supprimer définitivement ${_bulkSelection.length} élève(s) ? Seuls '
+          'les élèves sans paiements peuvent être supprimés.',
+      confirmLabel: 'Supprimer',
+      confirmColor: const Color(0xFFDC2626),
+      icon: Icons.delete_outline,
+    );
+    if (!ok || !mounted) return;
+    final StudentsController ctrl = ref.read(studentsModuleProvider.notifier);
+    int done = 0;
+    for (final String studentId in _bulkSelection) {
+      final String? err = await ctrl.repo.deleteStudent(studentId);
+      if (err == null) done++;
+    }
+    if (!mounted) return;
+    showSuccess(context, '$done élève(s) supprimé(s)');
+    setState(_bulkSelection.clear);
+    await ctrl.reloadEnrollments();
+    await ctrl.reloadStatistics();
+  }
+}
+
+class _LevelGroup extends StatelessWidget {
+  const _LevelGroup({
+    required this.levelName,
+    required this.expanded,
+    required this.onToggle,
+    required this.classBlocks,
+  });
+
+  final String levelName;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final List<Widget> classBlocks;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: <Widget>[
+          Material(
+            color: HelmPalette.navySite.withValues(alpha: 0.04),
+            child: InkWell(
+              onTap: onToggle,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      expanded
+                          ? Icons.keyboard_arrow_down
+                          : Icons.keyboard_arrow_right,
+                      size: 20,
+                      color: HelmPalette.graphite500,
+                    ),
+                    const SizedBox(width: 7),
+                    const Icon(Icons.school_outlined,
+                        size: 16, color: HelmPalette.navySite),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Text(
+                        levelName,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: HelmPalette.navy900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (expanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+              child: Column(children: classBlocks),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Bloc classe officielle avec table + actions
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _OfficialClassBlock extends StatelessWidget {
+  const _OfficialClassBlock({
+    required this.className,
+    required this.students,
+    required this.expanded,
+    required this.onToggle,
+    required this.bulkSelection,
+    required this.onToggleBulk,
+    required this.busy,
+    required this.onValidate,
+    required this.onEdit,
+    required this.onMatricule,
+    required this.onReEnroll,
+    required this.onToggleType,
+    required this.onDelete,
+  });
+
+  final String className;
+  final List<Enrollment> students;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final Set<String> bulkSelection;
+  final ValueChanged<String> onToggleBulk;
+  final bool busy;
+  final Future<void> Function(Enrollment) onValidate;
+  final Future<void> Function(Enrollment) onEdit;
+  final Future<void> Function(Enrollment) onMatricule;
+  final Future<void> Function(Enrollment) onReEnroll;
+  final Future<void> Function(Enrollment) onToggleType;
+  final Future<void> Function(Enrollment) onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: <Widget>[
+          InkWell(
+            onTap: onToggle,
+            child: Container(
+              width: double.infinity,
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+              decoration: BoxDecoration(
+                color: HelmPalette.navySite.withValues(alpha: 0.05),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    expanded
+                        ? Icons.keyboard_arrow_down
+                        : Icons.keyboard_arrow_right,
+                    size: 19,
+                    color: HelmPalette.graphite500,
+                  ),
+                  const SizedBox(width: 6),
+                  const Icon(Icons.class_outlined,
+                      size: 15, color: HelmPalette.navySite),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      className,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.navy900,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: HelmPalette.navySite.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '${students.length} élève(s)',
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.navySite,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (expanded)
+            Padding(
+              padding: const EdgeInsets.all(10),
+              child: WebTable(
+                emptyMessage: 'Aucun élève',
+                columns: const <HelmColumn>[
+                  HelmColumn('N°', numeric: true),
+                  HelmColumn('Nom et Prénom(s)'),
+                  HelmColumn('Matricule'),
+                  HelmColumn('Sexe'),
+                  HelmColumn('Type'),
+                  HelmColumn('Statut'),
+                  HelmColumn('Date'),
+                  HelmColumn('Actions'),
+                ],
+                rows: <HelmRowData>[
+                  for (int i = 0; i < students.length; i++)
+                    HelmRowData(
+                      cells: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            SizedBox(
+                              width: 26,
+                              child: Text('${i + 1}',
+                                  style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: HelmPalette.graphite700)),
+                            ),
+                            Checkbox(
+                              value: bulkSelection
+                                  .contains(students[i].studentId),
+                              onChanged: (_) =>
+                                  onToggleBulk(students[i].studentId),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ],
+                        ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              students[i].studentName,
+                              style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: HelmPalette.navy900),
+                            ),
+                            if ((students[i].matricule ?? students[i].studentCode ?? '')
+                                .isEmpty)
+                              const Text('— matricule non généré —',
+                                  style: TextStyle(
+                                      fontSize: 9,
+                                      fontFamily: 'monospace',
+                                      color: HelmPalette.borderInput)),
+                          ],
+                        ),
+                        Text(
+                          students[i].matricule ??
+                              students[i].studentCode ??
+                              '—',
+                          style: const TextStyle(
+                              fontSize: 11,
+                              fontFamily: 'monospace',
+                              color: HelmPalette.graphite700),
+                        ),
+                        Text(students[i].genderLabel,
+                            style: const TextStyle(
+                                fontSize: 11.5,
+                                color: HelmPalette.graphite700)),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(7),
+                          ),
+                          child: Text(
+                            _typeLabel(students[i].enrollmentType),
+                            style: const TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                                color: HelmPalette.graphite700),
+                          ),
+                        ),
+                        statusBadge(students[i].status),
+                        Text(
+                          fmtDate(students[i].enrollmentDate),
+                          style: const TextStyle(
+                              fontSize: 11,
+                              color: HelmPalette.graphite700),
+                        ),
+                        _RowActions(
+                          e: students[i],
+                          busy: busy,
+                          onValidate: onValidate,
+                          onEdit: onEdit,
+                          onMatricule: onMatricule,
+                          onReEnroll: onReEnroll,
+                          onToggleType: onToggleType,
+                          onDelete: onDelete,
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RowActions extends StatelessWidget {
+  const _RowActions({
+    required this.e,
+    required this.busy,
+    required this.onValidate,
+    required this.onEdit,
+    required this.onMatricule,
+    required this.onReEnroll,
+    required this.onToggleType,
+    required this.onDelete,
+  });
+
+  final Enrollment e;
+  final bool busy;
+  final Future<void> Function(Enrollment) onValidate;
+  final Future<void> Function(Enrollment) onEdit;
+  final Future<void> Function(Enrollment) onMatricule;
+  final Future<void> Function(Enrollment) onReEnroll;
+  final Future<void> Function(Enrollment) onToggleType;
+  final Future<void> Function(Enrollment) onDelete;
+
+  Widget _btn(IconData icon, String tip, Color color, VoidCallback? onTap) {
+    return IconButton(
+      onPressed: busy ? null : onTap,
+      tooltip: tip,
+      visualDensity: VisualDensity.compact,
+      icon: Icon(icon, size: 17, color: color),
+      padding: const EdgeInsets.all(3),
+      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool validable = e.status == 'PENDING' ||
+        e.status == 'PRE_REGISTERED' ||
+        e.status == 'ADMITTED';
+    final bool noMatricule =
+        (e.matricule ?? '').isEmpty && (e.studentCode ?? '').isEmpty;
+    final bool deletable =
+        e.status == 'PRE_REGISTERED' || e.status == 'ADMITTED';
+    return Wrap(
+      spacing: 2,
+      children: <Widget>[
+        if (validable)
+          _btn(Icons.check_circle_outline, 'Valider', const Color(0xFF059669),
+              () => onValidate(e)),
+        _btn(Icons.edit_outlined, 'Éditer / Compléter', const Color(0xFFD97706),
+            () => onEdit(e)),
+        if (noMatricule)
+          _btn(Icons.badge_outlined, 'Générer le matricule',
+              const Color(0xFF2563EB), () => onMatricule(e)),
+        _btn(Icons.restart_alt, 'Réinscrire', const Color(0xFF4F46E5),
+            () => onReEnroll(e)),
+        _btn(
+          e.enrollmentType == 'NEW'
+              ? Icons.refresh
+              : Icons.person_add_alt,
+          e.enrollmentType == 'NEW'
+              ? 'Marquer comme ancien élève (frais de réinscription)'
+              : 'Marquer comme nouvel élève (frais d\'inscription)',
+          e.enrollmentType == 'NEW'
+              ? const Color(0xFFD97706)
+              : const Color(0xFF2563EB),
+          () => onToggleType(e),
+        ),
+        if (deletable)
+          _btn(Icons.delete_outline, 'Supprimer définitivement',
+              const Color(0xFFDC2626), () => onDelete(e)),
+      ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Modal « Éditer / Compléter » — identité + réparation d'inscription
+// (équivalent mobile du mode édition du wizard web)
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _EditEnrollmentDialog extends StatefulWidget {
+  const _EditEnrollmentDialog({required this.enrollment});
+
+  final Enrollment enrollment;
+
+  @override
+  State<_EditEnrollmentDialog> createState() => _EditEnrollmentDialogState();
+}
+
+class _EditEnrollmentDialogState extends State<_EditEnrollmentDialog> {
+  late final TextEditingController _firstName =
+      TextEditingController(text: widget.enrollment.studentName.split(' ').first);
+  late final TextEditingController _lastName = TextEditingController(
+      text: widget.enrollment.studentName
+          .split(' ')
+          .skip(1)
+          .join(' '));
+  final TextEditingController _npiCtrl = TextEditingController();
+  final TextEditingController _addressCtrl = TextEditingController();
+  String _gender = '';
+  bool _repair = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Text('Éditer / Compléter — ${widget.enrollment.studentName}',
+          style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              HelmField(
+                  label: 'Prénom *', controller: _firstName, hint: 'Prénom'),
+              const SizedBox(height: 10),
+              HelmField(label: 'Nom *', controller: _lastName, hint: 'Nom'),
+              const SizedBox(height: 10),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: HelmSelect(
+                      label: 'Genre',
+                      value: _gender,
+                      items: const <({String value, String label})>[
+                        (value: '', label: '— Sélectionner —'),
+                        (value: 'M', label: 'Masculin'),
+                        (value: 'F', label: 'Féminin'),
+                      ],
+                      onChanged: (String? v) => setState(() => _gender = v ?? ''),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              HelmField(
+                  label: 'NPI',
+                  controller: _npiCtrl,
+                  hint: 'Numéro d\'Identification Personnel'),
+              const SizedBox(height: 10),
+              HelmField(
+                  label: 'Adresse',
+                  controller: _addressCtrl,
+                  hint: 'Ex : Cotonou, Quartier Akpakpa'),
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                value: _repair,
+                onChanged: (bool? v) => setState(() => _repair = v ?? false),
+                controlAffinity: ListTileControlAffinity.leading,
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text('Réparer l\'inscription',
+                    style:
+                        TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                subtitle: const Text(
+                  'Complète ce qui manque (matricule, compte financier) sans '
+                  'rien détruire — utile si l\'inscription a été interrompue.',
+                  style: TextStyle(fontSize: 10.5, height: 1.4),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Annuler')),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(<String, dynamic>{
+            'action': 'save',
+            'identity': <String, dynamic>{
+              'firstName': _firstName.text.trim(),
+              'lastName': _lastName.text.trim(),
+              if (_gender.isNotEmpty) 'gender': _gender,
+              if (_npiCtrl.text.trim().isNotEmpty) 'npi': _npiCtrl.text.trim(),
+              if (_addressCtrl.text.trim().isNotEmpty)
+                'address': _addressCtrl.text.trim(),
+            },
+            'repair': _repair,
+          }),
+          style: TextButton.styleFrom(foregroundColor: const Color(0xFF2563EB)),
+          child: const Text('Enregistrer',
+              style: TextStyle(fontWeight: FontWeight.w800)),
+        ),
+      ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Wizard « Nouvelle inscription » — 4 étapes mobiles
+// (identité → responsables → affectation → récap) ; l'étape photo du web
+// reste web-first (pas de sélecteur de fichiers sur mobile).
+// Chaîne backend identique : preRegister → admit → guardians (PLAT).
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _GuardianDraft {
+  final TextEditingController firstName = TextEditingController();
+  final TextEditingController lastName = TextEditingController();
+  final TextEditingController phone = TextEditingController();
+  final TextEditingController email = TextEditingController();
+  final TextEditingController address = TextEditingController();
+  String relationship = 'GUARDIAN';
+
+  bool get complete =>
+      firstName.text.trim().isNotEmpty && lastName.text.trim().isNotEmpty;
+
+  void dispose() {
+    firstName.dispose();
+    lastName.dispose();
+    phone.dispose();
+    email.dispose();
+    address.dispose();
+  }
+}
+
+class _EnrollmentWizardSheet extends StatefulWidget {
+  const _EnrollmentWizardSheet({
+    required this.yearId,
+    required this.levels,
+    required this.classes,
+  });
+
+  final String yearId;
+  final List<SchoolLevelOption> levels;
+  final List<ClassNode> classes;
+
+  @override
+  State<_EnrollmentWizardSheet> createState() => _EnrollmentWizardSheetState();
+}
+
+class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
+  int _step = 1;
+  bool _submitting = false;
+  String? _error;
+
+  // Identité
+  final TextEditingController _firstName = TextEditingController();
+  final TextEditingController _lastName = TextEditingController();
+  final TextEditingController _birthDate = TextEditingController();
+  final TextEditingController _placeOfBirth = TextEditingController();
+  final TextEditingController _nationality = TextEditingController();
+  final TextEditingController _npi = TextEditingController();
+  final TextEditingController _educMaster = TextEditingController();
+  final TextEditingController _address = TextEditingController();
+  String _gender = '';
+  String _enrollmentType = 'NEW';
+
+  // Responsables
+  final List<_GuardianDraft> _guardians = <_GuardianDraft>[_GuardianDraft()];
+  bool _createParentAccounts = true;
+
+  // Affectation
+  String _levelId = '';
+  String _classId = '';
+
+  static const List<({int num, String label})> _steps = <({int num, String label})>[
+    (num: 1, label: 'Identité'),
+    (num: 2, label: 'Responsables'),
+    (num: 3, label: 'Classe'),
+    (num: 4, label: 'Récapitulatif'),
+  ];
+
+  @override
+  void dispose() {
+    _firstName.dispose();
+    _lastName.dispose();
+    _birthDate.dispose();
+    _placeOfBirth.dispose();
+    _nationality.dispose();
+    _npi.dispose();
+    _educMaster.dispose();
+    _address.dispose();
+    for (final _GuardianDraft g in _guardians) {
+      g.dispose();
+    }
+    super.dispose();
+  }
+
+  List<({String id, String label})> get _officialClasses {
+    final List<({String id, String label})> out = <({String id, String label})>[];
+    for (final ClassNode cl in widget.classes) {
+      if (cl.officialClassId == null) continue;
+      if (_levelId.isNotEmpty &&
+          (cl.levelLabel ?? '').toUpperCase() !=
+              (widget.levels
+                      .where((SchoolLevelOption l) => l.id == _levelId)
+                      .map((SchoolLevelOption l) => l.label)
+                      .firstOrNull ??
+                  '')
+              .toUpperCase()) {
+        continue;
+      }
+      if (!out.any((({String id, String label}) c) => c.id == cl.officialClassId)) {
+        out.add((id: cl.officialClassId!, label: cl.officialClassName ?? cl.name));
+      }
+    }
+    return out;
+  }
+
+  bool _validateStep1() {
+    if (_firstName.text.trim().isEmpty || _lastName.text.trim().isEmpty) {
+      setState(() => _error = 'Prénom et Nom sont obligatoires.');
+      return false;
+    }
+    if (_birthDate.text.trim().isNotEmpty) {
+      try {
+        _kIsoDate.parse(_birthDate.text.trim());
+      } catch (_) {
+        setState(() => _error = 'Date de naissance invalide (JJ/MM/AAAA).');
+        return false;
+      }
+    }
+    setState(() => _error = null);
+    return true;
+  }
+
+  bool _validateStep2() {
+    final bool allComplete = _guardians.every((_GuardianDraft g) => g.complete);
+    if (!allComplete) {
+      setState(() =>
+          _error = 'Chaque responsable doit avoir un prénom ET un nom complets '
+              '(sinon supprimez la ligne).');
+      return false;
+    }
+    setState(() => _error = null);
+    return true;
+  }
+
+  bool _validateStep3() {
+    if (_levelId.isEmpty) {
+      setState(() =>
+          _error = 'Le niveau scolaire est obligatoire (FK school_levels).');
+      return false;
+    }
+    setState(() => _error = null);
+    return true;
+  }
+
+  Future<void> _submit() async {
+    if (!_validateStep1() ||
+        !_validateStep2() ||
+        !_validateStep3()) {
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      // Anti-doublon (même barrière que le web).
+      final StudentsRepository repo =
+          ProviderScope.containerOf(context)
+              .read(studentsModuleProvider.notifier)
+              .repo;
+      final String isoBirth = _birthDate.text.trim().isEmpty
+          ? ''
+          : _kIsoDate.parse(_birthDate.text.trim()).toIso8601String();
+      final ({bool strong, List<Map<String, dynamic>> duplicates})? dup =
+          await repo.checkIdentityDuplicate(
+        firstName: _firstName.text.trim(),
+        lastName: _lastName.text.trim(),
+        dateOfBirth: isoBirth.isEmpty ? null : isoBirth,
+        academicYearId: widget.yearId,
+      );
+      if (dup != null && dup.strong && dup.duplicates.isNotEmpty) {
+        final Map<String, dynamic> d = dup.duplicates.first;
+        if (mounted) {
+          Navigator.of(context).pop(
+            'Inscription refusée : « ${d['firstName']} ${d['lastName']} » existe '
+            'déjà${d['matricule'] != null ? ' (matricule ${d['matricule']})' : ''}. '
+            'Utilisez sa fiche existante (réinscription / changement de classe).',
+          );
+        }
+        return;
+      }
+
+      // 1. Pré-inscrire (payload web exact).
+      final Map<String, dynamic>? student = await repo.preRegister(
+        <String, dynamic>{
+          'academicYearId': widget.yearId,
+          'schoolLevelId': _levelId,
+          'firstName': _firstName.text.trim(),
+          'lastName': _lastName.text.trim(),
+          if (isoBirth.isNotEmpty) 'dateOfBirth': isoBirth,
+          if (_gender.isNotEmpty) 'gender': _gender,
+          if (_nationality.text.trim().isNotEmpty)
+            'nationality': _nationality.text.trim(),
+          if (_placeOfBirth.text.trim().isNotEmpty)
+            'placeOfBirth': _placeOfBirth.text.trim(),
+          if (_npi.text.trim().isNotEmpty) 'npi': _npi.text.trim(),
+          if (_address.text.trim().isNotEmpty)
+            'address': _address.text.trim(),
+          if (_educMaster.text.trim().isNotEmpty)
+            'educMasterMatricule': _educMaster.text.trim(),
+          if (_classId.isNotEmpty) 'academicClassId': _classId,
+          'enrollmentType': _enrollmentType,
+        },
+      );
+      if (student == null) {
+        if (mounted) {
+          Navigator.of(context).pop('Pré-inscription échouée — vérifiez la '
+              'connexion et le niveau sélectionné.');
+        }
+        return;
+      }
+      final String studentId = '${student['id']}';
+
+      // 2. Admettre (matricule + compte financier).
+      await repo.admit(<String, dynamic>{
+        'studentId': studentId,
+        'academicYearId': widget.yearId,
+        'schoolLevelId': _levelId,
+      });
+
+      // 3. Responsables (POST plat par responsable + compte parent).
+      for (final _GuardianDraft g in _guardians) {
+        if (!g.complete) continue;
+        await repo.addGuardian(<String, dynamic>{
+          'studentId': studentId,
+          'firstName': g.firstName.text.trim(),
+          'lastName': g.lastName.text.trim(),
+          'relationship': g.relationship,
+          if (g.phone.text.trim().isNotEmpty) 'phone': g.phone.text.trim(),
+          if (g.email.text.trim().isNotEmpty) 'email': g.email.text.trim(),
+          if (g.address.text.trim().isNotEmpty)
+            'address': g.address.text.trim(),
+          'isPrimary': g == _guardians.first,
+          'createAccount': _createParentAccounts,
+          'sendCredentials': _createParentAccounts,
+        });
+      }
+
+      if (mounted) Navigator.of(context).pop('');
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _submitting = false;
+          _error = 'Erreur : ${e.toString().replaceFirst('Exception: ', '')}';
+        });
+      }
+    }
+  }
+
+  Future<void> _pickDate(TextEditingController ctrl) async {
+    final DateTime initial =
+        DateTime.tryParse(ctrl.text.split('/').reversed.join('-')) ??
+            DateTime(2012, 9, 1);
+    final DateTime? picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(1990),
+      lastDate: DateTime.now(),
+      locale: const Locale('fr', 'FR'),
+    );
+    if (picked != null) {
+      ctrl.text = _kIsoDate.format(picked);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(
+          bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.92,
+        child: Column(
+          children: <Widget>[
+            // En-tête + stepper
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+              decoration: const BoxDecoration(
+                border: Border(bottom: BorderSide(color: HelmPalette.borderLight)),
+              ),
+              child: Column(
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      const Expanded(
+                        child: Text('Nouvelle inscription',
+                            style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: HelmPalette.navy900)),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(Icons.close, size: 20),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: <Widget>[
+                      for (final ({int num, String label}) s in _steps)
+                        Expanded(
+                          child: Column(
+                            children: <Widget>[
+                              Container(
+                                height: 26,
+                                width: 26,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: _step >= s.num
+                                      ? const Color(0xFF2563EB)
+                                      : const Color(0xFFE2E8F0),
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  '${s.num}',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: _step >= s.num
+                                        ? Colors.white
+                                        : HelmPalette.graphite500,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(s.label,
+                                  style: TextStyle(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: _step == s.num
+                                          ? const Color(0xFF2563EB)
+                                          : HelmPalette.graphite500)),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            // Corps
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    if (_error != null) ...<Widget>[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(11),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFF1F2),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFFECDD3)),
+                        ),
+                        child: Text(_error!,
+                            style: const TextStyle(
+                                fontSize: 11.5,
+                                color: Color(0xFF9F1239),
+                                height: 1.4)),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (_step == 1) ..._buildStep1(),
+                    if (_step == 2) ..._buildStep2(),
+                    if (_step == 3) ..._buildStep3(),
+                    if (_step == 4) ..._buildStep4(),
+                  ],
+                ),
+              ),
+            ),
+            // Pied : navigation
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: const BoxDecoration(
+                color: Color(0xFFF8FAFC),
+                border:
+                    Border(top: BorderSide(color: HelmPalette.borderLight)),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: PillButton(
+                      label: _step == 1 ? 'Annuler' : '← Retour',
+                      onPressed: () {
+                        if (_step == 1) {
+                          Navigator.of(context).pop();
+                        } else {
+                          setState(() => _step--);
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: SolidButton(
+                      label: _step == 4
+                          ? (_submitting ? 'Inscription...' : 'Finaliser l\'inscription')
+                          : 'Continuer',
+                      icon: _step == 4 ? Icons.check : null,
+                      isLoading: _submitting,
+                      onPressed: _submitting
+                          ? null
+                          : () {
+                              final bool ok = switch (_step) {
+                                1 => _validateStep1(),
+                                2 => _validateStep2(),
+                                3 => _validateStep3(),
+                                _ => true,
+                              };
+                              if (!ok) return;
+                              if (_step == 4) {
+                                _submit();
+                              } else {
+                                setState(() => _step++);
+                              }
+                            },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildStep1() => <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(
+                child: HelmField(
+                    label: 'Prénom *',
+                    controller: _firstName,
+                    hint: 'Prénom de l\'élève')),
+            const SizedBox(width: 10),
+            Expanded(
+                child: HelmField(
+                    label: 'Nom *',
+                    controller: _lastName,
+                    hint: 'Nom de l\'élève')),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: HelmField(
+                label: 'Date de naissance',
+                controller: _birthDate,
+                hint: 'JJ/MM/AAAA',
+                readOnly: true,
+                onTap: () => _pickDate(_birthDate),
+                suffixIcon: const Icon(Icons.calendar_today,
+                    size: 16, color: HelmPalette.graphite500),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: HelmSelect(
+                label: 'Genre',
+                value: _gender,
+                items: const <({String value, String label})>[
+                  (value: '', label: '— Sélectionner —'),
+                  (value: 'M', label: 'Masculin'),
+                  (value: 'F', label: 'Féminin'),
+                ],
+                onChanged: (String? v) => setState(() => _gender = v ?? ''),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: <Widget>[
+            Expanded(
+                child: HelmField(
+                    label: 'Lieu de naissance',
+                    controller: _placeOfBirth,
+                    hint: 'Ex : Cotonou')),
+            const SizedBox(width: 10),
+            Expanded(
+                child: HelmField(
+                    label: 'Nationalité',
+                    controller: _nationality,
+                    hint: 'Ex : Béninoise')),
+          ],
+        ),
+        const SizedBox(height: 10),
+        HelmField(
+            label: 'NPI',
+            controller: _npi,
+            hint: 'Numéro d\'Identification Personnel'),
+        const SizedBox(height: 10),
+        HelmField(
+            label: 'N° Educmaster',
+            controller: _educMaster,
+            hint: 'Requis pour l\'export des 6e'),
+        const SizedBox(height: 10),
+        HelmField(
+            label: 'Adresse', controller: _address, hint: 'Ex : Cotonou, Akpakpa'),
+        const SizedBox(height: 10),
+        HelmSelect(
+          label: 'Type d\'inscription',
+          value: _enrollmentType,
+          items: const <({String value, String label})>[
+            (value: 'NEW', label: 'Nouvel élève (frais d\'INSCRIPTION)'),
+            (value: 'REPEAT', label: 'Ancien élève (frais de RÉINSCRIPTION)'),
+          ],
+          onChanged: (String? v) => setState(() => _enrollmentType = v ?? 'NEW'),
+        ),
+      ];
+
+  List<Widget> _buildStep2() => <Widget>[
+        Row(
+          children: <Widget>[
+            const Expanded(
+              child: SectionTitle('Responsables légaux'),
+            ),
+            PillButton(
+              label: 'Ajouter',
+              icon: Icons.add,
+              compact: true,
+              onPressed: () => setState(() => _guardians.add(_GuardianDraft())),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        for (int i = 0; i < _guardians.length; i++) ...<Widget>[
+          Container(
+            padding: const EdgeInsets.all(12),
+            margin: const EdgeInsets.only(bottom: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: HelmPalette.borderInput),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Text(
+                      i == 0
+                          ? 'Responsable principal'
+                          : 'Responsable ${i + 1}',
+                      style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: HelmPalette.graphite700),
+                    ),
+                    const Spacer(),
+                    if (_guardians.length > 1)
+                      IconButton(
+                        onPressed: () =>
+                            setState(() => _guardians.removeAt(i)),
+                        icon: const Icon(Icons.delete_outline,
+                            size: 17, color: Color(0xFFDC2626)),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                  ],
+                ),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                        child: HelmField(
+                            label: 'Prénom *',
+                            controller: _guardians[i].firstName)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: HelmField(
+                            label: 'Nom *',
+                            controller: _guardians[i].lastName)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                        child: HelmField(
+                            label: 'Téléphone',
+                            controller: _guardians[i].phone,
+                            keyboardType: TextInputType.phone)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: HelmField(
+                            label: 'Email',
+                            controller: _guardians[i].email,
+                            keyboardType: TextInputType.emailAddress)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                        child: HelmField(
+                            label: 'Adresse',
+                            controller: _guardians[i].address)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: HelmSelect(
+                        label: 'Relation',
+                        value: _guardians[i].relationship,
+                        items: const <({String value, String label})>[
+                          (value: 'GUARDIAN', label: 'Tuteur'),
+                          (value: 'FATHER', label: 'Père'),
+                          (value: 'MOTHER', label: 'Mère'),
+                          (value: 'OTHER', label: 'Autre'),
+                        ],
+                        onChanged: (String? v) =>
+                            setState(() => _guardians[i].relationship = v ?? 'GUARDIAN'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+        CheckboxListTile(
+          value: _createParentAccounts,
+          onChanged: (bool? v) =>
+              setState(() => _createParentAccounts = v ?? true),
+          controlAffinity: ListTileControlAffinity.leading,
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: const Text(
+              'Créer les comptes parents et envoyer les identifiants',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+          subtitle: const Text(
+              'Identifiants envoyés par email et Helm Connect ; rattrapable '
+              'dans Familles → Création de compte.',
+              style: TextStyle(fontSize: 10.5, height: 1.4)),
+        ),
+      ];
+
+  List<Widget> _buildStep3() => <Widget>[
+        HelmSelect(
+          label: 'Niveau scolaire *',
+          value: _levelId,
+          items: <({String value, String label})>[
+            (value: '', label: '— Sélectionner —'),
+            ...widget.levels
+                .map((SchoolLevelOption l) => (value: l.id, label: l.label))
+                .toList(),
+          ],
+          onChanged: (String? v) =>
+              setState(() {
+                _levelId = v ?? '';
+                _classId = '';
+              }),
+        ),
+        const SizedBox(height: 10),
+        HelmSelect(
+          label: 'Classe officielle',
+          value: _classId,
+          enabled: _levelId.isNotEmpty,
+          items: <({String value, String label})>[
+            (value: '', label: _levelId.isEmpty ? 'Choisissez un niveau' : '— Aucune —'),
+            ..._officialClasses
+                .map((({String id, String label}) c) =>
+                    (value: c.id, label: c.label))
+                .toList(),
+          ],
+          onChanged: (String? v) => setState(() => _classId = v ?? ''),
+        ),
+        const SizedBox(height: 10),
+        const Text(
+          'La classe officielle détermine l\'affectation d\'admission '
+          '(AcademicClass) — modifiable ensuite via Affectations & Mouvements.',
+          style: TextStyle(fontSize: 10.5, height: 1.4,
+              color: HelmPalette.graphite500),
+        ),
+      ];
+
+  List<Widget> _buildStep4() {
+    final String levelLabel = widget.levels
+        .where((SchoolLevelOption l) => l.id == _levelId)
+        .map((SchoolLevelOption l) => l.label)
+        .firstOrNull ?? '—';
+    final String classLabel = _officialClasses
+        .where((({String id, String label}) c) => c.id == _classId)
+        .map((({String id, String label}) c) => c.label)
+        .firstOrNull ?? 'Aucune';
+    return <Widget>[
+      const SectionTitle('Récapitulatif'),
+      const SizedBox(height: 10),
+      HelmCard(
+        padding: const EdgeInsets.all(13),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            _recapRow('Élève',
+                '${_firstName.text.trim()} ${_lastName.text.trim()}'),
+            _recapRow('Naissance',
+                '${_birthDate.text} ${_placeOfBirth.text.isNotEmpty ? ' à ${_placeOfBirth.text}' : ''}'),
+            _recapRow('Genre', _gender.isEmpty ? '—' : (_gender == 'M' ? 'Masculin' : 'Féminin')),
+            _recapRow('NPI', _npi.text.isEmpty ? '—' : _npi.text),
+            _recapRow('Type',
+                _enrollmentType == 'NEW' ? 'Nouvel élève' : 'Ancien élève'),
+            _recapRow('Niveau', levelLabel),
+            _recapRow('Classe', classLabel),
+            _recapRow('Responsables',
+                '${_guardians.where((_GuardianDraft g) => g.complete).length} complété(s) · '
+                'comptes parents : ${_createParentAccounts ? 'oui' : 'non'}'),
+          ],
+        ),
+      ),
+      const SizedBox(height: 10),
+      const Text(
+        'La finalisation exécute la même chaîne que le web : '
+        'pré-inscription → admission (matricule + compte financier) → '
+        'responsables + comptes parents.',
+        style: TextStyle(
+            fontSize: 10.5, height: 1.4, color: HelmPalette.graphite500),
+      ),
+    ];
+  }
+
+  Widget _recapRow(String label, String value) => Padding(
+        padding: const EdgeInsets.only(bottom: 7),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            SizedBox(
+              width: 108,
+              child: Text(label,
+                  style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: HelmPalette.graphite500)),
+            ),
+            Expanded(
+              child: Text(value,
+                  style: const TextStyle(
+                      fontSize: 12.5, color: HelmPalette.navy900)),
+            ),
+          ],
+        ),
+      );
+}

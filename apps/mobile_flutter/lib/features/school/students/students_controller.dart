@@ -7,6 +7,9 @@ import 'students_repository.dart';
 // ═══════════════════════════════════════════════════════════════════════════
 // Contrôleur du module Élèves & Scolarité — charge les statistiques et les
 // données par onglet à la demande (lazy), à l'image des hooks React Query.
+// Les filtres serveur (recherche, statut, niveau, classe, année) sont
+// appliqués par le backend comme sur la version web ; l'état local d'UI
+// (sélections, onglets de tri, arbres déployés) reste dans chaque onglet.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class StudentsState {
@@ -17,12 +20,17 @@ class StudentsState {
   final String activeTab;
 
   final StudentStatistics? statistics;
-  final List<ClassOption>? classes;
+  final List<ClassNode>? classes;
+  final List<SchoolLevelOption>? schoolLevels;
+  final List<YearOption>? years;
 
-  // ── Liste des élèves (recherche + pagination serveur) ──
+  // ── Liste des élèves (recherche + filtres + pagination serveur) ──
   final StudentPage? studentsPage;
   final String studentsSearch;
   final String studentsStatus;
+  final String studentsLevelId;
+  final String studentsClassId;
+  final String studentsYearId;
   final bool studentsLoading;
 
   // ── Admissions ──
@@ -40,9 +48,14 @@ class StudentsState {
     required this.activeTab,
     this.statistics,
     this.classes,
+    this.schoolLevels,
+    this.years,
     this.studentsPage,
     this.studentsSearch = '',
     this.studentsStatus = '',
+    this.studentsLevelId = '',
+    this.studentsClassId = '',
+    this.studentsYearId = '',
     this.studentsLoading = false,
     this.admissions,
     this.admissionsFilter = 'ALL',
@@ -59,10 +72,15 @@ class StudentsState {
     bool? refreshing,
     String? activeTab,
     StudentStatistics? statistics,
-    List<ClassOption>? classes,
+    List<ClassNode>? classes,
+    List<SchoolLevelOption>? schoolLevels,
+    List<YearOption>? years,
     StudentPage? studentsPage,
     String? studentsSearch,
     String? studentsStatus,
+    String? studentsLevelId,
+    String? studentsClassId,
+    String? studentsYearId,
     bool? studentsLoading,
     List<Admission>? admissions,
     String? admissionsFilter,
@@ -76,9 +94,14 @@ class StudentsState {
       activeTab: activeTab ?? this.activeTab,
       statistics: statistics ?? this.statistics,
       classes: classes ?? this.classes,
+      schoolLevels: schoolLevels ?? this.schoolLevels,
+      years: years ?? this.years,
       studentsPage: studentsPage ?? this.studentsPage,
       studentsSearch: studentsSearch ?? this.studentsSearch,
       studentsStatus: studentsStatus ?? this.studentsStatus,
+      studentsLevelId: studentsLevelId ?? this.studentsLevelId,
+      studentsClassId: studentsClassId ?? this.studentsClassId,
+      studentsYearId: studentsYearId ?? this.studentsYearId,
       studentsLoading: studentsLoading ?? this.studentsLoading,
       admissions: admissions ?? this.admissions,
       admissionsFilter: admissionsFilter ?? this.admissionsFilter,
@@ -127,6 +150,8 @@ class StudentsController extends StateNotifier<StudentsState> {
     super.dispose();
   }
 
+  StudentsRepository get repo => _repo;
+
   Future<String?> _yearId() async {
     final String? enriched = _ref.read(authControllerProvider).tenant?.academicYearId;
     if (enriched != null && enriched.isNotEmpty) return enriched;
@@ -149,11 +174,16 @@ class StudentsController extends StateNotifier<StudentsState> {
     state = state.copyWith(
       initialLoading: false,
       statistics: res[0] as StudentStatistics?,
-      classes: res[1] as List<ClassOption>?,
+      classes: res[1] as List<ClassNode>?,
+      studentsYearId: state.studentsYearId.isEmpty ? '' : state.studentsYearId,
     );
     // Données du Tableau de Bord prêtes → charge l'onglet actif.
     await loadTab(state.activeTab);
   }
+
+  /// Année du contexte (avec secours), utilisée par les onglets pour leurs
+  /// mutations. Exposée publique : les modals d'écriture en ont besoin.
+  Future<String?> currentYearId() => _yearId();
 
   /// Changement d'onglet — charge les données à la demande (une fois).
   Future<void> selectTab(String tabId) async {
@@ -172,18 +202,20 @@ class StudentsController extends StateNotifier<StudentsState> {
         await _loadEnrollments();
         break;
       case 'class-lists':
-        await loadStudents(reset: true);
+        // Arbre par classe physique : mêmes sources que le web (all-classes
+        // déjà chargées au bootstrap + enrollments pour la liste officielle).
+        await _loadEnrollments();
         break;
       case 'movements':
-        await loadStudents(reset: true, enrollmentScope: 'ALL', status: 'ACTIVE');
+        await loadStudents(reset: true, enrollmentScope: 'ALL');
         break;
       default:
         break;
     }
   }
 
-  Future<void> _loadAdmissions() async {
-    if (state.admissions != null && !state.admissionsLoading) return;
+  Future<void> _loadAdmissions({bool force = false}) async {
+    if (!force && state.admissions != null && !state.admissionsLoading) return;
     state = state.copyWith(admissionsLoading: true);
     final String? yearId = await _yearId();
     if (yearId == null) {
@@ -192,11 +224,13 @@ class StudentsController extends StateNotifier<StudentsState> {
     }
     final List<Admission>? list = await _repo.admissions(yearId);
     if (_disposed) return;
-    state = state.copyWith(admissionsLoading: false, admissions: list ?? const <Admission>[]);
+    state = state.copyWith(
+        admissionsLoading: false,
+        admissions: list ?? const <Admission>[]);
   }
 
-  Future<void> _loadEnrollments() async {
-    if (state.enrollments != null && !state.enrollmentsLoading) return;
+  Future<void> _loadEnrollments({bool force = false}) async {
+    if (!force && state.enrollments != null && !state.enrollmentsLoading) return;
     state = state.copyWith(enrollmentsLoading: true);
     final String? yearId = await _yearId();
     if (yearId == null) {
@@ -205,39 +239,77 @@ class StudentsController extends StateNotifier<StudentsState> {
     }
     final List<Enrollment>? list = await _repo.enrollments(yearId);
     if (_disposed) return;
-    state = state.copyWith(enrollmentsLoading: false, enrollments: list ?? const <Enrollment>[]);
+    state = state.copyWith(
+        enrollmentsLoading: false,
+        enrollments: list ?? const <Enrollment>[]);
   }
 
-  /// Liste paginée des élèves — recherche/status/classId côté serveur.
+  // ── Rechargements explicites (après mutation) ──
+
+  Future<void> reloadStatistics() async {
+    final String? yearId = await _yearId();
+    if (yearId == null || _disposed) return;
+    final StudentStatistics? stats = await _repo.statistics(yearId);
+    if (_disposed) return;
+    state = state.copyWith(statistics: stats);
+  }
+
+  Future<void> reloadAdmissions() async {
+    await _loadAdmissions(force: true);
+    await reloadStatistics();
+  }
+
+  Future<void> reloadEnrollments() async {
+    await _loadEnrollments(force: true);
+    await reloadStatistics();
+  }
+
+  Future<void> reloadStudents() async {
+    await loadStudents(reset: true);
+    await reloadStatistics();
+  }
+
+  Future<void> reloadAll() async {
+    await _bootstrap();
+  }
+
+  /// Liste paginée des élèves — recherche/status/niveau/classe côté serveur
+  /// (mêmes filtres que le web : schoolLevelId, classId, status, search,
+  /// enrollmentScope).
   Future<void> loadStudents({
     bool reset = false,
     String? enrollmentScope,
     String? status,
+    String? levelId,
+    String? classId,
+    String? yearId,
     int page = 1,
   }) async {
     state = state.copyWith(studentsLoading: true);
-    final String? yearId = await _yearId();
-    if (yearId == null) {
+    final String? effectiveYear = yearId ?? await _yearId();
+    if (effectiveYear == null) {
       state = state.copyWith(studentsLoading: false);
       return;
     }
     final StudentPage? p = await _repo.students(
-      academicYearId: yearId,
+      academicYearId: effectiveYear,
       page: page,
       limit: 50,
       status: status ?? state.studentsStatus,
       search: state.studentsSearch,
-      enrollmentScope: enrollmentScope ?? (state.activeTab == 'movements' ? 'ALL' : null),
+      classId: classId ?? state.studentsClassId,
+      schoolLevelId: levelId ?? state.studentsLevelId,
+      enrollmentScope: enrollmentScope ??
+          (state.activeTab == 'movements' ? 'ALL' : null),
     );
     if (_disposed) return;
     state = state.copyWith(
       studentsLoading: false,
       studentsPage: p,
       studentsStatus: status ?? state.studentsStatus,
+      studentsLevelId: levelId ?? state.studentsLevelId,
+      studentsClassId: classId ?? state.studentsClassId,
     );
-    if (reset) {
-      // reset non utilisé pour l'instant — garde la compat pagination.
-    }
   }
 
   Future<void> searchStudents(String query) async {
@@ -248,6 +320,21 @@ class StudentsController extends StateNotifier<StudentsState> {
   Future<void> filterStudentsByStatus(String status) async {
     state = state.copyWith(studentsStatus: status);
     await loadStudents(page: 1);
+  }
+
+  Future<void> filterStudentsByLevel(String levelId) async {
+    state = state.copyWith(studentsLevelId: levelId, studentsClassId: '');
+    await loadStudents(page: 1, levelId: levelId, classId: '');
+  }
+
+  Future<void> filterStudentsByClass(String classId) async {
+    state = state.copyWith(studentsClassId: classId);
+    await loadStudents(page: 1, classId: classId);
+  }
+
+  Future<void> filterStudentsByYear(String yearId) async {
+    state = state.copyWith(studentsYearId: yearId);
+    await loadStudents(page: 1, yearId: yearId);
   }
 
   void filterAdmissions(String filter) {

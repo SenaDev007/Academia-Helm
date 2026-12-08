@@ -1,7 +1,7 @@
 name: academia_helm
 description: "Academia Helm — Application mobile native Flutter (réplique du portail web, multi-tenant)."
 publish_to: "none"
-version: 1.0.7+14
+version: 1.0.8+15
 
 environment:
   sdk: ">=3.4.0 <4.0.0"

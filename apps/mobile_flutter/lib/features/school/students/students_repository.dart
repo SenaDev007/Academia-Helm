@@ -6,17 +6,29 @@ import 'students_models.dart';
 // ═══════════════════════════════════════════════════════════════════════════
 // Repository du module Élèves & Scolarité — appelle les mêmes endpoints
 // NestJS que le web (BFF `/api/students/*` = proxy pur vers NestJS).
-//  • GET /students/statistics      → KPIs du Tableau de Bord
-//  • GET /students                 → liste paginée {data,total,...}
-//  • GET /students/admissions      → tableau brut des dossiers d'admission
-//  • GET /students/enrollments     → tableau brut des inscriptions
-//  • GET /all-classes              → arbre niveau → classes (filtres)
-// Échec silencieux par appel (section vide), comme le web.
+//
+//  Lecture  : statistics, students (page), admissions, enrollments,
+//             all-classes, school-levels, academic-years, documents,
+//             interviews, admission settings, class-list pdf/exists.
+//  Écritures : CRUD élèves, CRUD admissions + workflow (submit/decide/
+//             accept/reject/waitlist/cancel/convert/rollback/accept-and-enroll),
+//             lots admissions, documents/interviews, mouvements
+//             (withdraw/reintegrate/exclude), inscriptions (pre-register/
+//             admit/guardians/re-enroll/update-type/delete/validate/matricules),
+//             paramétrage admissions publiques.
+//
+//  Convention : les lectures échouent silencieusement (section vide, comme
+//  le web) ; les écritures renvoient `null` en cas de succès ou le message
+//  d'erreur backend (affiché en SnackBar — réplique des toasts web).
 // ═══════════════════════════════════════════════════════════════════════════
 class StudentsRepository {
   StudentsRepository(this._dio);
 
   final Dio _dio;
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // LECTURES
+  // ─────────────────────────────────────────────────────────────────────────
 
   Future<StudentStatistics?> statistics(String academicYearId) async {
     final Map<String, dynamic>? data = await _get(
@@ -33,6 +45,7 @@ class StudentsRepository {
     String? status,
     String? search,
     String? classId,
+    String? schoolLevelId,
     String? enrollmentScope,
   }) async {
     final Map<String, dynamic>? data = await _get(
@@ -44,6 +57,7 @@ class StudentsRepository {
         'status': status,
         'search': search,
         'classId': classId,
+        'schoolLevelId': schoolLevelId,
         'enrollmentScope': enrollmentScope,
       },
     );
@@ -76,7 +90,7 @@ class StudentsRepository {
         .toList();
   }
 
-  Future<List<ClassOption>?> allClasses(String academicYearId) async {
+  Future<List<ClassNode>?> allClasses(String academicYearId) async {
     final dynamic data = await _getRaw(
       '/all-classes',
       query: <String, dynamic>{'academicYearId': academicYearId},
@@ -85,8 +99,30 @@ class StudentsRepository {
         data is List ? data : (data is Map ? data['data'] as List<dynamic>? ?? const [] : const []);
     return list
         .whereType<Map<String, dynamic>>()
-        .map(ClassOption.fromJson)
-        .where((ClassOption c) => c.id.isNotEmpty)
+        .map(ClassNode.fromJson)
+        .where((ClassNode c) => c.id.isNotEmpty)
+        .toList();
+  }
+
+  Future<List<SchoolLevelOption>?> schoolLevels() async {
+    final dynamic data = await _getRaw('/school-levels');
+    final List<dynamic> list =
+        data is List ? data : (data is Map ? data['data'] as List<dynamic>? ?? const [] : const []);
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(SchoolLevelOption.fromJson)
+        .where((SchoolLevelOption l) => l.id.isNotEmpty)
+        .toList();
+  }
+
+  Future<List<YearOption>?> academicYears() async {
+    final dynamic data = await _getRaw('/academic-years');
+    final List<dynamic> list =
+        data is List ? data : (data is Map ? data['data'] as List<dynamic>? ?? const [] : const []);
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(YearOption.fromJson)
+        .where((YearOption y) => y.id.isNotEmpty)
         .toList();
   }
 
@@ -102,7 +138,410 @@ class StudentsRepository {
     return (id == null || id.isEmpty) ? null : id;
   }
 
-  // ── Bas niveau ────────────────────────────────────────────────────────────
+  Future<List<AdmissionDocument>?> admissionDocuments(String admissionId) async {
+    final dynamic data = await _getRaw('/students/admissions/$admissionId/documents');
+    final List<dynamic> list =
+        data is List ? data : (data is Map ? data['data'] as List<dynamic>? ?? data['documents'] as List<dynamic>? ?? const [] : const []);
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(AdmissionDocument.fromJson)
+        .toList();
+  }
+
+  Future<List<AdmissionInterview>?> admissionInterviews(String admissionId) async {
+    final dynamic data = await _getRaw('/students/admissions/$admissionId/interviews');
+    final List<dynamic> list =
+        data is List ? data : (data is Map ? data['data'] as List<dynamic>? ?? data['interviews'] as List<dynamic>? ?? const [] : const []);
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(AdmissionInterview.fromJson)
+        .toList();
+  }
+
+  /// Paramétrage des admissions publiques (statut chargé via l'année).
+  Future<AdmissionSettings?> admissionSettings(String academicYearId) async {
+    final Map<String, dynamic>? data =
+        await _get('/settings/academic-years/$academicYearId');
+    if (data == null) return null;
+    final Map<String, dynamic> node = data['year'] is Map<String, dynamic>
+        ? data['year'] as Map<String, dynamic>
+        : data;
+    return AdmissionSettings.fromJson(node);
+  }
+
+  /// Vérifie si un PDF de liste de classe a déjà été généré.
+  Future<bool> classListPdfExists(
+      String classId, String academicYearId, String mode) async {
+    final Map<String, dynamic>? data = await _get(
+      '/students/class-list/$classId/pdf/exists',
+      query: <String, dynamic>{
+        'academicYearId': academicYearId,
+        'mode': mode,
+      },
+    );
+    return data?['exists'] == true;
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // ÉCRITURES — retourne null si succès, message d'erreur sinon
+  // ─────────────────────────────────────────────────────────────────────────
+
+  // ── CRUD élève (modal « Créer / Modifier » de la shell web) ──
+
+  Future<String?> createStudent(Map<String, dynamic> body) =>
+      _mutate(() => _dio.post<dynamic>('/students', data: body));
+
+  Future<String?> updateStudent(String studentId, Map<String, dynamic> body) =>
+      _mutate(() => _dio.put<dynamic>('/students/$studentId', data: body));
+
+  Future<String?> archiveStudent(String studentId, String reason) =>
+      _mutate(() => _dio.post<dynamic>('/students/$studentId/archive',
+          data: <String, dynamic>{'reason': reason}));
+
+  // ── Admissions : CRUD + workflow ──
+
+  Future<String?> createAdmission(Map<String, dynamic> body) =>
+      _mutate(() => _dio.post<dynamic>('/students/admissions', data: body));
+
+  Future<String?> updateAdmission(String id, Map<String, dynamic> body) =>
+      _mutate(() => _dio.put<dynamic>('/students/admissions/$id', data: body));
+
+  Future<String?> deleteAdmission(String id) =>
+      _mutate(() => _dio.delete<dynamic>('/students/admissions/$id'));
+
+  Future<String?> submitAdmission(String id) =>
+      _mutate(() => _dio.post<dynamic>('/students/admissions/$id/submit'));
+
+  /// Décision acceptée/refusée — POST /decide (payload web exact).
+  Future<String?> decideAdmission(String id, String decision, String comment) =>
+      _mutate(() => _dio.post<dynamic>('/students/admissions/$id/decide',
+          data: <String, dynamic>{'decision': decision, 'comment': comment}));
+
+  Future<String?> acceptAdmission(String id, {String? comment}) =>
+      _mutate(() => _dio.post<dynamic>('/students/admissions/$id/accept',
+          data: <String, dynamic>{if (comment != null) 'comment': comment}));
+
+  /// « Accepter et inscrire directement » — crée l'élève + l'inscription.
+  Future<String?> acceptAndEnrollAdmission(String id, {String? comment}) =>
+      _mutate(() => _dio.post<dynamic>(
+          '/students/admissions/$id/accept-and-enroll',
+          data: <String, dynamic>{if (comment != null) 'comment': comment}));
+
+  Future<String?> waitlistAdmission(String id, String comment) =>
+      _mutate(() => _dio.post<dynamic>('/students/admissions/$id/waitlist',
+          data: <String, dynamic>{'comment': comment}));
+
+  Future<String?> cancelAdmission(String id, String comment) =>
+      _mutate(() => _dio.post<dynamic>('/students/admissions/$id/cancel',
+          data: <String, dynamic>{'comment': comment}));
+
+  Future<String?> convertAdmission(String id) =>
+      _mutate(() => _dio.post<dynamic>('/students/admissions/$id/convert'));
+
+  /// « Remettre en examen » — rollback du statut (PUT /:id { status }).
+  Future<String?> rollbackAdmission(String id, String targetStatus) =>
+      _mutate(() => _dio.put<dynamic>('/students/admissions/$id',
+          data: <String, dynamic>{'status': targetStatus}));
+
+  // ── Admissions : lots ──
+
+  Future<String?> batchSubmitAdmissions(List<String> ids) =>
+      _mutate(() => _dio.post<dynamic>('/students/admissions/batch/submit',
+          data: <String, dynamic>{'admissionIds': ids}));
+
+  Future<String?> batchAcceptAdmissions(List<String> ids, {String? comment}) =>
+      _mutate(() => _dio.post<dynamic>('/students/admissions/batch/accept',
+          data: <String, dynamic>{'admissionIds': ids, if (comment != null) 'comment': comment}));
+
+  Future<String?> batchAcceptAndEnrollAdmissions(List<String> ids,
+          {String? comment}) =>
+      _mutate(() => _dio.post<dynamic>(
+          '/students/admissions/batch/accept-and-enroll',
+          data: <String, dynamic>{'admissionIds': ids, if (comment != null) 'comment': comment}));
+
+  Future<String?> batchConvertAdmissions(List<String> ids) =>
+      _mutate(() => _dio.post<dynamic>('/students/admissions/batch/convert',
+          data: <String, dynamic>{'admissionIds': ids}));
+
+  // ── Admissions : documents ──
+
+  Future<String?> validateAdmissionDocument(String documentId) =>
+      _mutate(() => _dio.post<dynamic>(
+          '/students/admissions/documents/$documentId/validate'));
+
+  Future<String?> rejectAdmissionDocument(String documentId, String comment) =>
+      _mutate(() => _dio.post<dynamic>(
+          '/students/admissions/documents/$documentId/reject',
+          data: <String, dynamic>{'comment': comment}));
+
+  Future<String?> deleteAdmissionDocument(String documentId) =>
+      _mutate(() => _dio
+          .delete<dynamic>('/students/admissions/documents/$documentId'));
+
+  // ── Admissions : entretiens / tests ──
+
+  Future<String?> createAdmissionInterview(
+          String admissionId, String type, String scheduledDate) =>
+      _mutate(() => _dio.post<dynamic>(
+          '/students/admissions/$admissionId/interviews',
+          data: <String, dynamic>{
+            'type': type,
+            'scheduledDate': scheduledDate,
+          }));
+
+  Future<String?> completeAdmissionInterview(
+          String interviewId, String result) =>
+      _mutate(() => _dio.post<dynamic>(
+          '/students/admissions/interviews/$interviewId/complete',
+          data: <String, dynamic>{
+            'result': result,
+            'status': result,
+          }));
+
+  Future<String?> deleteAdmissionInterview(String interviewId) =>
+      _mutate(() => _dio
+          .delete<dynamic>('/students/admissions/interviews/$interviewId'));
+
+  // ── Paramétrage admissions publiques ──
+
+  Future<String?> saveAdmissionSettings(
+      String academicYearId, AdmissionSettings settings) =>
+      _mutate(() =>
+          _dio.put<dynamic>('/settings/academic-years/$academicYearId',
+              data: <String, dynamic>{
+                'admissionEnabled': settings.admissionEnabled,
+                'admissionOpenDate':
+                    settings.admissionOpenDate.isEmpty
+                        ? null
+                        : settings.admissionOpenDate,
+                'admissionCloseDate':
+                    settings.admissionCloseDate.isEmpty
+                        ? null
+                        : settings.admissionCloseDate,
+              }));
+
+  // ── Mouvements (Sorties & Abandons) ──
+
+  Future<String?> withdrawStudent({
+    required String studentId,
+    required String academicYearId,
+    required String exitReason,
+  }) =>
+      _mutate(() => _dio.post<dynamic>('/students/withdraw',
+          data: <String, dynamic>{
+            'studentId': studentId,
+            'academicYearId': academicYearId,
+            'exitReason': exitReason,
+          }));
+
+  Future<String?> reintegrateStudent({
+    required String studentId,
+    required String academicYearId,
+    String? schoolLevelId,
+    String? classId,
+  }) =>
+      _mutate(() => _dio.post<dynamic>('/students/reintegrate',
+          data: <String, dynamic>{
+            'studentId': studentId,
+            'academicYearId': academicYearId,
+            if (schoolLevelId != null && schoolLevelId.isNotEmpty)
+              'schoolLevelId': schoolLevelId,
+            if (classId != null && classId.isNotEmpty) 'classId': classId,
+          }));
+
+  Future<String?> excludeStudent({
+    required String studentId,
+    required String academicYearId,
+    required String reason,
+  }) =>
+      _mutate(() => _dio.post<dynamic>('/students/exclude',
+          data: <String, dynamic>{
+            'studentId': studentId,
+            'academicYearId': academicYearId,
+            'reason': reason,
+          }));
+
+  // ── Inscriptions ──
+
+  /// Anti-doublon temps réel (GET /students/duplicate-check) — même
+  /// barrière que le wizard web avant preRegister.
+  Future<({bool strong, List<Map<String, dynamic>> duplicates})?>
+      checkIdentityDuplicate({
+    required String firstName,
+    required String lastName,
+    String? dateOfBirth,
+    String? academicYearId,
+  }) async {
+    final Map<String, dynamic>? data = await _get(
+      '/students/duplicate-check',
+      query: <String, dynamic>{
+        'firstName': firstName,
+        'lastName': lastName,
+        'dateOfBirth': dateOfBirth,
+        'academicYearId': academicYearId,
+      },
+    );
+    if (data == null) return null;
+    return (
+      strong: data['strong'] == true,
+      duplicates: (data['duplicates'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList(),
+    );
+  }
+
+  /// 1. Pré-inscription (wizard, étape finale — payload identique au web).
+  Future<Map<String, dynamic>?> preRegister(Map<String, dynamic> body) async {
+    try {
+      final Response<dynamic> res = await _dio.post<dynamic>(
+          '/students/pre-register',
+          data: body);
+      final dynamic d = res.data;
+      if (d is Map<String, dynamic>) {
+        if (d['data'] is Map<String, dynamic>) {
+          return d['data'] as Map<String, dynamic>;
+        }
+        return d;
+      }
+      return null;
+    } on DioException catch (e) {
+      throw Exception(_dioMessage(e));
+    }
+  }
+
+  /// 2. Admission formelle (matricule + compte financier).
+  Future<Map<String, dynamic>?> admit(Map<String, dynamic> body) async {
+    try {
+      final Response<dynamic> res =
+          await _dio.post<dynamic>('/students/admit', data: body);
+      final dynamic d = res.data;
+      if (d is Map<String, dynamic>) {
+        if (d['data'] is Map<String, dynamic>) {
+          return d['data'] as Map<String, dynamic>;
+        }
+        return d;
+      }
+      return null;
+    } on DioException catch (e) {
+      throw Exception(_dioMessage(e));
+    }
+  }
+
+  /// 3. Responsable légal — POST PLAT (CreateGuardianDto), comme le web.
+  Future<String?> addGuardian(Map<String, dynamic> flatGuardian) =>
+      _mutate(() => _dio.post<dynamic>('/students/${flatGuardian['studentId']}/guardians',
+          data: <String, dynamic>{
+            'firstName': flatGuardian['firstName'],
+            'lastName': flatGuardian['lastName'],
+            'relationship': flatGuardian['relationship'] ?? 'GUARDIAN',
+            if (flatGuardian['phone'] != null) 'phone': flatGuardian['phone'],
+            if (flatGuardian['email'] != null) 'email': flatGuardian['email'],
+            if (flatGuardian['address'] != null) 'address': flatGuardian['address'],
+            'isPrimary': flatGuardian['isPrimary'] ?? false,
+            if (flatGuardian['createAccount'] != null)
+              'createAccount': flatGuardian['createAccount'],
+            if (flatGuardian['sendCredentials'] != null)
+              'sendCredentials': flatGuardian['sendCredentials'],
+          }));
+
+  Future<String?> reEnroll({
+    required String studentId,
+    required String academicYearId,
+    required String schoolLevelId,
+    required String classId,
+  }) =>
+      _mutate(() => _dio.post<dynamic>('/students/re-enroll',
+          data: <String, dynamic>{
+            'studentId': studentId,
+            'academicYearId': academicYearId,
+            'schoolLevelId': schoolLevelId,
+            'classId': classId,
+          }));
+
+  Future<String?> updateEnrollmentType({
+    required String studentId,
+    required String academicYearId,
+    required String enrollmentType,
+  }) =>
+      _mutate(() => _dio.post<dynamic>('/students/update-enrollment-type',
+          data: <String, dynamic>{
+            'studentId': studentId,
+            'academicYearId': academicYearId,
+            'enrollmentType': enrollmentType,
+          }));
+
+  Future<String?> batchUpdateStatus(List<String> studentIds, String status) =>
+      _mutate(() => _dio.post<dynamic>('/students/batch-update-status',
+          data: <String, dynamic>{'studentIds': studentIds, 'status': status}));
+
+  Future<String?> batchPromote({
+    required List<String> studentIds,
+    required String fromAcademicYearId,
+    required String toAcademicYearId,
+    required String schoolLevelId,
+    String? toClassId,
+  }) =>
+      _mutate(() => _dio.post<dynamic>('/students/batch-promote',
+          data: <String, dynamic>{
+            'studentIds': studentIds,
+            'fromAcademicYearId': fromAcademicYearId,
+            'toAcademicYearId': toAcademicYearId,
+            'schoolLevelId': schoolLevelId,
+            if (toClassId != null && toClassId.isNotEmpty)
+              'toClassId': toClassId,
+          }));
+
+  Future<String?> deleteStudent(String studentId) =>
+      _mutate(() => _dio.post<dynamic>('/students/delete-student',
+          data: <String, dynamic>{'studentId': studentId}));
+
+  Future<String?> repairEnrollment({
+    required String studentId,
+    required String academicYearId,
+    required String schoolLevelId,
+  }) =>
+      _mutate(() => _dio.post<dynamic>('/students/repair-enrollment',
+          data: <String, dynamic>{
+            'studentId': studentId,
+            'academicYearId': academicYearId,
+            'schoolLevelId': schoolLevelId,
+          }));
+
+  Future<String?> generateMatricule(String studentId) => _mutate(
+      () => _dio.post<dynamic>('/students/identifiers/$studentId/generate?countryCode=BJ'));
+
+  Future<String?> generateBulkMatricules({
+    required String academicYearId,
+    required String schoolLevelId,
+    String? status,
+  }) =>
+      _mutate(() => _dio.post<dynamic>(
+          '/students/identifiers/generate-bulk?countryCode=BJ',
+          data: <String, dynamic>{
+            'academicYearId': academicYearId,
+            'schoolLevelId': schoolLevelId,
+            if (status != null && status.isNotEmpty) 'status': status,
+          }));
+
+  /// Génère et stocke le PDF de la liste d'une classe (mode physical/official).
+  Future<String?> generateClassListPdf({
+    required String classId,
+    required String academicYearId,
+    required String mode,
+  }) =>
+      _mutate(() => _dio.post<dynamic>(
+          '/students/class-list/$classId/pdf/generate',
+          data: <String, dynamic>{'academicYearId': academicYearId, 'mode': mode}));
+
+  /// Génération en masse — matricules + comptes financiers + admissions
+  /// pour tous les élèves qui n'en ont pas (bouton « Zap » de la web).
+  Future<String?> bulkSetup(String academicYearId) =>
+      _mutate(() => _dio.post<dynamic>('/students/bulk-setup',
+          data: <String, dynamic>{'academicYearId': academicYearId}));
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Bas niveau
+  // ─────────────────────────────────────────────────────────────────────────
 
   Future<dynamic> _getRaw(
     String path, {
@@ -125,6 +564,37 @@ class StudentsRepository {
   }) async {
     final dynamic data = await _getRaw(path, query: query);
     return data is Map<String, dynamic> ? data : null;
+  }
+
+  /// Exécute une mutation ; renvoie `null` si succès, le message backend sinon.
+  Future<String?> _mutate(Future<Response<dynamic>> Function() call) async {
+    try {
+      await call();
+      return null;
+    } on DioException catch (e) {
+      return _dioMessage(e);
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  String _dioMessage(DioException e) {
+    final dynamic d = e.response?.data;
+    if (d is Map<String, dynamic>) {
+      final dynamic msg = d['message'] ?? d['error'];
+      if (msg is String && msg.isNotEmpty) return msg;
+      if (msg is List && msg.isNotEmpty) return msg.join(' · ');
+    }
+    if (d is String && d.isNotEmpty && d.length < 400) return d;
+    return switch (e.type) {
+      DioExceptionType.connectionTimeout ||
+      DioExceptionType.sendTimeout ||
+      DioExceptionType.receiveTimeout =>
+        'Délai dépassé — vérifiez la connexion réseau',
+      DioExceptionType.connectionError =>
+        'Connexion impossible au serveur',
+      _ => 'Erreur ${e.response?.statusCode ?? 'réseau'}',
+    };
   }
 
   Map<String, dynamic> _clean(Map<String, dynamic> query) {

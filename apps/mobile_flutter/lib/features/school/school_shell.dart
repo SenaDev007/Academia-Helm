@@ -18,7 +18,16 @@ import 'federis/federis_screen.dart';
 import 'exams/exams_screen.dart';
 import 'finance/finance_screen.dart';
 import 'hr/hr_screen.dart';
+import 'educast/educast_module.dart';
+import 'infirmary/infirmary_module.dart';
+import 'library/library_module.dart';
 import 'module_placeholder.dart';
+import 'transport/transport_module.dart';
+import 'examreception/examreception_screen.dart';
+import 'mypaie/mypaie_screen.dart';
+import 'oversight/oversight_screen.dart';
+import 'mypresence/mypresence_screen.dart';
+import 'portal/portal_home.dart';
 import 'shop/shop_screen.dart';
 import 'pedagogy/pedagogy_screen.dart';
 import 'students/students_screen.dart';
@@ -213,8 +222,12 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
             ),
           ),
         ),
-      body: selected == 0
-          ? const SchoolPilotageDashboard()
+      body: modules[selected].route == '/app/surveillant'
+          ? PortalHomeScreen(
+              modules: modules,
+              currentIndex: selected,
+              onSelect: (int i) => setState(() => _index = i),
+            )
           : _moduleBody(modules[selected]),
       bottomNavigationBar: NavigationBar(
         height: 66,
@@ -248,6 +261,13 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
   /// (calendrier de portage module par module).
   Widget _moduleBody(SchoolModule m) {
     switch (m.route) {
+      case '/app':
+      case '/app/director':
+      case '/app/secretaire':
+      case '/app/secretaire-comptable':
+        return const SchoolPilotageDashboard();
+      case '/app/comptable':
+        return const FinanceModuleScreen(initialTab: 'dashboard');
       case '/app/students':
         return const StudentsModuleScreen();
       case '/app/pedagogy':
@@ -272,6 +292,22 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
         return const FinanceModuleScreen();
       case '/app/finance/payments':
         return const FinanceModuleScreen(initialTab: 'payments');
+      case '/app/director/oversight':
+        return const OversightModuleScreen();
+      case '/app/exam-reception':
+        return const ExamReceptionModuleScreen();
+      case '/app/my-presence':
+        return const MyPresenceModuleScreen();
+      case '/app/my-paie':
+        return const MyPayslipsModuleScreen();
+      case '/app/library':
+        return const LibraryModuleScreen();
+      case '/app/transport':
+        return const TransportModuleScreen();
+      case '/app/educast':
+        return const EduCastModuleScreen();
+      case '/app/infirmary':
+        return const InfirmaryModuleScreen();
       case '/app/hr':
         return const HrModuleScreen();
       default:

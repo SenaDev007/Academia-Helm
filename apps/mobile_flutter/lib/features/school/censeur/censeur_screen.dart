@@ -34,6 +34,7 @@ class _CenseurModuleScreenState extends ConsumerState<CenseurModuleScreen> {
   CensorRepository? _repo;
   String _tab = 'overview';
   bool _loading = true;
+  bool _saving = false;
   CensorData? _data;
 
   @override
@@ -44,19 +45,184 @@ class _CenseurModuleScreenState extends ConsumerState<CenseurModuleScreen> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    final String? yearId =
-        ref.read(authControllerProvider).tenant?.academicYearId;
+    final AuthState auth = ref.read(authControllerProvider);
+    final String? yearId = auth.tenant?.academicYearId;
+    final String? tenantId = auth.tenant?.id;
     if (yearId == null || yearId.isEmpty) {
       if (mounted) setState(() => _loading = false);
       return;
     }
     _repo ??= CensorRepository(ref.read(apiClientProvider).dio);
-    final CensorData data = await _repo!.load(academicYearId: yearId);
+    final CensorData data =
+        await _repo!.load(academicYearId: yearId, tenantId: tenantId);
     if (!mounted) return;
     setState(() {
       _data = data;
       _loading = false;
     });
+  }
+
+  /// Feuille de sanction depuis une fraude — miroir SanctionModal du web.
+  Future<void> _openSanctionSheet(CensorFraud fraud) async {
+    final CensorRepository? repo = _repo;
+    final String? tenantId = ref.read(authControllerProvider).tenant?.id;
+    if (repo == null || _saving) return;
+    final TextEditingController descCtrl = TextEditingController();
+    final TextEditingController dateCtrl = TextEditingController();
+    final TextEditingController gradeCtrl = TextEditingController();
+    String type = 'GRADE_NULLIFIED';
+    final bool? ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext bctx, void Function(void Function()) setSheet) =>
+            Padding(
+          padding: EdgeInsets.fromLTRB(
+              18, 18, 18, MediaQuery.of(bctx).viewInsets.bottom + 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                'Sanction pédagogique — ${fraud.studentName ?? 'élève'}',
+                style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: HelmPalette.graphite900),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Sanctions pédagogiques (workflow séparé des sanctions '
+                'comportementales du SG).',
+                style: TextStyle(
+                    fontSize: 10.5, color: HelmPalette.graphite500),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: type,
+                isDense: true,
+                decoration: const InputDecoration(
+                  labelText: 'Type de sanction',
+                  border: OutlineInputBorder(),
+                ),
+                items: const <DropdownMenuItem<String>>[
+                  DropdownMenuItem<String>(
+                      value: 'GRADE_NULLIFIED',
+                      child: Text('Note annulée (0)',
+                          style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem<String>(
+                      value: 'RETAKE_EXAM',
+                      child: Text('Reprise d\'évaluation',
+                          style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem<String>(
+                      value: 'ZERO',
+                      child: Text('Note 0 définitive',
+                          style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem<String>(
+                      value: 'WARNING',
+                      child: Text('Avertissement',
+                          style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem<String>(
+                      value: 'PARENT_SUMMONS',
+                      child: Text('Convocation parents',
+                          style: TextStyle(fontSize: 12.5))),
+                ],
+                onChanged: (String? v) =>
+                    setSheet(() => type = v ?? 'GRADE_NULLIFIED'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: descCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Description',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              if (type == 'RETAKE_EXAM')
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: TextField(
+                    controller: dateCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nouvelle date d\'examen (AAAA-MM-JJ)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              if (type == 'GRADE_NULLIFIED' || type == 'ZERO')
+                TextField(
+                  controller: gradeCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Note annulée (0 par défaut)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              const SizedBox(height: 14),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: GradientButton(
+                      label: 'Appliquer la sanction',
+                      icon: Icons.gavel_outlined,
+                      height: 42,
+                      onPressed: () => Navigator.of(bctx).pop(true),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: GradientButton(
+                      label: 'Annuler',
+                      icon: Icons.close,
+                      height: 42,
+                      onPressed: () => Navigator.of(bctx).pop(false),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _saving = true);
+    try {
+      await repo.createFraudSanction(
+        fraudId: fraud.id,
+        sanctionType: type,
+        studentId: fraud.studentId ?? '',
+        tenantId: tenantId,
+        description: descCtrl.text.trim(),
+        newExamDate: dateCtrl.text.trim(),
+        nullifiedGrade: num.tryParse(gradeCtrl.text.replaceAll(',', '.')) ?? 0,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('✅ Sanction pédagogique enregistrée.',
+            style: TextStyle(fontSize: 12.5)),
+      ));
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Sanction impossible : $e',
+            style: const TextStyle(fontSize: 12.5)),
+        backgroundColor: HelmPalette.crimson600,
+      ));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
@@ -181,7 +347,10 @@ class _TabBody extends StatelessWidget {
       case 'sanctions':
         return _SanctionsList(d?.sanctions ?? const <CensorSanction>[]);
       case 'frauds':
-        return _FraudsList(d?.frauds ?? const <CensorFraud>[]);
+        return _FraudsList(
+          d?.frauds ?? const <CensorFraud>[],
+          state: state,
+        );
       default:
         return _Overview(d: d);
     }
@@ -617,9 +786,10 @@ class _SanctionTile extends StatelessWidget {
 // ─── Fraudes aux examens ────────────────────────────────────────────────────
 
 class _FraudsList extends StatelessWidget {
-  const _FraudsList(this.frauds);
+  const _FraudsList(this.frauds, {required this.state});
 
   final List<CensorFraud> frauds;
+  final _CenseurModuleScreenState state;
 
   @override
   Widget build(BuildContext context) {
@@ -633,16 +803,20 @@ class _FraudsList extends StatelessWidget {
                   'Aucune fraude signalée. Les signalements d\'examens '
                   'apparaîtront ici.')
         else
-          ...frauds.map(_FraudTile.new),
+          ...frauds.map((CensorFraud f) => _FraudTile(
+                f,
+                onSanction: () => state._openSanctionSheet(f),
+              )),
       ],
     );
   }
 }
 
 class _FraudTile extends StatelessWidget {
-  const _FraudTile(this.f);
+  const _FraudTile(this.f, {this.onSanction});
 
   final CensorFraud f;
+  final VoidCallback? onSanction;
 
   @override
   Widget build(BuildContext context) {
@@ -722,6 +896,22 @@ class _FraudTile extends StatelessWidget {
             style: const TextStyle(
                 fontSize: 10, color: HelmPalette.graphite500),
           ),
+          if (onSanction != null) ...<Widget>[
+            const SizedBox(height: 6),
+            SizedBox(
+              height: 30,
+              child: TextButton.icon(
+                onPressed: onSanction,
+                icon: const Icon(Icons.gavel_outlined, size: 14),
+                label: const Text('Sanctionner (discipline pédagogique)',
+                    style: TextStyle(fontSize: 11)),
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFFDC2626),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

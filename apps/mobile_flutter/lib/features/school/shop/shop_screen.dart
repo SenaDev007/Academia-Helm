@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../compl/compl_screen.dart';
 import 'shop_repository.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -21,6 +22,30 @@ const List<({String id, String label})> kShopTabs = <({String id, String label})
   (id: 'dashboard', label: 'Vue d\'ensemble'),
   (id: 'catalog', label: 'Catalogue'),
   (id: 'orders', label: 'Commandes'),
+  (id: 'pos', label: 'Ventes (POS)'),
+  (id: 'payments', label: 'Paiements'),
+  (id: 'inventory', label: 'Stocks & Inventaires'),
+  (id: 'suppliers', label: 'Fournisseurs & Achats'),
+  (id: 'kits', label: 'Kits Scolaires'),
+  (id: 'analysis', label: 'Rapports & Stats'),
+  (id: 'settings', label: 'Configuration'),
+];
+
+/// Ressources API génériques des onglets étendus (modules-complementaires).
+const Map<String, String> kShopResources = <String, String>{
+  'pos': 'shop/sales',
+  'payments': 'shop/payments',
+  'inventory': 'shop/stocks',
+  'suppliers': 'shop/suppliers',
+  'kits': 'shop/kits',
+};
+
+/// KPIs du panneau Rapports & Stats — mêmes clés que le dashboard web shop.
+const List<({String key, String label})> kShopKpis = <({String key, String label})>[
+  (key: 'totalRevenueMonth', label: 'CA du mois'),
+  (key: 'totalSalesMonth', label: 'Ventes (30 j)'),
+  (key: 'totalOrders', label: 'Commandes en attente'),
+  (key: 'lowStockAlerts', label: 'Articles en rupture'),
 ];
 
 /// Libellés modes de paiement — mapping exact du web.
@@ -190,7 +215,16 @@ class _TabBody extends StatelessWidget {
         return _CatalogList(state._products);
       case 'orders':
         return _OrdersList(state._orders);
+      case 'analysis':
+        return const ComplStatsPanel(statsModule: 'shop', kpis: kShopKpis);
+      case 'settings':
+        return const ComplResourceLoader(
+            module: 'shop', resource: 'shop/settings');
       default:
+        final String? res = kShopResources[state._tab];
+        if (res != null) {
+          return ComplResourceLoader(module: 'shop', resource: res);
+        }
         return _Dashboard(state._stats);
     }
   }

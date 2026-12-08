@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../compl/compl_screen.dart';
 import 'canteen_repository.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -18,7 +19,33 @@ import 'canteen_repository.dart';
 const List<({String id, String label})> kCanteenTabs = <({String id, String label})>[
   (id: 'dashboard', label: 'Tableau de Bord'),
   (id: 'menus', label: 'Menus'),
+  (id: 'enrollments', label: 'Inscriptions'),
   (id: 'students', label: 'Élèves inscrits'),
+  (id: 'attendance', label: 'Présences'),
+  (id: 'diets', label: 'Régimes & Allergies'),
+  (id: 'payments', label: 'Paiements'),
+  (id: 'stocks', label: 'Stocks'),
+  (id: 'suppliers', label: 'Fournisseurs'),
+  (id: 'incidents', label: 'Incidents & Hygiène'),
+  (id: 'reports', label: 'Rapports'),
+  (id: 'settings', label: 'Paramètres'),
+];
+
+/// Ressources API génériques des onglets étendus (modules-complementaires).
+const Map<String, String> kCanteenResources = <String, String>{
+  'attendance': 'canteen/attendance',
+  'diets': 'canteen/diets',
+  'payments': 'canteen/payments',
+  'stocks': 'canteen/stocks',
+  'suppliers': 'canteen/suppliers',
+  'incidents': 'canteen/incidents',
+};
+
+/// KPIs du panneau Rapports — mêmes clés que le dashboard web canteen.
+const List<({String key, String label})> kCanteenKpis = <({String key, String label})>[
+  (key: 'enrolledStudents', label: 'Élèves inscrits'),
+  (key: 'mealsToday', label: 'Repas du jour'),
+  (key: 'stockAlerts', label: 'Alertes stock'),
 ];
 
 class CanteenModuleScreen extends ConsumerStatefulWidget {
@@ -180,7 +207,17 @@ class _TabBody extends StatelessWidget {
         return _MenusList(state._menus);
       case 'students':
         return _EnrollmentsList(state._enrollments);
+      case 'reports':
+        return const ComplStatsPanel(
+            statsModule: 'canteen', kpis: kCanteenKpis);
+      case 'settings':
+        return const ComplResourceLoader(
+            module: 'canteen', resource: 'canteen/settings');
       default:
+        final String? res = kCanteenResources[state._tab];
+        if (res != null) {
+          return ComplResourceLoader(module: 'canteen', resource: res);
+        }
         return _Dashboard(state._stats);
     }
   }

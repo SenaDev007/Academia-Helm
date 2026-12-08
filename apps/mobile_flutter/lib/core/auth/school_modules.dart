@@ -22,6 +22,12 @@ const List<SchoolModule> _kFullAccessModules = <SchoolModule>[
   SchoolModule('Site Institutionnel', '/app/cms', Icons.public),
   SchoolModule('Cantine', '/app/canteen', Icons.restaurant_outlined),
   SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined),
+  SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
+  SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
+  SchoolModule('Bibliothèque', '/app/library', Icons.local_library),
+  SchoolModule('Transport', '/app/transport', Icons.directions_bus),
+  SchoolModule('EduCast', '/app/educast', Icons.play_circle_outline),
+  SchoolModule('Infirmerie', '/app/infirmary', Icons.medical_services_outlined),
 ];
 
 const List<SchoolModule> _kDirecteurModules = <SchoolModule>[
@@ -38,6 +44,12 @@ const List<SchoolModule> _kDirecteurModules = <SchoolModule>[
   SchoolModule('Patronats & Examens fédérés', '/app/federis', Icons.hub),
   SchoolModule('Cantine', '/app/canteen', Icons.restaurant_outlined),
   SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined),
+  SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
+  SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
+  SchoolModule('Bibliothèque', '/app/library', Icons.local_library),
+  SchoolModule('Transport', '/app/transport', Icons.directions_bus),
+  SchoolModule('EduCast', '/app/educast', Icons.play_circle_outline),
+  SchoolModule('Infirmerie', '/app/infirmary', Icons.medical_services_outlined),
 ];
 
 const List<SchoolModule> _kSecretaireModules = <SchoolModule>[
@@ -47,6 +59,12 @@ const List<SchoolModule> _kSecretaireModules = <SchoolModule>[
   SchoolModule('Examens, Notes & Bulletins', '/app/exams', Icons.assignment),
   SchoolModule('Helm Connect', '/app/communication', Icons.chat_bubble_outline),
   SchoolModule('Patronats & Examens fédérés', '/app/federis', Icons.hub),
+  SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
+  SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
+  SchoolModule('Bibliothèque', '/app/library', Icons.local_library),
+  SchoolModule('Transport', '/app/transport', Icons.directions_bus),
+  SchoolModule('EduCast', '/app/educast', Icons.play_circle_outline),
+  SchoolModule('Infirmerie', '/app/infirmary', Icons.medical_services_outlined),
 ];
 
 const List<SchoolModule> _kSecComptableModules = <SchoolModule>[
@@ -59,6 +77,12 @@ const List<SchoolModule> _kSecComptableModules = <SchoolModule>[
   SchoolModule('Examens, Notes & Bulletins', '/app/exams', Icons.assignment),
   SchoolModule('Personnel, RH & Paie', '/app/hr', Icons.manage_accounts),
   SchoolModule('Helm Connect', '/app/communication', Icons.chat_bubble_outline),
+  SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
+  SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
+  SchoolModule('Bibliothèque', '/app/library', Icons.local_library),
+  SchoolModule('Transport', '/app/transport', Icons.directions_bus),
+  SchoolModule('EduCast', '/app/educast', Icons.play_circle_outline),
+  SchoolModule('Infirmerie', '/app/infirmary', Icons.medical_services_outlined),
 ];
 
 const List<SchoolModule> _kComptableModules = <SchoolModule>[
@@ -69,15 +93,21 @@ const List<SchoolModule> _kComptableModules = <SchoolModule>[
   SchoolModule('Helm Connect', '/app/communication', Icons.chat_bubble_outline),
   SchoolModule('Cantine', '/app/canteen', Icons.restaurant_outlined),
   SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined),
+  SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
+  SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
 ];
 
 const List<SchoolModule> _kSurveillantModules = <SchoolModule>[
   SchoolModule('Tableau de bord', '/app/surveillant', Icons.dashboard),
+  SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
+  SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
   SchoolModule('Élèves & Scolarité', '/app/students', Icons.groups),
   SchoolModule('Vie Scolaire', '/app/discipline', Icons.shield, secondaryOnly: true),
   SchoolModule('Espace Censeur', '/app/censeur', Icons.fact_check, secondaryOnly: true),
   SchoolModule('Examens, Notes & Bulletins', '/app/exams', Icons.assignment),
   SchoolModule('Helm Connect', '/app/communication', Icons.chat_bubble_outline),
+  SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
+  SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
 ];
 
 const List<SchoolModule> _kCenseurModules = <SchoolModule>[

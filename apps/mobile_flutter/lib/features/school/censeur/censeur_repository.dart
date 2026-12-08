@@ -143,6 +143,7 @@ class CensorSanction {
 /// Fraude à un examen — champs défensifs (ExamFraudWorkspace).
 class CensorFraud {
   final String id;
+  final String? studentId;
   final String? studentName;
   final String? className;
   final String? subjectName;
@@ -154,6 +155,7 @@ class CensorFraud {
 
   const CensorFraud({
     required this.id,
+    this.studentId,
     this.studentName,
     this.className,
     this.subjectName,
@@ -166,6 +168,7 @@ class CensorFraud {
 
   factory CensorFraud.fromJson(Map<String, dynamic> json) => CensorFraud(
         id: _s(json['id']) ?? '',
+        studentId: _s(json['studentId']),
         studentName:
             _s(json['studentName']) ?? _nestedName(json['student']),
         className: _s(json['className'] ?? json['class']?['name']),
@@ -232,9 +235,10 @@ class CensorRepository {
   final Dio _dio;
 
   /// Chargement parallèle des 4 sources (comme le web, erreurs silencieuses)
-  /// + fraudes aux examens.
+  /// + fraudes aux examens (tenantId + academicYearId comme le web).
   Future<CensorData> load({
     required String academicYearId,
+    String? tenantId,
     String? schoolLevelId,
   }) async {
     final Map<String, dynamic> params = <String, dynamic>{
@@ -242,12 +246,16 @@ class CensorRepository {
       if (schoolLevelId != null && schoolLevelId.isNotEmpty)
         'schoolLevelId': schoolLevelId,
     };
+    final Map<String, dynamic> fraudParams = <String, dynamic>{
+      if (tenantId != null && tenantId.isNotEmpty) 'tenantId': tenantId,
+      'academicYearId': academicYearId,
+    };
     final List<dynamic> results = await Future.wait(<Future<dynamic>>[
       _get('/censeur/visits', params),
       _get('/censeur/exams', params),
       _get('/censeur/councils', params),
       _get('/discipline/sanctions', <String, dynamic>{...params, 'type': 'ACADEMIC'}),
-      _get('/exam-frauds', params),
+      _get('/exam-frauds', fraudParams),
     ]);
     return CensorData(
       visits: _asMapList(results[0]).map(CensorVisit.fromJson).toList(),
@@ -256,6 +264,30 @@ class CensorRepository {
       sanctions: _asMapList(results[3]).map(CensorSanction.fromJson).toList(),
       frauds: _asMapList(results[4]).map(CensorFraud.fromJson).toList(),
     );
+  }
+
+  /// Créer une sanction pédagogique depuis une fraude (POST) — miroir
+  /// SanctionModal du web : sanctionType, description, newExamDate,
+  /// nullifiedGrade, tenantId, studentId.
+  Future<void> createFraudSanction({
+    required String fraudId,
+    required String sanctionType,
+    required String studentId,
+    String? tenantId,
+    String? description,
+    String? newExamDate,
+    num? nullifiedGrade,
+  }) async {
+    await _dio.post<dynamic>('/exam-frauds/$fraudId/sanctions',
+        data: <String, dynamic>{
+          'sanctionType': sanctionType,
+          'description': description ?? '',
+          if (newExamDate != null && newExamDate.isNotEmpty)
+            'newExamDate': newExamDate,
+          'nullifiedGrade': nullifiedGrade ?? 0,
+          if (tenantId != null && tenantId.isNotEmpty) 'tenantId': tenantId,
+          'studentId': studentId,
+        });
   }
 
   Future<dynamic> _get(String path, Map<String, dynamic> query) async {

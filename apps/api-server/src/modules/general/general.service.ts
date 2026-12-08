@@ -24,6 +24,12 @@ import { SchoolLevelsService } from '../../school-levels/school-levels.service';
 import { AuditLogsService } from '../../audit-logs/audit-logs.service';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 import { PrismaService } from '../../database/prisma.service';
+// ⭐ FIX « directeur fusion Maternelle + Primaire » : résolution du filtre de
+//    niveau EFFECTIF (UUID school_levels / UUID education_levels / miroirs EN /
+//    composites fused 'MAT_PRI') pour que les agrégations ne portent QUE sur
+//    les niveaux demandés — le directeur MAT_PRI voit ses 2 niveaux, pas toute
+//    l'école ; le promoteur avec un niveau sélectionné voit ce niveau.
+import { resolveSchoolLevelFilter } from '../../common/context/resolve-school-level';
 
 export interface LevelAggregation {
   levelId: string;
@@ -55,6 +61,35 @@ export class GeneralService {
   ) {}
 
   /**
+   * ⭐ FIX « directeur fusion Maternelle + Primaire » — niveaux actifs du
+   * périmètre demandé. Sans filtre (ou 'ALL') : tous les niveaux actifs
+   * (comportement historique). Avec un filtre : résolution tolérante (UUID
+   * school_levels / UUID education_levels / miroirs EN / composite 'MAT_PRI')
+   * → seuls les niveaux résolus sont agrégés. Résolution impossible ou vide →
+   * repli sur tous les niveaux actifs (aucun crash, aucun effet de bord).
+   */
+  private async resolveActiveLevels(
+    tenantId: string,
+    schoolLevelId?: string,
+  ) {
+    const levels = await this.schoolLevelsService.findAll(tenantId);
+    let activeLevels = levels.filter(l => l.isActive);
+    if (schoolLevelId && typeof schoolLevelId === 'string' && schoolLevelId.toUpperCase() !== 'ALL') {
+      try {
+        const resolvedIds = await resolveSchoolLevelFilter(this.prisma, tenantId, schoolLevelId);
+        if (Array.isArray(resolvedIds) && resolvedIds.length > 0) {
+          const wanted = new Set(resolvedIds);
+          const filtered = activeLevels.filter(l => wanted.has(l.id));
+          if (filtered.length > 0) activeLevels = filtered;
+        }
+      } catch {
+        // Résolution impossible → comportement historique (tous les niveaux)
+      }
+    }
+    return activeLevels;
+  }
+
+  /**
    * Calcule l'effectif total (agrégation contrôlée)
    * RÈGLE : Somme explicite des effectifs par niveau, pour une année scolaire donnée
    */
@@ -62,10 +97,10 @@ export class GeneralService {
     tenantId: string,
     academicYearId: string,
     userId: string,
+    schoolLevelId?: string,
   ): Promise<CrossLevelAggregation> {
-    // Récupérer tous les niveaux actifs
-    const levels = await this.schoolLevelsService.findAll(tenantId);
-    const activeLevels = levels.filter(l => l.isActive);
+    // Récupérer les niveaux actifs (du périmètre demandé le cas échéant)
+    const activeLevels = await this.resolveActiveLevels(tenantId, schoolLevelId);
 
     // Calculer l'effectif par niveau pour l'année scolaire donnée
     const byLevel: LevelAggregation[] = [];
@@ -132,9 +167,10 @@ export class GeneralService {
     userId: string,
     startDate?: Date,
     endDate?: Date,
+    schoolLevelId?: string,
   ): Promise<CrossLevelAggregation> {
-    const levels = await this.schoolLevelsService.findAll(tenantId);
-    const activeLevels = levels.filter(l => l.isActive);
+    // ⭐ FIX « directeur fusion » : périmètre de niveaux effectif
+    const activeLevels = await this.resolveActiveLevels(tenantId, schoolLevelId);
 
     const byLevel: LevelAggregation[] = [];
     let total = 0;
@@ -201,6 +237,7 @@ export class GeneralService {
     tenantId: string,
     academicYearId: string,
     userId: string,
+    schoolLevelId?: string,
   ): Promise<{
     weightedAverage: number;
     byLevel: Array<LevelAggregation & { studentCount: number; average: number }>;
@@ -212,8 +249,8 @@ export class GeneralService {
       weights: Record<string, number>;
     };
   }> {
-    const levels = await this.schoolLevelsService.findAll(tenantId);
-    const activeLevels = levels.filter(l => l.isActive);
+    // ⭐ FIX « directeur fusion » : périmètre de niveaux effectif
+    const activeLevels = await this.resolveActiveLevels(tenantId, schoolLevelId);
 
     const byLevel: Array<LevelAggregation & { studentCount: number; average: number }> = [];
     let totalWeightedSum = 0;
@@ -306,6 +343,7 @@ export class GeneralService {
     tenantId: string,
     academicYearId: string,
     userId: string,
+    schoolLevelId?: string,
   ): Promise<{
     enrollment: CrossLevelAggregation;
     revenue: CrossLevelAggregation;
@@ -317,9 +355,9 @@ export class GeneralService {
     academicYearId: string;
   }> {
     const [enrollment, revenue, weightedAverage] = await Promise.all([
-      this.getTotalEnrollment(tenantId, academicYearId, userId),
-      this.getTotalRevenue(tenantId, academicYearId, userId),
-      this.getWeightedAverage(tenantId, academicYearId, userId),
+      this.getTotalEnrollment(tenantId, academicYearId, userId, schoolLevelId),
+      this.getTotalRevenue(tenantId, academicYearId, userId, undefined, undefined, schoolLevelId),
+      this.getWeightedAverage(tenantId, academicYearId, userId, schoolLevelId),
     ]);
 
     return {

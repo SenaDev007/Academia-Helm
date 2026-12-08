@@ -42,8 +42,9 @@ export class GeneralController {
     @TenantId() tenantId: string,
     @AcademicYearId() academicYearId: string,
     @CurrentUser() user: any,
+    @Query('schoolLevelId') schoolLevelId?: string,
   ) {
-    return this.generalService.getTotalEnrollment(tenantId, academicYearId, user.id);
+    return this.generalService.getTotalEnrollment(tenantId, academicYearId, user.id, schoolLevelId);
   }
 
   @Get('revenue')
@@ -54,6 +55,7 @@ export class GeneralController {
     @CurrentUser() user: any,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
+    @Query('schoolLevelId') schoolLevelId?: string,
   ) {
     return this.generalService.getTotalRevenue(
       tenantId,
@@ -61,6 +63,7 @@ export class GeneralController {
       user.id,
       startDate ? new Date(startDate) : undefined,
       endDate ? new Date(endDate) : undefined,
+      schoolLevelId,
     );
   }
 
@@ -70,8 +73,9 @@ export class GeneralController {
     @TenantId() tenantId: string,
     @AcademicYearId() academicYearId: string,
     @CurrentUser() user: any,
+    @Query('schoolLevelId') schoolLevelId?: string,
   ) {
-    return this.generalService.getWeightedAverage(tenantId, academicYearId, user.id);
+    return this.generalService.getWeightedAverage(tenantId, academicYearId, user.id, schoolLevelId);
   }
 
   @Get('consolidated-report')
@@ -80,8 +84,9 @@ export class GeneralController {
     @TenantId() tenantId: string,
     @AcademicYearId() academicYearId: string,
     @CurrentUser() user: any,
+    @Query('schoolLevelId') schoolLevelId?: string,
   ) {
-    return this.generalService.getConsolidatedReport(tenantId, academicYearId, user.id);
+    return this.generalService.getConsolidatedReport(tenantId, academicYearId, user.id, schoolLevelId);
   }
 }
 

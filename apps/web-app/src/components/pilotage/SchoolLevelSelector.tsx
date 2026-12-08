@@ -65,8 +65,14 @@ function extractLevelFromRole(role: string): string | null {
 // ⭐ Mapping accreditation → code de niveau scolaire
 //    Les accreditations du user sont stockées avec des codes comme 'MATERNELLE', 'PRIMAIRE', 'SECONDAIRE'
 //    mais on peut aussi avoir 'PRIMARY' (legacy). On normalise tout vers les codes disponibles dans availableLevels.
+// ⭐ FIX « directeur fusion Maternelle + Primaire » : une accreditation
+//    'MAT_PRI' (affectation fusionnée) était écrasée par le startsWith('MAT')
+//    → le directeur fusionné ne voyait que la MATERNELLE dans son sélecteur.
+//    Le composite est maintenant préservé et EXPANSÉ en 2 niveaux côté
+//    allowedLevels (MATERNELLE + PRIMARY).
 function accreditationToLevelCode(accreditation: string): string {
   const upper = accreditation.toUpperCase();
+  if (upper === 'MAT_PRI' || upper.startsWith('MAT_PRI')) return 'MAT_PRI';
   if (upper.startsWith('MAT')) return 'MATERNELLE';
   if (upper.startsWith('PRI') || upper === 'PRIMARY') return 'PRIMARY';
   if (upper.startsWith('SEC')) return 'SECONDAIRE';
@@ -112,8 +118,19 @@ export default function SchoolLevelSelector() {
     }
 
     // Si l'utilisateur a des accreditations, on filtre
+    // ⭐ FIX « directeur fusion » : une accreditation composite 'MAT_PRI'
+    //    autorise les DEUX niveaux (Maternelle + Primaire).
     if (userAccreditations.length > 0) {
-      const allowedCodes = new Set(userAccreditations.map(accreditationToLevelCode));
+      const allowedCodes = new Set<string>();
+      userAccreditations.forEach((accreditation) => {
+        const code = accreditationToLevelCode(accreditation);
+        if (code === 'MAT_PRI') {
+          allowedCodes.add('MATERNELLE');
+          allowedCodes.add('PRIMARY');
+        } else {
+          allowedCodes.add(code);
+        }
+      });
       return availableLevels.filter(level => allowedCodes.has(level.code));
     }
     // Fallback : utiliser levelScopes (UUIDs) si présent

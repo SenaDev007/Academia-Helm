@@ -41,6 +41,9 @@ import {
 } from 'lucide-react';
 import { useAcademicYear } from '@/hooks/useAcademicYear';
 import { useSchoolLevel } from '@/hooks/useSchoolLevel';
+// ⭐ FIX « directeur fusion Maternelle + Primaire » : filtre de niveau EFFECTIF
+//    (composite 'MAT_PRI' en mode fusionné → les DEUX niveaux, pas un seul)
+import { useEffectiveLevelFilter } from '@/hooks/useEffectiveLevelFilter';
 // ⭐ P4-final : dashboard de pilotage bilingue (piste EN → anglais)
 import { useL } from '@/lib/i18n/bilingual';
 import KPICards from '@/components/pilotage/KPICards';
@@ -1762,7 +1765,12 @@ export default function PilotageDashboardV2({ showQuickAccess = true }: Pilotage
   const L = useL();
 
   const academicYearId = currentYear?.id;
-  const schoolLevelId = currentLevel?.id;
+  // ⭐ FIX « directeur fusion Maternelle + Primaire » : au lieu de currentLevel.id
+  //    (UN seul niveau — le directeur fusionné ne voyait que la maternelle), on
+  //    envoie le filtre EFFECTIF : composite 'MAT_PRI' en mode fusionné (les
+  //    DEUX niveaux), undefined pour 'ALL', UUID school_levels sinon.
+  const schoolLevelId = useEffectiveLevelFilter();
+  const currentLevelId = currentLevel?.id;
 
   // ⭐ Récupérer le tenantId depuis localStorage (pour appeler /api/dashboard/hr-overview)
   //    On le lit une seule fois au mount — pas besoin de re-render si ça change.

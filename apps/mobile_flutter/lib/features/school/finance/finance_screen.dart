@@ -8,9 +8,12 @@ import '../../../shared/widgets/helm_widgets.dart';
 import 'finance_tab_accounts.dart';
 import 'finance_tab_audit.dart';
 import 'finance_tab_cash_registers.dart';
+import 'finance_tab_collection_summary.dart';
 import 'finance_tab_dashboard.dart';
 import 'finance_tab_expenses.dart';
 import 'finance_tab_fees.dart';
+import 'finance_tab_general_fees.dart';
+import 'finance_tab_overrides.dart';
 import 'finance_tab_payments.dart';
 import 'finance_tab_recovery.dart';
 import 'finance_tab_reports.dart';
@@ -18,7 +21,7 @@ import 'finance_tab_settings.dart';
 import 'finance_tab_treasury.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Module Finances & Économat — réplique de `FinanceModulePage.tsx` (web).
+// Module Finances & Économat — réplique de `layout.tsx` (web).
 //
 // En-tête : « Finances & Économat » — « Pilotage financier : frais, comptes
 // élèves, encaissements, recouvrement, dépenses, clôture, rapports et
@@ -26,8 +29,11 @@ import 'finance_tab_treasury.dart';
 // Dépenses, Impayés Critiques) mappés depuis GET /finance/reports/kpi
 // (totalRevenue←totalEncaissement, recoveryRate←tauxRecouvrement,
 // totalExpenses←totalDepenses, criticalArrears←totalDue−totalPaid).
-// 11 onglets avec les labels exacts du web ; chaque onglet est autonome et
-// charge ses propres données (mêmes endpoints NestJS que le web).
+// 14 onglets — ordre et labels EXACTS de FINANCE_TABS (layout.tsx web) :
+// dashboard · fees · overrides · accounts · general-fees · cash-registers ·
+// payments · collection-summary · collection · expenses · treasury ·
+// reports · audit · settings. Chaque onglet est autonome et charge ses
+// propres données (mêmes endpoints NestJS que le web).
 // ═══════════════════════════════════════════════════════════════════════════
 
 final NumberFormat _kNum = NumberFormat.decimalPattern('fr');
@@ -35,16 +41,19 @@ final NumberFormat _kMoney = NumberFormat.decimalPattern('fr');
 
 String _fmtMoney(num v) => '${_kMoney.format(v)} F CFA';
 
-/// Les 11 onglets du web — labels exacts (`FinanceModulePage.tsx`).
+/// Les 14 onglets du web — ordre et labels exacts (`layout.tsx` FINANCE_TABS).
 const List<({String id, String label})> kFinanceTabs = <({String id, String label})>[
   (id: 'dashboard', label: 'Tableau de Bord'),
   (id: 'fees', label: 'Configuration des frais'),
+  (id: 'overrides', label: 'Personnalisations'),
   (id: 'accounts', label: 'Comptes élèves'),
+  (id: 'general-fees', label: 'Frais généraux'),
+  (id: 'cash-registers', label: 'Multi-caisses'),
   (id: 'payments', label: 'Encaissements'),
-  (id: 'recovery', label: 'Recouvrement'),
+  (id: 'collection-summary', label: 'Bilan des encaissements'),
+  (id: 'collection', label: 'Recouvrement & Arriérés'),
   (id: 'expenses', label: 'Dépenses'),
   (id: 'treasury', label: 'Clôture & Trésorerie'),
-  (id: 'cash-registers', label: 'Multi-caisses'),
   (id: 'reports', label: 'Rapports financiers'),
   (id: 'audit', label: 'Contrôle & Audit'),
   (id: 'settings', label: 'Paramétrage'),
@@ -393,18 +402,24 @@ class _TabContent extends StatelessWidget {
         return const FinanceDashboardTab();
       case 'fees':
         return const FinanceFeesTab();
+      case 'overrides':
+        return const FinanceOverridesTab();
       case 'accounts':
         return FinanceAccountsTab(presetStudentId: presetStudentId);
+      case 'general-fees':
+        return const FinanceGeneralFeesTab();
+      case 'cash-registers':
+        return const FinanceCashRegistersTab();
       case 'payments':
         return const FinancePaymentsTab();
-      case 'recovery':
+      case 'collection-summary':
+        return const FinanceCollectionSummaryTab();
+      case 'collection':
         return const FinanceRecoveryTab();
       case 'expenses':
         return const FinanceExpensesTab();
       case 'treasury':
         return const FinanceTreasuryTab();
-      case 'cash-registers':
-        return const FinanceCashRegistersTab();
       case 'reports':
         return const FinanceReportsTab();
       case 'audit':

@@ -30,6 +30,7 @@
  */
 
 import { Injectable, BadRequestException, Logger } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { PrismaService } from '../database/prisma.service';
 
 const DIRECTOR_ROLE_CODES = ['DIRECTEUR', 'DIRECTEUR_ADJOINT', 'DIRECTEUR_GENERAL', 'PROVISEUR'];

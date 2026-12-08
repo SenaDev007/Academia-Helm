@@ -16104,3 +16104,15 @@ Work Log:
 
 Stage Summary:
 - ✅ LOT 225 entièrement déployé et vérifié (API + web) : anomalies enseignants finies + data-fix 2 648 évaluations, RH postes/directrice/promoteur, WhatsApp Cloud (préférences, reçu auto, envoi groupé, abonnement espèces+OTP), FedaPay partout, page Paramètres réparée.
+
+---
+Task ID: mobile-bump-13
+Task: Bump version mobile AAB (demande promoteur — « fais le bump de la version pour que Play Store ne rejette pas l'app »).
+
+Work Log:
+- VERSION : versionCode 12 → 13 / versionName 1.0.5 → 1.0.6 (apps/mobile/android/app/build.gradle). Codes 1-12 consommés par les uploads Console / APK direct successifs ; Play exige un code STRICTEMENT croissant, un code sauté n'est pas un problème.
+- latest.json du canal APK direct (releases.academiahelm.com/mobile) volontairement laissé en 1.0.0 : il ne sera mis à jour qu'avec la prochaine APK binaire réelle (sinon lien mort sur /downloads).
+- Rappel architecture : coquille Capacitor chargeant le web LIVE — les correctifs web en cours (loading loops mobile, boutons portail avant la carte du Bénin) se propagent SANS nouveau AAB ; le bump prépare uniquement le prochain upload natif.
+
+Stage Summary:
+- ⏳ Machine promoteur : cd apps/mobile && npx cap sync android && cd android && ./gradlew clean bundleRelease → téléverser l'AAB versionCode 13 / versionName 1.0.6.

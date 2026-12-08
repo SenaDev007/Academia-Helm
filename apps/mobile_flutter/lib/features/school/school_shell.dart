@@ -9,6 +9,7 @@ import '../../core/models/models.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import 'dashboard/dashboard_screen.dart';
+import 'discipline/discipline_screen.dart';
 import 'exams/exams_screen.dart';
 import 'finance/finance_screen.dart';
 import 'hr/hr_screen.dart';
@@ -245,6 +246,8 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
         return const StudentsModuleScreen();
       case '/app/pedagogy':
         return const PedagogyModuleScreen();
+      case '/app/discipline':
+        return const DisciplineModuleScreen();
       case '/app/exams':
         return const ExamsModuleScreen();
       case '/app/finance':

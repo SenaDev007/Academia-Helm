@@ -126,6 +126,14 @@ export default function TeacherExamsPage() {
   const [notifications, setNotifications] = useState<any[]>([]);
   const [showNotifications, setShowNotifications] = useState(false);
 
+  // ⭐ 2026-12-08 — PRÉSENTATION ALIGNÉE SUR L'UI PROMOTEUR (vue par classe) :
+  //   - selectedTeacherClassId : null = grille des CARTES PAR CLASSE (étape 1) ;
+  //     un id = détail de la classe → SES évaluations programmées (étape 2),
+  //     puis clic sur une évaluation → fiche de saisie des notes (étape 3).
+  //   Avant : liste plate de toutes les évaluations (toutes classes confondues)
+  //   groupées par trimestre — à l'inverse de la présentation du promoteur.
+  const [selectedTeacherClassId, setSelectedTeacherClassId] = useState<string | null>(null);
+
   // Détecter le niveau scolaire depuis schoolLevel.code
   // ⭐ LOT 225 — le niveau qui compte est celui de la CLASSE réelle du groupe
   //    ouvert (pour la fiche de saisie) et des évaluations chargées (pour la
@@ -271,6 +279,54 @@ export default function TeacherExamsPage() {
     return Array.from(map.values());
   }, [evaluations]);
 
+  // ─── ⭐ Cartes par classe (même présentation que l'UI promoteur) ────────────
+  //   Une carte par classe où l'enseignant a des évaluations : nombre de
+  //   sessions programmées, matières concernées et types d'évaluation.
+  const teacherClassCards = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        classId: string;
+        className: string;
+        sessionsCount: number;
+        subjects: Array<{ id: string; name: string }>;
+        types: Array<{ id: string; name: string; code?: string }>;
+      }
+    >();
+    for (const g of grouped) {
+      if (!map.has(g.classId)) {
+        map.set(g.classId, {
+          classId: g.classId,
+          className: g.className,
+          sessionsCount: 0,
+          subjects: [],
+          types: [],
+        });
+      }
+      const card = map.get(g.classId)!;
+      card.sessionsCount += 1;
+      for (const s of g.subjects) {
+        if (!card.subjects.find((x) => x.id === s.id)) card.subjects.push(s);
+      }
+      if (!card.types.find((t) => t.id === g.evaluationTypeId)) {
+        card.types.push({ id: g.evaluationTypeId, name: g.evaluationTypeName, code: g.evaluationTypeCode });
+      }
+    }
+    return Array.from(map.values());
+  }, [grouped]);
+
+  // Évaluations programmées de la classe sélectionnée (vue détail)
+  const selectedTeacherClassGroups = useMemo(
+    () =>
+      selectedTeacherClassId
+        ? grouped.filter((g) => g.classId === selectedTeacherClassId)
+        : [],
+    [grouped, selectedTeacherClassId],
+  );
+  const selectedTeacherClassCard = selectedTeacherClassId
+    ? teacherClassCards.find((c) => c.classId === selectedTeacherClassId) || null
+    : null;
+
   // ─── Si un groupe est sélectionné, afficher la fiche de saisie ──────────────
   if (selectedGroup) {
     return (
@@ -393,6 +449,17 @@ export default function TeacherExamsPage() {
 
       {/* Pas de sélecteur bilingue — l'enseignant a une seule piste linguistique */}
 
+      {/* ⭐ Retour à la grille des classes (vue détail d'une classe) */}
+      {selectedTeacherClassId && (
+        <button
+          onClick={() => setSelectedTeacherClassId(null)}
+          className="inline-flex items-center gap-2 text-sm font-semibold text-blue-600 hover:text-blue-800 transition-colors"
+        >
+          <ChevronRight className="w-4 h-4 rotate-180" />
+          Mes classes
+        </button>
+      )}
+
       {/* Loading */}
       {loading ? (
         <div className="flex items-center justify-center py-16">
@@ -411,10 +478,99 @@ export default function TeacherExamsPage() {
             </p>
           </CardContent>
         </Card>
+      ) : !selectedTeacherClassId ? (
+        // ⭐ ÉTAPE 1 — GRILLE DES CLASSES (même présentation que le promoteur) :
+        //   une carte par classe avec ses informations, clic → évaluations de
+        //   la classe.
+        <div className="space-y-3">
+          <p className="text-xs text-gray-500">
+            Sélectionnez une classe pour voir ses évaluations programmées et saisir les notes
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+            {teacherClassCards.map((c) => (
+              <button
+                key={c.classId}
+                type="button"
+                onClick={() => setSelectedTeacherClassId(c.classId)}
+                className="bg-white rounded-2xl border-2 border-gray-200 shadow-sm hover:shadow-md hover:border-blue-400 transition-all text-left flex flex-col"
+              >
+                {/* En-tête : avatar + classe + sessions */}
+                <div className="px-5 py-4 bg-gradient-to-br from-blue-50 to-indigo-50/50 border-b border-blue-100 flex items-center justify-between gap-2">
+                  <div className="flex items-center space-x-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-sm flex-shrink-0">
+                      {(c.className || '?').slice(0, 2).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <h4 className="text-base font-bold text-navy-900 truncate">{c.className}</h4>
+                      <p className="text-xs text-gray-500">
+                        {c.subjects.length} matière{c.subjects.length > 1 ? 's' : ''} · {c.sessionsCount} session{c.sessionsCount > 1 ? 's' : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`text-xs font-bold px-2 py-1 rounded-full whitespace-nowrap flex-shrink-0 ${
+                      c.sessionsCount > 0 ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-500'
+                    }`}
+                  >
+                    {c.sessionsCount} éval{c.sessionsCount > 1 ? 's' : ''}
+                  </span>
+                </div>
+                {/* Corps : types d'évaluation programmés */}
+                <div className="p-4 flex-1 space-y-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">Évaluations programmées</p>
+                  {c.types.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {c.types.map((t) => (
+                        <span
+                          key={t.id}
+                          title={t.name}
+                          className="inline-flex items-center px-2.5 py-1 rounded-md bg-blue-50 text-blue-700 text-xs font-medium border border-blue-100"
+                        >
+                          {t.code ? `[${t.code}] ` : ''}{t.name}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-gray-400 italic">Aucune évaluation programmée</p>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
       ) : (
-        <HierarchicalEvaluationList
-          groups={grouped}
-          scopeKey="teacher-exams"
+        // ⭐ ÉTAPE 2 — DÉTAIL DE LA CLASSE : SES évaluations programmées
+        //   (groupées par trimestre comme au promoteur), clic → fiche de saisie.
+        <div className="space-y-4">
+          {selectedTeacherClassCard && (
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+              <div className="px-5 py-4 bg-gradient-to-br from-blue-50 to-indigo-50/50 border-b border-blue-100 flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center space-x-3 min-w-0">
+                  <div className="w-11 h-11 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold flex-shrink-0">
+                    {(selectedTeacherClassCard.className || '?').slice(0, 2).toUpperCase()}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-lg font-bold text-navy-900 truncate">{selectedTeacherClassCard.className}</h3>
+                    <p className="text-xs text-gray-500">
+                      {selectedTeacherClassCard.subjects.length} matière{selectedTeacherClassCard.subjects.length > 1 ? 's' : ''} ·{' '}
+                      {selectedTeacherClassCard.sessionsCount} session{selectedTeacherClassCard.sessionsCount > 1 ? 's' : ''} d'évaluation
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+          {selectedTeacherClassGroups.length === 0 ? (
+            <Card className="border-gray-200 shadow-sm">
+              <CardContent className="py-10 text-center">
+                <FileEdit className="w-8 h-8 mx-auto mb-2 text-gray-300" />
+                <p className="text-sm font-medium text-gray-600">Aucune évaluation programmée pour cette classe</p>
+              </CardContent>
+            </Card>
+          ) : (
+            <HierarchicalEvaluationList
+              groups={selectedTeacherClassGroups}
+              scopeKey={`teacher-exams-${selectedTeacherClassId}`}
           onGroupClick={(group) => {
             // ⭐ L'enseignant peut ouvrir la fiche pour VISUALISATION même si
             //    l'évaluation a déjà été validée (OPEN_FOR_GRADING), soumise
@@ -422,8 +578,8 @@ export default function TeacherExamsPage() {
             //    La fiche TeacherGradingSheet passera en lecture seule automatiquement.
             setSelectedGroup(group);
           }}
-          isMaternelle={isMaternelle}
-          renderStatusBadge={(g) => {
+              isMaternelle={isMaternelle}
+              renderStatusBadge={(g) => {
             // ⭐ Flux : PLANNED → OPEN_FOR_GRADING → SUBMITTED → VALIDATED
             //   - PLANNED : évaluation créée par l'admin, prête à être saisie
             //   - OPEN_FOR_GRADING : l'enseignant a validé sa saisie (mais PAS encore
@@ -453,9 +609,11 @@ export default function TeacherExamsPage() {
                         isSubmitted ? 'bg-purple-100 text-purple-700' :
                         isValidatedByTeacher ? 'bg-amber-100 text-amber-700' :
                         'bg-blue-100 text-blue-700';
-            return <span className={cn('text-[10px] font-semibold uppercase tracking-wide px-2 py-1 rounded-full whitespace-nowrap', color)}>{status}</span>;
-          }}
-        />
+              return <span className={cn('text-[10px] font-semibold uppercase tracking-wide px-2 py-1 rounded-full whitespace-nowrap', color)}>{status}</span>;
+            }}
+            />
+          )}
+        </div>
       )}
     </div>
   );

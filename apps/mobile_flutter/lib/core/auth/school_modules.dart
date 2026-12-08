@@ -20,6 +20,8 @@ const List<SchoolModule> _kFullAccessModules = <SchoolModule>[
   SchoolModule('Helm Connect', '/app/communication', Icons.chat_bubble_outline),
   SchoolModule('Patronats & Examens', '/app/federis', Icons.hub),
   SchoolModule('Site Institutionnel', '/app/cms', Icons.public),
+  SchoolModule('Cantine', '/app/canteen', Icons.restaurant_outlined),
+  SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined),
 ];
 
 const List<SchoolModule> _kDirecteurModules = <SchoolModule>[
@@ -34,6 +36,8 @@ const List<SchoolModule> _kDirecteurModules = <SchoolModule>[
   SchoolModule('Personnel, RH & Paie', '/app/hr', Icons.manage_accounts),
   SchoolModule('Helm Connect', '/app/communication', Icons.chat_bubble_outline),
   SchoolModule('Patronats & Examens fédérés', '/app/federis', Icons.hub),
+  SchoolModule('Cantine', '/app/canteen', Icons.restaurant_outlined),
+  SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined),
 ];
 
 const List<SchoolModule> _kSecretaireModules = <SchoolModule>[
@@ -63,6 +67,8 @@ const List<SchoolModule> _kComptableModules = <SchoolModule>[
   SchoolModule('Élèves & Scolarité', '/app/students', Icons.groups),
   SchoolModule('Examens, Notes & Bulletins', '/app/exams', Icons.assignment),
   SchoolModule('Helm Connect', '/app/communication', Icons.chat_bubble_outline),
+  SchoolModule('Cantine', '/app/canteen', Icons.restaurant_outlined),
+  SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined),
 ];
 
 const List<SchoolModule> _kSurveillantModules = <SchoolModule>[

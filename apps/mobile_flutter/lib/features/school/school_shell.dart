@@ -9,6 +9,8 @@ import '../../core/models/models.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import 'dashboard/dashboard_screen.dart';
+import 'canteen/canteen_screen.dart';
+import 'censeur/censeur_screen.dart';
 import 'cms/cms_screen.dart';
 import 'connect/connect_screen.dart';
 import 'discipline/discipline_screen.dart';
@@ -17,6 +19,7 @@ import 'exams/exams_screen.dart';
 import 'finance/finance_screen.dart';
 import 'hr/hr_screen.dart';
 import 'module_placeholder.dart';
+import 'shop/shop_screen.dart';
 import 'pedagogy/pedagogy_screen.dart';
 import 'students/students_screen.dart';
 
@@ -257,6 +260,12 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
         return const FederisModuleScreen();
       case '/app/cms':
         return const CmsModuleScreen();
+      case '/app/censeur':
+        return const CenseurModuleScreen();
+      case '/app/canteen':
+        return const CanteenModuleScreen();
+      case '/app/shop':
+        return const ShopModuleScreen();
       case '/app/exams':
         return const ExamsModuleScreen();
       case '/app/finance':

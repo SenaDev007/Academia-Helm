@@ -9,6 +9,7 @@ import '../../core/models/models.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import 'dashboard/dashboard_screen.dart';
+import 'finance/finance_screen.dart';
 import 'module_placeholder.dart';
 import 'students/students_screen.dart';
 
@@ -239,6 +240,10 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
     switch (m.route) {
       case '/app/students':
         return const StudentsModuleScreen();
+      case '/app/finance':
+        return const FinanceModuleScreen();
+      case '/app/finance/payments':
+        return const FinanceModuleScreen(initialTab: 'payments');
       default:
         return ModulePlaceholder(module: m);
     }

@@ -8,6 +8,7 @@ import '../../core/auth/school_modules.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
+import 'dashboard/dashboard_screen.dart';
 import 'module_placeholder.dart';
 
 /// Shell école — transposé de `PilotageLayout` + `AdminPortalShell` :
@@ -201,7 +202,7 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
           ),
         ),
       body: selected == 0
-          ? SchoolDashboard(modules: modules, accent: accent)
+          ? const SchoolPilotageDashboard()
           : ModulePlaceholder(module: modules[selected]),
       bottomNavigationBar: NavigationBar(
         height: 66,
@@ -398,209 +399,6 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
               onTap: _confirmLogout,
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Tableau de bord d'accueil du shell école — salutation + accès rapide
-/// aux modules du rôle (vitrine avant le portage de PilotageDashboardV2).
-class SchoolDashboard extends ConsumerWidget {
-  const SchoolDashboard({super.key, required this.modules, required this.accent});
-
-  final List<SchoolModule> modules;
-  final Color accent;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final AuthState auth = ref.watch(authControllerProvider);
-    final String firstName = (auth.user?.firstName ?? '').trim();
-    final String? year = auth.tenant?.academicYearName;
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      firstName.isEmpty
-                          ? 'Bonjour'
-                          : 'Bonjour, $firstName',
-                      style: const TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w800,
-                        color: HelmPalette.navy900,
-                        letterSpacing: -0.3,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      'Tableau de bord ${roleDisplayLabel(auth.user?.role ?? '')}',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: HelmPalette.graphite500.withValues(alpha: 0.95),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          if (year != null && year.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 14),
-            HelmCard(
-              padding: const EdgeInsets.all(13),
-              child: Row(
-                children: <Widget>[
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(10),
-                      color: HelmPalette.gold500.withValues(alpha: 0.16),
-                    ),
-                    child: const Icon(Icons.calendar_month,
-                        size: 18, color: Color(0xFF9A6E00)),
-                  ),
-                  const SizedBox(width: 11),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        const Text(
-                          'Année académique active',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: HelmPalette.graphite500,
-                          ),
-                        ),
-                        Text(
-                          year,
-                          style: const TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            color: HelmPalette.navy900,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          const SizedBox(height: 18),
-          Row(
-            children: <Widget>[
-              Container(width: 3, height: 15, color: accent),
-              const SizedBox(width: 8),
-              const Text(
-                'Accès rapide aux modules',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                  color: HelmPalette.navy900,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 1.45,
-            ),
-            itemCount: modules.length,
-            itemBuilder: (BuildContext context, int i) {
-              final SchoolModule m = modules[i];
-              return _QuickModuleCard(
-                module: m,
-                accent: accent,
-                onTap: () {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                    content: Text(
-                        '« ${m.label} » sera activé au fil du portage module par module.'),
-                  ));
-                },
-              );
-            },
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _QuickModuleCard extends StatelessWidget {
-  const _QuickModuleCard({
-    required this.module,
-    required this.accent,
-    required this.onTap,
-  });
-
-  final SchoolModule module;
-  final Color accent;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Ink(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: HelmPalette.navySite.withValues(alpha: 0.10)),
-            boxShadow: HelmPalette.cardShadow,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(9),
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: <Color>[accent.withValues(alpha: 0.16), accent.withValues(alpha: 0.07)],
-                    ),
-                  ),
-                  child: Icon(module.icon, size: 17, color: accent),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  module.label,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: HelmPalette.navy900,
-                    height: 1.15,
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
         ),
       ),
     );

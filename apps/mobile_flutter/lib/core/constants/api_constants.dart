@@ -28,6 +28,22 @@ class ApiConstants {
   // ── Analytique ──
   static const String consolidatedKpi = '/analytics/consolidated';
 
+  // ── Tableau de pilotage (NestJS direct — mêmes routes que les proxys web) ──
+  static const String consolidatedReport = '/general/consolidated-report';
+  static const String weightedAverage = '/general/weighted-average';
+  static const String studentsStatistics = '/students/statistics';
+  static const String financeKpis = '/finance/reports/kpi';
+  static const String financeToday = '/finance/reports/today';
+  static const String orionAlerts = '/orion/alerts';
+  static const String academicYears = '/academic-years';
+  static const String academicYearsCurrent = '/academic-years/current';
+
+  /// Application web LIVE (Vercel) — héberge les routes BFF d'agrégation
+  /// `/api/dashboard/*` que le Flutter appelle avec le même Bearer token
+  /// (le BFF donne la priorité au header `Authorization`, cf. proxy-auth.ts).
+  static const String webAppBase = 'https://academiahelm.com';
+  static const String webApiPrefix = '/api';
+
   /// En-tête natif : donne droit au refresh token 90 jours (au lieu de 7).
   static const String nativeHeader = 'X-AH-Native-App';
   static const String nativeHeaderValue = '1';

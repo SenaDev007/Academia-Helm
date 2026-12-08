@@ -78,6 +78,7 @@ class TenantModel {
   final String name;
   final String slug;
   final String? subdomain;
+  final String? academicYearId;
   final String? academicYearName;
 
   const TenantModel({
@@ -85,25 +86,30 @@ class TenantModel {
     required this.name,
     required this.slug,
     this.subdomain,
+    this.academicYearId,
     this.academicYearName,
   });
 
-  factory TenantModel.fromJson(Map<String, dynamic> json) => TenantModel(
-        id: _str(json['id']) ?? _str(json['tenantId']) ?? '',
-        name: _str(json['name']) ?? _str(json['tenantName']) ?? '',
-        slug: _str(json['slug']) ?? '',
-        subdomain: _str(json['subdomain']),
-        academicYearName:
-            json['academicYear'] is Map<String, dynamic>
-                ? _str((json['academicYear'] as Map<String, dynamic>)['name'])
-                : null,
-      );
+  factory TenantModel.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic>? year = json['academicYear'] is Map<String, dynamic>
+        ? json['academicYear'] as Map<String, dynamic>
+        : null;
+    return TenantModel(
+      id: _str(json['id']) ?? _str(json['tenantId']) ?? '',
+      name: _str(json['name']) ?? _str(json['tenantName']) ?? '',
+      slug: _str(json['slug']) ?? '',
+      subdomain: _str(json['subdomain']),
+      academicYearId: year != null ? _str(year['id']) : _str(json['academicYearId']),
+      academicYearName: year != null ? _str(year['name']) : null,
+    );
+  }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
         'name': name,
         'slug': slug,
         'subdomain': subdomain,
+        'academicYearId': academicYearId,
         'academicYearName': academicYearName,
       };
 }

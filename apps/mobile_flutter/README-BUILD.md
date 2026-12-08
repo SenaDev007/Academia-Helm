@@ -117,8 +117,8 @@ lib/
 | 2 | Portail public + recherche d'école + connexion + 2FA + mot de passe oublié | ✅ fait |
 | 3 | Vue stratégique promoteur (KPIs consolidés, entrée par établissement) | ✅ fait |
 | 4 | Shells par rôle (directeur, secrétaire, secrétaire-comptable, comptable, surveillant, censeur, enseignant, parent, plateforme) | ✅ squelettes navigables |
-| 5 | Tableau de bord école (PilotageDashboardV2 : KPIs, graphiques, alertes) | 🔜 module suivant |
-| 6 | Élèves & Scolarité (6 sections web) | 🔜 |
+| 5 | Tableau de bord école (PilotageDashboardV2 : KPIs, graphiques, alertes) | ✅ fait |
+| 6 | Élèves & Scolarité (6 sections web) | 🔜 module suivant |
 | 7 | Finances & Économat (14 onglets) | 🔜 |
 | 8 | Examens, Notes & Bulletins (15 onglets) | 🔜 |
 | 9 | RH & Paie (12 onglets) | 🔜 |
@@ -127,3 +127,24 @@ lib/
 | 12 | Vie Scolaire, Cantine, Shop, Site Institutionnel | 🔜 |
 
 Chaque module est livré onglet par onglet, validé contre la version web.
+
+## Module 5 — Tableau de pilotage (`lib/features/school/dashboard/`)
+
+Réplique fidèle de `PilotageDashboardV2.tsx` (web), sections dans le même ordre :
+KPI Cards → Mini KPIs → vue d'ensemble effectifs (+ détail par niveau) →
+distribution des âges → effectifs par classe → répartition par sexe →
+personnalisations de frais → analytics des notes → analyse ORION →
+alertes actives → personnel → accès rapide.
+
+Sources de données (identiques au web) :
+- **NestJS direct** (`api.academiahelm.com/api`) : `/general/consolidated-report`,
+  `/students/statistics`, `/finance/reports/kpi`, `/finance/reports/today`,
+  `/orion/alerts`, `/academic-years/current`.
+- **BFF web** (`academiahelm.com/api/dashboard/*`, agrégations partagées) :
+  `overview`, `hr-overview`, `age-distribution`, `grade-analytics`,
+  `tuition-personalizations`. Le BFF accepte le même Bearer token
+  (`getProxyAuthHeaders` donne la priorité au header `Authorization`).
+
+Chaque section se dégrade silencieusement en cas d'échec (comme les hooks
+React Query du web) ; `academicYearId` provient du JWT enrichi par
+`select-tenant` (secours : `/academic-years/current`).

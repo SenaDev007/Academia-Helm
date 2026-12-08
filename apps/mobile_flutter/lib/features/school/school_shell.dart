@@ -10,6 +10,7 @@ import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import 'dashboard/dashboard_screen.dart';
 import 'module_placeholder.dart';
+import 'students/students_screen.dart';
 
 /// Shell école — transposé de `PilotageLayout` + `AdminPortalShell` :
 /// top bar blanche (école, année, notifications, profil), tiroir complet
@@ -203,7 +204,7 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
         ),
       body: selected == 0
           ? const SchoolPilotageDashboard()
-          : ModulePlaceholder(module: modules[selected]),
+          : _moduleBody(modules[selected]),
       bottomNavigationBar: NavigationBar(
         height: 66,
         selectedIndex: selected >= 3 ? 3 : selected,
@@ -230,6 +231,17 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
         ],
       ),
     );
+  }
+
+  /// Aiguillage des modules portés — le reste garde son espace réservé
+  /// (calendrier de portage module par module).
+  Widget _moduleBody(SchoolModule m) {
+    switch (m.route) {
+      case '/app/students':
+        return const StudentsModuleScreen();
+      default:
+        return ModulePlaceholder(module: m);
+    }
   }
 
   String _shortLabel(String label) {

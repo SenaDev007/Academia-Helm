@@ -118,8 +118,8 @@ lib/
 | 3 | Vue stratégique promoteur (KPIs consolidés, entrée par établissement) | ✅ fait |
 | 4 | Shells par rôle (directeur, secrétaire, secrétaire-comptable, comptable, surveillant, censeur, enseignant, parent, plateforme) | ✅ squelettes navigables |
 | 5 | Tableau de bord école (PilotageDashboardV2 : KPIs, graphiques, alertes) | ✅ fait |
-| 6 | Élèves & Scolarité (6 sections web) | 🔜 module suivant |
-| 7 | Finances & Économat (14 onglets) | 🔜 |
+| 6 | Élèves & Scolarité (12 onglets web) | 🔶 5 onglets cœur faits, 7 en attente |
+| 7 | Finances & Économat (14 onglets) | 🔜 module suivant |
 | 8 | Examens, Notes & Bulletins (15 onglets) | 🔜 |
 | 9 | RH & Paie (12 onglets) | 🔜 |
 | 10 | Organisation Pédagogique (11 onglets) | 🔜 |
@@ -148,3 +148,23 @@ Sources de données (identiques au web) :
 Chaque section se dégrade silencieusement en cas d'échec (comme les hooks
 React Query du web) ; `academicYearId` provient du JWT enrichi par
 `select-tenant` (secours : `/academic-years/current`).
+
+## Module 6 — Élèves & Scolarité (`lib/features/school/students/`)
+
+Réplique de `StudentsModulePage.tsx` — les **12 onglets du web** avec les
+labels exacts : Tableau de Bord, Admissions, Inscriptions, Affectations &
+Mouvements, Liste des Élèves, Sorties & Abandons, Cartes Scolaires,
+Dossiers Élèves, Familles, Transferts & Mobilité, Certificats de
+Scolarité, Educmaster.
+
+**Portés (données réelles)** : Tableau de Bord (5 KPIs + répartition par
+statut + sous-modules), Admissions (4 stats + chips filtres + cartes avec
+badges exacts), Inscriptions (5 stats + arbre par classe officielle),
+Liste des Élèves (recherche debouncée + pagination serveur + badges),
+Sorties & Abandons (5 stats + filtre statut + `enrollmentScope=ALL`).
+
+Endpoints : `/students/statistics`, `/students` (page
+`{data,total,page,limit,totalPages}`), `/students/admissions` (tableau),
+`/students/enrollments` (tableau), `/all-classes`,
+`/academic-years/current`. Les 7 onglets restants affichent un espace
+réservé et suivent au fil des itérations.

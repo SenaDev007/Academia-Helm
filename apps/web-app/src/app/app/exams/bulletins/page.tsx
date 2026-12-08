@@ -7157,6 +7157,25 @@ function WorkflowBar({
   const isDirector = ['PROMOTER', 'SCHOOL_OWNER', 'SCHOOL_ADMIN', 'DIRECTEUR_GENERAL', 'DIRECTEUR_ETABLISSEMENT', 'DIRECTEUR', 'SUPER_DIRECTOR', 'PLATFORM_OWNER', 'PLATFORM_SUPER_ADMIN'].includes(userRole || '');
   const isTeacher = ['TEACHER', 'TEACHER_RESP', 'ENSEIGNANT', 'PEDAGOGIC_COORDINATOR'].includes(userRole || '');
 
+  // ⭐ SIGNATURE DIRECTEUR ENREGISTRÉE (module Paramètres) — préchargée dans le
+  //    modal : le directeur qui a enregistré SA signature (une seule fois)
+  //    signe ses bulletins SANS la redessiner. La signature s'applique à tous
+  //    les bulletins de SES niveaux (chaîne getDirectorSeals).
+  useEffect(() => {
+    if (showSignModal !== 'director') return;
+    let cancelled = false;
+    fetch('/api/hr/director-signature', { credentials: 'include', cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.signatureDataUrl) {
+          // Précharge SEULEMENT si l'utilisateur n'a pas déjà dessiné
+          setSignature((prev) => prev ?? data.signatureDataUrl);
+        }
+      })
+      .catch(() => { /* silencieux — le directeur dessine à la main */ });
+    return () => { cancelled = true; };
+  }, [showSignModal]);
+
   // ⭐ Load workflow status
   const loadStatus = useCallback(async () => {
     if (!tenantId || !academicYearId || !classId || !periodId) return;
@@ -7395,6 +7414,7 @@ function WorkflowBar({
           onConfirm={handleSign}
           onClose={() => { setShowSignModal(null); setSignature(null); }}
           loading={actionLoading}
+          fromSettings={showSignModal === 'director'}
         />
       )}
     </div>
@@ -7420,7 +7440,7 @@ function Arrow() {
 }
 
 function SignModal({
-  role, signature, setSignature, onConfirm, onClose, loading,
+  role, signature, setSignature, onConfirm, onClose, loading, fromSettings,
 }: {
   role: 'director' | 'teacher';
   signature: string | null;
@@ -7428,7 +7448,12 @@ function SignModal({
   onConfirm: () => void;
   onClose: () => void;
   loading: boolean;
+  /** true = préchargement possible depuis « Paramètres → Ma signature » */
+  fromSettings?: boolean;
 }) {
+  // ⭐ Effacer la signature préchargée pour redessiner à la main
+  const [manualDraw, setManualDraw] = useState(false);
+  const showCanvas = !signature || manualDraw;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
       <div className="bg-white rounded-2xl shadow-2xl p-6 max-w-md w-full mx-4">
@@ -7438,14 +7463,46 @@ function SignModal({
         <p className="text-xs text-slate-500 mb-4">
           Cette signature sera appliquée à <strong>tous les bulletins</strong> de cette classe sans exception.
         </p>
-        <div className="border border-slate-300 rounded-lg p-2 bg-slate-50/50 mb-4">
-          <SignatureCanvas
-            width={340}
-            height={120}
-            onSignatureChange={setSignature}
-            placeholder="Signez ici"
-          />
-        </div>
+
+        {/* ⭐ Signature préchargée (Paramètres → Ma signature de directeur) */}
+        {!showCanvas && signature && (
+          <div className="mb-4">
+            <div className="text-[10px] font-bold text-emerald-700 uppercase mb-1 flex items-center gap-1">
+              <CheckCircle className="w-3 h-3" />
+              Votre signature enregistrée
+            </div>
+            <div className="border-2 border-emerald-300 bg-white rounded-lg p-2 flex items-center justify-center">
+              <img src={signature} alt="Signature enregistrée" className="max-h-24 object-contain" />
+            </div>
+            {fromSettings && (
+              <button
+                type="button"
+                onClick={() => { setSignature(null); setManualDraw(false); }}
+                className="mt-2 text-xs text-indigo-600 hover:underline font-semibold"
+              >
+                Effacer et redessiner une nouvelle signature
+              </button>
+            )}
+          </div>
+        )}
+
+        {showCanvas && (
+          <div className="border border-slate-300 rounded-lg p-2 bg-slate-50/50 mb-4">
+            <SignatureCanvas
+              width={340}
+              height={120}
+              onSignatureChange={(v) => { setSignature(v); if (v) setManualDraw(false); }}
+              placeholder="Signez ici"
+            />
+          </div>
+        )}
+        {fromSettings && !signature && (
+          <p className="text-[11px] text-slate-400 mb-3">
+            Astuce : enregistrez votre signature une seule fois dans
+            {' '}<strong>Paramètres → Ma signature</strong> — elle sera préchargée ici automatiquement.
+          </p>
+        )}
+
         <div className="flex items-center justify-end gap-2">
           <Button variant="outline" onClick={onClose} className="text-sm">Annuler</Button>
           <Button

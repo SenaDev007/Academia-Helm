@@ -60,6 +60,8 @@ import { StaffCardService } from './services/staff-card.service';
 import { StaffCardController, StaffCardPublicController } from './staff-card.controller';
 import { SchoolDirectorsController } from './school-directors.controller';
 import { SchoolDirectorsService } from './school-directors.service';
+import { DirectorSignatureController } from './director-signature.controller';
+import { DirectorSignatureService } from './director-signature.service';
 import { TaxesModule } from './taxes/taxes.module';
 import { BillingModule } from '../billing/billing.module';
 import { ContractSettingsService } from './services/contract-settings.service';
@@ -103,6 +105,7 @@ import { InternshipsController } from './internships.controller';
     DocumentUploadService,
     StaffCardService,
     SchoolDirectorsService,
+    DirectorSignatureService,
   ],
   controllers: [
     StaffPrismaController,
@@ -129,6 +132,7 @@ import { InternshipsController } from './internships.controller';
     StaffCardController,
     StaffCardPublicController,
     SchoolDirectorsController,
+    DirectorSignatureController,
   ],
   exports: [
     StaffPrismaService,

@@ -29,8 +29,12 @@ import {
   Mail, UserCog, Lock, Key, Smartphone, CreditCard, Receipt, RefreshCw,
   Upload, Image, CalendarDays, UserCircle, School, Archive, CalendarRange,
   Pencil, CopyPlus, Layers, Wallet, Plus, X, Trash2,
-  GitMerge, Split, Info, Clock, Building2
+  GitMerge, Split, Info, Clock, Building2, PenTool
 } from 'lucide-react';
+// ⭐ DOUBLE CASQUETTE PROMOTEUR-DIRECTEUR : onglet « Ma signature de directeur » —
+//    le promoteur qui dirige aussi un niveau enregistre SA signature (requise
+//    sur les bulletins) — même module que le portail directeur.
+import DirectorSignatureSettings from '@/components/settings/DirectorSignatureSettings';
 // ⭐ Icône WhatsApp officielle (logo SVG inline, vert #25D366) — onglet WhatsApp
 import { WhatsAppIcon } from '@/components/finance/OfficialIcons';
 import { ModuleHeader } from '@/components/modules/blueprint';
@@ -173,7 +177,7 @@ function generateSamplePassword(form: any): string {
 }
 
 type TabId = 'identity' | 'group' | 'academic-year' | 'school-calendar' | 'structure' | 'admin-structure' | 'departments' | 'bilingual' | 'features' |
-             'roles' | 'email' | 'whatsapp' | 'billing' | 'security' | 'seals' | 'appareils'
+             'roles' | 'email' | 'whatsapp' | 'billing' | 'security' | 'seals' | 'appareils' | 'director-signature'
              // Removed tabs (kept in type for URL compat): communication, payments, orion, atlas, offline, history
              | 'communication' | 'payments' | 'orion' | 'atlas' | 'offline' | 'history';
 
@@ -297,6 +301,21 @@ export default function SettingsPage() {
   //    Exposé dans l'onglet Structure pour permettre à l'école de fusionner
   //    l'administration Maternelle + Primaire.
   const adminStructure = useAdminStructureMode();
+  // ⭐ DOUBLE CASQUETTE PROMOTEUR-DIRECTEUR (retour promoteur) : si le
+  //    promoteur dirige aussi un niveau (fiche school_directors ou affectation
+  //    DIRECTEUR/MAT_PRI…), l'onglet « Ma signature de directeur » apparaît
+  //    dans CES Paramètres — sa signature est requise sur les bulletins.
+  const [isDirectorToo, setIsDirectorToo] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/hr/director-signature', { credentials: 'include', cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.levels && data.levels.length > 0) setIsDirectorToo(true);
+      })
+      .catch(() => { /* pas directeur / erreur réseau — onglet masqué */ });
+    return () => { cancelled = true; };
+  }, []);
   const urlTenantId = searchParams.get('tenant_id');
   /** Rôles pouvant cibler un autre tenant (query) ou retomber sur le tenant du JWT */
   const isCrossTenantRole =
@@ -2791,6 +2810,9 @@ export default function SettingsPage() {
     //    synchronise quand même, mais c'est plus propre de l'activer avant.
     ...(billingSettings?.planDetails?.bilingualAllowed !== false ? [{ id: 'bilingual' as TabId, label: 'Bilingue', icon: Languages }] : []),
     { id: 'structure' as TabId, label: 'Structure', icon: GraduationCap },
+    // ⭐ DOUBLE CASQUETTE PROMOTEUR-DIRECTEUR : onglet signature du directeur
+    //    (visible seulement si le compte dirige aussi un niveau scolaire)
+    ...(isDirectorToo ? [{ id: 'director-signature' as TabId, label: 'Ma signature de directeur', icon: PenTool }] : []),
     // ⭐ Cachets et Tampons déplacé vers le module RH → onglet "Administration".
     //    La génération des cachets (circulaire, rectangulaire, nominatif) se fait
     //    maintenant directement depuis l'espace administration du module RH.
@@ -6435,6 +6457,22 @@ export default function SettingsPage() {
                 {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                 Enregistrer les paramètres de sécurité
               </button>
+            </div>
+          </div>
+        );
+
+      // ⭐ DOUBLE CASQUETTE PROMOTEUR-DIRECTEUR : signature du directeur —
+      //    appliquée automatiquement à TOUS les bulletins de SES niveaux
+      //    (même chaîne que le module Paramètres du portail directeur).
+      case 'director-signature':
+        return (
+          <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+            <div className="px-6 py-4 border-b border-gray-100 bg-gray-50/60 flex items-center gap-2">
+              <PenTool className="w-4 h-4 text-indigo-600" />
+              <h2 className="text-sm font-bold text-gray-800">Ma signature de directeur</h2>
+            </div>
+            <div className="p-6">
+              <DirectorSignatureSettings compact forceVisible />
             </div>
           </div>
         );

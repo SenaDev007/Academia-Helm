@@ -87,7 +87,10 @@ export type AdminPortalIcon =
   | 'Network'
   // ⭐ 2026-11-21 — module self-service « Ma Présence & Congés » du personnel
   //    (présence GPS, heures supp., demandes de congé/absence)
-  | 'CalendarCheck';
+  | 'CalendarCheck'
+  // ⭐ Module « Paramètres » du portail directeur (signature enregistrée,
+  //    appliquée à tous les bulletins de ses niveaux)
+  | 'Settings';
 
 export interface AdminPortalModule {
   /** Route cible (routes métier partagées ou home du portail) */
@@ -255,6 +258,13 @@ export const ADMIN_PORTALS: Record<AdminPortalKey, AdminPortalConfig> = {
       // ⭐ 2026-09-27 — PATRONATS FÉDÉRÉS : validation par l'école des demandes
       //    de rattachement émises par les patronats (Academia Federis)
       { path: '/app/federis', label: 'Patronats & Examens fédérés', labelEn: 'Federated Patronats & Exams', icon: 'Network', desc: "Demandes de rattachement des patronats — validation, examens nationaux", descEn: 'Patronat link requests — approval, national exams' },
+      // ⭐ MODULE PARAMÈTRES DIRECTEUR : le directeur enregistre SA signature
+      //    UNE FOIS — appliquée automatiquement à TOUS les bulletins de SES
+      //    niveaux (maternelle+primaire en fusion MAT_PRI, secondaire), au
+      //    registre d'appel et aux documents officiels. Même pattern que
+      //    l'enseignant (« Ma signature »). Le module apparaît aussi dans l'UI
+      //    promoteur pour la double casquette promoteur-directeur.
+      { path: '/app/director/settings', label: 'Paramètres', labelEn: 'Settings', icon: 'Settings', desc: 'Ma signature de directeur (appliquée à tous mes bulletins)', descEn: 'My director signature (applied to all my report cards)' },
     ],
   },
 

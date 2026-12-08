@@ -1,0 +1,618 @@
+import 'package:dio/dio.dart';
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Repository du module Examens, Notes & Bulletins — appelle les MÊMES
+// endpoints NestJS que le web (`institutional-exams/*`, `exams/promotion`,
+// `federis/school/national-exams`, `all-classes`, `pedagogy/class-subjects`,
+// `settings/academic-years/:id/periods`).
+// Échec silencieux par appel (section vide), comme le web.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Évaluation — miroir de l'interface `Evaluation` du web
+/// (`/app/exams/evaluations/page.tsx`).
+class ExamEvaluation {
+  final String id;
+  final String? title;
+  final String evaluationDate;
+  final num maxScore;
+  final num coefficient;
+  final String status;
+  final String? classId;
+  final String? className;
+  final String? subjectId;
+  final String? subjectName;
+  final String? evaluationTypeId;
+  final String? evaluationTypeName;
+  final String? evaluationTypeCode;
+  final String? periodId;
+  final String? periodName;
+  final int gradesCount;
+
+  const ExamEvaluation({
+    required this.id,
+    this.title,
+    required this.evaluationDate,
+    required this.maxScore,
+    required this.coefficient,
+    required this.status,
+    this.classId,
+    this.className,
+    this.subjectId,
+    this.subjectName,
+    this.evaluationTypeId,
+    this.evaluationTypeName,
+    this.evaluationTypeCode,
+    this.periodId,
+    this.periodName,
+    this.gradesCount = 0,
+  });
+
+  factory ExamEvaluation.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> cls =
+        json['class'] is Map<String, dynamic> ? json['class'] as Map<String, dynamic> : const {};
+    final Map<String, dynamic> subject =
+        json['subject'] is Map<String, dynamic> ? json['subject'] as Map<String, dynamic> : const {};
+    final Map<String, dynamic> etype = json['evaluationType'] is Map<String, dynamic>
+        ? json['evaluationType'] as Map<String, dynamic>
+        : const {};
+    final Map<String, dynamic> period =
+        json['period'] is Map<String, dynamic> ? json['period'] as Map<String, dynamic> : const {};
+    final Map<String, dynamic> counts =
+        json['_count'] is Map<String, dynamic> ? json['_count'] as Map<String, dynamic> : const {};
+    return ExamEvaluation(
+      id: _s(json['id']) ?? '',
+      title: _s(json['title']),
+      evaluationDate: _s(json['evaluationDate']) ?? '',
+      maxScore: _n(json['maxScore']),
+      coefficient: _n(json['coefficient']),
+      status: _s(json['status']) ?? 'DRAFT',
+      classId: _s(cls['id'] ?? json['classId']),
+      className: _s(cls['name'] ?? json['className']),
+      subjectId: _s(subject['id'] ?? json['subjectId']),
+      subjectName: _s(subject['name'] ?? json['subjectName']),
+      evaluationTypeId: _s(etype['id'] ?? json['evaluationTypeId']),
+      evaluationTypeName: _s(etype['name'] ?? json['evaluationTypeName']),
+      evaluationTypeCode: _s(etype['code'] ?? json['evaluationTypeCode']),
+      periodId: _s(period['id'] ?? json['periodId']),
+      periodName: _s(period['name'] ?? json['periodName']),
+      gradesCount: (counts['grades'] is num) ? (counts['grades'] as num).toInt() : 0,
+    );
+  }
+
+  /// Libellé affiché — titre, sinon « Type — Matière » (comme le web).
+  String get displayTitle {
+    if (title != null && title!.trim().isNotEmpty) return title!;
+    final String t = evaluationTypeName ?? '';
+    final String s = subjectName ?? '';
+    if (t.isNotEmpty && s.isNotEmpty) return '$t — $s';
+    return t.isEmpty ? 'Évaluation' : t;
+  }
+}
+
+/// Type d'évaluation configurable (EM1, EM2, EC, EP, First CA…).
+class ExamEvaluationType {
+  final String id;
+  final String name;
+  final String? code;
+  final num defaultMaxScore;
+  final num defaultCoefficient;
+
+  const ExamEvaluationType({
+    required this.id,
+    required this.name,
+    this.code,
+    required this.defaultMaxScore,
+    required this.defaultCoefficient,
+  });
+
+  factory ExamEvaluationType.fromJson(Map<String, dynamic> json) {
+    return ExamEvaluationType(
+      id: _s(json['id']) ?? '',
+      name: _s(json['name']) ?? _s(json['code']) ?? 'Type',
+      code: _s(json['code']),
+      defaultMaxScore: _n(json['defaultMaxScore'] ?? json['maxScore']),
+      defaultCoefficient: _n(json['defaultCoefficient'] ?? json['coefficient']),
+    );
+  }
+}
+
+/// Période (Trimestre 1/2/3 — premier trimestre…).
+class ExamPeriod {
+  final String id;
+  final String name;
+
+  const ExamPeriod({required this.id, required this.name});
+
+  factory ExamPeriod.fromJson(Map<String, dynamic> json) => ExamPeriod(
+        id: _s(json['id']) ?? '',
+        name: _s(json['name'] ?? json['label']) ?? 'Période',
+      );
+}
+
+/// Matière affectée à une classe (`class_subjects` du module Pédagogie).
+class ClassSubject {
+  final String classId;
+  final String subjectId;
+  final String subjectName;
+  final num coefficient;
+
+  const ClassSubject({
+    required this.classId,
+    required this.subjectId,
+    required this.subjectName,
+    required this.coefficient,
+  });
+
+  factory ClassSubject.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> subject =
+        json['subject'] is Map<String, dynamic> ? json['subject'] as Map<String, dynamic> : const {};
+    return ClassSubject(
+      classId: _s(json['academicClassId'] ?? json['classId']) ?? '',
+      subjectId: _s(subject['id'] ?? json['subjectId']) ?? '',
+      subjectName: _s(subject['name'] ?? json['subjectName'] ?? json['name']) ?? 'Matière',
+      coefficient: _n(json['coefficient']),
+    );
+  }
+}
+
+/// Note d'un élève pour une évaluation (grille de saisie).
+class GradeRow {
+  final String studentId;
+  final String studentName;
+  final String? matricule;
+  final num? score;
+  final bool isAbsent;
+
+  const GradeRow({
+    required this.studentId,
+    required this.studentName,
+    this.matricule,
+    this.score,
+    this.isAbsent = false,
+  });
+
+  factory GradeRow.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> student =
+        json['student'] is Map<String, dynamic> ? json['student'] as Map<String, dynamic> : const {};
+    return GradeRow(
+      studentId: _s(student['id'] ?? json['studentId'] ?? json['id']) ?? '',
+      studentName:
+          _s(student['fullName'] ?? student['name'] ?? json['studentName'] ?? json['fullName']) ?? 'Élève',
+      matricule: _s(student['matricule'] ?? json['matricule']),
+      score: json['score'] == null ? null : _n(json['score']),
+      isAbsent: json['isAbsent'] == true,
+    );
+  }
+}
+
+/// Workflow des bulletins d'une classe (miroir workflow-status backend).
+class BulletinWorkflow {
+  final String classId;
+  final String className;
+  final int draft;
+  final int directorSigned;
+  final int teacherDistributed;
+  final int teacherSigned;
+  final int teacherReturned;
+  final int parentSent;
+  final int blocked;
+  final int total;
+
+  const BulletinWorkflow({
+    required this.classId,
+    required this.className,
+    required this.draft,
+    required this.directorSigned,
+    required this.teacherDistributed,
+    required this.teacherSigned,
+    required this.teacherReturned,
+    required this.parentSent,
+    required this.blocked,
+    required this.total,
+  });
+
+  factory BulletinWorkflow.fromJson(
+    Map<String, dynamic> json, {
+    required String classId,
+    required String className,
+  }) {
+    final Map<String, dynamic> summary =
+        json['summary'] is Map<String, dynamic> ? json['summary'] as Map<String, dynamic> : const {};
+    int c(String k) => (summary[k] is num) ? (summary[k] as num).toInt() : 0;
+    return BulletinWorkflow(
+      classId: classId,
+      className: className,
+      draft: c('DRAFT'),
+      directorSigned: c('DIRECTOR_SIGNED'),
+      teacherDistributed: c('TEACHER_DISTRIBUTED'),
+      teacherSigned: c('TEACHER_SIGNED'),
+      teacherReturned: c('TEACHER_RETURNED'),
+      parentSent: c('PARENT_SENT'),
+      blocked: c('BLOCKED'),
+      total: c('total'),
+    );
+  }
+
+  /// Statut courant (priorité identique au WorkflowBar web).
+  String get currentStatus {
+    if (total == 0) return 'NONE';
+    if (parentSent > 0) return 'PARENT_SENT';
+    if (blocked > 0) return 'BLOCKED';
+    if (teacherReturned > 0) return 'TEACHER_RETURNED';
+    if (teacherSigned > 0) return 'TEACHER_SIGNED';
+    if (teacherDistributed > 0) return 'TEACHER_DISTRIBUTED';
+    if (directorSigned > 0) return 'DIRECTOR_SIGNED';
+    return 'DRAFT';
+  }
+}
+
+/// Demande de déverrouillage de saisie.
+class UnlockRequest {
+  final String id;
+  final String? reason;
+  final String status;
+  final String? className;
+  final String? evaluationTitle;
+  final String createdAt;
+
+  const UnlockRequest({
+    required this.id,
+    this.reason,
+    required this.status,
+    this.className,
+    this.evaluationTitle,
+    required this.createdAt,
+  });
+
+  factory UnlockRequest.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> cls =
+        json['class'] is Map<String, dynamic> ? json['class'] as Map<String, dynamic> : const {};
+    final Map<String, dynamic> ev =
+        json['evaluation'] is Map<String, dynamic> ? json['evaluation'] as Map<String, dynamic> : const {};
+    return UnlockRequest(
+      id: _s(json['id']) ?? '',
+      reason: _s(json['reason']),
+      status: _s(json['status']) ?? 'PENDING',
+      className: _s(cls['name'] ?? json['className']),
+      evaluationTitle: _s(ev['title'] ?? json['evaluationTitle']),
+      createdAt: _s(json['createdAt'] ?? json['requestedAt']) ?? '',
+    );
+  }
+}
+
+/// Entrée d'audit du module examens.
+class AuditLog {
+  final String id;
+  final String? action;
+  final String? resource;
+  final String? userId;
+  final String createdAt;
+  final String? details;
+
+  const AuditLog({
+    required this.id,
+    this.action,
+    this.resource,
+    this.userId,
+    required this.createdAt,
+    this.details,
+  });
+
+  factory AuditLog.fromJson(Map<String, dynamic> json) {
+    return AuditLog(
+      id: _s(json['id']) ?? '',
+      action: _s(json['action']),
+      resource: _s(json['resource']),
+      userId: _s(json['userId'] ?? json['user']),
+      createdAt: _s(json['createdAt']) ?? '',
+      details: json['changes'] == null ? null : json['changes'].toString(),
+    );
+  }
+}
+
+/// Examen national fédéré (CEP / BEPC / Bac / CAP).
+class NationalExam {
+  final String id;
+  final String type;
+  final String? label;
+  final String status;
+  final int candidatesCount;
+
+  const NationalExam({
+    required this.id,
+    required this.type,
+    this.label,
+    required this.status,
+    required this.candidatesCount,
+  });
+
+  factory NationalExam.fromJson(Map<String, dynamic> json) {
+    return NationalExam(
+      id: _s(json['id']) ?? '',
+      type: _s(json['type'] ?? json['examType']) ?? '',
+      label: _s(json['label'] ?? json['name']),
+      status: _s(json['status']) ?? '',
+      candidatesCount:
+          json['_count'] is Map && (json['_count'] as Map)['candidates'] is num
+              ? ((json['_count'] as Map)['candidates'] as num).toInt()
+              : _n(json['candidatesCount']).toInt(),
+    );
+  }
+}
+
+// ─── Helpers partagés ────────────────────────────────────────────────────────
+
+String? _s(dynamic v) =>
+    v == null ? null : (v is String ? (v.isEmpty ? null : v) : v.toString());
+
+num _n(dynamic v) =>
+    v is num ? v : (v is String ? num.tryParse(v.replaceAll(',', '.')) ?? 0 : 0);
+
+List<Map<String, dynamic>> _asMapList(dynamic data) {
+  final List<dynamic> list = data is List
+      ? data
+      : (data is Map
+          ? (data['data'] as List<dynamic>? ??
+              data['items'] as List<dynamic>? ??
+              const [])
+          : const []);
+  return list.whereType<Map<String, dynamic>>().toList();
+}
+
+// ─── Repository ──────────────────────────────────────────────────────────────
+
+class ExamsRepository {
+  ExamsRepository(this._dio);
+
+  final Dio _dio;
+
+  // ── Tableau de bord ──
+  Future<Map<String, dynamic>?> dashboardKpi(String year) =>
+      _get('/institutional-exams/dashboard/kpi',
+          query: <String, dynamic>{'academicYearId': year});
+
+  Future<List<Map<String, dynamic>>> completionByClass(String year) async =>
+      _asMapList(await _getRaw('/institutional-exams/dashboard/completion-by-class',
+          query: <String, dynamic>{'academicYearId': year}));
+
+  Future<List<Map<String, dynamic>>> alerts(String year) async =>
+      _asMapList(await _getRaw('/institutional-exams/dashboard/alerts',
+          query: <String, dynamic>{'academicYearId': year}));
+
+  Future<List<Map<String, dynamic>>> performanceByLevel(String year) async =>
+      _asMapList(await _getRaw('/institutional-exams/dashboard/performance-by-level',
+          query: <String, dynamic>{'academicYearId': year}));
+
+  /// Moyenne pondérée globale (agrégation contrôlée /general/weighted-average).
+  Future<Map<String, dynamic>?> weightedAverage(String year) =>
+      _get('/general/weighted-average',
+          query: <String, dynamic>{'academicYearId': year});
+
+  // ── Référentiels ──
+  Future<List<ExamEvaluation>> evaluations(
+    String year, {
+    String? classId,
+    String? periodId,
+    String? status,
+    String? evaluationTypeId,
+  }) async {
+    final List<Map<String, dynamic>> rows = _asMapList(await _getRaw(
+      '/institutional-exams/evaluations',
+      query: <String, dynamic>{
+        'academicYearId': year,
+        'classId': classId,
+        'periodId': periodId,
+        'status': status,
+        'evaluationTypeId': evaluationTypeId,
+      },
+    ));
+    return rows.map(ExamEvaluation.fromJson).toList();
+  }
+
+  Future<List<ExamEvaluationType>> evaluationTypes(String year) async {
+    final dynamic data = await _getRaw('/institutional-exams/config/evaluation-types',
+        query: <String, dynamic>{'academicYearId': year});
+    final Map<String, dynamic>? map = data is Map<String, dynamic> ? data : null;
+    final List<Map<String, dynamic>> rows =
+        _asMapList(map?['items'] ?? map?['data'] ?? map?['types'] ?? data);
+    return rows.map(ExamEvaluationType.fromJson).toList();
+  }
+
+  Future<List<ExamPeriod>> periods(String yearId) async {
+    final List<Map<String, dynamic>> rows =
+        _asMapList(await _getRaw('/settings/academic-years/$yearId/periods'));
+    return rows.map(ExamPeriod.fromJson).where((ExamPeriod p) => p.id.isNotEmpty).toList();
+  }
+
+  Future<List<Map<String, dynamic>>> classes(String year) async =>
+      _asMapList(await _getRaw('/all-classes',
+          query: <String, dynamic>{'academicYearId': year}));
+
+  Future<List<ClassSubject>> classSubjects(String year) async {
+    final List<Map<String, dynamic>> rows = _asMapList(
+        await _getRaw('/pedagogy/class-subjects',
+            query: <String, dynamic>{'academicYearId': year}));
+    return rows.map(ClassSubject.fromJson).toList();
+  }
+
+  // ── Notes ──
+  Future<List<GradeRow>> grades(String evaluationId) async {
+    final dynamic data =
+        await _getRaw('/institutional-exams/grades/evaluation/$evaluationId');
+    // Réponse { grades: [...] } ou liste brute.
+    final List<Map<String, dynamic>> rows = _asMapList(
+        data is Map<String, dynamic> ? data['grades'] ?? data : data);
+    return rows.map(GradeRow.fromJson).toList();
+  }
+
+  /// Enregistrement en masse des notes — mêmes règles que le web
+  /// (POST /institutional-exams/grades/evaluation/:id/bulk).
+  Future<bool> saveGrades(
+    String evaluationId,
+    List<Map<String, dynamic>> grades,
+  ) async {
+    try {
+      await _dio.post<dynamic>(
+        '/institutional-exams/grades/evaluation/$evaluationId/bulk',
+        data: <String, dynamic>{'grades': grades},
+      ).timeout(const Duration(seconds: 30));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ── Cycle de vie d'une évaluation ──
+  Future<bool> openEvaluation(String id) => _action(
+      () => _dio.post<dynamic>('/institutional-exams/evaluations/$id/open'));
+  Future<bool> submitEvaluation(String id) => _action(
+      () => _dio.patch<dynamic>('/institutional-exams/evaluations/$id/submit'));
+  Future<bool> validateEvaluation(String id) => _action(
+      () => _dio.patch<dynamic>('/institutional-exams/evaluations/$id/validate'));
+  Future<bool> cancelEvaluation(String id, String reason) => _action(
+      () => _dio.post<dynamic>('/institutional-exams/evaluations/$id/cancel',
+          data: <String, dynamic>{'reason': reason}));
+
+  /// Création d'évaluation (miroir du modal web).
+  Future<bool> createEvaluation(Map<String, dynamic> body) =>
+      _action(() => _dio.post<dynamic>('/institutional-exams/evaluations', data: body));
+
+  // ── Déverrouillage ──
+  Future<List<UnlockRequest>> unlockRequests(String year) async {
+    final List<Map<String, dynamic>> rows = _asMapList(await _getRaw(
+        '/institutional-exams/unlock-requests',
+        query: <String, dynamic>{'academicYearId': year}));
+    return rows.map(UnlockRequest.fromJson).toList();
+  }
+
+  Future<bool> approveUnlock(String id) => _action(() =>
+      _dio.post<dynamic>('/institutional-exams/unlock-requests/$id/approve'));
+  Future<bool> rejectUnlock(String id) => _action(() =>
+      _dio.post<dynamic>('/institutional-exams/unlock-requests/$id/reject'));
+
+  // ── Bulletins ──
+  Future<Map<String, dynamic>?> workflowStatus(String classId, String periodId) =>
+      _get('/institutional-exams/bulletins/class/$classId/workflow-status',
+          query: <String, dynamic>{'periodId': periodId});
+
+  Future<bool> generateBulletins(String classId, String periodId) => _action(
+      () => _dio.post<dynamic>('/institutional-exams/bulletins/class/$classId/generate',
+          data: <String, dynamic>{'periodId': periodId}));
+
+  Future<bool> directorSignBulletins(
+    String classId,
+    String periodId,
+    String signature, {
+    String? evaluationTypeId,
+  }) =>
+      _action(() => _dio.post<dynamic>(
+          '/institutional-exams/bulletins/class/$classId/director-sign',
+          data: <String, dynamic>{
+            'periodId': periodId,
+            'signature': signature,
+            if (evaluationTypeId != null) 'evaluationTypeId': evaluationTypeId,
+          }));
+
+  Future<bool> activateBulletins(String classId, String periodId) => _action(
+      () => _dio.post<dynamic>('/institutional-exams/bulletins/class/$classId/activate',
+          data: <String, dynamic>{'periodId': periodId}));
+
+  Future<bool> sendBulletinsToParents(String classId, String periodId) => _action(
+      () => _dio.post<dynamic>(
+          '/institutional-exams/bulletins/class/$classId/send-to-parents',
+          data: <String, dynamic>{'periodId': periodId}),
+      timeout: const Duration(seconds: 70));
+
+  // ── Documents (PV / statistiques — PDF A4 côté backend) ──
+  Future<bool> generateProcVerbal(Map<String, dynamic> body) => _action(
+      () => _dio.post<dynamic>(
+          '/institutional-exams/pv-stats-promotion/proces-verbal',
+          data: body),
+      timeout: const Duration(seconds: 60));
+
+  Future<bool> generateStatistiques(Map<String, dynamic> body) => _action(
+      () => _dio.post<dynamic>(
+          '/institutional-exams/pv-stats-promotion/statistiques',
+          data: body),
+      timeout: const Duration(seconds: 60));
+
+  // ── Distinctions ──
+  Future<Map<String, dynamic>?> generateDistinctionBoard(
+          String classId, String periodId) async =>
+      await _postMap('/institutional-exams/distinctions/generate-board',
+          data: <String, dynamic>{'classId': classId, 'periodId': periodId});
+
+  // ── Examens nationaux (Academia Federis) ──
+  Future<List<NationalExam>> nationalExams() async {
+    final dynamic data = await _getRaw('/federis/school/national-exams');
+    final Map<String, dynamic>? map = data is Map<String, dynamic> ? data : null;
+    return _asMapList(map?['exams'] ?? map?['data'] ?? data)
+        .map(NationalExam.fromJson)
+        .toList();
+  }
+
+  Future<List<Map<String, dynamic>>> nationalCandidates(String type) async =>
+      _asMapList(await _getRaw('/federis/school/national-exams/$type/candidates'));
+
+  // ── Audit ──
+  Future<List<AuditLog>> auditLogs(String year, {int limit = 100}) async {
+    final List<Map<String, dynamic>> rows = _asMapList(await _getRaw(
+        '/institutional-exams/audit/logs',
+        query: <String, dynamic>{'academicYearId': year, 'limit': '$limit'}));
+    return rows.map(AuditLog.fromJson).toList();
+  }
+
+  // ── Barèmes (lecture) ──
+  Future<List<Map<String, dynamic>>> gradeScales() async =>
+      _asMapList(await _getRaw('/institutional-exams/config/grade-scales'));
+
+  // ── Helpers privés ──
+  Future<bool> _action(Future<dynamic> Function() call,
+      {Duration timeout = const Duration(seconds: 30)}) async {
+    try {
+      await call().timeout(timeout);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<Map<String, dynamic>?> _postMap(String path,
+      {Map<String, dynamic> data = const <String, dynamic>{}}) async {
+    try {
+      final Response<dynamic> res = await _dio
+          .post<dynamic>(path, data: data)
+          .timeout(const Duration(seconds: 60));
+      return res.data is Map<String, dynamic> ? res.data as Map<String, dynamic> : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>?> _get(String path,
+      {Map<String, dynamic> query = const <String, dynamic>{}}) async {
+    final dynamic data = await _getRaw(path, query: query);
+    return data is Map<String, dynamic> ? data : null;
+  }
+
+  Future<dynamic> _getRaw(String path,
+      {Map<String, dynamic> query = const <String, dynamic>{}}) async {
+    try {
+      final Response<dynamic> res = await _dio.get<dynamic>(
+        path,
+        queryParameters: _clean(query),
+      );
+      return res.data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Map<String, dynamic> _clean(Map<String, dynamic> query) {
+    final Map<String, dynamic> out = <String, dynamic>{};
+    query.forEach((String k, dynamic v) {
+      if (v != null && '$v'.isNotEmpty) out[k] = v;
+    });
+    return out;
+  }
+}

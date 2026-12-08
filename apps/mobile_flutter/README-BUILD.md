@@ -120,7 +120,7 @@ lib/
 | 5 | Tableau de bord école (PilotageDashboardV2 : KPIs, graphiques, alertes) | ✅ fait |
 | 6 | Élèves & Scolarité (12 onglets web) | ✅ fait — 12/12 onglets (Tableau de Bord, Admissions, Inscriptions, Affectations & Mouvements, Liste des Élèves, Sorties & Abandons, Cartes Scolaires, Dossiers Élèves, Familles, Transferts & Mobilité, Certificats de Scolarité, Educmaster) |
 | 7 | Finances & Économat (11 onglets web) | ✅ fait — 11/11 onglets (Tableau de Bord, Configuration des frais, Comptes élèves, Encaissements, Recouvrement, Dépenses, Clôture & Trésorerie, Multi-caisses, Rapports financiers, Contrôle & Audit, Paramétrage) + route dédiée `/app/finance/payments` du secrétaire-comptable. NB : le module web définit 11 sous-modules (la spec initiale « 14 » date d'avant la consolidation) |
-| 8 | Examens, Notes & Bulletins (15 onglets) | 🔜 |
+| 8 | Examens, Notes & Bulletins (15 onglets) | ✅ fait — 15/15 onglets (Tableau de bord, Évaluations en cartes par classe, Saisie des notes, Validation, Déverrouillage, Registre des notes, Récapitulatif trimestriel EN, Bulletins avec workflow complet, Distinction, Procès-verbal, Promotion & Redoublement, Statistiques, Examens nationaux, Audit, Paramètres). Signature du directeur préchargée depuis /hr/director-signature (module Paramètres web) ; PDF officiels (PV, statistiques) générés côté backend et consultables sur le portail web |
 | 9 | RH & Paie (12 onglets) | 🔜 |
 | 10 | Organisation Pédagogique (11 onglets) | 🔜 |
 | 11 | Helm Connect (chat) + notifications push (Firebase) | 🔜 |

@@ -1,0 +1,519 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/auth/auth_controller.dart';
+import '../../../core/theme/helm_palette.dart';
+import '../../../shared/widgets/helm_widgets.dart';
+import 'exams_repository.dart';
+import 'exams_shared.dart';
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Module Examens — Onglet « Saisie des notes ».
+// Miroir de la GradingSheet web :
+//   1. Sélecteurs Classe → Période → Évaluation (statut ouvert à la saisie)
+//   2. Grille fluide des élèves : note /barème ou Absent (maternelle :
+//      TS/S/PS côté registre — la saisie reste numérique via le backend)
+//   3. Enregistrement EN MASSE : POST /institutional-exams/grades/evaluation/
+//      :id/bulk (mêmes règles de validation que le web — ON CONFLICT update)
+// ═══════════════════════════════════════════════════════════════════════════
+
+class ExamsGradesTab extends ConsumerStatefulWidget {
+  const ExamsGradesTab({super.key});
+
+  @override
+  ConsumerState<ExamsGradesTab> createState() => _ExamsGradesTabState();
+}
+
+class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
+  ExamsRepository? _repo;
+
+  bool _loading = true;
+  String? _error;
+
+  List<Map<String, dynamic>> _classes = const <Map<String, dynamic>>[];
+  List<ExamPeriod> _periods = const <ExamPeriod>[];
+  List<ExamEvaluation> _evaluations = const <ExamEvaluation>[];
+
+  String? _classId;
+  String? _periodId;
+  ExamEvaluation? _selectedEval;
+
+  List<GradeRow> _grades = const <GradeRow>[];
+  bool _gradesLoading = false;
+  bool _saving = false;
+  /// Modifications locales : studentId → (score, absent)
+  final Map<String, ({num? score, bool absent})> _edits = <String, ({num? score, bool absent})>{};
+  /// Contrôleurs de saisie par élève (créés au chargement, disposés au reset —
+  /// évite la recréation à chaque rebuild qui ferait perdre la saisie en cours).
+  final Map<String, TextEditingController> _scoreCtrls = <String, TextEditingController>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _disposeScoreCtrls();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final String? year = examsAcademicYearId(ref);
+      if (year == null || year.isEmpty) {
+        setState(() {
+          _loading = false;
+          _error = 'Aucune année académique active — veuillez sélectionner une année scolaire.';
+        });
+        return;
+      }
+      _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
+      final List<dynamic> res = await Future.wait(<Future<dynamic>>[
+        _repo!.classes(year),
+        _repo!.periods(year),
+        _repo!.evaluations(year, status: 'OPEN_FOR_GRADING,SUBMITTED,PLANNED,DRAFT'),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _classes = res[0] as List<Map<String, dynamic>>;
+        _periods = res[1] as List<ExamPeriod>;
+        _evaluations = res[2] as List<ExamEvaluation>;
+        if (_classId == null && _classes.isNotEmpty) _classId = '${_classes.first['id']}';
+        if (_periodId == null && _periods.isNotEmpty) _periodId = _periods.first.id;
+        _loading = false;
+        if (_classes.isEmpty && _evaluations.isEmpty) {
+          _error = 'Impossible de charger la saisie des notes — vérifiez la connexion puis réessayez.';
+        }
+      });
+      await _loadGrades();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Erreur de chargement : $e';
+        });
+      }
+    }
+  }
+
+  List<ExamEvaluation> get _evalsForSelection => _evaluations
+      .where((ExamEvaluation e) =>
+          e.classId == _classId &&
+          (_periodId == null || e.periodId == _periodId) &&
+          (e.status == 'OPEN_FOR_GRADING' || e.status == 'SUBMITTED'))
+      .toList();
+
+  void _disposeScoreCtrls() {
+    _scoreCtrls.forEach((_, TextEditingController c) => c.dispose());
+    _scoreCtrls.clear();
+  }
+
+  Future<void> _loadGrades() async {
+    final ExamEvaluation? ev = _selectedEval;
+    if (ev == null || _repo == null) {
+      _disposeScoreCtrls();
+      setState(() => _grades = const <GradeRow>[]);
+      return;
+    }
+    setState(() => _gradesLoading = true);
+    final List<GradeRow> rows = await _repo!.grades(ev.id);
+    if (!mounted) return;
+    _disposeScoreCtrls();
+    for (final GradeRow r in rows) {
+      _scoreCtrls[r.studentId] = TextEditingController();
+    }
+    setState(() {
+      _grades = rows;
+      _gradesLoading = false;
+      _edits.clear();
+    });
+  }
+
+  Future<void> _save() async {
+    final ExamEvaluation? ev = _selectedEval;
+    if (ev == null || _edits.isEmpty || _repo == null) return;
+    setState(() => _saving = true);
+    final List<Map<String, dynamic>> payload = _edits.entries
+        .map((MapEntry<String, ({num? score, bool absent})> e) => <String, dynamic>{
+              'studentId': e.key,
+              'score': e.value.absent ? null : e.value.score,
+              'isAbsent': e.value.absent,
+            })
+        .toList();
+    final bool ok = await _repo!.saveGrades(ev.id, payload);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? '${payload.length} note(s) enregistrée(s).'
+          : 'Enregistrement impossible — vérifiez la connexion puis réessayez.'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+      behavior: SnackBarBehavior.floating,
+    ));
+    if (ok) await _loadGrades();
+  }
+
+  void _editScore(GradeRow row, String raw, num max) {
+    final String cleaned = raw.trim().replaceAll(',', '.');
+    if (cleaned.isEmpty) {
+      setState(() {
+        _edits[row.studentId] = (score: null, absent: _edits[row.studentId]?.absent ?? row.isAbsent);
+      });
+      return;
+    }
+    final num? v = num.tryParse(cleaned);
+    if (v == null) return;
+    // Clamp au barème — comme la validation web.
+    final num clamped = v > max ? max : (v < 0 ? 0 : v);
+    setState(() {
+      _edits[row.studentId] = (score: clamped, absent: false);
+    });
+  }
+
+  void _toggleAbsent(GradeRow row) {
+    final bool absent = !(_edits[row.studentId]?.absent ?? row.isAbsent);
+    setState(() {
+      _edits[row.studentId] = (score: absent ? null : (_edits[row.studentId]?.score ?? row.score), absent: absent);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: const <Widget>[
+          ShimmerBox(width: double.infinity, height: 44, radius: 14),
+          SizedBox(height: 12),
+          ShimmerBox(width: double.infinity, height: 180, radius: 16),
+        ],
+      );
+    }
+    if (_error != null && _classes.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: <Widget>[ErrorPanel(message: _error!, onRetry: _load)],
+      );
+    }
+
+    final List<ExamEvaluation> selectable = _evalsForSelection;
+    final num maxScore = _selectedEval?.maxScore ?? 20;
+
+    return Column(
+      children: <Widget>[
+        // ── Sélecteurs (classe / période / évaluation) ──
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              FilterRow(
+                label: 'Classe',
+                options: _classes,
+                selectedId: _classId,
+                idOf: (dynamic c) => '${(c as Map<String, dynamic>)['id']}',
+                labelOf: (dynamic c) => '${(c as Map<String, dynamic>)['name'] ?? 'Classe'}',
+                onSelect: (String id) {
+                  setState(() {
+                    _classId = id;
+                    _selectedEval = null;
+                    _grades = const <GradeRow>[];
+                  });
+                },
+              ),
+              const SizedBox(height: 8),
+              FilterRow(
+                label: 'Période',
+                options: _periods,
+                selectedId: _periodId,
+                idOf: (dynamic p) => (p as ExamPeriod).id,
+                labelOf: (dynamic p) => (p as ExamPeriod).name,
+                onSelect: (String id) {
+                  setState(() {
+                    _periodId = id;
+                    _selectedEval = null;
+                    _grades = const <GradeRow>[];
+                  });
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+
+        // ── Sélection de l'évaluation ──
+        if (selectable.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: EmptyState(
+              message:
+                  'Aucune évaluation ouverte à la saisie pour cette classe et cette période — ouvrez une évaluation dans l\u2019onglet Évaluations.',
+              icon: Icons.lock_outline,
+            ),
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: FilterRow(
+              label: 'Évaluation (en saisie)',
+              options: selectable,
+              selectedId: _selectedEval?.id,
+              idOf: (dynamic e) => (e as ExamEvaluation).id,
+              labelOf: (dynamic e) => (e as ExamEvaluation).displayTitle,
+              onSelect: (String id) {
+                setState(() {
+                  _selectedEval =
+                      selectable.firstWhere((ExamEvaluation e) => e.id == id);
+                });
+                _loadGrades();
+              },
+            ),
+          ),
+        const SizedBox(height: 8),
+
+        // ── Grille de saisie ──
+        Expanded(child: _buildGradesGrid(maxScore)),
+
+        // ── Barre d'enregistrement ──
+        if (_selectedEval != null && _edits.isNotEmpty)
+          Container(
+            padding: EdgeInsets.fromLTRB(
+                16, 10, 16, 10 + MediaQuery.of(context).padding.bottom * 0.3),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              border: const Border(top: BorderSide(width: 0.6, color: HelmPalette.borderLight)),
+              boxShadow: <BoxShadow>[
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.05),
+                  blurRadius: 8,
+                  offset: const Offset(0, -2),
+                ),
+              ],
+            ),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    '${_edits.length} modification(s) non enregistrée(s)',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: HelmPalette.graphite700,
+                    ),
+                  ),
+                ),
+                GradientButton(
+                  label: 'Enregistrer',
+                  icon: Icons.save,
+                  loading: _saving,
+                  height: 42,
+                  onPressed: _saving ? null : _save,
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildGradesGrid(num maxScore) {
+    if (_selectedEval == null) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: const <Widget>[
+          EmptyState(
+            message: 'Sélectionnez une évaluation pour saisir les notes.',
+            icon: Icons.grade_outlined,
+          ),
+        ],
+      );
+    }
+    if (_gradesLoading) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: <Widget>[
+          for (int i = 0; i < 6; i++) ...<Widget>[
+            const ShimmerBox(width: double.infinity, height: 56, radius: 12),
+            const SizedBox(height: 8),
+          ],
+        ],
+      );
+    }
+    if (_grades.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: const <Widget>[
+          EmptyState(
+            message: 'Aucun élève trouvé pour cette évaluation — vérifiez les affectations de la classe.',
+            icon: Icons.people_outline,
+          ),
+        ],
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _loadGrades,
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+        itemCount: _grades.length,
+        itemBuilder: (BuildContext context, int i) {
+          final GradeRow row = _grades[i];
+          final ({num? score, bool absent})? edit = _edits[row.studentId];
+          final num? score = edit?.score ?? row.score;
+          final bool absent = edit?.absent ?? row.isAbsent;
+          final TextEditingController ctrl = _scoreCtrls[row.studentId] ??
+              (_scoreCtrls[row.studentId] = TextEditingController());
+          return _GradeInputRow(
+            name: row.studentName,
+            matricule: row.matricule,
+            controller: ctrl,
+            score: score,
+            absent: absent,
+            maxScore: maxScore,
+            changed: edit != null,
+            onScore: (String raw) => _editScore(row, raw, maxScore),
+            onAbsent: () => _toggleAbsent(row),
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Rangée de saisie — élève + champ note + bascule Absent.
+// ─────────────────────────────────────────────────────────────────────────────
+class _GradeInputRow extends StatelessWidget {
+  const _GradeInputRow({
+    required this.name,
+    required this.matricule,
+    required this.controller,
+    required this.score,
+    required this.absent,
+    required this.maxScore,
+    required this.changed,
+    required this.onScore,
+    required this.onAbsent,
+  });
+
+  final String name;
+  final String? matricule;
+  final TextEditingController controller;
+  final num? score;
+  final bool absent;
+  final num maxScore;
+  final bool changed;
+  final ValueChanged<String> onScore;
+  final VoidCallback onAbsent;
+
+  @override
+  Widget build(BuildContext context) {
+    // Valeur affichée initialisée UNE FOIS (contrôleur vivant dans l'état
+    // parent) — jamais réécrite pendant la saisie pour ne pas écraser ce que
+    // l'utilisateur tape ; la valeur clampée est fixée à l'enregistrement.
+    final String expected = absent
+        ? ''
+        : (score == null ? '' : (score! % 1 == 0 ? score!.toInt().toString() : score!.toString()));
+    if (controller.text.isEmpty) controller.text = expected;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: changed ? const Color(0xFFEFF6FF) : Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: changed ? HelmPalette.blue500.withValues(alpha: 0.5) : HelmPalette.borderLight,
+        ),
+      ),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  name,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: absent ? HelmPalette.graphite500 : HelmPalette.graphite900,
+                    decoration: absent ? TextDecoration.lineThrough : null,
+                  ),
+                ),
+                if (matricule != null && matricule!.isNotEmpty)
+                  Text(
+                    matricule!,
+                    style: const TextStyle(fontSize: 9.5, color: HelmPalette.graphite500),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 76,
+            child: TextField(
+              controller: controller,
+              enabled: !absent,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true, signed: false),
+              inputFormatters: <TextInputFormatter>[
+                FilteringTextInputFormatter.allow(RegExp(r'^\d{0,3}[.,]?\d{0,2}')),
+              ],
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: absent ? HelmPalette.graphite500 : HelmPalette.navy900,
+              ),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: '--',
+                suffixText: '/${maxScore % 1 == 0 ? maxScore.toInt() : maxScore}',
+                suffixStyle: const TextStyle(fontSize: 9, color: HelmPalette.graphite500),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+              ),
+              onChanged: onScore,
+            ),
+          ),
+          const SizedBox(width: 8),
+          InkWell(
+            onTap: onAbsent,
+            borderRadius: BorderRadius.circular(9),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+              decoration: BoxDecoration(
+                color: absent ? const Color(0xFFFFE4E6) : Colors.transparent,
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(
+                  color: absent ? const Color(0xFFFECDD3) : HelmPalette.borderInput,
+                ),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    absent ? Icons.check_box : Icons.check_box_outline_blank,
+                    size: 14,
+                    color: absent ? const Color(0xFF9F1239) : HelmPalette.graphite500,
+                  ),
+                  const SizedBox(width: 4),
+                  const Text(
+                    'Absent',
+                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

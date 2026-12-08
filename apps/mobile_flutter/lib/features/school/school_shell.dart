@@ -11,6 +11,7 @@ import '../../shared/widgets/helm_widgets.dart';
 import 'dashboard/dashboard_screen.dart';
 import 'exams/exams_screen.dart';
 import 'finance/finance_screen.dart';
+import 'hr/hr_screen.dart';
 import 'module_placeholder.dart';
 import 'students/students_screen.dart';
 
@@ -247,6 +248,8 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
         return const FinanceModuleScreen();
       case '/app/finance/payments':
         return const FinanceModuleScreen(initialTab: 'payments');
+      case '/app/hr':
+        return const HrModuleScreen();
       default:
         return ModulePlaceholder(module: m);
     }
@@ -263,6 +266,8 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
         return 'Finances';
       case 'Examens, Notes & Bulletins':
         return 'Examens';
+      case 'Personnel, RH & Paie':
+        return 'RH & Paie';
       case 'Organisation Pédagogique':
         return 'Pédagogie';
       case 'Helm Connect':

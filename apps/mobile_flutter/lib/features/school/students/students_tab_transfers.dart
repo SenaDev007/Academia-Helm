@@ -303,7 +303,7 @@ class _StudentsTransfersTabState extends ConsumerState<StudentsTransfersTab> {
               itemBuilder: (BuildContext context, int i) {
                 final bool active = _subTabs[i].id == _subTab;
                 return Material(
-                  color: active ? const HelmPalette.navy600 : Colors.white,
+                  color: active ? HelmPalette.navy600 : Colors.white,
                   borderRadius: BorderRadius.circular(18),
                   child: InkWell(
                     onTap: () => setState(() => _subTab = _subTabs[i].id),
@@ -313,7 +313,7 @@ class _StudentsTransfersTabState extends ConsumerState<StudentsTransfersTab> {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(18),
                         border: Border.all(
-                          color: active ? const HelmPalette.navy600 : HelmPalette.borderLight,
+                          color: active ? HelmPalette.navy600 : HelmPalette.borderLight,
                         ),
                       ),
                       child: Row(
@@ -557,7 +557,7 @@ class _HeaderCard extends StatelessWidget {
                       child: _HeaderAction(
                         label: 'Initier un transfert',
                         icon: Icons.send,
-                        bg: const HelmPalette.navy600,
+                        bg: HelmPalette.navy600,
                         onPressed: onWizard,
                       ),
                     ),
@@ -570,7 +570,7 @@ class _HeaderCard extends StatelessWidget {
             padding: const EdgeInsets.all(10),
             child: Row(
               children: <Widget>[
-                Expanded(child: _MiniStat('Sortants', outgoing, const HelmPalette.navy600, const Color(0xFFEFF6FF))),
+                Expanded(child: _MiniStat('Sortants', outgoing, HelmPalette.navy600, const Color(0xFFEFF6FF))),
                 const SizedBox(width: 7),
                 Expanded(child: _MiniStat('Entrants', incoming, const Color(0xFF059669), const Color(0xFFECFDF5))),
                 const SizedBox(width: 7),
@@ -856,7 +856,7 @@ class _TransferCard extends StatelessWidget {
                 _CardButton(
                   label: 'Inscrire l\u2019élève',
                   icon: Icons.school_outlined,
-                  bg: const HelmPalette.navy900,
+                  bg: HelmPalette.navy900,
                   fg: Colors.white,
                   onPressed: onExecute,
                 ),
@@ -874,7 +874,7 @@ class _TransferCard extends StatelessWidget {
                 _CardChip(
                   label: 'Attente inscription destination',
                   bg: const Color(0xFFEFF6FF),
-                  fg: const HelmPalette.navy700,
+                  fg: HelmPalette.navy700,
                   border: const Color(0xFFBFDBFE),
                 ),
             ],
@@ -1150,7 +1150,7 @@ class _SettingsPanelState extends State<_SettingsPanel> {
                                       fontSize: 8,
                                       fontWeight: FontWeight.w800,
                                       letterSpacing: 0.4,
-                                      color: item.offline ? const HelmPalette.navy700 : const Color(0xFF047857)),
+                                      color: item.offline ? HelmPalette.navy700 : const Color(0xFF047857)),
                                 ),
                               ),
                             ],
@@ -1256,7 +1256,7 @@ class _PolicyCheck extends StatelessWidget {
             height: 20,
             child: Checkbox(
               value: value,
-              activeColor: const HelmPalette.navy600,
+              activeColor: HelmPalette.navy600,
               materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
               onChanged: (bool? v) => onChanged(v == true),
             ),
@@ -3538,11 +3538,11 @@ class _TransferRec {
       case 'SENT_TO_DESTINATION':
         return (label: 'Envoyé', bg: const Color(0xFFFFFBEB), fg: const Color(0xFFB45309), border: const Color(0xFFFDE68A));
       case 'ACCEPTED_BY_DESTINATION':
-        return (label: 'Accepté par destination', bg: const Color(0xFFEFF6FF), fg: const HelmPalette.navy700, border: const Color(0xFFBFDBFE));
+        return (label: 'Accepté par destination', bg: const Color(0xFFEFF6FF), fg: HelmPalette.navy700, border: const Color(0xFFBFDBFE));
       case 'REJECTED_BY_DESTINATION':
         return (label: 'Rejeté par destination', bg: const Color(0xFFFFF1F2), fg: const Color(0xFFBE123C), border: const Color(0xFFFECDD3));
       case 'APPROVED_BY_SOURCE':
-        return (label: 'Approuvé par source', bg: const Color(0xFFEFF6FF), fg: const HelmPalette.navy700, border: const Color(0xFFBFDBFE));
+        return (label: 'Approuvé par source', bg: const Color(0xFFEFF6FF), fg: HelmPalette.navy700, border: const Color(0xFFBFDBFE));
       case 'COMPLETED':
         return (label: 'Complété', bg: const Color(0xFFECFDF5), fg: const Color(0xFF047857), border: const Color(0xFFA7F3D0));
       case 'CANCELLED':

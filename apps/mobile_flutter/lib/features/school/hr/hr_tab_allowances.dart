@@ -242,7 +242,7 @@ class _HrAllowancesTabState extends ConsumerState<HrAllowancesTab> {
               FadeSlideIn(
                 delay: Duration(milliseconds: (i * 40) % 400),
                 child: _TypeTile(
-                  _types[i],
+                  type: _types[i],
                   onEdit: () => _openTypeSheet(type: _types[i]),
                   onDelete: () => _deleteType(_types[i]),
                 ),
@@ -268,7 +268,7 @@ class _HrAllowancesTabState extends ConsumerState<HrAllowancesTab> {
               FadeSlideIn(
                 delay: Duration(milliseconds: (i * 40) % 400),
                 child: _AssignmentTile(
-                  _assignments[i],
+                  a: _assignments[i],
                   onEdit: () => _openAssignmentSheet(assignment: _assignments[i]),
                   onDelete: () => _deleteAssignment(_assignments[i]),
                 ),

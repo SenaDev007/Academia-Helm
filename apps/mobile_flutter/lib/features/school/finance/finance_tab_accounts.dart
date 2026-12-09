@@ -1086,15 +1086,15 @@ class _AccountCard extends StatelessWidget {
                 left: BorderSide(color: rc.border, width: 4),
                 top: BorderSide(
                     color: selected
-                        ? const HelmPalette.navy600
+                        ? HelmPalette.navy600
                         : rc.border.withValues(alpha: 0.35)),
                 right: BorderSide(
                     color: selected
-                        ? const HelmPalette.navy600
+                        ? HelmPalette.navy600
                         : rc.border.withValues(alpha: 0.35)),
                 bottom: BorderSide(
                     color: selected
-                        ? const HelmPalette.navy600
+                        ? HelmPalette.navy600
                         : rc.border.withValues(alpha: 0.35)),
               ),
             ),
@@ -1145,7 +1145,7 @@ class _AccountCard extends StatelessWidget {
                               ? 'Nouveau'
                               : 'Ancien',
                           fg: account.enrollmentType == 'NEW'
-                              ? const HelmPalette.navy700
+                              ? HelmPalette.navy700
                               : const Color(0xFFB45309),
                           bg: account.enrollmentType == 'NEW'
                               ? const Color(0xFFDBEAFE)
@@ -3107,7 +3107,7 @@ class _NewPaymentSheetState extends ConsumerState<_NewPaymentSheet> {
                   label: 'Cascade automatique',
                   icon: Icons.bolt,
                   active: !_manualMode,
-                  activeColor: const HelmPalette.navy700,
+                  activeColor: HelmPalette.navy700,
                   activeBorder: const Color(0xFFBFDBFE),
                   onTap: () => setState(() => _manualMode = false),
                 ),
@@ -5273,8 +5273,10 @@ class _AccountsRepo {
   /// Reçu PDF d'une transaction — octets + nom de fichier du
   /// Content-Disposition (téléchargement réel + partage mobile).
   Future<(Uint8List, String)?> receiptBytes(String transactionId) async {
+    final Dio? dio = _dio;
+    if (dio == null) return null;
     try {
-      final Response<List<int>> res = await _dio.get<List<int>>(
+      final Response<List<int>> res = await dio.get<List<int>>(
         '/finance/transactions/$transactionId/receipt.pdf',
         options: Options(responseType: ResponseType.bytes),
       );

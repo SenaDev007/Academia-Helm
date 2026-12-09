@@ -321,7 +321,7 @@ class _StudentsCertificatesTabState
                         const SizedBox(width: 8),
                         // Bouton d'action (bleu-600 du web)
                         Material(
-                          color: const HelmPalette.navy600,
+                          color: HelmPalette.navy600,
                           borderRadius: BorderRadius.circular(10),
                           child: InkWell(
                             onTap: () => _openCertificate(s),

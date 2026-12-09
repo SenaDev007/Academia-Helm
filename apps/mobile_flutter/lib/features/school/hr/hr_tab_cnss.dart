@@ -177,11 +177,11 @@ class _HrCnssTabState extends ConsumerState<HrCnssTab> {
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      _rateLine('pensionRate', 'Pension'),
-                      _rateLine('riskRate', 'Risques professionnels'),
-                      _rateLine('familyRate', 'Prestations familiales'),
-                      _rateLine('employerRate', 'Part employeur'),
-                      _rateLine('employeeRate', 'Part salarié'),
+                      Text(_rateLine('pensionRate', 'Pension')),
+                      Text(_rateLine('riskRate', 'Risques professionnels')),
+                      Text(_rateLine('familyRate', 'Prestations familiales')),
+                      Text(_rateLine('employerRate', 'Part employeur')),
+                      Text(_rateLine('employeeRate', 'Part salarié')),
                     ],
                   ),
           ),
@@ -305,7 +305,7 @@ class _HrCnssTabState extends ConsumerState<HrCnssTab> {
               FadeSlideIn(
                 delay: Duration(milliseconds: (i * 40) % 400),
                 child: _DeclarationTile(
-                  _declarations[i],
+                  d: _declarations[i],
                   onFinalize: () => _finalize(_declarations[i]),
                 ),
               ),

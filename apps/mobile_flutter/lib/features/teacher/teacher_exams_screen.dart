@@ -215,7 +215,7 @@ class _ClassCard {
 }
 
 class _SessionGroup {
-  const _SessionGroup({
+  _SessionGroup({
     required this.classId,
     required this.className,
     required this.evaluationTypeId,
@@ -430,9 +430,9 @@ class _ClassCardsView extends StatelessWidget {
 // Niveau 2 — sessions de la classe
 // ─────────────────────────────────────────────────────────────────────────────
 
-/⼀⼀ Bilingue fiche enseignant — FR par défaut, EN si piste anglophone
+// ── Bilingue fiche enseignant — FR par défaut, EN si piste anglophone
 // (miroir du prop `language={currentTrack}` de GradingSheet web).
-bool _tEn(bool trackEn, String fr, String en) => trackEn ? en : fr;
+String _tEn(bool trackEn, String fr, String en) => trackEn ? en : fr;
 
 class _ClassGroupsView extends StatelessWidget {
   const _ClassGroupsView({
@@ -704,7 +704,7 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
                 'Submit grades for ${widget.group.className} ?'),
             style: const TextStyle(fontSize: 16),
           ),
-          content: const Text(
+          content: Text(
             _tEn(widget.isEnglishTrack,
                 'Les notes seront transmises \u00e0 l\u2019Espace P\u00e9dagogique pour signature '
                 'et soumission au directeur. Vous ne pourrez plus les modifier.',

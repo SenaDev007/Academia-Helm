@@ -120,8 +120,8 @@ class _StaffSignatureModuleScreenState
 
   @override
   Widget build(BuildContext context) {
-    final String? staffName = '${_state?['staffName'] ?? ''}'.trim();
-    final String? position = '${_state?['position'] ?? ''}'.trim();
+    final String staffName = '${_state?['staffName'] ?? ''}'.trim();
+    final String position = '${_state?['position'] ?? ''}'.trim();
     final String? current = _state?['signatureDataUrl'];
 
     return ListView(

@@ -12,8 +12,10 @@ import 'package:intl/intl.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
+import '../../../shared/widgets/helm_widgets.dart';
 import '../finance/finance_accounts_focus_page.dart';
 import 'students_controller.dart';
+import 'students_repository.dart';
 import 'students_models.dart';
 import 'students_tab_import.dart';
 import 'students_widgets.dart';
@@ -29,7 +31,9 @@ Future<String> cropToIdPhotoFormat(String dataUrl) async {
   try {
     if (!dataUrl.startsWith('data:')) return dataUrl;
     final Uint8List bytes = base64Decode(dataUrl.split(',').last);
-    final ui.Image src = await ui.decodeImageFromList(bytes);
+    final ui.Codec codec = await ui.instantiateImageCodec(bytes);
+    final ui.FrameInfo frame = await codec.getNextFrame();
+    final ui.Image src = frame.image;
     const int targetW = 450;
     const int targetH = 600;
     const double targetRatio = targetW / targetH;
@@ -52,7 +56,7 @@ Future<String> cropToIdPhotoFormat(String dataUrl) async {
     canvas.drawImageRect(
       src,
       Rect.fromLTWH(sx.toDouble(), sy.toDouble(), sw.toDouble(), sh.toDouble()),
-      Rect.fromLTWH(0, 0, targetW, targetH),
+      Rect.fromLTWH(0, 0, targetW.toDouble(), targetH.toDouble()),
       Paint(),
     );
     final ui.Image out = await recorder.endRecording().toImage(targetW, targetH);
@@ -462,7 +466,7 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
                   leading: Icon(Icons.class_outlined,
                       size: 17,
                       color: c.id == initial
-                          ? const HelmPalette.navy600
+                          ? HelmPalette.navy600
                           : HelmPalette.graphite500),
                   title: Text(c.label,
                       style: const TextStyle(fontSize: 13)),
@@ -546,7 +550,7 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
     final List<String> levelKeys = tree.keys.toList()
       ..sort((String a, String b) => a.toLowerCase().compareTo(b.toLowerCase()));
 
-    String match(String v) => v.toLowerCase().contains(query);
+    bool match(String v) => v.toLowerCase().contains(query);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
@@ -558,7 +562,7 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
                 'Inscrits', s?.active ?? 0, const Color(0xFF166534), const Color(0xFFDCFCE7))),
             const SizedBox(width: 6),
             Expanded(child: miniStatNum('Nouveaux', countType('NEW'),
-                const HelmPalette.navy700, const Color(0xFFEFF6FF))),
+                HelmPalette.navy700, const Color(0xFFEFF6FF))),
             const SizedBox(width: 6),
             Expanded(child: miniStatNum('Réinscrits', countType('RE_ENROLLMENT'),
                 const Color(0xFF3730A3), const Color(0xFFE0E7FF))),
@@ -668,7 +672,7 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
                 PillButton(
                   label: 'Tout désélectionner',
                   compact: true,
-                  color: const HelmPalette.navy700,
+                  color: HelmPalette.navy700,
                   bg: Colors.white,
                   border: const Color(0xFFBFDBFE),
                   onPressed: () => setState(_bulkSelection.clear),
@@ -688,7 +692,7 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
                   label: 'Marquer nouveaux',
                   icon: Icons.person_add_alt,
                   compact: true,
-                  color: const HelmPalette.navy700,
+                  color: HelmPalette.navy700,
                   bg: const Color(0xFFEFF6FF),
                   border: const Color(0xFFBFDBFE),
                   onPressed: _busy
@@ -1156,7 +1160,7 @@ class _RowActions extends StatelessWidget {
             () => onEdit(e)),
         if (noMatricule)
           _btn(Icons.badge_outlined, 'Générer le matricule',
-              const HelmPalette.navy600, () => onMatricule(e)),
+              HelmPalette.navy600, () => onMatricule(e)),
         _btn(Icons.restart_alt, 'Réinscrire', const Color(0xFF4F46E5),
             () => onReEnroll(e)),
         _btn(
@@ -1168,7 +1172,7 @@ class _RowActions extends StatelessWidget {
               : 'Marquer comme nouvel élève (frais d\'inscription)',
           e.enrollmentType == 'NEW'
               ? const Color(0xFFD97706)
-              : const HelmPalette.navy600,
+              : HelmPalette.navy600,
           () => onToggleType(e),
         ),
         // « Régime & Finance » — navigation croisée vers Comptes élèves
@@ -1461,7 +1465,7 @@ class _EditEnrollmentDialogState extends State<_EditEnrollmentDialog> {
             // 'remove' | data URL | null (inchangée) — miroir des 3 cas web.
             'photoAction': _photoAction,
           }),
-          style: TextButton.styleFrom(foregroundColor: const HelmPalette.navy600),
+          style: TextButton.styleFrom(foregroundColor: HelmPalette.navy600),
           child: const Text('Enregistrer',
               style: TextStyle(fontWeight: FontWeight.w800)),
         ),
@@ -1847,7 +1851,7 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   color: _step >= s.num
-                                      ? const HelmPalette.navy600
+                                      ? HelmPalette.navy600
                                       : const Color(0xFFE2E8F0),
                                 ),
                                 alignment: Alignment.center,
@@ -1868,7 +1872,7 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
                                       fontSize: 9.5,
                                       fontWeight: FontWeight.w700,
                                       color: _step == s.num
-                                          ? const HelmPalette.navy600
+                                          ? HelmPalette.navy600
                                           : HelmPalette.graphite500)),
                             ],
                           ),

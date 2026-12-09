@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:collection/collection.dart';
+
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
@@ -233,7 +235,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                   for (final int d in kPedaWeekDays.asMap().keys)
                     Material(
                       color: _schoolDays.contains(d + 1)
-                          ? const HelmPalette.navy700
+                          ? HelmPalette.navy700
                           : Colors.white,
                       borderRadius: BorderRadius.circular(10),
                       child: InkWell(
@@ -250,7 +252,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(
                                 color: _schoolDays.contains(d + 1)
-                                    ? const HelmPalette.navy700
+                                    ? HelmPalette.navy700
                                     : HelmPalette.borderLight),
                           ),
                           child: Text(
@@ -450,7 +452,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
         'academicYearId': yearId,
       });
       if (mounted) pedaToast(context, 'Configuration enregistrée');
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -512,7 +514,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                       });
                       if (mounted) pedaToast(context, 'Duplication terminée');
                       if (ctx.mounted) Navigator.of(ctx).pop();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -969,7 +971,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                       InkWell(
                         onTap: () => setState(() {
                           _editingEntry = entry;
-                          _cellForm = (day, b.start);
+                          _cellForm = (day, b.start ?? '');
                         }),
                         child: Icon(Icons.edit_outlined,
                             size: 11,
@@ -990,7 +992,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
               child: InkWell(
                 onTap: () => setState(() {
                   _editingEntry = null;
-                  _cellForm = (day, b.start);
+                  _cellForm = (day, b.start ?? '');
                 }),
                 child: const Icon(Icons.add_rounded,
                     size: 16, color: Color(0xFFCBD5E1)),
@@ -1015,7 +1017,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
       padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
         color: const Color(0xFFEFF6FF),
-        border: Border.all(color: const HelmPalette.navy700, width: 1.4),
+        border: Border.all(color: HelmPalette.navy700, width: 1.4),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Column(
@@ -1103,7 +1105,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                           contentPadding:
                               EdgeInsets.symmetric(vertical: 4, horizontal: 6),
                         ),
-                        items: const <DropdownMenuItem<String>>[
+                        items: <DropdownMenuItem<String>>[
                           DropdownMenuItem<String>(value: '', child: Text('(Aucune étape)')),
                           for (int i = 1; i <= 9; i++)
                             DropdownMenuItem<String>(value: 'Étape $i', child: Text('Étape $i')),
@@ -1133,7 +1135,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     decoration: BoxDecoration(
-                      color: const HelmPalette.navy700,
+                      color: HelmPalette.navy700,
                       borderRadius: BorderRadius.circular(7),
                     ),
                     child: Center(
@@ -1307,7 +1309,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
       final String yearLabel =
           ref.read(authControllerProvider).tenant?.academicYearName ?? '';
       for (final String classId in picked) {
-        final PedaClassroom c =
+        final PedaClassroom? c =
             _classes.where((PedaClassroom x) => x.id == classId).firstOrNull;
         if (c == null) continue;
         // Réutilise l'EDT existant de même nom (pas de doublon), sinon POST.
@@ -1335,7 +1337,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
       if (mounted) pedaToast(context, '${picked.length} EDT prêt(s) — sélectionnez une grille');
       await _load();
       if (_activeEdtId != null) await _refreshEntries();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1377,7 +1379,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                       if (mounted) pedaToast(context, 'EDT renommé');
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -1412,7 +1414,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
         });
       }
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     }
   }
@@ -1456,7 +1458,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
         );
         subjId = created?['id']?.toString() ?? created?['data']?['id']?.toString();
         if (subjId == null) return;
-      } catch (Object e) {
+      } catch (e) {
         pedaToast(context, '$e', error: true);
         return;
       }
@@ -1504,7 +1506,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
       }
       await _refreshEntries();
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1533,7 +1535,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
       }
       await _refreshEntries();
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     }
   }

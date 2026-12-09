@@ -104,11 +104,11 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
               icon: Icons.lock_open_outlined,
             )
           else
-            ...pending.map(_RequestCard.new),
+            ...pending.map(_RequestCard),
           if (done.isNotEmpty) ...<Widget>[
             const SizedBox(height: 14),
             SectionHeader(title: 'Historique'),
-            ...done.map(_HistoryCard.new),
+            ...done.map(_HistoryCard),
           ],
         ],
       ),

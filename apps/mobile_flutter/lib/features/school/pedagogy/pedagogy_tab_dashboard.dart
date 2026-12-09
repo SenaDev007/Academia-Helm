@@ -5,6 +5,7 @@ import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'pedagogy_repository.dart';
 import 'pedagogy_shared.dart';
+import '../../../core/auth/auth_controller.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Pédagogie — Onglet « Dashboard » (PedagogyModuleDashboard.tsx web).
@@ -122,7 +123,7 @@ class _PedagogyDashboardTabState extends ConsumerState<PedagogyDashboardTab> {
                   sub: _cyclesCount > 0 ? '$_cyclesCount cycles' : null,
                   icon: Icons.layers_outlined,
                   bg: const Color(0xFFEFF6FF),
-                  fg: const HelmPalette.navy700,
+                  fg: HelmPalette.navy700,
                 ),
               ),
               const SizedBox(width: 8),
@@ -353,7 +354,7 @@ class _PedagogyDashboardTabState extends ConsumerState<PedagogyDashboardTab> {
                     sub: 'Documents traités (toutes catégories)',
                     icon: Icons.done_all_outlined,
                     bg: const Color(0xFFEFF6FF),
-                    fg: const HelmPalette.navy700,
+                    fg: HelmPalette.navy700,
                   ),
                 ),
               ],
@@ -379,7 +380,7 @@ class _PedagogyDashboardTabState extends ConsumerState<PedagogyDashboardTab> {
                 ('timetables', 'Emploi du temps', Icons.calendar_month_outlined),
                 ('annual-planning', 'Planification annuelle', Icons.event_note_outlined),
                 ('pedagogical-materials', 'Matériel Pédagogique', Icons.inventory_2_outlined),
-                ('teacher-space', 'Espace Pédagogie', Icons.notebook_outlined),
+                ('teacher-space', 'Espace Pédagogie', Icons.menu_book_outlined),
                 ('director-space', 'Validation Direction', Icons.verified_outlined),
               ])
                 Material(
@@ -398,7 +399,7 @@ class _PedagogyDashboardTabState extends ConsumerState<PedagogyDashboardTab> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
-                          Icon(icon, size: 14, color: const HelmPalette.navy700),
+                          Icon(icon, size: 14, color: HelmPalette.navy700),
                           const SizedBox(width: 6),
                           Text(
                             label,
@@ -447,7 +448,7 @@ class _CategoryRow extends StatelessWidget {
               color: const Color(0xFFEFF6FF),
               borderRadius: BorderRadius.circular(9),
             ),
-            child: Icon(icon, size: 15, color: const HelmPalette.navy700),
+            child: Icon(icon, size: 15, color: HelmPalette.navy700),
           ),
           const SizedBox(width: 10),
           Expanded(

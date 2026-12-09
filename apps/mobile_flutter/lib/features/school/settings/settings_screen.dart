@@ -1078,7 +1078,7 @@ class _SettingsAcademicYearTabState
                     icon: Icons.calendar_month_outlined)
               else
                 ..._years.map((Map<String, dynamic> y) =>
-                    _YearTile(this, y).build),
+                    _YearTile(this, y).build()),
               const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerLeft,

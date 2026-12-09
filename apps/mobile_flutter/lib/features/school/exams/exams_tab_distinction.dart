@@ -640,7 +640,7 @@ class _ExamsDistinctionTabState extends ConsumerState<ExamsDistinctionTab> {
                       value: '${_students.length}',
                       icon: Icons.groups,
                       bg: const Color(0xFFEFF6FF),
-                      fg: const HelmPalette.navy700,
+                      fg: HelmPalette.navy700,
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -767,7 +767,7 @@ class _ExamsDistinctionTabState extends ConsumerState<ExamsDistinctionTab> {
       return (bg: const Color(0xFFDCFCE7), fg: const Color(0xFF166534));
     case 'SEC_ENCOU':
     case 'PRI_ENCOU':
-      return (bg: const Color(0xFFEFF6FF), fg: const HelmPalette.navy700);
+      return (bg: const Color(0xFFEFF6FF), fg: HelmPalette.navy700);
     case 'SEC_HONNEUR':
     case 'PRI_HONNEUR':
       return (bg: const Color(0xFFE0E7FF), fg: const Color(0xFF3730A3));

@@ -6,6 +6,7 @@ import '../../../shared/widgets/helm_widgets.dart';
 import 'pedagogy_repository.dart';
 import 'pedagogy_repository2.dart';
 import 'pedagogy_shared.dart';
+import '../../../core/auth/auth_controller.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet « Planification annuelle » — page /app/pedagogy/annual-planning
@@ -336,7 +337,7 @@ class _PedagogyAnnualPlanningTabState
 
   Widget _groupHeader(int count, String label, Color bg) {
     return Container(
-      width: 64 * count,
+      width: 64.0 * count,
       padding: const EdgeInsets.symmetric(vertical: 3),
       decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(5)),
       child: Text(
@@ -583,7 +584,7 @@ class _PedagogyAnnualPlanningTabState
       await _api!.updateAnnualPlan(plan.id, <String, dynamic>{'content': value});
       if (mounted) pedaToast(context, 'Planification mise à jour');
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     }
   }
@@ -606,7 +607,7 @@ class _PedagogyAnnualPlanningTabState
             : 'Initialisation terminée — 1392 planifications insérées.');
       }
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);

@@ -949,7 +949,7 @@ class _CmsContentTabState extends ConsumerState<CmsContentTab> {
 
   Future<void> _showNewsForm(Map<String, dynamic>? existing) async {
     final Map<String, dynamic>? result = await showModalForm(
-      context,
+      navigatorContext: context,
       title: existing == null ? 'Nouvelle actualité' : 'Modifier l\u2019actualité',
       fields: const <ModalField>[
         ModalField(key: 'title', label: 'Titre *', hint: 'Ex : Rentrée 2026'),
@@ -1011,7 +1011,7 @@ class _CmsContentTabState extends ConsumerState<CmsContentTab> {
 
   Future<void> _showEventForm(Map<String, dynamic>? existing) async {
     final Map<String, dynamic>? result = await showModalForm(
-      context,
+      navigatorContext: context,
       title: existing == null ? 'Nouvel événement' : 'Modifier l\u2019événement',
       fields: const <ModalField>[
         ModalField(key: 'title', label: 'Titre *', hint: 'Ex : Journée portes ouvertes'),
@@ -1073,7 +1073,7 @@ class _CmsContentTabState extends ConsumerState<CmsContentTab> {
 
   Future<void> _showGalleryForm(Map<String, dynamic>? existing) async {
     final Map<String, dynamic>? result = await showModalForm(
-      context,
+      navigatorContext: context,
       title: existing == null ? 'Nouvelle photo' : 'Modifier la photo',
       fields: const <ModalField>[
         ModalField(key: 'title', label: 'Titre *', hint: 'Ex : Cérémonie de rentrée'),
@@ -1134,7 +1134,7 @@ class _CmsContentTabState extends ConsumerState<CmsContentTab> {
 
   Future<void> _showTestimonialForm(Map<String, dynamic>? existing) async {
     final Map<String, dynamic>? result = await showModalForm(
-      context,
+      navigatorContext: context,
       title: existing == null ? 'Nouveau témoignage' : 'Modifier le témoignage',
       fields: const <ModalField>[
         ModalField(key: 'author', label: 'Auteur *', hint: 'Ex : Mme Diallo, parent d\u2019élève'),
@@ -1193,7 +1193,7 @@ class _CmsContentTabState extends ConsumerState<CmsContentTab> {
 
   Future<void> _showFaqForm(Map<String, dynamic>? existing) async {
     final Map<String, dynamic>? result = await showModalForm(
-      context,
+      navigatorContext: context,
       title: existing == null ? 'Nouvelle question' : 'Modifier la question',
       fields: const <ModalField>[
         ModalField(key: 'question', label: 'Question *', hint: 'Ex : Quels sont les frais de scolarité ?'),

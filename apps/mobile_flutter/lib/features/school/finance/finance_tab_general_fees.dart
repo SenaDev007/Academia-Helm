@@ -116,7 +116,7 @@ String _normalizeClass(String name) {
   return noAccent.toUpperCase().trim();
 }
 
-const List<_ExamDef> _kExamTypes = <_ExamDef>[
+final List<_ExamDef> _kExamTypes = <_ExamDef>[
   _ExamDef(
     code: 'CEP',
     label: 'CEP',

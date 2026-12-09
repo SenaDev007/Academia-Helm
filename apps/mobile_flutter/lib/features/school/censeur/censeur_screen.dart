@@ -406,7 +406,7 @@ class _Overview extends StatelessWidget {
                 value: '$visitsDone faites',
                 subtitle: '$visitsPlanned planifiées',
                 icon: Icons.visibility_outlined,
-                color: const HelmPalette.navy600),
+                color: HelmPalette.navy600),
             CensorStatCard(
                 title: 'Évaluations',
                 value: '$examsPlanned à venir',
@@ -989,7 +989,7 @@ class CensorStatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ({String label, Color bg, Color fg}) style = switch (status) {
-      'PLANNED' => (label: 'Planifié', bg: const Color(0xFFDBEAFE), fg: const HelmPalette.navy800),
+      'PLANNED' => (label: 'Planifié', bg: const Color(0xFFDBEAFE), fg: HelmPalette.navy800),
       'IN_PROGRESS' => (label: 'En cours', bg: const Color(0xFFFEF3C7), fg: const Color(0xFF92400E)),
       'COMPLETED' || 'DONE' => (label: 'Terminé', bg: const Color(0xFFDCFCE7), fg: const Color(0xFF166534)),
       'ACTIVE' => (label: 'Actif', bg: const Color(0xFFFFE4E6), fg: const Color(0xFF9F1239)),

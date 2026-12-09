@@ -273,7 +273,7 @@ class _Dashboard extends StatelessWidget {
                 value: '${s.totalSalesMonth}',
                 subtitle: 'transactions',
                 icon: Icons.shopping_cart_outlined,
-                color: const HelmPalette.navy600),
+                color: HelmPalette.navy600),
             ShopStatCard(
                 title: 'Commandes en attente',
                 value: '${s.totalOrders}',

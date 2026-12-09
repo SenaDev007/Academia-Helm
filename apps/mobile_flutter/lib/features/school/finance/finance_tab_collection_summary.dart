@@ -353,7 +353,7 @@ class _Repo {
       final dynamic d = e.response?.data;
       String msg = e.message ?? 'Erreur réseau';
       if (d is Map) msg = '${d['message'] ?? d['error'] ?? msg}';
-      throw ApiException(msg);
+      throw ApiException(message: msg);
     }
   }
 

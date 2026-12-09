@@ -466,7 +466,7 @@ class _FinancePaymentsTabState extends ConsumerState<FinancePaymentsTab> {
                     icon: Icons.monetization_on_outlined,
                     label: 'Tous les encaissements',
                     active: !_generalTab,
-                    activeColor: const HelmPalette.navy700,
+                    activeColor: HelmPalette.navy700,
                     onTap: () {
                       if (!_generalTab) return;
                       setState(() {
@@ -1124,7 +1124,7 @@ class _TxnCard extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: isReversal
                         ? const Color(0xFFDC2626)
-                        : const HelmPalette.navy600,
+                        : HelmPalette.navy600,
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
@@ -2137,7 +2137,7 @@ class _NewPaymentSheetState extends ConsumerState<_NewPaymentSheet> {
                   label: 'Cascade automatique',
                   icon: Icons.bolt,
                   active: !_manualMode,
-                  activeColor: const HelmPalette.navy700,
+                  activeColor: HelmPalette.navy700,
                   activeBorder: const Color(0xFFBFDBFE),
                   onTap: () => setState(() => _manualMode = false),
                 ),
@@ -4239,8 +4239,10 @@ class _PaymentsRepo {
   /// Reçu PDF d'une transaction — octets + nom de fichier du
   /// Content-Disposition (téléchargement réel + partage mobile).
   Future<(Uint8List, String)?> receiptBytes(String transactionId) async {
+    final Dio? dio = _dio;
+    if (dio == null) return null;
     try {
-      final Response<List<int>> res = await _dio.get<List<int>>(
+      final Response<List<int>> res = await dio.get<List<int>>(
         '/finance/transactions/$transactionId/receipt.pdf',
         options: Options(responseType: ResponseType.bytes),
       );

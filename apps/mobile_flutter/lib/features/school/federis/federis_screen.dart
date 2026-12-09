@@ -326,7 +326,7 @@ class _RattachementsTab extends StatelessWidget {
                   'ici pour validation.',
             )
           else
-            ...parent._links.map(_LinkCard.new),
+            ...parent._links.map((FedPatronatLink x) => _LinkCard(parent, x)),
         ],
       ),
     );
@@ -507,7 +507,7 @@ class _SurveillantsTab extends StatelessWidget {
                   'des patronats apparaîtront ici.',
             )
           else
-            ...requests.map(_RequestCard.new),
+            ...requests.map((FedSchoolRequest x) => _RequestCard(parent, x)),
 
           const SizedBox(height: 16),
           FedSectionHeader(
@@ -518,7 +518,7 @@ class _SurveillantsTab extends StatelessWidget {
                   ? '…'
                   : 'Notifier tous les enseignants',
               bg: const Color(0xFFEFF6FF),
-              fg: const HelmPalette.navy700,
+              fg: HelmPalette.navy700,
               onTap: parent._busyAssignmentId == 'all'
                   ? null
                   : parent._notifyAll,
@@ -532,7 +532,7 @@ class _SurveillantsTab extends StatelessWidget {
                   'poste apparaîtront ici.',
             )
           else
-            ...assignments.map(_AssignmentCard.new),
+            ...assignments.map((FedAssignment x) => _AssignmentCard(parent, x)),
         ],
       ),
     );
@@ -1040,7 +1040,7 @@ class FedStatusBadge extends StatelessWidget {
       'JOINED' => (bg: const Color(0xFFDCFCE7), fg: const Color(0xFF166534)),
       'REJECTED' => (bg: const Color(0xFFFFE4E6), fg: const Color(0xFF9F1239)),
       'SUSPENDED' => (bg: const Color(0xFFE2E8F0), fg: const Color(0xFF475569)),
-      _ => (bg: const Color(0xFFEFF6FF), fg: const HelmPalette.navy700),
+      _ => (bg: const Color(0xFFEFF6FF), fg: HelmPalette.navy700),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),

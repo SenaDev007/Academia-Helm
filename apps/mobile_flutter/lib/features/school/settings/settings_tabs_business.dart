@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -1213,7 +1214,7 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
                         value: '${usage['credits'] ?? usage['creditsRemaining'] ?? '—'}',
                         icon: Icons.account_balance_wallet_outlined,
                         bg: const Color(0xFFEFF6FF),
-                        fg: const HelmPalette.navy700,
+                        fg: HelmPalette.navy700,
                       ),
                     ),
                   ],

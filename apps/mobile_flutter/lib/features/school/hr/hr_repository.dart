@@ -834,8 +834,12 @@ class HrRepository {
   Future<Map<String, dynamic>?> uploadStaffPhoto(String id, String photoDataUrl) =>
       _write('POST', '/hr/staff/$id/upload-photo', <String, dynamic>{'photoDataUrl': photoDataUrl});
 
-  Future<Map<String, dynamic>?> promoterStatus(String tenantId) =>
-      _get('/hr/staff/promoter-status', query: <String, dynamic>{'tenantId': tenantId});
+  Future<HrPromoterStatus?> promoterStatus(String tenantId) async {
+    final Map<String, dynamic>? raw =
+        await _get('/hr/staff/promoter-status', query: <String, dynamic>{'tenantId': tenantId});
+    if (raw == null) return null;
+    return HrPromoterStatus.fromJson(raw);
+  }
 
   Future<Map<String, dynamic>?> togglePromoter(bool active) =>
       _write('POST', '/hr/staff/toggle-promoter', <String, dynamic>{'active': active});
@@ -851,7 +855,7 @@ class HrRepository {
       'POST',
       '/hr/staff/$staffId/termination/generate-pdf',
       null,
-      query: <String, dynamic>{'tenantId': tenantId, 'type': type},
+      <String, dynamic>{'tenantId': tenantId, 'type': type},
     );
     final String? pdfUrl = _s(res?['pdfUrl']);
     if (pdfUrl == null || pdfUrl.isEmpty) return null;
@@ -949,28 +953,28 @@ class HrRepository {
 
   Future<Map<String, dynamic>?> generatePayrolls(String tenantId, String periodId, String yearId) =>
       _write('POST', '/hr/payroll/periods/$periodId/generate', null,
-          query: <String, dynamic>{'tenantId': tenantId, 'academicYearId': yearId});
+          <String, dynamic>{'tenantId': tenantId, 'academicYearId': yearId});
 
   Future<Map<String, dynamic>?> calculatePeriod(String tenantId, String periodId, String yearId) =>
       _write('POST', '/hr/payroll/periods/$periodId/calculate', null,
-          query: <String, dynamic>{'tenantId': tenantId, 'academicYearId': yearId});
+          <String, dynamic>{'tenantId': tenantId, 'academicYearId': yearId});
 
   Future<Map<String, dynamic>?> validateAllPayrollItems(String tenantId, String periodId, String yearId) =>
       _write('POST', '/hr/payroll/periods/$periodId/validate-all', <String, dynamic>{
         // Paramètre optionnel côté backend — omis si aucune année active.
         if (yearId.isNotEmpty) 'academicYearId': yearId,
-      }, query: <String, dynamic>{'tenantId': tenantId});
+      }, <String, dynamic>{'tenantId': tenantId});
 
   Future<Map<String, dynamic>?> calculatePayrollItem(String tenantId, String itemId, String yearId) =>
       _write('POST', '/hr/payroll/items/$itemId/calculate', null,
-          query: <String, dynamic>{'tenantId': tenantId, 'academicYearId': yearId});
+          <String, dynamic>{'tenantId': tenantId, 'academicYearId': yearId});
 
   /// POST /hr/payroll/items/:id/manual-validate — body { academicYearId, note? }
   /// requis par le backend (validation manuelle « payé en espèces »).
   Future<Map<String, dynamic>?> manualValidatePayrollItem(String tenantId, String itemId, String yearId) =>
       _write('POST', '/hr/payroll/items/$itemId/manual-validate', <String, dynamic>{
         'academicYearId': yearId,
-      }, query: <String, dynamic>{'tenantId': tenantId});
+      }, <String, dynamic>{'tenantId': tenantId});
 
   // ── CNSS (cnss-prisma.controller) ──
   Future<Map<String, dynamic>?> createCnssDeclaration(Map<String, dynamic> payload) =>
@@ -987,7 +991,7 @@ class HrRepository {
       _write('PUT', '/hr/cnss/declarations/$id/finalize', <String, dynamic>{
         'status': status,
         'paymentReference': paymentReference,
-      }, query: <String, dynamic>{'tenantId': tenantId});
+      }, <String, dynamic>{'tenantId': tenantId});
 
   Future<HrCnssSummary?> cnssExportSummary(String tenantId) async {
     final Map<String, dynamic>? data =

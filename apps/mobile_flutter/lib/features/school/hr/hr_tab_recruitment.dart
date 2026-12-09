@@ -294,7 +294,7 @@ class _HrRecruitmentTabState extends ConsumerState<HrRecruitmentTab> {
               FadeSlideIn(
                 delay: Duration(milliseconds: (i * 40) % 400),
                 child: _JobTile(
-                  _jobs[i],
+                  job: _jobs[i],
                   onEdit: () => _openJobSheet(job: _jobs[i]),
                   onDeactivate: () => _jobLifecycle(_jobs[i], republish: false),
                   onRepublish: () => _jobLifecycle(_jobs[i], republish: true),
@@ -317,7 +317,7 @@ class _HrRecruitmentTabState extends ConsumerState<HrRecruitmentTab> {
               FadeSlideIn(
                 delay: Duration(milliseconds: (i * 40) % 400),
                 child: _ApplicationTile(
-                  _applications[i],
+                  app: _applications[i],
                   onStatus: () => _openStatusSheet(_applications[i]),
                 ),
               ),
@@ -336,7 +336,7 @@ class _HrRecruitmentTabState extends ConsumerState<HrRecruitmentTab> {
               FadeSlideIn(
                 delay: Duration(milliseconds: (i * 40) % 400),
                 child: _InterviewTile(
-                  _interviews[i],
+                  i: _interviews[i],
                   onDelete: () => _deleteInterview(_interviews[i]),
                 ),
               ),

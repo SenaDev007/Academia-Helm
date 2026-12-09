@@ -488,7 +488,7 @@ class RecoveryRepo {
       final dynamic d = e.response?.data;
       String msg = e.message ?? 'Erreur réseau';
       if (d is Map) msg = '${d['message'] ?? d['error'] ?? msg}';
-      throw ApiException(msg);
+      throw ApiException(message: msg);
     }
   }
 
@@ -638,7 +638,8 @@ class RecoveryRepo {
     final String studentId = _s(_m(acc)['studentId']);
     if (studentId.isEmpty) {
       throw ApiException(
-          "Impossible de récupérer les informations de l'élève.");
+          message:
+              "Impossible de récupérer les informations de l'élève.");
     }
     // 2. Arriéré correspondant au studentId.
     RecoveryArrear? matching;
@@ -765,7 +766,7 @@ class RecoveryRepo {
       return _m(res.data);
     } on DioException catch (e) {
       final dynamic d = e.response?.data;
-      throw ApiException(d is Map
+      throw ApiException(message: d is Map
           ? '${d['error'] ?? d['message'] ?? e.message}'
           : (e.message ?? 'Erreur réseau'));
     }
@@ -787,7 +788,7 @@ class RecoveryRepo {
       return _m(res.data);
     } on DioException catch (e) {
       final dynamic d = e.response?.data;
-      throw ApiException(d is Map
+      throw ApiException(message: d is Map
           ? '${d['error'] ?? d['message'] ?? e.message}'
           : (e.message ?? 'Erreur réseau'));
     }
@@ -1953,10 +1954,10 @@ class _FinanceRecoveryTabState extends ConsumerState<FinanceRecoveryTab> {
           // Export CSV (miroir des exports Excel/PDF web)
           Row(
             children: <Widget>[
-              const Expanded(
+              Expanded(
                 child: Text(
                   '${filtered.length} affiché(s) sur ${_arrears.length} total',
-                  style: TextStyle(fontSize: 10.5, color: _kSlate500),
+                  style: const TextStyle(fontSize: 10.5, color: _kSlate500),
                 ),
               ),
               PillButton(
@@ -3489,4 +3490,58 @@ String _fmtDate(String iso) {
 String _todayStamp() {
   final DateTime now = DateTime.now();
   return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+}
+
+// ── Champ de formulaire réutilisable (rappels automatiques) ────────────────
+
+class _Field extends StatelessWidget {
+  const _Field({
+    required this.label,
+    required this.controller,
+    this.hint,
+    this.keyboardType,
+    this.onChanged,
+  });
+
+  final String label;
+  final TextEditingController controller;
+  final String? hint;
+  final TextInputType? keyboardType;
+  final ValueChanged<String>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(label,
+            style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: HelmPalette.graphite700)),
+        const SizedBox(height: 5),
+        TextFormField(
+          controller: controller,
+          keyboardType: keyboardType,
+          onChanged: onChanged,
+          decoration: InputDecoration(
+            hintText: hint,
+            isDense: true,
+            filled: true,
+            fillColor: HelmPalette.cloud,
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: HelmPalette.borderInput),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: HelmPalette.navy700),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }

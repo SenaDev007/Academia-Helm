@@ -148,7 +148,7 @@ class SessionStore {
 
 String _randHex(int length) {
   const String hex = '0123456789abcdef';
-  final DateTime now = DateTime.now().microsecondsSinceEpoch;
+  final int now = DateTime.now().microsecondsSinceEpoch;
   final StringBuffer sb = StringBuffer();
   int seed = now;
   for (int i = 0; i < length; i++) {

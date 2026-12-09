@@ -134,20 +134,20 @@ class _DistinctionRule {
 
 // ─── Valeurs par défaut — copies exactes de la page web ────────────────────
 
-const List<_AssessmentType> _kDefaultTypesMaternelleFr = <_AssessmentType>[
+final List<_AssessmentType> _kDefaultTypesMaternelleFr = <_AssessmentType>[
   _AssessmentType(code: 'EM1', label: 'Évaluation mensuelle 1', required: true, includedInAverage: true, visibleOnReportCard: true),
   _AssessmentType(code: 'EM2', label: 'Évaluation mensuelle 2', required: true, includedInAverage: true, visibleOnReportCard: true),
   _AssessmentType(code: 'EC', label: 'Évaluation certificative', required: true, includedInAverage: true, visibleOnReportCard: true),
   _AssessmentType(code: 'EP', label: 'Évaluation de passage', required: false, includedInAverage: true, visibleOnReportCard: true),
 ];
 
-const List<_AssessmentType> _kDefaultTypesEn = <_AssessmentType>[
+final List<_AssessmentType> _kDefaultTypesEn = <_AssessmentType>[
   _AssessmentType(code: 'FIRST_CA', label: 'First CA', required: true, includedInAverage: true, visibleOnReportCard: true, maxScore: 20),
   _AssessmentType(code: 'SECOND_CA', label: 'Second CA', required: true, includedInAverage: true, visibleOnReportCard: true, maxScore: 20),
   _AssessmentType(code: 'EXAM', label: 'Exam', required: true, includedInAverage: true, visibleOnReportCard: true, maxScore: 60),
 ];
 
-const List<_AssessmentType> _kDefaultTypesSecondaireFr = <_AssessmentType>[
+final List<_AssessmentType> _kDefaultTypesSecondaireFr = <_AssessmentType>[
   _AssessmentType(code: 'INT1', label: 'Interrogation 1', required: true, includedInAverage: true, visibleOnReportCard: true),
   _AssessmentType(code: 'INT2', label: 'Interrogation 2', required: true, includedInAverage: true, visibleOnReportCard: true),
   _AssessmentType(code: 'DS1', label: 'Devoir surveillé 1', required: true, includedInAverage: true, visibleOnReportCard: true),
@@ -188,7 +188,7 @@ const Map<String, List<String>> _kDefaultFormulas = <String, List<String>>{
   ],
 };
 
-const List<_MentionRule> _kDefaultMentionsFr = <_MentionRule>[
+final List<_MentionRule> _kDefaultMentionsFr = <_MentionRule>[
   _MentionRule(id: '1', minScore: 16, maxScore: 20, label: 'Très Bien', color: 'emerald', appreciation: 'Félicitations du jury'),
   _MentionRule(id: '2', minScore: 14, maxScore: 15.99, label: 'Bien', color: 'blue', appreciation: 'Encouragements'),
   _MentionRule(id: '3', minScore: 12, maxScore: 13.99, label: 'Assez Bien', color: 'cyan', appreciation: "Tableau d'honneur"),
@@ -196,7 +196,7 @@ const List<_MentionRule> _kDefaultMentionsFr = <_MentionRule>[
   _MentionRule(id: '5', minScore: 0, maxScore: 9.99, label: 'Insuffisant', color: 'rose', appreciation: 'Avertissement'),
 ];
 
-const List<_MentionRule> _kDefaultMentionsEn = <_MentionRule>[
+final List<_MentionRule> _kDefaultMentionsEn = <_MentionRule>[
   _MentionRule(id: '1', minScore: 90, maxScore: 100, label: 'Outstanding', color: 'emerald', appreciation: 'Excellent academic performance. Commendable effort and discipline.'),
   _MentionRule(id: '2', minScore: 80, maxScore: 89.99, label: 'Very Good', color: 'blue', appreciation: 'Very good results. Consistent effort is encouraged.'),
   _MentionRule(id: '3', minScore: 70, maxScore: 79.99, label: 'Good', color: 'cyan', appreciation: 'Good performance. Greater concentration will lead to better outcomes.'),
@@ -206,7 +206,7 @@ const List<_MentionRule> _kDefaultMentionsEn = <_MentionRule>[
   _MentionRule(id: '7', minScore: 0, maxScore: 39.99, label: 'Very Weak', color: 'red', appreciation: 'Very poor performance. Urgent remedial measures are required.'),
 ];
 
-const List<_DistinctionRule> _kDefaultDistinctions = <_DistinctionRule>[
+final List<_DistinctionRule> _kDefaultDistinctions = <_DistinctionRule>[
   _DistinctionRule(label: "Tableau d'honneur + Félicitations", minScore: 16, maxScore: 20, type: 'DISTINCTION'),
   _DistinctionRule(label: "Tableau d'honneur + Encouragements", minScore: 14, maxScore: 15.99, type: 'DISTINCTION'),
   _DistinctionRule(label: "Tableau d'honneur", minScore: 12, maxScore: 13.99, type: 'DISTINCTION'),
@@ -2193,7 +2193,7 @@ class _LevelChip extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 9,
                     fontWeight: FontWeight.w900,
-                    color: active ? Colors.white : const HelmPalette.navy700,
+                    color: active ? Colors.white : HelmPalette.navy700,
                   ),
                 ),
               ),
@@ -2224,7 +2224,7 @@ class _NoticeBox extends StatelessWidget {
         ? const Color(0xFF991B1B)
         : tone == _NoticeTone.warning
             ? const Color(0xFF92400E)
-            : const HelmPalette.navy800;
+            : HelmPalette.navy800;
     final Color border = tone == _NoticeTone.error
         ? const Color(0xFFFECACA)
         : tone == _NoticeTone.warning

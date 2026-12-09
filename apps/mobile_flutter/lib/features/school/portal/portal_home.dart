@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/role_portal_map.dart';
 import '../../../core/auth/school_modules.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
@@ -31,7 +32,7 @@ class PortalHomeScreen extends ConsumerWidget {
     final AuthState auth = ref.watch(authControllerProvider);
     final String userName = auth.user?.fullName ??
         auth.user?.email ??
-        roleDisplayLabel(auth.tenant?.role ?? '');
+        roleDisplayLabel(auth.user?.role ?? '');
     final String schoolName =
         auth.tenant?.name ?? 'École';
     final String year = auth.tenant?.academicYearName ?? '';

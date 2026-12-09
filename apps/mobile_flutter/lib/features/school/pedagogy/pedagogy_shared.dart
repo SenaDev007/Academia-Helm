@@ -786,9 +786,9 @@ class PedaDropdown extends StatelessWidget {
               contentPadding: EdgeInsets.symmetric(vertical: 11),
             ),
             items: items
-                .map(((String v, String l)) => DropdownMenuItem<String>(
-                      value: v,
-                      child: Text(l, overflow: TextOverflow.ellipsis),
+                .map(((String, String) rec) => DropdownMenuItem<String>(
+                      value: rec.$1,
+                      child: Text(rec.$2, overflow: TextOverflow.ellipsis),
                     ))
                 .toList(),
             onChanged: enabled ? onChanged : null,
@@ -1297,7 +1297,7 @@ class PedaBanner extends StatelessWidget {
     super.key,
     required this.text,
     this.bg = const Color(0xFFEFF6FF),
-    this.fg = const HelmPalette.navy800,
+    this.fg = HelmPalette.navy800,
     this.icon,
     this.trailing,
   });

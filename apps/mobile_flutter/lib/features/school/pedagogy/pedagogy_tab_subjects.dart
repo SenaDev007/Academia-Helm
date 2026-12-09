@@ -327,7 +327,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
             trailing: PedaStatusBadge(
               label: '${list.length} matières',
               bg: const Color(0xFFEFF6FF),
-              fg: const HelmPalette.navy700,
+              fg: HelmPalette.navy700,
             )),
         if (list.isEmpty)
           const PedaEmptyState(
@@ -400,7 +400,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
                   ),
                   pedaCellText(_levelLabel(s.schoolLevelId) ?? '—'),
                   pedaCellText('${s.weeklyHours}h',
-                      color: const HelmPalette.navy700),
+                      color: HelmPalette.navy700),
                   pedaCellText(s.coefficient.toString(),
                       color: const Color(0xFFB45309)),
                   Row(
@@ -574,7 +574,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
               PedaIconBtn(
                 icon: Icons.person_add_alt_1_outlined,
                 tooltip: 'Affecter des matières',
-                color: const HelmPalette.navy700,
+                color: HelmPalette.navy700,
                 bg: const Color(0xFFEFF6FF),
                 onPressed: () => _openAssignWizard(context, presetClassId: c.id),
               ),
@@ -1009,7 +1009,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
                       }
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -1085,7 +1085,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
       }
       if (mounted) pedaToast(context, '${createdIds.length} matière(s) créée(s)');
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1106,7 +1106,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
       await _api!.deleteSubject(s.id);
       if (mounted) pedaToast(context, 'Matière supprimée');
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     }
   }
@@ -1147,7 +1147,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
       await _api!.updateClassSubject(l.id, <String, dynamic>{'coefficient': coef});
       if (mounted) pedaToast(context, 'Coefficient mis à jour');
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     }
     if (mounted) setState(() => _editingLink = null);
@@ -1168,7 +1168,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
       await _api!.deleteClassSubject(l.id);
       if (mounted) pedaToast(context, 'Matière retirée');
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     }
   }
@@ -1415,7 +1415,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
                             }
                             if (ctx.mounted) Navigator.of(ctx).pop();
                             _load();
-                          } catch (Object e) {
+                          } catch (e) {
                             if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                           } finally {
                             if (mounted) setState(() => _busy = false);
@@ -1502,7 +1502,7 @@ class _ClassAssignBlockState extends State<_ClassAssignBlock> {
                   PedaStatusBadge(
                     label: '${links.length} matière(s)',
                     bg: const Color(0xFFEFF6FF),
-                    fg: const HelmPalette.navy700,
+                    fg: HelmPalette.navy700,
                   ),
                 ],
               ),

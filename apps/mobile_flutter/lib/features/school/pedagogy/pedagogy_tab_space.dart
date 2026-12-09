@@ -13,6 +13,7 @@ import 'pedagogy_space_journal.dart';
 import 'pedagogy_space_planning.dart';
 import 'pedagogy_space_registers.dart';
 import 'pedagogy_space_semainier.dart';
+import '../../../core/auth/auth_controller.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet « Espace Pédagogie » — réplique 1:1 de PedagogicalSpaceWorkspace.tsx
@@ -193,7 +194,7 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
               PedaStatusBadge(
                 label: '${_classes.length} ${en ? 'assigned class(es)' : 'classe(s) assignée(s)'}',
                 bg: const Color(0xFFEFF6FF),
-                fg: const HelmPalette.navy700,
+                fg: HelmPalette.navy700,
               ),
             ],
           ),
@@ -287,7 +288,7 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
                   PedaStatusBadge(
                     label: '+${c.subjects.length - 4}',
                     bg: const Color(0xFFEFF6FF),
-                    fg: const HelmPalette.navy700,
+                    fg: HelmPalette.navy700,
                   ),
               ],
             ),
@@ -311,7 +312,7 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
                 for (int i = 0; i < c.students.length; i++)
                   <Widget>[
                     pedaCellText('${i + 1}'),
-                    pedaCellText(c.students[i].name, size: 10.5),
+                    pedaCellText(c.students[i].name ?? '—', size: 10.5),
                     pedaCellText(c.students[i].matricule ?? '—',
                         size: 10.5, bold: false, color: HelmPalette.graphite700),
                     PedaStatusBadge(
@@ -469,7 +470,7 @@ class _PedagogyAttendanceViewState extends ConsumerState<PedagogyAttendanceView>
             'saved:${DateTime.now().toIso8601String().substring(11, 19)}';
       });
       if (!silent) pedaToast(context, 'Appel enregistré');
-    } catch (Object e) {
+    } catch (e) {
       if (!mounted) return;
       setState(() => _saveState = 'error');
       if (!silent) pedaToast(context, '$e', error: true);
@@ -999,7 +1000,7 @@ class _PedagogyCahierTexteViewState extends ConsumerState<PedagogyCahierTexteVie
                           : const Color(0xFFDBEAFE),
                       fg: entries.isEmpty
                           ? const Color(0xFF64748B)
-                          : const HelmPalette.navy800,
+                          : HelmPalette.navy800,
                     ),
                   ],
                 ),
@@ -1139,7 +1140,7 @@ class _PedagogyCahierTexteViewState extends ConsumerState<PedagogyCahierTexteVie
                         color: HelmPalette.navy700),
                   ),
                   const SizedBox(height: 4),
-                  ...byDate[k]!.map(_entryCard),
+                  ...byDate[k]!.map((PedaCahierTexte e) => _entryCard(context, e)),
                 ],
               ),
             )),
@@ -1266,7 +1267,7 @@ class _PedagogyCahierTexteViewState extends ConsumerState<PedagogyCahierTexteVie
                       }
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -1297,7 +1298,7 @@ class _PedagogyCahierTexteViewState extends ConsumerState<PedagogyCahierTexteVie
       await widget.api.deleteCahierTexte(e.id);
       if (mounted) pedaToast(context, 'Cours supprimé');
       _load();
-    } catch (Object e2) {
+    } catch (e2) {
       if (mounted) pedaToast(context, '$e2', error: true);
     }
   }
@@ -1427,7 +1428,7 @@ class _PedagogyTeacherMaterialsViewState
                   value: '${_assignments.where((PedaMaterialAssign a) => a.returnStatus == 'SUBMITTED').length}',
                   icon: Icons.send_outlined,
                   bg: const Color(0xFFDBEAFE),
-                  fg: const HelmPalette.navy800,
+                  fg: HelmPalette.navy800,
                 ),
               ),
               const SizedBox(width: 6),
@@ -1447,7 +1448,7 @@ class _PedagogyTeacherMaterialsViewState
                   value: '${_assignments.length}',
                   icon: Icons.inventory_2_outlined,
                   bg: const Color(0xFFEFF6FF),
-                  fg: const HelmPalette.navy700,
+                  fg: HelmPalette.navy700,
                 ),
               ),
             ],
@@ -1629,7 +1630,7 @@ class _PedagogyTeacherMaterialsViewState
       'REJECTED': ('Refusé — à corriger', Color(0xFFFFF1F2), Color(0xFF9F1239)),
     };
     final (String label, Color bg, Color fg) =
-        m[status] ?? (label: status, bg: const Color(0xFFF1F5F9), fg: const Color(0xFF475569));
+        m[status] ?? (status, const Color(0xFFF1F5F9), const Color(0xFF64748B));
     return PedaStatusBadge(label: label, bg: bg, fg: fg);
   }
 
@@ -1676,7 +1677,7 @@ class _PedagogyTeacherMaterialsViewState
                       if (mounted) pedaToast(context, 'Réception signée');
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -1749,7 +1750,7 @@ class _PedagogyTeacherMaterialsViewState
                       }
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);

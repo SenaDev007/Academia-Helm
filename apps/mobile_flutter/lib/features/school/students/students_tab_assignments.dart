@@ -564,7 +564,7 @@ class _StudentsAssignmentsTabState extends ConsumerState<StudentsAssignmentsTab>
         delay: const Duration(milliseconds: 60),
         child: Row(
           children: <Widget>[
-            Expanded(child: _StatCard('Filtrés', filtered.length, const HelmPalette.navy600, const Color(0xFFEFF6FF), Icons.filter_list)),
+            Expanded(child: _StatCard('Filtrés', filtered.length, HelmPalette.navy600, const Color(0xFFEFF6FF), Icons.filter_list)),
             const SizedBox(width: 8),
             Expanded(child: _StatCard('Classes physiques', _physClasses.length, const Color(0xFF4F46E5), const Color(0xFFEEF2FF), Icons.domain_outlined)),
           ],
@@ -839,7 +839,7 @@ class _StudentsAssignmentsTabState extends ConsumerState<StudentsAssignmentsTab>
       FadeSlideIn(
         child: Row(
           children: <Widget>[
-            Expanded(child: _StatCard('Classes', sortedClasses.length, const HelmPalette.navy600, const Color(0xFFEFF6FF), Icons.share)),
+            Expanded(child: _StatCard('Classes', sortedClasses.length, HelmPalette.navy600, const Color(0xFFEFF6FF), Icons.share)),
             const SizedBox(width: 8),
             Expanded(child: _StatCard('Élèves affectés', _enrollments.length, const Color(0xFF059669), const Color(0xFFECFDF5), Icons.groups)),
           ],
@@ -986,7 +986,7 @@ class _StudentsAssignmentsTabState extends ConsumerState<StudentsAssignmentsTab>
                               height: 20,
                               child: Checkbox(
                                 value: selected,
-                                activeColor: const HelmPalette.navy600,
+                                activeColor: HelmPalette.navy600,
                                 materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                 onChanged: (bool? v) => setState(() {
                                   if (v == true) {
@@ -1167,7 +1167,7 @@ class _StudentsAssignmentsTabState extends ConsumerState<StudentsAssignmentsTab>
                           Icon(
                             selected ? Icons.radio_button_checked : Icons.radio_button_off,
                             size: 18,
-                            color: selected ? const HelmPalette.navy600 : HelmPalette.borderInput,
+                            color: selected ? HelmPalette.navy600 : HelmPalette.borderInput,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
@@ -1262,7 +1262,7 @@ class _StudentsAssignmentsTabState extends ConsumerState<StudentsAssignmentsTab>
           children: <Widget>[
             Expanded(child: _StatCard('Affect. initiales', stats['INITIAL_ASSIGNMENT'] ?? 0, const Color(0xFF059669), const Color(0xFFECFDF5), Icons.history)),
             const SizedBox(width: 8),
-            Expanded(child: _StatCard('Chgt. de classe', stats['CLASS_CHANGE'] ?? 0, const HelmPalette.navy600, const Color(0xFFEFF6FF), Icons.history)),
+            Expanded(child: _StatCard('Chgt. de classe', stats['CLASS_CHANGE'] ?? 0, HelmPalette.navy600, const Color(0xFFEFF6FF), Icons.history)),
           ],
         ),
       ),
@@ -1932,7 +1932,7 @@ class _TransferHistory {
       case 'INITIAL_ASSIGNMENT':
         return (label: 'Affectation initiale', bg: const Color(0xFFECFDF5), fg: const Color(0xFF047857));
       case 'CLASS_CHANGE':
-        return (label: 'Changement de classe', bg: const Color(0xFFEFF6FF), fg: const HelmPalette.navy700);
+        return (label: 'Changement de classe', bg: const Color(0xFFEFF6FF), fg: HelmPalette.navy700);
       case 'SERIES_CHANGE':
         return (label: 'Changement de série', bg: const Color(0xFFF5F3FF), fg: const Color(0xFF7E22CE));
       case 'PROMOTION':

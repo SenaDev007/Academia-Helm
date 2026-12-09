@@ -167,7 +167,7 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
             const EmptyState(
               message:
                   'Aucune note VALIDÉE pour cette classe — validez des évaluations dans l\u2019onglet Validation.',
-              icon: Icons.clipboard_outlined,
+              icon: Icons.assignment_outlined,
             )
           else
             ...groups.entries.map((MapEntry<String, List<ExamEvaluation>> entry) {
@@ -212,7 +212,7 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
                             ),
                           ),
                         ),
-                        ...t.value.map(_EvalTile.new),
+                        ...t.value.map(_EvalTile),
                       ]),
                   const SizedBox(height: 6),
                 ],

@@ -7,6 +7,7 @@ import '../../../shared/widgets/helm_widgets.dart';
 import 'discipline_repository.dart';
 import 'discipline_sheets.dart';
 import 'discipline_shared.dart';
+import 'package:flutter/foundation.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Vie Scolaire — Onglet « Barème des fautes » (RulesTab web).
@@ -166,7 +167,7 @@ class _DisciplineRulesTabState extends ConsumerState<DisciplineRulesTab> {
                   sub: 'fautes référencées',
                   icon: Icons.rule_outlined,
                   bg: const Color(0xFFEFF6FF),
-                  fg: const HelmPalette.navy700,
+                  fg: HelmPalette.navy700,
                 ),
               ),
               const SizedBox(width: 8),
@@ -200,7 +201,7 @@ class _DisciplineRulesTabState extends ConsumerState<DisciplineRulesTab> {
               trailing: DiscStatusBadge(
                 label: '${_rules.length} règle(s)',
                 bg: const Color(0xFFEFF6FF),
-                fg: const HelmPalette.navy700,
+                fg: HelmPalette.navy700,
               )),
           if (_rules.isEmpty)
             const DiscEmptyState(

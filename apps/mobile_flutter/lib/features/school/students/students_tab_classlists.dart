@@ -10,6 +10,7 @@ import '../../../core/theme/helm_palette.dart';
 import 'students_controller.dart';
 import 'students_models.dart';
 import 'students_widgets.dart';
+import '../../../shared/widgets/helm_widgets.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet « Liste des Élèves » — réplique de StudentClassListsContent.tsx.
@@ -207,7 +208,7 @@ class _StudentsClassListsTabState extends ConsumerState<StudentsClassListsTab> {
         .where((Enrollment e) => e.classId == null || e.classId!.isEmpty)
         .toList();
 
-    String match(String s) => s.toLowerCase().contains(query);
+    bool match(String s) => s.toLowerCase().contains(query);
 
     Widget classTable(List<Enrollment> students) {
       final List<Enrollment> filtered = query.isEmpty
@@ -466,7 +467,7 @@ class _LevelBlock extends StatelessWidget {
     if (n.contains('MAT')) return const Color(0xFFF59E0B);
     if (n.contains('PRIM')) return const Color(0xFF059669);
     if (n.contains('SEC') || n.contains('COLL') || n.contains('LYC')) {
-      return const HelmPalette.navy600;
+      return HelmPalette.navy600;
     }
     return HelmPalette.navySite;
   }
@@ -663,7 +664,7 @@ class _ClassActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Widget buildBtn(IconData icon, String tip, VoidCallback? onTap,
+    Widget buildBtn(IconData icon, String tip, VoidCallback? onTap,
         {Color color = HelmPalette.navySite}) {
       return IconButton(
         onPressed: onTap,
@@ -708,7 +709,7 @@ class _ClassActions extends StatelessWidget {
                       onViewPdf(classId, yearId);
                     }
                   },
-            color: const HelmPalette.navy600,
+            color: HelmPalette.navy600,
           ),
           buildBtn(
             Icons.grid_on_outlined,

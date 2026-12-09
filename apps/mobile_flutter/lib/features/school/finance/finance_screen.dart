@@ -241,7 +241,7 @@ class _HeaderKpis extends StatelessWidget {
                   value: '${_kNum.format(recoveryRate ?? 0)}%',
                   icon: Icons.verified_outlined,
                   bg: const Color(0xFFEFF6FF),
-                  fg: const HelmPalette.navy700,
+                  fg: HelmPalette.navy700,
                 ),
               ),
             ],

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -75,10 +76,10 @@ class ExportService {
   /// (attachment; filename="x.pdf" — RFC 6266, y compris filename*=UTF-8).
   static String fileNameFromHeaders(Headers? headers, String fallback) {
     if (headers == null) return fallback;
-    final List<String>? values =
+    final String? values =
         headers.value('content-disposition') ?? headers.value('Content-Disposition');
     if (values == null || values.isEmpty) return fallback;
-    final String cd = values.first;
+    final String cd = values;
     final RegExp utf8 = RegExp(r"filename\*=UTF-8''([^;]+)", caseSensitive: false);
     final RegExpMatch? m8 = utf8.firstMatch(cd);
     if (m8 != null) {

@@ -7,6 +7,7 @@ import 'pedagogy_models2.dart';
 import 'pedagogy_repository.dart';
 import 'pedagogy_repository2.dart';
 import 'pedagogy_shared.dart';
+import '../../../core/auth/auth_controller.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet « Matériel Pédagogique » — réplique 1:1 de
@@ -359,7 +360,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
                 PedaStatusBadge(
                   label: m.schoolLevelName!,
                   bg: const Color(0xFFEFF6FF),
-                  fg: const HelmPalette.navy700,
+                  fg: HelmPalette.navy700,
                 ),
               if (m.subjectName != null)
                 PedaStatusBadge(
@@ -390,7 +391,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
               PedaIconBtn(
                 icon: Icons.arrow_upward_rounded,
                 tooltip: 'Ajouter du stock',
-                color: const HelmPalette.navy700,
+                color: HelmPalette.navy700,
                 bg: const Color(0xFFEFF6FF),
                 onPressed: () => _addStockModal(context, m),
               ),
@@ -533,7 +534,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
                       }
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -610,7 +611,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
                       if (mounted) pedaToast(context, 'Stock ajouté');
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -639,7 +640,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
       await _api!.deleteMaterial(m.id);
       if (mounted) pedaToast(context, 'Matériel supprimé');
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     }
   }
@@ -827,7 +828,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
                         color: picked
-                            ? const HelmPalette.navy700
+                            ? HelmPalette.navy700
                             : HelmPalette.borderLight),
                   ),
                   child: Row(
@@ -1028,7 +1029,12 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
     for (final PedaMaterialAssign a in list) {
       final String key = a.teacherId ?? '—';
       map.putIfAbsent(
-        PedaMaterialAssign(id: key, teacherName: a.teacherName, teacherMatricule: a.teacherMatricule),
+        PedaMaterialAssign(
+            id: key,
+            teacherName: a.teacherName,
+            teacherMatricule: a.teacherMatricule,
+            quantity: a.quantity,
+          ),
         () => <PedaMaterialAssign>[],
       ).add(a);
     }
@@ -1209,7 +1215,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
                       if (mounted) pedaToast(context, 'Retour validé');
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -1281,7 +1287,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
                       }
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -1347,7 +1353,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
           mainAxisSpacing: 8,
           crossAxisSpacing: 8,
           children: <Widget>[
-            _kpi('Enseignants', '${_comparisons.length}', const Color(0xFFEFF6FF), const HelmPalette.navy700),
+            _kpi('Enseignants', '${_comparisons.length}', const Color(0xFFEFF6FF), HelmPalette.navy700),
             _kpi('Total reçu', '$totalReceived', const Color(0xFFECFDF5), const Color(0xFF047857)),
             _kpi('Total rendu', '$totalReturned', const Color(0xFFECFDF5), const Color(0xFF047857)),
             _kpi('Total perdu', '$totalLost', const Color(0xFFFFF1F2), const Color(0xFF9F1239)),
@@ -1437,7 +1443,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
       'AUCUN': ('Aucun matériel', Color(0xFFF1F5F9), Color(0xFF64748B)),
     };
     final (String label, Color bg, Color fg) =
-        m[status] ?? (label: status, bg: const Color(0xFFF1F5F9), fg: const Color(0xFF475569));
+        m[status] ?? (status, const Color(0xFFF1F5F9), const Color(0xFF64748B));
     return PedaStatusBadge(label: label, bg: bg, fg: fg);
   }
 
@@ -1580,7 +1586,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
       'REJECTED': ('Refusé', Color(0xFFFFF1F2), Color(0xFF9F1239)),
     };
     final (String label, Color bg, Color fg) =
-        m[status] ?? (label: status, bg: const Color(0xFFF1F5F9), fg: const Color(0xFF475569));
+        m[status] ?? (status, const Color(0xFFF1F5F9), const Color(0xFF64748B));
     return PedaStatusBadge(label: label, bg: bg, fg: fg);
   }
 

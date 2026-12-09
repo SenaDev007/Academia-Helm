@@ -7,6 +7,7 @@ import '../../../core/models/models.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'students_controller.dart';
+import 'students_repository.dart';
 import 'students_models.dart';
 import 'students_tab_admissions.dart';
 import 'students_tab_assignments.dart';
@@ -347,7 +348,7 @@ class _DashboardTab extends ConsumerWidget {
               width: 30,
               height: 30,
               decoration: BoxDecoration(
-                color: const HelmPalette.navy600.withValues(alpha: 0.10),
+                color: HelmPalette.navy600.withValues(alpha: 0.10),
                 borderRadius: BorderRadius.circular(9),
               ),
               child: const Icon(Icons.dashboard_outlined,
@@ -388,7 +389,7 @@ class _DashboardTab extends ConsumerWidget {
             _KpiData('Élèves inscrits', s.active,
                 const Color(0xFF059669), const Color(0xFFECFDF5)),
             _KpiData('Pré-inscrits', s.preRegistered,
-                const HelmPalette.navy600, const Color(0xFFEFF6FF)),
+                HelmPalette.navy600, const Color(0xFFEFF6FF)),
             _KpiData('Adm. acceptées', s.admissionsAccepted,
                 const Color(0xFFD97706), const Color(0xFFFFFBEB)),
             _KpiData('Adm. en attente', s.admissionsPending,

@@ -157,7 +157,7 @@ const Map<String, String> kTerminationTypeLabels = <String, String>{
 
 /// Badges de statut de candidature (HrApplication.status — pipeline web
 /// RecruitmentWorkspace) — réutilise les pastilles existantes.
-const Map<String, ({String label, Color bg, Color fg})>
+final Map<String, ({String label, Color bg, Color fg})>
     kApplicationStatusBadges = <String, ({String label, Color bg, Color fg})>{
   'NOUVEAU': (
     label: 'Nouveau',
@@ -181,7 +181,7 @@ const Map<String, ({String label, Color bg, Color fg})>
 };
 
 /// Badges de statut de contrat (hr/contracts — ContractsWorkspace web).
-const Map<String, ({String label, Color bg, Color fg})> kContractStatusBadges =
+final Map<String, ({String label, Color bg, Color fg})> kContractStatusBadges =
     <String, ({String label, Color bg, Color fg})>{
   'DRAFT': kPayrollStatusBadges['DRAFT']!,
   'PENDING': (
@@ -203,7 +203,7 @@ const Map<String, String> kTaxTypeLabels = <String, String>{
 };
 
 /// Libellés des statuts de déclaration fiscale.
-const Map<String, ({String label, Color bg, Color fg})> kTaxStatusBadges =
+final Map<String, ({String label, Color bg, Color fg})> kTaxStatusBadges =
     <String, ({String label, Color bg, Color fg})>{
   'DRAFT': kPayrollStatusBadges['DRAFT']!,
   'GENERATED': kCnssStatusBadges['GENERATED']!,
@@ -608,7 +608,7 @@ Future<bool> hrConfirm(
           onPressed: () => Navigator.of(ctx).pop(true),
           style: TextButton.styleFrom(
             foregroundColor: danger ? HelmPalette.crimson600 : HelmPalette.navySite,
-            fontWeight: FontWeight.w800,
+            textStyle: const TextStyle(fontWeight: FontWeight.w800),
           ),
           child: Text(confirmLabel),
         ),

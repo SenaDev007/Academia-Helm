@@ -7,7 +7,7 @@ import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'dashboard_controller.dart';
 import 'dashboard_models.dart';
-import '../../core/i18n/helm_l10n.dart';
+import '../../../core/i18n/helm_l10n.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Tableau de pilotage école — réplique fidèle de `PilotageDashboardV2.tsx`.
@@ -309,7 +309,7 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String yearLabel = yearName?.isNotEmpty == true
-        ? yearName
+        ? yearName!
         : scopeLabel.startsWith('• All') ? 'Current year' : 'Année en cours';
     final String subtitle = '$yearLabel $scopeLabel';
     return Row(

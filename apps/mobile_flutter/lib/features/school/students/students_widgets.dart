@@ -313,12 +313,13 @@ class WebTable extends StatelessWidget {
               columns: dataColumns,
               rows: rows.map((HelmRowData r) {
                 return DataRow(
-                  onSelectChanged: r.onTap,
+                  onSelectChanged:
+                      r.onTap == null ? null : (bool? _) => r.onTap!(),
                   cells: r.cells
-                      .map((Widget cell) => Align(
+                      .map((Widget cell) => DataCell(Align(
                             alignment: Alignment.centerLeft,
                             child: cell,
-                          ))
+                          )))
                       .toList(),
                 );
               }).toList(),
@@ -455,7 +456,7 @@ class SolidButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.icon,
-    this.color = const HelmPalette.navy600,
+    this.color = HelmPalette.navy600,
     this.isLoading = false,
     this.height = 44,
   });
@@ -604,17 +605,17 @@ class HelmSelect extends StatelessWidget {
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: HelmPalette.borderInput),
           ),
-          child: DropdownButtonHideUnderline(
+          child: AbsorbPointer(
+            absorbing: !enabled,
+            child: DropdownButtonHideUnderline(
             child: DropdownButton<String>(
               value: value,
               isExpanded: true,
-              enabled: enabled,
               icon: const Icon(Icons.expand_more,
                   size: 18, color: HelmPalette.graphite500),
               borderRadius: BorderRadius.circular(12),
               items: items
-                  .map((({String value, String label}) x) =>
-                      DropdownMenuItem<String>(
+                  .map((x) => DropdownMenuItem<String>(
                         value: x.value,
                         child: Text(
                           x.label,
@@ -628,6 +629,7 @@ class HelmSelect extends StatelessWidget {
                   .toList(),
               onChanged: enabled ? onChanged : null,
             ),
+          ),
           ),
         ),
       ],
@@ -795,7 +797,7 @@ class FilterChip2 extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: active ? const HelmPalette.navy600 : Colors.white,
+      color: active ? HelmPalette.navy600 : Colors.white,
       borderRadius: BorderRadius.circular(9),
       child: InkWell(
         onTap: onTap,
@@ -806,7 +808,7 @@ class FilterChip2 extends StatelessWidget {
             borderRadius: BorderRadius.circular(9),
             border: Border.all(
               color: active
-                  ? const HelmPalette.navy600
+                  ? HelmPalette.navy600
                   : HelmPalette.borderLight,
             ),
           ),

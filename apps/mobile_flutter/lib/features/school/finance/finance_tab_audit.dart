@@ -967,20 +967,23 @@ class _FinanceAuditTabState extends ConsumerState<FinanceAuditTab> {
             .toList(),
         suspicious: <(DateTime?, String, String, num, String, String, String)>[
           ...(suspicious?.reversals ?? const <FinanceAuditTx>[])
-              .map((FinanceAuditTx t) => (t.createdAt, t.receiptNumber,
+              .map((FinanceAuditTx t) => (
+                  DateTime.tryParse(t.createdAt), t.receiptNumber,
                   t.studentName, t.amount, t.methodLabel, t.cashierName,
                   'Annulation')),
           ...(suspicious?.nocturnal ?? const <FinanceAuditTx>[])
-              .map((FinanceAuditTx t) => (t.createdAt, t.receiptNumber,
+              .map((FinanceAuditTx t) => (
+                  DateTime.tryParse(t.createdAt), t.receiptNumber,
                   t.studentName, t.amount, t.methodLabel, t.cashierName,
                   'Nocturne (21h–6h)')),
           ...(suspicious?.highValue ?? const <FinanceAuditTx>[])
-              .map((FinanceAuditTx t) => (t.createdAt, t.receiptNumber,
+              .map((FinanceAuditTx t) => (
+                  DateTime.tryParse(t.createdAt), t.receiptNumber,
                   t.studentName, t.amount, t.methodLabel, t.cashierName,
                   'Montant élevé')),
         ]
             .map(((DateTime?, String, String, num, String, String, String) t) => (
-                  date: DateTime.tryParse(t.$1),
+                  date: t.$1,
                   receipt: t.$2,
                   student: t.$3,
                   amount: t.$4,
@@ -1068,20 +1071,23 @@ class _FinanceAuditTabState extends ConsumerState<FinanceAuditTab> {
             .toList(),
         suspicious: <(DateTime?, String, String, num, String, String, String)>[
           ...(suspicious?.reversals ?? const <FinanceAuditTx>[])
-              .map((FinanceAuditTx t) => (t.createdAt, t.receiptNumber,
+              .map((FinanceAuditTx t) => (
+                  DateTime.tryParse(t.createdAt), t.receiptNumber,
                   t.studentName, t.amount, t.methodLabel, t.cashierName,
                   'Annulation')),
           ...(suspicious?.nocturnal ?? const <FinanceAuditTx>[])
-              .map((FinanceAuditTx t) => (t.createdAt, t.receiptNumber,
+              .map((FinanceAuditTx t) => (
+                  DateTime.tryParse(t.createdAt), t.receiptNumber,
                   t.studentName, t.amount, t.methodLabel, t.cashierName,
                   'Nocturne (21h–6h)')),
           ...(suspicious?.highValue ?? const <FinanceAuditTx>[])
-              .map((FinanceAuditTx t) => (t.createdAt, t.receiptNumber,
+              .map((FinanceAuditTx t) => (
+                  DateTime.tryParse(t.createdAt), t.receiptNumber,
                   t.studentName, t.amount, t.methodLabel, t.cashierName,
                   'Montant élevé')),
         ]
             .map(((DateTime?, String, String, num, String, String, String) t) => (
-                  date: DateTime.tryParse(t.$1),
+                  date: t.$1,
                   receipt: t.$2,
                   student: t.$3,
                   amount: t.$4,

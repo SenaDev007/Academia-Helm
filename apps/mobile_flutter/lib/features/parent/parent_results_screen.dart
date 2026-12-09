@@ -614,7 +614,7 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
         (rc['items'] as List? ?? const <dynamic>[])
             .whereType<Map<String, dynamic>>()
             .toList();
-    final String? filePath = (rc['filePath'] ?? '').toString();
+    final String filePath = (rc['filePath'] ?? '').toString();
 
     return HelmCard(
       child: Column(

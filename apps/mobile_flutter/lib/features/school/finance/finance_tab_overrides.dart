@@ -2146,7 +2146,7 @@ class _OverrideEditSheet extends StatefulWidget {
 class _OverrideEditSheetState extends State<_OverrideEditSheet> {
   late final TextEditingController _amountCtrl = TextEditingController(
       text: widget.item.customAmount == 0 ? '' : '${_trimNum(widget.item.customAmount)}');
-  final TextEditingController _reasonCtrl =
+  late final TextEditingController _reasonCtrl =
       TextEditingController(text: widget.item.reason);
 
   @override

@@ -604,7 +604,7 @@ class _ParentDashboardScreenState extends ConsumerState<ParentDashboardScreen> {
   }
 
   Widget _childAvatar(Map<String, dynamic> child) {
-    final String? photoUrl = (child['photoUrl'] ?? '').toString();
+    final String photoUrl = (child['photoUrl'] ?? '').toString();
     if (photoUrl.isNotEmpty) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(HelmRadius.pill),

@@ -335,7 +335,7 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
                               value: _kNum.format(_kpi?['totalEvaluations'] ?? _totalEvals),
                               icon: Icons.calendar_month,
                               bg: const Color(0xFFEFF6FF),
-                              fg: const HelmPalette.navy700,
+                              fg: HelmPalette.navy700,
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -739,7 +739,7 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
             icon: Icons.post_add_outlined,
             title: 'Créer une évaluation',
             subtitle: 'Planifier une nouvelle évaluation',
-            color: const HelmPalette.navy700,
+            color: HelmPalette.navy700,
             bg: const Color(0xFFEFF6FF),
             onTap: () => widget.onNavigate?.call('evaluations'),
           ),
@@ -832,7 +832,7 @@ class _LevelChip extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 9,
                     fontWeight: FontWeight.w900,
-                    color: active ? Colors.white : const HelmPalette.navy700,
+                    color: active ? Colors.white : HelmPalette.navy700,
                   ),
                 ),
               ),
@@ -867,7 +867,7 @@ class _NoticeBox extends StatelessWidget {
           Icon(
             error ? Icons.error_outline : Icons.info_outline,
             size: 16,
-            color: error ? const Color(0xFF991B1B) : const HelmPalette.navy800,
+            color: error ? const Color(0xFF991B1B) : HelmPalette.navy800,
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -875,7 +875,7 @@ class _NoticeBox extends StatelessWidget {
               text,
               style: TextStyle(
                 fontSize: 11.5,
-                color: error ? const Color(0xFF991B1B) : const HelmPalette.navy800,
+                color: error ? const Color(0xFF991B1B) : HelmPalette.navy800,
                 height: 1.45,
               ),
             ),
@@ -1019,6 +1019,122 @@ class _QuickAction extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+// ── Tuiles du tableau de bord (complétion + alertes) ────────────────────────
+
+class _CompletionTile extends StatelessWidget {
+  const _CompletionTile(this.c);
+
+  final _Completion c;
+
+  @override
+  Widget build(BuildContext context) {
+    final double pct = (c.completionRate is num) ? c.completionRate.toDouble() : 0;
+    final Color bar = pct >= 80
+        ? HelmPalette.emerald
+        : pct >= 50
+            ? HelmPalette.amber
+            : HelmPalette.crimson500;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: HelmPalette.cloud,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: <Widget>[
+              Expanded(
+                child: Text(c.className,
+                    style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.graphite900)),
+              ),
+              Text('${pct.toStringAsFixed(0)} %',
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: bar)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              value: (pct / 100).clamp(0.0, 1.0),
+              minHeight: 6,
+              backgroundColor: HelmPalette.mist,
+              valueColor: AlwaysStoppedAnimation<Color>(bar),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '${c.evaluationsCount} évaluation(s) · ${c.validatedCount} validée(s)',
+            style: const TextStyle(
+                fontSize: 11.5, color: HelmPalette.graphite500),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AlertTile extends StatelessWidget {
+  const _AlertTile(this.a);
+
+  final _Alert a;
+
+  Color get _severityColor {
+    final String s = (a.severity ?? '').toUpperCase();
+    if (s.contains('CRITICAL') || s.contains('HIGH')) return HelmPalette.crimson500;
+    if (s.contains('MEDIUM') || s.contains('WARN')) return HelmPalette.amber;
+    return HelmPalette.navy700;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: HelmPalette.cloud,
+        borderRadius: BorderRadius.circular(14),
+        border: Border(left: BorderSide(color: _severityColor, width: 3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(Icons.notifications_active_outlined,
+                  size: 16, color: _severityColor),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(a.title,
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: _severityColor)),
+              ),
+            ],
+          ),
+          if (a.message.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 4),
+            Text(a.message,
+                style: const TextStyle(
+                    fontSize: 12, color: HelmPalette.graphite700)),
+          ],
+        ],
       ),
     );
   }

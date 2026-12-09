@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../api/api_client.dart';
 import 'auth_controller.dart';
 
 /// Périmètre serveur « Rôles × Pistes × Niveaux » du compte connecté —

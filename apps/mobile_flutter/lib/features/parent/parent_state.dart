@@ -256,7 +256,7 @@ String fmtMoney(num v) {
   final List<String> parts = raw.split('.');
   final String grouped = parts.first.replaceAllMapped(
     RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
-    (RegExpMatch m) => '${m.group(1)} ',
+    (Match m) => '${m.group(1)} ',
   );
   return parts.length > 1 ? '$grouped,${parts[1]} FCFA' : '$grouped FCFA';
 }

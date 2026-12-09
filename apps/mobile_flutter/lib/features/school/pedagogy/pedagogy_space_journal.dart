@@ -153,7 +153,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
           });
         _busy = false;
       });
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) {
         setState(() => _busy = false);
         pedaToast(context, '$e', error: true);
@@ -425,7 +425,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
       'REJECTED': ('Rejeté', Color(0xFFFFF1F2), Color(0xFF9F1239)),
     };
     final (String label, Color bg, Color fg) =
-        m[status] ?? (label: status, bg: const Color(0xFFF1F5F9), fg: const Color(0xFF64748B));
+        m[status] ?? (status, const Color(0xFFF1F5F9), const Color(0xFF64748B));
     return PedaStatusBadge(label: label, bg: bg, fg: fg);
   }
 
@@ -702,7 +702,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
     final dynamic stats = _fichesInfo?['stats'];
     if (stats is! Map<String, dynamic>) return const SizedBox.shrink();
     final int planifiees = (stats['totalFichesManquantes'] as num?)?.toInt() ?? 0;
-    final int preparées = (stats['totalFichesPreparees'] as num?)?.toInt() ?? 0;
+    final int preparees = (stats['totalFichesPreparees'] as num?)?.toInt() ?? 0;
     final int total = (stats['totalFiches'] as num?)?.toInt() ?? 0;
     final bool allReady = stats['toutesFichesPreparees'] == true;
     return Container(
@@ -728,7 +728,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
           ),
           const SizedBox(height: 4),
           Text(
-            '$preparées/$total fiches préparées',
+            '$preparees/$total fiches préparées',
             style: TextStyle(
                 fontSize: 10.5,
                 fontWeight: FontWeight.w700,
@@ -955,7 +955,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                       if (mounted) pedaToast(context, 'Devoir créé');
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       await _loadJournal();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -995,7 +995,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
       setState(() => _autosaved = true);
       pedaToast(context, 'Cahier journal enregistré');
       await _loadJournal();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1096,7 +1096,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                       }
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       await _loadJournal();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -1310,7 +1310,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
               PedaStatusBadge(
                 label: _sheetTypeLabels[type] ?? type,
                 bg: const Color(0xFFEFF6FF),
-                fg: const HelmPalette.navy700,
+                fg: HelmPalette.navy700,
               ),
               const SizedBox(width: 6),
               _statusBadge(status),
@@ -1390,7 +1390,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
       'REJECTED': ('Rejeté', Color(0xFFFFF1F2), Color(0xFF9F1239)),
     };
     final (String label, Color bg, Color fg) =
-        m[status] ?? (label: status, bg: const Color(0xFFF1F5F9), fg: const Color(0xFF64748B));
+        m[status] ?? (status, const Color(0xFFF1F5F9), const Color(0xFF64748B));
     return PedaStatusBadge(label: label, bg: bg, fg: fg);
   }
 
@@ -1477,7 +1477,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
       if (mounted) pedaToast(context, 'Fiche dupliquée vers l\u2019année courante');
       if (context.mounted) Navigator.of(context).pop();
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1669,7 +1669,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
                       }
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -1697,7 +1697,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
       await widget.api.submitFiche(f['id']?.toString() ?? '');
       if (mounted) pedaToast(context, 'Fiche soumise au directeur');
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1717,7 +1717,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
       await widget.api.deleteFiche(f['id']?.toString() ?? '');
       if (mounted) pedaToast(context, 'Fiche supprimée');
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     }
   }

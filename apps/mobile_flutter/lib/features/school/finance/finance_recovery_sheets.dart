@@ -24,6 +24,7 @@ import '../../../core/api/api_exception.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'finance_tab_recovery.dart';
+import 'package:intl/intl.dart';
 
 final NumberFormat _kNum = NumberFormat.decimalPattern('fr');
 String _money(num? v) => '${_kNum.format(v ?? 0)} F CFA';

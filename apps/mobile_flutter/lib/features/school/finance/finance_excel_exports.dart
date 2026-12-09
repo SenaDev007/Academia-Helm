@@ -51,8 +51,8 @@ class FinanceExcelExports {
     int row = 1;
 
     // Titre du document.
-    ws.mergeCells(row, 1, row, numCols);
-    final x.Cell titleCell = ws.getRangeByIndex(row, 1);
+    ws.getRangeByIndex(row, 1, row, numCols).merge();
+    final x.Range titleCell = ws.getRangeByIndex(row, 1);
     titleCell.setText(title);
     titleCell.cellStyle.bold = true;
     titleCell.cellStyle.fontSize = 14;
@@ -66,8 +66,8 @@ class FinanceExcelExports {
     row++;
 
     if (subtitle != null && subtitle.isNotEmpty) {
-      ws.mergeCells(row, 1, row, numCols);
-      final x.Cell sub = ws.getRangeByIndex(row, 1);
+      ws.getRangeByIndex(row, 1, row, numCols).merge();
+      final x.Range sub = ws.getRangeByIndex(row, 1);
       sub.setText(subtitle);
       sub.cellStyle.italic = true;
       sub.cellStyle.fontSize = 10;
@@ -79,7 +79,7 @@ class FinanceExcelExports {
 
     // En-têtes du tableau.
     for (int c = 0; c < numCols; c++) {
-      final x.Cell cell = ws.getRangeByIndex(row, c + 1);
+      final x.Range cell = ws.getRangeByIndex(row, c + 1);
       cell.setText(headers[c]);
       cell.cellStyle.bold = true;
       cell.cellStyle.fontSize = 11;
@@ -97,7 +97,7 @@ class FinanceExcelExports {
       final bool isEven = r % 2 == 0;
       final String back = isEven ? '#FFFFFF' : _zebra;
       for (int c = 0; c < numCols; c++) {
-        final x.Cell cell = ws.getRangeByIndex(row, c + 1);
+        final x.Range cell = ws.getRangeByIndex(row, c + 1);
         final Object? v = c < values.length ? values[c] : null;
         if (v is num) {
           cell.setNumber(v.toDouble());
@@ -129,13 +129,13 @@ class FinanceExcelExports {
         final Object? v = totalCol < r.length ? r[totalCol] : null;
         if (v is num) sum += v.toDouble();
       }
-      ws.mergeCells(row, 1, row, totalCol);
-      final x.Cell label = ws.getRangeByIndex(row, 1);
+      ws.getRangeByIndex(row, 1, row, totalCol).merge();
+      final x.Range label = ws.getRangeByIndex(row, 1);
       label.setText(footerLabel ?? 'TOTAL');
-      final x.Cell total = ws.getRangeByIndex(row, totalCol + 1);
+      final x.Range total = ws.getRangeByIndex(row, totalCol + 1);
       total.setNumber(sum);
       for (int c = 1; c <= numCols; c++) {
-        final x.Cell cell = ws.getRangeByIndex(row, c);
+        final x.Range cell = ws.getRangeByIndex(row, c);
         cell.cellStyle.bold = true;
         cell.cellStyle.fontSize = 11;
         cell.cellStyle.fontColor = '#FFFFFF';

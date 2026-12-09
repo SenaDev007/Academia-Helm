@@ -6,6 +6,7 @@ import 'pedagogy_models2.dart';
 import 'pedagogy_repository.dart';
 import 'pedagogy_repository2.dart';
 import 'pedagogy_shared.dart';
+import '../../../core/auth/auth_controller.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Sous-onglet « Affectations par Classe » (AssignmentsWorkspace.tsx web).
@@ -256,7 +257,7 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
           color: sel ? const Color(0xFFEFF6FF) : Colors.white,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-              color: sel ? const HelmPalette.navy700 : HelmPalette.borderLight),
+              color: sel ? HelmPalette.navy700 : HelmPalette.borderLight),
         ),
         child: Row(
           children: <Widget>[
@@ -986,7 +987,7 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
       }
       _load();
       widget.reload();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1074,7 +1075,7 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
       if (mounted) pedaToast(context, 'Affectation retirée');
       _load();
       widget.reload();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1136,7 +1137,7 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
                       if (mounted) pedaToast(context, 'Professeur principal désigné');
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -1165,7 +1166,7 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
       await _api!.updateSection(s.id, <String, dynamic>{'mainTeacherId': null});
       if (mounted) pedaToast(context, 'Professeur principal retiré');
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);

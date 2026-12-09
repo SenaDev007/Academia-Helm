@@ -10,6 +10,7 @@ import 'discipline_shared.dart';
 import 'discipline_tab_conduct.dart';
 import 'discipline_tab_rules.dart';
 import 'discipline_tab_sanctions.dart';
+import 'package:flutter/foundation.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Vie Scolaire — réplique de `DisciplineWorkspace.tsx` (web).

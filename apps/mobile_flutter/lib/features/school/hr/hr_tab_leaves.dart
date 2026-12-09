@@ -261,7 +261,7 @@ class _HrLeavesTabState extends ConsumerState<HrLeavesTab> {
               FadeSlideIn(
                 delay: Duration(milliseconds: (i * 40) % 400),
                 child: _LeaveTile(
-                  filtered[i],
+                  leave: filtered[i],
                   onApprove: () => _approve(filtered[i]),
                   onReject: () => _reject(filtered[i]),
                   onDelete: () => _delete(filtered[i]),

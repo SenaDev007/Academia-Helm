@@ -7,6 +7,7 @@ import 'pedagogy_models2.dart';
 import 'pedagogy_repository.dart';
 import 'pedagogy_repository2.dart';
 import 'pedagogy_shared.dart';
+import '../../../core/auth/auth_controller.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet « Validation Direction » — réplique 1:1 de DirectorPedagogyControl
@@ -238,7 +239,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                     children: <Widget>[
                       Expanded(
                         child: _miniTile('En attente', '${_counts.totalPending}',
-                            const HelmPalette.navy800),
+                            HelmPalette.navy800),
                       ),
                       const SizedBox(width: 6),
                       Expanded(
@@ -272,7 +273,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                 PedaStatusBadge(
                   label: '${_ficheTypeLabel(e.key)} : ${e.value}',
                   bg: const Color(0xFFEFF6FF),
-                  fg: const HelmPalette.navy700,
+                  fg: HelmPalette.navy700,
                 ),
             ],
           ),
@@ -322,7 +323,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
         _counts.pendingCahierJournals,
         _counts.validatedCahierJournals,
         const Color(0xFFEFF6FF),
-        const HelmPalette.navy700,
+        HelmPalette.navy700,
         'menu_book_outlined'
       ),
       (
@@ -445,7 +446,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
               PedaStatusBadge(
                 label: '${docs.length}',
                 bg: const Color(0xFFEFF6FF),
-                fg: const HelmPalette.navy700,
+                fg: HelmPalette.navy700,
               ),
               const SizedBox(width: 6),
               PedaIconBtn(
@@ -489,7 +490,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
         borderRadius: BorderRadius.circular(13),
         border: Border.all(
             color: pending
-                ? const HelmPalette.navy800.withValues(alpha: 0.3)
+                ? HelmPalette.navy800.withValues(alpha: 0.3)
                 : d.status == 'REJECTED'
                     ? const Color(0xFF9F1239).withValues(alpha: 0.3)
                     : const Color(0xFF166534).withValues(alpha: 0.3)),
@@ -725,7 +726,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
             action == 'VALIDATED' ? '✅ Document validé' : 'Document rejeté');
       }
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -938,7 +939,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
               ),
               const SizedBox(height: 10),
               if (sig != null)
-                PedaSignatureImage(dataUrl: sig, height: 52)
+                PedaSignatureImage(dataUrl: sig!, height: 52)
               else ...<Widget>[
                 Text('Signature du Directeur (obligatoire)',
                     style: const TextStyle(
@@ -1010,7 +1011,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                             action == 'REJECT' ? obsCtrl.text.trim() : null,
                         yearId: yearId,
                         classLevel: p.classLevel ?? '',
-                        month: p.monthNumber,
+                        month: p.monthNumber.toString(),
                         teacherId: p.teacherId,
                       );
                       if (mounted) {
@@ -1020,7 +1021,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       setState(() => _status = action == 'VALIDATE' ? 'VALIDATED' : 'REJECTED');
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -1081,7 +1082,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
       'SENT_TO_SECRETARIAT': ('Au secrétariat', Color(0xFFEDE9FE), Color(0xFF5B21B6)),
     };
     final (String label, Color bg, Color fg) =
-        statusMap[b.status] ?? (label: b.status, bg: const Color(0xFFF1F5F9), fg: const Color(0xFF64748B));
+        statusMap[b.status] ?? (b.status, const Color(0xFFF1F5F9), const Color(0xFF64748B));
     return Container(
       margin: const EdgeInsets.only(bottom: 9),
       padding: const EdgeInsets.all(12),
@@ -1326,7 +1327,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
             'Bloc d\u2019épreuves ${action == 'VALIDATED' ? 'validé' : 'rejeté'} — l\u2019enseignant a été notifié');
       }
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1483,7 +1484,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
       'REJECTED': ('Rejeté', Color(0xFFFFF1F2), Color(0xFF9F1239)),
     };
     final (String label, Color bg, Color fg) =
-        m[status] ?? (label: status, bg: const Color(0xFFF1F5F9), fg: const Color(0xFF64748B));
+        m[status] ?? (status, const Color(0xFFF1F5F9), const Color(0xFF64748B));
     return PedaStatusBadge(label: label, bg: bg, fg: fg);
   }
 
@@ -1495,12 +1496,12 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
       full: true,
       builder: (BuildContext ctx) => FutureBuilder<List<Map<String, dynamic>?>>(
         future: Future.wait(<Future<Map<String, dynamic>?>>[
-          widget.api.seminarDailyReport(c.id, 1),
-          widget.api.seminarDailyReport(c.id, 2),
-          widget.api.seminarDailyReport(c.id, 3),
-          widget.api.seminarDailyReport(c.id, 4),
-          widget.api.seminarDailyReport(c.id, 5),
-          widget.api.seminarWeeklyReport(c.id),
+          _api!.seminarDailyReport(c.id, 1),
+          _api!.seminarDailyReport(c.id, 2),
+          _api!.seminarDailyReport(c.id, 3),
+          _api!.seminarDailyReport(c.id, 4),
+          _api!.seminarDailyReport(c.id, 5),
+          _api!.seminarWeeklyReport(c.id),
         ]),
         builder: (BuildContext ctx2, AsyncSnapshot<List<Map<String, dynamic>?>> snap) {
           if (snap.connectionState == ConnectionState.waiting) {
@@ -1759,7 +1760,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                       }
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);

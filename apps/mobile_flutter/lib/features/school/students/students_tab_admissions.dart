@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/helm_palette.dart';
+import '../../../shared/widgets/helm_widgets.dart';
 import 'students_controller.dart';
+import 'students_repository.dart';
 import 'students_models.dart';
 import 'students_widgets.dart';
 
@@ -37,7 +39,7 @@ class StudentsAdmissionsTab extends ConsumerStatefulWidget {
 }
 
 class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
-  final TextEditingController _searchCtrl = TextEditingController();
+  late final TextEditingController _searchCtrl = TextEditingController();
   String _subTab = 'list'; // 'list' | 'settings'
   String _sortBy = 'name-asc';
   String _levelFilter = '';
@@ -137,7 +139,7 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
       title: 'Soumettre le dossier',
       message: 'Soumettre ce dossier pour examen ?',
       confirmLabel: 'Soumettre',
-      confirmColor: const HelmPalette.navy600,
+      confirmColor: HelmPalette.navy600,
       icon: Icons.send_outlined,
     );
     if (ok) await _run(
@@ -212,7 +214,7 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
           'marqué CONVERTED et l\'élève sera rattaché.',
       confirmLabel: 'Convertir',
       confirmColor: const Color(0xFF4F46E5),
-      icon: Icons.convert_stack,
+      icon: Icons.change_circle_outlined,
     );
     if (ok) await _run(
         () => ref.read(studentsModuleProvider.notifier).repo.convertAdmission(a.id),
@@ -247,7 +249,7 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
           'Soumettre en lot',
           'Soumettre ${ids.length} dossier(s) pour examen ?',
           'Soumettre en lot',
-          const HelmPalette.navy600
+          HelmPalette.navy600
         ),
       'accept' => (
           'Accepter en lot',
@@ -529,7 +531,7 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
         Row(
           children: <Widget>[
             Expanded(child: miniStatNum('Total Demandes', all.length,
-                const HelmPalette.navy700, const Color(0xFFEFF6FF))),
+                HelmPalette.navy700, const Color(0xFFEFF6FF))),
             const SizedBox(width: 8),
             Expanded(child: miniStatNum('En Attente', enAttente,
                 const Color(0xFF92400E), const Color(0xFFFEF3C7))),
@@ -604,7 +606,7 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
                       child: HelmSelect(
                         label: 'Tri',
                         value: _sortBy,
-                        items: _sorts,
+                        items: _sorts.map((e) => (value: e.id, label: e.label)).toList(),
                         onChanged: (String? v) =>
                             setState(() => _sortBy = v ?? 'name-asc'),
                       ),
@@ -729,7 +731,7 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
                   PillButton(
                     label: 'Tout désélectionner',
                     compact: true,
-                    color: const HelmPalette.navy700,
+                    color: HelmPalette.navy700,
                     bg: Colors.white,
                     border: const Color(0xFFBFDBFE),
                     onPressed: () => setState(_selected.clear),
@@ -739,7 +741,7 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
                       label: 'Soumettre en lot',
                       icon: Icons.send_outlined,
                       compact: true,
-                      color: const HelmPalette.navy700,
+                      color: HelmPalette.navy700,
                       bg: Colors.white,
                       border: const Color(0xFFBFDBFE),
                       onPressed: _busy ? null : () => _batch('submit'),
@@ -767,7 +769,7 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
                   if (batchConvertVisible)
                     PillButton(
                       label: 'Convertir en lot',
-                      icon: Icons.convert_stack,
+                      icon: Icons.change_circle_outlined,
                       compact: true,
                       color: const Color(0xFF4F46E5),
                       bg: Colors.white,
@@ -1149,7 +1151,7 @@ class _SubTabBtn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: active ? const HelmPalette.navy600 : Colors.transparent,
+      color: active ? HelmPalette.navy600 : Colors.transparent,
       borderRadius: BorderRadius.circular(9),
       child: InkWell(
         onTap: onTap,
@@ -1240,7 +1242,7 @@ class _AdmissionRowActions extends StatelessWidget {
           _btn(Icons.edit_outlined, 'Modifier', const Color(0xFFD97706), onEdit),
         if (a.status == 'PENDING')
           _btn(Icons.send_outlined, 'Soumettre pour examen',
-              const HelmPalette.navy600, onSubmit),
+              HelmPalette.navy600, onSubmit),
         if (a.status == 'SUBMITTED' || a.status == 'UNDER_REVIEW') ...<Widget>[
           _btn(Icons.check_circle_outline, 'Accepter', const Color(0xFF059669),
               () => onDecide(a.id, true)),
@@ -1253,7 +1255,7 @@ class _AdmissionRowActions extends StatelessWidget {
         if (a.status == 'ACCEPTED') ...<Widget>[
           _btn(Icons.restart_alt, 'Remettre en examen', const Color(0xFFD97706),
               () => onRollback('UNDER_REVIEW', 'Dossier remis en examen')),
-          _btn(Icons.convert_stack, 'Convertir en élève', const Color(0xFF4F46E5),
+          _btn(Icons.change_circle_outlined, 'Convertir en élève', const Color(0xFF4F46E5),
               onConvert),
         ],
         if (a.status == 'REJECTED')
@@ -1841,7 +1843,7 @@ class _AdmissionDetailSheetState extends ConsumerState<_AdmissionDetailSheet> {
                                     _ => Icons.record_voice_over_outlined,
                                   },
                                   size: 16,
-                                  color: const HelmPalette.navy600),
+                                  color: HelmPalette.navy600),
                               const SizedBox(width: 9),
                               Expanded(
                                 child: Column(
@@ -1855,7 +1857,7 @@ class _AdmissionDetailSheetState extends ConsumerState<_AdmissionDetailSheet> {
                                             color: HelmPalette.navy900)),
                                     if (it.result != null && it.result!.isNotEmpty)
                                       Text('Résultat : ${it.result}',
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                               fontSize: 10.5,
                                               color: it.result == 'FAVORABLE'
                                                   ? Color(0xFF059669)
@@ -2067,29 +2069,29 @@ class _AdmissionFormSheetState extends State<_AdmissionFormSheet> {
       TextEditingController(text: widget.existing?.lastName ?? '');
   late final TextEditingController _firstName =
       TextEditingController(text: widget.existing?.firstName ?? '');
-  final TextEditingController _birthDate = TextEditingController(
+  late final TextEditingController _birthDate = TextEditingController(
       text: widget.existing?.dateOfBirth ?? '');
-  final TextEditingController _birthPlace =
+  late final TextEditingController _birthPlace =
       TextEditingController(text: widget.existing?.birthPlace ?? '');
-  final TextEditingController _nationality =
+  late final TextEditingController _nationality =
       TextEditingController(text: widget.existing?.nationality ?? '');
-  final TextEditingController _address =
+  late final TextEditingController _address =
       TextEditingController(text: widget.existing?.address ?? '');
-  final TextEditingController _previousSchool =
+  late final TextEditingController _previousSchool =
       TextEditingController(text: widget.existing?.previousSchool ?? '');
-  final TextEditingController _previousLevel =
+  late final TextEditingController _previousLevel =
       TextEditingController(text: widget.existing?.previousLevel ?? '');
-  final TextEditingController _changeReason =
+  late final TextEditingController _changeReason =
       TextEditingController(text: widget.existing?.changeReason ?? '');
-  final TextEditingController _guardianName =
+  late final TextEditingController _guardianName =
       TextEditingController(text: widget.existing?.mainGuardianName ?? '');
-  final TextEditingController _guardianPhone =
+  late final TextEditingController _guardianPhone =
       TextEditingController(text: widget.existing?.mainGuardianPhone ?? '');
-  final TextEditingController _guardianEmail =
+  late final TextEditingController _guardianEmail =
       TextEditingController(text: widget.existing?.mainGuardianEmail ?? '');
-  final TextEditingController _guardianAddress =
+  late final TextEditingController _guardianAddress =
       TextEditingController(text: widget.existing?.mainGuardianAddress ?? '');
-  final TextEditingController _guardianProfession =
+  late final TextEditingController _guardianProfession =
       TextEditingController(text: widget.existing?.mainGuardianProfession ?? '');
 
   String _gender = '';

@@ -26,7 +26,13 @@ import 'package:sqflite/sqflite.dart';
 // ═══════════════════════════════════════════════════════════════════════════
 
 class LocalDb {
-  LocalDb._();
+  const LocalDb._();
+
+  /// Singleton accessible via le constructeur par défaut (`LocalDb()`) —
+  /// toutes les méthodes utiles sont statiques ; l'instance n'est qu'une
+  /// façade pour les call sites existants (api_client, outbox, sync).
+  static const LocalDb _instance = LocalDb._();
+  factory LocalDb() => _instance;
 
   static Database? _db;
   static Future<Database>? _opening;

@@ -577,7 +577,7 @@ class _ExamsPromotionTabState extends ConsumerState<ExamsPromotionTab> {
                     value: '${_students.length}',
                     icon: Icons.groups,
                     bg: const Color(0xFFEFF6FF),
-                    fg: const HelmPalette.navy700,
+                    fg: HelmPalette.navy700,
                   ),
                 ),
                 const SizedBox(width: 8),

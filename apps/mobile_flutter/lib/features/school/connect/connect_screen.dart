@@ -7,6 +7,7 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'connect_repository.dart';
+import '../../../core/models/models.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Helm Connect — réplique du cœur de `WhatsAppChat.tsx` (web).
@@ -309,7 +310,7 @@ class _ConversationTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
           color: conv.unreadCount > 0
-              ? const HelmPalette.navy700.withValues(alpha: 0.45)
+              ? HelmPalette.navy700.withValues(alpha: 0.45)
               : HelmPalette.borderLight,
         ),
       ),
@@ -362,7 +363,7 @@ class _ConversationTile extends StatelessWidget {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
-                  color: const HelmPalette.navy700,
+                  color: HelmPalette.navy700,
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
@@ -680,7 +681,7 @@ class ConvAvatar extends StatelessWidget {
     return CircleAvatar(
       radius: size / 2,
       backgroundColor:
-          isGroup ? HelmPalette.navySite : const HelmPalette.navy700,
+          isGroup ? HelmPalette.navySite : HelmPalette.navy700,
       child: Text(
         initials,
         style: TextStyle(

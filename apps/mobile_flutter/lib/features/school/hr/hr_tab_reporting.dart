@@ -262,7 +262,7 @@ class _HrReportingTabState extends ConsumerState<HrReportingTab> {
               FadeSlideIn(
                 delay: Duration(milliseconds: (i * 40) % 400),
                 child: _DeclarationRow(
-                  _declarations[i],
+                  d: _declarations[i],
                   onPdf: () => _declarationPdf(_declarations[i]),
                 ),
               ),

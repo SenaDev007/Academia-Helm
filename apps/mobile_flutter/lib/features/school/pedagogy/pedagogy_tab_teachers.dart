@@ -337,7 +337,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                       top: BorderSide(color: HelmPalette.borderLight),
                       left: BorderSide(
                           width: 3,
-                          color: sel ? const HelmPalette.navy700 : Colors.transparent)),
+                          color: sel ? HelmPalette.navy700 : Colors.transparent)),
                   color: sel ? const Color(0xFFEFF6FF) : Colors.white,
                 ),
                 child: Row(
@@ -462,7 +462,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                               PedaStatusBadge(
                                 label: t.schoolLevelName!,
                                 bg: const Color(0xFFEFF6FF),
-                                fg: const HelmPalette.navy700,
+                                fg: HelmPalette.navy700,
                               ),
                             PedaStatusBadge(
                               label: t.status == 'ACTIVE' ? 'Actif' : 'Inactif',
@@ -534,7 +534,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                 value: p == null ? '—' : '${p.maxWeeklyHours}h/sem',
                 icon: Icons.schedule_outlined,
                 bg: const Color(0xFFEFF6FF),
-                fg: const HelmPalette.navy700,
+                fg: HelmPalette.navy700,
               ),
             ),
             const SizedBox(width: 8),
@@ -757,7 +757,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                     'automatiquement depuis l\u2019affectation du staff)'
                 : 'Niveau d\u2019affectation : non renseigné',
             bg: const Color(0xFFEFF6FF),
-            fg: const HelmPalette.navy800,
+            fg: HelmPalette.navy800,
           ),
           const SizedBox(height: 8),
           if (p.levelAuths.isEmpty)
@@ -914,7 +914,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                 value: '${_teachers.length}',
                 icon: Icons.people_outline_rounded,
                 bg: const Color(0xFFEFF6FF),
-                fg: const HelmPalette.navy700,
+                fg: HelmPalette.navy700,
               ),
             ),
             const SizedBox(width: 8),
@@ -1117,7 +1117,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
       });
       if (mounted) pedaToast(context, 'Profil académique initialisé avec succès.');
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1164,7 +1164,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
     try {
       await _api!.notifyTeachersBatch(_teachers.map((PedaTeacherFull t) => t.id).toList(), yearId);
       if (mounted) pedaToast(context, 'Envoi groupé terminé');
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1178,7 +1178,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
     try {
       await _api!.notifyTeacherIndividual(t.id, yearId);
       if (mounted) pedaToast(context, 'Email envoyé à ${t.fullName}');
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1260,7 +1260,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                       if (mounted) pedaToast(context, 'Enseignant créé');
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -1325,7 +1325,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                       if (mounted) pedaToast(context, 'Informations mises à jour');
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -1394,7 +1394,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                       if (mounted) pedaToast(context, 'Paramètres mis à jour');
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -1470,7 +1470,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                       if (mounted) pedaToast(context, 'Habilitation ajoutée');
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -1492,7 +1492,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
       await _api!.deleteQualification(p.id, q.subjectId!);
       if (mounted) pedaToast(context, 'Habilitation retirée.');
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     }
   }
@@ -1540,7 +1540,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                       if (mounted) pedaToast(context, 'Niveau autorisé ajouté.');
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -1562,7 +1562,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
       await _api!.deleteLevelAuth(p.id, a.levelId!);
       if (mounted) pedaToast(context, 'Autorisation retirée.');
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     }
   }
@@ -1677,7 +1677,7 @@ class _AvailabilityMatrixState extends State<_AvailabilityMatrix> {
         if (a?.id != null) await widget.api.deleteAvailability(a!.id!);
       }
       widget.onChanged();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1913,7 +1913,7 @@ class _PedagogyMultigradeViewState extends ConsumerState<PedagogyMultigradeView>
                           PedaStatusBadge(
                             label: g.language!,
                             bg: const Color(0xFFDBEAFE),
-                            fg: const HelmPalette.navy800,
+                            fg: HelmPalette.navy800,
                           ),
                         ],
                         if (!g.isActive) ...<Widget>[
@@ -2002,7 +2002,7 @@ class _PedagogyMultigradeViewState extends ConsumerState<PedagogyMultigradeView>
       await widget.api.updateMultigrade(g.id, <String, dynamic>{'isActive': !g.isActive});
       if (mounted) pedaToast(context, 'Groupe ${g.isActive ? 'désactivé' : 'activé'}');
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -2022,7 +2022,7 @@ class _PedagogyMultigradeViewState extends ConsumerState<PedagogyMultigradeView>
       await widget.api.deleteMultigrade(g.id);
       if (mounted) pedaToast(context, 'Groupe supprimé');
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     }
   }
@@ -2145,7 +2145,7 @@ class _PedagogyMultigradeViewState extends ConsumerState<PedagogyMultigradeView>
                             if (ctx.mounted) Navigator.of(ctx).pop();
                             _load();
                             widget.reload();
-                          } catch (Object e) {
+                          } catch (e) {
                             if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                           } finally {
                             if (mounted) setState(() => _busy = false);

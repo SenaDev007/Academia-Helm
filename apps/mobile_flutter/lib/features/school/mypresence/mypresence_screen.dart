@@ -234,7 +234,7 @@ class _MyPresenceModuleScreenState extends ConsumerState<MyPresenceModuleScreen>
                   labelText: 'Type',
                   border: OutlineInputBorder(),
                 ),
-                items: const <DropdownMenuItem<String>>[
+                items: <DropdownMenuItem<String>>[
                   for (final MapEntry<String, String> e
                       in kLeaveTypeLabels.entries)
                     DropdownMenuItem<String>(
@@ -521,7 +521,7 @@ class _PresenceTab extends StatelessWidget {
             const SizedBox(width: 6),
             _KpiChip(label: 'Absent', value: absent, color: const Color(0xFFDC2626)),
             const SizedBox(width: 6),
-            _KpiChip(label: 'Autre', value: other, color: const HelmPalette.navy600),
+            _KpiChip(label: 'Autre', value: other, color: HelmPalette.navy600),
           ],
         ),
         const SizedBox(height: 14),
@@ -603,7 +603,7 @@ class _AttendanceTile extends StatelessWidget {
       'PRESENT' => const Color(0xFF059669),
       'LATE' => const Color(0xFFD97706),
       'ABSENT' => const Color(0xFFDC2626),
-      'HALF_DAY' => const HelmPalette.navy600,
+      'HALF_DAY' => HelmPalette.navy600,
       _ => const Color(0xFF7C3AED),
     };
     return Container(
@@ -818,7 +818,7 @@ class _LeavesTab extends StatelessWidget {
         if (list.isEmpty)
           const _EmptyCard(message: 'Aucune demande de congé ou d\'absence.')
         else
-          ...list.map(_LeaveTile.new),
+          ...list.map((MyLeaveRequest r) => _LeaveTile(r, state._cancelLeave)),
       ],
     );
   }

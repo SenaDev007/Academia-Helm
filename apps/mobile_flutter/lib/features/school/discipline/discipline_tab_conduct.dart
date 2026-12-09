@@ -6,6 +6,7 @@ import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'discipline_repository.dart';
 import 'discipline_shared.dart';
+import 'package:flutter/foundation.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Vie Scolaire — Onglet « Compteur de conduite » (ConductTab web).
@@ -158,7 +159,7 @@ class _DisciplineConductTabState extends ConsumerState<DisciplineConductTab> {
                   value: '${_rows.length}',
                   icon: Icons.people_outline,
                   bg: const Color(0xFFEFF6FF),
-                  fg: const HelmPalette.navy700,
+                  fg: HelmPalette.navy700,
                 ),
               ),
               const SizedBox(width: 8),

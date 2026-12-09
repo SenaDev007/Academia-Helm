@@ -289,7 +289,7 @@ class StudentsPdfExports {
                   color: PdfColor.fromInt(0xFFCBD5E1),
                   width: 0.5,
                 ),
-                header: <String>[
+                headers: <String>[
                   'N°',
                   'Nom et prénom',
                   'Matricule',

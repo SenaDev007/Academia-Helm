@@ -245,7 +245,7 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
               text: '📋 Planification soumise — en attente de validation du '
                   'directeur.',
               bg: const Color(0xFFDBEAFE),
-              fg: const HelmPalette.navy800,
+              fg: HelmPalette.navy800,
             ),
           ],
           if (_plan.status == 'VALIDATED') ...<Widget>[
@@ -415,7 +415,7 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
       'REJECTED': ('Rejeté', Color(0xFFFFF1F2), Color(0xFF9F1239)),
     };
     final (String label, Color bg, Color fg) =
-        m[status] ?? (label: status, bg: const Color(0xFFF1F5F9), fg: const Color(0xFF64748B));
+        m[status] ?? (status, const Color(0xFFF1F5F9), const Color(0xFF64748B));
     return PedaStatusBadge(label: label, bg: bg, fg: fg);
   }
 
@@ -586,7 +586,7 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
       });
       if (mounted) pedaToast(context, 'Planification auto-proposée par le moteur');
       await _loadPlan();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -624,7 +624,7 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
       });
       if (mounted) pedaToast(context, 'Planification sauvegardée');
       await _loadPlan();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -681,13 +681,13 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
                         <String, dynamic>{'teacherSignature': sig},
                         yearId: yearId,
                         classLevel: _classLevel,
-                        month: _monthNumber,
+                        month: _monthNumber.toString(),
                         teacherId: widget.profile.teacherId,
                       );
                       if (mounted) pedaToast(context, 'Planification soumise au directeur');
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       await _loadPlan();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);

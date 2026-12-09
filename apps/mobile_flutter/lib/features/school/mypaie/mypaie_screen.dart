@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'mypaie_repository.dart';
+import '../../../core/auth/auth_controller.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Ma Paie — réplique de `MyPayslipsWorkspace.tsx` (web, self-service).
@@ -253,7 +254,7 @@ class _PayslipCard extends StatelessWidget {
               isEtat ? Icons.receipt_long_outlined : Icons.badge_outlined,
               size: 17,
               color: isEtat
-                  ? const HelmPalette.navy600
+                  ? HelmPalette.navy600
                   : const Color(0xFF059669),
             ),
           ),

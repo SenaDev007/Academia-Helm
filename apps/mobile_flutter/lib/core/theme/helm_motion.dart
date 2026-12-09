@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 /// Motion design Academia Helm — durées et courbes issues du design system
 /// web (0.16 s / 0.22 s / 0.32 s, easeOut, springs doux).

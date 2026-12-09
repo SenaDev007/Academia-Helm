@@ -274,7 +274,7 @@ class _ParentShellState extends ConsumerState<ParentShell> {
                             ),
                             const SizedBox(width: 6),
                           ],
-                          const Text(
+                          Text(
                             'Portail Parent',
                             style: TextStyle(
                               fontSize: 10.5,

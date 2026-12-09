@@ -152,7 +152,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
         }
         _busy = false;
       });
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) {
         setState(() => _busy = false);
         pedaToast(context, '$e', error: true);
@@ -271,7 +271,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
       'REJECTED': ('Rejeté', Color(0xFFFFF1F2), Color(0xFF9F1239)),
     };
     final (String label, Color bg, Color fg) =
-        m[status] ?? (label: status, bg: const Color(0xFFF1F5F9), fg: const Color(0xFF64748B));
+        m[status] ?? (status, const Color(0xFFF1F5F9), const Color(0xFF64748B));
     return PedaStatusBadge(label: label, bg: bg, fg: fg);
   }
 
@@ -750,7 +750,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
         ? const Color(0xFF166534)
         : status == 'SUBMITTED'
             ? const Color(0xFF5B21B6)
-            : const HelmPalette.navy800;
+            : HelmPalette.navy800;
     final String badgeText = status == 'VALIDATED' || status == 'LOCKED'
         ? 'Validée par l\u2019administration — Notes verrouillées'
         : status == 'SUBMITTED'
@@ -891,7 +891,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
       await widget.api.submitEvaluation(eval['id']?.toString() ?? '');
       if (mounted) pedaToast(context, 'Évaluation soumise au directeur');
       await _loadRegister();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1001,7 +1001,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
                           'observations': v,
                         });
                         if (mounted) pedaToast(context, 'Observations enregistrées');
-                      } catch (Object e) {
+                      } catch (e) {
                         if (mounted) pedaToast(context, '$e', error: true);
                       }
                     },
@@ -1160,7 +1160,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
       });
       if (mounted) pedaToast(context, 'Registre enregistré');
       await _loadRegister();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1189,7 +1189,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
       });
       if (mounted) pedaToast(context, 'Soumission envoyée au directeur');
       await _loadRegister();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1213,7 +1213,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
         'channels': <String>['email', 'whatsapp', 'sms'],
       });
       if (mounted) pedaToast(context, 'Directeur notifié');
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     }
   }

@@ -458,7 +458,7 @@ class _ExamsNationalTabState extends ConsumerState<ExamsNationalTab> {
               icon: Icons.public,
             )
           else
-            ...shown.map(_ExamCard.new),
+            ...shown.map(_ExamCard),
           const SizedBox(height: 14),
           if (_selectedType != null) ...<Widget>[
             SectionHeader(title: 'Candidats — ${_examLabelOf(_selectedType!)}'),
@@ -481,7 +481,7 @@ class _ExamsNationalTabState extends ConsumerState<ExamsNationalTab> {
                       value: '${_students.length}',
                       icon: Icons.groups,
                       bg: const Color(0xFFEFF6FF),
-                      fg: const HelmPalette.navy700,
+                      fg: HelmPalette.navy700,
                     ),
                   ),
                   const SizedBox(width: 8),

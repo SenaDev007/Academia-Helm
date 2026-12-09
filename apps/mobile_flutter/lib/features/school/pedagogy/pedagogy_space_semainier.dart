@@ -234,7 +234,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
       'REJECTED': ('Rejeté', Color(0xFFFFF1F2), Color(0xFF9F1239)),
     };
     final (String label, Color bg, Color fg) =
-        m[status] ?? (label: status, bg: const Color(0xFFF1F5F9), fg: const Color(0xFF64748B));
+        m[status] ?? (status, const Color(0xFFF1F5F9), const Color(0xFF64748B));
     return PedaStatusBadge(label: label, bg: bg, fg: fg);
   }
 
@@ -330,7 +330,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
                       value: '${data['studentPresenceRate'] ?? '—'}',
                       icon: Icons.school_outlined,
                       bg: const Color(0xFFEFF6FF),
-                      fg: const HelmPalette.navy700,
+                      fg: HelmPalette.navy700,
                     ),
                   ),
                   const SizedBox(width: 6),
@@ -491,7 +491,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
                       value: '${data['staffPresenceRate'] ?? '—'}',
                       icon: Icons.co_present_outlined,
                       bg: const Color(0xFFEFF6FF),
-                      fg: const HelmPalette.navy700,
+                      fg: HelmPalette.navy700,
                     ),
                   ),
                   const SizedBox(width: 6),
@@ -568,7 +568,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
       await widget.api.syncSeminarDailyFromStudents(reportId);
       if (mounted) pedaToast(context, 'Données d\u2019appel synchronisées');
       await _loadReports();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -590,7 +590,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
       });
       if (mounted) pedaToast(context, 'Rapport journalier enregistré');
       await _loadReports();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -611,7 +611,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
       });
       if (mounted) pedaToast(context, 'Rapport hebdo enregistré');
       await _loadReports();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -638,7 +638,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
       await widget.api.submitSeminarConfig(c.id);
       if (mounted) pedaToast(context, 'Cahier du Semainier envoyé au directeur');
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -693,7 +693,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
                       if (mounted) pedaToast(context, 'Signature apposée et propagée');
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       _load();
-                    } catch (Object e) {
+                    } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
                       if (mounted) setState(() => _busy = false);
@@ -738,7 +738,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
                     color: mine
-                        ? const HelmPalette.navy700.withValues(alpha: 0.4)
+                        ? HelmPalette.navy700.withValues(alpha: 0.4)
                         : HelmPalette.borderLight),
               ),
               child: Row(
@@ -910,7 +910,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
       await widget.api.autoGenerateSeminarConfigs(yearId, tenantId);
       if (mounted) pedaToast(context, '36 semainiers générés');
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1035,7 +1035,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
                             if (mounted) pedaToast(context, 'Semainier créé');
                             if (ctx.mounted) Navigator.of(ctx).pop();
                             _load();
-                          } catch (Object e) {
+                          } catch (e) {
                             if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                           } finally {
                             if (mounted) setState(() => _busy = false);
@@ -1067,7 +1067,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
       await widget.api.deleteSeminarConfig(c.id);
       if (mounted) pedaToast(context, 'Semainier supprimé');
       _load();
-    } catch (Object e) {
+    } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     }
   }

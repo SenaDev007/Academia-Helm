@@ -2909,7 +2909,7 @@ class _StudentsDossiersDetailViewState
         _ => (
             label: 'Primaire — évaluation quantitative /20 (coef. 1)',
             bg: const Color(0xFFEFF6FF),
-            fg: const HelmPalette.navy700,
+            fg: HelmPalette.navy700,
           ),
       };
       out.add(Padding(

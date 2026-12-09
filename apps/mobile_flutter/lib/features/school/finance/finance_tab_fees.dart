@@ -865,7 +865,7 @@ class _FeeCard extends StatelessWidget {
                 child: Icon(
                   selected ? Icons.check_box : Icons.check_box_outline_blank,
                   size: 20,
-                  color: selected ? const HelmPalette.navy600 : Colors.grey.shade400,
+                  color: selected ? HelmPalette.navy600 : Colors.grey.shade400,
                 ),
               ),
               const SizedBox(width: 10),
@@ -1833,7 +1833,7 @@ class _FeeFormSheetState extends State<_FeeFormSheet> {
                                               : Icons.check_box_outline_blank,
                                           size: 17,
                                           color: checked
-                                              ? const HelmPalette.navy600
+                                              ? HelmPalette.navy600
                                               : Colors.grey.shade400,
                                         ),
                                         const SizedBox(width: 9),
@@ -1853,7 +1853,7 @@ class _FeeFormSheetState extends State<_FeeFormSheet> {
                           _NoteBox(
                             bg: const Color(0xFFEFF6FF),
                             border: const Color(0xFFBFDBFE),
-                            color: const HelmPalette.navy800,
+                            color: HelmPalette.navy800,
                             text: '💡 Création groupée : ${_classIds.length} frais '
                                 'identiques seront créés (un par classe sélectionnée). '
                                 'Chaque classe apparaîtra individuellement dans le tableau.',
@@ -1927,7 +1927,7 @@ class _FeeFormSheetState extends State<_FeeFormSheet> {
                               _NoteBox(
                                 bg: const Color(0xFFEFF6FF),
                                 border: const Color(0xFFBFDBFE),
-                                color: const HelmPalette.navy800,
+                                color: HelmPalette.navy800,
                                 text: '💡 Tranche 1 = À l\u2019inscription par défaut '
                                     '(règle usuelle des écoles privées). Pour les '
                                     'tranches suivantes : date fixe, à l\u2019inscription, '
@@ -2231,7 +2231,7 @@ class _RadioRow extends StatelessWidget {
             Icon(
               active ? Icons.radio_button_checked : Icons.radio_button_off,
               size: 17,
-              color: active ? const HelmPalette.navy600 : Colors.grey.shade400,
+              color: active ? HelmPalette.navy600 : Colors.grey.shade400,
             ),
             const SizedBox(width: 7),
             Expanded(

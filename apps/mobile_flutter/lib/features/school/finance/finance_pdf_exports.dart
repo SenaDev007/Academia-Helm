@@ -25,15 +25,15 @@ class FinancePdfExports {
   FinancePdfExports._();
 
   // Couleurs de la charte (mêmes hex que finance_excel_exports.dart).
-  static final pw.PdfColor _headerBlue = pw.PdfColor.fromInt(0xFF1E3A8A);
-  static final pw.PdfColor _emeraldText = pw.PdfColor.fromInt(0xFF047857);
-  static final pw.PdfColor _grayText = pw.PdfColor.fromInt(0xFF64748B);
-  static final pw.PdfColor _darkText = pw.PdfColor.fromInt(0xFF1E293B);
-  static final pw.PdfColor _zebra = pw.PdfColor.fromInt(0xFFF8FAFC);
-  static final pw.PdfColor _borderHex = pw.PdfColor.fromInt(0xFFE2E8F0);
-  static final pw.PdfColor _flagGreen = pw.PdfColor.fromInt(0xFF008751);
-  static final pw.PdfColor _flagRed = pw.PdfColor.fromInt(0xFFE8112D);
-  static final pw.PdfColor _flagYellow = pw.PdfColor.fromInt(0xFFFCD116);
+  static final PdfColor _headerBlue = PdfColor.fromInt(0xFF1E3A8A);
+  static final PdfColor _emeraldText = PdfColor.fromInt(0xFF047857);
+  static final PdfColor _grayText = PdfColor.fromInt(0xFF64748B);
+  static final PdfColor _darkText = PdfColor.fromInt(0xFF1E293B);
+  static final PdfColor _zebra = PdfColor.fromInt(0xFFF8FAFC);
+  static final PdfColor _borderHex = PdfColor.fromInt(0xFFE2E8F0);
+  static final PdfColor _flagGreen = PdfColor.fromInt(0xFF008751);
+  static final PdfColor _flagRed = PdfColor.fromInt(0xFFE8112D);
+  static final PdfColor _flagYellow = PdfColor.fromInt(0xFFFCD116);
 
   // ── Moteur générique ──────────────────────────────────────────────────────
 
@@ -116,7 +116,7 @@ class FinancePdfExports {
                 pw.Text(
                   'ACADEMIA HELM',
                   style: pw.TextStyle(
-                    color: pw.PdfColors.white,
+                    color: PdfColors.white,
                     fontSize: 8,
                     fontWeight: pw.FontWeight.bold,
                   ),
@@ -125,7 +125,7 @@ class FinancePdfExports {
                 pw.Text(
                   title,
                   style: pw.TextStyle(
-                    color: pw.PdfColors.white,
+                    color: PdfColors.white,
                     fontSize: 12.5,
                     fontWeight: pw.FontWeight.bold,
                   ),
@@ -149,7 +149,7 @@ class FinancePdfExports {
         mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
         children: <pw.Widget>[
           pw.Text(
-            'Export mobile Academia Helm — ${_dateLabel()}',
+            'Export mobile Academia Helm — ${_dateLabel(DateTime.now())}',
             style: pw.TextStyle(color: _grayText, fontSize: 7.5),
           ),
           pw.Text(
@@ -221,13 +221,13 @@ class FinancePdfExports {
       data: data,
       border: border,
       headerDecoration: pw.BoxDecoration(color: _headerBlue),
-      headerTextStyle: pw.TextStyle(
-        color: pw.PdfColors.white,
+      headerStyle: pw.TextStyle(
+        color: PdfColors.white,
         fontSize: 8.5,
         fontWeight: pw.FontWeight.bold,
       ),
       headerAlignment: pw.Alignment.center,
-      cellTextStyle: pw.TextStyle(color: _darkText, fontSize: 8),
+      cellStyle: pw.TextStyle(color: _darkText, fontSize: 8),
       cellAlignment: pw.Alignment.centerLeft,
       cellPadding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 3.5),
       oddRowDecoration: pw.BoxDecoration(color: _zebra),
@@ -236,7 +236,7 @@ class FinancePdfExports {
       // non disponible → on aligne TOUTES les cellules à gauche et la colonne
       // montant par textAlignOverride ci-dessous).
     ));
-    out.add(const pw.SizedBox(height: 14));
+    out.add(pw.SizedBox(height: 14));
     return out;
   }
 

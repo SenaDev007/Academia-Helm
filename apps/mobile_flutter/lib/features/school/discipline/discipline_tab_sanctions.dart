@@ -7,6 +7,7 @@ import '../../../shared/widgets/helm_widgets.dart';
 import 'discipline_repository.dart';
 import 'discipline_sheets.dart';
 import 'discipline_shared.dart';
+import 'package:flutter/foundation.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Vie Scolaire — Onglet « Sanctions » (SanctionsTab web, CRUD complet).
@@ -240,7 +241,7 @@ class _DisciplineSanctionsTabState
                   value: '${_classes.length}',
                   icon: Icons.groups_outlined,
                   bg: const Color(0xFFEFF6FF),
-                  fg: const HelmPalette.navy700,
+                  fg: HelmPalette.navy700,
                 ),
               ),
               const SizedBox(width: 8),
@@ -273,7 +274,7 @@ class _DisciplineSanctionsTabState
               trailing: DiscStatusBadge(
                 label: '${_sanctions.length} sanction(s)',
                 bg: const Color(0xFFEFF6FF),
-                fg: const HelmPalette.navy700,
+                fg: HelmPalette.navy700,
               )),
           if (_classes.isEmpty)
             const DiscEmptyState(
@@ -433,7 +434,7 @@ class _ClassCard extends StatelessWidget {
                   const SizedBox(width: 8),
                   _MiniButton(
                     label: '+ Sanction',
-                    bg: const HelmPalette.navy600,
+                    bg: HelmPalette.navy600,
                     onTap: onAddSanction,
                   ),
                 ],
@@ -676,7 +677,7 @@ class _StudentTile extends StatelessWidget {
             alignment: Alignment.centerRight,
             child: _MiniButton(
               label: '+ Sanction',
-              bg: const HelmPalette.navy600,
+              bg: HelmPalette.navy600,
               onTap: onAddSanction,
             ),
           ),

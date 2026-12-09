@@ -52,7 +52,7 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
       setState(() => _loading = false);
       return;
     }
-    final String? classId = (children[idx]['classId'] ?? '').toString();
+    final String classId = (children[idx]['classId'] ?? '').toString();
     if (classId.isEmpty) {
       if (!mounted) return;
       setState(() => _loading = false);
@@ -93,7 +93,7 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
     final int idx =
         clampIdx(ref.read(selectedChildIndexProvider) ?? 0, children.length - 1);
     if (children.isEmpty || yearId == null) return;
-    final String? classId = (children[idx]['classId'] ?? '').toString();
+    final String classId = (children[idx]['classId'] ?? '').toString();
     if (classId.isEmpty) return;
     try {
       final List<Map<String, dynamic>> weeks = await ParentRepository(

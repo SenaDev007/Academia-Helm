@@ -30,7 +30,7 @@ const Map<String, IconData> _roleIcons = <String, IconData>{
   'SECRETAIRE_COMPTABLE': Icons.calculate_outlined,
   'COMPTABLE': Icons.account_balance_wallet_outlined,
   'SURVEILLANT': Icons.visibility_outlined,
-  'CENSEUR': Icons.clipboard_check_outlined,
+  'CENSEUR': Icons.fact_check_outlined,
   'ECONOME': Icons.savings_outlined,
   'INTENDANT': Icons.inventory_2_outlined,
   'PROMOTEUR': Icons.star_outline,
@@ -380,7 +380,7 @@ class _HrAdministrationTabState extends ConsumerState<HrAdministrationTab> {
               FadeSlideIn(
                 delay: Duration(milliseconds: (i * 40) % 400),
                 child: _AssignmentTile(
-                  _assignments[i],
+                  a: _assignments[i],
                   busy: _busy,
                   onEdit: () => _openAssignmentSheet(assignment: _assignments[i]),
                   onToggle: () => _toggleAssignmentActive(_assignments[i]),

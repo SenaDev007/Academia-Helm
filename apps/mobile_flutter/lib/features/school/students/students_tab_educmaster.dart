@@ -639,7 +639,7 @@ class _SecondaireCardState extends State<_SecondaireCard> {
             children: suggestions.map((String c) {
               final bool active = classNameCtrl.text == c;
               return Material(
-                color: active ? const HelmPalette.navy600 : Colors.white,
+                color: active ? HelmPalette.navy600 : Colors.white,
                 borderRadius: BorderRadius.circular(7),
                 child: InkWell(
                   onTap: () {
@@ -652,7 +652,7 @@ class _SecondaireCardState extends State<_SecondaireCard> {
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(7),
                       border: Border.all(
-                        color: active ? const HelmPalette.navy600 : HelmPalette.borderInput,
+                        color: active ? HelmPalette.navy600 : HelmPalette.borderInput,
                       ),
                     ),
                     child: Text(

@@ -31,6 +31,12 @@ class PedagogyApi2 {
     }
   }
 
+
+  /// _get avec cast Map — pour les méthodes déclarées Future<Map<String, dynamic>?>
+  /// (Future<dynamic> n'est pas assignable à Future<T> en null-safe).
+  Future<Map<String, dynamic>?> _getMap(String path, Map<String, dynamic> query) async =>
+      await _get(path, query) as Map<String, dynamic>?;
+
   List<Map<String, dynamic>> _mapList(dynamic data) {
     if (data is List) {
       return data.whereType<Map<String, dynamic>>().toList();
@@ -269,7 +275,7 @@ class PedagogyApi2 {
   // Emploi du temps — configuration + éditeur
   // ─────────────────────────────────────────────────────────────────────────
   Future<Map<String, dynamic>?> timetableConfig(String schoolLevelId, String yearId) =>
-      _get('/timetable-engine/config',
+      _getMap('/timetable-engine/config',
           <String, dynamic>{'schoolLevelId': schoolLevelId, 'academicYearId': yearId});
 
   Future<Map<String, dynamic>?> saveTimetableConfig(Map<String, dynamic> body) =>
@@ -288,7 +294,7 @@ class PedagogyApi2 {
 
   /// Détail d'un EDT (entries avec subject/class imbriqués).
   Future<Map<String, dynamic>?> timetableDetail(String id) =>
-      _get('/timetables/$id', const <String, dynamic>{});
+      _getMap('/timetables/$id', const <String, dynamic>{});
 
   /// POST /timetables/:id/entries — le timetableId est dans l'URL (web).
   Future<Map<String, dynamic>?> createTimetableEntry(
@@ -364,7 +370,7 @@ class PedagogyApi2 {
       _post('/pedagogy/material-returns/$id/reject', body);
 
   Future<Map<String, dynamic>?> returnComparison(String yearId, {String? schoolLevelId}) async {
-    final dynamic d = await _get('/pedagogy/material-returns/return-comparison',
+    final dynamic d = await _getMap('/pedagogy/material-returns/return-comparison',
         <String, dynamic>{'academicYearId': yearId, 'schoolLevelId': schoolLevelId});
     if (d is Map<String, dynamic>) return d;
     return null;
@@ -380,7 +386,7 @@ class PedagogyApi2 {
 
   /// Vue enseignant : mes matériels distribués.
   Future<Map<String, dynamic>?> myMaterialAssignments(String userId, String yearId) =>
-      _get('/pedagogy/material-returns/my-assignments',
+      _getMap('/pedagogy/material-returns/my-assignments',
           <String, dynamic>{'userId': userId, 'academicYearId': yearId});
 
   /// PATCH — méthode exacte du web (déclaration de retour enseignant).
@@ -397,13 +403,13 @@ class PedagogyApi2 {
   // Espace Pédagogie — appel, registres, cahiers, fiches, devoirs
   // ─────────────────────────────────────────────────────────────────────────
   Future<Map<String, dynamic>?> attendanceFor(String classId, String date) =>
-      _get('/pedagogy-space/attendance/$classId', <String, dynamic>{'date': date});
+      _getMap('/pedagogy-space/attendance/$classId', <String, dynamic>{'date': date});
 
   Future<Map<String, dynamic>?> saveAttendance(Map<String, dynamic> body) =>
       _post('/pedagogy-space/attendance', body);
 
   Future<Map<String, dynamic>?> attendanceStudents(String classId) =>
-      _get('/pedagogy-space/attendance-students/$classId', const <String, dynamic>{});
+      _getMap('/pedagogy-space/attendance-students/$classId', const <String, dynamic>{});
 
   Future<Map<String, dynamic>?> getOrCreateRegister(Map<String, dynamic> body) =>
       _post('/pedagogy-space/attendance-registers', body);
@@ -415,7 +421,7 @@ class PedagogyApi2 {
       _post('/pedagogy-space/monthly-evaluations', body);
 
   Future<Map<String, dynamic>?> monthlySummaries(String yearId, String classId) =>
-      _get('/pedagogy-space/monthly-summaries',
+      _getMap('/pedagogy-space/monthly-summaries',
           <String, dynamic>{'academicYearId': yearId, 'classId': classId});
 
   Future<Map<String, dynamic>?> refreshMonthlySummaries(Map<String, dynamic> body) =>
@@ -431,10 +437,10 @@ class PedagogyApi2 {
       _post('/pedagogy-space/notify-director', body);
 
   Future<Map<String, dynamic>?> classOfficialSeals(String classId) =>
-      _get('/pedagogy-space/class-official-seals', <String, dynamic>{'classId': classId});
+      _getMap('/pedagogy-space/class-official-seals', <String, dynamic>{'classId': classId});
 
   Future<Map<String, dynamic>?> teacherSignature(String userId) =>
-      _get('/pedagogy-space/teacher-signature', <String, dynamic>{'userId': userId});
+      _getMap('/pedagogy-space/teacher-signature', <String, dynamic>{'userId': userId});
 
   Future<Map<String, dynamic>?> saveTeacherSignature(Map<String, dynamic> body) =>
       _post('/pedagogy-space/teacher-signature', body);
@@ -451,7 +457,7 @@ class PedagogyApi2 {
   }
 
   Future<Map<String, dynamic>?> evaluationGrades(String evaluationId) =>
-      _get('/institutional-exams/grades/evaluation/$evaluationId', const <String, dynamic>{});
+      _getMap('/institutional-exams/grades/evaluation/$evaluationId', const <String, dynamic>{});
 
   Future<Map<String, dynamic>?> submitEvaluation(String evaluationId) =>
       _patch('/institutional-exams/evaluations/$evaluationId/submit', const <String, dynamic>{});
@@ -470,7 +476,7 @@ class PedagogyApi2 {
   // ── Planification mensuelle ──
   Future<Map<String, dynamic>?> monthlyPlan(
       String yearId, String classLevel, String month, String? teacherId) =>
-      _get('/pedagogy/monthly-plans',
+      _getMap('/pedagogy/monthly-plans',
           <String, dynamic>{'academicYearId': yearId, 'classLevel': classLevel,
             'month': month, 'teacherId': teacherId});
 
@@ -525,10 +531,10 @@ class PedagogyApi2 {
           query: <String, dynamic>{'source': autosave ? 'autosave' : 'manual'});
 
   Future<Map<String, dynamic>?> cahierJournalFiches(String journalId) =>
-      _get('/pedagogy-space/cahier-journal/$journalId/fiches', const <String, dynamic>{});
+      _getMap('/pedagogy-space/cahier-journal/$journalId/fiches', const <String, dynamic>{});
 
   Future<Map<String, dynamic>?> cahierJournalTasks(String journalId) =>
-      _get('/pedagogy-space/cahier-journal/$journalId/tasks', const <String, dynamic>{});
+      _getMap('/pedagogy-space/cahier-journal/$journalId/tasks', const <String, dynamic>{});
 
   Future<Map<String, dynamic>?> submitCahierJournalWithFiches(String journalId, List<String> dayRange) =>
       _post('/pedagogy-space/cahier-journal/$journalId/submit-with-fiches',
@@ -559,7 +565,7 @@ class PedagogyApi2 {
   }
 
   Future<Map<String, dynamic>?> ficheDetail(String id) =>
-      _get('/pedagogy-space/fiches/$id', const <String, dynamic>{});
+      _getMap('/pedagogy-space/fiches/$id', const <String, dynamic>{});
 
   Future<Map<String, dynamic>?> createFiche(Map<String, dynamic> body) =>
       _post('/pedagogy-space/fiches', body);
@@ -607,6 +613,12 @@ class PedagogyApi2 {
   }
 
   // ── Semainiers ──
+  /// Tableau de bord direction (mêmes chiffres que le web) —
+  /// GET /pedagogy-space/director/pedagogy-dashboard.
+  Future<Map<String, dynamic>?> directorPedagogyDashboard(String yearId) =>
+      _getMap('/pedagogy-space/director/pedagogy-dashboard',
+          <String, dynamic>{'academicYearId': yearId});
+
   Future<List<PedaSeminarConfig>> seminarConfigs(String yearId) async {
     final List<Map<String, dynamic>> rows = _mapList(await _get(
         '/pedagogy-space/seminar-config', <String, dynamic>{'academicYearId': yearId}));
@@ -626,15 +638,16 @@ class PedagogyApi2 {
   Future<Map<String, dynamic>?> updateSeminarConfig(String id, Map<String, dynamic> body) =>
       _put('/pedagogy-space/seminar-config/$id', body);
 
-  Future<List<Map<String, dynamic>>> eligibleSeminarTeachers(String yearId) =>
-      _mapList(await _get('/pedagogy-space/seminar-config/eligible-teachers',
-          <String, dynamic>{'academicYearId': yearId}));
+  Future<List<Map<String, dynamic>>> eligibleSeminarTeachers(String yearId) async {
+    return _mapList(await _get('/pedagogy-space/seminar-config/eligible-teachers',
+        <String, dynamic>{'academicYearId': yearId}));
+  }
 
   Future<Map<String, dynamic>?> myTeacherId(String userId) =>
-      _get('/pedagogy-space/seminar-config/my-teacher-id', <String, dynamic>{'userId': userId});
+      _getMap('/pedagogy-space/seminar-config/my-teacher-id', <String, dynamic>{'userId': userId});
 
   Future<Map<String, dynamic>?> mySeminarAssignment(String teacherId, String yearId) =>
-      _get('/pedagogy-space/seminar-config/my-assignment',
+      _getMap('/pedagogy-space/seminar-config/my-assignment',
           <String, dynamic>{'teacherId': teacherId, 'academicYearId': yearId});
 
   Future<Map<String, dynamic>?> submitSeminarConfig(String id) =>
@@ -648,7 +661,7 @@ class PedagogyApi2 {
           query: <String, dynamic>{'format': 'pdf'});
 
   Future<Map<String, dynamic>?> seminarDailyReport(String configId, int dayOfWeek) =>
-      _get('/pedagogy-space/seminar-daily-report',
+      _getMap('/pedagogy-space/seminar-daily-report',
           <String, dynamic>{'configId': configId, 'dayOfWeek': dayOfWeek});
 
   Future<Map<String, dynamic>?> updateSeminarDailyReport(String id, Map<String, dynamic> body) =>
@@ -658,7 +671,7 @@ class PedagogyApi2 {
       _post('/pedagogy-space/seminar-daily-report/$id/sync-from-students', const <String, dynamic>{});
 
   Future<Map<String, dynamic>?> seminarWeeklyReport(String configId) =>
-      _get('/pedagogy-space/seminar-weekly-report', <String, dynamic>{'configId': configId});
+      _getMap('/pedagogy-space/seminar-weekly-report', <String, dynamic>{'configId': configId});
 
   Future<Map<String, dynamic>?> updateSeminarWeeklyReport(String id, Map<String, dynamic> body) =>
       _put('/pedagogy-space/seminar-weekly-report/$id', body);
@@ -667,7 +680,7 @@ class PedagogyApi2 {
   // Validation Direction — détails + validations
   // ─────────────────────────────────────────────────────────────────────────
   Future<Map<String, dynamic>?> directorDocDetail(String path, String id) =>
-      _get('$path/$id', const <String, dynamic>{});
+      _getMap('$path/$id', const <String, dynamic>{});
 
   Future<Map<String, dynamic>?> validateCahierJournal(String id, Map<String, dynamic> body) =>
       _post('/pedagogy-space/director/validate-cahier-journal/$id', body);
@@ -690,7 +703,7 @@ class PedagogyApi2 {
   Future<Map<String, dynamic>?> validateRegisterViaPut(String id, Map<String, dynamic> body) =>
       _put('/pedagogy-space/director/attendance-registers/$id/director-update', body);
 
-  Future<Map<String, dynamic>?> cahierJournalFichesPdf(String journalId) =>
+  Future<Uint8List?> cahierJournalFichesPdf(String journalId) =>
       _pdf('/pedagogy-space/cahier-journal/$journalId/fiches/export-pdf');
 
   /// Directeurs de l'école (nom + signature automatique).
@@ -717,10 +730,10 @@ class PedagogyApi2 {
   }
 
   Future<Map<String, dynamic>?> directorSignature(String userId) =>
-      _get('/hr/director-signature', <String, dynamic>{'userId': userId});
+      _getMap('/hr/director-signature', <String, dynamic>{'userId': userId});
 
   Future<Map<String, dynamic>?> schoolIdentity() =>
-      _get('/pedagogy-space/school-identity', const <String, dynamic>{});
+      _getMap('/pedagogy-space/school-identity', const <String, dynamic>{});
 
   // ── Épreuves d'évaluation (exam-preparation) ──
   Future<List<PedaExamBlock>> pendingExamBlocks(String yearId, String status) async {
@@ -731,7 +744,7 @@ class PedagogyApi2 {
   }
 
   Future<Map<String, dynamic>?> examBlockDetail(String blockId) =>
-      _get('/exam-preparation/blocks/$blockId', const <String, dynamic>{});
+      _getMap('/exam-preparation/blocks/$blockId', const <String, dynamic>{});
 
   Future<Map<String, dynamic>?> validateExamBlock(String blockId, Map<String, dynamic> body) =>
       _post('/exam-preparation/director/validate/$blockId', body);
@@ -767,5 +780,5 @@ class PedagogyApi2 {
 
   /// Chargeur générique public (listes brutes), comme dioGetRaw du compl.
   Future<dynamic> getRaw(String path, Map<String, dynamic> query) =>
-      _get(path, query);
+      _getMap(path, query);
 }

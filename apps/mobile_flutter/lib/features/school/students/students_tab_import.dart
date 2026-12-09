@@ -796,7 +796,7 @@ class _StudentsImportSheetState extends ConsumerState<StudentsImportSheet> {
                       _statCard(
                           '${p.newStudents + p.oldStudents}',
                           'À importer',
-                          const HelmPalette.navy700,
+                          HelmPalette.navy700,
                           const Color(0xFFEFF6FF)),
                     ];
                     if (wide) {
@@ -845,7 +845,7 @@ class _StudentsImportSheetState extends ConsumerState<StudentsImportSheet> {
                           '${p.updatedInfo}',
                           'Existants — à mettre à jour',
                           Icons.autorenew,
-                          const HelmPalette.navy700,
+                          HelmPalette.navy700,
                           const Color(0xFFEFF6FF),
                           const Color(0xFFBFDBFE)),
                       _actionCard(
@@ -1214,7 +1214,7 @@ class _StudentsImportSheetState extends ConsumerState<StudentsImportSheet> {
                       _statCard('${r.created}', 'Nouveaux élèves créés',
                           const Color(0xFF047857), const Color(0xFFECFDF5)),
                       _statCard('${r.updatedInfo}', 'Existants mis à jour',
-                          const HelmPalette.navy700, const Color(0xFFEFF6FF)),
+                          HelmPalette.navy700, const Color(0xFFEFF6FF)),
                       _statCard('${r.movedClass}', 'Changements de classe',
                           const Color(0xFFB45309), const Color(0xFFFFFBEB)),
                       _statCard('${r.reenrolled}', 'Réinscriptions',
@@ -1554,7 +1554,7 @@ class _StudentsImportSheetState extends ConsumerState<StudentsImportSheet> {
           const Color(0xFF4338CA));
     } else {
       badge = _badge('Existant — à mettre à jour', const Color(0xFFEFF6FF),
-          const HelmPalette.navy700);
+          HelmPalette.navy700);
     }
     final List<String> notes = <String>[
       if (m?.confidence == 'NAME')

@@ -96,8 +96,8 @@ async function main() {
      )
      SELECT sl.name AS level,
             COUNT(*)::int AS total,
-            COUNT(*) FILTER (WHERE s."studentId" IN (SELECT "studentId" FROM prior))::int AS reinscrits,
-            COUNT(*) FILTER (WHERE s."studentId" NOT IN (SELECT "studentId" FROM prior))::int AS inscrits
+            COUNT(*) FILTER (WHERE s."studentId" IS NOT NULL)::int AS reinscrits,
+            COUNT(*) FILTER (WHERE s."studentId" IS NULL)::int AS inscrits
        FROM student_enrollments se
        JOIN school_levels sl ON sl.id = se."schoolLevelId"
       LEFT JOIN prior s ON s."studentId" = se."studentId"

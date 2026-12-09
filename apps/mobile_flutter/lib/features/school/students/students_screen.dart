@@ -20,6 +20,7 @@ import 'students_tab_families.dart';
 import 'students_tab_movements.dart';
 import 'students_tab_transfers.dart';
 import 'students_widgets.dart';
+import '../../../core/i18n/helm_l10n.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Élèves & Scolarité — réplique de `StudentsModulePage.tsx` (web).
@@ -58,6 +59,7 @@ class _StudentsModuleScreenState extends ConsumerState<StudentsModuleScreen> {
   Widget build(BuildContext context) {
     final StudentsState st = ref.watch(studentsModuleProvider);
     final StudentsController ctrl = ref.read(studentsModuleProvider.notifier);
+    final HelmL l = helmL(ref.watch(helmIsEnglishProvider));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -68,8 +70,8 @@ class _StudentsModuleScreenState extends ConsumerState<StudentsModuleScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              const Text(
-                'Gestion des Élèves & Scolarité',
+              Text(
+                l('Gestion des Élèves & Scolarité', 'Students & Enrollment Management'),
                 style: TextStyle(
                   fontSize: 18.5,
                   fontWeight: FontWeight.w800,
@@ -78,8 +80,9 @@ class _StudentsModuleScreenState extends ConsumerState<StudentsModuleScreen> {
                 ),
               ),
               const SizedBox(height: 3),
-              const Text(
-                'Admission, inscription, dossiers élèves et organisation des classes',
+              Text(
+                l('Admission, inscription, dossiers élèves et organisation des classes',
+                    'Admission, enrollment, student files and class organization'),
                 style: TextStyle(
                   fontSize: 11.5,
                   color: HelmPalette.graphite500,
@@ -173,14 +176,14 @@ class _StudentsModuleScreenState extends ConsumerState<StudentsModuleScreen> {
 // Barre d'onglets — chips scrollables horizontalement
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _TabBar extends StatelessWidget {
+class _TabBar extends ConsumerWidget {
   const _TabBar({required this.active, required this.onSelect});
 
   final String active;
   final ValueChanged<String> onSelect;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return SizedBox(
       height: 38,
       child: ListView.separated(
@@ -189,7 +192,8 @@ class _TabBar extends StatelessWidget {
         itemCount: kStudentsTabs.length,
         separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (BuildContext context, int i) {
-          final ({String id, String label}) tab = kStudentsTabs[i];
+          final ({String id, String fr, String en}) tab = kStudentsTabs[i];
+        final String label = helmL(ref.watch(helmIsEnglishProvider))(tab.fr, tab.en);
           final bool isActive = tab.id == active;
           final bool ported = kStudentsPortedTabs.contains(tab.id);
           return Material(
@@ -214,7 +218,7 @@ class _TabBar extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     Text(
-                      tab.label,
+                      label,
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,

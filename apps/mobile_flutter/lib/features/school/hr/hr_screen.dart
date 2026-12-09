@@ -18,6 +18,7 @@ import 'hr_tab_recruiter.dart';
 import 'hr_tab_recruitment.dart';
 import 'hr_tab_reporting.dart';
 import 'hr_tab_settings.dart';
+import '../../../core/i18n/helm_l10n.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Personnel, RH & Paie — réplique de `hr-tabs.ts` (web).
@@ -30,19 +31,20 @@ import 'hr_tab_settings.dart';
 // ═══════════════════════════════════════════════════════════════════════════
 
 /// Les 12 onglets du web — labels exacts (`hr-tabs.ts`).
-const List<({String id, String label})> kHrTabs = <({String id, String label})>[
-  (id: 'overview', label: 'Tableau de bord'),
-  (id: 'recruiter-settings', label: 'Recruteur'),
-  (id: 'administration', label: 'Administration'),
-  (id: 'recruitment', label: 'Recrutement'),
-  (id: 'collaborators', label: 'Collaborateurs'),
-  (id: 'leaves', label: 'Congés & Absences'),
-  (id: 'attendance', label: 'Présences'),
-  (id: 'allowances', label: 'Indemnités'),
-  (id: 'payroll', label: 'Paie'),
-  (id: 'cnss', label: 'CNSS & Cotisations'),
-  (id: 'reporting', label: 'Rapports'),
-  (id: 'settings', label: 'Paramètres'),
+const List<({String id, String fr, String en})> kHrTabs =
+    <({String id, String fr, String en})>[
+  (id: 'overview', fr: 'Tableau de bord', en: 'Dashboard'),
+  (id: 'recruiter-settings', fr: 'Recruteur', en: 'Recruiter'),
+  (id: 'administration', fr: 'Administration', en: 'Administration'),
+  (id: 'recruitment', fr: 'Recrutement', en: 'Recruitment'),
+  (id: 'collaborators', fr: 'Collaborateurs', en: 'Staff'),
+  (id: 'leaves', fr: 'Congés & Absences', en: 'Leave & Absences'),
+  (id: 'attendance', fr: 'Présences', en: 'Attendance'),
+  (id: 'allowances', fr: 'Indemnités', en: 'Allowances'),
+  (id: 'payroll', fr: 'Paie', en: 'Payroll'),
+  (id: 'cnss', fr: 'CNSS & Cotisations', en: 'CNSS & Contributions'),
+  (id: 'reporting', fr: 'Rapports', en: 'Reports'),
+  (id: 'settings', fr: 'Paramètres', en: 'Settings'),
 ];
 
 class HrModuleScreen extends ConsumerStatefulWidget {
@@ -92,6 +94,7 @@ class _HrModuleScreenState extends ConsumerState<HrModuleScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final HelmL l = helmL(ref.watch(helmIsEnglishProvider));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -101,8 +104,8 @@ class _HrModuleScreenState extends ConsumerState<HrModuleScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              const Text(
-                'Personnel, RH & Paie',
+              Text(
+                l('Personnel, RH & Paie', 'Staff, HR & Payroll'),
                 style: TextStyle(
                   fontSize: 18.5,
                   fontWeight: FontWeight.w800,
@@ -111,8 +114,8 @@ class _HrModuleScreenState extends ConsumerState<HrModuleScreen> {
                 ),
               ),
               const SizedBox(height: 3),
-              const Text(
-                'Staff, contrats, paie, CNSS',
+              Text(
+                l('Staff, contrats, paie, CNSS', 'Staff, contracts, payroll, CNSS'),
                 style: TextStyle(fontSize: 11.5, color: HelmPalette.graphite500),
               ),
             ],
@@ -298,14 +301,14 @@ class _HeaderKpi extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 // Barre d'onglets — chips scrollables horizontalement (style module Examens).
 // ─────────────────────────────────────────────────────────────────────────────
-class _TabBar extends StatelessWidget {
+class _TabBar extends ConsumerWidget {
   const _TabBar({required this.active, required this.onSelect});
 
   final String active;
   final ValueChanged<String> onSelect;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return SizedBox(
       height: 38,
       child: ListView.separated(
@@ -314,7 +317,8 @@ class _TabBar extends StatelessWidget {
         itemCount: kHrTabs.length,
         separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (BuildContext context, int i) {
-          final ({String id, String label}) tab = kHrTabs[i];
+          final ({String id, String fr, String en}) tab = kHrTabs[i];
+        final String label = helmL(ref.watch(helmIsEnglishProvider))(tab.fr, tab.en);
           final bool isActive = tab.id == active;
           return Material(
             color: isActive ? HelmPalette.navySite : Colors.white,
@@ -334,7 +338,7 @@ class _TabBar extends StatelessWidget {
                 ),
                 child: Center(
                   child: Text(
-                    tab.label,
+                    label,
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,

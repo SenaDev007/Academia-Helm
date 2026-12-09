@@ -113,19 +113,20 @@ class StudentsState {
 }
 
 /// Les 12 onglets du web — labels exacts (`StudentsModulePage.tsx`).
-const List<({String id, String label})> kStudentsTabs = <({String id, String label})>[
-  (id: 'dashboard', label: 'Tableau de Bord'),
-  (id: 'admissions', label: 'Admissions'),
-  (id: 'enrollments', label: 'Inscriptions'),
-  (id: 'assignments', label: 'Affectations & Mouvements'),
-  (id: 'class-lists', label: 'Liste des Élèves'),
-  (id: 'movements', label: 'Sorties & Abandons'),
-  (id: 'cards', label: 'Cartes Scolaires'),
-  (id: 'dossiers', label: 'Dossiers Élèves'),
-  (id: 'families', label: 'Familles'),
-  (id: 'transfers', label: 'Transferts & Mobilité'),
-  (id: 'certificates', label: 'Certificats de Scolarité'),
-  (id: 'educmaster', label: 'Educmaster'),
+const List<({String id, String fr, String en})> kStudentsTabs =
+    <({String id, String fr, String en})>[
+  (id: 'dashboard', fr: 'Tableau de Bord', en: 'Dashboard'),
+  (id: 'admissions', fr: 'Admissions', en: 'Admissions'),
+  (id: 'enrollments', fr: 'Inscriptions', en: 'Enrollment'),
+  (id: 'assignments', fr: 'Affectations & Mouvements', en: 'Assignments & Movements'),
+  (id: 'class-lists', fr: 'Liste des Élèves', en: 'Student Lists'),
+  (id: 'movements', fr: 'Sorties & Abandons', en: 'Withdrawals & Dropouts'),
+  (id: 'cards', fr: 'Cartes Scolaires', en: 'Student Cards'),
+  (id: 'dossiers', fr: 'Dossiers Élèves', en: 'Student Files'),
+  (id: 'families', fr: 'Familles', en: 'Families'),
+  (id: 'transfers', fr: 'Transferts & Mobilité', en: 'Transfers & Mobility'),
+  (id: 'certificates', fr: 'Certificats de Scolarité', en: 'Enrollment Certificates'),
+  (id: 'educmaster', fr: 'Educmaster', en: 'Educmaster'),
 ];
 
 /// Onglets déjà portés — les 12 onglets du web sont répliqués.

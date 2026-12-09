@@ -19,6 +19,7 @@ import 'finance_tab_recovery.dart';
 import 'finance_tab_reports.dart';
 import 'finance_tab_settings.dart';
 import 'finance_tab_treasury.dart';
+import '../../../core/i18n/helm_l10n.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Finances & Économat — réplique de `layout.tsx` (web).
@@ -42,21 +43,22 @@ final NumberFormat _kMoney = NumberFormat.decimalPattern('fr');
 String _fmtMoney(num v) => '${_kMoney.format(v)} F CFA';
 
 /// Les 14 onglets du web — ordre et labels exacts (`layout.tsx` FINANCE_TABS).
-const List<({String id, String label})> kFinanceTabs = <({String id, String label})>[
-  (id: 'dashboard', label: 'Tableau de Bord'),
-  (id: 'fees', label: 'Configuration des frais'),
-  (id: 'overrides', label: 'Personnalisations'),
-  (id: 'accounts', label: 'Comptes élèves'),
-  (id: 'general-fees', label: 'Frais généraux'),
-  (id: 'cash-registers', label: 'Multi-caisses'),
-  (id: 'payments', label: 'Encaissements'),
-  (id: 'collection-summary', label: 'Bilan des encaissements'),
-  (id: 'collection', label: 'Recouvrement & Arriérés'),
-  (id: 'expenses', label: 'Dépenses'),
-  (id: 'treasury', label: 'Clôture & Trésorerie'),
-  (id: 'reports', label: 'Rapports financiers'),
-  (id: 'audit', label: 'Contrôle & Audit'),
-  (id: 'settings', label: 'Paramétrage'),
+const List<({String id, String fr, String en})> kFinanceTabs =
+    <({String id, String fr, String en})>[
+  (id: 'dashboard', fr: 'Tableau de Bord', en: 'Dashboard'),
+  (id: 'fees', fr: 'Configuration des frais', en: 'Fee Setup'),
+  (id: 'overrides', fr: 'Personnalisations', en: 'Customizations'),
+  (id: 'accounts', fr: 'Comptes élèves', en: 'Student Accounts'),
+  (id: 'general-fees', fr: 'Frais généraux', en: 'General Fees'),
+  (id: 'cash-registers', fr: 'Multi-caisses', en: 'Cash Registers'),
+  (id: 'payments', fr: 'Encaissements', en: 'Collections'),
+  (id: 'collection-summary', fr: 'Bilan des encaissements', en: 'Collections Summary'),
+  (id: 'collection', fr: 'Recouvrement & Arriérés', en: 'Recovery & Arrears'),
+  (id: 'expenses', fr: 'Dépenses', en: 'Expenses'),
+  (id: 'treasury', fr: 'Clôture & Trésorerie', en: 'Closing & Treasury'),
+  (id: 'reports', fr: 'Rapports financiers', en: 'Financial Reports'),
+  (id: 'audit', fr: 'Contrôle & Audit', en: 'Control & Audit'),
+  (id: 'settings', fr: 'Paramétrage', en: 'Settings'),
 ];
 
 class FinanceModuleScreen extends ConsumerStatefulWidget {
@@ -132,6 +134,7 @@ class _FinanceModuleScreenState extends ConsumerState<FinanceModuleScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final HelmL l = helmL(ref.watch(helmIsEnglishProvider));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -141,8 +144,8 @@ class _FinanceModuleScreenState extends ConsumerState<FinanceModuleScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              const Text(
-                'Finances & Économat',
+              Text(
+                l('Finances & Économat', 'Finance & Stores'),
                 style: TextStyle(
                   fontSize: 18.5,
                   fontWeight: FontWeight.w800,
@@ -151,9 +154,11 @@ class _FinanceModuleScreenState extends ConsumerState<FinanceModuleScreen> {
                 ),
               ),
               const SizedBox(height: 3),
-              const Text(
-                'Pilotage financier : frais, comptes élèves, encaissements, '
-                'recouvrement, dépenses, clôture, rapports et paramétrage',
+              Text(
+                l('Pilotage financier : frais, comptes élèves, encaissements, '
+                    'recouvrement, dépenses, clôture, rapports et paramétrage',
+                    'Financial steering: fees, student accounts, collections, '
+                    'recovery, expenses, closing, reports and settings'),
                 style: TextStyle(fontSize: 11.5, color: HelmPalette.graphite500),
               ),
             ],
@@ -333,14 +338,14 @@ class _HeaderKpi extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 // Barre d'onglets — chips scrollables horizontalement (style module Élèves).
 // ─────────────────────────────────────────────────────────────────────────────
-class _TabBar extends StatelessWidget {
+class _TabBar extends ConsumerWidget {
   const _TabBar({required this.active, required this.onSelect});
 
   final String active;
   final ValueChanged<String> onSelect;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return SizedBox(
       height: 38,
       child: ListView.separated(
@@ -349,7 +354,8 @@ class _TabBar extends StatelessWidget {
         itemCount: kFinanceTabs.length,
         separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (BuildContext context, int i) {
-          final ({String id, String label}) tab = kFinanceTabs[i];
+          final ({String id, String fr, String en}) tab = kFinanceTabs[i];
+        final String label = helmL(ref.watch(helmIsEnglishProvider))(tab.fr, tab.en);
           final bool isActive = tab.id == active;
           return Material(
             color: isActive ? HelmPalette.navySite : Colors.white,
@@ -369,7 +375,7 @@ class _TabBar extends StatelessWidget {
                   ),
                 ),
                 child: Text(
-                  tab.label,
+                  label,
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight:

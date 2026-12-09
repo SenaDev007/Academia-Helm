@@ -1,0 +1,1603 @@
+import 'dart:convert';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/auth/auth_controller.dart';
+import '../../../core/theme/helm_palette.dart';
+import '../../../shared/widgets/helm_widgets.dart';
+import 'settings_repository.dart';
+import 'settings_shared.dart';
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Onglets métier du module PARAMÈTRES :
+//   • Écoles & Groupe   — écoles annexes (promoteur, onboarding/annex)
+//   • Ma signature de directeur — pad de dessin → apposée sur les bulletins
+//   • E-mail            — Gmail de l'école (test + journal + déconnexion)
+//   • WhatsApp          — overview + préférences
+//   • Facturation       — plan Helm, résumé, factures, changement de plan
+// Réplique des onglets web équivalents (mêmes endpoints, mêmes labels).
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ONGLET 2 — ÉCOLES & GROUPE (promoteur)
+// ═══════════════════════════════════════════════════════════════════════════
+
+class SettingsGroupTab extends ConsumerStatefulWidget {
+  const SettingsGroupTab({super.key});
+
+  @override
+  ConsumerState<SettingsGroupTab> createState() => _SettingsGroupTabState();
+}
+
+class _SettingsGroupTabState extends ConsumerState<SettingsGroupTab> {
+  SettingsRepository? _repo;
+  bool _loading = true;
+  bool _saving = false;
+  String? _error;
+  Map<String, dynamic>? _eligibility;
+
+  final TextEditingController _schoolName = TextEditingController();
+  final TextEditingController _subdomain = TextEditingController();
+  String? _subdomainStatus; // null | 'free' | 'taken'
+  String _levelCategory = 'GLOBAL';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _schoolName.dispose();
+    _subdomain.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    _repo ??= SettingsRepository(ref.read(apiClientProvider).dio);
+    try {
+      final Map<String, dynamic>? eligibility = await _repo!.annexEligibility();
+      if (!mounted) return;
+      setState(() {
+        _eligibility = eligibility;
+        _loading = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Erreur de chargement : $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _checkSubdomain() async {
+    final String sub = _subdomain.text.trim();
+    if (sub.isEmpty) return;
+    final Map<String, dynamic>? res = await _repo!.checkSubdomain(sub);
+    if (!mounted) return;
+    final bool available = res?['available'] == true || res?['taken'] == false;
+    setState(() => _subdomainStatus = available ? 'free' : 'taken');
+  }
+
+  Future<void> _createAnnex() async {
+    if (_schoolName.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Le nom de l\u2019école annexe est requis'),
+        backgroundColor: HelmPalette.amber,
+      ));
+      return;
+    }
+    setState(() => _saving = true);
+    final Map<String, dynamic>? created = await _repo!.createAnnex(
+        <String, dynamic>{
+      'schoolName': _schoolName.text.trim(),
+      'subdomain': _subdomain.text.trim(),
+      'levelCategory': _levelCategory,
+    });
+    if (!mounted) return;
+    setState(() => _saving = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(created != null
+          ? 'Draft de l\u2019école annexe créé — finalisez l\u2019onboarding depuis le portail web'
+          : 'Erreur lors de la création du draft'),
+      backgroundColor:
+          created != null ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: <Widget>[const ShimmerBox(width: double.infinity, height: 220, radius: 16)],
+      );
+    }
+    final bool eligible = _eligibility?['eligible'] == true ||
+        _eligibility?['canCreateAnnex'] == true;
+    final List<Map<String, dynamic>> existing = _eligibility?['existing'] is List
+        ? (_eligibility!['existing'] as List)
+            .whereType<Map<String, dynamic>>()
+            .toList()
+        : (_eligibility?['annexes'] is List
+            ? (_eligibility!['annexes'] as List)
+                .whereType<Map<String, dynamic>>()
+                .toList()
+            : const <Map<String, dynamic>>[]);
+
+    return _TabScaffold(
+      onRefresh: _load,
+      children: <Widget>[
+        const SettingsNotice(
+          text:
+              'Multi-écoles : activez une école annexe (payante, contrat '
+              'conforme). Le complexe scolaire partage le même promoteur ; '
+              'chaque école garde ses données isolées.',
+        ),
+        const SizedBox(height: 12),
+
+        // ── Écoles du groupe ──
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const SectionHeader(title: 'Écoles du groupe'),
+              if (existing.isEmpty)
+                const EmptyState(
+                    message:
+                        'Aucune école annexe — créez-en une ci-dessous.',
+                    icon: Icons.domain_outlined)
+              else
+                ...existing.map((Map<String, dynamic> s) {
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: HelmPalette.cloud,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: HelmPalette.borderLight),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        const Icon(Icons.domain_outlined,
+                            size: 16, color: HelmPalette.navy700),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                '${s['schoolName'] ?? s['name'] ?? 'École'}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: HelmPalette.graphite900,
+                                ),
+                              ),
+                              if (s['subdomain'] != null)
+                                Text(
+                                  '${s['subdomain']}.${s['domain'] ?? 'academia-helm.com'}',
+                                  style: const TextStyle(
+                                      fontSize: 10,
+                                      color: HelmPalette.graphite500),
+                                ),
+                            ],
+                          ),
+                        ),
+                        StatusBadge(
+                          label: '${s['status'] ?? 'Active'}',
+                          bg: const Color(0xFFDCFCE7),
+                          fg: const Color(0xFF166534),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // ── Création d'une école annexe ──
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const SectionHeader(title: 'Créer une école annexe'),
+              if (!eligible && existing.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'Vérifiez votre éligibilité via le portail web '
+                    '(Paramètres → Écoles & Groupe).',
+                    style: TextStyle(
+                        fontSize: 11, color: HelmPalette.graphite500),
+                  ),
+                ),
+              _FieldCompact(
+                  label: 'Nom de l\u2019école annexe *',
+                  controller: _schoolName,
+                  hint: 'Ex : Complexe Scolaire Les Palmiers — Annexe'),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    'Sous-domaine',
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: HelmPalette.graphite700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: TextFormField(
+                          controller: _subdomain,
+                          style: const TextStyle(fontSize: 12.5),
+                          decoration: const InputDecoration(
+                              hintText: 'les-palmiers', isDense: true),
+                          onChanged: (_) =>
+                              setState(() => _subdomainStatus = null),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _MiniBtn(
+                        label: 'Vérifier',
+                        icon: Icons.search_outlined,
+                        onTap: _checkSubdomain,
+                      ),
+                    ],
+                  ),
+                  if (_subdomainStatus == 'free')
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text('Sous-domaine disponible',
+                          style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF047857))),
+                    )
+                  else if (_subdomainStatus == 'taken')
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text('Sous-domaine déjà pris',
+                          style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: HelmPalette.crimson500)),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    'Périmètre',
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: HelmPalette.graphite700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  DropdownButtonFormField<String>(
+                    value: _levelCategory,
+                    items: const <DropdownMenuItem<String>>[
+                      DropdownMenuItem<String>(
+                          value: 'GLOBAL',
+                          child: Text('Tout le complexe',
+                              style: TextStyle(fontSize: 12.5))),
+                      DropdownMenuItem<String>(
+                          value: 'MATERNAL_PRIMARY',
+                          child: Text('Maternelle & Primaire',
+                              style: TextStyle(fontSize: 12.5))),
+                      DropdownMenuItem<String>(
+                          value: 'SECONDARY',
+                          child: Text('Secondaire',
+                              style: TextStyle(fontSize: 12.5))),
+                    ],
+                    onChanged: (String? v) =>
+                        setState(() => _levelCategory = v ?? 'GLOBAL'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                style:
+                    FilledButton.styleFrom(backgroundColor: HelmPalette.navySite),
+                onPressed: _saving ? null : _createAnnex,
+                icon: _saving
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.add_business_outlined, size: 16),
+                label: const Text('Créer le draft de l\u2019école annexe',
+                    style:
+                        TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ONGLET 6 — MA SIGNATURE DE DIRECTEUR (pad de dessin → base64)
+// Le directeur dessine sa signature UNE FOIS ; elle est apposée
+// automatiquement sur les bulletins de son périmètre.
+// ═══════════════════════════════════════════════════════════════════════════
+
+class SettingsDirectorSignatureTab extends ConsumerStatefulWidget {
+  const SettingsDirectorSignatureTab({super.key});
+
+  @override
+  ConsumerState<SettingsDirectorSignatureTab> createState() =>
+      _SettingsDirectorSignatureTabState();
+}
+
+class _SettingsDirectorSignatureTabState
+    extends ConsumerState<SettingsDirectorSignatureTab> {
+  SettingsRepository? _repo;
+  bool _loading = true;
+  bool _saving = false;
+  String? _error;
+  Map<String, dynamic>? _signature;
+
+  final GlobalKey<_SignaturePadState> _padKey =
+      GlobalKey<_SignaturePadState>();
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    _repo ??= SettingsRepository(ref.read(apiClientProvider).dio);
+    try {
+      final Map<String, dynamic>? sig = await _repo!.directorSignature();
+      if (!mounted) return;
+      setState(() {
+        _signature = sig;
+        _loading = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Erreur de chargement : $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _saveSignature() async {
+    final String? dataUrl = await _padKey.currentState?.exportDataUrl();
+    if (dataUrl == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Dessinez votre signature avant d\u2019enregistrer'),
+        backgroundColor: HelmPalette.amber,
+      ));
+      return;
+    }
+    setState(() => _saving = true);
+    final bool ok = await _repo!.saveDirectorSignature(
+        <String, dynamic>{'signatureDataUrl': dataUrl});
+    if (!mounted) return;
+    setState(() => _saving = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Signature enregistrée — apposée automatiquement sur vos bulletins'
+          : 'Erreur lors de l\u2019enregistrement de la signature'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  Future<void> _deleteSignature() async {
+    setState(() => _saving = true);
+    final bool ok = await _repo!.deleteDirectorSignature();
+    if (!mounted) return;
+    setState(() => _saving = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok ? 'Signature supprimée' : 'Erreur lors de la suppression'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: <Widget>[const ShimmerBox(width: double.infinity, height: 240, radius: 16)],
+      );
+    }
+    final String? existing =
+        _signature?['signatureDataUrl'] ?? _signature?['dataUrl'];
+    return _TabScaffold(
+      onRefresh: _load,
+      children: <Widget>[
+        const SettingsNotice(
+          text:
+              'Ma signature de direction : dessinez votre signature UNE FOIS. '
+              'Elle est apposée automatiquement sur les bulletins de tous les '
+              'élèves de votre périmètre (primaire → maternelle+primaire ; '
+              'secondaire → secondaire ; promoteur → tous les niveaux).',
+        ),
+        const SizedBox(height: 12),
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const SectionHeader(title: 'Pad de signature'),
+              _SignaturePad(key: _padKey, initialDataUrl: existing),
+              const SizedBox(height: 10),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: HelmPalette.navySite),
+                      onPressed: _saving ? null : _saveSignature,
+                      icon: _saving
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white))
+                          : const Icon(Icons.save_outlined, size: 16),
+                      label: const Text('Enregistrer la signature',
+                          style: TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  if (existing != null && existing.isNotEmpty)
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _saving ? null : _deleteSignature,
+                        icon: const Icon(Icons.delete_outline, size: 16),
+                        label: const Text('Supprimer',
+                            style: TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Pad de dessin de signature → PNG base64 (data URL) — même mécanique que
+/// le canvas web (DirectorSignatureSettings).
+class _SignaturePad extends StatefulWidget {
+  const _SignaturePad({super.key, this.initialDataUrl});
+
+  final String? initialDataUrl;
+
+  @override
+  State<_SignaturePad> createState() => _SignaturePadState();
+}
+
+class _SignaturePadState extends State<_SignaturePad> {
+  final List<List<Offset>> _strokes = <List<Offset>>[];
+  final List<List<Offset>> _undoStack = <List<Offset>>[];
+
+  bool get _isEmpty => _strokes.isEmpty;
+
+  Future<String?> exportDataUrl() async {
+    if (_isEmpty) return null;
+    try {
+      final ui.PictureRecorder recorder = ui.PictureRecorder();
+      final Canvas canvas = Canvas(recorder,
+          const Rect.fromLTWH(0, 0, 640, 240));
+      canvas.drawRect(
+          const Rect.fromLTWH(0, 0, 640, 240),
+          Paint()..color = Colors.white);
+      final Paint paint = Paint()
+        ..color = const Color(0xFF0F172A)
+        ..strokeWidth = 3.5
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke;
+      for (final List<Offset> stroke in _strokes) {
+        final ui.Path path = ui.Path();
+        for (int i = 0; i < stroke.length; i++) {
+          // Échelle : pad logique (~320×120) → export 640×240.
+          final Offset p = Offset(stroke[i].dx * 2, stroke[i].dy * 2);
+          if (i == 0) {
+            path.moveTo(p.dx, p.dy);
+          } else {
+            path.lineTo(p.dx, p.dy);
+          }
+        }
+        canvas.drawPath(path, paint);
+      }
+      final ui.Image image = await recorder
+          .endRecording()
+          .toImage(640, 240);
+      final ByteData? bytes =
+          await image.toByteData(format: ui.ImageByteFormat.png);
+      if (bytes == null) return null;
+      final String b64 = base64Encode(bytes.buffer.asUint8List());
+      return 'data:image/png;base64,$b64';
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: <Widget>[
+        Container(
+          height: 130,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: HelmPalette.borderInput),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: GestureDetector(
+              onPanStart: (DragStartDetails d) {
+                setState(() {
+                  _strokes.add(<Offset>[d.localPosition]);
+                });
+              },
+              onPanUpdate: (DragUpdateDetails d) {
+                setState(() {
+                  _strokes.last.add(d.localPosition);
+                });
+              },
+              onPanEnd: (_) {},
+              child: CustomPaint(
+                painter: _SignaturePainter(strokes: _strokes),
+                size: Size.infinite,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _isEmpty
+                ? null
+                : () => setState(() {
+                      if (_strokes.isNotEmpty) {
+                        _undoStack.add(_strokes.removeLast());
+                      }
+                    }),
+            icon: const Icon(Icons.undo, size: 15),
+            label: const Text('Effacer le dernier trait',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SignaturePainter extends CustomPainter {
+  const _SignaturePainter({required this.strokes});
+
+  final List<List<Offset>> strokes;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Paint paint = Paint()
+      ..color = const Color(0xFF0F172A)
+      ..strokeWidth = 2.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    for (final List<Offset> stroke in strokes) {
+      if (stroke.isEmpty) continue;
+      if (stroke.length == 1) {
+        canvas.drawCircle(stroke.first, 1.5, paint..style = PaintingStyle.fill);
+        paint.style = PaintingStyle.stroke;
+        continue;
+      }
+      final ui.Path path = ui.Path()..moveTo(stroke.first.dx, stroke.first.dy);
+      for (int i = 1; i < stroke.length; i++) {
+        path.lineTo(stroke[i].dx, stroke[i].dy);
+      }
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SignaturePainter oldDelegate) =>
+      oldDelegate.strokes.length != strokes.length ||
+      (strokes.isNotEmpty && oldDelegate.strokes.isNotEmpty &&
+          strokes.last.length != oldDelegate.strokes.last.length);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ONGLET 9 — E-MAIL (Gmail de l'école)
+// ═══════════════════════════════════════════════════════════════════════════
+
+class SettingsEmailTab extends ConsumerStatefulWidget {
+  const SettingsEmailTab({super.key});
+
+  @override
+  ConsumerState<SettingsEmailTab> createState() => _SettingsEmailTabState();
+}
+
+class _SettingsEmailTabState extends ConsumerState<SettingsEmailTab> {
+  SettingsRepository? _repo;
+  bool _loading = true;
+  bool _sending = false;
+  String? _error;
+  Map<String, dynamic>? _emailSettings;
+  List<Map<String, dynamic>> _log = const <Map<String, dynamic>>[];
+
+  final TextEditingController _testRecipient = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _testRecipient.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    _repo ??= SettingsRepository(ref.read(apiClientProvider).dio);
+    try {
+      final Map<String, dynamic>? s = await _repo!.schoolEmail();
+      final List<Map<String, dynamic>> log = await _repo!.schoolEmailLog();
+      if (!mounted) return;
+      setState(() {
+        _emailSettings = s;
+        _log = log;
+        _loading = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Erreur de chargement : $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _sendTest() async {
+    if (_testRecipient.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Indiquez l\u2019e-mail de test'),
+        backgroundColor: HelmPalette.amber,
+      ));
+      return;
+    }
+    setState(() => _sending = true);
+    final bool ok = await _repo!.sendTestEmail(_testRecipient.text.trim());
+    if (!mounted) return;
+    setState(() => _sending = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'E-mail de test envoyé — vérifiez la boîte de réception'
+          : 'Erreur lors de l\u2019envoi du test'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  Future<void> _disconnect() async {
+    setState(() => _sending = true);
+    final bool ok = await _repo!.disconnectSchoolEmail();
+    if (!mounted) return;
+    setState(() => _sending = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Connexion Gmail supprimée (secrets effacés)'
+          : 'Erreur lors de la déconnexion'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: <Widget>[const ShimmerBox(width: double.infinity, height: 220, radius: 16)],
+      );
+    }
+    final Map<String, dynamic> settings =
+        _emailSettings?['settings'] is Map<String, dynamic>
+            ? _emailSettings!['settings'] as Map<String, dynamic>
+            : (_emailSettings ?? const <String, dynamic>{});
+    final bool connected = settings['connected'] == true ||
+        settings['isConnected'] == true ||
+        (settings['email'] ?? '').toString().isNotEmpty;
+    return _TabScaffold(
+      onRefresh: _load,
+      children: <Widget>[
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const SectionHeader(title: 'Connexion Gmail de l\u2019école'),
+              Row(
+                children: <Widget>[
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: connected
+                          ? const Color(0xFFECFDF5)
+                          : const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      connected ? Icons.mark_email_read_outlined : Icons.mark_email_unread_outlined,
+                      size: 18,
+                      color: connected
+                          ? const Color(0xFF047857)
+                          : HelmPalette.crimson500,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          connected ? 'Gmail connecté' : 'Non connecté',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: connected
+                                ? const Color(0xFF047857)
+                                : HelmPalette.crimson600,
+                          ),
+                        ),
+                        if (settings['email'] != null)
+                          Text(
+                            '${settings['email']}',
+                            style: const TextStyle(
+                                fontSize: 10.5,
+                                color: HelmPalette.graphite500),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (connected)
+                    _MiniBtn(
+                      label: 'Déconnecter',
+                      icon: Icons.link_off_outlined,
+                      danger: true,
+                      onTap: _disconnect,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (!connected)
+                const SettingsNotice(
+                  text:
+                      'La connexion Google (consentement OAuth) se fait depuis '
+                      'le portail web — Paramètres → E-mail. Le mobile envoie '
+                      'les tests et consulte le journal.',
+                ),
+              const SizedBox(height: 8),
+              _FieldCompact(
+                  label: 'E-mail de test *',
+                  controller: _testRecipient,
+                  hint: 'destinataire@exemple.com'),
+              FilledButton.icon(
+                style:
+                    FilledButton.styleFrom(backgroundColor: HelmPalette.navySite),
+                onPressed: _sending ? null : _sendTest,
+                icon: _sending
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.send_outlined, size: 16),
+                label: const Text('Envoyer un e-mail de test',
+                    style:
+                        TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const SectionHeader(title: 'Journal d\u2019envoi'),
+              if (_log.isEmpty)
+                const EmptyState(
+                    message: 'Aucun envoi enregistré.',
+                    icon: Icons.receipt_long_outlined)
+              else
+                ..._log.map((Map<String, dynamic> e) {
+                  final bool success = e['success'] != false &&
+                      e['status'] != 'FAILED';
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: HelmPalette.cloud,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: HelmPalette.borderLight),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          success
+                              ? Icons.check_circle_outline
+                              : Icons.error_outline,
+                          size: 15,
+                          color: success
+                              ? HelmPalette.emeraldDeep
+                              : HelmPalette.crimson500,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                '${e['recipient'] ?? e['to'] ?? '—'}'
+                                ' · ${e['subject'] ?? 'Sans objet'}',
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: HelmPalette.graphite900,
+                                ),
+                              ),
+                              Text(
+                                '${'${e['createdAt'] ?? e['sentAt'] ?? ''}'.replaceAll('T', ' ').split('.').first}',
+                                style: const TextStyle(
+                                    fontSize: 10,
+                                    color: HelmPalette.graphite500),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ONGLET 10 — WHATSAPP (overview + préférences)
+// ═══════════════════════════════════════════════════════════════════════════
+
+class SettingsWhatsappTab extends ConsumerStatefulWidget {
+  const SettingsWhatsappTab({super.key});
+
+  @override
+  ConsumerState<SettingsWhatsappTab> createState() =>
+      _SettingsWhatsappTabState();
+}
+
+class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
+  SettingsRepository? _repo;
+  bool _loading = true;
+  bool _saving = false;
+  String? _error;
+  Map<String, dynamic>? _overview;
+  Map<String, dynamic> _prefs = <String, dynamic>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    _repo ??= SettingsRepository(ref.read(apiClientProvider).dio);
+    try {
+      final Map<String, dynamic>? o = await _repo!.whatsappOverview();
+      if (!mounted) return;
+      setState(() {
+        _overview = o;
+        _prefs = (o?['preferences'] is Map<String, dynamic>
+                ? o!['preferences'] as Map<String, dynamic>
+                : <String, dynamic>{});
+        _loading = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Erreur de chargement : $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _savePrefs() async {
+    setState(() => _saving = true);
+    final bool ok = await _repo!.saveWhatsappPreferences(_prefs);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Préférences WhatsApp enregistrées'
+          : 'Erreur lors de la sauvegarde des préférences'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: <Widget>[const ShimmerBox(width: double.infinity, height: 220, radius: 16)],
+      );
+    }
+    final bool connected = _overview?['connected'] == true ||
+        _overview?['isConnected'] == true;
+    final Map<String, dynamic>? usage = _overview?['usage'] is Map<String, dynamic>
+        ? _overview!['usage'] as Map<String, dynamic>
+        : null;
+    return _TabScaffold(
+      onRefresh: _load,
+      children: <Widget>[
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const SectionHeader(title: 'Statut WhatsApp'),
+              Row(
+                children: <Widget>[
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF25D366),
+                      borderRadius: BorderRadius.all(Radius.circular(12)),
+                    ),
+                    child: const Icon(Icons.chat, size: 20, color: Colors.white),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          connected
+                              ? 'WhatsApp Cloud API connecté'
+                              : 'Non connecté',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w900,
+                            color: connected
+                                ? const Color(0xFF128C7E)
+                                : HelmPalette.graphite700,
+                          ),
+                        ),
+                        if (_overview?['phone'] != null ||
+                            _overview?['phoneNumber'] != null)
+                          Text(
+                            '${_overview?['phone'] ?? _overview?['phoneNumber']}',
+                            style: const TextStyle(
+                                fontSize: 10.5,
+                                color: HelmPalette.graphite500),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (usage != null) ...<Widget>[
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: StatCard(
+                        label: 'Messages (mois)',
+                        value: '${usage['messagesSent'] ?? usage['sent'] ?? 0}',
+                        icon: Icons.send_outlined,
+                        bg: const Color(0xFFECFDF5),
+                        fg: const Color(0xFF047857),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: StatCard(
+                        label: 'Crédits',
+                        value: '${usage['credits'] ?? usage['creditsRemaining'] ?? '—'}',
+                        icon: Icons.account_balance_wallet_outlined,
+                        bg: const Color(0xFFEFF6FF),
+                        fg: const Color(0xFF1D4ED8),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const SectionHeader(title: 'Préférences d\u2019envoi'),
+              _PrefToggle(
+                label: 'Bulletins aux parents via WhatsApp',
+                value: _prefs['sendBulletins'] != false,
+                onChanged: (bool v) => setState(() => _prefs['sendBulletins'] = v),
+              ),
+              _PrefToggle(
+                label: 'Absences aux parents',
+                value: _prefs['sendAbsences'] != false,
+                onChanged: (bool v) => setState(() => _prefs['sendAbsences'] = v),
+              ),
+              _PrefToggle(
+                label: 'Rappels de paiement',
+                value: _prefs['sendPaymentReminders'] != false,
+                onChanged: (bool v) =>
+                    setState(() => _prefs['sendPaymentReminders'] = v),
+              ),
+              _PrefToggle(
+                label: 'Communications / annonces',
+                value: _prefs['sendCommunications'] != false,
+                onChanged: (bool v) =>
+                    setState(() => _prefs['sendCommunications'] = v),
+              ),
+              const SizedBox(height: 6),
+              FilledButton.icon(
+                style:
+                    FilledButton.styleFrom(backgroundColor: HelmPalette.navySite),
+                onPressed: _saving ? null : _savePrefs,
+                icon: _saving
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.save_outlined, size: 16),
+                label: const Text('Enregistrer les préférences',
+                    style:
+                        TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ONGLET 11 — FACTURATION (plan Helm, résumé, factures, changement de plan)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Noms d'affichage du catalogue officiel — jamais le code interne
+/// SEED/GROW/LEAD/NETWORK à l'école (comme le web, batch 208).
+const Map<String, String> _kPlanDisplayNames = <String, String>{
+  'SEED': 'Helm Essentiel',
+  'GROW': 'Helm Croissance',
+  'LEAD': 'Helm Performance',
+  'NETWORK': 'Helm Institution',
+};
+
+String _planDisplayName(String? plan) {
+  if (plan == null || plan.isEmpty) return 'N/A';
+  final String upper = plan.toUpperCase();
+  return _kPlanDisplayNames[upper] ?? plan;
+}
+
+class SettingsBillingTab extends ConsumerStatefulWidget {
+  const SettingsBillingTab({super.key});
+
+  @override
+  ConsumerState<SettingsBillingTab> createState() =>
+      _SettingsBillingTabState();
+}
+
+class _SettingsBillingTabState extends ConsumerState<SettingsBillingTab> {
+  SettingsRepository? _repo;
+  bool _loading = true;
+  bool _saving = false;
+  String? _error;
+  Map<String, dynamic>? _billing;
+  Map<String, dynamic>? _summary;
+  List<Map<String, dynamic>> _plans = const <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> _invoices = const <Map<String, dynamic>>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    _repo ??= SettingsRepository(ref.read(apiClientProvider).dio);
+    try {
+      final List<dynamic> res = await Future.wait(<Future<dynamic>>[
+        _repo!.billing(),
+        _repo!.billingSummary(),
+        _repo!.billingPlans(),
+        _repo!.billingInvoices(limit: 10),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _billing = res[0] as Map<String, dynamic>?;
+        _summary = res[1] as Map<String, dynamic>?;
+        _plans = res[2] as List<Map<String, dynamic>>;
+        _invoices = res[3] as List<Map<String, dynamic>>;
+        _loading = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Erreur de chargement : $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _changePlan(String planCode) async {
+    setState(() => _saving = true);
+    final bool ok = await _repo!.changePlan(planCode);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Changement de plan demandé — ${_planDisplayName(planCode)}'
+          : 'Erreur lors du changement de plan'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  Future<void> _toggleAutoRenew(bool v) async {
+    setState(() => _saving = true);
+    final bool ok =
+        await _repo!.updateBilling(<String, dynamic>{'autoRenew': v});
+    if (!mounted) return;
+    setState(() => _saving = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? (v ? 'Renouvellement automatique activé' : 'Renouvellement automatique désactivé')
+          : 'Erreur lors de la mise à jour'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: <Widget>[const ShimmerBox(width: double.infinity, height: 260, radius: 16)],
+      );
+    }
+    final String currentPlan =
+        '${_billing?['plan'] ?? _billing?['planCode'] ?? _summary?['plan'] ?? ''}';
+    return _TabScaffold(
+      onRefresh: _load,
+      children: <Widget>[
+        // ── Plan actuel ──
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            gradient: HelmPalette.brandGradient,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                'Plan ${_planDisplayName(currentPlan.isEmpty ? null : currentPlan)}',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Cycle : ${_billing?['billingCycle'] ?? _summary?['billingCycle'] ?? '—'}'
+                ' · Renouvellement auto : ${(_billing?['autoRenew'] == true) ? 'Oui' : 'Non'}',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Colors.white.withValues(alpha: 0.85),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: const Text(
+                        'Renouvellement automatique',
+                        style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white),
+                      ),
+                      value: _billing?['autoRenew'] == true,
+                      activeColor: HelmPalette.goldSite,
+                      onChanged: _saving ? null : _toggleAutoRenew,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // ── Plans disponibles ──
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const SectionHeader(title: 'Changer de plan'),
+              if (_plans.isEmpty)
+                const EmptyState(
+                    message: 'Catalogue indisponible.',
+                    icon: Icons.credit_card_outlined)
+              else
+                ..._plans.map((Map<String, dynamic> p) {
+                  final String code =
+                      '${p['code'] ?? p['planCode'] ?? ''}';
+                  final bool isCurrent = code.toUpperCase() == currentPlan.toUpperCase();
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: isCurrent
+                          ? const Color(0xFFEFF6FF)
+                          : HelmPalette.cloud,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: isCurrent
+                            ? const Color(0xFFBFDBFE)
+                            : HelmPalette.borderLight,
+                      ),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                _planDisplayName(code),
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: HelmPalette.graphite900,
+                                ),
+                              ),
+                              if (p['price'] != null || p['monthlyPrice'] != null)
+                                Text(
+                                  '${p['price'] ?? p['monthlyPrice']} ${p['currency'] ?? 'FCFA'} / mois',
+                                  style: const TextStyle(
+                                      fontSize: 10.5,
+                                      color: HelmPalette.graphite500),
+                                ),
+                              if (p['studentMin'] != null)
+                                Text(
+                                  '${p['studentMin']} à ${p['studentMax'] ?? '∞'} élèves',
+                                  style: const TextStyle(
+                                      fontSize: 10,
+                                      color: HelmPalette.graphite500),
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (isCurrent)
+                          const StatusBadge(
+                              label: 'Plan actuel',
+                              bg: Color(0xFF1D4ED8),
+                              fg: Colors.white)
+                        else
+                          _MiniBtn(
+                            label: 'Choisir',
+                            icon: Icons.swap_horiz_outlined,
+                            onTap: () => _changePlan(code),
+                          ),
+                      ],
+                    ),
+                  );
+                }),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // ── Factures ──
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const SectionHeader(title: 'Factures récentes'),
+              if (_invoices.isEmpty)
+                const EmptyState(
+                    message: 'Aucune facture enregistrée.',
+                    icon: Icons.receipt_long_outlined)
+              else
+                ..._invoices.map((Map<String, dynamic> inv) {
+                  final String status =
+                      '${inv['status'] ?? '—'}';
+                  final Color statusColor = status.toUpperCase() == 'PAID'
+                      ? const Color(0xFF047857)
+                      : status.toUpperCase() == 'PENDING'
+                          ? const Color(0xFFB45309)
+                          : HelmPalette.graphite500;
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: HelmPalette.cloud,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: HelmPalette.borderLight),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                '${inv['number'] ?? inv['invoiceNumber'] ?? inv['id'] ?? 'Facture'}',
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: HelmPalette.graphite900,
+                                ),
+                              ),
+                              Text(
+                                '${'${inv['createdAt'] ?? inv['issuedAt'] ?? inv['date'] ?? ''}'.split('T').first}'
+                                ' · ${inv['amount'] ?? inv['total'] ?? '—'} ${inv['currency'] ?? 'FCFA'}',
+                                style: const TextStyle(
+                                    fontSize: 10,
+                                    color: HelmPalette.graphite500),
+                              ),
+                            ],
+                          ),
+                        ),
+                        StatusBadge(
+                          label: status,
+                          bg: statusColor.withValues(alpha: 0.12),
+                          fg: statusColor,
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Widgets locaux partagés (métier).
+// ═══════════════════════════════════════════════════════════════════════════
+
+class _TabScaffold extends StatelessWidget {
+  const _TabScaffold({required this.children, this.onRefresh});
+
+  final List<Widget> children;
+  final Future<void> Function()? onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    return RefreshIndicator(
+      onRefresh: onRefresh ?? () async {},
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final double maxW =
+              constraints.maxWidth.isFinite ? constraints.maxWidth : 640;
+          final double contentW = maxW > 656 ? 640 : maxW;
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            children: <Widget>[
+              Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: contentW),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: children,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _PrefToggle extends StatelessWidget {
+  const _PrefToggle({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 12,
+                color: HelmPalette.graphite700,
+                height: 1.35,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Switch(value: value, activeColor: const Color(0xFF128C7E), onChanged: onChanged),
+        ],
+      ),
+    );
+  }
+}
+
+class _FieldCompact extends StatelessWidget {
+  const _FieldCompact({
+    required this.label,
+    required this.controller,
+    this.hint,
+  });
+
+  final String label;
+  final TextEditingController controller;
+  final String? hint;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+              color: HelmPalette.graphite700,
+            ),
+          ),
+          const SizedBox(height: 4),
+          TextFormField(
+            controller: controller,
+            style: const TextStyle(fontSize: 12.5),
+            decoration: InputDecoration(hintText: hint, isDense: true),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniBtn extends StatelessWidget {
+  const _MiniBtn({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+    this.danger = false,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+  final bool danger;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color color =
+        danger ? HelmPalette.crimson500 : HelmPalette.navy700;
+    return Material(
+      color: color.withValues(alpha: 0.10),
+      borderRadius: BorderRadius.circular(9),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(9),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(icon, size: 13, color: color),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -2,10 +2,13 @@ import 'package:dio/dio.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Repository « Site Institutionnel » (CMS) — réplique du cœur de
-// `CmsWorkspace.tsx` + `tenant-website.service.ts` (web).
-// Endpoints identiques : /tenant-website (config), news, events, gallery,
-// testimonials, contact (+ statut). L'édition riche (contenu hiérarchisé,
-// couleurs, thèmes, composants) reste sur le web.
+// `CmsWorkspace.tsx` + `tenant-website.service.ts` + `tenant-theme.service.ts`
+// (web). Endpoints identiques :
+//   • Config        → GET/PUT /tenant-website (édition complète du contenu)
+//   • Pôles         → GET/PUT /tenant-website/level-sections/:schoolLevelId
+//   • Collections   → news, events, gallery, testimonials, faq (CRUD complet)
+//   • Messages      → contact (statut + suppression)
+//   • Thème         → GET/PUT /tenant-theme (themeId + mode light/dark/auto)
 // ═══════════════════════════════════════════════════════════════════════════
 
 /// Actualité du site — champs usuels du backend CMS.
@@ -192,6 +195,44 @@ class CmsRepository {
     return data is Map<String, dynamic> ? CmsConfig.fromJson(data) : null;
   }
 
+  /// Configuration BRUTE complète (édition des sections) — même JSON que le
+  /// web (`tenantWebsiteService.getConfig()`).
+  Future<Map<String, dynamic>?> configRaw() async {
+    final dynamic data = await _get('/tenant-website');
+    return data is Map<String, dynamic> ? data : null;
+  }
+
+  /// PUT /tenant-website — enregistre les champs de la configuration.
+  /// [body] : Map du même shape que le web (merge des champs modifiés).
+  Future<Map<String, dynamic>?> saveConfig(Map<String, dynamic> body) async {
+    try {
+      final Response<dynamic> res = await _dio.put<dynamic>('/tenant-website',
+          data: body).timeout(const Duration(seconds: 40));
+      return res.data is Map<String, dynamic>
+          ? res.data as Map<String, dynamic>
+          : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// GET /tenant-website/level-sections — pôles du complexe scolaire.
+  Future<Map<String, dynamic>?> levelSections() async {
+    final dynamic data = await _get('/tenant-website/level-sections');
+    return data is Map<String, dynamic> ? data : null;
+  }
+
+  /// PUT /tenant-website/level-sections/:schoolLevelId — champs d'un pôle.
+  Future<bool> saveLevelSection(String schoolLevelId, Map<String, dynamic> body) async {
+    try {
+      await _dio.put<dynamic>('/tenant-website/level-sections/$schoolLevelId',
+          data: body).timeout(const Duration(seconds: 40));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<List<CmsNews>> news() async {
     final List<Map<String, dynamic>> rows =
         _asMapList(await _get('/tenant-website/news'));
@@ -227,6 +268,90 @@ class CmsRepository {
     try {
       await _dio.put<dynamic>('/tenant-website/contact/$id',
           data: <String, dynamic>{'status': status});
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Supprimer un message de contact.
+  Future<bool> deleteContactMessage(String id) async {
+    try {
+      await _dio.delete<dynamic>('/tenant-website/contact/$id');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ── FAQ (site public) ──
+  Future<List<Map<String, dynamic>>> faq() async =>
+      _asMapList(await _get('/tenant-website/faq'));
+
+  Future<bool> createFaqItem(Map<String, dynamic> body) =>
+      _action(() => _dio.post<dynamic>('/tenant-website/faq', data: body));
+
+  Future<bool> updateFaqItem(String id, Map<String, dynamic> body) =>
+      _action(() =>
+          _dio.put<dynamic>('/tenant-website/faq/$id', data: body));
+
+  Future<bool> deleteFaqItem(String id) =>
+      _action(() => _dio.delete<dynamic>('/tenant-website/faq/$id'));
+
+  // ── CRUD collections (actualités / événements / galerie / témoignages) ──
+  Future<bool> createNews(Map<String, dynamic> body) =>
+      _action(() => _dio.post<dynamic>('/tenant-website/news', data: body));
+  Future<bool> updateNews(String id, Map<String, dynamic> body) =>
+      _action(() =>
+          _dio.put<dynamic>('/tenant-website/news/$id', data: body));
+  Future<bool> deleteNews(String id) =>
+      _action(() => _dio.delete<dynamic>('/tenant-website/news/$id'));
+
+  Future<bool> createEvent(Map<String, dynamic> body) =>
+      _action(() => _dio.post<dynamic>('/tenant-website/events', data: body));
+  Future<bool> updateEvent(String id, Map<String, dynamic> body) =>
+      _action(() =>
+          _dio.put<dynamic>('/tenant-website/events/$id', data: body));
+  Future<bool> deleteEvent(String id) =>
+      _action(() => _dio.delete<dynamic>('/tenant-website/events/$id'));
+
+  Future<bool> createGalleryItem(Map<String, dynamic> body) =>
+      _action(() => _dio.post<dynamic>('/tenant-website/gallery', data: body));
+  Future<bool> updateGalleryItem(String id, Map<String, dynamic> body) =>
+      _action(() =>
+          _dio.put<dynamic>('/tenant-website/gallery/$id', data: body));
+  Future<bool> deleteGalleryItem(String id) =>
+      _action(() => _dio.delete<dynamic>('/tenant-website/gallery/$id'));
+
+  Future<bool> createTestimonial(Map<String, dynamic> body) => _action(
+      () => _dio.post<dynamic>('/tenant-website/testimonials', data: body));
+  Future<bool> updateTestimonial(String id, Map<String, dynamic> body) =>
+      _action(() =>
+          _dio.put<dynamic>('/tenant-website/testimonials/$id', data: body));
+  Future<bool> deleteTestimonial(String id) =>
+      _action(() => _dio.delete<dynamic>('/tenant-website/testimonials/$id'));
+
+  // ── Thème du site (40 designs) ──
+  Future<Map<String, dynamic>?> themeSettings() async {
+    final dynamic data = await _get('/tenant-theme');
+    return data is Map<String, dynamic> ? data : null;
+  }
+
+  Future<bool> saveTheme(String themeId, String mode) async {
+    try {
+      await _dio.put<dynamic>('/tenant-theme',
+          data: <String, dynamic>{'themeId': themeId, 'mode': mode});
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ── Helpers privés ──
+  Future<bool> _action(Future<dynamic> Function() call,
+      {Duration timeout = const Duration(seconds: 30)}) async {
+    try {
+      await call().timeout(timeout);
       return true;
     } catch (_) {
       return false;

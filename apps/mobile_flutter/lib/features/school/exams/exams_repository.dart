@@ -367,21 +367,60 @@ class ExamsRepository {
   final Dio _dio;
 
   // ── Tableau de bord ──
-  Future<Map<String, dynamic>?> dashboardKpi(String year) =>
-      _get('/institutional-exams/dashboard/kpi',
-          query: <String, dynamic>{'academicYearId': year});
+  // ⭐ Parité web — les endpoints dashboard sont scopés par NIVEAU scolaire
+  // (@SchoolLevelId côté API) : on transmet schoolLevelId + language
+  // (piste déduite du niveau) comme le web via son interceptor
+  // x-school-level-id.
+  Future<Map<String, dynamic>?> dashboardKpi(String year,
+          {String? schoolLevelId, String? language}) =>
+      _get('/institutional-exams/dashboard/kpi', query: <String, dynamic>{
+        'academicYearId': year,
+        'schoolLevelId': schoolLevelId,
+        'language': language,
+      });
 
-  Future<List<Map<String, dynamic>>> completionByClass(String year) async =>
+  Future<List<Map<String, dynamic>>> completionByClass(String year,
+      {String? schoolLevelId, String? language}) async =>
       _asMapList(await _getRaw('/institutional-exams/dashboard/completion-by-class',
-          query: <String, dynamic>{'academicYearId': year}));
+          query: <String, dynamic>{
+            'academicYearId': year,
+            'schoolLevelId': schoolLevelId,
+            'language': language,
+          }));
 
-  Future<List<Map<String, dynamic>>> alerts(String year) async =>
+  Future<List<Map<String, dynamic>>> alerts(String year,
+      {String? schoolLevelId, String? language}) async =>
       _asMapList(await _getRaw('/institutional-exams/dashboard/alerts',
-          query: <String, dynamic>{'academicYearId': year}));
+          query: <String, dynamic>{
+            'academicYearId': year,
+            'schoolLevelId': schoolLevelId,
+            'language': language,
+          }));
 
   Future<List<Map<String, dynamic>>> performanceByLevel(String year) async =>
       _asMapList(await _getRaw('/institutional-exams/dashboard/performance-by-level',
           query: <String, dynamic>{'academicYearId': year}));
+
+  /// ⭐ ORION Insights — moteur de vigilance du tableau de bord examens
+  /// (GET /institutional-exams/dashboard/orion-insights). Détecte les
+  /// élèves en difficulté (moyenne < seuil) et les retards de saisie (>7j).
+  /// Réponse : liste d'insights {type, priority, title, content}.
+  Future<List<Map<String, dynamic>>> orionInsights(
+    String year,
+    String schoolLevelId, {
+    String? language,
+  }) async =>
+      _asMapList(await _getRaw('/institutional-exams/dashboard/orion-insights',
+          query: <String, dynamic>{
+            'academicYearId': year,
+            'schoolLevelId': schoolLevelId,
+            'language': language,
+          }));
+
+  /// Niveaux scolaires actifs (GET /school-levels) — sélecteur de portée
+  /// du module (comme le sélecteur de niveau de l'en-tête web).
+  Future<List<Map<String, dynamic>>> schoolLevels() async =>
+      _asMapList(await _getRaw('/school-levels'));
 
   /// Moyenne pondérée globale (agrégation contrôlée /general/weighted-average).
   Future<Map<String, dynamic>?> weightedAverage(String year) =>
@@ -395,6 +434,8 @@ class ExamsRepository {
     String? periodId,
     String? status,
     String? evaluationTypeId,
+    String? schoolLevelId,
+    String? language,
   }) async {
     final List<Map<String, dynamic>> rows = _asMapList(await _getRaw(
       '/institutional-exams/evaluations',
@@ -404,6 +445,8 @@ class ExamsRepository {
         'periodId': periodId,
         'status': status,
         'evaluationTypeId': evaluationTypeId,
+        'schoolLevelId': schoolLevelId,
+        'language': language,
       },
     ));
     return rows.map(ExamEvaluation.fromJson).toList();
@@ -565,6 +608,40 @@ class ExamsRepository {
   // ── Barèmes (lecture) ──
   Future<List<Map<String, dynamic>>> gradeScales() async =>
       _asMapList(await _getRaw('/institutional-exams/config/grade-scales'));
+
+  // ── Paramètres académiques (panneau 5 sous-onglets — parité web exacte) ──
+  // Endpoints du contrôleur `exams/settings` (academic-settings.controller) :
+  // liste, création (DRAFT), mise à jour, activation, verrouillage,
+  // archivage, duplication — identiques au service web academic-settings.
+  Future<List<Map<String, dynamic>>> settingsList(String year) async =>
+      _asMapList(await _getRaw('/exams/settings',
+          query: <String, dynamic>{'schoolYearId': year}));
+
+  Future<Map<String, dynamic>?> settingsCreate(Map<String, dynamic> body) =>
+      _postMap('/exams/settings', data: body);
+
+  Future<Map<String, dynamic>?> settingsUpdate(String id, Map<String, dynamic> body) async {
+    try {
+      final Response<dynamic> res = await _dio
+          .patch<dynamic>('/exams/settings/$id', data: body)
+          .timeout(const Duration(seconds: 30));
+      return res.data is Map<String, dynamic> ? res.data as Map<String, dynamic> : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> settingsActivate(String id) =>
+      _action(() => _dio.post<dynamic>('/exams/settings/$id/activate'));
+
+  Future<bool> settingsLock(String id) =>
+      _action(() => _dio.post<dynamic>('/exams/settings/$id/lock'));
+
+  Future<bool> settingsArchive(String id) =>
+      _action(() => _dio.post<dynamic>('/exams/settings/$id/archive'));
+
+  Future<bool> settingsDuplicate(String id) =>
+      _action(() => _dio.post<dynamic>('/exams/settings/$id/duplicate'));
 
   // ── Helpers privés ──
   Future<bool> _action(Future<dynamic> Function() call,

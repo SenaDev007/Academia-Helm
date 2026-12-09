@@ -147,7 +147,13 @@ class _ExamsModuleScreenState extends ConsumerState<ExamsModuleScreen> {
         const SizedBox(height: 12),
 
         // ── Contenu (chaque onglet est autonome) ──
-        Expanded(child: _TabContent(active: _activeTab, onKpiRefresh: _loadKpis)),
+        Expanded(
+          child: _TabContent(
+            active: _activeTab,
+            onKpiRefresh: _loadKpis,
+            onNavigate: (String id) => setState(() => _activeTab = id),
+          ),
+        ),
       ],
     );
   }
@@ -362,16 +368,21 @@ class _TabBar extends StatelessWidget {
 // Aiguillage des onglets.
 // ─────────────────────────────────────────────────────────────────────────────
 class _TabContent extends StatelessWidget {
-  const _TabContent({required this.active, required this.onKpiRefresh});
+  const _TabContent({
+    required this.active,
+    required this.onKpiRefresh,
+    this.onNavigate,
+  });
 
   final String active;
   final VoidCallback onKpiRefresh;
+  final ValueChanged<String>? onNavigate;
 
   @override
   Widget build(BuildContext context) {
     switch (active) {
       case 'dashboard':
-        return const ExamsDashboardTab();
+        return ExamsDashboardTab(onNavigate: onNavigate);
       case 'evaluations':
         return const ExamsEvaluationsTab();
       case 'grades':

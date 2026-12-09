@@ -29,6 +29,7 @@ import 'oversight/oversight_screen.dart';
 import 'mypresence/mypresence_screen.dart';
 import 'portal/portal_home.dart';
 import 'shop/shop_screen.dart';
+import 'settings/settings_screen.dart';
 import 'pedagogy/pedagogy_screen.dart';
 import 'students/students_screen.dart';
 
@@ -280,6 +281,8 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
         return const FederisModuleScreen();
       case '/app/cms':
         return const CmsModuleScreen();
+      case '/app/settings':
+        return const SettingsModuleScreen();
       case '/app/censeur':
         return const CenseurModuleScreen();
       case '/app/canteen':

@@ -290,8 +290,10 @@ class PedagogyApi2 {
   Future<Map<String, dynamic>?> timetableDetail(String id) =>
       _get('/timetables/$id', const <String, dynamic>{});
 
-  Future<Map<String, dynamic>?> createTimetableEntry(Map<String, dynamic> body) =>
-      _post('/timetables/entries', body);
+  /// POST /timetables/:id/entries — le timetableId est dans l'URL (web).
+  Future<Map<String, dynamic>?> createTimetableEntry(
+      String timetableId, Map<String, dynamic> body) =>
+      _post('/timetables/$timetableId/entries', body);
 
   Future<Map<String, dynamic>?> updateTimetableEntry(String id, Map<String, dynamic> body) =>
       _put('/timetables/entries/$id', body);
@@ -381,8 +383,9 @@ class PedagogyApi2 {
       _get('/pedagogy/material-returns/my-assignments',
           <String, dynamic>{'userId': userId, 'academicYearId': yearId});
 
+  /// PATCH — méthode exacte du web (déclaration de retour enseignant).
   Future<Map<String, dynamic>?> patchMaterialReturn(String id, Map<String, dynamic> body) =>
-      _put('/pedagogy/material-returns/$id/return', body);
+      _patch('/pedagogy/material-returns/$id/return', body);
 
   Future<Map<String, dynamic>?> signMaterialReceipt(String id, Map<String, dynamic> body) =>
       _post('/pedagogy/material-returns/$id/sign-receipt', body);
@@ -691,8 +694,26 @@ class PedagogyApi2 {
       _pdf('/pedagogy-space/cahier-journal/$journalId/fiches/export-pdf');
 
   /// Directeurs de l'école (nom + signature automatique).
+  /// GET /hr/school-directors — liste des directeurs actifs (la résolution
+  /// « fiche de l'utilisateur » se fait côté client, comme le BFF web).
   Future<List<Map<String, dynamic>>> schoolDirectors({String? userId}) async {
-    return _mapList(await _get('/school-directors', <String, dynamic>{'userId': userId}));
+    return _mapList(await _get('/hr/school-directors', const <String, dynamic>{}));
+  }
+
+  /// Résout la fiche directeur (staffUserId === userId, sinon première
+  /// fiche avec signature) — même logique que le proxy BFF web.
+  Future<Map<String, dynamic>?> resolveDirectorProfile({String? userId}) async {
+    final List<Map<String, dynamic>> all = await schoolDirectors();
+    if (all.isEmpty) return null;
+    if (userId != null && userId.isNotEmpty) {
+      for (final Map<String, dynamic> d in all) {
+        if (d['staffUserId']?.toString() == userId) return d;
+      }
+    }
+    for (final Map<String, dynamic> d in all) {
+      if ((d['signatureDataUrl'] ?? d['signatureUploadedUrl']) != null) return d;
+    }
+    return all.first;
   }
 
   Future<Map<String, dynamic>?> directorSignature(String userId) =>

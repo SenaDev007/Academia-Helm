@@ -1473,7 +1473,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
           _selectedClasses.isEmpty ? <String>[''] : _selectedClasses.toList();
       for (final String classId in classIds) {
         if (existing == null) {
-          await _api!.createTimetableEntry(<String, dynamic>{
+          await _api!.createTimetableEntry(_activeEdtId!, <String, dynamic>{
             'classId': classId,
             'subjectId': subjId,
             'dayOfWeek': day,

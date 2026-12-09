@@ -161,16 +161,65 @@ export class SettingsController {
   ];
 
   /**
-   * Résout le PÉRIMÈTRE de signature du compte connecté : staff lié (par
-   * email, même résolution que /staff-admin-assignments/my-context),
-   * affectations actives, rôle promoteur/directeur, niveaux cibles.
+   * Expansion STRICTE d'un code d'unité administrative (schoolLevelCode d'une
+   * affectation RH) vers les codes de niveaux scolaires ciblés.
+   *   MAT → MATERNELLE · PRI → PRIMAIRE · SEC → SECONDAIRE
+   *   MAT_PRI → MATERNELLE + PRIMAIRE (fusion) · ALL → les trois niveaux.
+   */
+  private static expandUnitToLevelCodes(raw: string): string[] {
+    const code = String(raw || '').toUpperCase().trim();
+    if (code === 'MAT' || code === 'MATERNELLE') return ['MATERNELLE'];
+    if (code === 'PRI' || code === 'PRIMAIRE') return ['PRIMAIRE'];
+    if (code === 'SEC' || code === 'SECONDAIRE') return ['SECONDAIRE'];
+    if (code === 'MAT_PRI') return ['MATERNELLE', 'PRIMAIRE'];
+    if (code === 'ALL') return ['MATERNELLE', 'PRIMAIRE', 'SECONDAIRE'];
+    return [];
+  }
+
+  /** Normalisation floue de noms (accents, casse, espaces/tirets). */
+  private static normalizeName(raw: string | null | undefined): string {
+    return (raw || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z]/g, '');
+  }
+
+  /**
+   * Résout le PÉRIMÈTRE de signature du compte connecté.
+   *
+   * ⭐ RÈGLE 2026-12-09 (retour promoteur — source de vérité RH) : la
+   * signature de direction est liée à l'AFFECTATION du poste de directeur
+   * faite dans le module RH → onglet Administration (staff_admin_assignments) :
+   *   1. La section n'apparaît QUE si un poste de direction a été assigné
+   *      (DIRECTEUR, DIRECTEUR_GENERAL, DIRECTEUR_ADJOINT, PROVISEUR,
+   *      DIRECTEUR_DES_ETUDES…).
+   *   2. Elle est STRICTEMENT limitée au(x) niveau(x) de cette affectation
+   *      (MAT / PRI / SEC / MAT_PRI / ALL) — JAMAIS « tous les niveaux »
+   *      par défaut, même pour un promoteur : cas « autre directeur en
+   *      maternelle + primaire, promoteur directeur uniquement au
+   *      secondaire » → la signature ne s'appose QUE sur le secondaire.
+   *   3. Filet de compatibilité (directeurs historiques créés AVANT l'onglet
+   *      Administration du RH, non-promoteur uniquement) : fiches
+   *      school_directors liées au staff (staffId) ou rattachées par
+   *      email / nom exact — limitées aux niveaux de CES fiches.
    */
   private async resolveDirectorSignatureScope(tenantId: string, user: any) {
     const email = String(user?.email || '').trim().toLowerCase();
-    const staff = email
+    const uid = String(user?.id || user?.userId || '').trim();
+    // Staff lié par userId OU email (fiches RH créées avant génération
+    // d'identifiants n'ont pas toujours userId — retour directeur : la zone
+    // de signature n'apparaissait pas).
+    const staff = (uid || email)
       ? await this.prisma.staff.findFirst({
-          where: { tenantId, email },
-          select: { id: true, firstName: true, lastName: true },
+          where: {
+            tenantId,
+            OR: [
+              ...(uid ? [{ userId: uid } as any] : []),
+              ...(email ? [{ email } as any] : []),
+            ],
+          },
+          select: { id: true, firstName: true, lastName: true, email: true },
         }).catch(() => null)
       : null;
 
@@ -182,16 +231,15 @@ export class SettingsController {
       : [];
 
     const adminRoles = assignments.map((a: any) => String(a.adminRole || '').toUpperCase());
-    const levelCodes = assignments.map((a: any) => String(a.schoolLevelCode || '').toUpperCase());
     const userRole = String(user?.role || '').toUpperCase();
-    const userRoleBase = userRole.replace(/_(MAT_PRI|MATERNELLE|PRIMAIRE|SECONDAIRE|MAT|PRI|SEC|GEN|EN)$/, '');
 
     const isPromoter =
-      userRole === 'PROMOTEUR' || userRole === 'PROMOTER' ||
+      ['PROMOTEUR', 'PROMOTER', 'SCHOOL_OWNER'].includes(userRole) ||
       adminRoles.includes('PROMOTEUR') || adminRoles.includes('PROMOTER');
-    const isDirector =
-      adminRoles.some((r) => SettingsController.DIRECTOR_ADMIN_ROLES.includes(r)) ||
-      SettingsController.DIRECTOR_ADMIN_ROLES.includes(userRoleBase);
+
+    // Affectations de DIRECTION actives (module RH → Administration).
+    const directorAssignments = assignments.filter((a: any) =>
+      SettingsController.DIRECTOR_ADMIN_ROLES.includes(String(a.adminRole || '').toUpperCase()));
 
     const levels = await this.prisma.schoolLevel.findMany({
       where: { tenantId, isActive: true },
@@ -199,31 +247,72 @@ export class SettingsController {
       orderBy: { code: 'asc' },
     }).catch(() => [] as Array<{ id: string; code: string | null; name: string | null }>);
 
-    // Niveaux cibles selon le périmètre :
-    //   PROMOTEUR (ou pas de fiche staff) → TOUS les niveaux de l'école ;
-    //   DIRECTEUR → union des niveaux administrés, avec la règle du promoteur :
-    //   le directeur du PRIMAIRE signe aussi les bulletins de la MATERNELLE.
-    let target = levels;
-    if (!isPromoter && isDirector && staff) {
-      const wanted = new Set<string>();
-      for (const c of levelCodes) {
-        if (c === 'MAT' || c === 'MATERNELLE') wanted.add('MATERNELLE');
-        else if (c === 'PRI' || c === 'PRIMAIRE') wanted.add('PRIMAIRE');
-        else if (c === 'SEC' || c === 'SECONDAIRE') wanted.add('SECONDAIRE');
-        else if (c === 'MAT_PRI') { wanted.add('MATERNELLE'); wanted.add('PRIMAIRE'); }
-        else if (c === 'ALL') { wanted.add('MATERNELLE'); wanted.add('PRIMAIRE'); wanted.add('SECONDAIRE'); }
+    // 1) Niveaux STRICTEMENT issus des affectations de direction (RH).
+    const wanted = new Set<string>();
+    for (const a of directorAssignments) {
+      for (const c of SettingsController.expandUnitToLevelCodes(a.schoolLevelCode)) {
+        wanted.add(c);
       }
-      // ⭐ Exigence promoteur : directeur du primaire → bulletins maternelle + primaire
-      if (wanted.has('PRIMAIRE') && !wanted.has('SECONDAIRE')) wanted.add('MATERNELLE');
-      const filtered = levels.filter((l: any) => wanted.has(String(l.code || '').toUpperCase()));
-      if (filtered.length > 0) target = filtered;
+    }
+    let target: Array<{ id: string; code: string | null; name: string | null }> = [];
+    let scopeSource: 'RH_ADMINISTRATION' | 'FICHE_DIRECTEUR' | null = null;
+    if (wanted.size > 0) {
+      const filtered = levels.filter((l: any) =>
+        wanted.has(String(l.code || '').toUpperCase()));
+      if (filtered.length > 0) {
+        target = filtered;
+        scopeSource = 'RH_ADMINISTRATION';
+      }
     }
 
+    // 2) Filet de compatibilité — directeurs historiques sans affectation RH
+    //    (JAMAIS pour un promoteur : sa visibilité exige l'affectation RH).
+    if (target.length === 0 && !isPromoter && staff) {
+      const myName = SettingsController.normalizeName(
+        `${staff.firstName || ''} ${staff.lastName || ''}`);
+      // Fiches rattachées à CE staff — ou fiches sans staffId portant SON
+      // email / SON nom exact (normalisation faite en JS : l'extension
+      // PostgreSQL unaccent n'est pas garantie sur tous les environnements).
+      const candidatFiches: any = await this.prisma.$queryRawUnsafe(
+        `SELECT sd."schoolLevelId", sd."staffId", sd."email", sd."fullName"
+         FROM school_directors sd
+         WHERE sd."tenantId" = $1 AND sd."isActive" = true
+           AND (sd."staffId" = $2 OR sd."staffId" IS NULL)`,
+        tenantId, staff.id,
+      ).catch(() => []);
+      const ficheLevelIds: string[] = (candidatFiches || [])
+        .filter((f: any) => {
+          // Fiche liée à MON dossier staff → à moi, toujours.
+          if (String(f?.staffId || '') === String(staff.id)) return true;
+          // Fiche sans dossier staff : rattachée par MON email ou MON nom exact.
+          const fe = String(f?.email || '').toLowerCase().trim();
+          if (email && fe === email) return true;
+          const fn = SettingsController.normalizeName(f?.fullName);
+          if (myName.length >= 6 && fn === myName) return true;
+          return false;
+        })
+        .map((f: any) => f?.schoolLevelId)
+        .filter(Boolean);
+      const uniqueLevelIds = Array.from(new Set(ficheLevelIds));
+      if (uniqueLevelIds.length > 0) {
+        const filtered = levels.filter((l: any) => uniqueLevelIds.includes(l.id));
+        if (filtered.length > 0) {
+          target = filtered;
+          scopeSource = 'FICHE_DIRECTEUR';
+        }
+      }
+    }
+
+    const isDirector = target.length > 0;
     const displayName = staff
       ? `${staff.firstName || ''} ${staff.lastName || ''}`.trim()
       : `${user?.firstName || ''} ${user?.lastName || ''}`.trim();
 
-    return { staff, assignments, isPromoter, isDirector, levels, target, displayName };
+    return {
+      staff, assignments, isPromoter, isDirector, levels, target,
+      scopeSource, displayName,
+      directorAssignments,
+    };
   }
 
   /** GET settings/director-signature — signature actuelle + périmètre. */
@@ -250,10 +339,18 @@ export class SettingsController {
     }
     return {
       signatureDataUrl,
-      hasDirectorProfile: scope.isPromoter || scope.isDirector,
+      // ⭐ Strict : true UNIQUEMENT si des niveaux dirigés ont été résolus
+      // (affectation RH → Administration, ou fiche directeur historique pour
+      // un non-promoteur). Un promoteur NON assigné directeur est masqué.
+      hasDirectorProfile: scope.target.length > 0,
       isPromoter: scope.isPromoter,
       isDirector: scope.isDirector,
-      adminRole: scope.assignments?.[0]?.adminRole ?? user?.role ?? null,
+      // D'où vient le périmètre : affectation RH (Administration) ou fiche
+      // directeur historique — l'UI s'en sert pour expliquer la source.
+      scopeSource: scope.scopeSource,
+      adminRole:
+        scope.directorAssignments?.[0]?.adminRole ??
+        scope.assignments?.[0]?.adminRole ?? user?.role ?? null,
       holderName: scope.displayName,
       targetLevels: scope.target.map((l: any) => ({ id: l.id, code: l.code, name: l.name })),
     };
@@ -334,9 +431,12 @@ export class SettingsController {
     this.logger.log(
       `[director-signature] Signature de direction enregistrée pour ${scope.displayName} (${tid}) — ${written} lignes school_directors, niveaux : ${scope.target.map((l: any) => l.code).join(', ')}`,
     );
+    const levelsLabel = scope.target.map((l: any) => l.name || l.code).join(' et ');
     return {
       success: true,
-      message: `Signature enregistrée — elle sera apposée automatiquement sur les bulletins ${scope.isPromoter ? 'de TOUS les élèves (tous niveaux)' : `des élèves ${scope.target.map((l: any) => l.name || l.code).join(' et ')}`}.`,
+      // ⭐ Périmètre STRICT : les niveaux de l'affectation de direction
+      // (RH → Administration) — jamais « tous les niveaux » par défaut.
+      message: `Signature enregistrée — elle sera apposée automatiquement sur les bulletins des élèves ${levelsLabel}.`,
       targetLevels: scope.target.map((l: any) => ({ id: l.id, code: l.code, name: l.name })),
     };
   }

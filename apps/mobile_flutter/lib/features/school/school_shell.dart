@@ -30,6 +30,7 @@ import 'mypresence/mypresence_screen.dart';
 import 'portal/portal_home.dart';
 import 'shop/shop_screen.dart';
 import 'settings/settings_screen.dart';
+import 'settings/staff_signature_screen.dart';
 import 'pedagogy/pedagogy_screen.dart';
 import 'students/students_screen.dart';
 
@@ -282,7 +283,38 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
       case '/app/cms':
         return const CmsModuleScreen();
       case '/app/settings':
+      case '/app/director/settings': // ⭐ portail directeur — même module
         return const SettingsModuleScreen();
+      // ⭐ Parité web 2026-12-08 — modules Paramètres « Ma signature » des
+      //    portails métier (/app/<portail>/settings côté web).
+      case '/app/secretaire/settings':
+        return const StaffSignatureModuleScreen(
+          roleLabel: 'de secrétaire',
+          applicationHint: 'sur les documents administratifs du secrétariat',
+        );
+      case '/app/secretaire-comptable/settings':
+        return const StaffSignatureModuleScreen(
+          roleLabel: 'de secrétaire-comptable',
+          applicationHint:
+              'sur les reçus de paiement et les reçus d\'achat Academia Shop',
+        );
+      case '/app/comptable/settings':
+        return const StaffSignatureModuleScreen(
+          roleLabel: 'de comptable',
+          applicationHint:
+              'sur les reçus de paiement et les reçus d\'achat Academia Shop',
+        );
+      case '/app/surveillant/settings':
+        return const StaffSignatureModuleScreen(
+          roleLabel: 'de surveillant',
+          applicationHint: 'sur les documents officiels de la surveillance',
+        );
+      case '/app/censeur/settings':
+        return const StaffSignatureModuleScreen(
+          roleLabel: 'de censeur',
+          applicationHint:
+              'sur les documents officiels de la surveillance pédagogique',
+        );
       case '/app/censeur':
         return const CenseurModuleScreen();
       case '/app/canteen':

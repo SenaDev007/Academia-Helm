@@ -2,21 +2,18 @@
 
 /**
  * ============================================================================
- * DIRECTOR SIGNATURE CARD — MA SIGNATURE DE DIRECTION (⭐ 2026-12-07)
+ * DIRECTOR SIGNATURE CARD — MA SIGNATURE DE DIRECTION (Paramètres → Identité)
  * ============================================================================
- * Retour promoteur — même mécanique que « Ma signature numérique » du portail
- * enseignant, mais pour le DIRECTEUR / la DIRECTRICE, visible dans
- * Paramètres → Identité :
- *   - Le directeur dessine sa signature UNE FOIS ici ;
- *   - Elle est enregistrée dans school_directors (signatureDataUrl) pour
- *     TOUS les niveaux de son périmètre, résolu depuis SON compte :
- *       · Directeur du PRIMAIRE → bulletins MATERNELLE + PRIMAIRE ;
- *       · Directeur du SECONDAIRE → bulletins SECONDAIRE ;
- *       · PROMOTEUR → tous les niveaux de l'école.
- *   - Elle est ensuite apposée AUTOMATIQUEMENT sur les bulletins de tous les
- *     élèves du périmètre (PDF + interface) — bulletins.controller lit déjà
- *     school_directors.signatureDataUrl en priorité, donc aucun autre
- *     changement n'est nécessaire dans la chaîne des bulletins.
+ * ⭐ RÈGLE 2026-12-09 (retour promoteur — source de vérité RH) : la carte ne
+ * s'affiche QUE si le compte a été ASSIGNÉ au poste de directeur dans le
+ * module RH → onglet Administration (affectations actives), et le périmètre
+ * est STRICTEMENT limité au(x) niveau(x) de cette affectation (maternelle,
+ * primaire, secondaire) — jamais « tous les niveaux » par défaut.
+ * Exemple : autre directeur en maternelle + primaire, promoteur directeur
+ * uniquement au secondaire → la signature ne s'appose QUE sur le secondaire.
+ *
+ * La visibilité et le périmètre viennent de l'API (hasDirectorProfile +
+ * targetLevels) — plus aucune décision de rôle côté client.
  *
  * Endpoint : /api/settings/director-signature (GET/POST/DELETE, BFF → Nest).
  * ============================================================================
@@ -24,51 +21,40 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { SignatureCanvas } from '@/components/ui/SignatureCanvas';
-import { useAppSession } from '@/contexts/AppSessionContext';
 import * as settingsService from '@/services/settings.service';
 import {
   Loader2, PenTool, CheckCircle2, Trash2, Info, Save, ShieldCheck,
 } from 'lucide-react';
 
-/** Rôles qui voient la carte signature de direction. */
-const DIRECTOR_SIGNATURE_ROLES = [
-  'PROMOTER', 'PROMOTEUR', 'SCHOOL_OWNER', 'SUPER_DIRECTOR', 'admin',
-  'DIRECTOR', 'DIRECTEUR', 'DIRECTEUR_GENERAL', 'DIRECTEUR_ETABLISSEMENT',
-  'DIRECTEUR_ADJOINT', 'PROVISEUR',
-  'DIRECTEUR_MATERNELLE', 'DIRECTEUR_PRIMAIRE', 'DIRECTEUR_SECONDAIRE', 'DIRECTEUR_MAT_PRI',
-];
-
 export default function DirectorSignatureCard() {
-  const { user, tenant } = useAppSession() as any;
-  const effectiveTenantId = tenant?.id as string | undefined;
-  const userRole = String((user as any)?.role || '').toUpperCase();
-  const userRoleBase = userRole.replace(/_(MAT_PRI|MATERNELLE|PRIMAIRE|SECONDAIRE|MAT|PRI|SEC|GEN|EN)$/, '');
-  const visible =
-    DIRECTOR_SIGNATURE_ROLES.includes(userRole) || DIRECTOR_SIGNATURE_ROLES.includes(userRoleBase);
-
   const [savedSignature, setSavedSignature] = useState<string | null>(null);
   const [drawing, setDrawing] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [hasDirectorProfile, setHasDirectorProfile] = useState(true);
+  const [hasDirectorProfile, setHasDirectorProfile] = useState(false);
+  const [scopeSource, setScopeSource] = useState<string | null>(null);
   const [targetLevels, setTargetLevels] = useState<settingsService.DirectorSignatureLevel[]>([]);
-  const [isPromoter, setIsPromoter] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const loadSignature = useCallback(async () => {
-    if (!visible) { setLoading(false); return; }
+    setLoading(true);
     try {
-      const data: any = await settingsService.getDirectorSignature(effectiveTenantId);
+      const data: any = await settingsService.getDirectorSignature();
       setSavedSignature(data?.signatureUrl ?? data?.signatureDataUrl ?? null);
-      if (typeof data?.hasDirectorProfile === 'boolean') setHasDirectorProfile(data.hasDirectorProfile);
+      // ⭐ Visibilité STRICTE — l'API ne renvoie hasDirectorProfile=true que
+      // si des niveaux dirigés ont été résolus (affectation RH → Administration
+      // ou fiche directeur historique). Un promoteur non assigné est masqué.
+      setHasDirectorProfile(data?.hasDirectorProfile === true);
+      setScopeSource(typeof data?.scopeSource === 'string' ? data.scopeSource : null);
       setTargetLevels(Array.isArray(data?.targetLevels) ? data.targetLevels : []);
-      setIsPromoter(!!data?.isPromoter);
     } catch {
       setSavedSignature(null);
+      setHasDirectorProfile(false);
+      setTargetLevels([]);
     } finally {
       setLoading(false);
     }
-  }, [visible, effectiveTenantId]);
+  }, []);
 
   useEffect(() => { loadSignature(); }, [loadSignature]);
 
@@ -80,17 +66,17 @@ export default function DirectorSignatureCard() {
     setSaving(true);
     setFeedback(null);
     try {
-      const res: any = await settingsService.saveDirectorSignature(drawing, effectiveTenantId);
+      const res: any = await settingsService.saveDirectorSignature(drawing);
       setSavedSignature(drawing);
       setDrawing(null);
       const levels: settingsService.DirectorSignatureLevel[] = res?.targetLevels ?? targetLevels;
       const levelsLabel = levels.length
         ? levels.map((l) => l.name || l.code).filter(Boolean).join(' et ')
-        : 'tous les niveaux';
+        : 'vos niveaux dirigés';
       setFeedback({
         ok: true,
         msg: res?.message ||
-          `Signature enregistrée — elle sera apposée automatiquement sur les bulletins ${isPromoter ? 'de TOUS les élèves (tous niveaux)' : `des élèves ${levelsLabel}`}.`,
+          `Signature enregistrée — elle sera apposée automatiquement sur les bulletins des élèves ${levelsLabel}.`,
       });
     } catch (e: any) {
       setFeedback({ ok: false, msg: e?.message || "Erreur lors de l'enregistrement." });
@@ -103,7 +89,7 @@ export default function DirectorSignatureCard() {
     setSaving(true);
     setFeedback(null);
     try {
-      await settingsService.deleteDirectorSignature(effectiveTenantId);
+      await settingsService.deleteDirectorSignature();
       setSavedSignature(null);
       setDrawing(null);
       setFeedback({ ok: true, msg: "Signature supprimée — redessinez-la pour réactiver l'apposition automatique." });
@@ -114,11 +100,14 @@ export default function DirectorSignatureCard() {
     }
   };
 
-  if (!visible) return null;
+  // ⭐ Masquage STRICT : tant que l'API n'a pas confirmé des niveaux dirigés
+  // (affectation de directeur dans RH → Administration), la carte n'est pas
+  // rendue du tout — y compris pendant le chargement (aucun flash).
+  if (loading || !hasDirectorProfile) return null;
 
   const levelsLabel = targetLevels.length
     ? targetLevels.map((l) => l.name || l.code).filter(Boolean).join(' et ')
-    : 'tous les niveaux';
+    : 'vos niveaux dirigés';
 
   return (
     <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
@@ -136,8 +125,8 @@ export default function DirectorSignatureCard() {
             )}
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Dessinée une fois ici, apposée automatiquement sur les bulletins de tous les élèves
-            {isPromoter ? ' de TOUS les niveaux' : ` ${levelsLabel}`}.
+            Dessinée une fois ici, apposée automatiquement sur les bulletins des élèves
+            {' '}{levelsLabel} — selon l&apos;affectation de votre poste de direction.
           </p>
         </div>
         {savedSignature && (
@@ -155,30 +144,34 @@ export default function DirectorSignatureCard() {
       <div className="flex items-start gap-3 p-3 rounded-xl border border-blue-100 bg-blue-50/60">
         <Info className="w-4 h-4 text-blue-700 mt-0.5 shrink-0" />
         <p className="text-xs text-slate-600 leading-relaxed">
-          Votre signature est liée à votre poste de direction et enregistrée en votre nom.
-          Le système l&apos;appose automatiquement dans la zone « Chef d&apos;établissement »
-          des <span className="font-semibold text-slate-800">bulletins de tous les élèves</span> de votre
-          périmètre (bulletins d&apos;évaluation, trimestriels et annuels), dans l&apos;interface
-          comme sur le PDF — plus besoin de signer manuellement bulletin par bulletin.
+          Votre signature est liée à votre poste de directeur affecté dans le module{' '}
+          <span className="font-semibold text-slate-800">RH → onglet Administration</span>, et
+          enregistrée en votre nom. Le système l&apos;appose automatiquement dans la zone
+          « Chef d&apos;établissement » des bulletins des élèves de{' '}
+          <span className="font-semibold text-slate-800">vos niveaux dirigés</span>{' '}
+          (bulletins d&apos;évaluation, trimestriels et annuels), dans l&apos;interface comme sur
+          le PDF — sans déborder sur les niveaux dirigés par d&apos;autres directeurs.
         </p>
       </div>
 
-      {loading ? (
-        <div className="flex items-center justify-center py-8 text-slate-400">
-          <Loader2 className="w-5 h-5 animate-spin mr-2" /> Chargement…
-        </div>
-      ) : !hasDirectorProfile ? (
+      {loading ? null : !hasDirectorProfile ? (
         <div className="py-6 text-center text-sm text-slate-500">
           Aucun poste de direction n&apos;est détecté pour ce compte — la signature de direction
-          est réservée au directeur / à la directrice de l&apos;école.
+          apparaît dès qu&apos;un poste de directeur a été affecté dans le module RH →
+          onglet Administration.
         </div>
       ) : (
         <>
-          {/* Périmètre */}
+          {/* Périmètre STRICT — niveaux de l&apos;affectation RH */}
           <div className="flex items-center gap-2 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
             <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
             Périmètre d&apos;apposition automatique :{' '}
-            <span className="font-bold">{isPromoter ? 'Tous les niveaux (promoteur)' : levelsLabel}</span>
+            <span className="font-bold">{levelsLabel}</span>
+            {scopeSource === 'RH_ADMINISTRATION' && (
+              <span className="ml-auto text-[10px] font-semibold text-emerald-600">
+                Affectation RH → Administration
+              </span>
+            )}
           </div>
 
           {/* Signature enregistrée */}

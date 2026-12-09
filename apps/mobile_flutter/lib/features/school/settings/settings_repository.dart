@@ -175,11 +175,32 @@ class SettingsRepository {
   Future<Map<String, dynamic>?> directorSignature() async =>
       _asMap(await _getRaw('/settings/director-signature'));
 
+  /// POST /settings/director-signature — enregistrer la signature (le backend
+  /// n'expose QUE POST : le PUT historique renvoyait une erreur 404/405).
   Future<bool> saveDirectorSignature(Map<String, dynamic> body) =>
-      _action(() => _dio.put<dynamic>('/settings/director-signature', data: body));
+      _action(() => _dio.post<dynamic>('/settings/director-signature', data: body));
 
   Future<bool> deleteDirectorSignature() =>
       _action(() => _dio.delete<dynamic>('/settings/director-signature'));
+
+  // ── Ma signature « métier » (self-service /hr/my-signature) ───────────────
+  // ⭐ Parité web 2026-12-08 : chaque métier de l'administration (secrétaire,
+  // secrétaire-comptable, comptable, surveillant, censeur…) enregistre SA
+  // signature UNE FOIS dans SON module Paramètres (/app/<portail>/settings
+  // côté web) — staff.signatureDataUrl, apposée automatiquement sur les
+  // documents officiels du métier (reçus Finance, reçus Shop, PV…).
+
+  /// GET /hr/my-signature — état de la signature du staff connecté.
+  Future<Map<String, dynamic>?> mySignature() async =>
+      _asMap(await _getRaw('/hr/my-signature'));
+
+  /// POST /hr/my-signature — enregistrer / remplacer la signature.
+  Future<bool> saveMySignature(Map<String, dynamic> body) =>
+      _action(() => _dio.post<dynamic>('/hr/my-signature', data: body));
+
+  /// DELETE /hr/my-signature — supprimer la signature.
+  Future<bool> deleteMySignature() =>
+      _action(() => _dio.delete<dynamic>('/hr/my-signature'));
 
   // ── Modules (feature flags) ───────────────────────────────────────────────
 

@@ -55,6 +55,40 @@ class SettingsModuleScreen extends ConsumerStatefulWidget {
 
 class _SettingsModuleScreenState extends ConsumerState<SettingsModuleScreen> {
   String _activeTab = 'identity';
+  // ⭐ Onglet « Ma signature de directeur » visible UNIQUEMENT si le compte
+  // a été assigné directeur via le module RH → onglet Administration.
+  bool? _directorSignatureAllowed;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveDirectorSignatureScope();
+  }
+
+  Future<void> _resolveDirectorSignatureScope() async {
+    try {
+      final SettingsRepository repo = SettingsRepository(
+          ref.read(apiClientProvider).dio);
+      final Map<String, dynamic>? scope = await repo.directorSignature();
+      if (!mounted) return;
+      final List<dynamic> levels =
+          (scope?['targetLevels'] as List<dynamic>?) ?? const <dynamic>[];
+      setState(() {
+        _directorSignatureAllowed = scope?['hasDirectorProfile'] == true &&
+            levels.isNotEmpty;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _directorSignatureAllowed = false);
+    }
+  }
+
+  /// Onglets visibles — l'onglet signature n'entre que pour un directeur
+  /// affecté (RH → Administration), comme la tab web conditionnelle.
+  List<({String id, String label, IconData icon})> get _visibleTabs =>
+      kSettingsTabs
+          .where((({String id, String label, IconData icon}) t) =>
+              t.id != 'director-signature' || _directorSignatureAllowed == true)
+          .toList();
 
   @override
   Widget build(BuildContext context) {
@@ -87,7 +121,11 @@ class _SettingsModuleScreenState extends ConsumerState<SettingsModuleScreen> {
         const SizedBox(height: 12),
 
         // ── Barre d'onglets scrollable (labels exacts web) ──
-        _TabBar(active: _activeTab, onSelect: (String id) => setState(() => _activeTab = id)),
+        _TabBar(
+          tabs: _visibleTabs,
+          active: _activeTab,
+          onSelect: (String id) => setState(() => _activeTab = id),
+        ),
         const SizedBox(height: 12),
 
         // ── Contenu ──
@@ -101,8 +139,13 @@ class _SettingsModuleScreenState extends ConsumerState<SettingsModuleScreen> {
 // Barre d'onglets — chips scrollables (même style que le module Examens).
 // ─────────────────────────────────────────────────────────────────────────────
 class _TabBar extends StatelessWidget {
-  const _TabBar({required this.active, required this.onSelect});
+  const _TabBar({
+    required this.tabs,
+    required this.active,
+    required this.onSelect,
+  });
 
+  final List<({String id, String label, IconData icon})> tabs;
   final String active;
   final ValueChanged<String> onSelect;
 
@@ -113,10 +156,10 @@ class _TabBar extends StatelessWidget {
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: kSettingsTabs.length,
+        itemCount: tabs.length,
         separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (BuildContext context, int i) {
-          final ({String id, String label, IconData icon}) tab = kSettingsTabs[i];
+          final ({String id, String label, IconData icon}) tab = tabs[i];
           final bool isActive = tab.id == active;
           return Material(
             color: isActive ? HelmPalette.navySite : Colors.white,
@@ -568,6 +611,14 @@ class _SettingsIdentityTabState extends ConsumerState<SettingsIdentityTab> {
             ],
           ),
         ),
+        const SizedBox(height: 12),
+
+        // ── Ma signature de direction (PARITÉ WEB : carte de l'onglet
+        //    Identité) — visible UNIQUEMENT si le compte est assigné directeur
+        //    via le module RH → onglet Administration, périmètre STRICTEMENT
+        //    limité aux niveaux de cette affectation (maternelle / primaire /
+        //    secondaire). Invisible (SizedBox.shrink) sinon. ──
+        const DirectorSignatureSection(hideWhenNotAllowed: true),
         const SizedBox(height: 12),
 
         // ── 1. Informations Légales ──

@@ -43,7 +43,7 @@ const List<SchoolModule> _kDirecteurModules = <SchoolModule>[
   SchoolModule('Personnel, RH & Paie', '/app/hr', Icons.manage_accounts),
   SchoolModule('Helm Connect', '/app/communication', Icons.chat_bubble_outline),
   SchoolModule('Patronats & Examens fédérés', '/app/federis', Icons.hub),
-  SchoolModule('Paramètres', '/app/settings', Icons.settings_outlined),
+  SchoolModule('Paramètres', '/app/director/settings', Icons.settings_outlined),
   SchoolModule('Cantine', '/app/canteen', Icons.restaurant_outlined),
   SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined),
   SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
@@ -67,6 +67,8 @@ const List<SchoolModule> _kSecretaireModules = <SchoolModule>[
   SchoolModule('Transport', '/app/transport', Icons.directions_bus),
   SchoolModule('EduCast', '/app/educast', Icons.play_circle_outline),
   SchoolModule('Infirmerie', '/app/infirmary', Icons.medical_services_outlined),
+  // ⭐ Parité web 2026-12-08 : module Paramètres « Ma signature de secrétaire »
+  SchoolModule('Paramètres', '/app/secretaire/settings', Icons.settings_outlined),
 ];
 
 const List<SchoolModule> _kSecComptableModules = <SchoolModule>[
@@ -85,6 +87,8 @@ const List<SchoolModule> _kSecComptableModules = <SchoolModule>[
   SchoolModule('Transport', '/app/transport', Icons.directions_bus),
   SchoolModule('EduCast', '/app/educast', Icons.play_circle_outline),
   SchoolModule('Infirmerie', '/app/infirmary', Icons.medical_services_outlined),
+  // ⭐ Parité web : Paramètres « Ma signature de secrétaire-comptable » (reçus)
+  SchoolModule('Paramètres', '/app/secretaire-comptable/settings', Icons.settings_outlined),
 ];
 
 const List<SchoolModule> _kComptableModules = <SchoolModule>[
@@ -97,6 +101,8 @@ const List<SchoolModule> _kComptableModules = <SchoolModule>[
   SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined),
   SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
   SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
+  // ⭐ Parité web : Paramètres « Ma signature de comptable » (reçus)
+  SchoolModule('Paramètres', '/app/comptable/settings', Icons.settings_outlined),
 ];
 
 const List<SchoolModule> _kSurveillantModules = <SchoolModule>[
@@ -110,6 +116,8 @@ const List<SchoolModule> _kSurveillantModules = <SchoolModule>[
   SchoolModule('Helm Connect', '/app/communication', Icons.chat_bubble_outline),
   SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
   SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
+  // ⭐ Parité web : Paramètres « Ma signature de surveillant »
+  SchoolModule('Paramètres', '/app/surveillant/settings', Icons.settings_outlined),
 ];
 
 const List<SchoolModule> _kCenseurModules = <SchoolModule>[
@@ -119,6 +127,8 @@ const List<SchoolModule> _kCenseurModules = <SchoolModule>[
   SchoolModule('Vie Scolaire', '/app/discipline', Icons.shield, secondaryOnly: true),
   SchoolModule('Élèves & Scolarité', '/app/students', Icons.groups),
   SchoolModule('Helm Connect', '/app/communication', Icons.chat_bubble_outline),
+  // ⭐ Parité web : Paramètres « Ma signature de censeur » (PV, conseils…)
+  SchoolModule('Paramètres', '/app/censeur/settings', Icons.settings_outlined),
 ];
 
 /// Modules du shell école pour un rôle donné.

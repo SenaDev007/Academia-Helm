@@ -198,19 +198,24 @@ export default function DirectorSignatureSettings({
   }
 
   if (notDirector || !state) {
-    if (forceVisible) {
-      return (
-        <div className="p-4 rounded-lg border border-amber-200 bg-amber-50 text-sm text-amber-800 flex items-start gap-2">
-          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
-          <div>
-            Aucun niveau scolaire dirigé n&apos;a été trouvé pour votre compte — la
-            signature ne peut pas être rattachée. Contactez le promoteur pour
-            vérifier votre affectation de directeur.
-          </div>
+    // ⭐ RÈGLE 2026-12-09 : la signature est liée à l'affectation du poste de
+    // directeur dans le module RH → onglet Administration. Plutôt qu'une
+    // disparition silencieuse (retour promoteur : « la zone ne s'affiche
+    // toujours pas »), on explique TOUJOURS pourquoi la zone est vide.
+    return (
+      <div className="p-4 rounded-lg border border-amber-200 bg-amber-50 text-sm text-amber-800 flex items-start gap-2">
+        <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+        <div>
+          <p className="font-semibold mb-1">Aucun niveau scolaire dirigé n&apos;a été trouvé pour votre compte</p>
+          <p className="text-xs leading-relaxed">
+            La signature de direction est rattachée au poste de directeur affecté dans le
+            module <strong>RH → onglet Administration</strong>. Elle apparaît ici dès qu&apos;un
+            poste de directeur (maternelle, primaire ou secondaire) a été affecté à votre
+            compte — la zone est alors limitée aux niveaux de cette affectation.
+          </p>
         </div>
-      );
-    }
-    return null;
+      </div>
+    );
   }
 
   const current = state.signatureDataUrl;

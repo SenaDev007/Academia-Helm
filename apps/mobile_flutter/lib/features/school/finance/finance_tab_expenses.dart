@@ -123,6 +123,38 @@ class _Repo {
     }
   }
 
+  /// PATCH /finance/expenses-v2/:id/approve — web : bouton Approuver
+  /// (confirmDialog.warning « ne pourra plus être modifiée »).
+  Future<void> approve(String id) async {
+    try {
+      await _dio.patch<dynamic>('/finance/expenses-v2/$id/approve');
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  /// PATCH /finance/expenses-v2/:id/reject — web : modal motif obligatoire.
+  Future<void> reject(String id, String rejectReason) async {
+    try {
+      await _dio.patch<dynamic>(
+        '/finance/expenses-v2/$id/reject',
+        data: <String, dynamic>{'rejectReason': rejectReason},
+      );
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  /// DELETE /finance/expenses-v2/:id — web : bouton Supprimer
+  /// (confirmDialog.danger « définitivement supprimée »).
+  Future<void> delete(String id) async {
+    try {
+      await _dio.delete<dynamic>('/finance/expenses-v2/$id');
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
   /// Année académique active de secours (session sans année enrichie).
   Future<String?> currentYearId() async {
     final Map<String, dynamic>? data = await _get('/academic-years/current');
@@ -230,6 +262,139 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
             e.description.toLowerCase().contains(q) ||
             e.category.toLowerCase().contains(q))
         .toList();
+  }
+
+  // ── Actions dépense (parité web page /app/finance/expenses) ──
+
+  /// PATCH …/approve — web : confirmDialog.warning puis toast succès.
+  Future<void> _approveExpense(FinanceExpensesExpense exp) async {
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Approuver la dépense',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+        content: const Text(
+          'Cette dépense sera approuvée et ne pourra plus être modifiée.',
+          style: TextStyle(fontSize: 12.5),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+                backgroundColor: _kEmerald600),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Approuver'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _repo.approve(exp.id);
+      if (!mounted) return;
+      _toast('Dépense approuvée');
+      await _load();
+    } catch (e) {
+      if (mounted) _toast('Erreur lors de l\'approbation : $e', error: true);
+    }
+  }
+
+  /// PATCH …/reject — web : modal avec motif OBLIGATOIRE.
+  Future<void> _rejectExpense(FinanceExpensesExpense exp) async {
+    final TextEditingController reasonCtrl = TextEditingController();
+    final String? reason = await showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Rejeter la dépense',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(exp.description,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: _kSlate500)),
+            const SizedBox(height: 10),
+            TextField(
+              controller: reasonCtrl,
+              maxLines: 3,
+              autofocus: true,
+              decoration: const InputDecoration(
+                hintText: 'Motif du rejet (obligatoire)…',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: _kRose600),
+            onPressed: () => Navigator.of(ctx)
+                .pop(reasonCtrl.text.trim().isEmpty ? null : reasonCtrl.text.trim()),
+            child: const Text('Rejeter'),
+          ),
+        ],
+      ),
+    );
+    if (reason == null) return;
+    try {
+      await _repo.reject(exp.id, reason);
+      if (!mounted) return;
+      _toast('Dépense rejetée');
+      await _load();
+    } catch (e) {
+      if (mounted) _toast('Erreur lors du rejet : $e', error: true);
+    }
+  }
+
+  /// DELETE /finance/expenses-v2/:id — web : confirmDialog.danger.
+  Future<void> _deleteExpense(FinanceExpensesExpense exp) async {
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Supprimer la dépense',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+        content: const Text(
+          'Cette dépense sera définitivement supprimée.',
+          style: TextStyle(fontSize: 12.5),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: _kRose600),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Supprimer'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _repo.delete(exp.id);
+      if (!mounted) return;
+      _toast('Dépense supprimée');
+      await _load();
+    } catch (e) {
+      if (mounted) _toast('Erreur lors de la suppression : $e', error: true);
+    }
   }
 
   Future<void> _openCreationSheet() async {
@@ -391,9 +556,13 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
       statusIcon = Icons.check_circle_outline;
       statusLabel = 'Payé';
     } else if (exp.status == 'APPROVED') {
-      statusColor = _kBlue600;
-      statusIcon = Icons.schedule;
+      statusColor = _kEmerald600;
+      statusIcon = Icons.check;
       statusLabel = 'Approuvé';
+    } else if (exp.status == 'REJECTED') {
+      statusColor = _kRose600;
+      statusIcon = Icons.cancel_outlined;
+      statusLabel = 'Rejeté';
     } else {
       statusColor = _kAmber600;
       statusIcon = Icons.error_outline;
@@ -401,98 +570,156 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
     }
     return HelmCard(
       padding: const EdgeInsets.all(14),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: _kRose50,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Icon(Icons.trending_down, size: 20, color: _kRose600),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  exp.description,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 13.5,
-                    color: _kSlate900,
-                  ),
+          Row(
+            children: <Widget>[
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: _kRose50,
+                  borderRadius: BorderRadius.circular(12),
                 ),
-                const SizedBox(height: 5),
-                Row(
+                child: const Icon(Icons.trending_down, size: 20, color: _kRose600),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: _kSlate100,
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                      child: Text(
-                        _categoryLabel(exp.category).toUpperCase(),
-                        style: const TextStyle(
-                          fontSize: 9,
-                          fontWeight: FontWeight.w800,
-                          color: _kSlate500,
-                          letterSpacing: 1.2,
-                        ),
+                    Text(
+                      exp.description,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                        color: _kSlate900,
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        exp.date,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: _kSlate400,
-                          fontWeight: FontWeight.w600,
+                    const SizedBox(height: 5),
+                    Row(
+                      children: <Widget>[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: _kSlate100,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            _categoryLabel(exp.category).toUpperCase(),
+                            style: const TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w800,
+                              color: _kSlate500,
+                              letterSpacing: 1.2,
+                            ),
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            exp.date,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: _kSlate400,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: <Widget>[
-              Text(
-                _money(exp.amount),
-                style: const TextStyle(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w900,
-                  color: _kSlate900,
-                ),
               ),
-              const SizedBox(height: 4),
-              Row(
+              const SizedBox(width: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: <Widget>[
-                  Icon(statusIcon, size: 11, color: statusColor),
-                  const SizedBox(width: 3),
                   Text(
-                    statusLabel,
-                    style: TextStyle(
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w800,
-                      color: statusColor,
+                    _money(exp.amount),
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w900,
+                      color: _kSlate900,
                     ),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: <Widget>[
+                      Icon(statusIcon, size: 11, color: statusColor),
+                      const SizedBox(width: 3),
+                      Text(
+                        statusLabel,
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          color: statusColor,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
             ],
           ),
+          // ── Actions (web : icônes Approuver / Rejeter / Supprimer sur les
+          //    dépenses PENDING — détails sur toutes) ──
+          if (exp.status == 'PENDING') ...<Widget>[
+            const Divider(height: 16, color: _kSlate100),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: _kEmerald600,
+                      side: const BorderSide(color: _kEmerald600),
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                    ),
+                    onPressed: () => _approveExpense(exp),
+                    icon: const Icon(Icons.check_circle_outline, size: 15),
+                    label: const Text('Approuver',
+                        style: TextStyle(
+                            fontSize: 11, fontWeight: FontWeight.w700)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: _kAmber600,
+                      side: const BorderSide(color: _kAmber600),
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                    ),
+                    onPressed: () => _rejectExpense(exp),
+                    icon: const Icon(Icons.cancel_outlined, size: 15),
+                    label: const Text('Rejeter',
+                        style: TextStyle(
+                            fontSize: 11, fontWeight: FontWeight.w700)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: _kRose600,
+                      side: const BorderSide(color: _kRose600),
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                    ),
+                    onPressed: () => _deleteExpense(exp),
+                    icon: const Icon(Icons.delete_outline, size: 15),
+                    label: const Text('Supprimer',
+                        style: TextStyle(
+                            fontSize: 11, fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

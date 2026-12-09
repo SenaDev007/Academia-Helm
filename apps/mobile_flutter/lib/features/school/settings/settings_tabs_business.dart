@@ -342,28 +342,66 @@ class _SettingsGroupTabState extends ConsumerState<SettingsGroupTab> {
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ONGLET 6 — MA SIGNATURE DE DIRECTEUR (pad de dessin → base64)
-// Le directeur dessine sa signature UNE FOIS ; elle est apposée
-// automatiquement sur les bulletins de son périmètre.
+// ⭐ RÈGLE 2026-12-09 (retour promoteur) : la signature est liée à
+// l'AFFECTATION du poste de directeur faite dans le module RH → onglet
+// Administration. La section n'apparaît QUE si un poste de direction a été
+// assigné, et elle est STRICTEMENT limitée au(x) niveau(x) de cette
+// affectation (maternelle / primaire / secondaire) — jamais « tous les
+// niveaux » par défaut (cas : autre directeur en maternelle+primaire,
+// promoteur directeur uniquement au secondaire).
 // ═══════════════════════════════════════════════════════════════════════════
 
-class SettingsDirectorSignatureTab extends ConsumerStatefulWidget {
+class SettingsDirectorSignatureTab extends StatelessWidget {
   const SettingsDirectorSignatureTab({super.key});
 
   @override
-  ConsumerState<SettingsDirectorSignatureTab> createState() =>
-      _SettingsDirectorSignatureTabState();
+  Widget build(BuildContext context) {
+    return _TabScaffold(
+      children: <Widget>[
+        const SettingsNotice(
+          text:
+              'Ma signature de direction : dessinez votre signature UNE FOIS. '
+              'Elle est apposée automatiquement sur les bulletins des élèves des '
+              'niveaux qui vous sont AFFECTÉS dans le module RH → onglet '
+              'Administration — sans déborder sur les niveaux dirigés par '
+              'd\u2019autres directeurs.',
+        ),
+        const SizedBox(height: 12),
+        DirectorSignatureSection(hideWhenNotAllowed: false),
+      ],
+    );
+  }
 }
 
-class _SettingsDirectorSignatureTabState
-    extends ConsumerState<SettingsDirectorSignatureTab> {
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION RÉUTILISABLE — MA SIGNATURE DE DIRECTION
+// Autonome : charge le périmètre depuis GET /settings/director-signature
+// (hasDirectorProfile + targetLevels), affiche les niveaux dirigés, le pad,
+// et enregistre (POST) / supprime (DELETE).
+//   • hideWhenNotAllowed: true  → invisible si aucun poste de direction
+//     assigné (utilisé dans l'onglet Identité, comme la carte web).
+//   • hideWhenNotAllowed: false → bandeau explicatif (onglet dédié).
+// ═══════════════════════════════════════════════════════════════════════════
+
+class DirectorSignatureSection extends ConsumerStatefulWidget {
+  const DirectorSignatureSection({super.key, this.hideWhenNotAllowed = true});
+
+  final bool hideWhenNotAllowed;
+
+  @override
+  ConsumerState<DirectorSignatureSection> createState() =>
+      _DirectorSignatureSectionState();
+}
+
+class _DirectorSignatureSectionState
+    extends ConsumerState<DirectorSignatureSection> {
   SettingsRepository? _repo;
   bool _loading = true;
   bool _saving = false;
-  String? _error;
-  Map<String, dynamic>? _signature;
+  Map<String, dynamic>? _scope;
 
-  final GlobalKey<_SignaturePadState> _padKey =
-      GlobalKey<_SignaturePadState>();
+  final GlobalKey<SignaturePadState> _padKey =
+      GlobalKey<SignaturePadState>();
 
   @override
   void initState() {
@@ -372,27 +410,29 @@ class _SettingsDirectorSignatureTabState
   }
 
   Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    setState(() => _loading = true);
     _repo ??= SettingsRepository(ref.read(apiClientProvider).dio);
-    try {
-      final Map<String, dynamic>? sig = await _repo!.directorSignature();
-      if (!mounted) return;
-      setState(() {
-        _signature = sig;
-        _loading = false;
-      });
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _error = 'Erreur de chargement : $e';
-        });
-      }
-    }
+    final Map<String, dynamic>? scope =
+        await _repo!.directorSignature();
+    if (!mounted) return;
+    setState(() {
+      _scope = scope;
+      _loading = false;
+    });
   }
+
+  List<String> get _levelNames {
+    final List<dynamic> levels =
+        (_scope?['targetLevels'] as List<dynamic>?) ?? const <dynamic>[];
+    return levels
+        .map<String>((dynamic l) =>
+            '${(l as Map<String, dynamic>)['name'] ?? l['code'] ?? ''}')
+        .where((String s) => s.isNotEmpty)
+        .toList();
+  }
+
+  bool get _allowed =>
+      _scope?['hasDirectorProfile'] == true && _levelNames.isNotEmpty;
 
   Future<void> _saveSignature() async {
     final String? dataUrl = await _padKey.currentState?.exportDataUrl();
@@ -410,7 +450,8 @@ class _SettingsDirectorSignatureTabState
     setState(() => _saving = false);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(ok
-          ? 'Signature enregistrée — apposée automatiquement sur vos bulletins'
+          ? 'Signature enregistrée — apposée sur les bulletins de vos niveaux '
+              'dirigés (${_levelNames.join(', ')})'
           : 'Erreur lors de l\u2019enregistrement de la signature'),
       backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
     ));
@@ -432,84 +473,133 @@ class _SettingsDirectorSignatureTabState
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-        children: <Widget>[const ShimmerBox(width: double.infinity, height: 240, radius: 16)],
+      return const ShimmerBox(width: double.infinity, height: 220, radius: 16);
+    }
+    // ⭐ Visibilité STRICTE — le backend ne renvoie hasDirectorProfile=true
+    // que si des niveaux dirigés ont été résolus (affectation RH →
+    // Administration, ou fiche directeur historique hors promoteur).
+    if (!_allowed) {
+      if (widget.hideWhenNotAllowed) return const SizedBox.shrink();
+      return const SettingsNotice(
+        error: true,
+        text:
+            'Aucun poste de direction n\u2019est affecté à votre compte dans le '
+            'module RH → onglet Administration — la signature de direction '
+            'apparaît dès qu\u2019un poste de directeur (maternelle, primaire ou '
+            'secondaire) vous est assigné.',
       );
     }
     final String? existing =
-        _signature?['signatureDataUrl'] ?? _signature?['dataUrl'];
-    return _TabScaffold(
-      onRefresh: _load,
-      children: <Widget>[
-        const SettingsNotice(
-          text:
-              'Ma signature de direction : dessinez votre signature UNE FOIS. '
-              'Elle est apposée automatiquement sur les bulletins de tous les '
-              'élèves de votre périmètre (primaire → maternelle+primaire ; '
-              'secondaire → secondaire ; promoteur → tous les niveaux).',
-        ),
-        const SizedBox(height: 12),
-        HelmCard(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        _scope?['signatureDataUrl'] ?? _scope?['signatureUrl'];
+    final List<String> levelNames = _levelNames;
+    return HelmCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          const SectionHeader(title: 'Ma signature de direction'),
+          // ── Niveaux dirigés (périmètre STRICT de l'affectation RH) ──
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
             children: <Widget>[
-              const SectionHeader(title: 'Pad de signature'),
-              _SignaturePad(key: _padKey, initialDataUrl: existing),
-              const SizedBox(height: 10),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                          backgroundColor: HelmPalette.navySite),
-                      onPressed: _saving ? null : _saveSignature,
-                      icon: _saving
-                          ? const SizedBox(
+              for (final String name in levelNames)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: HelmPalette.navySite.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                        color: HelmPalette.navySite.withValues(alpha: 0.25)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        levelNames.length > 1
+                            ? Icons.merge_type_outlined
+                            : Icons.school_outlined,
+                        size: 13,
+                        color: HelmPalette.navySite,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        name,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: HelmPalette.navy900,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            existing != null && existing.isNotEmpty
+                ? 'Signature active — apposée sur les bulletins de ces niveaux'
+                : 'Aucune signature enregistrée pour ces niveaux',
+            style:
+                const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
+          ),
+          const SizedBox(height: 10),
+          SignaturePad(key: _padKey, initialDataUrl: existing),
+          const SizedBox(height: 10),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                      backgroundColor: HelmPalette.navySite),
+                  onPressed: _saving ? null : _saveSignature,
+                  icon: _saving
+                      ? const SizedBox(
                               width: 14,
                               height: 14,
                               child: CircularProgressIndicator(
                                   strokeWidth: 2, color: Colors.white))
                           : const Icon(Icons.save_outlined, size: 16),
-                      label: const Text('Enregistrer la signature',
-                          style: TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.w700)),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  if (existing != null && existing.isNotEmpty)
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _saving ? null : _deleteSignature,
-                        icon: const Icon(Icons.delete_outline, size: 16),
-                        label: const Text('Supprimer',
-                            style: TextStyle(
-                                fontSize: 12, fontWeight: FontWeight.w700)),
-                      ),
-                    ),
-                ],
+                  label: const Text('Enregistrer la signature',
+                      style: TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
               ),
+              const SizedBox(width: 8),
+              if (existing != null && existing.isNotEmpty)
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _saving ? null : _deleteSignature,
+                    icon: const Icon(Icons.delete_outline, size: 16),
+                    label: const Text('Supprimer',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                ),
             ],
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
 
 /// Pad de dessin de signature → PNG base64 (data URL) — même mécanique que
-/// le canvas web (DirectorSignatureSettings).
-class _SignaturePad extends StatefulWidget {
-  const _SignaturePad({super.key, this.initialDataUrl});
+/// le canvas web (DirectorSignatureSettings / StaffSignatureSettings).
+/// PUBLIC : réutilisé par la section directeur ET par l'écran « Ma signature
+/// de métier » (secrétaire, comptable, surveillant, censeur…).
+class SignaturePad extends StatefulWidget {
+  const SignaturePad({super.key, this.initialDataUrl});
 
   final String? initialDataUrl;
 
   @override
-  State<_SignaturePad> createState() => _SignaturePadState();
+  State<SignaturePad> createState() => SignaturePadState();
 }
 
-class _SignaturePadState extends State<_SignaturePad> {
+class SignaturePadState extends State<SignaturePad> {
   final List<List<Offset>> _strokes = <List<Offset>>[];
   final List<List<Offset>> _undoStack = <List<Offset>>[];
 

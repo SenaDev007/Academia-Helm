@@ -142,7 +142,7 @@ export class HelmConnectFinanceNotificationService {
         day: '2-digit', month: '2-digit', year: 'numeric',
       });
       const amountStr = payload.amount.toLocaleString('fr-FR');
-      const parentName = payload.parentName || 'Parent';
+      const _parentName = payload.parentName || 'Parent'; // (salutation polie — plus de nom brut)
       const studentName = escapeHtml(payload.studentName);
       const schoolName = escapeHtml(payload.schoolName || "l'établissement");
       const balanceLine = payload.balanceLine || '';
@@ -150,7 +150,7 @@ export class HelmConnectFinanceNotificationService {
       const caption = [
         `🧾 <b>Recu de paiement</b>`,
         ``,
-        `Bonjour ${escapeHtml(parentName)},`,
+        `Bonjour Monsieur/Madame,`,  // ⭐ 2026-12-09 formule polie (genre du tuteur non fiable)
         ``,
         `Nous confirmons la reception du paiement pour ${studentName} aupres de ${schoolName}.`,
         ``,
@@ -254,7 +254,7 @@ export class HelmConnectFinanceNotificationService {
         ? `\nℹ️ Conformément à la politique de l'établissement, les paiements sont affectés en priorité aux arriérés des années antérieures (méthode FIFO).\n`
         : '';
 
-      const parentName = payload.parentName ? ` ${payload.parentName}` : '';
+      const _parentName = ''; // (salutation polie — plus de nom brut)
       const feeLabel = payload.feeLabel || 'frais scolaires';
 
       // Mirror the WhatsApp free-text message exactly:
@@ -277,7 +277,7 @@ export class HelmConnectFinanceNotificationService {
       const messageText = [
         `${levelConfig.emoji} <b>${levelConfig.waTitle}</b>`,
         ``,
-        `Bonjour${parentName},`,
+        `Bonjour Monsieur/Madame,`,  // ⭐ 2026-12-09 formule polie (genre du tuteur non fiable)
         ``,
         levelConfig.waBody,
         ``,

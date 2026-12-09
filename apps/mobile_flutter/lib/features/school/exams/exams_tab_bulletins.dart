@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/user_scope.dart';
+import '../../../core/notifications/whatsapp_link.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
@@ -168,6 +170,10 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
         msg = ok
             ? 'Envoi terminé — les bulletins des élèves en règle sont partis aux parents.'
             : 'Envoi impossible — vérifiez la connexion puis réessayez.';
+      } else if (action == 'whatsapp') {
+        setState(() => _busy.remove(wf.classId));
+        await _openWhatsAppSheet(wf);
+        return;
       }
     } finally {
       if (mounted) setState(() => _busy.remove(wf.classId));
@@ -182,6 +188,106 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
     if (ok) {
       await _loadWorkflows();
     }
+  }
+
+  /// ⭐ Feuille « WhatsApp par élève » — parité web (bouton WhatsApp de chaque
+  ///    bulletin) : le backend construit le message « Bonjour Monsieur/Madame »
+  ///    + PDF archivé et renvoie le lien wa.me pré-rempli.
+  Future<void> _openWhatsAppSheet(BulletinWorkflow wf) async {
+    final ExamsRepository repo =
+        _repo ?? ExamsRepository(ref.read(apiClientProvider).dio);
+    final String? year = examsAcademicYearId(ref);
+    final String periodId = _periodId!;
+    if (year == null || year.isEmpty) return;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (BuildContext ctx) => FutureBuilder<List<Map<String, dynamic>>>(
+        future: repo.studentsOfClass(wf.classId, year),
+        builder: (BuildContext bctx, AsyncSnapshot<List<Map<String, dynamic>>> snap) {
+          final List<Map<String, dynamic>> students =
+              snap.data ?? const <Map<String, dynamic>>[];
+          return Container(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(bctx).size.height * 0.78,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    const Icon(Icons.chat_bubble_outline,
+                        size: 18, color: Color(0xFF16A34A)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Envoyer par WhatsApp — ${wf.className}',
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: HelmPalette.navy900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Le message professionnel (« Bonjour Monsieur/Madame ») et le '
+                  'lien du PDF visé sont préparés par le serveur — WhatsApp '
+                  "s'ouvre pré-rempli, cliquez sur « Envoyer ».",
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: HelmPalette.graphite500,
+                    height: 1.35,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Flexible(
+                  child: snap.connectionState == ConnectionState.waiting
+                      ? const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 32),
+                          child: Center(
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      : students.isEmpty
+                          ? const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 24),
+                              child: EmptyState(
+                                message: 'Aucun élève trouvé dans cette classe.',
+                                icon: Icons.person_off_outlined,
+                              ),
+                            )
+                          : ListView.separated(
+                              shrinkWrap: true,
+                              itemCount: students.length,
+                              separatorBuilder: (_, __) => const SizedBox(height: 6),
+                              itemBuilder: (BuildContext itemCtx, int idx) {
+                                final Map<String, dynamic> st = students[idx];
+                                return _StudentWhatsappRow(
+                                  key: ValueKey<String>('${st['id']}'),
+                                  student: st,
+                                  periodId: periodId,
+                                  scopeLang:
+                                      ref.read(userScopeProvider)?.locale ?? 'fr',
+                                  repo: repo,
+                                );
+                              },
+                            ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 
   @override
@@ -285,6 +391,162 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
   }
 }
 
+class _StudentWhatsappRow extends ConsumerStatefulWidget {
+  const _StudentWhatsappRow({
+    super.key,
+    required this.student,
+    required this.periodId,
+    required this.scopeLang,
+    required this.repo,
+  });
+
+  final Map<String, dynamic> student;
+  final String periodId;
+  final String scopeLang;
+  final ExamsRepository repo;
+
+  @override
+  ConsumerState<_StudentWhatsappRow> createState() => _StudentWhatsappRowState();
+}
+
+class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
+  bool _sending = false;
+
+  Future<void> _send() async {
+    setState(() => _sending = true);
+    final Map<String, dynamic>? data = await widget.repo.bulletinWhatsAppLink(<String, dynamic>{
+      'studentId': '${widget.student['id']}',
+      'periodId': widget.periodId,
+      'scopeLang': widget.scopeLang.toUpperCase() == 'EN' ? 'EN' : 'FR',
+    });
+    if (!mounted) return;
+    setState(() => _sending = false);
+    final String? url = data?['url'] as String?;
+    final bool hasPhone = data?['hasPhone'] == true;
+    final String parent = (data?['parentName'] as String?) ?? 'le parent';
+
+    if (data == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text(
+          'Génération impossible — générez d\'abord les bulletins de la classe '
+          '(module Examens → Bulletins), puis réessayez.',
+        ),
+        backgroundColor: HelmPalette.crimson500,
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+    if (!hasPhone || url == null || url.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+          '$parent — aucun numéro de téléphone WhatsApp n\'est renseigné pour '
+          'le tuteur. Ajoutez-le dans Élèves et scolarité > Familles.',
+        ),
+        backgroundColor: HelmPalette.amber,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 5),
+      ));
+      return;
+    }
+    final bool opened = await openExternalLink(url);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(
+        opened
+            ? 'WhatsApp ouvert — message prêt pour $parent, cliquez sur '
+                '« Envoyer » pour transmettre le bulletin (lien PDF inclus).'
+            : 'Impossible d\'ouvrir WhatsApp sur cet appareil.',
+      ),
+      backgroundColor: opened ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+      behavior: SnackBarBehavior.floating,
+      duration: const Duration(seconds: 5),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String name =
+        '${widget.student['firstName'] ?? ''} ${widget.student['lastName'] ?? ''}'
+            .trim();
+    final String matricule = '${widget.student['matricule'] ?? widget.student['studentCode'] ?? ''}';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  name.isEmpty ? 'Élève' : name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: HelmPalette.navy900,
+                  ),
+                ),
+                if (matricule.isNotEmpty && matricule != 'null')
+                  Text(
+                    matricule,
+                    style: const TextStyle(
+                      fontSize: 9,
+                      fontFamily: 'monospace',
+                      color: HelmPalette.graphite500,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Material(
+            color: _sending
+                ? HelmPalette.emerald.withValues(alpha: 0.4)
+                : const Color(0xFF16A34A),
+            borderRadius: BorderRadius.circular(HelmRadius.button),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(HelmRadius.button),
+              onTap: _sending ? null : _send,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                child: _sending
+                    ? const SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                        ),
+                      )
+                    : const Row(
+                        children: <Widget>[
+                          Icon(Icons.chat_bubble_outline,
+                              size: 13, color: Colors.white),
+                          SizedBox(width: 5),
+                          Text(
+                            'WhatsApp',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _BulletinClassCard extends StatelessWidget {
   const _BulletinClassCard({
     required this.className,
@@ -318,6 +580,10 @@ class _BulletinClassCard extends StatelessWidget {
     }
     if (status == 'TEACHER_SIGNED' || status == 'TEACHER_RETURNED') {
       actions.add(('send', 'Envoyer aux parents', Icons.outgoing_mail, true));
+    }
+    // ⭐ WhatsApp par élève — dès que des bulletins existent (parité web).
+    if (wf != null && wf.total > 0 && status != 'NONE' && status != 'DRAFT') {
+      actions.add(('whatsapp', 'WhatsApp par élève', Icons.chat_bubble_outline, false));
     }
 
     return Container(

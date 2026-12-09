@@ -1057,6 +1057,12 @@ export class AuthService {
    *   1. Ne touche pas aux comptes déjà promoteur ni aux rôles plateforme ;
    *   2. Cherche une affectation admin PROMOTEUR/PROMOTER/SCHOOL_OWNER active
    *      liée au compte (Staff par tenantId+email → staff_admin_assignments) ;
+   *   2bis. ⭐ 2026-12-09 — OU la PROPRIÉTÉ du tenant (table user_tenants, rôle
+   *      PROMOTEUR/PROMOTER/SCHOOL_OWNER/OWNER — lien écrit à l'onboarding).
+   *      Indépendante du module RH et de users.role : un promoteur dont le rôle
+   *      a été raboté en DIRECTEUR[_NIVEAU] et qui n'a AUCUNE affectation RH
+   *      « promoteur » est quand même réparé — le titre promoteur PRIME et il
+   *      récupère l'accès à TOUS les niveaux dès cette connexion.
    *   3. Si trouvée et users.role différent → UPDATE users.role='PROMOTEUR' et
    *      renvoie l'objet user corrigé, pour que le JWT/la session créés par
    *      CE login portent déjà le rôle réparé (une seule reconnexion suffit).
@@ -1078,27 +1084,49 @@ export class AuthService {
       }
       if (!user.tenantId || !user.email) return user;
 
-      const staff = await this.prisma.staff.findFirst({
-        where: { tenantId: user.tenantId, email: user.email },
-        select: { id: true },
-      });
-      if (!staff) return user;
+      // 2bis. ⭐ PROPRIÉTÉ du tenant (user_tenants) — testée EN PREMIER : elle
+      //    ne dépend ni d'un dossier Staff ni d'une affectation RH.
+      let isOwner = false;
+      try {
+        const ownerLink = await this.prisma.userTenant.findFirst({
+          where: {
+            userId: user.id,
+            tenantId: user.tenantId,
+            isActive: true,
+            role: { in: ['PROMOTEUR', 'PROMOTER', 'SCHOOL_OWNER', 'OWNER'], mode: 'insensitive' },
+          },
+          select: { id: true },
+        });
+        isOwner = !!ownerLink;
+      } catch {
+        // Table user_tenants absente (migration non appliquée) — best-effort.
+        isOwner = false;
+      }
 
-      const promoteurAssignment = await this.prisma.staffAdminAssignment.findFirst({
-        where: {
-          tenantId: user.tenantId,
-          staffId: staff.id,
-          isActive: true,
-          adminRole: { in: ['PROMOTEUR', 'PROMOTER', 'SCHOOL_OWNER'], mode: 'insensitive' },
-        },
-        select: { id: true },
-      });
-      if (!promoteurAssignment) return user;
+      let promoteurAssignment: { id: string } | null = null;
+      if (!isOwner) {
+        const staff = await this.prisma.staff.findFirst({
+          where: { tenantId: user.tenantId, email: user.email },
+          select: { id: true },
+        });
+        if (!staff) return user;
+
+        promoteurAssignment = await this.prisma.staffAdminAssignment.findFirst({
+          where: {
+            tenantId: user.tenantId,
+            staffId: staff.id,
+            isActive: true,
+            adminRole: { in: ['PROMOTEUR', 'PROMOTER', 'SCHOOL_OWNER'], mode: 'insensitive' },
+          },
+          select: { id: true },
+        });
+        if (!promoteurAssignment) return user;
+      }
 
       await this.prisma.user.update({ where: { id: user.id }, data: { role: 'PROMOTEUR' } });
       this.logger.warn(
         `reconcilePromoteurRole: users.role restauré PROMOTEUR (était '${role}') pour ${user.email} ` +
-        `(affectation promoteur ${promoteurAssignment.id}) — double casquette : la fonction promoteur prime.`,
+        `(${isOwner ? `propriété user_tenants du tenant ${user.tenantId}` : `affectation promoteur ${promoteurAssignment?.id}`}) — double casquette : la fonction promoteur prime, accès TOUS NIVEAUX.`,
       );
       return { ...user, role: 'PROMOTEUR' };
     } catch (error) {
@@ -1402,6 +1430,13 @@ export class AuthService {
       throw new ForbiddenException('You do not have access to this tenant');
     }
 
+    // ⭐ 2026-12-09 (double casquette promoteur) — réparation du rôle AU
+    //    CHANGEMENT D'ÉCOLE aussi : le mobile multi-écoles (select-tenant) et
+    //    les connexions ultérieures au login doivent porter un rôle PROMOTEUR
+    //    restauré (le promoteur-directeur d'une annexe ne doit PAS retomber
+    //    avec un rôle raboté DIRECTEUR[_NIVEAU] dans son JWT enrichi).
+    const reconciledUser = await this.reconcilePromoteurRole(user);
+
     // Récupérer l'année académique active (requête séparée, non bloquante si schéma DB divergent)
     let academicYear: { id: string; name: string; startDate: Date; endDate: Date } | null = null;
     try {
@@ -1415,24 +1450,24 @@ export class AuthService {
     const academicYearId = academicYear?.id ?? null;
 
     // Générer un nouveau token enrichi avec le tenant
-    const tokens = this.generateEnrichedToken(user, tenantId, academicYearId);
+    const tokens = this.generateEnrichedToken(reconciledUser, tenantId, academicYearId);
     const sessionRecord = await this.persistWebSession(userId, tokens.refreshToken, meta);
 
     // Logger la sélection de tenant
     this.logger.log(
-      `🔐 Tenant selected: User ${user.email} (${user.id}) → Tenant ${tenant.name} (${tenantId})`
+      `🔐 Tenant selected: User ${reconciledUser.email} (${reconciledUser.id}) → Tenant ${tenant.name} (${tenantId})`
     );
 
     // TODO: Logger dans la table AuditLog si nécessaire
 
     return {
       user: {
-        id: user.id,
-        email: user.email,
-        firstName: user.firstName,
-        lastName: user.lastName,
-        avatarUrl: (user as any).avatarUrl ?? null,
-        role: this.jwtRole(user),
+        id: reconciledUser.id,
+        email: reconciledUser.email,
+        firstName: reconciledUser.firstName,
+        lastName: reconciledUser.lastName,
+        avatarUrl: (reconciledUser as any).avatarUrl ?? null,
+        role: this.jwtRole(reconciledUser),
         isPlatformOwner: isOwner,
       },
       tenant: {

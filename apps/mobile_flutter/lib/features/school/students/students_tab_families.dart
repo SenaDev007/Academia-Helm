@@ -20,6 +20,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/notifications/whatsapp_link.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 
@@ -919,6 +920,70 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
     }
   }
 
+  /// ⭐ Envoi WhatsApp par LIEN wa.me pré-rempli — miroir EXACT du web
+  /// (StudentFamiliesContent.handleWhatsAppSend, formule polie
+  /// « Bonjour Monsieur/Madame » du 09/12/2026). Ouvre WhatsApp avec le
+  /// numéro du parent et les identifiants pré-remplis.
+  Future<void> _whatsappSend(StudentsFamiliesStudent student, StudentsFamiliesGuardian g) async {
+    final String key = _accountKey(student.id, g.guardianId);
+    final String rawPhone = (g.phone ?? '').trim();
+    if (rawPhone.isEmpty) {
+      _snack(
+        'Numéro manquant — Ce parent n\'a pas de téléphone — complétez sa fiche (sous-onglet Responsables).',
+        error: true,
+      );
+      return;
+    }
+    final Map<String, dynamic>? result = _accountResults[key];
+    final Map<String, dynamic> credentials =
+        result?['credentials'] is Map<String, dynamic>
+            ? result!['credentials'] as Map<String, dynamic>
+            : const <String, dynamic>{};
+    final bool hasCredentials = credentials.isNotEmpty &&
+        (credentials['identifier'] ?? '').toString().isNotEmpty;
+    // ⭐ Formule polie « Bonjour Monsieur/Madame » (exigence promoteur,
+    //    cohérente avec les reçus finance et les bulletins) — plus de nom
+    //    brut du tuteur dans la salutation.
+    final String message = hasCredentials
+        ? <String>[
+            'Bonjour Monsieur/Madame,',
+            '',
+            'Votre compte parent est actif. Voici vos identifiants :',
+            '',
+            'Portail : ${credentials['portalUrl']}',
+            'Identifiant : ${credentials['identifier']}',
+            'Mot de passe : ${credentials['password'] ?? "contactez l\'administration"}',
+            '',
+            'Onglet « Parent », puis connexion avec votre identifiant et votre mot de passe.',
+            '',
+            "Cordialement, l'administration.",
+          ].join('\n')
+        : "Bonjour, votre compte parent est actif sur notre portail. Contactez l'administration pour recevoir vos identifiants.";
+    final bool opened = await openWhatsApp(rawPhone, message);
+    if (!opened) {
+      _snack('WhatsApp indisponible sur cet appareil.', error: true);
+      return;
+    }
+    // Marquer le canal WhatsApp comme traité (envoi manuel) — miroir web.
+    final Map<String, dynamic> existing = _accountResults[key] ?? const <String, dynamic>{};
+    final Map<String, dynamic> existingNotif = existing['notification'] is Map<String, dynamic>
+        ? existing['notification'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+    setState(() => _accountResults[key] = <String, dynamic>{
+          ...existing,
+          'notification': <String, dynamic>{
+            ...existingNotif,
+            'whatsapp': <String, dynamic>{
+              'status': 'sent',
+              'to': normalizeBeninPhone(rawPhone),
+            },
+          },
+        });
+    _snack(
+      'WhatsApp ouvert — Le message est pré-rempli — cliquez sur « Envoyer » dans WhatsApp.',
+    );
+  }
+
   Future<void> _bulkProvision(String action) async {
     final List<String> ids = _filteredAccountsStudents
         .expand((StudentsFamiliesStudent s) => s.guardians)
@@ -1422,6 +1487,8 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
                     _provisionAccount(targets[i], g),
                 onResendChannel: (StudentsFamiliesGuardian g, String channel) =>
                     _resendChannel(targets[i], g, channel),
+                onWhatsAppSend: (StudentsFamiliesGuardian g) =>
+                    _whatsappSend(targets[i], g),
                 accountKey: _accountKey,
               ),
             ),
@@ -2073,6 +2140,7 @@ class _AccountStudentCard extends StatelessWidget {
     required this.provisioningKey,
     required this.onProvision,
     required this.onResendChannel,
+    required this.onWhatsAppSend,
     required this.accountKey,
   });
 
@@ -2081,6 +2149,7 @@ class _AccountStudentCard extends StatelessWidget {
   final String? provisioningKey;
   final ValueChanged<StudentsFamiliesGuardian> onProvision;
   final void Function(StudentsFamiliesGuardian g, String channel) onResendChannel;
+  final ValueChanged<StudentsFamiliesGuardian> onWhatsAppSend;
   final String Function(String studentId, String guardianId) accountKey;
 
   @override
@@ -2165,6 +2234,7 @@ class _AccountStudentCard extends StatelessWidget {
                         provisioningKey == accountKey(student.id, g.guardianId),
                     onProvision: () => onProvision(g),
                     onResendChannel: (String channel) => onResendChannel(g, channel),
+                    onWhatsAppSend: () => onWhatsAppSend(g),
                   ),
               ],
             ),
@@ -2182,6 +2252,7 @@ class _GuardianAccountBlock extends StatelessWidget {
     required this.working,
     required this.onProvision,
     required this.onResendChannel,
+    required this.onWhatsAppSend,
   });
 
   final StudentsFamiliesGuardian guardian;
@@ -2189,6 +2260,7 @@ class _GuardianAccountBlock extends StatelessWidget {
   final bool working;
   final VoidCallback onProvision;
   final ValueChanged<String> onResendChannel;
+  final VoidCallback onWhatsAppSend;
 
   bool get hasAccount =>
       guardian.hasAccount ||
@@ -2436,8 +2508,8 @@ class _GuardianAccountBlock extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  // Statuts par canal + renvoi unitaire (SMS / Email —
-                  // WhatsApp non répliqué : url_launcher hors périmètre pubspec)
+                  // Statuts par canal + renvoi unitaire (SMS Termii / Email /
+                  // ⭐ WhatsApp lien wa.me — parité web 09/12/2026).
                   Row(
                     children: <Widget>[
                       Expanded(
@@ -2453,6 +2525,14 @@ class _GuardianAccountBlock extends StatelessWidget {
                           label: 'Email',
                           status: _statusOf(notif, 'email'),
                           onTap: working ? null : () => onResendChannel('email'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _ChannelButton(
+                          label: 'WhatsApp',
+                          status: _statusOf(notif, 'whatsapp'),
+                          onTap: working ? null : onWhatsAppSend,
                         ),
                       ),
                     ],

@@ -56,7 +56,9 @@ class SettingsModuleScreen extends ConsumerStatefulWidget {
 class _SettingsModuleScreenState extends ConsumerState<SettingsModuleScreen> {
   String _activeTab = 'identity';
   // ⭐ Onglet « Ma signature de directeur » visible UNIQUEMENT si le compte
-  // a été assigné directeur via le module RH → onglet Administration.
+  //    a été assigné directeur via le module RH → onglet Administration.
+  //    null = indéterminé (erreur réseau — onglet AFFICHÉ avec bannière,
+  //    comme la carte rouge « Réessayer » du web — plus de masquage silencieux).
   bool? _directorSignatureAllowed;
 
   @override
@@ -69,25 +71,39 @@ class _SettingsModuleScreenState extends ConsumerState<SettingsModuleScreen> {
     try {
       final SettingsRepository repo = SettingsRepository(
           ref.read(apiClientProvider).dio);
+      // ⭐ 2026-12-09 — endpoint WEB /hr/director-signature (payload
+      //    { levels[] … }) — même résolution que le web, y compris les rôles
+      //    DIRECTEUR_DES_ETUDES / SUPER_DIRECTOR et le rapprochement staff par
+      //    userId OU email (bug « zone de signature absente »).
       final Map<String, dynamic>? scope = await repo.directorSignature();
       if (!mounted) return;
       final List<dynamic> levels =
-          (scope?['targetLevels'] as List<dynamic>?) ?? const <dynamic>[];
+          (scope?['levels'] as List<dynamic>?) ?? const <dynamic>[];
+      // ⭐ 2026-12-09 (double casquette promoteur) — onglet affiché dès que le
+      //    backend résout un poste de direction : levels[] non vide OU filets
+      //    hasFiches / hasDirectorProfile à true OU signature déjà enregistrée.
+      final bool allowed = levels.isNotEmpty ||
+          scope?['hasDirectorProfile'] == true ||
+          scope?['hasFiches'] == true ||
+          levels.any((dynamic l) =>
+              (l as Map<String, dynamic>)['hasSignature'] == true ||
+              (l['signatureDataUrl'] as String?)?.isNotEmpty == true);
       setState(() {
-        _directorSignatureAllowed = scope?['hasDirectorProfile'] == true &&
-            levels.isNotEmpty;
+        _directorSignatureAllowed = allowed;
       });
     } catch (_) {
-      if (mounted) setState(() => _directorSignatureAllowed = false);
+      if (mounted) setState(() => _directorSignatureAllowed = null);
     }
   }
 
-  /// Onglets visibles — l'onglet signature n'entre que pour un directeur
-  /// affecté (RH → Administration), comme la tab web conditionnelle.
+  /// Onglets visibles — l'onglet signature entre pour un directeur affecté
+  /// (RH → Administration) OU quand le périmètre est indéterminé (erreur
+  /// réseau) : la section dédiée affiche alors le bandeau explicatif.
   List<({String id, String label, IconData icon})> get _visibleTabs =>
       kSettingsTabs
           .where((({String id, String label, IconData icon}) t) =>
-              t.id != 'director-signature' || _directorSignatureAllowed == true)
+              t.id != 'director-signature' ||
+              _directorSignatureAllowed != false)
           .toList();
 
   @override

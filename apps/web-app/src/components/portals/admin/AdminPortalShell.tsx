@@ -52,7 +52,7 @@ import { useUserProfileStore } from '@/stores/user-profile-store';
 // ⭐ Double casquette : bascule instantanée vers l'UI Enseignant sans déconnexion
 import PortalSwitchButton from '@/components/auth/PortalSwitchButton';
 import NotificationDropdown from '@/components/notifications/NotificationDropdown';
-import { LanguageSwitcher } from '@/contexts/I18nContext';
+import { ScopeLevelBadge } from '@/components/portals/admin/ScopeLevelBadge';
 // ⭐ P4-final : coquille bilingue — un directeur anglophone voit son portail 100% EN
 import { useL } from '@/lib/i18n/bilingual';
 import AcademicYearSelector from '@/components/pilotage/AcademicYearSelector';
@@ -473,8 +473,11 @@ export default function AdminPortalShell({ portalKey, children }: AdminPortalShe
           <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
             {/* Cloche notifications (validations, alertes, messages) */}
             <NotificationDropdown />
-            {/* ⭐ P4 : bascule FR/EN (masquée si mono-piste — langue du profil) */}
-            <LanguageSwitcher />
+            {/* ⭐ 2026-12-09 (exigence promoteur) — le switcher FR/EN quitte
+                l'en-tête staff : francophone = français uniquement,
+                anglophone = anglais uniquement (langue du profil). Le badge
+                du NIVEAU du périmètre s'affiche à la place (parité mobile). */}
+            <ScopeLevelBadge />
             {/* Sélecteurs de contexte global (année / niveau / piste) — les mêmes
                 que la topbar partagée : les dashboards métier (examens, pédagogie,
                 finances…) consomment ces contextes et restent pilotables. */}

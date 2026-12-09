@@ -33,6 +33,7 @@ import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'finance_excel_exports.dart';
+import 'finance_pdf_exports.dart';
 
 final NumberFormat _nf = NumberFormat.decimalPattern('fr');
 String _money(num? v) => '${_nf.format(v ?? 0)} F CFA';
@@ -1273,6 +1274,47 @@ class _FinanceCashRegistersTabState
     });
   }
 
+  // ── Export PDF natif (miroir exportAllCashRegistersToPdf web) ────────────
+  Future<void> _exportRegistersPdf() async {
+    if (_registers.isEmpty) return;
+    await ExportService.runWithLoader(context, 'Génération du PDF…',
+        'Fichier partagé.', () async {
+      final Map<String,
+              List<({DateTime? date, String receipt, String student, num amount,
+                  String method})>> txs = <String,
+          List<({DateTime? date, String receipt, String student, num amount,
+              String method})>>{};
+      for (final FinanceCashRegistersRegister r in _registers) {
+        txs[r.code] = r.transactions
+            .map((FinanceCashRegistersTx t) => (
+                  date: t.createdAt,
+                  receipt: t.receiptNumber.isEmpty ? '—' : t.receiptNumber,
+                  student: t.studentName.isEmpty ? '—' : t.studentName,
+                  amount: t.amount,
+                  method: t.paymentMethod.isEmpty ? '—' : t.paymentMethod,
+                ))
+            .toList();
+      }
+      return FinancePdfExports.cashRegisters(
+        registers: _registers
+            .map((FinanceCashRegistersRegister r) => (
+                  code: r.code,
+                  nom: r.name,
+                  responsable: r.responsibleUser != null
+                      ? '${r.responsibleUser!.firstName} ${r.responsibleUser!.lastName}'
+                          .trim()
+                      : '—',
+                  statut: r.isOpen ? 'Ouverte' : 'Fermée',
+                  opening: r.openingBalance,
+                  balance: r.currentBalance,
+                  txCount: r.txCount,
+                ))
+            .toList(),
+        transactionsByRegister: txs,
+      );
+    });
+  }
+
   Future<void> _openCreateSheet() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -1476,20 +1518,40 @@ class _FinanceCashRegistersTabState
             ],
           ),
           const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: _registers.isEmpty || _busy ? null : _exportExcel,
-              icon: const Icon(Icons.grid_on_outlined, size: 16),
-              label: const Text('Exporter Excel'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: _kEmerald700,
-                side: BorderSide(color: _kEmerald600.withValues(alpha: 0.4)),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
-                padding: const EdgeInsets.symmetric(vertical: 10),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _registers.isEmpty || _busy ? null : _exportExcel,
+                  icon: const Icon(Icons.grid_on_outlined, size: 16),
+                  label: const Text('Exporter Excel'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _kEmerald700,
+                    side: BorderSide(color: _kEmerald600.withValues(alpha: 0.4)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
               ),
-            ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _registers.isEmpty || _busy
+                      ? null
+                      : _exportRegistersPdf,
+                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                  label: const Text('Exporter PDF'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFB91C1C),
+                    side: const BorderSide(color: Color(0xFFFECACA)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),

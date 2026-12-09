@@ -566,6 +566,43 @@ class ExamsRepository {
           data: <String, dynamic>{'periodId': periodId}),
       timeout: const Duration(seconds: 70));
 
+  /// ⭐ WhatsApp par élève (parité web) — POST /institutional-exams/bulletins/
+  ///    whatsapp-link. Le mobile envoie un corps minimal
+  ///    { studentId, periodId, scopeLang } : le backend reconstruit le
+  ///    bulletin depuis les ReportCards persistées par le workflow, génère le
+  ///    PDF, l'archive et renvoie le lien wa.me pré-rempli (message
+  ///    « Bonjour Monsieur/Madame » + lien PDF public).
+  ///    Réponse : { url, phone, parentName, hasPhone, message, pdfUrl }.
+  Future<Map<String, dynamic>?> bulletinWhatsAppLink(Map<String, dynamic> body) async {
+    try {
+      final Response<dynamic> res = await _dio
+          .post<dynamic>('/institutional-exams/bulletins/whatsapp-link', data: body)
+          .timeout(const Duration(seconds: 120));
+      final dynamic data = res.data;
+      return data is Map<String, dynamic> ? data : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Liste simple des élèves d'une classe (feuille WhatsApp par élève) —
+  /// mêmes endpoints que le module Élèves (`/students?classId=…`).
+  Future<List<Map<String, dynamic>>> studentsOfClass(String classId, String year) async {
+    try {
+      final dynamic raw = await _getRaw('/students', query: <String, dynamic>{
+        'academicYearId': year,
+        'classId': classId,
+        'page': '1',
+        'limit': '200',
+        'status': 'ACTIVE',
+      });
+      final List<Map<String, dynamic>> rows = _asMapList(raw);
+      return rows;
+    } catch (_) {
+      return const <Map<String, dynamic>>[];
+    }
+  }
+
   // ── Documents (PV / statistiques — PDF A4 côté backend) ──
   Future<bool> generateProcVerbal(Map<String, dynamic> body) => _action(
       () => _dio.post<dynamic>(

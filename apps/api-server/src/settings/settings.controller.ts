@@ -153,11 +153,16 @@ export class SettingsController {
   // client) : GET/POST/DELETE settings/director-signature.
   // ============================================================================
 
-  /** Rôles admin considérés comme poste de DIRECTION (avec cumul possible). */
+  /** Rôles admin considérés comme poste de DIRECTION (avec cumul possible).
+   *  ⭐ 2026-12-09 — UNIFIÉ avec /hr/director-signature : ajout de
+   *  DIRECTEUR_DES_ETUDES et SUPER_DIRECTOR (reconnus par le service web,
+   *  absents ici → zone de signature visible côté web mais masquée côté
+   *  mobile pour ces rôles). */
   private static readonly DIRECTOR_ADMIN_ROLES = [
     'DIRECTEUR', 'DIRECTEUR_GENERAL', 'DIRECTEUR_ETABLISSEMENT', 'PROVISEUR',
     'DIRECTEUR_ADJOINT', 'DIRECTEUR_MATERNELLE', 'DIRECTEUR_PRIMAIRE',
     'DIRECTEUR_SECONDAIRE', 'DIRECTEUR_MAT_PRI', 'DIRECTOR',
+    'DIRECTEUR_DES_ETUDES', 'SUPER_DIRECTOR',
   ];
 
   /**
@@ -200,8 +205,8 @@ export class SettingsController {
    *      maternelle + primaire, promoteur directeur uniquement au
    *      secondaire » → la signature ne s'appose QUE sur le secondaire.
    *   3. Filet de compatibilité (directeurs historiques créés AVANT l'onglet
-   *      Administration du RH, non-promoteur uniquement) : fiches
-   *      school_directors liées au staff (staffId) ou rattachées par
+   *      Administration du RH — y compris le promoteur en double casquette) :
+   *      fiches school_directors liées au staff (staffId) ou rattachées par
    *      email / nom exact — limitées aux niveaux de CES fiches.
    */
   private async resolveDirectorSignatureScope(tenantId: string, user: any) {
@@ -210,18 +215,82 @@ export class SettingsController {
     // Staff lié par userId OU email (fiches RH créées avant génération
     // d'identifiants n'ont pas toujours userId — retour directeur : la zone
     // de signature n'apparaissait pas).
-    const staff = (uid || email)
-      ? await this.prisma.staff.findFirst({
-          where: {
-            tenantId,
-            OR: [
-              ...(uid ? [{ userId: uid } as any] : []),
-              ...(email ? [{ email } as any] : []),
-            ],
-          },
+    // ⭐⭐ FIX 2026-12-09 (bug bloquant « hasDirectorProfile: false pour tout
+    //     le monde ») : l'ANCIENNE requête Prisma staff.findFirst({ userId })
+    //     plantait systématiquement — le modèle Prisma Staff n'expose PAS le
+    //     champ userId (drift schéma/DB, cf. access-scope.service.ts:160-165)
+    //     → PrismaClientValidationError avalé par .catch(() => null) →
+    //     staff TOUJOURS null → aucune affectation RH lue → aucun niveau
+    //     dirigé résolu → zone de signature masquée pour les directeurs ET
+    //     pour le promoteur-directeur. Remplacé par SQL brut (userId OU
+    //     email), en privilégiant le dossier qui porte une affectation de
+    //     direction ACTIVE en cas de doublons d'email (ancien doublon sans
+    //     poste sinon retenu par le tri createdAt ASC).
+    const DIRECTOR_ADMIN_ROLES_SQL = SettingsController.DIRECTOR_ADMIN_ROLES;
+    let staff: { id: string; firstName: string | null; lastName: string | null; email: string | null } | null = null;
+    try {
+      const rows = await this.prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(
+        `SELECT s.id, s."firstName", s."lastName", s.email,
+                EXISTS (
+                  SELECT 1 FROM staff_admin_assignments a
+                   WHERE a."staffId" = s.id AND a."tenantId" = s."tenantId"
+                     AND a."isActive" = true
+                     AND UPPER(a."adminRole") = ANY($4::text[])
+                ) AS "hasDirAssignment"
+           FROM staff s
+          WHERE s."tenantId" = $1
+            AND (s."userId" = $2
+                 OR ($3::text <> '' AND s."email" IS NOT NULL AND LOWER(s."email") = $3))
+          ORDER BY CASE WHEN s."userId" = $2 THEN 0 ELSE 1 END,
+                   CASE WHEN EXISTS (
+                     SELECT 1 FROM staff_admin_assignments a
+                      WHERE a."staffId" = s.id AND a."tenantId" = s."tenantId"
+                        AND a."isActive" = true
+                        AND UPPER(a."adminRole") = ANY($4::text[])
+                   ) THEN 0 ELSE 1 END,
+                   s."createdAt" ASC
+          LIMIT 1`,
+        tenantId, uid || '', email, DIRECTOR_ADMIN_ROLES_SQL,
+      );
+      const r = Array.isArray(rows) ? rows[0] : null;
+      if (r?.id) {
+        staff = {
+          id: String(r['id']),
+          firstName: (r['firstName'] as string | null) ?? null,
+          lastName: (r['lastName'] as string | null) ?? null,
+          email: (r['email'] as string | null) ?? null,
+        };
+      }
+    } catch {
+      // Colonne physique staff."userId" absente (DB sans migration) → repli
+      // Prisma par email seul (l'email est la clé canonique du projet).
+      if (email) {
+        staff = await this.prisma.staff.findFirst({
+          where: { tenantId, email: { equals: email, mode: 'insensitive' } },
           select: { id: true, firstName: true, lastName: true, email: true },
-        }).catch(() => null)
-      : null;
+        }).catch(() => null);
+      }
+    }
+    // Repli final : détection de la PROPRIÉTÉ du tenant (user_tenants) — un
+    // promoteur-directeur SANS dossier staff doit quand même être reconnu
+    // comme promoteur pour bénéficier du filet « fiches directeur ».
+    let isTenantOwner = false;
+    if (uid && tenantId) {
+      try {
+        const ownerLink = await this.prisma.userTenant.findFirst({
+          where: {
+            userId: uid,
+            tenantId,
+            isActive: true,
+            role: { in: ['PROMOTEUR', 'PROMOTER', 'SCHOOL_OWNER', 'OWNER'], mode: 'insensitive' },
+          },
+          select: { id: true },
+        });
+        isTenantOwner = !!ownerLink;
+      } catch {
+        isTenantOwner = false;
+      }
+    }
 
     const assignments = staff
       ? await this.prisma.staffAdminAssignment.findMany({
@@ -235,7 +304,8 @@ export class SettingsController {
 
     const isPromoter =
       ['PROMOTEUR', 'PROMOTER', 'SCHOOL_OWNER'].includes(userRole) ||
-      adminRoles.includes('PROMOTEUR') || adminRoles.includes('PROMOTER');
+      adminRoles.includes('PROMOTEUR') || adminRoles.includes('PROMOTER') ||
+      isTenantOwner;
 
     // Affectations de DIRECTION actives (module RH → Administration).
     const directorAssignments = assignments.filter((a: any) =>
@@ -265,14 +335,20 @@ export class SettingsController {
       }
     }
 
-    // 2) Filet de compatibilité — directeurs historiques sans affectation RH
-    //    (JAMAIS pour un promoteur : sa visibilité exige l'affectation RH).
-    if (target.length === 0 && !isPromoter && staff) {
+    // 2) Filet de compatibilité — directeurs historiques sans affectation RH,
+    //    fiches rattachées à CE staff ou portant SON email / SON nom exact.
+    //    ⭐ 2026-12-09 — OUVERT AU PROMOTEUR-DIRECTEUR : la désignation du
+    //    promoteur comme directeur d'un niveau (ex : secondaire) peut exister
+    //    UNIQUEMENT comme fiche school_directors (Paramètres → directeurs)
+    //    sans dossier staff joignable. Le matching reste STRICT (email exact
+    //    ou nom normalisé exact) — le promoteur ne récupère que les niveaux
+    //    de SES fiches, jamais « tous les niveaux ».
+    if (target.length === 0 && staff) {
       const myName = SettingsController.normalizeName(
         `${staff.firstName || ''} ${staff.lastName || ''}`);
-      // Fiches rattachées à CE staff — ou fiches sans staffId portant SON
-      // email / SON nom exact (normalisation faite en JS : l'extension
-      // PostgreSQL unaccent n'est pas garantie sur tous les environnements).
+      // Fiches rattachées à CE staff — ou fiches portant SON email / SON nom
+      // exact (normalisation faite en JS : l'extension PostgreSQL unaccent
+      // n'est pas garantie sur tous les environnements).
       const candidatFiches: any = await this.prisma.$queryRawUnsafe(
         `SELECT sd."schoolLevelId", sd."staffId", sd."email", sd."fullName"
          FROM school_directors sd
@@ -290,6 +366,36 @@ export class SettingsController {
           const fn = SettingsController.normalizeName(f?.fullName);
           if (myName.length >= 6 && fn === myName) return true;
           return false;
+        })
+        .map((f: any) => f?.schoolLevelId)
+        .filter(Boolean);
+      const uniqueLevelIds = Array.from(new Set(ficheLevelIds));
+      if (uniqueLevelIds.length > 0) {
+        const filtered = levels.filter((l: any) => uniqueLevelIds.includes(l.id));
+        if (filtered.length > 0) {
+          target = filtered;
+          scopeSource = 'FICHE_DIRECTEUR';
+        }
+      }
+    }
+
+    // 2bis) ⭐ Filet promoteur-directeur SANS dossier staff du tout : fiches
+    //    school_directors rattachées par email/nom du COMPTE (identité User).
+    if (target.length === 0 && !staff && (isPromoter || isTenantOwner)) {
+      const identityName = SettingsController.normalizeName(
+        `${user?.firstName || ''} ${user?.lastName || ''}`);
+      const candidatFiches: any = await this.prisma.$queryRawUnsafe(
+        `SELECT sd."schoolLevelId", sd."email", sd."fullName"
+         FROM school_directors sd
+         WHERE sd."tenantId" = $1 AND sd."isActive" = true`,
+        tenantId,
+      ).catch(() => []);
+      const ficheLevelIds: string[] = (candidatFiches || [])
+        .filter((f: any) => {
+          const fe = String(f?.email || '').toLowerCase().trim();
+          if (email && fe === email) return true;
+          const fn = SettingsController.normalizeName(f?.fullName);
+          return identityName.length >= 6 && fn === identityName;
         })
         .map((f: any) => f?.schoolLevelId)
         .filter(Boolean);

@@ -375,9 +375,9 @@ class SettingsDirectorSignatureTab extends StatelessWidget {
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SECTION RÉUTILISABLE — MA SIGNATURE DE DIRECTION
-// Autonome : charge le périmètre depuis GET /settings/director-signature
-// (hasDirectorProfile + targetLevels), affiche les niveaux dirigés, le pad,
-// et enregistre (POST) / supprime (DELETE).
+// Autonome : charge le périmètre depuis GET /hr/director-signature
+// (levels[] — MÊME ENDPOINT QUE LE WEB, correctif « zone absente »),
+// affiche les niveaux dirigés, le pad, et enregistre (POST) / supprime (DELETE).
 //   • hideWhenNotAllowed: true  → invisible si aucun poste de direction
 //     assigné (utilisé dans l'onglet Identité, comme la carte web).
 //   • hideWhenNotAllowed: false → bandeau explicatif (onglet dédié).
@@ -412,8 +412,14 @@ class _DirectorSignatureSectionState
   Future<void> _load() async {
     setState(() => _loading = true);
     _repo ??= SettingsRepository(ref.read(apiClientProvider).dio);
-    final Map<String, dynamic>? scope =
-        await _repo!.directorSignature();
+    Map<String, dynamic>? scope = await _repo!.directorSignature();
+    // ⭐ 2026-12-09 — retry réseau : un échec ponctuel (timeout, bascule
+    //    offline→online) ne doit PAS masquer la zone de signature. Un 2e
+    //    essai unique est tenté avant d'afficher le bandeau d'absence de poste.
+    if (scope == null) {
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      if (mounted) scope = await _repo!.directorSignature();
+    }
     if (!mounted) return;
     setState(() {
       _scope = scope;
@@ -422,17 +428,32 @@ class _DirectorSignatureSectionState
   }
 
   List<String> get _levelNames {
+    // ⭐ 2026-12-09 — payload /hr/director-signature (endpoint web) :
+    //    levels[] = { schoolLevelName, schoolLevelCode, signatureDataUrl… }.
     final List<dynamic> levels =
-        (_scope?['targetLevels'] as List<dynamic>?) ?? const <dynamic>[];
+        (_scope?['levels'] as List<dynamic>?) ?? const <dynamic>[];
     return levels
         .map<String>((dynamic l) =>
-            '${(l as Map<String, dynamic>)['name'] ?? l['code'] ?? ''}')
+            '${(l as Map<String, dynamic>)['schoolLevelName'] ?? l['name'] ?? l['code'] ?? ''}')
         .where((String s) => s.isNotEmpty)
         .toList();
   }
 
-  bool get _allowed =>
-      _scope?['hasDirectorProfile'] == true && _levelNames.isNotEmpty;
+  // ⭐ 2026-12-09 (double casquette promoteur) — le périmètre est considéré
+  //    comme autorisé dès que le backend résout un poste de direction :
+  //    levels[] non vide (cas nominal), OU hasFiches/hasDirectorProfile à true
+  //    (filets fiches directeurs), OU signature déjà enregistrée sur un niveau
+  //    dirigé. Évite tout masquage d'une zone pourtant résolue côté serveur.
+  bool get _allowed {
+    if (_levelNames.isNotEmpty) return true;
+    if (_scope?['hasDirectorProfile'] == true) return true;
+    if (_scope?['hasFiches'] == true) return true;
+    final List<dynamic> levels =
+        (_scope?['levels'] as List<dynamic>?) ?? const <dynamic>[];
+    return levels.any((dynamic l) =>
+        (l as Map<String, dynamic>)['hasSignature'] == true ||
+        (l['signatureDataUrl'] as String?)?.isNotEmpty == true);
+  }
 
   Future<void> _saveSignature() async {
     final String? dataUrl = await _padKey.currentState?.exportDataUrl();
@@ -475,18 +496,21 @@ class _DirectorSignatureSectionState
     if (_loading) {
       return const ShimmerBox(width: double.infinity, height: 220, radius: 16);
     }
-    // ⭐ Visibilité STRICTE — le backend ne renvoie hasDirectorProfile=true
-    // que si des niveaux dirigés ont été résolus (affectation RH →
-    // Administration, ou fiche directeur historique hors promoteur).
+    // ⭐ Visibilité — le backend renvoie le poste résolu (affectation RH →
+    // Administration, ou filets fiches directeurs). Le message d'absence de
+    // poste n'est affiché QUE si le serveur a répondu sans poste (scope non
+    // nul) : une erreur réseau reste un bandeau neutre (pas une erreur rouge).
     if (!_allowed) {
       if (widget.hideWhenNotAllowed) return const SizedBox.shrink();
-      return const SettingsNotice(
-        error: true,
-        text:
-            'Aucun poste de direction n\u2019est affecté à votre compte dans le '
-            'module RH → onglet Administration — la signature de direction '
-            'apparaît dès qu\u2019un poste de directeur (maternelle, primaire ou '
-            'secondaire) vous est assigné.',
+      return SettingsNotice(
+        error: _scope != null,
+        text: _scope != null
+            ? 'Aucun poste de direction n\u2019est affecté à votre compte dans le '
+                'module RH → onglet Administration — la signature de direction '
+                'apparaît dès qu\u2019un poste de directeur (maternelle, primaire ou '
+                'secondaire) vous est assigné.'
+            : 'Périmètre de signature indisponible (réseau) — revenez dans cet '
+                'onglet pour réessayer.',
       );
     }
     final String? existing =
@@ -1020,6 +1044,7 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
   SettingsRepository? _repo;
   bool _loading = true;
   bool _saving = false;
+  bool _resending = false;
   String? _error;
   Map<String, dynamic>? _overview;
   Map<String, dynamic> _prefs = <String, dynamic>{};
@@ -1068,6 +1093,41 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
       backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
     ));
     await _load();
+  }
+
+  // ⭐ Renvoi MANUEL des messages WhatsApp bloqués (web resendWhatsappBlocked
+  //    settings.service.ts :903 — POST /settings/whatsapp/blocked/:id/resend).
+  Future<void> _resendBlocked() async {
+    setState(() => _resending = true);
+    try {
+      final List<Map<String, dynamic>> items = await _repo!.whatsappBlocked();
+      int ok = 0;
+      for (final Map<String, dynamic> it in items) {
+        final String id = '${it['id'] ?? ''}';
+        if (id.isEmpty) continue;
+        if (await _repo!.resendWhatsappBlocked(id)) ok++;
+      }
+      if (!mounted) return;
+      setState(() => _resending = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(items.isEmpty
+            ? 'Aucun message bloqué à renvoyer'
+            : 'Messages bloqués renvoyés : $ok/${items.length}'),
+        backgroundColor: items.isEmpty
+            ? HelmPalette.navySite
+            : (ok == items.length
+                ? HelmPalette.emeraldDeep
+                : HelmPalette.crimson500),
+      ));
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _resending = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Erreur lors du renvoi des messages bloqués : $e'),
+        backgroundColor: HelmPalette.crimson500,
+      ));
+    }
   }
 
   @override
@@ -1159,6 +1219,19 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
                   ],
                 ),
               ],
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: _resending ? null : _resendBlocked,
+                icon: _resending
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.replay_outlined, size: 16),
+                label: const Text('Renvoyer les messages bloqués',
+                    style: TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w700)),
+              ),
             ],
           ),
         ),

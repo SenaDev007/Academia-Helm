@@ -12,6 +12,7 @@ import '../../core/theme/helm_palette.dart';
 import '../../shared/notifications/notification_center.dart';
 import '../../shared/profile/profile_sheet.dart';
 import '../../shared/widgets/helm_widgets.dart';
+import '../../shared/widgets/offline_banner.dart';
 import 'dashboard/dashboard_screen.dart';
 import 'canteen/canteen_screen.dart';
 import 'censeur/censeur_screen.dart';
@@ -67,8 +68,16 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
   /// « Niveau secondaire »…) + piste mono (« Piste anglophone »…).
   /// Comptes transverses (promoteur, plateforme) : aucune chip — ils voient
   /// tout et basculent dans les sélecteurs des modules.
-  List<Widget> _scopeBadges(UserScope? scope) {
-    final String? levelLabel = scope?.levelBadgeLabel;
+  /// ⭐ 2026-12-09 (double casquette promoteur) — ceinture de sécurité : même
+  ///    si le scope serveur renvoyait encore un sous-ensemble (cache 2 min,
+  ///    rôle raboté en cours de propagation), le badge de niveau n'est JAMAIS
+  ///    affiché pour un promoteur : il n'a aucune restriction de niveau
+  ///    scolaire, même porteur d'un poste de directeur.
+  List<Widget> _scopeBadges(UserScope? scope, String role) {
+    final String r = role.trim().toUpperCase();
+    final bool isPromoteur =
+        kPromoteurRoles.any((String p) => r.startsWith(p));
+    final String? levelLabel = isPromoteur ? null : scope?.levelBadgeLabel;
     final String? trackLabel = scope?.trackBadgeLabel;
     final List<String> labels = <String>[
       if (levelLabel != null) levelLabel,
@@ -213,7 +222,7 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
                             // ⭐ BADGE DE NIVEAU DU PÉRIMÈTRE (exigence promoteur)
                             //    — « Niveau maternel et primaire », « Niveau
                             //    secondaire »… masqué pour un compte transverse.
-                            ..._scopeBadges(ref.watch(userScopeProvider)),
+                            ..._scopeBadges(ref.watch(userScopeProvider), role),
                             const SizedBox(width: 6),
                             Text(
                               roleDisplayLabel(role),
@@ -261,20 +270,28 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
             ),
           ),
         ),
-      body: AnimatedSwitcher(
-        duration: HelmMotion.normal,
-        switchInCurve: HelmMotion.entrance,
-        transitionBuilder: HelmMotion.switcherTransition,
-        child: KeyedSubtree(
-          key: ValueKey<String>(modules[selected].route),
-          child: modules[selected].route == '/app/surveillant'
-              ? PortalHomeScreen(
-                  modules: modules,
-                  currentIndex: selected,
-                  onSelect: (int i) => setState(() => _index = i),
-                )
-              : _moduleBody(modules[selected]),
-        ),
+      body: Column(
+        children: <Widget>[
+          // ⭐ Offline-first : bandeau hors-ligne / écritures en attente.
+          const OfflineBanner(),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: HelmMotion.normal,
+              switchInCurve: HelmMotion.entrance,
+              transitionBuilder: HelmMotion.switcherTransition,
+              child: KeyedSubtree(
+                key: ValueKey<String>(modules[selected].route),
+                child: modules[selected].route == '/app/surveillant'
+                    ? PortalHomeScreen(
+                        modules: modules,
+                        currentIndex: selected,
+                        onSelect: (int i) => setState(() => _index = i),
+                      )
+                    : _moduleBody(modules[selected]),
+              ),
+            ),
+          ),
+        ],
       ),
       bottomNavigationBar: NavigationBar(
         height: 66,

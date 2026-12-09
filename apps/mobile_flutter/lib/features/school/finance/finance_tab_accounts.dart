@@ -14,6 +14,7 @@ import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'finance_excel_exports.dart';
+import 'finance_pdf_exports.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet « Comptes élèves » du module Finances & Économat — réplique 1:1 du
@@ -541,6 +542,30 @@ class _FinanceAccountsTabState extends ConsumerState<FinanceAccountsTab> {
     });
   }
 
+  // ── Export PDF natif (miroir exportStudentAccountsToPdf web) ─────────────
+  Future<void> _exportAccountsPdf() async {
+    await ExportService.runWithLoader(
+        context, 'Génération du PDF…', 'Fichier partagé.', () async {
+      final String yearLabel =
+          ref.read(authControllerProvider).tenant?.academicYearName ?? '';
+      return FinancePdfExports.studentAccounts(
+        yearLabel: yearLabel.isEmpty ? 'en cours' : yearLabel,
+        rows: _sorted
+            .map((_Account a) => (
+                  student: a.name,
+                  matricule: a.matricule,
+                  classe: a.className,
+                  due: a.totalDue,
+                  paid: a.totalPaid,
+                  arrears: a.actualArrears,
+                  balance: a.balance,
+                  status: a.status,
+                ))
+            .toList(),
+      );
+    });
+  }
+
   // ═══════════════════════════════════════════════════════════════════════
   // Build
   // ═══════════════════════════════════════════════════════════════════════
@@ -619,6 +644,30 @@ class _FinanceAccountsTabState extends ConsumerState<FinanceAccountsTab> {
                   side: const BorderSide(color: Color(0xFFA7F3D0)),
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(9)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: sorted.isEmpty ? null : _exportAccountsPdf,
+                  icon: const Icon(Icons.picture_as_pdf_outlined,
+                      size: 15, color: Color(0xFFB91C1C)),
+                  label: const Text(
+                    'Exporter PDF',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFFB91C1C),
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    backgroundColor: const Color(0xFFFEF2F2),
+                    side: const BorderSide(color: Color(0xFFFECACA)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(9)),
+                  ),
                 ),
               ),
             ],

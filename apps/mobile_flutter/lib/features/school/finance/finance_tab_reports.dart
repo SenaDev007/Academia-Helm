@@ -35,6 +35,7 @@ import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'finance_excel_exports.dart';
+import 'finance_pdf_exports.dart';
 
 // ── Formatage monétaire (identique au web : formatCurrency + « F CFA ») ────
 final NumberFormat _nf = NumberFormat.decimalPattern('fr');
@@ -1151,6 +1152,108 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
     }
   }
 
+  // ── Export PDF natif du sous-onglet courant (miroir reports-exports.ts) ───
+  Future<void> _exportSubTabPdf() async {
+    switch (_subTab) {
+      case 'bilan':
+        final FinanceReportsBilan? b = _bilan;
+        if (b == null) {
+          _toast('Aucune donnée', detail: 'Chargez le bilan périodique avant '
+              'de lancer l\u2019export.', error: true);
+          return;
+        }
+        await ExportService.runWithLoader(
+            context, 'Génération du PDF…', 'Fichier partagé.', () async {
+          final String periode =
+              'Du ${_shortDate(_dateFrom)} au ${_shortDate(_dateTo)}'
+              '${_dateFrom.isEmpty && _dateTo.isEmpty ? 'Année en cours' : ''}';
+          return FinancePdfExports.bilanPeriodique(
+            totalEncaissement: b.kpi.totalEncaissement,
+            totalDepenses: b.kpi.totalDepenses,
+            soldeNet: b.kpi.soldeNet,
+            parClasse: b.parClasse
+                .map((FinanceReportsBilanRow r) => (
+                      label: r.label,
+                      total: r.total,
+                      count: r.count,
+                    ))
+                .toList(),
+            parCategorie: b.parCategorie
+                .map((FinanceReportsBilanRow r) => (
+                      label: r.label,
+                      total: r.total,
+                      count: r.count,
+                    ))
+                .toList(),
+            periode: periode,
+          );
+        });
+        break;
+      case 'journal':
+        final FinanceReportsJournal? j = _journal;
+        if (j == null || j.rows.isEmpty) {
+          _toast('Aucune donnée',
+              detail: 'Chargez le journal de caisse avant de lancer '
+                  'l\u2019export.', error: true);
+          return;
+        }
+        await ExportService.runWithLoader(
+            context, 'Génération du PDF…', 'Fichier partagé.', () async {
+          final String periode =
+              'Du ${_shortDate(_dateFrom)} au ${_shortDate(_dateTo)}'
+              '${_dateFrom.isEmpty && _dateTo.isEmpty ? 'Année en cours' : ''}';
+          return FinancePdfExports.cashJournal(
+            rows: j.rows
+                .map((FinanceReportsJournalRow r) => (
+                      date: DateTime.tryParse(r.createdAt),
+                      receipt: r.receiptNumber,
+                      student: r.studentName,
+                      classe: r.className,
+                      caisse: r.cashRegister,
+                      amount: r.amount,
+                      type: r.type,
+                      method: _kMethodLabels[r.paymentMethod] ?? r.paymentMethod,
+                      cashier: r.cashierName,
+                    ))
+                .toList(),
+            totalIn: j.totals.totalIn,
+            totalOut: j.totals.totalOut,
+            netBalance: j.totals.netBalance,
+            periode: periode,
+          );
+        });
+        break;
+      case 'arrieres':
+        final List<FinanceReportsArrear> list = _filteredArrears;
+        if (list.isEmpty) {
+          _toast('Aucune donnée', detail: 'Aucun arriéré à exporter.', error: true);
+          return;
+        }
+        await ExportService.runWithLoader(
+            context, 'Génération du PDF…', 'Fichier partagé.', () async {
+          return FinancePdfExports.arrears(
+            rows: list
+                .map((FinanceReportsArrear a) => (
+                      student: a.studentName,
+                      classe: a.className,
+                      annee: a.yearLabel,
+                      due: a.totalDue,
+                      paid: a.totalPaid,
+                      balance: a.balanceDue,
+                      level: a.level,
+                      status: a.status,
+                    ))
+                .toList(),
+          );
+        });
+        break;
+      default:
+        _toast('Export PDF',
+            detail: 'Le comparatif ne dispose pas d\u2019export PDF '
+                '(comme sur le portail web).');
+    }
+  }
+
   // ═════════════════════════════════════════════════════════════════════════
   // UI
   // ═════════════════════════════════════════════════════════════════════════
@@ -1449,6 +1552,29 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
                         color: _kEmerald700,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _exportSubTabPdf,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      side: const BorderSide(color: Color(0xFFFECACA)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    icon: const Icon(Icons.picture_as_pdf_outlined,
+                        size: 16, color: Color(0xFFB91C1C)),
+                    label: const Text(
+                      'Exporter PDF',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFB91C1C),
                       ),
                     ),
                   ),

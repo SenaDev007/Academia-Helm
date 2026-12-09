@@ -10,6 +10,8 @@ import '../../core/constants/api_constants.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
+import '../../shared/profile/profile_sheet.dart';
+import '../../shared/widgets/offline_banner.dart';
 
 /// Vue stratégique · Groupe scolaire — transposée de
 /// `PromoterStrategicView.tsx` : thème ardoise sombre + or, 6 KPIs
@@ -144,14 +146,19 @@ class _PromoteurScreenState extends ConsumerState<PromoteurScreen> {
           ),
         ),
         child: SafeArea(
-          child: RefreshIndicator(
-            color: HelmPalette.gold500,
-            backgroundColor: const Color(0xFF111C36),
-            onRefresh: _load,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
-              children: <Widget>[
+          child: Column(
+            children: <Widget>[
+              // ⭐ Offline-first : bandeau hors-ligne / écritures en attente.
+              const OfflineBanner(),
+              Expanded(
+                child: RefreshIndicator(
+                  color: HelmPalette.gold500,
+                  backgroundColor: const Color(0xFF111C36),
+                  onRefresh: _load,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+                    children: <Widget>[
                 // ── En-tête identité ──
                 Row(
                   children: <Widget>[
@@ -182,7 +189,8 @@ class _PromoteurScreenState extends ConsumerState<PromoteurScreen> {
                         ],
                       ),
                     ),
-                    _iconAction(Icons.person_outline, 'Mon profil', () {}),
+                    _iconAction(Icons.person_outline, 'Mon profil',
+                        () => showProfileSheet(context)),
                     const SizedBox(width: 8),
                     _iconAction(Icons.logout, 'Déconnexion', _confirmLogout),
                   ],
@@ -325,10 +333,13 @@ class _PromoteurScreenState extends ConsumerState<PromoteurScreen> {
                 else
                   ..._data!.bySchool.map(_schoolCard),
               ],
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
-      ),
       ),
     );
   }

@@ -32,6 +32,7 @@ import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import '../students/students_widgets.dart';
 import 'finance_excel_exports.dart';
+import 'finance_pdf_exports.dart';
 
 final NumberFormat _kNum = NumberFormat.decimalPattern('fr');
 String _money(num? v) => '${_kNum.format(v ?? 0)} F CFA';
@@ -625,6 +626,71 @@ class _FinanceCollectionSummaryTabState
     });
   }
 
+  // ── Export PDF natif (miroir PDF CollectionSummaryContent — 2 sections) ──
+  Future<void> _exportPdf() async {
+    final List<_SummaryStudent> students = _filteredStudents;
+    final List<_SummaryRecap> recap = _data?.recap ?? const <_SummaryRecap>[];
+    if (students.isEmpty && recap.isEmpty) {
+      _toast('Aucune donnée à exporter. Veuillez sélectionner une année '
+          'scolaire et une classe.', error: true);
+      return;
+    }
+    await ExportService.runWithLoader(
+        context, 'Génération du PDF…', 'Fichier partagé.', () async {
+      final List<String> trancheLabels = (_data?.installments ??
+              const <_Installment>[])
+          .map((_Installment i) => i.label)
+          .toList();
+      // Totaux de synthèse — mêmes lignes que le pied de tableau web.
+      final List<({String student, String classe, num arrearRemaining,
+              num inscriptionPaid, num reinscriptionPaid, num scolarite,
+              String personalisation, Map<String, num> tranches, num totalDue,
+              num totalPaid, num reste})> detailRows = students
+          .map((_SummaryStudent r) => (
+                student: r.studentName,
+                classe: r.className,
+                arrearRemaining: r.arrearRemaining,
+                inscriptionPaid: r.inscriptionPaid,
+                reinscriptionPaid: r.reinscriptionPaid,
+                scolarite: r.scolarite,
+                personalisation: r.hasPersonalization
+                    ? 'Oui (${_money(r.personalizationReduction)})'
+                    : 'Non',
+                tranches: r.tuitionInstallments,
+                totalDue: r.totalDue,
+                totalPaid: r.totalPaid,
+                reste: r.reste,
+              ))
+          .toList();
+      final List<({int effectif, String classe, num arrieres,
+              num inscriptionPaid, num reinscriptionPaid, num scolarite,
+              int personnalisations, num reduction, Map<String, num> tranches,
+              num totalDue, num totalPaid, num reste,
+              num soldeParClasse})> recapRows = recap
+          .map((_SummaryRecap r) => (
+                effectif: r.effectif,
+                classe: r.className,
+                arrieres: r.arrieres,
+                inscriptionPaid: r.inscriptionPaid,
+                reinscriptionPaid: r.reinscriptionPaid,
+                scolarite: r.scolarite,
+                personnalisations: r.personalizationCount,
+                reduction: r.personalizationReduction,
+                tranches: r.tuitionInstallments,
+                totalDue: r.totalDue,
+                totalPaid: r.totalPaid,
+                reste: r.reste,
+                soldeParClasse: r.soldeParClasse,
+              ))
+          .toList();
+      return FinancePdfExports.collectionSummary(
+        students: detailRows,
+        recap: recapRows,
+        trancheLabels: trancheLabels,
+      );
+    });
+  }
+
   // ── Mode édition ──
   void _enterEditMode() {
     _editBuffer.clear();
@@ -665,7 +731,7 @@ class _FinanceCollectionSummaryTabState
         _editBuffer.remove(row.studentId);
         _savingStudent = null;
       });
-      _toast('Montants enregistrés pour ${row.studentName.isEmpty ? "l'élève" : row.studentName}.');
+      _toast('Montants enregistrés pour ${row.studentName.isEmpty ? "l\'élève" : row.studentName}.');
     } on ApiException catch (e) {
       if (mounted) {
         setState(() => _savingStudent = null);
@@ -825,6 +891,15 @@ class _FinanceCollectionSummaryTabState
                   color: _kGreen700,
                   bg: _kGreen100,
                   border: _kGreen200,
+                ),
+              if (!_editMode)
+                PillButton(
+                  label: 'Exporter PDF',
+                  icon: Icons.picture_as_pdf_outlined,
+                  onPressed: hasRows ? _exportPdf : null,
+                  color: _kRed700,
+                  bg: const Color(0xFFFEF2F2),
+                  border: const Color(0xFFFECACA),
                 ),
               if (detail && !_editMode)
                 PillButton(

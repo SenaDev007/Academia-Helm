@@ -11,6 +11,7 @@ import '../../core/theme/helm_palette.dart';
 import '../../shared/notifications/notification_center.dart';
 import '../../shared/profile/profile_sheet.dart';
 import '../../shared/widgets/helm_widgets.dart';
+import '../../shared/widgets/offline_banner.dart';
 import '../school/connect/connect_screen.dart';
 import '../school/educast/educast_module.dart';
 import '../school/mypaie/mypaie_screen.dart';
@@ -153,6 +154,9 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(userScopeProvider.notifier).refresh();
     });
+    // ⭐ lot 221 — résolution « enseignant du seul Secondaire » (masquage
+    //    de la Planification annuelle, miroir useSecondaryOnlyUser).
+    _resolveSecondaryOnly();
   }
 
   /// Chips d'en-tête du périmètre (fond navy → style clair adapté).
@@ -197,12 +201,6 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
   List<TeacherModule> get _visibleModules => kTeacherModules
       .where((TeacherModule m) => !(_isSecondaryOnly && m.id == 'annual-planning'))
       .toList();
-
-  @override
-  void initState() {
-    super.initState();
-    _resolveSecondaryOnly();
-  }
 
   /// Miroir `useSecondaryOnlyUser` (enseignant) : toutes les classes
   /// assignées SECOND ⇒ la Planification annuelle disparaît du portail.
@@ -429,17 +427,25 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
           ),
         ),
       ),
-      body: AnimatedSwitcher(
-        duration: HelmMotion.normal,
-        switchInCurve: HelmMotion.entrance,
-        transitionBuilder: HelmMotion.switcherTransition,
-        child: KeyedSubtree(
-          key: ValueKey<String>(active.id),
-          child: _moduleBody(
-            active,
-            (String id) => setState(() => _moduleId = id),
+      body: Column(
+        children: <Widget>[
+          // ⭐ Offline-first : bandeau hors-ligne / écritures en attente.
+          const OfflineBanner(),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: HelmMotion.normal,
+              switchInCurve: HelmMotion.entrance,
+              transitionBuilder: HelmMotion.switcherTransition,
+              child: KeyedSubtree(
+                key: ValueKey<String>(active.id),
+                child: _moduleBody(
+                  active,
+                  (String id) => setState(() => _moduleId = id),
+                ),
+              ),
+            ),
           ),
-        ),
+        ],
       ),
       bottomNavigationBar: NavigationBar(
         height: 66,

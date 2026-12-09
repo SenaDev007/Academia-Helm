@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import 'core/auth/auth_controller.dart';
 import 'core/auth/role_portal_map.dart';
+import 'core/offline/offline_controller.dart';
 import 'core/theme/helm_motion.dart';
 import 'core/theme/helm_theme.dart';
 import 'features/auth/forgot_password_screen.dart';
@@ -134,6 +135,9 @@ class AcademiaHelmApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // ⭐ Offline-first : instancie le contrôleur (NetworkService + SyncEngine
+    //    + listeners auth) dès le démarrage — miroir SyncUiProvider web.
+    ref.watch(offlineControllerProvider);
     final ThemeData theme = buildHelmTheme(
       primary: ref.watch(tenantBrandingProvider)?.primary,
       accent: ref.watch(tenantBrandingProvider)?.secondary,

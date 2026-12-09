@@ -14,6 +14,7 @@ import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'finance_excel_exports.dart';
+import 'finance_pdf_exports.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet « Encaissements » du module Finances & Économat — réplique 1:1 du
@@ -635,6 +636,31 @@ class _FinancePaymentsTabState extends ConsumerState<FinancePaymentsTab> {
     });
   }
 
+  // ── Export PDF natif (miroir exportTransactionsToPdf web) ────────────────
+  Future<void> _exportTransactionsPdf() async {
+    final List<_PayTxn> rows = _filteredByDate;
+    if (rows.isEmpty) {
+      _toast('Aucune donnée', desc: 'Aucun encaissement à exporter.', error: true);
+      return;
+    }
+    await ExportService.runWithLoader(
+        context, 'Génération du PDF…', 'Fichier partagé.', () async {
+      return FinancePdfExports.transactions(
+        rows: rows
+            .map((_PayTxn t) => (
+                  date: DateTime.tryParse(t.createdAt),
+                  receipt: t.receiptNumber.isEmpty ? '—' : t.receiptNumber,
+                  student: t.studentName.isEmpty ? '—' : t.studentName,
+                  amount: t.amount,
+                  method: t.paymentMethod.isEmpty ? '—' : t.paymentMethod,
+                  type: t.type.isEmpty ? '—' : t.type,
+                  generalShare: t.generalShare,
+                ))
+            .toList(),
+      );
+    });
+  }
+
   Widget _subTabButton({
     required IconData icon,
     required String label,
@@ -759,28 +785,56 @@ class _FinancePaymentsTabState extends ConsumerState<FinancePaymentsTab> {
             ],
           ),
           const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: _filteredByDate.isEmpty ? null : _exportTransactionsExcel,
-              icon: const Icon(Icons.grid_on_outlined,
-                  size: 16, color: Color(0xFF047857)),
-              label: const Text(
-                'Exporter Excel',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF047857),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed:
+                      _filteredByDate.isEmpty ? null : _exportTransactionsExcel,
+                  icon: const Icon(Icons.grid_on_outlined,
+                      size: 16, color: Color(0xFF047857)),
+                  label: const Text(
+                    'Excel',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF047857),
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: const Color(0xFFECFDF5),
+                    side: const BorderSide(color: Color(0xFFA7F3D0)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
                 ),
               ),
-              style: OutlinedButton.styleFrom(
-                backgroundColor: const Color(0xFFECFDF5),
-                side: const BorderSide(color: Color(0xFFA7F3D0)),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
-                padding: const EdgeInsets.symmetric(vertical: 10),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed:
+                      _filteredByDate.isEmpty ? null : _exportTransactionsPdf,
+                  icon: const Icon(Icons.picture_as_pdf_outlined,
+                      size: 16, color: Color(0xFFB91C1C)),
+                  label: const Text(
+                    'PDF',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFFB91C1C),
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFEF2F2),
+                    side: const BorderSide(color: Color(0xFFFECACA)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
         ],
       ),

@@ -15,12 +15,16 @@ class HelmPalette {
   static const Color navy700 = Color(0xFF114FC4);
   static const Color navy600 = Color(0xFF1C6FE8);
   static const Color blue500 = Color(0xFF3B82F6);
+  static const Color blue400 = Color(0xFF60A5FA); // token web manquant — aligné
   static const Color blue300 = Color(0xFF93C5FD);
 
   // ── Ors (accents rares) ──
   static const Color gold600 = Color(0xFFCFA63A);
   static const Color gold500 = Color(0xFFF2C94C);
   static const Color gold400 = Color(0xFFFFE08A);
+
+  /// Or legacy du web (`helm.gold` #F5A623 — logo, CTA historiques).
+  static const Color goldHelm = Color(0xFFF5A623);
 
   // ── Neutres ──
   static const Color cloud = Color(0xFFF7F9FC);
@@ -113,29 +117,29 @@ class HelmPalette {
   }
 }
 
-/// Rayons officiels de l'app mobile — tokens uniques pour tous les écrans
-/// (reprennent la logique web : inputs doux, cartes arrondies, sheets très
-/// arrondis, pills pleins). TOUT nouveau code doit passer par ces tokens.
+/// Rayons officiels de l'app mobile — ALIGNÉS SUR LE WEB (tailwind.config.js :
+/// `subtle` 6 px boutons/inputs, `card` 8 px, `modal` 12 px ; chips 4 px).
+/// TOUT nouveau code doit passer par ces tokens.
 class HelmRadius {
   HelmRadius._();
 
-  /// Puces, mini-badges, segments internes d'une carte.
-  static const double chip = 8;
+  /// Puces, mini-badges, segments internes d'une carte (web `rounded` 4 px).
+  static const double chip = 4;
 
-  /// Champs de saisie, boutons compacts, tuiles de liste.
-  static const double field = 12;
+  /// Champs de saisie, boutons compacts, tuiles de liste (web `subtle` 6 px).
+  static const double field = 6;
 
-  /// Boutons CTA (hauteur 48), entrées larges.
-  static const double button = 12;
+  /// Boutons CTA (hauteur 48), entrées larges (web `subtle` 6 px).
+  static const double button = 6;
 
-  /// Cartes standard (HelmCard), panneaux, tableaux.
-  static const double card = 14;
+  /// Cartes standard (HelmCard), panneaux, tableaux (web `card` 8 px).
+  static const double card = 8;
 
-  /// Dialogues et menus.
-  static const double dialog = 16;
+  /// Dialogues et menus (web `modal` 12 px).
+  static const double dialog = 12;
 
-  /// Bottom sheets plein écran partiel.
-  static const double sheet = 20;
+  /// Bottom sheets plein écran partiel (variante mobile, esthétique iOS).
+  static const double sheet = 16;
 
   /// Pills entièrement arrondies (badges ronds, avatars de statut).
   static const double pill = 999;

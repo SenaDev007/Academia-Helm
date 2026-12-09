@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/auth/auth_controller.dart';
@@ -667,6 +668,36 @@ class _StaffDetailSheetState extends ConsumerState<_StaffDetailSheet> {
     }
   }
 
+  // ── Contact e-mail (mailto: — application e-mail externe) ──
+  Future<void> _contactEmail() async {
+    final String email = (widget.staff.email ?? '').trim();
+    if (email.isEmpty) {
+      hrToast(context, 'Aucune adresse e-mail', error: true);
+      return;
+    }
+    final Uri uri = Uri(
+      scheme: 'mailto',
+      path: email,
+      queryParameters: <String, String>{
+        'subject': 'RH — ${widget.staff.fullName}',
+      },
+    );
+    try {
+      if (!await canLaunchUrl(uri)) {
+        if (mounted) {
+          hrToast(context, 'Aucune application e-mail disponible.', error: true);
+        }
+        return;
+      }
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (mounted) {
+        hrToast(context, 'Impossible d\'ouvrir l\'application e-mail.',
+            error: true);
+      }
+    }
+  }
+
   // ── Identifiants de connexion ──
   Future<void> _generateCredentials() async {
     final bool ok = await hrConfirm(
@@ -883,6 +914,10 @@ class _StaffDetailSheetState extends ConsumerState<_StaffDetailSheet> {
           children: <Widget>[
             HrActionChip(label: 'Modifier', icon: Icons.edit_outlined, onTap: _edit),
             HrActionChip(label: 'Photo', icon: Icons.add_a_photo_outlined, onTap: _pickPhoto),
+            HrActionChip(
+                label: 'Contacter par e-mail',
+                icon: Icons.mail_outline,
+                onTap: _contactEmail),
             if (s.contractId == null || s.contractStatus == 'TERMINATED')
               HrActionChip(label: 'Nouveau contrat', icon: Icons.work_outline, onTap: _createContract)
             else ...<Widget>[

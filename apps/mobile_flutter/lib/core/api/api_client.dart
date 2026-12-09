@@ -1,13 +1,27 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 
+import '../api/api_exception.dart';
 import '../constants/api_constants.dart';
+import '../offline/local_db.dart';
+import '../offline/outbox_service.dart';
 import '../storage/session_store.dart';
 
 /// Client HTTP central — équivalent de l'intercepteur axios de la web-app :
 ///  • en-tête `Authorization: Bearer <accessToken>` sur chaque requête ;
 ///  • en-tête `X-AH-Native-App: 1` → refresh token valable 90 jours ;
 ///  • `X-Tenant-ID` informatif (la source de vérité reste le JWT) ;
-///  • sur 401 : refresh en single-flight puis relance de la requête.
+///  • sur 401 : refresh en single-flight puis relance de la requête ;
+///  • ⭐ OFFLINE-FIRST (miroir offline-fetch.ts + outbox.service.ts web) :
+///      – GET  : chaque réponse JSON est mise en cache (SQLite response_cache)
+///        et resservie automatiquement si le réseau tombe (données en cache) ;
+///      – écritures (POST/PUT/PATCH/DELETE) : si le serveur est injoignable,
+///        la requête est mise en file OUTBOX (replay HTTP exact à la
+///        reconnexion, géré par le SyncEngine) et l'écran reçoit une
+///        QueuedOfflineException avec un message clair ;
+///      – une mutation réussie invalide le cache GET de la ressource ;
+///      – une panne réseau pendant le refresh ne déconnecte PLUS la session.
 class ApiClient {
   ApiClient(this._store) {
     _dio = Dio(BaseOptions(
@@ -23,16 +37,24 @@ class ApiClient {
 
     _dio.interceptors.add(InterceptorsWrapper(
       onRequest: _onRequest,
+      onResponse: _onResponse,
       onError: _onError,
     ));
+    _outbox = OutboxService(_localDb);
   }
 
   final SessionStore _store;
+  final LocalDb _localDb = LocalDb();
+  late final OutboxService _outbox;
   late final Dio _dio;
   Future<String?>? _refreshInFlight;
 
   /// Appelé quand la session est définitivement expirée (refresh impossible).
   void Function()? onSessionExpired;
+
+  /// Appelé quand une écriture vient d'être mise en file hors ligne
+  /// (mise à jour de la pastille de synchronisation — OfflineController).
+  void Function()? onMutationQueued;
 
   Dio get dio => _dio;
 
@@ -40,6 +62,9 @@ class ApiClient {
     _dio.close();
   }
 
+  // ─────────────────────────────────────────────────────────────────────────
+  // Requête — en-têtes d'authentification et de contexte
+  // ─────────────────────────────────────────────────────────────────────────
   Future<void> _onRequest(RequestOptions options, RequestInterceptorHandler handler) async {
     final String? token = await _store.readAccessToken();
     if (token != null && token.isNotEmpty) {
@@ -54,9 +79,107 @@ class ApiClient {
 
   Future<String?> _currentTenantId() => _store.readTenant().then((t) => t?.id);
 
+  // ─────────────────────────────────────────────────────────────────────────
+  // Réponse 2xx — cache GET + invalidation famille après mutation
+  // ─────────────────────────────────────────────────────────────────────────
+  Future<void> _onResponse(
+    Response<dynamic> response,
+    ResponseInterceptorHandler handler,
+  ) async {
+    try {
+      final RequestOptions opts = response.requestOptions;
+      final String method = opts.method.toUpperCase();
+      final bool isMutation =
+          method == 'POST' || method == 'PUT' || method == 'PATCH' || method == 'DELETE';
+      if (isMutation) {
+        // La ressource vient de changer → cache GET de la famille périmé
+        // (miroir invalidateResponseCacheFamily web).
+        await _localDb.invalidateResponseFamily(_cacheKey(opts));
+      } else if (method == 'GET' &&
+          !_isAuthPath(opts.path) &&
+          opts.responseType == ResponseType.json &&
+          response.statusCode == 200 &&
+          _isCacheableData(response.data)) {
+        await _localDb.putResponse(_cacheKey(opts), 200, response.data);
+      }
+    } catch (_) {
+      // Le cache ne doit JAMAIS bloquer la réponse réseau.
+    }
+    handler.next(response);
+  }
+
+  bool _isCacheableData(dynamic data) {
+    if (data == null) return false;
+    if (data is Map<String, dynamic> || data is List<dynamic>) return true;
+    return false; // chaînes brutes / binaires → pas de cache
+  }
+
+  /// Clé de cache stable : chemin + requête (indépendant du host).
+  String _cacheKey(RequestOptions opts) {
+    final Uri uri = opts.uri;
+    return uri.toString();
+  }
+
+  bool _isAuthPath(String path) =>
+      path.contains('/auth/') ||
+      path.contains('/sync') ||
+      path.contains('/health');
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Erreurs — offline-first, refresh 401, session
+  // ─────────────────────────────────────────────────────────────────────────
   Future<void> _onError(DioException err, ErrorInterceptorHandler handler) async {
+    // 0) Une mutation déjà mise en file repart en l'état (pas de re-queue).
+    if (err.error is QueuedOfflineException) {
+      return handler.reject(err);
+    }
+
+    final RequestOptions opts = err.requestOptions;
+    final String method = opts.method.toUpperCase();
+    final bool isMutation =
+        method == 'POST' || method == 'PUT' || method == 'PATCH' || method == 'DELETE';
+    final bool noResponse = err.response == null;
+    final bool isNetworkError = noResponse ||
+        err.type == DioExceptionType.connectionTimeout ||
+        err.type == DioExceptionType.sendTimeout ||
+        err.type == DioExceptionType.receiveTimeout ||
+        err.type == DioExceptionType.connectionError;
+
+    // 1) PANNE RÉSEAU (le serveur n'a pas répondu).
+    if (isNetworkError && noResponse) {
+      // a. Lecture : servir le cache local (miroir offline-fetch web).
+      if (method == 'GET' && !_isAuthPath(opts.path)) {
+        try {
+          final Map<String, dynamic>? cached =
+              await _localDb.getResponse(_cacheKey(opts));
+          if (cached != null) {
+            final Response<dynamic> cachedResponse = Response<dynamic>(
+              requestOptions: opts,
+              data: cached['body'],
+              statusCode: 200,
+            );
+            return handler.resolve(cachedResponse);
+          }
+        } catch (_) {/* pas de cache → erreur réseau classique */}
+      }
+
+      // b. Écriture : mise en file OUTBOX (replay HTTP exact à la
+      //    reconnexion) — sauf auth/sync/uploads multipart.
+      if (isMutation &&
+          !_isAuthPath(opts.path) &&
+          !(opts.data is FormData)) {
+        try {
+          await _queueMutation(opts);
+        } catch (_) {
+          // La file ne doit jamais masquer l'erreur réseau d'origine.
+        }
+      }
+      return handler.next(err);
+    }
+
+    // 2) 401 → refresh single-flight puis relance.
     final int? status = err.response?.statusCode;
-    final String path = err.requestOptions.path;
+    final String path = opts.path;
     final bool isAuthCall =
         path.contains(ApiConstants.refresh) || path.contains(ApiConstants.login);
 
@@ -64,13 +187,22 @@ class ApiClient {
       try {
         final String? newAccess = await _ensureRefreshed();
         if (newAccess != null && newAccess.isNotEmpty) {
-          final RequestOptions opts = err.requestOptions;
           opts.headers['Authorization'] = 'Bearer $newAccess';
           final Response<dynamic> response = await _dio.fetch<dynamic>(opts);
           return handler.resolve(response);
         }
+        // Refresh appliqué mais refus serveur → session expirée.
+        await _store.clearSession();
+        onSessionExpired?.call();
+      } on DioException catch (refreshErr) {
+        if (refreshErr.response != null) {
+          // Vrai refus du serveur (refresh invalide) → session expirée.
+          await _store.clearSession();
+          onSessionExpired?.call();
+        }
+        // Sinon : panne réseau pendant le refresh → la session locale est
+        // CONSERVÉE (pas de déconnexion intempestive en mode hors ligne).
       } catch (_) {
-        // Refresh impossible → session expirée.
         await _store.clearSession();
         onSessionExpired?.call();
       }
@@ -78,9 +210,87 @@ class ApiClient {
     handler.next(err);
   }
 
-  /// Refresh single-flight : plusieurs 401 simultanés ne déclenchent
-  /// qu'un seul appel de rotation (le backend fait tourner le refresh
-  /// token à chaque usage — cf. JwtAuthGuard).
+  /// Mise en file d'une écriture échouée pour cause de réseau (miroir
+  /// outbox.service.ts web) : replay HTTP exact via metadata.request.
+  Future<void> _queueMutation(RequestOptions opts) async {
+    final String method = opts.method.toUpperCase();
+    final String url = opts.path;
+    final dynamic data = opts.data;
+    final String bodyJson = _encodeBody(data);
+
+    // Dédoublonnage : une écriture identique déjà en file n'est pas dupliquée
+    // (l'utilisateur qui réessaie hors ligne ne crée pas deux enregistrements).
+    final String? existingId =
+        await _outbox.findIdenticalPending(url: url, method: method, payloadJson: bodyJson);
+    if (existingId != null) {
+      onMutationQueued?.call();
+      return;
+    }
+
+    final String? tenantId = await _currentTenantId();
+    final String entityId = _entityIdFromPath(url);
+    await _outbox.createEvent(
+      tenantId: tenantId ?? '',
+      operation: method == 'POST'
+          ? 'CREATE'
+          : method == 'DELETE'
+              ? 'DELETE'
+              : 'UPDATE',
+      entityType: SyncEntityType.generic,
+      entityId: entityId,
+      payload: <String, dynamic>{'body': bodyJson},
+      metadata: <String, dynamic>{
+        'request': <String, dynamic>{
+          'url': url,
+          'method': method,
+          'body': bodyJson,
+        },
+      },
+    );
+    onMutationQueued?.call();
+  }
+
+  String _encodeBody(dynamic data) {
+    try {
+      if (data == null) return '';
+      if (data is Map<String, dynamic> || data is List<dynamic>) {
+        return _safeEncode(data);
+      }
+      return data.toString();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  String _safeEncode(dynamic value) {
+    try {
+      return jsonEncode(value);
+    } catch (_) {
+      if (value is Map) {
+        final Map<String, dynamic> clean = <String, dynamic>{};
+        value.forEach((dynamic k, dynamic v) {
+          clean[k.toString()] = v is String || v is num || v is bool || v == null
+              ? v
+              : v.toString();
+        });
+        return jsonEncode(clean);
+      }
+      return '';
+    }
+  }
+
+  String _entityIdFromPath(String path) {
+    final String clean = path.split('?').first;
+    final List<String> parts =
+        clean.split('/').where((String s) => s.isNotEmpty).toList();
+    return parts.isEmpty ? 'batch' : parts.last;
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Refresh single-flight : plusieurs 401 simultanés ne déclenchent
+  // qu'un seul appel de rotation (le backend fait tourner le refresh
+  // token à chaque usage — cf. JwtAuthGuard).
+  // ─────────────────────────────────────────────────────────────────────────
   Future<String?> _ensureRefreshed() {
     _refreshInFlight ??= _doRefresh().whenComplete(() => _refreshInFlight = null);
     return _refreshInFlight!;
@@ -117,16 +327,27 @@ class ApiClient {
   }
 
   /// Reprise de session à froid : tente un refresh immédiat.
-  /// Retourne true si la session reste valide.
-  Future<bool> resumeSession() async {
+  ///  • `valid`        → session rafraîchie avec succès ;
+  ///  • `offline-kept` → réseau indisponible : la session locale est
+  ///    CONSERVÉE (lecture depuis le cache, écritures en outbox) ;
+  ///  • `invalid`      → session définitivement expirée / purgée.
+  Future<String> resumeSession() async {
     final String? refresh = await _store.readRefreshToken();
-    if (refresh == null || refresh.isEmpty) return false;
+    if (refresh == null || refresh.isEmpty) return 'invalid';
     try {
       final String? access = await _ensureRefreshed();
-      return access != null && access.isNotEmpty;
+      return (access != null && access.isNotEmpty) ? 'valid' : 'invalid';
+    } on DioException catch (e) {
+      if (e.response != null) {
+        // Refus réel du serveur → purge.
+        await _store.clearSession();
+        return 'invalid';
+      }
+      // Panne réseau → on garde la session locale (mode hors ligne).
+      return 'offline-kept';
     } catch (_) {
       await _store.clearSession();
-      return false;
+      return 'invalid';
     }
   }
 }

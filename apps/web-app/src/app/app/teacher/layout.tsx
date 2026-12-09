@@ -42,7 +42,7 @@ import { useUserProfileStore } from "@/stores/user-profile-store";
 // ⭐ Double casquette : bascule instantanée vers l'UI École sans déconnexion
 import PortalSwitchButton from "@/components/auth/PortalSwitchButton";
 // ⭐ P4 : bascule FR/EN (masquée si mono-piste — langue du profil)
-import { LanguageSwitcher } from "@/contexts/I18nContext";
+import { ScopeLevelBadge } from "@/components/portals/admin/ScopeLevelBadge";
 // ⭐ P4-final : libellés bilingues — un enseignant anglophone voit TOUT
 //    son portail en anglais (exigence : UI = langue de la piste)
 import { useL } from "@/lib/i18n/bilingual";
@@ -319,9 +319,10 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
             </h1>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
-            {/* ⭐ P4 : bascule FR/EN — visible uniquement pour les profils bi-piste
-                (mono-piste : langue UI verrouillée sur la piste du profil) */}
-            <LanguageSwitcher />
+            {/* ⭐ 2026-12-09 (exigence promoteur) — le switcher FR/EN quitte
+                l'en-tête enseignant : la langue UI suit le profil (piste).
+                Badge du niveau du périmètre à la place (parité mobile). */}
+            <ScopeLevelBadge />
             {/* ⭐ V3-4: Cloche notifications enseignant (absences justifiées / évaluations / examens) */}
             <NotificationDropdown />
             {/* ⛔ OFFLINE-FIRST DÉSACTIVÉ — SyncButton supprimé */}

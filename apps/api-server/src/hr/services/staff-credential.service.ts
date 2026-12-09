@@ -706,11 +706,39 @@ export class StaffCredentialService {
         //    cumulant un poste de direction se retrouvait DIRECTEUR/COMPTABLE/
         //    SECRETAIRE… → modules Finance et RH disparus de sa sidebar
         //    (même règle que staff-admin-assignment.service [create]).
+        // ⭐ FIX 2026-12-09 (double casquette promoteur) — PROTECTION ÉTENDUE à
+        //    la PROPRIÉTÉ du tenant (table user_tenants, lien onboarding) :
+        //    1. rôle déjà PROMOTEUR/plateforme → conservé (inchangé) ;
+        //    2. compte PROPRIÉTAIRE du tenant mais rôle déjà raboté par une
+        //       régression historique (DIRECTEUR_SECONDAIRE…) → RÉPARÉ en
+        //       PROMOTEUR au lieu d'être ré-écrasé par le rôle agrégé.
         const PROTECTED_ROLES = ['PROMOTEUR', 'PROMOTER', 'SUPER_ADMIN', 'PLATFORM_OWNER', 'PLATFORM_ADMIN'];
         const roleDowngradeBlocked = PROTECTED_ROLES.includes(existingUser.role || '');
+        let ownerRoleRepair = false;
+        if (!roleDowngradeBlocked && existingUser.id && tenantId) {
+          try {
+            const ownerLink = await this.prisma.userTenant.findFirst({
+              where: {
+                userId: existingUser.id,
+                tenantId,
+                isActive: true,
+                role: { in: ['PROMOTEUR', 'PROMOTER', 'SCHOOL_OWNER', 'OWNER'], mode: 'insensitive' },
+              },
+              select: { id: true },
+            });
+            ownerRoleRepair = !!ownerLink;
+          } catch {
+            // Table user_tenants absente (migration non appliquée) — best-effort.
+            ownerRoleRepair = false;
+          }
+        }
         if (roleDowngradeBlocked) {
           this.logger.log(
             `[generateOrRegenerate] ${normalizedEmail} : rôle existant ${existingUser.role} PROTÉGÉ — conservé (pas d'écrasement par ${userRole})`,
+          );
+        } else if (ownerRoleRepair) {
+          this.logger.warn(
+            `[generateOrRegenerate] ${normalizedEmail} : compte PROPRIÉTAIRE du tenant (user_tenants) avec rôle dégradé '${existingUser.role}' — rôle restauré PROMOTEUR (le titre promoteur prime, accès TOUS NIVEAUX) au lieu de ${userRole}`,
           );
         }
         await this.prisma.user.update({
@@ -719,7 +747,7 @@ export class StaffCredentialService {
             // ⭐ RÉ-ENVOI inchangé : hash et tempPassword déjà corrects — on ne
             //    les réécrit pas (et on n'invalide rien).
             ...(passwordUnchanged ? {} : { passwordHash: hashedPassword, tempPassword }),
-            ...(roleDowngradeBlocked ? {} : { role: userRole }),
+            ...(roleDowngradeBlocked ? {} : ownerRoleRepair ? { role: 'PROMOTEUR' } : { role: userRole }),
             // ⭐ Toujours rattacher au tenant du staff (et non garder l'ancien)
             tenantId,
             status: 'active',

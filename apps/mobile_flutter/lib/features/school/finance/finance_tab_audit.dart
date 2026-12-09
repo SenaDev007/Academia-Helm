@@ -27,6 +27,7 @@ import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'finance_excel_exports.dart';
+import 'finance_pdf_exports.dart';
 
 // ── Formatage monétaire (identique au web : formatCurrency + « F CFA ») ────
 final NumberFormat _nf = NumberFormat.decimalPattern('fr');
@@ -822,34 +823,66 @@ class _FinanceAuditTabState extends ConsumerState<FinanceAuditTab> {
             ],
           ),
           const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: _exportingExcel ? null : _exportAuditExcel,
-              icon: _exportingExcel
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: _kAmber700))
-                  : const Icon(Icons.grid_on_outlined,
-                      size: 16, color: _kAmber700),
-              label: const Text(
-                'Exporter Excel',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: _kAmber700,
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _exportingExcel ? null : _exportAuditExcel,
+                  icon: _exportingExcel
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: _kAmber700))
+                      : const Icon(Icons.grid_on_outlined,
+                          size: 16, color: _kAmber700),
+                  label: const Text(
+                    'Exporter Excel',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: _kAmber700,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: _kAmber50,
+                    side: const BorderSide(color: _kAmber200),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
                 ),
               ),
-              style: OutlinedButton.styleFrom(
-                backgroundColor: _kAmber50,
-                side: const BorderSide(color: _kAmber200),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
-                padding: const EdgeInsets.symmetric(vertical: 10),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _exportingPdf ? null : _exportAuditPdf,
+                  icon: _exportingPdf
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Color(0xFFB91C1C)))
+                      : const Icon(Icons.picture_as_pdf_outlined,
+                          size: 16, color: Color(0xFFB91C1C)),
+                  label: const Text(
+                    'Exporter PDF',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFFB91C1C),
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFEF2F2),
+                    side: const BorderSide(color: Color(0xFFFECACA)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
         ],
       ),
@@ -860,6 +893,7 @@ class _FinanceAuditTabState extends ConsumerState<FinanceAuditTab> {
   // Comme le web, l'export recharge TOUTES les données audit (anomalies,
   // suspectes, écarts, clôtures manquées) puis génère les 4 feuilles.
   bool _exportingExcel = false;
+  bool _exportingPdf = false;
 
   Future<void> _exportAuditExcel() async {
     setState(() => _exportingExcel = true);
@@ -958,6 +992,107 @@ class _FinanceAuditTabState extends ConsumerState<FinanceAuditTab> {
       );
     });
     if (mounted) setState(() => _exportingExcel = false);
+  }
+
+  // ── Export PDF natif (miroir exportAuditReportToPdf web) ──────────────────
+  // Comme l'Excel, l'export recharge TOUTES les données audit puis génère
+  // les 4 sections PDF (synthèse, anomalies, écarts caisse, suspectes).
+  Future<void> _exportAuditPdf() async {
+    setState(() => _exportingPdf = true);
+    await ExportService.runWithLoader(
+        context, 'Génération du PDF…', 'Fichier partagé.', () async {
+      final String yearId = _yearId ?? '';
+      final List<FinanceAuditAnomaly>? anomalies =
+          await _repo.anomalies(yearId);
+      final FinanceAuditSuspicious? suspicious = await _repo.suspicious(yearId);
+      final List<FinanceAuditMismatch>? mismatches =
+          await _repo.cashMismatches(yearId);
+      final FinanceAuditMissedClosures? missed =
+          await _repo.missedClosures(yearId);
+      if (!mounted) return false;
+      final List<FinanceAuditAnomaly> listAnomalies =
+          anomalies ?? const <FinanceAuditAnomaly>[];
+      final List<FinanceAuditMismatch> listMismatches =
+          mismatches ?? const <FinanceAuditMismatch>[];
+      final FinanceAuditSuspiciousStats stats = suspicious?.stats ??
+          const FinanceAuditSuspiciousStats(
+            reversalCount: 0,
+            reversalTotal: 0,
+            nocturnalCount: 0,
+            highValueCount: 0,
+            highValueTotal: 0,
+          );
+      final FinanceAuditClosureStats closureStats = missed?.stats ??
+          const FinanceAuditClosureStats(
+            totalExpected: 0,
+            totalMissed: 0,
+            totalDone: 0,
+            missRate: 0,
+          );
+      return FinancePdfExports.auditReport(
+        yearLabel: _yearLabel(),
+        anomalyCount: listAnomalies.length,
+        unresolvedAnomalies: listAnomalies
+            .where((FinanceAuditAnomaly a) => !a.resolved)
+            .length,
+        reversalCount: stats.reversalCount,
+        reversalTotal: stats.reversalTotal,
+        nocturnalCount: stats.nocturnalCount,
+        highValueCount: stats.highValueCount,
+        highValueTotal: stats.highValueTotal,
+        mismatchCount: listMismatches
+            .where((FinanceAuditMismatch m) => m.absEcart > 100)
+            .length,
+        missedRate: closureStats.missRate,
+        missedCount: closureStats.totalMissed,
+        anomalies: listAnomalies
+            .map((FinanceAuditAnomaly a) => (
+                  type: a.typeLabel,
+                  severite: a.severityLabel,
+                  reference: a.referenceLabel,
+                  detecteeLe: _frDate(a.detectedAt),
+                  resolu: a.resolved ? 'Oui' : 'Non',
+                ))
+            .toList(),
+        mismatches: listMismatches
+            .map((FinanceAuditMismatch m) => (
+                  code: m.code.isEmpty ? '—' : m.code,
+                  caisse: m.name.isEmpty ? '—' : m.name,
+                  theorique: m.theoreticalBalance,
+                  declare: m.currentBalance,
+                  ecart: m.ecart,
+                  statut: m.isCritical
+                      ? 'Critique'
+                      : (m.isWarning ? 'À vérifier' : 'OK'),
+                ))
+            .toList(),
+        suspicious: <(DateTime?, String, String, num, String, String, String)>[
+          ...(suspicious?.reversals ?? const <FinanceAuditTx>[])
+              .map((FinanceAuditTx t) => (t.createdAt, t.receiptNumber,
+                  t.studentName, t.amount, t.methodLabel, t.cashierName,
+                  'Annulation')),
+          ...(suspicious?.nocturnal ?? const <FinanceAuditTx>[])
+              .map((FinanceAuditTx t) => (t.createdAt, t.receiptNumber,
+                  t.studentName, t.amount, t.methodLabel, t.cashierName,
+                  'Nocturne (21h–6h)')),
+          ...(suspicious?.highValue ?? const <FinanceAuditTx>[])
+              .map((FinanceAuditTx t) => (t.createdAt, t.receiptNumber,
+                  t.studentName, t.amount, t.methodLabel, t.cashierName,
+                  'Montant élevé')),
+        ]
+            .map(((DateTime?, String, String, num, String, String, String) t) => (
+                  date: DateTime.tryParse(t.$1),
+                  receipt: t.$2,
+                  student: t.$3,
+                  amount: t.$4,
+                  method: t.$5,
+                  cashier: t.$6,
+                  categorie: t.$7,
+                ))
+            .toList(),
+      );
+    });
+    if (mounted) setState(() => _exportingPdf = false);
   }
 
   static String _frDate(String iso) {

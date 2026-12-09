@@ -21,6 +21,7 @@ import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'finance_excel_exports.dart';
+import 'finance_pdf_exports.dart';
 
 // ── Formatage monétaire (identique au web : formatCurrency + « F CFA ») ────
 final NumberFormat _nf = NumberFormat.decimalPattern('fr');
@@ -545,28 +546,54 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
             ),
           ),
           const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: _expenses.isEmpty ? null : _exportExcel,
-              icon: const Icon(Icons.grid_on_outlined,
-                  size: 16, color: _kEmerald700),
-              label: const Text(
-                'Exporter Excel',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: _kEmerald700,
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _expenses.isEmpty ? null : _exportExcel,
+                  icon: const Icon(Icons.grid_on_outlined,
+                      size: 16, color: _kEmerald700),
+                  label: const Text(
+                    'Exporter Excel',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: _kEmerald700,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: _kEmerald50,
+                    side: BorderSide(color: _kEmerald600.withValues(alpha: 0.4)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
                 ),
               ),
-              style: OutlinedButton.styleFrom(
-                backgroundColor: _kEmerald50,
-                side: BorderSide(color: _kEmerald600.withValues(alpha: 0.4)),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
-                padding: const EdgeInsets.symmetric(vertical: 10),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _expenses.isEmpty ? null : _exportPdf,
+                  icon: const Icon(Icons.picture_as_pdf_outlined,
+                      size: 16, color: Color(0xFFB91C1C)),
+                  label: const Text(
+                    'Exporter PDF',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFFB91C1C),
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFEF2F2),
+                    side: const BorderSide(color: Color(0xFFFECACA)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
         ],
       ),
@@ -579,6 +606,24 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
         context, 'Génération du classeur Excel…', 'Fichier partagé.',
         () async {
       return FinanceExcelExports.expenses(
+        rows: _expenses
+            .map((FinanceExpensesExpense e) => (
+                  date: _shortDate(e.date),
+                  categorie: e.category,
+                  description: e.description,
+                  amount: e.amount,
+                  status: e.status,
+                ))
+            .toList(),
+      );
+    });
+  }
+
+  // ── Export PDF natif (miroir exportExpensesToPdf web) ─────────────────────
+  Future<void> _exportPdf() async {
+    await ExportService.runWithLoader(
+        context, 'Génération du PDF…', 'Fichier partagé.', () async {
+      return FinancePdfExports.expenses(
         rows: _expenses
             .map((FinanceExpensesExpense e) => (
                   date: _shortDate(e.date),

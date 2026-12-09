@@ -89,14 +89,28 @@ export class DirectorSignatureService {
   private async getStaffForUser(tenantId: string, userId: string, email?: string | null) {
     const normalizedEmail = String(email || '').trim().toLowerCase();
     const rows = await this.prisma.$queryRawUnsafe<any[]>(
-      `SELECT id, "firstName", "lastName", position, email, phone
-       FROM staff
-       WHERE "tenantId" = $1
-         AND ("userId" = $2
-              OR ($3::text <> '' AND "email" IS NOT NULL AND LOWER("email") = $3))
-       ORDER BY CASE WHEN "userId" = $2 THEN 0 ELSE 1 END, "createdAt" ASC
+      `SELECT s.id, s."firstName", s."lastName", s.position, s.email, s.phone,
+              s."schoolLevelId", s."roleType",
+              EXISTS (
+                SELECT 1 FROM staff_admin_assignments a
+                 WHERE a."staffId" = s.id AND a."tenantId" = s."tenantId"
+                   AND a."isActive" = true
+                   AND UPPER(a."adminRole") = ANY($4::text[])
+              ) AS "hasDirAssignment"
+       FROM staff s
+       WHERE s."tenantId" = $1
+         AND (s."userId" = $2
+              OR ($3::text <> '' AND s."email" IS NOT NULL AND LOWER(s."email") = $3))
+       ORDER BY CASE WHEN s."userId" = $2 THEN 0 ELSE 1 END,
+                CASE WHEN EXISTS (
+                  SELECT 1 FROM staff_admin_assignments a
+                   WHERE a."staffId" = s.id AND a."tenantId" = s."tenantId"
+                     AND a."isActive" = true
+                     AND UPPER(a."adminRole") = ANY($4::text[])
+                ) THEN 0 ELSE 1 END,
+                s."createdAt" ASC
        LIMIT 1`,
-      tenantId, userId, normalizedEmail,
+      tenantId, userId, normalizedEmail, DIRECTOR_ROLE_CODES,
     ).catch(() => []);
     return rows?.[0] ?? null;
   }
@@ -131,6 +145,15 @@ export class DirectorSignatureService {
     return null;
   }
 
+  /** Rôle de session = poste de DIRECTION (toute variante, avec ou sans suffixe). */
+  private isDirectionRole(role?: string | null): boolean {
+    const r = String(role || '').toUpperCase().replace(/_(MAT_PRI|MATERNELLE|PRIMAIRE|SECONDAIRE|MAT|PRI|SEC|GEN|EN)$/, '');
+    return ['DIRECTEUR', 'DIRECTOR', 'DIRECTEUR_GENERAL', 'DIRECTEUR_ETABLISSEMENT',
+            'DIRECTEUR_ADJOINT', 'DIRECTEUR_DES_ETUDES', 'PROVISEUR', 'SUPER_DIRECTOR',
+            'SCHOOL_DIRECTOR', 'DIRECTOR_GENERAL']
+      .includes(r);
+  }
+
   /**
    * Codes de niveau cibles — expansion STRICTE d'un code d'unité administrative
    * (schoolLevelCode d'une affectation RH) :
@@ -158,11 +181,21 @@ export class DirectorSignatureService {
    *      et elle est STRICTEMENT limitée au(x) niveau(x) de cette affectation
    *      (cas : autre directeur en maternelle+primaire, promoteur directeur
    *      uniquement au secondaire → signature secondaire uniquement).
-   *   2. Filets de compatibilité (directeurs historiques SANS affectation RH,
-   *      JAMAIS appliqués à un promoteur) : fiches school_directors liées au
-   *      staff (staffId) → fiches rattachées par email/nom (staffId NULL,
-   *      promoteur-directeur historique sans dossier staff → non-promoteur
-   *      uniquement) → suffixe du rôle de session (défense en profondeur).
+   *   2. ⭐ 2026-12-09 — Filets de compatibilité OUVERTS À TOUS (y compris le
+   *      promoteur en double casquette) quand AUCUNE affectation RH de
+   *      direction n'est résoluble, avec matching STRICT :
+   *      a. fiches school_directors liées au staff (staffId) ;
+   *      b. fiches rattachées PAR EMAIL ou PAR NOM EXACT — staffId NULL OU
+   *         staffId d'un dossier portant le même email / le même nom (fin du
+   *         filtre staffId IS NULL : la fiche d'un directeur créé via
+   *         Paramètres avec un dossier staff à email dérivé était introuvable
+   *         → « pas de poste directeur » pour un directeur pourtant reconnu
+   *         par le système) ;
+   *      c. suffixe du rôle de session (DIRECTEUR_MAT_PRI, DIRECTEUR_SECONDAIRE…)
+   *         — défense en profondeur ;
+   *      d. ⭐ niveau du dossier staff (staff.schoolLevelId) quand le rôle de
+   *         session est un poste de direction SANS suffixe (DIRECTEUR) et que
+   *         le dossier n'est pas un profil enseignant.
    */
   private async resolveDirectedLevelIds(
     tenantId: string,
@@ -210,11 +243,14 @@ export class DirectorSignatureService {
       }
     }
 
-    // 2. Filets de compatibilité — uniquement SANS affectation RH et JAMAIS
-    //    pour un promoteur (sa visibilité exige l'affectation RH).
+    // 2. Filets de compatibilité — uniquement SANS affectation RH de direction.
+    //    ⭐ 2026-12-09 : appliqués AUSSI au promoteur (double casquette) — le
+    //    matching reste strict (email exact / nom normalisé exact), donc le
+    //    promoteur ne récupère que SES niveaux dirigés, jamais tous les
+    //    niveaux de l'école.
     let ficheLevelIds: string[] = [];
     let nameMatchedLevelIds: string[] = [];
-    if (assignmentLevelIds.length === 0 && !isPromoter) {
+    if (assignmentLevelIds.length === 0) {
       // 2a. Fiches school_directors existantes (staffId)
       if (staff) {
         const rows = await this.prisma.$queryRawUnsafe<any[]>(
@@ -226,12 +262,13 @@ export class DirectorSignatureService {
         ficheLevelIds = (rows || []).map((r) => r.schoolLevelId).filter(Boolean);
       }
 
-      // 2b. Fiches rattachées PAR EMAIL ou PAR NOM (staffId NULL)
+      // 2b. Fiches rattachées PAR EMAIL ou PAR NOM — staffId NULL OU staffId
+      //      d'un dossier joignable portant le même email / le même nom.
       if (ficheLevelIds.length === 0) {
-        const emailCandidates = [staff?.email, identity.email]
+        const emailCandidates = [staff?.email, identity.email, userEmail]
           .filter((e) => e && String(e).trim())
           .map((e) => String(e).toLowerCase().trim());
-        const nameCandidates = [identity.fullName]
+        const nameCandidates = [identity.fullName, userFullName]
           .filter((n) => n && String(n).trim())
           .map((n) => normalizeName(n));
         if (staff) {
@@ -240,10 +277,17 @@ export class DirectorSignatureService {
         }
         if (emailCandidates.length > 0 || nameCandidates.length > 0) {
           const fiches = await this.prisma.$queryRawUnsafe<any[]>(
-            `SELECT sd."schoolLevelId", sd."email", sd."fullName"
+            `SELECT sd."schoolLevelId", sd."email", sd."fullName", sd."staffId"
              FROM school_directors sd
-             WHERE sd."tenantId" = $1 AND sd."isActive" = true AND sd."staffId" IS NULL`,
+             LEFT JOIN staff s2 ON s2.id = sd."staffId"
+             WHERE sd."tenantId" = $1
+               AND sd."isActive" = true
+               AND (sd."staffId" IS NULL
+                    OR ($2::text <> '' AND s2."email" IS NOT NULL AND LOWER(s2."email") = $2)
+                    OR ($3::text <> '' AND s2."userId" = $3))`,
             tenantId,
+            String(identity.email || userEmail || '').toLowerCase().trim(),
+            userId,
           ).catch(() => []);
           for (const f of fiches || []) {
             if (!f?.schoolLevelId) continue;
@@ -270,6 +314,31 @@ export class DirectorSignatureService {
           assignmentLevelIds = (levels || [])
             .filter((l) => suffixCodes.includes(String(l.code || '').toUpperCase()))
             .map((l) => l.id);
+        }
+      }
+
+      // 2d. ⭐ Dernier filet : niveau du dossier staff quand le rôle de session
+      //     est un poste de DIRECTION sans suffixe (ex : « DIRECTEUR ») — le
+      //     directeur du système (sidebar) sans affectation RH lisible garde
+      //     sa zone de signature sur LE niveau de son dossier. Jamais pour un
+      //     profil enseignant (un teacher ne devient pas directeur par accident).
+      if (
+        assignmentLevelIds.length === 0 && ficheLevelIds.length === 0 &&
+        nameMatchedLevelIds.length === 0 &&
+        staff && staff.schoolLevelId &&
+        this.isDirectionRole(role) &&
+        String(staff.roleType || '').toUpperCase() !== 'TEACHER'
+      ) {
+        const lv = await this.prisma.$queryRawUnsafe<any[]>(
+          `SELECT id, code FROM school_levels
+           WHERE "tenantId" = $1 AND id = $2 AND "isActive" = true`,
+          tenantId, staff.schoolLevelId,
+        ).catch(() => []);
+        if (lv && lv[0]?.id) {
+          assignmentLevelIds = [String(lv[0].id)];
+          this.logger.log(
+            `[DirectorSignature] niveau dirigé résolu depuis staff.schoolLevelId (${String(lv[0].code)}) pour le rôle ${role}`,
+          );
         }
       }
     }

@@ -23,6 +23,7 @@ class SessionStore {
   static const String _kSelectedSchool = 'ah_selected_school';
   static const String _kRememberEmail = 'ah_remember_email';
   static const String _kLastEmail = 'ah_last_email';
+  static const String _kDeviceId = 'ah_device_id';
 
   SharedPreferences? _prefs;
 
@@ -122,6 +123,18 @@ class SessionStore {
   Future<String?> readLastEmail() =>
       _sharedPrefs.then((SharedPreferences p) => p.getString(_kLastEmail));
 
+  // ── Identifiant d'appareil (idempotence des push de sync — miroir du
+  //    device_id localStorage du web) ──
+  Future<String?> readDeviceId() async {
+    final SharedPreferences p = await _sharedPrefs;
+    String? id = p.getString(_kDeviceId);
+    if (id == null || id.isEmpty) {
+      id = 'dev-${DateTime.now().millisecondsSinceEpoch}-${_randHex(8)}';
+      await p.setString(_kDeviceId, id);
+    }
+    return id;
+  }
+
   // ── Purge complète (déconnexion) ──
   Future<void> clearSession() async {
     await _secure.delete(key: _kAccess);
@@ -131,6 +144,18 @@ class SessionStore {
     await _secure.delete(key: _kTenant);
     await _secure.delete(key: _kPortalType);
   }
+}
+
+String _randHex(int length) {
+  const String hex = '0123456789abcdef';
+  final DateTime now = DateTime.now().microsecondsSinceEpoch;
+  final StringBuffer sb = StringBuffer();
+  int seed = now;
+  for (int i = 0; i < length; i++) {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    sb.write(hex[seed % 16]);
+  }
+  return sb.toString();
 }
 
 final Provider<SessionStore> sessionStoreProvider = Provider<SessionStore>((Ref ref) {

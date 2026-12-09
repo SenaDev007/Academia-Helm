@@ -115,6 +115,17 @@ class _StudentsClassListsTabState extends ConsumerState<StudentsClassListsTab> {
         'Excel de la section',
       );
 
+  // GET /students/export/class-excel — Excel de la classe OFFICIELLE
+  // (BFF web : GET /api/students/export/class-excel
+  //  ?academicYearId=…&classId=… — students.service.ts :1690).
+  void _exportOfficialClassExcel(String classId, String yearId) =>
+      _downloadExport(
+        '/students/export/class-excel',
+        <String, dynamic>{'academicYearId': yearId, 'classId': classId},
+        'Liste_de_classe.xlsx',
+        'Excel de la classe officielle',
+      );
+
   // ── Générer le PDF d'une classe (POST generate, comme le web) ──
 
   Future<void> _generateClassPdf(String classId, String yearId) async {
@@ -351,6 +362,7 @@ class _StudentsClassListsTabState extends ConsumerState<StudentsClassListsTab> {
               onGeneratePdf: _generateClassPdf,
               onViewPdf: _viewClassPdf,
               onExportExcel: _exportClassExcel,
+              onExportOfficialExcel: _exportOfficialClassExcel,
               classTableBuilder: classTable,
             ),
 
@@ -429,6 +441,7 @@ class _LevelBlock extends StatelessWidget {
     required this.onGeneratePdf,
     required this.onViewPdf,
     required this.onExportExcel,
+    required this.onExportOfficialExcel,
     required this.classTableBuilder,
   });
 
@@ -445,6 +458,7 @@ class _LevelBlock extends StatelessWidget {
   final Future<void> Function(String classId, String yearId) onGeneratePdf;
   final void Function(String classId, String yearId) onViewPdf;
   final void Function(String classId, String yearId) onExportExcel;
+  final void Function(String classId, String yearId) onExportOfficialExcel;
   final Widget Function(List<Enrollment> students) classTableBuilder;
 
   Color get _levelAccent {
@@ -543,6 +557,7 @@ class _LevelBlock extends StatelessWidget {
                         onGeneratePdf: onGeneratePdf,
                         onViewPdf: onViewPdf,
                         onExportExcel: onExportExcel,
+                        onExportOfficialExcel: onExportOfficialExcel,
                       ),
                     ],
                   ),
@@ -635,6 +650,7 @@ class _ClassActions extends StatelessWidget {
     required this.onGeneratePdf,
     required this.onViewPdf,
     required this.onExportExcel,
+    required this.onExportOfficialExcel,
   });
 
   final String classId;
@@ -643,6 +659,7 @@ class _ClassActions extends StatelessWidget {
   final Future<void> Function(String, String) onGeneratePdf;
   final void Function(String, String) onViewPdf;
   final void Function(String, String) onExportExcel;
+  final void Function(String, String) onExportOfficialExcel;
 
   @override
   Widget build(BuildContext context) {
@@ -704,6 +721,21 @@ class _ClassActions extends StatelessWidget {
                         .currentYearId();
                     if (yearId != null && ctx.mounted) {
                       onExportExcel(classId, yearId);
+                    }
+                  },
+            color: const Color(0xFF047857),
+          ),
+          buildBtn(
+            Icons.table_chart_outlined,
+            'Générer le fichier Excel de la classe officielle',
+            studentsCount == 0
+                ? null
+                : () async {
+                    final String? yearId = await ProviderScope.containerOf(ctx)
+                        .read(studentsModuleProvider.notifier)
+                        .currentYearId();
+                    if (yearId != null && ctx.mounted) {
+                      onExportOfficialExcel(classId, yearId);
                     }
                   },
             color: const Color(0xFF047857),

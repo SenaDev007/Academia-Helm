@@ -81,7 +81,15 @@ export default function DirectorSignatureSettings({
         cache: 'no-store',
       });
       if (res.status === 401 || res.status === 403) {
-        setNotDirector(true);
+        // ⭐ FIX 2026-12-09 — 401/403 = session expirée / accès refusé, PAS une
+        //    absence de poste : le message ambre « aucun niveau dirigé » était
+        //    trompeur pour un directeur connecté (« l'app dit que je ne suis pas
+        //    directeur »). On passe par la carte erreur + Réessayer.
+        setLoadError(
+          res.status === 401
+            ? 'Session expirée — rechargez la page ou reconnectez-vous, puis réessayez.'
+            : 'Accès refusé par le serveur — vérifiez votre connexion puis réessayez.',
+        );
         setState(null);
         return;
       }

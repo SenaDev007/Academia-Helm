@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
@@ -16,6 +17,8 @@ import 'exams_shared.dart';
 // ═══════════════════════════════════════════════════════════════════════════
 
 final DateFormat _kDateTime = DateFormat('dd/MM/yyyy à HH:mm');
+final DateFormat _kCsvDate = DateFormat('dd/MM/yyyy HH:mm:ss');
+final DateFormat _kCsvStamp = DateFormat('yyyyMMdd-HHmm');
 
 const Map<String, IconData> _actionIcons = <String, IconData>{
   'VALIDATE': Icons.verified,
@@ -82,6 +85,48 @@ class _ExamsAuditTabState extends ConsumerState<ExamsAuditTab> {
     }
   }
 
+  // ⭐ Export CSV de l'audit (miroir handleExportCsv web —
+  //    exams/audit/page.tsx :126 ; séparateur « ; », valeurs citées
+  //    uniquement si elles contiennent « ; », « " » ou un retour ligne).
+  Future<void> _exportCsv() async {
+    final List<AuditLog> rows = _logs;
+    if (rows.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Aucune donnée à exporter'),
+      ));
+      return;
+    }
+    await ExportService.runWithLoader(
+        context, 'Génération du CSV…', 'Fichier partagé.', () async {
+      String esc(String v) {
+        const String quote = '"';
+        if (v.contains(';') || v.contains(quote) || v.contains('\n')) {
+          return '$quote${v.replaceAll(quote, "$quote$quote")}$quote';
+        }
+        return v;
+      }
+
+      final StringBuffer buf = StringBuffer();
+      buf.writeln(<String>[
+        'Date', 'Action', 'Utilisateur', 'Entité', 'Détails',
+      ].map(esc).join(';'));
+      for (final AuditLog l in rows) {
+        final DateTime? d = DateTime.tryParse(l.createdAt);
+        buf.writeln(<String>[
+          d != null ? _kCsvDate.format(d) : '',
+          l.action ?? '',
+          (l.userId ?? '').isEmpty ? 'Système' : l.userId!,
+          l.resource ?? '',
+          l.details ?? '',
+        ].map(esc).join(';'));
+      }
+      return ExportService.shareTextFile(
+        fileName: 'Audit_academique_${_kCsvStamp.format(DateTime.now())}.csv',
+        content: '\uFEFF${buf.toString()}',
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -102,9 +147,37 @@ class _ExamsAuditTabState extends ConsumerState<ExamsAuditTab> {
         children: <Widget>[
           SectionHeader(
             title: 'Historique des opérations',
-            trailing: Text(
-              '${_logs.length} entrée(s)',
-              style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  '${_logs.length} entrée(s)',
+                  style: const TextStyle(
+                      fontSize: 10, color: HelmPalette.graphite500),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: _exportCsv,
+                  icon: const Icon(Icons.download_outlined,
+                      size: 14, color: HelmPalette.navySite),
+                  label: const Text(
+                    'Exporter CSV',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: HelmPalette.navySite,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 6),
+                    backgroundColor: Colors.white,
+                    side: const BorderSide(color: HelmPalette.borderLight),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(9)),
+                  ),
+                ),
+              ],
             ),
           ),
           if (_logs.isEmpty)

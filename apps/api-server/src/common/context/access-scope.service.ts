@@ -79,6 +79,20 @@ const TRANSVERSE_ROLES = new Set([
   'admin',
 ]);
 
+/** Rôles de PROPRIÉTAIRE acceptés dans la table user_tenants (lien onboarding) */
+const OWNER_USER_TENANT_ROLES = ['PROMOTEUR', 'PROMOTER', 'SCHOOL_OWNER', 'OWNER'];
+
+/**
+ * Rôle de base sans suffixe de niveau (PROMOTEUR_SECONDAIRE → PROMOTEUR,
+ * DIRECTEUR_MAT_PRI → DIRECTEUR…). Utilisé pour ne JAMAIS rater un promoteur
+ * dont le rôle porte un suffixe hérité d'un poste de direction.
+ */
+function stripLevelSuffix(role: string): string {
+  return (role || '')
+    .toUpperCase()
+    .replace(/_(MAT_PRI|MATERNELLE|PRIMAIRE|SECONDAIRE|MAT|PRI|SEC|GEN|EN)$/, '');
+}
+
 /** Mapping code court (StaffAdminAssignment) → codes longs (SchoolLevel) */
 const SHORT_TO_LONG: Record<string, string[]> = {
   MAT: ['MATERNELLE'],
@@ -138,7 +152,57 @@ export class AccessScopeService {
   ): Promise<AccessScope> {
     // 1. Transverse (plateforme, promoteur, DG…) — décision D2 : non filtré
     const role = (user.role || '').toUpperCase();
-    if (user.isSuperAdmin || TRANSVERSE_ROLES.has(role)) {
+    // ⭐ FIX 2026-12-09 (double casquette promoteur) — deux garde-fous AVANT
+    //    toute résolution par profil métier :
+    //    a) le rôle de session, SUFFIXE DE NIVEAU STRIPPÉ (un users.role
+    //       historiquement raboté en PROMOTEUR_SECONDAIRE reste un promoteur) ;
+    //    b) la PROPRIÉTÉ du tenant (table user_tenants, rôle PROMOTEUR/PROMOTER/
+    //       SCHOOL_OWNER/OWNER écrit à l'onboarding). Indépendante de users.role
+    //       (qui peut avoir été écrasé en DIRECTEUR_SECONDAIRE par l'agrégation
+    //       historique des rôles), elle garantit la règle métier : LE PROMOTEUR
+    //       N'A AUCUNE RESTRICTION DE NIVEAU SCOLAIRE, même s'il cumule un
+    //       poste de directeur (maternel, primaire ou secondaire) — le titre
+    //       promoteur PRIME, il voit maternel + primaire + secondaire.
+    const baseRole = stripLevelSuffix(role);
+    const isTransverseRole =
+      !!user.isSuperAdmin || TRANSVERSE_ROLES.has(role) || TRANSVERSE_ROLES.has(baseRole);
+    let isTenantOwner = false;
+    if (!isTransverseRole && user.id && tenantId) {
+      try {
+        const ownerRows = await this.prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(
+          `SELECT role FROM user_tenants
+            WHERE "userId" = $1 AND "tenantId" = $2 AND "isActive" = true
+              AND UPPER(role) = ANY($3::text[])
+            LIMIT 1`,
+          user.id,
+          tenantId,
+          OWNER_USER_TENANT_ROLES,
+        );
+        isTenantOwner = Array.isArray(ownerRows) && ownerRows.length > 0;
+      } catch {
+        // Table user_tenants absente (migration non appliquée) → repli Prisma.
+        try {
+          const ut = await this.prisma.userTenant.findFirst({
+            where: {
+              userId: user.id,
+              tenantId,
+              isActive: true,
+              role: { in: OWNER_USER_TENANT_ROLES, mode: 'insensitive' },
+            },
+            select: { id: true },
+          });
+          isTenantOwner = !!ut;
+        } catch {
+          isTenantOwner = false;
+        }
+      }
+    }
+    if (isTransverseRole || isTenantOwner) {
+      if (isTenantOwner && !isTransverseRole) {
+        this.logger.log(
+          `AccessScope: ${user.email} (role=${role}) est PROPRIÉTAIRE du tenant ${tenantId} (user_tenants) — périmètre transverse TOUS NIVEAUX (le titre promoteur prime sur son poste de direction).`,
+        );
+      }
       const full = await this.loadTenantLevelsAndTracks(tenantId);
       return {
         resolved: true,
@@ -157,28 +221,101 @@ export class AccessScopeService {
 
     const email = (user.email || '').trim().toLowerCase();
 
-    // 2. Profils métier (lien par email — convention existante du code)
-    const [staff, teacher] = await Promise.all([
-      this.prisma.staff.findFirst({
-        where: { tenantId, email: { equals: email, mode: 'insensitive' } },
-        select: {
-          id: true, schoolLevelId: true, assignedLanguages: true, roleType: true,
-        },
-      }),
-      this.prisma.teacher.findFirst({
-        where: { tenantId, email: { equals: email, mode: 'insensitive' } },
-        select: {
-          id: true, schoolLevelId: true, assignedLanguages: true,
-        },
-      }),
-    ]);
+    // 2. Profils métier — ⭐ 2026-12-09 : rapprochement STAFF par userId OU
+    //    email (même règle que director-signature.service — bug rapporté :
+    //    un staff dont l'email ≠ email du compte ou vide échappait au scope
+    //    → fail-open → fuite inter-niveaux). Le client Prisma n'expose pas
+    //    la colonne physique staff."userId" (drift schéma/DB) → résolution
+    //    par SQL brut, avec repli Prisma (email) si la colonne n'existe pas.
+    let staff: {
+      id: string;
+      schoolLevelId: string | null;
+      assignedLanguages: unknown;
+      roleType: string | null;
+    } | null = null;
+    try {
+      const staffRows = await this.prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(
+        `SELECT id, "schoolLevelId", "assignedLanguages", "roleType"
+           FROM staff
+          WHERE "tenantId" = $1
+            AND ("userId" = $2 OR LOWER(email) = LOWER($3))
+          ORDER BY CASE WHEN "userId" = $2 THEN 0 ELSE 1 END, "createdAt" ASC
+          LIMIT 1`,
+        tenantId,
+        user.id,
+        email,
+      );
+      const row = Array.isArray(staffRows) ? staffRows[0] : null;
+      if (row && row['id']) {
+        staff = {
+          id: String(row['id']),
+          schoolLevelId: (row['schoolLevelId'] as string | null) ?? null,
+          assignedLanguages: row['assignedLanguages'],
+          roleType: (row['roleType'] as string | null) ?? null,
+        };
+      }
+    } catch {
+      // Colonne userId absente (DB sans migration) → repli Prisma par email.
+      try {
+        staff = await this.prisma.staff.findFirst({
+          where: { tenantId, email: { equals: email, mode: 'insensitive' } },
+          select: {
+            id: true, schoolLevelId: true, assignedLanguages: true, roleType: true,
+          },
+        });
+      } catch {
+        staff = null;
+      }
+    }
+    const teacher = await this.prisma.teacher.findFirst({
+      where: { tenantId, email: { equals: email, mode: 'insensitive' } },
+      select: {
+        id: true, schoolLevelId: true, assignedLanguages: true,
+      },
+    });
 
     if (!staff && !teacher) {
-      // Compte sans profil métier (ex: compte historique) → scope ouvert + traçabilité
+      // ⭐ 2026-12-09 — Durcissement : un rôle EXPLICITEMENT suffixé sans
+      //    profil métier est restreint à son suffixe (fail-CLOSED sur le
+      //    suffixe) au lieu d'un scope ouvert — c'est la fuite rapportée
+      //    (secrétaire comptable secondaire). Rôles non suffixés → scope
+      //    ouvert (rétro-compat, comptes historiques) + traçabilité.
+      const suffixNoProfile = role.match(/_(MAT|PRI|SEC|MAT_PRI|MATERNELLE|PRIMAIRE|SECONDAIRE)$/);
+      const suffixCodes = suffixNoProfile
+        ? (SHORT_TO_LONG[suffixNoProfile[1]] || []).filter((c) => c !== 'ALL')
+        : [];
+      const full = await this.loadTenantLevelsAndTracks(tenantId);
+      if (suffixNoProfile && suffixCodes.length > 0) {
+        this.logger.warn(
+          `AccessScope: no staff/teacher profile for ${email} (role=${role}) — FAIL-CLOSED to role suffix ${suffixNoProfile[1]}`,
+        );
+        const levelCodeToId = new Map<string, string>();
+        try {
+          const lv = await this.prisma.schoolLevel.findMany({
+            where: { tenantId },
+            select: { id: true, code: true },
+          });
+          lv.forEach((l) => levelCodeToId.set(l.code, l.id));
+        } catch {
+          /* IDs vides — les filtres par code continuent de fonctionner */
+        }
+        return {
+          resolved: true,
+          transverse: false,
+          isTeacher: false,
+          isAdmin: true,
+          levelCodes: suffixCodes,
+          levelIds: suffixCodes.map((c) => levelCodeToId.get(c)).filter((x): x is string => !!x),
+          allLevels: false,
+          trackCodes: full.trackCodes,
+          trackIds: full.trackIds,
+          allTracks: true,
+          locale: 'fr',
+        };
+      }
       this.logger.warn(
         `AccessScope: no staff/teacher profile for ${email} (role=${role}) — open scope (retro-compat)`,
       );
-      const full = await this.loadTenantLevelsAndTracks(tenantId);
       return {
         resolved: false,
         transverse: false,
@@ -322,6 +459,22 @@ export class AccessScopeService {
       addLevelsFromCodes([suffixMatch[1]]);
     }
 
+    // ⭐ 2026-12-09 — DURCISSEMENT (bug rapporté : « le secrétaire comptable du
+    //    secondaire voit toutes les classes primaire/maternel ») : un rôle
+    //    EXPLICITEMENT suffixé (_SECONDAIRE, _MAT_PRI…) ne peut JAMAIS dépasser
+    //    son suffixe — même si une affectation administrative « ALL » (ex :
+    //    créée depuis mobile avec le défaut ALL) ouvre levelSet. Le suffixe
+    //    est la déclaration d'intention du promoteur : INTERSECTION forcée.
+    if (suffixMatch) {
+      const allowed = new Set<string>(SHORT_TO_LONG[suffixMatch[1]] || []);
+      if (allowed.size > 0) {
+        const restricted = Array.from(levelSet).filter((c) => allowed.has(c));
+        levelSet.clear();
+        restricted.forEach((c) => levelSet.add(c));
+        allLevels = false;
+      }
+    }
+
     // ── Décisions finales ──
     const tenantTracks = await this.prisma.academicTrack.findMany({
       where: { tenantId, isActive: true },
@@ -337,7 +490,12 @@ export class AccessScopeService {
     if (tenantTracks.length <= 1) allTracks = true;
 
     if (levelSet.size === 0) {
-      // Aucune info de niveau → pas de restriction (rétro-compat)
+      // Aucune info de niveau — ⭐ 2026-12-09 : compte métier TROUVÉ mais sans
+      // aucune source de niveau → scope ouvert seulement si le rôle n'est pas
+      // suffixé (rétro-compat) ; log de traçabilité systématique.
+      this.logger.warn(
+        `AccessScope: profile found for ${email} (role=${role}) but NO level info — open scope (retro-compat)`,
+      );
       allLevels = true;
     }
     if (levelSet.size === 3) allLevels = true;

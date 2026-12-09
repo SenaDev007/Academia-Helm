@@ -78,8 +78,11 @@ class AuthController extends StateNotifier<AuthState> {
   // Reprise de session à froid (équivalent du « session resume » natif web)
   // ─────────────────────────────────────────────────────────────────────────
   Future<void> resume() async {
-    final bool alive = await _api.resumeSession();
-    if (!alive) {
+    // `valid` → refresh réussi ; `offline-kept` → réseau absent, session
+    // locale CONSERVÉE (mode hors ligne : lecture cache + écritures en
+    // outbox) ; `invalid` → session définitivement expirée.
+    final String resumed = await _api.resumeSession();
+    if (resumed == 'invalid') {
       state = const AuthState.unauthenticated();
       return;
     }

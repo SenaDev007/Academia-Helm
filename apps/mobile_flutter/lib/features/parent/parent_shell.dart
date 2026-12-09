@@ -21,6 +21,7 @@ import 'parent_documents_screen.dart';
 import 'parent_repository.dart';
 import 'parent_state.dart';
 import '../school/connect/connect_screen.dart';
+import '../../shared/widgets/offline_banner.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Shell du Portail Parent — transposé du `ParentLayout` web (/app/parent)
@@ -321,30 +322,38 @@ class _ParentShellState extends ConsumerState<ParentShell> {
           ),
         ),
       ),
-      body: _loadingChildren
-          ? const HelmLoaderScreen(
-              message: 'Chargement de vos enfants…',
-              detail: 'Portail Parent',
-            )
-          : _loadError.isNotEmpty
-              ? SafeArea(
-                  child: ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: <Widget>[
-                      const SizedBox(height: 24),
-                      ErrorPanel(message: _loadError, onRetry: _loadChildren),
-                    ],
-                  ),
-                )
-              : AnimatedSwitcher(
-                  duration: HelmMotion.normal,
-                  switchInCurve: HelmMotion.entrance,
-                  transitionBuilder: HelmMotion.switcherTransition,
-                  child: KeyedSubtree(
-                    key: ValueKey<String>(selected.route),
-                    child: _moduleBody(selected),
-                  ),
-                ),
+      body: Column(
+        children: <Widget>[
+          // ⭐ Offline-first : bandeau hors-ligne / écritures en attente.
+          const OfflineBanner(),
+          Expanded(
+            child: _loadingChildren
+                ? const HelmLoaderScreen(
+                    message: 'Chargement de vos enfants…',
+                    detail: 'Portail Parent',
+                  )
+                : _loadError.isNotEmpty
+                    ? SafeArea(
+                        child: ListView(
+                          padding: const EdgeInsets.all(16),
+                          children: <Widget>[
+                            const SizedBox(height: 24),
+                            ErrorPanel(message: _loadError, onRetry: _loadChildren),
+                          ],
+                        ),
+                      )
+                    : AnimatedSwitcher(
+                        duration: HelmMotion.normal,
+                        switchInCurve: HelmMotion.entrance,
+                        transitionBuilder: HelmMotion.switcherTransition,
+                        child: KeyedSubtree(
+                          key: ValueKey<String>(selected.route),
+                          child: _moduleBody(selected),
+                        ),
+                      ),
+          ),
+        ],
+      ),
       bottomNavigationBar: _loadingChildren || _loadError.isNotEmpty
           ? null
           : NavigationBar(

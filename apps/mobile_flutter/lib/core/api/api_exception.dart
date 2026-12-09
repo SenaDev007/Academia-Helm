@@ -1,5 +1,20 @@
 import 'package:dio/dio.dart';
 
+/// Exception levée quand une écriture a été mise en file OUTBOX hors ligne
+/// (miroir QueuedOfflineWriteException web) : l'action EST enregistrée
+/// localement et partira automatiquement dès le retour de la connexion.
+/// Elle étend ApiException pour être interceptée par tous les écrans qui
+/// affichent déjà `ApiException.message`.
+class QueuedOfflineException extends ApiException {
+  const QueuedOfflineException(String message, {this.eventId})
+      : super(message: message, statusCode: null, isNetworkError: true);
+
+  final String? eventId;
+
+  @override
+  String toString() => message;
+}
+
 /// Exception API normalisée avec message français prêt à afficher
 /// (mêmes situations d'erreur que la web-app : identifiants, portail,
 /// tenant requis, rate-limit, réseau…).
@@ -15,6 +30,10 @@ class ApiException implements Exception {
   });
 
   factory ApiException.fromDio(DioException err) {
+    // ⭐ Écriture mise en file hors ligne → message dédié (pas une erreur).
+    final Object? inner = err.error;
+    if (inner is QueuedOfflineException) return inner;
+
     final dynamic data = err.response?.data;
     String? serverMessage;
     if (data is Map<String, dynamic>) {

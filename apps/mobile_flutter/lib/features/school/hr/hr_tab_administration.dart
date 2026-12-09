@@ -5,6 +5,7 @@ import '../../../core/api/api_exception.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../settings/settings_tabs_business.dart';
 import 'hr_repository.dart';
 import 'hr_shared.dart';
 
@@ -311,6 +312,30 @@ class _HrAdministrationTabState extends ConsumerState<HrAdministrationTab> {
           ),
           const SizedBox(height: 14),
 
+          // ⭐ 2026-12-09 — ZONE DE SIGNATURE DU DIRECTEUR CONNECTÉ (parité
+          //    web UnifiedAdministrationWorkspace) : la zone « Ma signature de
+          //    direction » apparaît ICI dès que le compte est directeur affecté
+          //    (RH → Administration) — correctif « Aucun individu n'a été
+          //    trouvé pour votre compte / zone absente ». Même endpoint que le
+          //    web (/hr/director-signature) ; la section affiche elle-même le
+          //    bandeau explicatif si aucun poste de direction n'est résolu.
+          HrSectionHeader(title: 'Ma signature de direction'),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(
+              'Dessinez UNE FOIS votre signature : elle est apposée '
+              'automatiquement sur les bulletins des niveaux qui vous sont '
+              'affectés ci-dessous.',
+              style: const TextStyle(
+                fontSize: 10.5,
+                color: HelmPalette.graphite500,
+                height: 1.45,
+              ),
+            ),
+          ),
+          const DirectorSignatureSection(hideWhenNotAllowed: false),
+          const SizedBox(height: 14),
+
           HrSectionHeader(
             title: 'Affectations administratives',
             trailing: Text(
@@ -504,8 +529,14 @@ class _AssignmentFormSheet extends StatefulWidget {
 class _AssignmentFormSheetState extends State<_AssignmentFormSheet> {
   late String _role =
       widget.assignment == null ? 'DIRECTEUR' : widget.assignment!.adminRole;
+  // ⭐ 2026-12-09 — ISOLATION DES DONNÉES : plus de défaut « ALL » — le défaut
+  //    « Tous les niveaux » créait des affectations administratives ALL qui
+  //    ouvraient le périmètre de données (élève/finance/pédagogie/examens) à
+  //    TOUS les niveaux — fuite rapportée (secrétaire comptable du secondaire
+  //    voyant les classes primaire/maternel). Le niveau doit être choisi
+  //    explicitement (deuxième option du formulaire, pas un défaut caché).
   late String _level = widget.assignment == null
-      ? 'ALL'
+      ? 'SEC'
       : widget.assignment!.schoolLevelCode;
   String? _staffId;
   bool _loading = false;
@@ -617,8 +648,22 @@ class _AssignmentFormSheetState extends State<_AssignmentFormSheet> {
           options: kLevelCodeLabels.entries
               .map((MapEntry<String, String> e) => (e.key, e.value))
               .toList(),
-          onChanged: (String? v) => setState(() => _level = v ?? 'ALL'),
+          onChanged: (String? v) => setState(() => _level = v ?? 'SEC'),
         ),
+        if (widget.assignment == null && _level == 'ALL')
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              '« Tous les niveaux » ouvre le périmètre de données (élèves, '
+              'finances, pédagogie, examens) de TOUTE l\'école à ce poste — '
+              'à n\'utiliser que pour un directeur général.',
+              style: TextStyle(
+                fontSize: 10,
+                color: HelmPalette.amber.withValues(alpha: 0.95),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
       ],
     );
   }

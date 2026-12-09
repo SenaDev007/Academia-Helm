@@ -750,6 +750,25 @@ export class BulletinsController {
   ) {
     const resolvedTenantId = tenantId || user?.tenantId || user?.tenant_id || headers?.['x-tenant-id'] || headers?.['X-Tenant-Id'];
 
+    // ⭐ 2026-12-09 — MODE « DEPUIS LA FICHE PERSISTÉE » (parité mobile) :
+    //    le web construit le payload complet côté client (moyennes calculées
+    //    dans le navigateur). L'app mobile n'ayant pas ce moteur de calcul,
+    //    elle appelle cet endpoint avec un corps MINIMAL
+    //    { studentId, periodId, scopeLang? } — le serveur reconstruit alors
+    //    moyennes/rang/matières depuis la ReportCard + ReportCardItems
+    //    persistées par le workflow (générer → signer → envoyer). Si aucune
+    //    fiche n'existe encore, erreur explicite invitant à générer d'abord.
+    if (!Array.isArray(body?.subjects) && body?.studentId && body?.periodId) {
+      const hydrated = await this.hydrateWhatsAppBodyFromReportCard(
+        resolvedTenantId, academicYearId, body,
+      );
+      if (!hydrated) {
+        throw new ForbiddenException(
+          "Aucun bulletin généré pour cet élève et cette période — lancez d'abord « Générer les bulletins » (module Examens → Bulletins), puis réessayez l'envoi WhatsApp.",
+        );
+      }
+    }
+
     const { pdfData, filename, studentId, schoolLevelId } =
       await this.buildBulletinPdfPayload(resolvedTenantId, academicYearId, body);
 
@@ -1357,6 +1376,124 @@ export class BulletinsController {
       cleaned = cleaned.substring(2);
     }
     return cleaned;
+  }
+
+  /**
+   * ⭐ private hydrateWhatsAppBodyFromReportCard (2026-12-09, parité mobile) —
+   *    le WEB construit le payload complet du bulletin côté client (moyennes
+   *    calculées dans le navigateur). L'APP MOBILE n'ayant pas ce moteur de
+   *    calcul, elle appelle POST /whatsapp-link avec un corps minimal
+   *    { studentId, periodId, scopeLang? } : cette méthode reconstruit
+   *    subjects / moyenne / rang / classe / période depuis la ReportCard +
+   *    ReportCardItems persistées par le workflow bulletins (générer →
+   *    signer → envoyer). Retourne false si aucune fiche n'existe encore —
+   *    l'appelant jette alors une erreur explicite.
+   */
+  private async hydrateWhatsAppBodyFromReportCard(
+    resolvedTenantId: string | undefined,
+    academicYearId: string,
+    body: any,
+  ): Promise<boolean> {
+    if (!resolvedTenantId || !body?.studentId || !body?.periodId) return false;
+    const card = await this.prisma.reportCard
+      .findFirst({
+        where: {
+          tenantId: resolvedTenantId,
+          academicYearId,
+          studentId: body.studentId,
+          quarterId: body.periodId,
+        },
+        include: {
+          items: { include: { subject: { select: { name: true } } } },
+        },
+      })
+      .catch(() => null);
+    if (!card) return false;
+
+    const [student, enrollment, quarter, academicYear] = await Promise.all([
+      this.prisma.student
+        .findUnique({
+          where: { id: body.studentId },
+          select: { firstName: true, lastName: true, gender: true, matricule: true },
+        })
+        .catch(() => null),
+      this.prisma.studentEnrollment
+        .findFirst({
+          where: { tenantId: resolvedTenantId, academicYearId, studentId: body.studentId },
+          select: {
+            class: { select: { name: true } },
+            schoolLevel: { select: { code: true } },
+          },
+        })
+        .catch(() => null),
+      this.prisma.quarter
+        .findFirst({ where: { id: body.periodId }, select: { name: true } })
+        .catch(() => null),
+      this.prisma.academicYear
+        .findFirst({ where: { id: academicYearId }, select: { label: true, name: true } })
+        .catch(() => null),
+    ]);
+
+    const items: any[] = Array.isArray((card as any).items) ? (card as any).items : [];
+    const subjects = items
+      .map((it: any) => ({
+        name: it.subject?.name ?? 'Matière',
+        coefficient: Number(it.coefficient ?? 1),
+        average: Number(it.average ?? 0),
+        weightedAverage: Number(it.average ?? 0) * Number(it.coefficient ?? 1),
+        rank: it.rank ?? null,
+        appreciation: it.comments ?? '',
+      }))
+      .sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)));
+    const totalCoefficient = subjects.reduce(
+      (s: number, x: any) => s + (Number(x.coefficient) || 0), 0,
+    );
+    const totalWeighted = subjects.reduce(
+      (s: number, x: any) => s + (Number(x.weightedAverage) || 0), 0,
+    );
+
+    // Taille de classe : fiches de la même période + même niveau (approx.
+    // fidèle au compteur web « sur N » du message).
+    let classSize: number | null = null;
+    try {
+      classSize = await this.prisma.reportCard.count({
+        where: {
+          tenantId: resolvedTenantId,
+          academicYearId,
+          quarterId: body.periodId,
+          schoolLevelId: (card as any).schoolLevelId,
+        },
+      });
+    } catch {
+      classSize = null;
+    }
+
+    const levelCode = String(enrollment?.schoolLevel?.code ?? '').toUpperCase();
+    const isMaternelle = levelCode.includes('MAT');
+    const isSecondaryLevel = levelCode.includes('SEC');
+
+    body.subjects = subjects;
+    body.generalAverage = card.overallAverage;
+    body.classRank = (card as any).rank ?? null;
+    body.classSize = classSize;
+    body.totalStudents = classSize;
+    body.totalCoefficient = totalCoefficient;
+    body.totalWeighted = totalWeighted;
+    body.isMaternelle = isMaternelle;
+    body.isSecondaryLevel = isSecondaryLevel;
+    body.isSecondary = isSecondaryLevel && body.scopeLang !== 'EN';
+    body.studentName =
+      body.studentName ||
+      [student?.firstName, student?.lastName].filter(Boolean).join(' ') ||
+      null;
+    body.studentMatricule = body.studentMatricule || student?.matricule || null;
+    body.studentGender = body.studentGender || student?.gender || null;
+    body.admissionNumber = body.admissionNumber || student?.matricule || null;
+    body.className = body.className || enrollment?.class?.name || null;
+    body.periodName = body.periodName || quarter?.name || null;
+    body.academicYearName =
+      body.academicYearName || academicYear?.label || academicYear?.name || '';
+    return true;
   }
 
   /**

@@ -171,17 +171,25 @@ class SettingsRepository {
       _asMapList(await _getRaw('/settings/education/series'));
 
   // ── Signature de direction ────────────────────────────────────────────────
+  // ⭐ 2026-12-09 — CORRECTIF « zone de signature absente » : le mobile
+  //    consomme désormais le MÊME endpoint que le web (/hr/director-signature,
+  //    payload { levels[], hasFiches, signatureDataUrl, staffName }). L'ancien
+  //    /settings/director-signature reconnaissait une liste de rôles de
+  //    direction PLUS NARROW (sans DIRECTEUR_DES_ETUDES ni SUPER_DIRECTOR) et
+  //    la zone disparaissait pour un directeur maternel+secondaire ou un
+  //    promoteur désigné directeur, alors qu'elle s'affichait côté web.
 
+  /// GET /hr/director-signature — niveaux dirigés + signature enregistrée.
   Future<Map<String, dynamic>?> directorSignature() async =>
-      _asMap(await _getRaw('/settings/director-signature'));
+      _asMap(await _getRaw('/hr/director-signature'));
 
-  /// POST /settings/director-signature — enregistrer la signature (le backend
+  /// POST /hr/director-signature — enregistrer la signature (le backend
   /// n'expose QUE POST : le PUT historique renvoyait une erreur 404/405).
   Future<bool> saveDirectorSignature(Map<String, dynamic> body) =>
-      _action(() => _dio.post<dynamic>('/settings/director-signature', data: body));
+      _action(() => _dio.post<dynamic>('/hr/director-signature', data: body));
 
   Future<bool> deleteDirectorSignature() =>
-      _action(() => _dio.delete<dynamic>('/settings/director-signature'));
+      _action(() => _dio.delete<dynamic>('/hr/director-signature'));
 
   // ── Ma signature « métier » (self-service /hr/my-signature) ───────────────
   // ⭐ Parité web 2026-12-08 : chaque métier de l'administration (secrétaire,
@@ -270,6 +278,17 @@ class SettingsRepository {
   // (PUT /preferences n'existe pas côté API — 404).
   Future<bool> saveWhatsappPreferences(Map<String, dynamic> body) => _action(
       () => _dio.post<dynamic>('/settings/whatsapp/preferences', data: body));
+
+  // ⭐ Messages bloqués WhatsApp (CDC §4.7 — renvoi MANUEL, jamais auto) :
+  // web getWhatsappBlocked → GET /api/settings/whatsapp/blocked ;
+  // web resendWhatsappBlocked → POST /api/settings/whatsapp/blocked/:id/resend
+  // (settings.service.ts :893 / :903).
+  Future<List<Map<String, dynamic>>> whatsappBlocked() async =>
+      _asMapList(await _getRaw('/settings/whatsapp/blocked'));
+
+  Future<bool> resendWhatsappBlocked(String id) => _action(
+      () => _dio.post<dynamic>('/settings/whatsapp/blocked/$id/resend',
+          data: <String, dynamic>{}));
 
   // ── Facturation ───────────────────────────────────────────────────────────
 

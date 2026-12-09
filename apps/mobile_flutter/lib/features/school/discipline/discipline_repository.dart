@@ -4,7 +4,10 @@ import 'package:dio/dio.dart';
 // Repository du module Vie Scolaire — appelle les MÊMES endpoints NestJS que
 // le web (`discipline/conduct/rules`, `discipline/conduct/sanctions`,
 // `discipline/conduct/settings`, `classes`, `students`).
-// Échec silencieux par appel (section vide), comme le web.
+// Lectures : GET — échec silencieux par appel (section vide), comme le web.
+// Écritures (CRUD complet mobile) : POST/PUT rules, POST/DELETE sanctions,
+// PUT settings — via [_action], true si 200/201, false sinon (snackbar
+// générique côté UI, même contrat que les autres repositories).
 // ═══════════════════════════════════════════════════════════════════════════
 
 /// Règle du barème des fautes (GET /discipline/conduct/rules) —
@@ -54,6 +57,10 @@ class DiscSanction {
   final String? notificationStatus;
   final String? parentNotifiedAt;
 
+  /// Canaux de notification parent (miroir `notificationChannels` du web) :
+  /// statut WhatsApp / SMS + événement ('created' | 'cancelled').
+  final Map<String, String?> notificationChannels;
+
   const DiscSanction({
     required this.id,
     required this.studentId,
@@ -67,27 +74,54 @@ class DiscSanction {
     this.comment,
     this.notificationStatus,
     this.parentNotifiedAt,
+    this.notificationChannels = const <String, String?>{},
   });
 
   bool get isActive => status == 'ACTIVE';
 
-  factory DiscSanction.fromJson(Map<String, dynamic> json) => DiscSanction(
-        id: _s(json['id']) ?? '',
-        studentId: _s(json['studentId'] ?? json['student']?['id']) ?? '',
-        studentName: _s(json['studentName'] ??
-            '${json['student']?['lastName'] ?? ''} ${json['student']?['firstName'] ?? ''}'.trim()),
-        className: _s(json['className'] ?? json['class']?['name']),
-        faultName: _s(json['fault_name'] ?? json['faultName']) ?? 'Faute',
-        hoursAttributed:
-            _n(json['hours_attributed'] ?? json['hoursAttributed']),
-        pointsDeducted: _n(json['points_deducted'] ?? json['pointsDeducted']),
-        sanctionDate:
-            _s(json['sanction_date'] ?? json['sanctionDate'] ?? json['createdAt']),
-        status: _s(json['status']) ?? 'ACTIVE',
-        comment: _s(json['comment']),
-        notificationStatus: _s(json['notificationStatus']),
-        parentNotifiedAt: _s(json['parentNotifiedAt']),
-      );
+  /// Résumé lisible des canaux de notification (miroir du tooltip web
+  /// `NotificationBadge` : « WhatsApp: X | SMS: Y · Création/Annulation »).
+  String get notificationChannelsLabel {
+    final String? wa = notificationChannels['whatsapp'];
+    final String? sms = notificationChannels['sms'];
+    final String? event = notificationChannels['event'];
+    final bool waEmpty = wa == null || wa.isEmpty;
+    final bool smsEmpty = sms == null || sms.isEmpty;
+    final bool eventEmpty = event == null || event.isEmpty;
+    if (waEmpty && smsEmpty && eventEmpty) return '';
+    final String eventPart =
+        eventEmpty ? '' : (event == 'created' ? ' · Création' : ' · Annulation');
+    return 'WhatsApp: ${waEmpty ? '—' : wa} | SMS: ${smsEmpty ? '—' : sms}$eventPart';
+  }
+
+  factory DiscSanction.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> channels =
+        json['notificationChannels'] is Map<String, dynamic>
+            ? json['notificationChannels'] as Map<String, dynamic>
+            : const <String, dynamic>{};
+    return DiscSanction(
+      id: _s(json['id']) ?? '',
+      studentId: _s(json['studentId'] ?? json['student']?['id']) ?? '',
+      studentName: _s(json['studentName'] ??
+          '${json['student']?['lastName'] ?? ''} ${json['student']?['firstName'] ?? ''}'.trim()),
+      className: _s(json['className'] ?? json['class']?['name']),
+      faultName: _s(json['fault_name'] ?? json['faultName']) ?? 'Faute',
+      hoursAttributed:
+          _n(json['hours_attributed'] ?? json['hoursAttributed']),
+      pointsDeducted: _n(json['points_deducted'] ?? json['pointsDeducted']),
+      sanctionDate:
+          _s(json['sanction_date'] ?? json['sanctionDate'] ?? json['createdAt']),
+      status: _s(json['status']) ?? 'ACTIVE',
+      comment: _s(json['comment']),
+      notificationStatus: _s(json['notificationStatus']),
+      parentNotifiedAt: _s(json['parentNotifiedAt']),
+      notificationChannels: <String, String?>{
+        'whatsapp': _s(channels['whatsapp']),
+        'sms': _s(channels['sms']),
+        'event': _s(channels['event']),
+      },
+    );
+  }
 }
 
 /// Classe secondaire (GET /classes → filtre schoolLevel.code == SECONDAIRE,
@@ -223,18 +257,25 @@ class DisciplineRepository {
   final Dio _dio;
 
   // ── Barème des fautes ──
-  Future<List<DiscRule>> rules(String yearId) async {
+  Future<List<DiscRule>> rules(String yearId, {String? schoolLevelId}) async {
     final List<Map<String, dynamic>> rows = _asMapList(await _getRaw(
         '/discipline/conduct/rules',
-        query: <String, dynamic>{'academicYearId': yearId}));
+        query: <String, dynamic>{
+          'academicYearId': yearId,
+          'schoolLevelId': schoolLevelId,
+        }));
     return rows.map(DiscRule.fromJson).toList();
   }
 
   // ── Sanctions ──
-  Future<List<DiscSanction>> sanctions(String yearId) async {
+  Future<List<DiscSanction>> sanctions(String yearId,
+      {String? schoolLevelId}) async {
     final List<Map<String, dynamic>> rows = _asMapList(await _getRaw(
         '/discipline/conduct/sanctions',
-        query: <String, dynamic>{'academicYearId': yearId}));
+        query: <String, dynamic>{
+          'academicYearId': yearId,
+          'schoolLevelId': schoolLevelId,
+        }));
     return rows.map(DiscSanction.fromJson).toList();
   }
 
@@ -266,7 +307,109 @@ class DisciplineRepository {
     return rows.map(DiscStudent.fromJson).toList();
   }
 
+  // ── Écritures (CRUD complet — mêmes endpoints que le web) ──
+
+  /// Création d'une règle du barème — POST /discipline/conduct/rules.
+  Future<bool> createRule({
+    required String name,
+    String? description,
+    required num hoursPenalty,
+    required num pointsDeducted,
+    required String severity,
+  }) =>
+      _action(() => _dio.post<dynamic>('/discipline/conduct/rules',
+          data: <String, dynamic>{
+            'name': name,
+            'description': description,
+            'hours_penalty': hoursPenalty,
+            'points_deducted': pointsDeducted,
+            'severity': severity,
+          }));
+
+  /// Mise à jour d'une règle — PUT /discipline/conduct/rules.
+  /// Payload partiel possible (ex: {id, isActive:false} pour la suppression,
+  /// comme le web). Le sheet d'édition renvoie toujours isActive:true.
+  Future<bool> updateRule({
+    required String id,
+    String? name,
+    String? description,
+    num? hoursPenalty,
+    num? pointsDeducted,
+    String? severity,
+    bool? isActive,
+  }) =>
+      _action(() => _dio.put<dynamic>('/discipline/conduct/rules',
+          data: <String, dynamic>{
+            'id': id,
+            if (name != null) 'name': name,
+            if (description != null) 'description': description,
+            if (hoursPenalty != null) 'hours_penalty': hoursPenalty,
+            if (pointsDeducted != null) 'points_deducted': pointsDeducted,
+            if (severity != null) 'severity': severity,
+            if (isActive != null) 'isActive': isActive,
+          }));
+
+  /// Création d'une sanction — POST /discipline/conduct/sanctions.
+  /// [ruleId] null = faute personnalisée ; [schoolLevelId] et [comment]
+  /// peuvent être null (comportement identique au web).
+  Future<bool> createSanction({
+    required String studentId,
+    String? ruleId,
+    required String faultName,
+    required num hoursAttributed,
+    required num pointsDeducted,
+    required String academicYearId,
+    String? schoolLevelId,
+    String? comment,
+  }) =>
+      _action(() => _dio.post<dynamic>('/discipline/conduct/sanctions',
+          data: <String, dynamic>{
+            'studentId': studentId,
+            'ruleId': ruleId,
+            'faultName': faultName,
+            'hoursAttributed': hoursAttributed,
+            'pointsDeducted': pointsDeducted,
+            'academicYearId': academicYearId,
+            'schoolLevelId': schoolLevelId,
+            'comment': comment,
+          }));
+
+  /// Annulation d'une sanction (rembourse les points au compteur de conduite)
+  /// — DELETE /discipline/conduct/sanctions/:id avec body {reason}.
+  Future<bool> cancelSanction(String id, String reason) => _action(() =>
+      _dio.delete<dynamic>('/discipline/conduct/sanctions/$id',
+          data: <String, dynamic>{'reason': reason}));
+
+  /// Sauvegarde des paramètres du compteur de conduite
+  /// — PUT /discipline/conduct/settings.
+  Future<bool> updateConductSettings({
+    required String academicYearId,
+    String? schoolLevelId,
+    required num conductReference,
+    required num criticalThreshold,
+  }) =>
+      _action(() => _dio.put<dynamic>('/discipline/conduct/settings',
+          data: <String, dynamic>{
+            'academicYearId': academicYearId,
+            'schoolLevelId': schoolLevelId,
+            'conduct_reference': conductReference,
+            'critical_threshold': criticalThreshold,
+          }));
+
   // ── Helpers privés ──
+
+  /// Exécute un appel d'écriture — true si 200/201, false sinon
+  /// (même contrat que `_action` des autres repositories).
+  Future<bool> _action(Future<dynamic> Function() call,
+      {Duration timeout = const Duration(seconds: 30)}) async {
+    try {
+      await call().timeout(timeout);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<dynamic> _getRaw(String path,
       {Map<String, dynamic> query = const <String, dynamic>{}}) async {
     try {

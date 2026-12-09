@@ -5,36 +5,63 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'discipline_repository.dart';
+import 'discipline_sheets.dart';
 import 'discipline_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Module Vie Scolaire — Onglet « Sanctions » (SanctionsTab web).
+// Module Vie Scolaire — Onglet « Sanctions » (SanctionsTab web, CRUD complet).
 //   • GET /classes?academicYearId=&limit= → classes SECONDAIRE
 //     (tri pédagogique 6e → Terminale, comme le web)
 //   • GET /discipline/conduct/sanctions?academicYearId=
-// Classes dépliables ; chaque classe liste ses sanctions (élève, faute,
-// heures, points, date, statut, notification parent).
+//   • GET /discipline/conduct/rules?academicYearId= (pour le sheet sanction)
+// Élèves chargés AU DÉPLIAGE (lazy, 1 fois par classe, cache conservé) ;
+// bouton « + Sanction » sur l'en-tête de classe et sur chaque élève
+// (pré-remplit le formulaire) ; « Annuler » sur sanction ACTIVE
+// (DELETE + motif obligatoire → les points sont remboursés au compteur).
 // ═══════════════════════════════════════════════════════════════════════════
 
 class DisciplineSanctionsTab extends ConsumerStatefulWidget {
-  const DisciplineSanctionsTab({super.key});
+  const DisciplineSanctionsTab({super.key, this.reloadSignal});
+
+  /// Signal émis par l'en-tête du module après un succès — déclenche un
+  /// rechargement des données de l'onglet (ValueNotifier<int> incrémenté).
+  final ValueListenable<int>? reloadSignal;
 
   @override
   ConsumerState<DisciplineSanctionsTab> createState() =>
       _DisciplineSanctionsTabState();
 }
 
-class _DisciplineSanctionsTabState extends ConsumerState<DisciplineSanctionsTab> {
+class _DisciplineSanctionsTabState
+    extends ConsumerState<DisciplineSanctionsTab> {
   DisciplineRepository? _repo;
   bool _loading = true;
   List<DiscClass> _classes = const <DiscClass>[];
   List<DiscSanction> _sanctions = const <DiscSanction>[];
+  List<DiscRule> _rules = const <DiscRule>[];
   final Set<String> _expanded = <String>{};
+
+  // ── Lazy-load des élèves par classe (au dépliage, 1 fois) ──
+  final Map<String, List<DiscStudent>> _students =
+      <String, List<DiscStudent>>{};
+  final Set<String> _loadingStudents = <String>{};
+  final Set<String> _failedStudents = <String>{};
 
   @override
   void initState() {
     super.initState();
+    widget.reloadSignal?.addListener(_onReloadSignal);
     _load();
+  }
+
+  @override
+  void dispose() {
+    widget.reloadSignal?.removeListener(_onReloadSignal);
+    super.dispose();
+  }
+
+  void _onReloadSignal() {
+    if (mounted && !_loading) _load();
   }
 
   Future<void> _load() async {
@@ -50,16 +77,60 @@ class _DisciplineSanctionsTabState extends ConsumerState<DisciplineSanctionsTab>
       final List<dynamic> results = await Future.wait(<Future<dynamic>>[
         repo.secondaryClasses(yearId),
         repo.sanctions(yearId),
+        repo.rules(yearId),
       ]);
       if (!mounted) return;
       setState(() {
         _classes = discSortClassesPedagogically<DiscClass>(
             results[0] as List<DiscClass>, (DiscClass c) => c.name);
         _sanctions = results[1] as List<DiscSanction>;
+        _rules = results[2] as List<DiscRule>;
         _loading = false;
       });
     } catch (_) {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// Charge les élèves d'une classe (dépliage ou bouton « Réessayer »).
+  Future<void> _loadStudents(String classId) async {
+    final DisciplineRepository? repo = _repo;
+    final String? yearId = discAcademicYearId(ref);
+    if (repo == null || yearId == null || yearId.isEmpty) return;
+    if (_loadingStudents.contains(classId)) return;
+    setState(() {
+      _loadingStudents.add(classId);
+      _failedStudents.remove(classId);
+    });
+    try {
+      final List<DiscStudent> list = await repo.studentsByClass(classId, yearId);
+      if (!mounted) return;
+      setState(() {
+        _students[classId] = list;
+        _failedStudents.remove(classId);
+        _loadingStudents.remove(classId);
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _students[classId] = const <DiscStudent>[];
+        _failedStudents.add(classId);
+        _loadingStudents.remove(classId);
+      });
+    }
+  }
+
+  void _toggle(String classId) {
+    setState(() {
+      if (_expanded.contains(classId)) {
+        _expanded.remove(classId);
+      } else {
+        _expanded.add(classId);
+      }
+    });
+    // ⭐ Charger les élèves au dépliage (lazy, 1 fois — cache conservé).
+    if (_expanded.contains(classId) && !_students.containsKey(classId)) {
+      _loadStudents(classId);
     }
   }
 
@@ -71,6 +142,77 @@ class _DisciplineSanctionsTabState extends ConsumerState<DisciplineSanctionsTab>
   int get _totalPointsDeducted =>
       _sanctions.where((DiscSanction s) => s.isActive).fold(0, (int n, DiscSanction s) => n + s.pointsDeducted.toInt());
 
+  /// Sheet « Nouvelle sanction » — pré-rempli classe / élève si fournis,
+  /// rechargement complet en cas de succès.
+  Future<void> _openSanctionSheet({DiscClass? cls, DiscStudent? student}) async {
+    final DisciplineRepository? repo = _repo;
+    final String? yearId = discAcademicYearId(ref);
+    if (repo == null || yearId == null || yearId.isEmpty) {
+      if (!mounted) return;
+      discShowSnack(
+        context,
+        message:
+            "Aucune année académique active — impossible de créer une sanction.",
+        ok: false,
+      );
+      return;
+    }
+    final bool? saved = await discShowModalSheet<bool>(
+      context,
+      SanctionSheet(
+        repo: repo,
+        yearId: yearId,
+        classes: _classes,
+        rules: _rules,
+        prefillClassId: cls?.id,
+        prefillClassName: cls?.name,
+        prefillStudentId: student?.id,
+        prefillStudentName: student?.fullName,
+      ),
+    );
+    if (saved == true) _load();
+  }
+
+  /// Annulation d'une sanction — motif obligatoire, DELETE + remboursement
+  /// des points, snackbar de succès puis rechargement (comme le web).
+  Future<void> _cancelSanction(DiscSanction sanction) async {
+    final DisciplineRepository? repo = _repo;
+    if (repo == null) return;
+    final DiscConfirmResult? result = await discShowModalSheet<DiscConfirmResult>(
+      context,
+      DiscConfirmSheet(
+        title: 'Annuler la sanction',
+        message:
+            "L'annulation d'une sanction rembourse les points déduits au compteur de conduite de l'élève. Cette action est définitive.",
+        dangerLabel: "Confirmer l'annulation",
+        cancelLabel: 'Fermer',
+        requireReason: true,
+        reasonHint: 'Ex: Erreur de saisie, sanction injustifiée…',
+        onConfirm: (String reason) async {
+          final bool ok = await repo.cancelSanction(sanction.id, reason);
+          if (!mounted) return ok;
+          if (ok) {
+            discShowSnack(
+              context,
+              message:
+                  'Sanction annulée — les points ont été remboursés au compteur de conduite',
+              ok: true,
+            );
+          } else {
+            discShowSnack(
+              context,
+              message:
+                  "Impossible d'annuler la sanction — vérifiez la connexion puis réessayez.",
+              ok: false,
+            );
+          }
+          return ok;
+        },
+      ),
+    );
+    if (result?.confirmed == true) _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -79,7 +221,7 @@ class _DisciplineSanctionsTabState extends ConsumerState<DisciplineSanctionsTab>
         children: <Widget>[
           for (int i = 0; i < 6; i++) ...<Widget>[
             const ShimmerBox(width: double.infinity, height: 52, radius: 12),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
           ],
         ],
       );
@@ -123,7 +265,7 @@ class _DisciplineSanctionsTabState extends ConsumerState<DisciplineSanctionsTab>
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
 
           // ── Classes dépliables (mapping exact SanctionsTab web) ──
           DiscSectionHeader(
@@ -146,13 +288,15 @@ class _DisciplineSanctionsTabState extends ConsumerState<DisciplineSanctionsTab>
                 cls: c,
                 expanded: _expanded.contains(c.id),
                 sanctions: _sanctionsOf(c),
-                onToggle: () => setState(() {
-                  if (_expanded.contains(c.id)) {
-                    _expanded.remove(c.id);
-                  } else {
-                    _expanded.add(c.id);
-                  }
-                }),
+                students: _students[c.id] ?? const <DiscStudent>[],
+                loadingStudents: _loadingStudents.contains(c.id),
+                failedStudents: _failedStudents.contains(c.id),
+                onToggle: () => _toggle(c.id),
+                onAddSanction: () => _openSanctionSheet(cls: c),
+                onAddSanctionForStudent: (DiscStudent stu) =>
+                    _openSanctionSheet(cls: c, student: stu),
+                onCancelSanction: _cancelSanction,
+                onRetryStudents: () => _loadStudents(c.id),
               ),
             ),
         ],
@@ -161,24 +305,76 @@ class _DisciplineSanctionsTabState extends ConsumerState<DisciplineSanctionsTab>
   }
 }
 
-/// Carte de classe dépliable — nom, nb sanctions, liste au clic.
+/// Bouton d'action compact des tuiles (blanc sur fond coloré).
+class _MiniButton extends StatelessWidget {
+  const _MiniButton({
+    required this.label,
+    required this.bg,
+    required this.onTap,
+  });
+
+  final String label;
+  final Color bg;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w800,
+            color: Colors.white,
+            letterSpacing: 0.2,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Carte de classe dépliable — nom, nb sanctions, bouton « + Sanction »,
+/// élèves (lazy) et sanctions au clic.
 class _ClassCard extends StatelessWidget {
   const _ClassCard({
     required this.cls,
     required this.expanded,
     required this.sanctions,
+    required this.students,
+    required this.loadingStudents,
+    required this.failedStudents,
     required this.onToggle,
+    required this.onAddSanction,
+    required this.onAddSanctionForStudent,
+    required this.onCancelSanction,
+    required this.onRetryStudents,
   });
 
   final DiscClass cls;
   final bool expanded;
   final List<DiscSanction> sanctions;
+  final List<DiscStudent> students;
+  final bool loadingStudents;
+  final bool failedStudents;
   final VoidCallback onToggle;
+  final VoidCallback onAddSanction;
+  final ValueChanged<DiscStudent> onAddSanctionForStudent;
+  final ValueChanged<DiscSanction> onCancelSanction;
+  final VoidCallback onRetryStudents;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
+      margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
@@ -191,7 +387,7 @@ class _ClassCard extends StatelessWidget {
           InkWell(
             onTap: onToggle,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
               color: const Color(0xFFF8FAFC),
               child: Row(
                 children: <Widget>[
@@ -234,26 +430,112 @@ class _ClassCard extends StatelessWidget {
                       color: HelmPalette.graphite500,
                     ),
                   ),
+                  const SizedBox(width: 8),
+                  _MiniButton(
+                    label: '+ Sanction',
+                    bg: const Color(0xFF2563EB),
+                    onTap: onAddSanction,
+                  ),
                 ],
               ),
             ),
           ),
 
-          // ── Contenu déplié : liste des sanctions de la classe ──
+          // ── Contenu déplié : élèves (lazy) puis sanctions enregistrées ──
           if (expanded)
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-              child: sanctions.isEmpty
-                  ? const Text(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  if (loadingStudents)
+                    const Row(
+                      children: <Widget>[
+                        SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        SizedBox(width: 8),
+                        Text(
+                          'Chargement des élèves…',
+                          style: TextStyle(
+                              fontSize: 11.5, color: HelmPalette.graphite500),
+                        ),
+                      ],
+                    )
+                  else if (failedStudents)
+                    Row(
+                      children: <Widget>[
+                        const Icon(Icons.error_outline,
+                            size: 14, color: HelmPalette.crimson500),
+                        const SizedBox(width: 6),
+                        const Expanded(
+                          child: Text(
+                            'Impossible de charger les élèves',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: HelmPalette.graphite700,
+                            ),
+                          ),
+                        ),
+                        InkWell(
+                          onTap: onRetryStudents,
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                  color: HelmPalette.navy600
+                                      .withValues(alpha: 0.5)),
+                            ),
+                            child: const Text(
+                              'Réessayer',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: HelmPalette.navy700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  else if (students.isEmpty)
+                    const Text(
+                      'Aucun élève inscrit dans cette classe.',
+                      style: TextStyle(
+                          fontSize: 11.5, color: HelmPalette.graphite500),
+                    )
+                  else ...<Widget>[
+                    const DiscSectionHeader(title: 'Élèves de la classe'),
+                    _StudentsGrid(
+                      students: students,
+                      sanctions: sanctions,
+                      onAddSanctionForStudent: onAddSanctionForStudent,
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  if (sanctions.isEmpty)
+                    const Text(
                       'Aucune sanction pour cette classe.',
                       style: TextStyle(
                           fontSize: 11.5, color: HelmPalette.graphite500),
                     )
-                  : Column(
-                      children: <Widget>[
-                        ...sanctions.map(_SanctionTile.new),
-                      ],
+                  else ...<Widget>[
+                    const DiscSectionHeader(title: 'Sanctions enregistrées'),
+                    ...sanctions.map(
+                      (DiscSanction s) => _SanctionTile(
+                        s,
+                        onCancel: () => onCancelSanction(s),
+                      ),
                     ),
+                  ],
+                ],
+              ),
             ),
         ],
       ),
@@ -261,16 +543,161 @@ class _ClassCard extends StatelessWidget {
   }
 }
 
-/// Tuile sanction — élève, faute, heures, points, date, statut, notif parent.
-class _SanctionTile extends StatelessWidget {
-  const _SanctionTile(this.sanction);
+/// Liste des élèves — responsive : grille 3 colonnes au-delà de 600 px de
+/// large (tablette), 2 élèves par ligne en dessous (smartphone).
+class _StudentsGrid extends StatelessWidget {
+  const _StudentsGrid({
+    required this.students,
+    required this.sanctions,
+    required this.onAddSanctionForStudent,
+  });
 
-  final DiscSanction sanction;
+  final List<DiscStudent> students;
+  final List<DiscSanction> sanctions;
+  final ValueChanged<DiscStudent> onAddSanctionForStudent;
+
+  int _sanctionCountOf(DiscStudent stu) => sanctions
+      .where((DiscSanction s) => s.studentId == stu.id)
+      .length;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints c) {
+        final List<Widget> tiles = students
+            .map((DiscStudent stu) => _StudentTile(
+                  student: stu,
+                  sanctionCount: _sanctionCountOf(stu),
+                  onAddSanction: () => onAddSanctionForStudent(stu),
+                ))
+            .toList();
+        // Tablette : grille 3 colonnes fixe (aucun scroll imbriqué).
+        if (c.maxWidth > 600) {
+          return GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            padding: EdgeInsets.zero,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              mainAxisSpacing: 6,
+              crossAxisSpacing: 6,
+              childAspectRatio: 1.9,
+            ),
+            itemCount: tiles.length,
+            itemBuilder: (BuildContext context, int i) => tiles[i],
+          );
+        }
+        // Smartphone : rangées de 2 élèves (largeur partagée équitablement).
+        final List<Widget> rows = <Widget>[];
+        for (int i = 0; i < tiles.length; i += 2) {
+          final bool hasSecond = i + 1 < tiles.length;
+          rows.add(
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Expanded(child: tiles[i]),
+                const SizedBox(width: 6),
+                if (hasSecond)
+                  Expanded(child: tiles[i + 1])
+                else
+                  const Expanded(child: SizedBox.shrink()),
+              ],
+            ),
+          );
+          rows.add(const SizedBox(height: 6));
+        }
+        return Column(children: rows);
+      },
+    );
+  }
+}
+
+/// Tuile élève — nom, badge rouge « N sanction(s) », bouton « + Sanction ».
+class _StudentTile extends StatelessWidget {
+  const _StudentTile({
+    required this.student,
+    required this.sanctionCount,
+    required this.onAddSanction,
+  });
+
+  final DiscStudent student;
+  final int sanctionCount;
+  final VoidCallback onAddSanction;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.all(9),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  student.fullName,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: HelmPalette.graphite900,
+                  ),
+                ),
+              ),
+              if (sanctionCount > 0) ...<Widget>[
+                const SizedBox(width: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFE4E6),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '$sanctionCount sanction${sanctionCount > 1 ? 's' : ''}',
+                    style: const TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFFB91C1C),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 7),
+          Align(
+            alignment: Alignment.centerRight,
+            child: _MiniButton(
+              label: '+ Sanction',
+              bg: const Color(0xFF2563EB),
+              onTap: onAddSanction,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Tuile sanction — élève, faute, heures, points, date, statut, notif parent,
+/// canaux de notification et bouton « Annuler » si ACTIVE.
+class _SanctionTile extends StatelessWidget {
+  const _SanctionTile(this.sanction, {this.onCancel});
+
+  final DiscSanction sanction;
+  final VoidCallback? onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: const Color(0xFFF8FAFC),
@@ -339,6 +766,14 @@ class _SanctionTile extends StatelessWidget {
               const Spacer(),
               if (sanction.notificationStatus != null)
                 discBadge(kDiscNotifBadges, sanction.notificationStatus!),
+              if (sanction.isActive && onCancel != null) ...<Widget>[
+                const SizedBox(width: 8),
+                _MiniButton(
+                  label: 'Annuler',
+                  bg: HelmPalette.crimson500,
+                  onTap: onCancel!,
+                ),
+              ],
             ],
           ),
           if (sanction.comment != null && sanction.comment!.isNotEmpty) ...<Widget>[
@@ -350,6 +785,18 @@ class _SanctionTile extends StatelessWidget {
               style: const TextStyle(
                 fontSize: 10,
                 fontStyle: FontStyle.italic,
+                color: HelmPalette.graphite500,
+              ),
+            ),
+          ],
+          if (sanction.notificationChannelsLabel.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 4),
+            Text(
+              sanction.notificationChannelsLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 9.5,
                 color: HelmPalette.graphite500,
               ),
             ),

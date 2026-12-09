@@ -16,6 +16,9 @@ import 'exams_shared.dart';
 //      TS/S/PS côté registre — la saisie reste numérique via le backend)
 //   3. Enregistrement EN MASSE : POST /institutional-exams/grades/evaluation/
 //      :id/bulk (mêmes règles de validation que le web — ON CONFLICT update)
+//   4. « Soumettre » — PATCH /institutional-exams/evaluations/:id/submit :
+//      la saisie ouverte (OPEN_FOR_GRADING) part à la direction pour
+//      validation (dialog de confirmation, traçé dans l'audit du module).
 // ═══════════════════════════════════════════════════════════════════════════
 
 class ExamsGradesTab extends ConsumerStatefulWidget {
@@ -42,6 +45,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   List<GradeRow> _grades = const <GradeRow>[];
   bool _gradesLoading = false;
   bool _saving = false;
+  bool _submitting = false;
   /// Modifications locales : studentId → (score, absent)
   final Map<String, ({num? score, bool absent})> _edits = <String, ({num? score, bool absent})>{};
   /// Contrôleurs de saisie par élève (créés au chargement, disposés au reset —
@@ -80,11 +84,24 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
         _repo!.periods(year),
         _repo!.evaluations(year, status: 'OPEN_FOR_GRADING,SUBMITTED,PLANNED,DRAFT'),
       ]);
+      final List<ExamEvaluation> freshEvals = res[2] as List<ExamEvaluation>;
+      // Rafraîchit l'évaluation sélectionnée (statut à jour après soumission).
+      ExamEvaluation? refreshed;
+      final String? previousEvalId = _selectedEval?.id;
+      if (previousEvalId != null) {
+        for (final ExamEvaluation e in freshEvals) {
+          if (e.id == previousEvalId) {
+            refreshed = e;
+            break;
+          }
+        }
+      }
       if (!mounted) return;
       setState(() {
         _classes = res[0] as List<Map<String, dynamic>>;
         _periods = res[1] as List<ExamPeriod>;
-        _evaluations = res[2] as List<ExamEvaluation>;
+        _evaluations = freshEvals;
+        _selectedEval = refreshed;
         if (_classId == null && _classes.isNotEmpty) _classId = '${_classes.first['id']}';
         if (_periodId == null && _periods.isNotEmpty) _periodId = _periods.first.id;
         _loading = false;
@@ -158,6 +175,57 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
       behavior: SnackBarBehavior.floating,
     ));
     if (ok) await _loadGrades();
+  }
+
+  /// Soumission de l'évaluation à la direction (PATCH …/evaluations/:id/submit)
+  /// — workflow réel : confirmation puis rechargement complet du tab.
+  Future<void> _submitGrades() async {
+    final ExamEvaluation? ev = _selectedEval;
+    if (ev == null || _repo == null || _submitting) return;
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text(
+          'Soumettre l\u2019évaluation',
+          style: TextStyle(
+              fontSize: 15, fontWeight: FontWeight.w800, color: HelmPalette.navy900),
+        ),
+        content: const Text(
+          'Les notes seront envoyées à la direction pour validation. '
+          'Cette action est enregistrée dans l\u2019audit du module.',
+          style: TextStyle(
+              fontSize: 12.5, color: HelmPalette.graphite700, height: 1.45),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Annuler',
+                style: TextStyle(color: HelmPalette.graphite700)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Soumettre',
+                style: TextStyle(
+                    color: HelmPalette.navySite, fontWeight: FontWeight.w800)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() => _submitting = true);
+    final bool ok = await _repo!.submitEvaluation(ev.id);
+    if (!mounted) return;
+    setState(() => _submitting = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Évaluation « ${ev.displayTitle} » soumise à la direction pour validation.'
+          : 'Soumission impossible — vérifiez la connexion puis réessayez.'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+      behavior: SnackBarBehavior.floating,
+    ));
+    if (ok) await _load();
   }
 
   void _editScore(GradeRow row, String raw, num max) {
@@ -278,11 +346,33 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
           ),
         const SizedBox(height: 8),
 
+        // ── Statut + Soumettre (saisie ouverte → direction) ──
+        if (_selectedEval != null && _selectedEval!.status == 'OPEN_FOR_GRADING') ...<Widget>[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: <Widget>[
+                evalStatusBadge(_selectedEval!.status),
+                const Spacer(),
+                MiniActionButton(
+                  label: 'Soumettre',
+                  icon: Icons.send,
+                  filled: true,
+                  onPressed: _submitting ? null : _submitGrades,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+        ],
+        const SizedBox(height: 8),
+
         // ── Grille de saisie ──
         Expanded(child: _buildGradesGrid(maxScore)),
 
-        // ── Barre d'enregistrement ──
-        if (_selectedEval != null && _edits.isNotEmpty)
+        // ── Barre d'enregistrement + soumission ──
+        if (_selectedEval != null &&
+            (_edits.isNotEmpty || _selectedEval!.status == 'OPEN_FOR_GRADING'))
           Container(
             padding: EdgeInsets.fromLTRB(
                 16, 10, 16, 10 + MediaQuery.of(context).padding.bottom * 0.3),
@@ -301,7 +391,9 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
               children: <Widget>[
                 Expanded(
                   child: Text(
-                    '${_edits.length} modification(s) non enregistrée(s)',
+                    _edits.isEmpty
+                        ? 'Saisie ouverte — prête à être soumise à la direction'
+                        : '${_edits.length} modification(s) non enregistrée(s)',
                     style: const TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
@@ -309,13 +401,23 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
                     ),
                   ),
                 ),
-                GradientButton(
-                  label: 'Enregistrer',
-                  icon: Icons.save,
-                  loading: _saving,
-                  height: 42,
-                  onPressed: _saving ? null : _save,
-                ),
+                if (_selectedEval!.status == 'OPEN_FOR_GRADING') ...<Widget>[
+                  MiniActionButton(
+                    label: 'Soumettre',
+                    icon: Icons.send,
+                    filled: true,
+                    onPressed: _submitting ? null : _submitGrades,
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                if (_edits.isNotEmpty)
+                  GradientButton(
+                    label: 'Enregistrer',
+                    icon: Icons.save,
+                    loading: _saving,
+                    height: 42,
+                    onPressed: _saving ? null : _save,
+                  ),
               ],
             ),
           ),

@@ -5,18 +5,25 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'discipline_repository.dart';
+import 'discipline_sheets.dart';
 import 'discipline_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Vie Scolaire — Onglet « Barème des fautes » (RulesTab web).
 //   • GET /discipline/conduct/rules?academicYearId=
 // Liste des règles : faute, description, heures de retenue, points déduits,
-// gravité (Mineure / Modérée / Grave / Critique). Lecture seule sur mobile —
-// la création/édition reste sur le web (référence unique).
+// gravité (Mineure / Modérée / Grave / Critique). CRUD complet mobile :
+// « Modifier » ouvre le RuleSheet (PUT rules), « Supprimer » désactive la
+// règle (PUT rules isActive:false) après confirmation — mêmes endpoints que
+// le web.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class DisciplineRulesTab extends ConsumerStatefulWidget {
-  const DisciplineRulesTab({super.key});
+  const DisciplineRulesTab({super.key, this.reloadSignal});
+
+  /// Signal émis par l'en-tête du module après un succès — déclenche un
+  /// rechargement des données de l'onglet (ValueNotifier<int> incrémenté).
+  final ValueListenable<int>? reloadSignal;
 
   @override
   ConsumerState<DisciplineRulesTab> createState() => _DisciplineRulesTabState();
@@ -38,7 +45,18 @@ class _DisciplineRulesTabState extends ConsumerState<DisciplineRulesTab> {
   @override
   void initState() {
     super.initState();
+    widget.reloadSignal?.addListener(_onReloadSignal);
     _load();
+  }
+
+  @override
+  void dispose() {
+    widget.reloadSignal?.removeListener(_onReloadSignal);
+    super.dispose();
+  }
+
+  void _onReloadSignal() {
+    if (mounted && !_loading) _load();
   }
 
   Future<void> _load() async {
@@ -59,6 +77,65 @@ class _DisciplineRulesTabState extends ConsumerState<DisciplineRulesTab> {
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  /// « Modifier » — RuleSheet pré-rempli, PUT rules isActive:true en succès.
+  Future<void> _editRule(DiscRule rule) async {
+    final DisciplineRepository? repo = _repo;
+    final String? yearId = discAcademicYearId(ref);
+    if (repo == null || yearId == null || yearId.isEmpty) {
+      if (!mounted) return;
+      discShowSnack(
+        context,
+        message:
+            "Aucune année académique active — impossible de modifier la règle.",
+        ok: false,
+      );
+      return;
+    }
+    final bool? saved = await discShowModalSheet<bool>(
+      context,
+      RuleSheet(repo: repo, yearId: yearId, rule: rule),
+    );
+    if (saved == true) _load();
+  }
+
+  /// « Supprimer » — confirmation puis PUT rules {id, isActive:false}
+  /// (la règle est désactivée, comme le web).
+  Future<void> _deleteRule(DiscRule rule) async {
+    final DisciplineRepository? repo = _repo;
+    if (repo == null) return;
+    final DiscConfirmResult? result =
+        await discShowModalSheet<DiscConfirmResult>(
+      context,
+      DiscConfirmSheet(
+        title: 'Supprimer la règle',
+        message:
+            'Voulez-vous vraiment supprimer cette règle ? La règle sera désactivée et n\'apparaîtra plus dans le barème.',
+        dangerLabel: 'Supprimer',
+        onConfirm: (String reason) async {
+          final bool ok = await repo.updateRule(id: rule.id, isActive: false);
+          if (!mounted) return ok;
+          if (ok) {
+            discShowSnack(
+              context,
+              message:
+                  'Règle supprimée — elle n\'apparaîtra plus dans le barème',
+              ok: true,
+            );
+          } else {
+            discShowSnack(
+              context,
+              message:
+                  'Impossible de supprimer la règle — vérifiez la connexion puis réessayez.',
+              ok: false,
+            );
+          }
+          return ok;
+        },
+      ),
+    );
+    if (result?.confirmed == true) _load();
   }
 
   @override
@@ -128,23 +205,36 @@ class _DisciplineRulesTabState extends ConsumerState<DisciplineRulesTab> {
           if (_rules.isEmpty)
             const DiscEmptyState(
               message:
-                  'Aucune règle configurée. Créez le barème des fautes depuis '
-                  'la version web (bouton « Nouvelle règle »).',
+                  'Aucune règle configurée. Utilisez le bouton « Nouvelle règle » '
+                  'de l\'en-tête pour créer le barème des fautes.',
               icon: Icons.rule_outlined,
             )
           else
-            ..._rules.map(_RuleTile.new),
+            ..._rules.map(
+              (DiscRule r) => _RuleTile(
+                r,
+                onEdit: () => _editRule(r),
+                onDelete: () => _deleteRule(r),
+              ),
+            ),
         ],
       ),
     );
   }
 }
 
-/// Tuile règle — faute, description, heures, points, gravité.
+/// Tuile règle — faute, description, heures, points, gravité + actions
+/// Modifier (RuleSheet) / Supprimer (désactivation).
 class _RuleTile extends StatelessWidget {
-  const _RuleTile(this.rule);
+  const _RuleTile(
+    this.rule, {
+    required this.onEdit,
+    required this.onDelete,
+  });
 
   final DiscRule rule;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -243,6 +333,39 @@ class _RuleTile extends StatelessWidget {
                   bg: Color(0xFFF1F5F9),
                   fg: Color(0xFF64748B),
                 ),
+              const SizedBox(width: 10),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  InkWell(
+                    onTap: onEdit,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF6FF),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(Icons.edit_outlined,
+                          size: 15, color: Color(0xFF1D4ED8)),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  InkWell(
+                    onTap: onDelete,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFE4E6),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(Icons.delete_outline,
+                          size: 15, color: HelmPalette.crimson600),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ],

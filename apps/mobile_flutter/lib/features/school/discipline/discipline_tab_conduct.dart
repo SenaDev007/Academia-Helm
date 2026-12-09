@@ -17,7 +17,12 @@ import 'discipline_shared.dart';
 // ═══════════════════════════════════════════════════════════════════════════
 
 class DisciplineConductTab extends ConsumerStatefulWidget {
-  const DisciplineConductTab({super.key});
+  const DisciplineConductTab({super.key, this.reloadSignal});
+
+  /// Signal émis par l'en-tête du module après un succès (ex: nouvelle
+  /// sanction, paramètres sauvegardés) — déclenche un rechargement des
+  /// données de l'onglet (ValueNotifier<int> incrémenté).
+  final ValueListenable<int>? reloadSignal;
 
   @override
   ConsumerState<DisciplineConductTab> createState() =>
@@ -34,7 +39,18 @@ class _DisciplineConductTabState extends ConsumerState<DisciplineConductTab> {
   @override
   void initState() {
     super.initState();
+    widget.reloadSignal?.addListener(_onReloadSignal);
     _load();
+  }
+
+  @override
+  void dispose() {
+    widget.reloadSignal?.removeListener(_onReloadSignal);
+    super.dispose();
+  }
+
+  void _onReloadSignal() {
+    if (mounted && !_loading) _load();
   }
 
   Future<void> _load() async {
@@ -132,7 +148,8 @@ class _DisciplineConductTabState extends ConsumerState<DisciplineConductTab> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: <Widget>[
-          // ── KPIs + paramètres affichés (le réglage fin reste sur le web) ──
+          // ── KPIs + paramètres affichés (réglage via le bouton
+          //    « Paramètres conduite » de l'en-tête du module) ──
           Row(
             children: <Widget>[
               Expanded(

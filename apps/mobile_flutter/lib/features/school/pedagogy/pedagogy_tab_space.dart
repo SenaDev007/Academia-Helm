@@ -1,20 +1,28 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import 'pedagogy_models2.dart';
 import 'pedagogy_repository.dart';
+import 'pedagogy_repository2.dart';
 import 'pedagogy_shared.dart';
+import 'pedagogy_space_journal.dart';
+import 'pedagogy_space_planning.dart';
+import 'pedagogy_space_registers.dart';
+import 'pedagogy_space_semainier.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Module Pédagogie — Onglet « Espace Pédagogie »
-// (PedagogicalSpaceWorkspace.tsx web — mes classes, cahiers, devoirs).
-//   • GET /pedagogy-space/my-classes (classes de l'enseignant courant)
-//   • GET /pedagogy-space/class-logs (cahiers journal)
-//   • GET /pedagogy-space/homeworks (devoirs & stats par élève)
-// Pour un compte administratif (promoteur/directeur), l'API renvoie les
-// données liées au user courant — vide si aucun profil enseignant.
+// Onglet « Espace Pédagogie » — réplique 1:1 de PedagogicalSpaceWorkspace.tsx
+// (8 sous-onglets web, conditions niveau exactes) :
+//   1. Mes Classes · 2. Appel · 3. Registre d'Appel (mat/primaire) ·
+//   4. Planification mensuelle (mat/primaire) · 5. Cahier Journal & Fiches
+//   (mat/primaire) · 6. Cahier de Semaine (mat/primaire) ·
+//   7. Cahier de Texte (secondaire) · 8. Matériel
+//   Shell : GET /pedagogy/teacher-profiles + /pedagogy/teacher-class-assignments
+//   Piste anglophone (production-en) : mêmes endpoints, libellés EN.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class PedagogySpaceTab extends ConsumerStatefulWidget {
@@ -30,10 +38,28 @@ class PedagogySpaceTab extends ConsumerStatefulWidget {
 
 class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
   PedagogyRepository? _repo;
+  PedagogyApi2? _api;
   bool _loading = true;
+  bool _secondaryOnly = false;
+  String _subTab = 'classes';
+  PedaProfileFull? _profile;
   List<PedaMyClass> _classes = const <PedaMyClass>[];
-  List<PedaClassLog> _logs = const <PedaClassLog>[];
-  List<PedaHomework> _homeworks = const <PedaHomework>[];
+
+  List<(String, String)> get _tabs {
+    final bool en = widget.isEnglishTrack;
+    // Conditions exactes du web : onglets mat/primaire masqués si secondaire
+    // uniquement ; les rôles globaux (promoteur…) voient tout.
+    return <(String, String)>[
+      ('classes', en ? 'My Classes' : 'Mes Classes'),
+      ('attendance', en ? 'Attendance' : 'Appel'),
+      if (!_secondaryOnly) ('registre', en ? 'Attendance Register' : 'Registre d\u2019Appel'),
+      if (!_secondaryOnly) ('planning', en ? 'Monthly Planning' : 'Planification mensuelle'),
+      if (!_secondaryOnly) ('journal', en ? 'Class Journal & Sheets' : 'Cahier Journal & Fiches'),
+      if (!_secondaryOnly) ('weekly', en ? 'Weekly Journal' : 'Cahier de Semaine'),
+      if (_secondaryOnly) ('cahier-texte', en ? 'Course Diary' : 'Cahier de Texte'),
+      ('materiel', en ? 'Materials' : 'Matériel'),
+    ];
+  }
 
   @override
   void initState() {
@@ -51,17 +77,30 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
         return;
       }
       _repo ??= PedagogyRepository(ref.read(apiClientProvider).dio);
+      _api ??= PedagogyApi2(ref.read(apiClientProvider).dio);
       final PedagogyRepository repo = _repo!;
-      final List<dynamic> results = await Future.wait(<Future<dynamic>>[
-        repo.myClasses(userId, yearId),
-        repo.classLogs(userId, yearId),
-        repo.homeworks(yearId),
-      ]);
+      final PedagogyApi2 api = _api!;
+      final List<PedaProfileFull> profiles = await api.teacherProfilesFull(yearId);
+      final PedaProfileFull? mine = profiles
+          .where((PedaProfileFull p) => p.teacherId == userId)
+          .firstOrNull;
+      final List<PedaMyClass> classes = mine != null
+          ? await repo.myClasses(mine.teacherId ?? userId, yearId)
+          : await repo.myClasses(userId, yearId);
       if (!mounted) return;
       setState(() {
-        _classes = results[0] as List<PedaMyClass>;
-        _logs = results[1] as List<PedaClassLog>;
-        _homeworks = results[2] as List<PedaHomework>;
+        _profile = mine;
+        _classes = classes;
+        // Détection secondaire-only (parité du web) : niveau de l'enseignant.
+        final String code =
+            '${mine?.schoolLevelCode ?? ''} ${mine?.schoolLevelName ?? ''}'.toUpperCase();
+        _secondaryOnly = mine != null &&
+            code.isNotEmpty &&
+            !code.contains('MATERN') &&
+            !code.contains('PRIMA');
+        if (_secondaryOnly && !_tabs.any(((String, String) t) => t.$1 == _subTab)) {
+          _subTab = 'cahier-texte';
+        }
         _loading = false;
       });
     } catch (_) {
@@ -82,220 +121,560 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
         ],
       );
     }
+    if (_profile == null) {
+      return PedaEmptyState(
+        message: widget.isEnglishTrack
+            ? 'No teacher profile found. Your account is not linked to a '
+                'teacher profile. Contact the administration.'
+            : 'Aucun profil enseignant trouvé — Votre compte n\u2019est pas lié '
+                'à un profil enseignant. Contactez l\u2019administration.',
+        icon: Icons.person_off_outlined,
+      );
+    }
+    return Column(
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          child: PedaSubTabBar(
+            tabs: _tabs,
+            active: _subTab,
+            onSelect: (String id) => setState(() => _subTab = id),
+          ),
+        ),
+        Expanded(child: _content()),
+      ],
+    );
+  }
+
+  Widget _content() {
+    switch (_subTab) {
+      case 'classes':
+        return _classesView();
+      case 'attendance':
+        return _attendanceView();
+      case 'registre':
+        return PedagogyRegistersView(api: _api!, profile: _profile!, reload: _load);
+      case 'planning':
+        return PedagogyPlanningView(api: _api!, profile: _profile!, reload: _load);
+      case 'journal':
+        return PedagogyJournalContainer(api: _api!, profile: _profile!, reload: _load);
+      case 'weekly':
+        return PedagogySemainierView(api: _api!, profile: _profile!, reload: _load);
+      case 'cahier-texte':
+        return _cahierTextView();
+      case 'materiel':
+        return _materialsView();
+      default:
+        return _classesView();
+    }
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // 1. MES CLASSES
+  // ═════════════════════════════════════════════════════════════════════════
+  Widget _classesView() {
     final bool en = widget.isEnglishTrack;
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
         children: <Widget>[
-          // ── KPIs ──
           Row(
             children: <Widget>[
               Expanded(
-                child: PedaStatCard(
-                  label: en ? 'My Classes' : 'Mes Classes',
-                  value: '${_classes.length}',
-                  icon: Icons.groups_outlined,
-                  bg: const Color(0xFFEFF6FF),
-                  fg: const Color(0xFF1D4ED8),
+                child: Text(
+                  en ? 'My Classes' : 'Mes Classes',
+                  style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w900,
+                      color: HelmPalette.graphite900),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: PedaStatCard(
-                  label: en ? 'Class Journals' : 'Cahiers journal',
-                  value: '${_logs.length}',
-                  icon: Icons.menu_book_outlined,
-                  bg: const Color(0xFFECFDF5),
-                  fg: const Color(0xFF047857),
-                ),
+              PedaStatusBadge(
+                label: '${_classes.length} ${en ? 'assigned class(es)' : 'classe(s) assignée(s)'}',
+                bg: const Color(0xFFEFF6FF),
+                fg: const Color(0xFF1D4ED8),
               ),
-              const SizedBox(width: 8),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (_classes.isEmpty)
+            PedaEmptyState(
+              message: en
+                  ? 'No assigned class — Contact the administration to receive '
+                      'class assignments.'
+                  : 'Aucune classe assignée — Contactez l\u2019administration pour '
+                      'recevoir des affectations de classe.',
+              icon: Icons.class_outlined,
+            )
+          else
+            ..._classes.map((PedaMyClass c) => _classCard(c)),
+        ],
+      ),
+    );
+  }
+
+  Widget _classCard(PedaMyClass c) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEFF6FF),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: const Icon(Icons.groups_outlined,
+                    size: 18, color: Color(0xFF1D4ED8)),
+              ),
+              const SizedBox(width: 10),
               Expanded(
-                child: PedaStatCard(
-                  label: en ? 'Homeworks' : 'Devoirs',
-                  value: '${_homeworks.length}',
-                  icon: Icons.edit_note_outlined,
-                  bg: const Color(0xFFF5F3FF),
-                  fg: const Color(0xFF6D28D9),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      c.className ?? 'Classe',
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w900,
+                          color: HelmPalette.graphite900),
+                    ),
+                    Text(
+                      '${c.studentsCount} élèves · ${c.boys} G · ${c.girls} F',
+                      style: const TextStyle(
+                          fontSize: 10.5, color: HelmPalette.graphite500),
+                    ),
+                  ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 16),
-
-          // ── Mes classes ──
-          PedaSectionHeader(title: en ? 'My Classes' : 'Mes Classes'),
-          if (_classes.isEmpty)
-            PedaEmptyState(
-              message: en
-                  ? 'No teaching class linked to this account — the space is '
-                      'populated for teacher profiles.'
-                  : 'Aucune classe rattachée à ce compte — l\u2019espace se '
-                      'remplit pour les profils enseignants (promoteur / '
-                      'directeur : voir Validation Direction).',
-              icon: Icons.groups_outlined,
-            )
-          else
-            ..._classes.map(_MyClassTile.new),
-          const SizedBox(height: 16),
-
-          // ── Cahiers journal ──
-          PedaSectionHeader(title: en ? 'Class Journals' : 'Cahiers journal'),
-          if (_logs.isEmpty)
-            PedaEmptyState(
-              message: en
-                  ? 'No class journal submitted yet.'
-                  : 'Aucun cahier journal soumis pour l\u2019instant.',
-              icon: Icons.menu_book_outlined,
-            )
-          else
-            ..._logs.take(15).map(_ClassLogTile.new),
-          const SizedBox(height: 16),
-
-          // ── Devoirs & exercices ──
-          PedaSectionHeader(title: en ? 'Homeworks' : 'Devoirs & Exercices'),
-          if (_homeworks.isEmpty)
-            PedaEmptyState(
-              message: en
-                  ? 'No homework recorded for this academic year.'
-                  : 'Aucun devoir enregistré pour cette année scolaire.',
-              icon: Icons.edit_note_outlined,
-            )
-          else
-            ..._homeworks.take(15).map(_HomeworkTile.new),
-        ],
-      ),
-    );
-  }
-}
-
-/// Tuile classe — nom + effectif.
-class _MyClassTile extends StatelessWidget {
-  const _MyClassTile(this.cls);
-
-  final PedaMyClass cls;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: HelmPalette.borderLight),
-      ),
-      child: Row(
-        children: <Widget>[
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: const Color(0xFFEFF6FF),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(Icons.groups_outlined,
-                size: 16, color: Color(0xFF1D4ED8)),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              cls.className ?? 'Classe',
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w800,
-                color: HelmPalette.graphite900,
-              ),
-            ),
-          ),
-          Text(
-            '${cls.studentsCount} élève(s)',
-            style: const TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFF1D4ED8),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Tuile cahier journal — classe, enseignant, statut, date.
-class _ClassLogTile extends StatelessWidget {
-  const _ClassLogTile(this.log);
-
-  final PedaClassLog log;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: HelmPalette.borderLight),
-      ),
-      child: Row(
-        children: <Widget>[
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: const Color(0xFFECFDF5),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(Icons.menu_book_outlined,
-                size: 16, color: Color(0xFF047857)),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          if (c.subjects.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
               children: <Widget>[
-                Text(
-                  log.className ?? 'Classe',
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: HelmPalette.graphite900,
+                for (final PedaMyClassSubject s in c.subjects.take(4))
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${s.name} (${s.weeklyHours}h/sem)',
+                      style: const TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          color: HelmPalette.graphite700),
+                    ),
                   ),
+                if (c.subjects.length > 4)
+                  PedaStatusBadge(
+                    label: '+${c.subjects.length - 4}',
+                    bg: const Color(0xFFEFF6FF),
+                    fg: const Color(0xFF1D4ED8),
+                  ),
+              ],
+            ),
+          ],
+          if (c.students.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 10),
+            Text(
+              'Élèves (${c.students.length})',
+              style: const TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.6,
+                  color: HelmPalette.graphite500),
+            ),
+            const SizedBox(height: 6),
+            PedaTable(
+              headers: const <String>['N°', 'Nom', 'Matricule', 'Sexe'],
+              widths: const <int>[1, 4, 3, 1],
+              minTableWidth: 340,
+              rows: <List<Widget>>[
+                for (int i = 0; i < c.students.length; i++)
+                  <Widget>[
+                    pedaCellText('${i + 1}'),
+                    pedaCellText(c.students[i].name, size: 10.5),
+                    pedaCellText(c.students[i].matricule ?? '—',
+                        size: 10.5, bold: false, color: HelmPalette.graphite700),
+                    PedaStatusBadge(
+                      label: c.students[i].gender ?? '—',
+                      bg: (c.students[i].gender ?? '') == 'F'
+                          ? const Color(0xFFFCE7F3)
+                          : const Color(0xFFCFFAFE),
+                      fg: (c.students[i].gender ?? '') == 'F'
+                          ? const Color(0xFF9F1239)
+                          : const Color(0xFF0E7490),
+                    ),
+                  ],
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // 2. APPEL — appel journalier avec auto-save 5 s (parité exacte du web)
+  // ═════════════════════════════════════════════════════════════════════════
+  Widget _attendanceView() {
+    return PedagogyAttendanceView(api: _api!, reload: _load);
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // 7. CAHIER DE TEXTE (secondaire)
+  // ═════════════════════════════════════════════════════════════════════════
+  Widget _cahierTextView() {
+    return PedagogyCahierTexteView(api: _api!, reload: _load);
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // 8. MATÉRIEL — vue enseignant (TeacherMaterialsWorkspace.tsx)
+  // ═════════════════════════════════════════════════════════════════════════
+  Widget _materialsView() {
+    return PedagogyTeacherMaterialsView(api: _api!);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Vue Appel journalier (AttendanceTab.tsx) — chips PM/AM/EM/PS/AS/ES,
+// auto-save 5 s, stats matin/après-midi/retards.
+// ═══════════════════════════════════════════════════════════════════════════
+
+class PedagogyAttendanceView extends ConsumerStatefulWidget {
+  const PedagogyAttendanceView({super.key, required this.api, required this.reload});
+
+  final PedagogyApi2 api;
+  final VoidCallback reload;
+
+  @override
+  ConsumerState<PedagogyAttendanceView> createState() =>
+      _PedagogyAttendanceViewState();
+}
+
+class _PedagogyAttendanceViewState extends ConsumerState<PedagogyAttendanceView> {
+  bool _loading = true;
+  bool _busy = false;
+  List<PedaMyClass> _classes = const <PedaMyClass>[];
+  String? _classId;
+  DateTime _date = DateTime.now();
+  List<PedaAttendanceRow> _students = const <PedaAttendanceRow>[];
+  bool _dirty = false;
+  String _saveState = ''; // '' | saving | saved:HH:MM:SS | error
+  Timer? _autoSaveTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    // Auto-save 5 s (parité web AttendanceTab.tsx).
+    _autoSaveTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (mounted) _tickAutosave();
+    });
+  }
+
+  @override
+  void dispose() {
+    _autoSaveTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final String? yearId = pedaAcademicYearId(ref);
+    final String? userId = pedaUserId(ref);
+    if (yearId == null || userId == null) {
+      setState(() => _loading = false);
+      return;
+    }
+    try {
+      final List<PedaMyClass> classes = await widget.api
+          .getRaw('/pedagogy-space/my-classes',
+              <String, dynamic>{'teacherId': userId, 'academicYearId': yearId})
+          .then((dynamic d) => (d is List
+              ? d.whereType<Map<String, dynamic>>().map(PedaMyClass.fromJson).toList()
+              : const <PedaMyClass>[]));
+      if (!mounted) return;
+      setState(() {
+        _classes = classes;
+        _classId ??= classes.isNotEmpty ? classes.first.classId : null;
+        _loading = false;
+      });
+      if (_classId != null) await _loadAttendance();
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadAttendance() async {
+    if (_classId == null) return;
+    final String date = _date.toIso8601String().substring(0, 10);
+    final Map<String, dynamic>? res =
+        await widget.api.attendanceFor(_classId!, date);
+    if (!mounted) return;
+    List<Map<String, dynamic>> rows = const <Map<String, dynamic>>[];
+    if (res != null) {
+      if (res['students'] is List) {
+        rows = (res['students'] as List).whereType<Map<String, dynamic>>().toList();
+      } else if (res['records'] is List) {
+        rows = (res['records'] as List).whereType<Map<String, dynamic>>().toList();
+      } else if (res['data'] is List) {
+        rows = (res['data'] as List).whereType<Map<String, dynamic>>().toList();
+      }
+    }
+    setState(() {
+      _students = rows.map(PedaAttendanceRow.fromJson).toList();
+      _dirty = false;
+    });
+  }
+
+  // ── Auto-save toutes les 5 s si dirty (parité web) ──
+  Future<void> _tickAutosave() async {
+    if (!_dirty || _busy) return;
+    await _save(silent: true);
+  }
+
+  Future<void> _save({bool silent = false}) async {
+    if (_classId == null || _students.isEmpty) return;
+    setState(() => _saveState = 'saving');
+    try {
+      await widget.api.saveAttendance(<String, dynamic>{
+        'academicYearId': pedaAcademicYearId(ref),
+        'classId': _classId,
+        'date': _date.toIso8601String().substring(0, 10),
+        'records': _students.map((PedaAttendanceRow s) => s.toRecord()).toList(),
+      });
+      if (!mounted) return;
+      setState(() {
+        _dirty = false;
+        _saveState =
+            'saved:${DateTime.now().toIso8601String().substring(11, 19)}';
+      });
+      if (!silent) pedaToast(context, 'Appel enregistré');
+    } catch (Object e) {
+      if (!mounted) return;
+      setState(() => _saveState = 'error');
+      if (!silent) pedaToast(context, '$e', error: true);
+    }
+  }
+
+  void _set(int idx, String field, String value) {
+    setState(() {
+      final PedaAttendanceRow s = _students[idx];
+      _students[idx] = field == 'morning'
+          ? PedaAttendanceRow(
+              studentId: s.studentId, name: s.name, matricule: s.matricule,
+              gender: s.gender, morningStatus: value,
+              afternoonStatus: s.afternoonStatus, eveningStatus: s.eveningStatus,
+              late: s.late, notes: s.notes)
+          : PedaAttendanceRow(
+              studentId: s.studentId, name: s.name, matricule: s.matricule,
+              gender: s.gender, morningStatus: s.morningStatus,
+              afternoonStatus: value, eveningStatus: s.eveningStatus,
+              late: s.late, notes: s.notes);
+      _dirty = true;
+    });
+  }
+
+  void _markAllPresent() {
+    setState(() {
+      _students = _students
+          .map((PedaAttendanceRow s) => PedaAttendanceRow(
+              studentId: s.studentId, name: s.name, matricule: s.matricule,
+              gender: s.gender, morningStatus: 'PM',
+              afternoonStatus: 'PS', eveningStatus: s.eveningStatus,
+              late: false, notes: s.notes))
+          .toList();
+      _dirty = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const PedaCenterLoader(message: 'Chargement de l\u2019appel…');
+    }
+    if (_classes.isEmpty) {
+      return const PedaEmptyState(
+        message: 'Aucune classe assignée — l\u2019appel journalier nécessite au '
+            'moins une classe assignée.',
+        icon: Icons.class_outlined,
+      );
+    }
+    final int mPresent = _students.where((PedaAttendanceRow s) => s.morningStatus == 'PM').length;
+    final int mAbsent = _students.where((PedaAttendanceRow s) => s.morningStatus == 'AM').length;
+    final int mExcused = _students.where((PedaAttendanceRow s) => s.morningStatus == 'EM').length;
+    final int aPresent = _students.where((PedaAttendanceRow s) => s.afternoonStatus == 'PS').length;
+    final int aAbsent = _students.where((PedaAttendanceRow s) => s.afternoonStatus == 'AS').length;
+    final int aExcused = _students.where((PedaAttendanceRow s) => s.afternoonStatus == 'ES').length;
+    final int lates = _students.where((PedaAttendanceRow s) => s.late).length;
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: Column(
+        children: <Widget>[
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        'Appel Journalier',
+                        style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w900,
+                            color: HelmPalette.graphite900),
+                      ),
+                    ),
+                    _saveBadge(),
+                  ],
                 ),
-                Text(
-                  '${log.teacherName ?? '—'} · ${pedaDate(log.weekStart)}',
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 10, color: HelmPalette.graphite500),
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: PedaDropdown(
+                        label: 'Classe',
+                        value: _classId,
+                        items: _classes
+                            .map((PedaMyClass c) =>
+                                (c.classId, '${c.className} (${c.studentsCount} élèves)') as (String, String))
+                            .toList(),
+                        onChanged: (String? v) async {
+                          setState(() => _classId = v);
+                          await _loadAttendance();
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: PedaField(
+                        label: 'Date',
+                        initialValue: _date.toIso8601String().substring(0, 10),
+                        onChanged: (String v) async {
+                          try {
+                            _date = DateTime.parse(v);
+                            await _loadAttendance();
+                          } catch (_) {}
+                        },
+                      ),
+                    ),
+                  ],
                 ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: <Widget>[
+                    PedaButton(
+                      label: 'Tous présents',
+                      icon: Icons.check_circle_outline_rounded,
+                      small: true,
+                      bg: const Color(0xFF0E9F6E),
+                      onPressed: _markAllPresent,
+                    ),
+                    PedaButton(
+                      label: 'Enregistrer',
+                      icon: Icons.save_outlined,
+                      small: true,
+                      busy: _busy,
+                      onPressed: () => _save(),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                // ── Chips stats (matin / après-midi / retards) ──
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: <Widget>[
+                    _statChip('Matin: $mPresent présents, $mAbsent absents, $mExcused excusés',
+                        const Color(0xFFFEF3C7), const Color(0xFF92400E)),
+                    _statChip('Après-midi: $aPresent présents, $aAbsent absents, $aExcused excusés',
+                        const Color(0xFFEDE9FE), const Color(0xFF5B21B6)),
+                    _statChip('$lates retard(s)', const Color(0xFFFFF1F2), const Color(0xFF9F1239)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                const PedaBanner(
+                  text: 'Marquage : pour chaque élève, marquez le matin '
+                      '(PM/AM/EM) et l\u2019après-midi (PS/AS/ES). '
+                      'EM/ES = Excusé.',
+                  icon: Icons.info_outline_rounded,
+                ),
+                const SizedBox(height: 12),
+                if (_students.isEmpty)
+                  const PedaEmptyState(
+                    message: 'Aucun élève dans cette classe.',
+                    icon: Icons.people_outline_rounded,
+                  )
+                else
+                  ..._students.asMap().entries.map(
+                        (MapEntry<int, PedaAttendanceRow> e) =>
+                            _attendanceRow(e.key, e.value),
+                      ),
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          pedaBadge(kPedaDocStatusBadges, log.status),
         ],
       ),
     );
   }
-}
 
-/// Tuile devoir — titre, classe, matière, échéance, stats de complétion.
-class _HomeworkTile extends StatelessWidget {
-  const _HomeworkTile(this.hw);
+  Widget _statChip(String text, Color bg, Color fg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Text(text,
+          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: fg)),
+    );
+  }
 
-  final PedaHomework hw;
+  Widget _saveBadge() {
+    if (_saveState == 'saving') {
+      return const PedaStatusBadge(
+          label: 'Enregistrement…', bg: Color(0xFFDBEAFE), fg: Color(0xFF1E40AF));
+    }
+    if (_saveState.startsWith('saved:')) {
+      return PedaStatusBadge(
+          label: 'Enregistré à ${_saveState.split(':')[1]}',
+          bg: const Color(0xFFDCFCE7),
+          fg: const Color(0xFF166534));
+    }
+    if (_saveState == 'error') {
+      return const PedaStatusBadge(
+          label: 'Erreur — réessayer', bg: Color(0xFFFFF1F2), fg: Color(0xFF9F1239));
+    }
+    return const PedaStatusBadge(
+        label: 'Auto-save actif (5s)', bg: Color(0xFFF1F5F9), fg: Color(0xFF64748B));
+  }
 
-  @override
-  Widget build(BuildContext context) {
-    final int total = hw.totalStudents;
-    final double doneRatio = total > 0 ? hw.done / total : 0.0;
+  Widget _attendanceRow(int idx, PedaAttendanceRow s) {
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
@@ -308,52 +687,1079 @@ class _HomeworkTile extends StatelessWidget {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  hw.title ?? 'Devoir',
+                  '${idx + 1}. ${s.name ?? 'Élève'}${s.late ? ' · ⏰ retard' : ''}',
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 12.5,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: HelmPalette.graphite900),
+                ),
+              ),
+              InkWell(
+                onTap: () => setState(() {
+                  _students[idx] = PedaAttendanceRow(
+                      studentId: s.studentId, name: s.name, matricule: s.matricule,
+                      gender: s.gender, morningStatus: s.morningStatus,
+                      afternoonStatus: s.afternoonStatus, eveningStatus: s.eveningStatus,
+                      late: !s.late, notes: s.notes);
+                  _dirty = true;
+                }),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: s.late
+                        ? const Color(0xFFFEF3C7)
+                        : const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text('⏰',
+                      style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w900,
+                          color: s.late
+                              ? const Color(0xFFB45309)
+                              : const Color(0xFF94A3B8))),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: _markGroup(idx, 'morning', s.morningStatus,
+                    <(String, String, Color)>[
+                      ('PM', 'Présent', const Color(0xFF0E9F6E)),
+                      ('AM', 'Absent', const Color(0xFFE11D48)),
+                      ('EM', 'Excusé', const Color(0xFF7C3AED)),
+                    ]),
+              ),
+              Expanded(
+                child: _markGroup(idx, 'afternoon', s.afternoonStatus,
+                    <(String, String, Color)>[
+                      ('PS', 'Présent', const Color(0xFF0E9F6E)),
+                      ('AS', 'Absent', const Color(0xFFE11D48)),
+                      ('ES', 'Excusé', const Color(0xFF7C3AED)),
+                    ]),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _markGroup(int idx, String field, String current,
+      List<(String, String, Color)> options) {
+    return Wrap(
+      spacing: 5,
+      children: <Widget>[
+        for (final (String code, String label, Color color) in options)
+          InkWell(
+            onTap: () => _set(idx, field, code),
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              decoration: BoxDecoration(
+                color: current == code ? color : const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                    color: current == code
+                        ? color
+                        : HelmPalette.borderLight),
+              ),
+              child: Text(
+                '$code · $label',
+                style: TextStyle(
+                    fontSize: 9.5,
                     fontWeight: FontWeight.w800,
-                    color: HelmPalette.graphite900,
+                    color: current == code
+                        ? Colors.white
+                        : HelmPalette.graphite700),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Cahier de Texte (CahierDeTexteTab.tsx — secondaire)
+// ═══════════════════════════════════════════════════════════════════════════
+
+class PedagogyCahierTexteView extends ConsumerStatefulWidget {
+  const PedagogyCahierTexteView({super.key, required this.api, required this.reload});
+
+  final PedagogyApi2 api;
+  final VoidCallback reload;
+
+  @override
+  ConsumerState<PedagogyCahierTexteView> createState() =>
+      _PedagogyCahierTexteViewState();
+}
+
+class _PedagogyCahierTexteViewState extends ConsumerState<PedagogyCahierTexteView> {
+  bool _loading = true;
+  bool _busy = false;
+  String _subTab = 'journal';
+  List<PedaMyClass> _classes = const <PedaMyClass>[];
+  String? _classId;
+  List<PedaCahierTexte> _entries = const <PedaCahierTexte>[];
+  DateTime _weekStart = _mondayOf(DateTime.now());
+  final Set<String> _openDays = <String>{'LUNDI'};
+
+  static DateTime _mondayOf(DateTime d) =>
+      DateTime(d.year, d.month, d.day).subtract(Duration(days: d.weekday - 1));
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final String? yearId = pedaAcademicYearId(ref);
+    final String? userId = pedaUserId(ref);
+    if (yearId == null || userId == null) {
+      setState(() => _loading = false);
+      return;
+    }
+    try {
+      final List<PedaMyClass> classes = await widget.api
+          .getRaw('/pedagogy-space/my-classes',
+              <String, dynamic>{'teacherId': userId, 'academicYearId': yearId})
+          .then((dynamic d) => (d is List
+              ? d.whereType<Map<String, dynamic>>().map(PedaMyClass.fromJson).toList()
+              : const <PedaMyClass>[]));
+      final List<PedaCahierTexte> entries = await widget.api.cahierTextes(
+          yearId, userId, _classId);
+      if (!mounted) return;
+      setState(() {
+        _classes = classes;
+        _classId ??= classes.isNotEmpty ? classes.first.classId : null;
+        _entries = entries;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  List<PedaCahierTexte> _entriesOf(String dayIso) {
+    return _entries
+        .where((PedaCahierTexte e) =>
+            (e.lessonDate ?? '').startsWith(dayIso))
+        .toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const PedaCenterLoader(message: 'Chargement du cahier de texte…');
+    }
+    if (_classes.isEmpty) {
+      return const PedaEmptyState(
+        message: 'Aucune classe assignée — Le cahier de texte nécessite au '
+            'moins une classe assignée.',
+        icon: Icons.class_outlined,
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        children: <Widget>[
+          PedaSubTabBar(
+            tabs: const <(String, String)>[
+              ('journal', 'Journal hebdomadaire'),
+              ('catalogue', 'Catalogue'),
+            ],
+            active: _subTab,
+            onSelect: (String id) => setState(() => _subTab = id),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: PedaDropdown(
+                  label: 'Classe',
+                  value: _classId,
+                  items: _classes
+                      .map((PedaMyClass c) =>
+                          (c.classId, '${c.className} (${c.studentsCount} élèves)') as (String, String))
+                      .toList(),
+                  onChanged: (String? v) async {
+                    setState(() => _classId = v);
+                    await _load();
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          PedaBanner(
+            text: 'Signature auto-jointe — votre nom et votre signature '
+                'd\u2019enseignant sont attachés à chaque cours enregistré.',
+            bg: const Color(0xFFECFDF5),
+            fg: const Color(0xFF166534),
+            icon: Icons.verified_outlined,
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              IconButton(
+                onPressed: () async {
+                  setState(() => _weekStart = _weekStart.subtract(const Duration(days: 7)));
+                  await _load();
+                },
+                icon: const Icon(Icons.chevron_left_rounded),
+              ),
+              Expanded(
+                child: Center(
+                  child: Text(
+                    'Semaine du ${pedaDate(_weekStart.toIso8601String())} au '
+                    '${pedaDate(_weekStart.add(const Duration(days: 4)).toIso8601String())}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w900,
+                        color: HelmPalette.graphite900),
                   ),
                 ),
               ),
-              if (hw.className != null)
-                PedaStatusBadge(
-                  label: hw.className!,
-                  bg: const Color(0xFFDBEAFE),
-                  fg: const Color(0xFF1E40AF),
+              IconButton(
+                onPressed: () async {
+                  setState(() => _weekStart = _weekStart.add(const Duration(days: 7)));
+                  await _load();
+                },
+                icon: const Icon(Icons.chevron_right_rounded),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (_subTab == 'journal')
+            ..._journal(context)
+          else
+            _catalogueView(),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _journal(BuildContext context) {
+    final List<Widget> out = <Widget>[];
+    for (int d = 0; d < 5; d++) {
+      final DateTime day = _weekStart.add(Duration(days: d));
+      final String dayIso = day.toIso8601String().substring(0, 10);
+      final String dayName = kPedaWeekDays[d].toUpperCase();
+      final List<PedaCahierTexte> entries = _entriesOf(dayIso);
+      final bool open = _openDays.contains(dayName);
+      out.add(Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: HelmPalette.borderLight),
+        ),
+        child: Column(
+          children: <Widget>[
+            InkWell(
+              onTap: () => setState(() {
+                open ? _openDays.remove(dayName) : _openDays.add(dayName);
+              }),
+              borderRadius: BorderRadius.circular(12),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                        open
+                            ? Icons.keyboard_arrow_down_rounded
+                            : Icons.keyboard_arrow_right_rounded,
+                        size: 18,
+                        color: HelmPalette.graphite500),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '$dayName — ${pedaDate(dayIso)}',
+                        style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                            color: HelmPalette.graphite900),
+                      ),
+                    ),
+                    PedaStatusBadge(
+                      label: '${entries.length} cours',
+                      bg: entries.isEmpty
+                          ? const Color(0xFFF1F5F9)
+                          : const Color(0xFFDBEAFE),
+                      fg: entries.isEmpty
+                          ? const Color(0xFF64748B)
+                          : const Color(0xFF1E40AF),
+                    ),
+                  ],
                 ),
+              ),
+            ),
+            if (open) ...<Widget>[
+              if (entries.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                  child: Text(
+                    'Aucun cours enregistré pour ce jour. Cliquez sur '
+                    '« Ajouter un cours » pour commencer.',
+                    style: const TextStyle(
+                        fontSize: 11,
+                        fontStyle: FontStyle.italic,
+                        color: HelmPalette.graphite500),
+                  ),
+                ),
+              ...entries.map((PedaCahierTexte e) => _entryCard(context, e)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: Center(
+                  child: PedaButton(
+                    label: 'Ajouter un cours',
+                    icon: Icons.add_rounded,
+                    small: true,
+                    onPressed: () => _courseModal(context, dayIso, null),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ));
+    }
+    return out;
+  }
+
+  Widget _entryCard(BuildContext context, PedaCahierTexte e) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  e.courseTitle ?? e.testTitle ?? 'Cours',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: HelmPalette.graphite900),
+                ),
+              ),
+              PedaIconBtn(
+                icon: Icons.edit_outlined,
+                size: 26,
+                iconSize: 13,
+                onPressed: () => _courseModal(
+                    context, e.lessonDate ?? '', e),
+              ),
+              const SizedBox(width: 5),
+              PedaIconBtn(
+                icon: Icons.delete_outline_rounded,
+                size: 26,
+                iconSize: 13,
+                color: const Color(0xFFE11D48),
+                bg: const Color(0xFFFFF1F2),
+                onPressed: () => _deleteCourse(context, e),
+              ),
             ],
           ),
           const SizedBox(height: 4),
           Text(
-            '${hw.subjectName ?? '—'} · Échéance ${pedaDate(hw.dueDate)}',
+            '⏰ ${e.startTime ?? '—'} → ${e.endTime ?? '—'} · ${e.subjectName ?? 'Générale'}',
             style: const TextStyle(
-                fontSize: 10, color: HelmPalette.graphite500),
+                fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF1D4ED8)),
           ),
-          if (total > 0) ...<Widget>[
-            const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: doneRatio.clamp(0.0, 1.0).toDouble(),
-                minHeight: 6,
-                backgroundColor: HelmPalette.mist,
-                valueColor:
-                    AlwaysStoppedAnimation<Color>(HelmPalette.navySite),
-              ),
-            ),
-            const SizedBox(height: 5),
+          if (e.content != null && e.content!.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 6),
             Text(
-              '$total élève(s) — ${hw.done} fait · ${hw.notDone} non fait · ${hw.late} en retard',
+              e.content!,
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                fontSize: 9.5,
-                fontWeight: FontWeight.w700,
-                color: HelmPalette.graphite700,
-              ),
+                  fontSize: 10.5, height: 1.4, color: HelmPalette.graphite700),
             ),
           ],
+          const SizedBox(height: 6),
+          Text(
+            '✍️ ${e.teacherName ?? 'Enseignant'} — signature auto-jointe',
+            style: const TextStyle(
+                fontSize: 9,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF166534)),
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _catalogueView() {
+    // Groupé par jour, tous les cours de l'année.
+    final Map<String, List<PedaCahierTexte>> byDate = <String, List<PedaCahierTexte>>{};
+    for (final PedaCahierTexte e in _entries) {
+      final String k = (e.lessonDate ?? '—').substring(0, 10);
+      byDate.putIfAbsent(k, () => <PedaCahierTexte>[]).add(e);
+    }
+    final List<String> keys = byDate.keys.toList()..sort((String a, String b) => b.compareTo(a));
+    if (keys.isEmpty) {
+      return const PedaEmptyState(
+        message: 'Aucun cours enregistré pour l\u2019année.',
+        icon: Icons.menu_book_outlined,
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        PedaSectionHeader(title: 'Catalogue des cours'),
+        ...keys.map((String k) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    '${kPedaWeekDays[DateTime.parse(k).weekday - 1]} ${pedaDate(k)}',
+                    style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF1D4ED8)),
+                  ),
+                  const SizedBox(height: 4),
+                  ...byDate[k]!.map(_entryCard),
+                ],
+              ),
+            )),
+      ],
+    );
+  }
+
+  /// Modal « Nouveau cours » / édition inline.
+  Future<void> _courseModal(
+      BuildContext context, String dayIso, PedaCahierTexte? existing) async {
+    final TextEditingController titleCtrl = TextEditingController(
+        text: existing?.courseTitle ?? existing?.testTitle ?? '');
+    final TextEditingController startCtrl =
+        TextEditingController(text: existing?.startTime ?? '08:00');
+    final TextEditingController endCtrl =
+        TextEditingController(text: existing?.endTime ?? '10:00');
+    final TextEditingController contentCtrl =
+        TextEditingController(text: existing?.content ?? '');
+    String? subjectName = existing?.subjectName;
+    await pedaSheet<void>(
+      context,
+      title: existing == null ? 'Nouveau cours' : 'Modifier le cours',
+      full: true,
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          children: <Widget>[
+            PedaField(
+              label: 'Titre du cours *',
+              controller: titleCtrl,
+              hint: 'Ex: Chapitre 3 — Les équations du second degré',
+            ),
+            const SizedBox(height: 10),
+            PedaDropdown(
+              label: 'Matière',
+              value: subjectName,
+              items: <(String, String)>[
+                const ('', '— Générale —'),
+                ...(_sectionLinksOf())
+                    .map((PedaLinkFull l) =>
+                        (l.subjectName ?? '—', l.subjectName ?? '—') as (String, String)),
+              ],
+              onChanged: (String? v) => setModal(() => subjectName = v),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: PedaField(
+                    label: 'Heure début *',
+                    controller: startCtrl,
+                    hint: '08:00',
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: PedaField(
+                    label: 'Heure fin *',
+                    controller: endCtrl,
+                    hint: '10:00',
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            PedaField(
+              label: 'Contenu du cours',
+              controller: contentCtrl,
+              maxLines: 5,
+              hint: 'Chapitres, notions abordées, exercices...',
+            ),
+            const SizedBox(height: 8),
+            const PedaBanner(
+              text: 'Auto-attach : votre nom et votre signature '
+                  'd\u2019enseignant seront joints au cours.',
+              icon: Icons.verified_outlined,
+            ),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: <Widget>[
+                PedaButton(
+                  label: 'Annuler',
+                  small: true,
+                  bg: const Color(0xFFF1F5F9),
+                  fg: HelmPalette.graphite700,
+                  onPressed: () => Navigator.of(ctx).pop(),
+                ),
+                const SizedBox(width: 8),
+                PedaButton(
+                  label: existing == null ? 'Enregistrer le cours' : 'Enregistrer',
+                  busy: _busy,
+                  onPressed: () async {
+                    if (titleCtrl.text.trim().isEmpty) {
+                      pedaToast(ctx, 'Titre obligatoire', error: true);
+                      return;
+                    }
+                    final String? yearId = pedaAcademicYearId(ref);
+                    final String? userId = pedaUserId(ref);
+                    if (yearId == null || userId == null) return;
+                    setState(() => _busy = true);
+                    try {
+                      final Map<String, dynamic> body = <String, dynamic>{
+                        'academicYearId': yearId,
+                        'teacherId': userId,
+                        'classId': _classId,
+                        'testType': 'JOURNAL',
+                        'testTitle': titleCtrl.text.trim(),
+                        'testNumber': 1,
+                        'courseTitle': titleCtrl.text.trim(),
+                        'startTime': startCtrl.text.trim(),
+                        'endTime': endCtrl.text.trim(),
+                        'content': contentCtrl.text.trim(),
+                        'lessonDate': dayIso,
+                        'testDate': dayIso,
+                      };
+                      if (existing == null) {
+                        await widget.api.createCahierTexte(body);
+                        if (mounted) pedaToast(context, 'Cours enregistré');
+                      } else {
+                        await widget.api.updateCahierTexte(existing.id,
+                            body);
+                        if (mounted) pedaToast(context, 'Cours mis à jour');
+                      }
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                      _load();
+                    } catch (Object e) {
+                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+                    } finally {
+                      if (mounted) setState(() => _busy = false);
+                    }
+                  },
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<PedaLinkFull> _sectionLinksOf() => const <PedaLinkFull>[];
+
+  Future<void> _deleteCourse(BuildContext context, PedaCahierTexte e) async {
+    final bool ok = await pedaConfirm(
+      context,
+      title: 'Supprimer le cours',
+      message: 'Supprimer « ${e.courseTitle ?? e.testTitle ?? 'ce cours'} » ? '
+          'Cette action est irréversible.',
+      confirmLabel: 'Supprimer',
+      danger: true,
+    );
+    if (!ok) return;
+    try {
+      await widget.api.deleteCahierTexte(e.id);
+      if (mounted) pedaToast(context, 'Cours supprimé');
+      _load();
+    } catch (Object e2) {
+      if (mounted) pedaToast(context, '$e2', error: true);
+    }
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Matériel — vue enseignant (TeacherMaterialsWorkspace.tsx web) :
+// réception (signature), déclaration des retours, envoi à la direction.
+// ═══════════════════════════════════════════════════════════════════════════
+
+class PedagogyTeacherMaterialsView extends ConsumerStatefulWidget {
+  const PedagogyTeacherMaterialsView({super.key, required this.api});
+
+  final PedagogyApi2 api;
+
+  @override
+  ConsumerState<PedagogyTeacherMaterialsView> createState() =>
+      _PedagogyTeacherMaterialsViewState();
+}
+
+class _PedagogyTeacherMaterialsViewState
+    extends ConsumerState<PedagogyTeacherMaterialsView> {
+  bool _loading = true;
+  bool _busy = false;
+  List<PedaMaterialAssign> _assignments = const <PedaMaterialAssign>[];
+  bool _hasProfile = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final String? yearId = pedaAcademicYearId(ref);
+    final String? userId = pedaUserId(ref);
+    if (yearId == null || userId == null) {
+      setState(() => _loading = false);
+      return;
+    }
+    try {
+      final Map<String, dynamic>? res =
+          await widget.api.myMaterialAssignments(userId, yearId);
+      if (!mounted) return;
+      setState(() {
+        _hasProfile = res?['hasTeacherProfile'] != false;
+        final dynamic asg = res?['assignments'];
+        _assignments = asg is List
+            ? asg.whereType<Map<String, dynamic>>().map(PedaMaterialAssign.fromJson).toList()
+            : const <PedaMaterialAssign>[];
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  int get _pending => _assignments
+      .where((PedaMaterialAssign a) => a.returnStatus == 'PENDING' || a.returnStatus == 'REJECTED')
+      .length;
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const PedaCenterLoader(message: 'Chargement du matériel…');
+    }
+    if (!_hasProfile) {
+      return const PedaEmptyState(
+        message: 'Aucun profil enseignant lié à votre compte.',
+        icon: Icons.person_off_outlined,
+      );
+    }
+    final int totalQty = _assignments.fold<int>(
+        0, (int n, PedaMaterialAssign a) => n + a.quantity.toInt());
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      'Mon matériel pédagogique',
+                      style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w900,
+                          color: HelmPalette.graphite900),
+                    ),
+                    Text(
+                      '${_assignments.length} type(s) · $totalQty unité(s) au total',
+                      style: const TextStyle(
+                          fontSize: 10.5, color: HelmPalette.graphite500),
+                    ),
+                  ],
+                ),
+              ),
+              PedaButton(
+                label: 'Déclarer mes retours ($_pending)',
+                icon: Icons.undo_rounded,
+                small: true,
+                bg: _pending > 0 ? const Color(0xFFB45309) : const Color(0xFF64748B),
+                onPressed: _pending == 0 ? null : () => _submitModal(context),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: PedaStatCard(
+                  label: 'À compléter',
+                  value: '${_assignments.where((PedaMaterialAssign a) => a.returnStatus == 'PENDING').length}',
+                  icon: Icons.edit_note_outlined,
+                  bg: const Color(0xFFFEF3C7),
+                  fg: const Color(0xFFB45309),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: PedaStatCard(
+                  label: 'Soumis',
+                  value: '${_assignments.where((PedaMaterialAssign a) => a.returnStatus == 'SUBMITTED').length}',
+                  icon: Icons.send_outlined,
+                  bg: const Color(0xFFDBEAFE),
+                  fg: const Color(0xFF1E40AF),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: PedaStatCard(
+                  label: 'Validés',
+                  value: '${_assignments.where((PedaMaterialAssign a) => a.returnStatus == 'VALIDATED').length}',
+                  icon: Icons.check_circle_outline_rounded,
+                  bg: const Color(0xFFDCFCE7),
+                  fg: const Color(0xFF166534),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: PedaStatCard(
+                  label: 'Total',
+                  value: '${_assignments.length}',
+                  icon: Icons.inventory_2_outlined,
+                  bg: const Color(0xFFEFF6FF),
+                  fg: const Color(0xFF1D4ED8),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (_assignments.isEmpty)
+            const PedaEmptyState(
+              message: 'Aucun matériel ne vous a encore été distribué — La '
+                  'direction vous affectera du matériel pédagogique en début '
+                  'd\u2019année.',
+              icon: Icons.inventory_2_outlined,
+            )
+          else
+            ..._assignments.map((PedaMaterialAssign a) => _assignmentCard(context, a)),
+        ],
+      ),
+    );
+  }
+
+  Widget _assignmentCard(BuildContext context, PedaMaterialAssign a) {
+    final bool locked = a.returnStatus == 'SUBMITTED' || a.returnStatus == 'VALIDATED';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+            color: a.returnStatus == 'REJECTED'
+                ? const Color(0xFFE11D48).withValues(alpha: 0.5)
+                : HelmPalette.borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: pedaCellText(
+                    '${a.materialName ?? '—'} [${a.materialCode ?? '—'}]'),
+              ),
+              _returnStatusBadge(a.returnStatus),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '${a.className != null ? 'Classe : ${a.className} · ' : ''}'
+            'Qté reçue ${a.quantity.toStringAsFixed(0)} · '
+            '${a.conditionAtIssue ?? '—'}',
+            style: const TextStyle(
+                fontSize: 10.5, color: HelmPalette.graphite500),
+          ),
+          if (a.rejectionReason != null && a.rejectionReason!.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 6),
+            PedaBanner(
+              text: 'Refusé : ${a.rejectionReason}',
+              bg: const Color(0xFFFFF1F2),
+              fg: const Color(0xFF9F1239),
+              icon: Icons.warning_amber_outlined,
+            ),
+          ],
+          const SizedBox(height: 8),
+          if (!locked) ...<Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: TextFormField(
+                    initialValue: a.returnQuantity > 0
+                        ? a.returnQuantity.toStringAsFixed(0)
+                        : '',
+                    keyboardType: TextInputType.number,
+                    enabled: !locked,
+                    style: const TextStyle(fontSize: 12),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      labelText: 'Qté retournée',
+                      border: OutlineInputBorder(),
+                      contentPadding:
+                          EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+                    ),
+                    onChanged: (String v) async {
+                      final num? q = num.tryParse(v);
+                      if (q == null) return;
+                      try {
+                        await widget.api.patchMaterialReturn(
+                            a.id, <String, dynamic>{'returnQuantity': q});
+                      } catch (_) {}
+                    },
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    value: a.returnCondition ?? '',
+                    isExpanded: true,
+                    style: const TextStyle(
+                        fontSize: 10.5,
+                        color: HelmPalette.graphite900,
+                        fontWeight: FontWeight.w700),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      labelText: 'État',
+                      border: OutlineInputBorder(),
+                      contentPadding:
+                          EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+                    ),
+                    items: const <DropdownMenuItem<String>>[
+                      DropdownMenuItem<String>(value: '', child: Text('—')),
+                      DropdownMenuItem<String>(value: 'NEUF', child: Text('Neuf')),
+                      DropdownMenuItem<String>(value: 'BON', child: Text('Bon état')),
+                      DropdownMenuItem<String>(value: 'USE', child: Text('Usé')),
+                      DropdownMenuItem<String>(value: 'DAMAGED', child: Text('Endommagé')),
+                      DropdownMenuItem<String>(value: 'PERDU', child: Text('Perdu')),
+                    ],
+                    onChanged: locked
+                        ? null
+                        : (String? v) async {
+                            try {
+                              await widget.api.patchMaterialReturn(a.id,
+                                  <String, dynamic>{'returnCondition': v ?? ''});
+                            } catch (_) {}
+                          },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            TextFormField(
+              initialValue: a.returnNotes,
+              enabled: !locked,
+              maxLines: 2,
+              style: const TextStyle(fontSize: 11),
+              decoration: const InputDecoration(
+                isDense: true,
+                labelText: 'Notes',
+                border: OutlineInputBorder(),
+                contentPadding:
+                    EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+              ),
+              onChanged: (String v) async {
+                try {
+                  await widget.api
+                      .patchMaterialReturn(a.id, <String, dynamic>{'returnNotes': v});
+                } catch (_) {}
+              },
+            ),
+          ],
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: a.signed
+                    ? Text(
+                        '✓ Réception signée${a.signedAt != null ? ' le ${pedaDate(a.signedAt)}' : ''}',
+                        style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF166534)))
+                    : PedaButton(
+                        label: 'Signer la réception',
+                        icon: Icons.draw_rounded,
+                        small: true,
+                        bg: const Color(0xFF0E9F6E),
+                        onPressed: () => _signReceiptModal(context, a),
+                      ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _returnStatusBadge(String status) {
+    const Map<String, (String, Color, Color)> m = <String, (String, Color, Color)>{
+      'PENDING': ('À compléter', Color(0xFFFEF3C7), Color(0xFFB45309)),
+      'SUBMITTED': ('Soumis à la direction', Color(0xFFDBEAFE), Color(0xFF1E40AF)),
+      'VALIDATED': ('Validé par la direction', Color(0xFFDCFCE7), Color(0xFF166534)),
+      'REJECTED': ('Refusé — à corriger', Color(0xFFFFF1F2), Color(0xFF9F1239)),
+    };
+    final (String label, Color bg, Color fg) =
+        m[status] ?? (label: status, bg: const Color(0xFFF1F5F9), fg: const Color(0xFF475569));
+    return PedaStatusBadge(label: label, bg: bg, fg: fg);
+  }
+
+  /// Modal « Signer la réception » (SignatureCanvas du web).
+  Future<void> _signReceiptModal(BuildContext context, PedaMaterialAssign a) async {
+    final GlobalKey<PedaSignaturePadState> padKey = GlobalKey<PedaSignaturePadState>();
+    await pedaSheet<void>(
+      context,
+      title: 'Signer la réception',
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          shrinkWrap: true,
+          children: <Widget>[
+            PedaSignaturePad(key: padKey, width: 320, height: 140),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: <Widget>[
+                PedaButton(
+                  label: 'Annuler',
+                  small: true,
+                  bg: const Color(0xFFF1F5F9),
+                  fg: HelmPalette.graphite700,
+                  onPressed: () => Navigator.of(ctx).pop(),
+                ),
+                const SizedBox(width: 8),
+                PedaButton(
+                  label: 'Confirmer la réception',
+                  busy: _busy,
+                  bg: const Color(0xFF0E9F6E),
+                  onPressed: () async {
+                    final String? sig = await padKey.currentState?.export();
+                    if (sig == null) {
+                      pedaToast(ctx, 'Signature obligatoire', error: true);
+                      return;
+                    }
+                    setState(() => _busy = true);
+                    try {
+                      await widget.api.signMaterialReceipt(a.id, <String, dynamic>{
+                        'userId': pedaUserId(ref),
+                        'signatureUrl': sig,
+                      });
+                      if (mounted) pedaToast(context, 'Réception signée');
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                      _load();
+                    } catch (Object e) {
+                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+                    } finally {
+                      if (mounted) setState(() => _busy = false);
+                    }
+                  },
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Modal « Signature et envoi » — soumission à la direction.
+  Future<void> _submitModal(BuildContext context) async {
+    final GlobalKey<PedaSignaturePadState> padKey = GlobalKey<PedaSignaturePadState>();
+    final int totalReceived =
+        _assignments.fold<int>(0, (int n, PedaMaterialAssign a) => n + a.quantity.toInt());
+    final int totalReturned = _assignments.fold<int>(
+        0, (int n, PedaMaterialAssign a) => n + a.returnQuantity.toInt());
+    await pedaSheet<void>(
+      context,
+      title: 'Signature et envoi',
+      full: true,
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          children: <Widget>[
+            PedaInfoRow(
+                label: 'Déclarations',
+                value: '${_assignments.where((PedaMaterialAssign a) => a.returnQuantity > 0).length}'),
+            PedaInfoRow(label: 'Total reçu', value: '$totalReceived'),
+            PedaInfoRow(label: 'Total retourné', value: '$totalReturned'),
+            const SizedBox(height: 10),
+            PedaSignaturePad(key: padKey, width: 320, height: 140),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: <Widget>[
+                PedaButton(
+                  label: 'Annuler',
+                  small: true,
+                  bg: const Color(0xFFF1F5F9),
+                  fg: HelmPalette.graphite700,
+                  onPressed: () => Navigator.of(ctx).pop(),
+                ),
+                const SizedBox(width: 8),
+                PedaButton(
+                  label: 'Envoyer à la direction',
+                  busy: _busy,
+                  bg: const Color(0xFF0E9F6E),
+                  onPressed: () async {
+                    final String? sig = await padKey.currentState?.export();
+                    if (sig == null) {
+                      pedaToast(ctx, 'Signature obligatoire', error: true);
+                      return;
+                    }
+                    setState(() => _busy = true);
+                    try {
+                      final Map<String, dynamic>? res =
+                          await widget.api.submitMaterialReturns(<String, dynamic>{
+                        'userId': pedaUserId(ref),
+                        'academicYearId': pedaAcademicYearId(ref),
+                        'signatureUrl': sig,
+                      });
+                      if (mounted) {
+                        pedaToast(context,
+                            '${res?['submittedCount'] ?? _pending} déclaration(s) envoyée(s) à la direction');
+                      }
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                      _load();
+                    } catch (Object e) {
+                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+                    } finally {
+                      if (mounted) setState(() => _busy = false);
+                    }
+                  },
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

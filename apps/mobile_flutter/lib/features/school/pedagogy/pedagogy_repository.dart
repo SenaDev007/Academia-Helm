@@ -123,6 +123,8 @@ class PedaSubject {
   final String? name;
   final String? code;
   final num coefficient;
+  final num weeklyHours;
+  final String? schoolLevelId;
   final String? category;
   final String? language;
 
@@ -131,6 +133,8 @@ class PedaSubject {
     this.name,
     this.code,
     required this.coefficient,
+    this.weeklyHours = 0,
+    this.schoolLevelId,
     this.category,
     this.language,
   });
@@ -140,6 +144,8 @@ class PedaSubject {
         name: _s(json['name'] ?? json['label']),
         code: _s(json['code'] ?? json['shortName']),
         coefficient: _n(json['coefficient']),
+        weeklyHours: _n(json['weeklyHours']),
+        schoolLevelId: _s(json['schoolLevelId']),
         category: _s(json['category'] ?? json['subjectCategory']),
         language: _s(json['language']),
       );
@@ -151,22 +157,30 @@ class PedaClassroom {
   final String id;
   final String? name;
   final String? levelName;
+  final String? levelId;
+  final String? seriesName;
   final int studentsCount;
 
   const PedaClassroom({
     required this.id,
     this.name,
     this.levelName,
+    this.levelId,
+    this.seriesName,
     required this.studentsCount,
   });
 
   factory PedaClassroom.fromJson(Map<String, dynamic> json) {
     final Map<String, dynamic> level =
         json['schoolLevel'] is Map<String, dynamic> ? json['schoolLevel'] as Map<String, dynamic> : const {};
+    final Map<String, dynamic> serie =
+        json['series'] is Map<String, dynamic> ? json['series'] as Map<String, dynamic> : const {};
     return PedaClassroom(
       id: _s(json['id']) ?? '',
       name: _s(json['name'] ?? json['label']),
       levelName: _s(level['name'] ?? json['levelName'] ?? json['schoolLevelName']),
+      levelId: _s(level['id'] ?? json['schoolLevelId']),
+      seriesName: _s(serie['name'] ?? json['seriesName']),
       studentsCount: _i(json['studentsCount'] ?? json['_count']?['students'] ?? json['_count']?['enrollments']),
     );
   }
@@ -226,6 +240,12 @@ class PedaTeacher {
   final String firstName;
   final String lastName;
   final String? email;
+  final String? matricule;
+  final String? position;
+  final String? photoUrl;
+  final String? schoolLevelName;
+  final String? schoolLevelCode;
+  final List<String> assignedLanguages;
   final String status;
 
   const PedaTeacher({
@@ -233,16 +253,45 @@ class PedaTeacher {
     required this.firstName,
     required this.lastName,
     this.email,
+    this.matricule,
+    this.position,
+    this.photoUrl,
+    this.schoolLevelName,
+    this.schoolLevelCode,
+    this.assignedLanguages = const <String>[],
     required this.status,
   });
 
-  factory PedaTeacher.fromJson(Map<String, dynamic> json) => PedaTeacher(
-        id: _s(json['id']) ?? '',
-        firstName: _s(json['firstName']) ?? '',
-        lastName: _s(json['lastName']) ?? '',
-        email: _s(json['email']),
-        status: _s(json['status']) ?? 'ACTIVE',
-      );
+  factory PedaTeacher.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> level =
+        json['schoolLevel'] is Map<String, dynamic> ? json['schoolLevel'] as Map<String, dynamic> : const {};
+    final dynamic langs = json['assignedLanguages'];
+    List<String> parsed = const <String>[];
+    if (langs is List) {
+      parsed = langs.map((dynamic e) => '$e').toList();
+    } else if (langs is String && langs.isNotEmpty) {
+      parsed = langs
+          .replaceAll('[', '')
+          .replaceAll(']', '')
+          .split(',')
+          .map((String e) => e.trim().replaceAll('"', ''))
+          .where((String e) => e.isNotEmpty)
+          .toList();
+    }
+    return PedaTeacher(
+      id: _s(json['id']) ?? '',
+      firstName: _s(json['firstName']) ?? '',
+      lastName: _s(json['lastName']) ?? '',
+      email: _s(json['email']),
+      matricule: _s(json['matricule']),
+      position: _s(json['position']),
+      photoUrl: _s(json['photoUrl'] ?? json['photoUrlHd']),
+      schoolLevelName: _s(level['name'] ?? json['schoolLevelName']),
+      schoolLevelCode: _s(level['code'] ?? json['schoolLevelCode']),
+      assignedLanguages: parsed,
+      status: _s(json['status']) ?? 'ACTIVE',
+    );
+  }
 
   String get fullName => '$firstName $lastName'.trim();
 }
@@ -333,16 +382,22 @@ class PedaAnnualPlan {
   final String? classLevel;
   final String? month;
   final int trimester;
+  final String? week;
+  final String? domain;
   final String? theme;
   final String? content;
+  final bool isCustom;
 
   const PedaAnnualPlan({
     required this.id,
     this.classLevel,
     this.month,
     required this.trimester,
+    this.week,
+    this.domain,
     this.theme,
     this.content,
+    this.isCustom = false,
   });
 
   factory PedaAnnualPlan.fromJson(Map<String, dynamic> json) =>
@@ -351,8 +406,11 @@ class PedaAnnualPlan {
         classLevel: _s(json['classLevel']),
         month: _s(json['month'] ?? json['monthName']),
         trimester: _i(json['trimester']),
+        week: _s(json['week'] ?? json['weekNumber']?.toString()),
+        domain: _s(json['domain']),
         theme: _s(json['theme'] ?? json['themeTitle']),
         content: _s(json['content'] ?? json['description']),
+        isCustom: json['isCustom'] == true,
       );
 }
 
@@ -404,15 +462,79 @@ class PedaHomework {
 /// Classe d'un enseignant (GET /pedagogy-space/my-classes).
 class PedaMyClass {
   final String id;
+  final String? classId;
   final String? className;
-  final int studentsCount;
+  final String? schoolLevelName;
+  final int totalStudents;
+  final int boys;
+  final int girls;
+  final List<PedaMyClassSubject> subjects;
+  final List<PedaMyClassStudent> students;
 
-  const PedaMyClass({required this.id, this.className, required this.studentsCount});
+  const PedaMyClass({
+    required this.id,
+    this.classId,
+    this.className,
+    this.schoolLevelName,
+    this.totalStudents = 0,
+    this.boys = 0,
+    this.girls = 0,
+    this.subjects = const <PedaMyClassSubject>[],
+    this.students = const <PedaMyClassStudent>[],
+  });
 
-  factory PedaMyClass.fromJson(Map<String, dynamic> json) => PedaMyClass(
-        id: _s(json['id'] ?? json['classId']) ?? '',
-        className: _s(json['className'] ?? json['name'] ?? json['class']?['name']),
-        studentsCount: _i(json['studentsCount'] ?? json['effectif'] ?? json['_count']?['students']),
+  int get studentsCount => totalStudents > 0 ? totalStudents : students.length;
+
+  factory PedaMyClass.fromJson(Map<String, dynamic> json) {
+    List<Map<String, dynamic>> _l(dynamic v) =>
+        v is List ? v.whereType<Map<String, dynamic>>().toList() : const <Map<String, dynamic>>[];
+    return PedaMyClass(
+      id: _s(json['id'] ?? json['classId']) ?? '',
+      classId: _s(json['classId'] ?? json['id']),
+      className: _s(json['className'] ?? json['name'] ?? json['class']?['name']),
+      schoolLevelName: _s(json['schoolLevelName'] ?? json['class']?['schoolLevel']?['name']),
+      totalStudents: _i(json['totalStudents'] ?? json['studentsCount'] ??
+          json['effectif'] ?? json['_count']?['students']),
+      boys: _i(json['boys'] ?? json['garcons']),
+      girls: _i(json['girls'] ?? json['filles']),
+      subjects: _l(json['subjects']).map(PedaMyClassSubject.fromJson).toList(),
+      students: _l(json['students']).map(PedaMyClassStudent.fromJson).toList(),
+    );
+  }
+}
+
+class PedaMyClassSubject {
+  final String? subjectId;
+  final String? name;
+  final num weeklyHours;
+
+  const PedaMyClassSubject({this.subjectId, this.name, this.weeklyHours = 0});
+
+  factory PedaMyClassSubject.fromJson(Map<String, dynamic> json) =>
+      PedaMyClassSubject(
+        subjectId: _s(json['subjectId'] ?? json['id']),
+        name: _s(json['subjectName'] ?? json['name']),
+        weeklyHours: _n(json['weeklyHours'] ?? json['hours']),
+      );
+}
+
+class PedaMyClassStudent {
+  final String studentId;
+  final String? name;
+  final String? matricule;
+  final String? gender;
+
+  const PedaMyClassStudent({required this.studentId, this.name, this.matricule, this.gender});
+
+  factory PedaMyClassStudent.fromJson(Map<String, dynamic> json) =>
+      PedaMyClassStudent(
+        studentId: _s(json['studentId'] ?? json['id']) ?? '',
+        name: _s(json['name'] ??
+            (json['lastName'] != null
+                ? '${json['lastName']} ${json['firstName'] ?? ''}'.trim()
+                : null)),
+        matricule: _s(json['matricule']),
+        gender: _s(json['gender'] ?? json['sex']),
       );
 }
 
@@ -449,6 +571,12 @@ class PedaDirectorCounts {
   final int totalPending;
   final int totalValidated;
   final int totalRejected;
+  final int totalProcessed;
+  final int validatedCahierJournals;
+  final int validatedFiches;
+  final int validatedAttendanceRegisters;
+  final int validatedMonthlyEvaluations;
+  final Map<String, dynamic> pendingFichesByType;
   final int pendingCahierJournals;
   final int totalCahierJournals;
   final int pendingFiches;
@@ -466,6 +594,12 @@ class PedaDirectorCounts {
     required this.totalPending,
     required this.totalValidated,
     required this.totalRejected,
+    this.totalProcessed = 0,
+    this.validatedCahierJournals = 0,
+    this.validatedFiches = 0,
+    this.validatedAttendanceRegisters = 0,
+    this.validatedMonthlyEvaluations = 0,
+    this.pendingFichesByType = const <String, dynamic>{},
     required this.pendingCahierJournals,
     required this.totalCahierJournals,
     required this.pendingFiches,
@@ -484,6 +618,12 @@ class PedaDirectorCounts {
       : totalPending = 0,
         totalValidated = 0,
         totalRejected = 0,
+        totalProcessed = 0,
+        validatedCahierJournals = 0,
+        validatedFiches = 0,
+        validatedAttendanceRegisters = 0,
+        validatedMonthlyEvaluations = 0,
+        pendingFichesByType = const <String, dynamic>{},
         pendingCahierJournals = 0,
         totalCahierJournals = 0,
         pendingFiches = 0,
@@ -502,6 +642,17 @@ class PedaDirectorCounts {
         totalPending: _i(json['totalPending']),
         totalValidated: _i(json['totalValidated']),
         totalRejected: _i(json['totalRejected']),
+        totalProcessed:
+            _i(json['totalProcessed']) > 0
+                ? _i(json['totalProcessed'])
+                : _i(json['totalValidated']) + _i(json['totalRejected']),
+        validatedCahierJournals: _i(json['validatedCahierJournals']),
+        validatedFiches: _i(json['validatedFiches']),
+        validatedAttendanceRegisters: _i(json['validatedAttendanceRegisters']),
+        validatedMonthlyEvaluations: _i(json['validatedMonthlyEvaluations']),
+        pendingFichesByType: json['pendingFichesByType'] is Map<String, dynamic>
+            ? json['pendingFichesByType'] as Map<String, dynamic>
+            : const <String, dynamic>{},
         pendingCahierJournals: _i(json['pendingCahierJournals']),
         totalCahierJournals: _i(json['totalCahierJournals']),
         pendingFiches: _i(json['pendingFiches']),
@@ -517,6 +668,9 @@ class PedaDirectorCounts {
       );
 }
 
+// Données supplémentaires du compteur direction (champs optionnels du
+// backend : totalProcessed, validés par catégorie, fiches par type).
+
 /// Document pédagogique soumis en attente de validation direction
 /// (GET /pedagogy-space/director/pending-*).
 class PedaPendingDoc {
@@ -528,6 +682,8 @@ class PedaPendingDoc {
   final String? levelName;
   final String status;
   final String? submittedAt;
+  final String? validatedAt;
+  final String? rejectionReason;
 
   const PedaPendingDoc({
     required this.id,
@@ -538,6 +694,8 @@ class PedaPendingDoc {
     this.levelName,
     required this.status,
     this.submittedAt,
+    this.validatedAt,
+    this.rejectionReason,
   });
 
   factory PedaPendingDoc.fromJson(Map<String, dynamic> json, String type) =>
@@ -551,6 +709,8 @@ class PedaPendingDoc {
         levelName: _s(json['schoolLevelName'] ?? json['levelName']),
         status: _s(json['status']) ?? 'SUBMITTED',
         submittedAt: _s(json['submittedAt'] ?? json['createdAt']),
+        validatedAt: _s(json['validatedAt'] ?? json['updatedAt']),
+        rejectionReason: _s(json['rejectionReason'] ?? json['directorObservation']),
       );
 }
 
@@ -563,6 +723,12 @@ num _n(dynamic v) =>
     v is num ? v : (v is String ? num.tryParse(v.replaceAll(',', '.')) ?? 0 : 0);
 
 int _i(dynamic v) => _n(v).toInt();
+
+/// Helpers publics — réutilisés par pedagogy_models2.dart (les underscores
+/// sont privés à cette bibliothèque Dart).
+String? pedaStr(dynamic v) => _s(v);
+num pedaNum(dynamic v) => _n(v);
+int pedaInt(dynamic v) => _i(v);
 
 List<Map<String, dynamic>> _asMapList(dynamic data) {
   final List<dynamic> list = data is List

@@ -103,7 +103,7 @@ class _PedagogyModuleScreenState extends ConsumerState<PedagogyModuleScreen> {
         const SizedBox(height: 12),
 
         // ── Contenu (chaque onglet est autonome) ──
-        Expanded(child: _TabContent(active: _activeTab)),
+        Expanded(child: _TabContent(active: _activeTab, onSelectTab: (String id) => setState(() => _activeTab = id))),
       ],
     );
   }
@@ -171,15 +171,18 @@ class _TabBar extends StatelessWidget {
 // workspaces que la piste FR (référence unique, comme le web).
 // ─────────────────────────────────────────────────────────────────────────────
 class _TabContent extends StatelessWidget {
-  const _TabContent({required this.active});
+  const _TabContent({required this.active, required this.onSelectTab});
 
   final String active;
+  final ValueChanged<String> onSelectTab;
 
   @override
   Widget build(BuildContext context) {
     switch (active) {
       case 'dashboard':
-        return const PedagogyDashboardTab();
+        return PedagogyDashboardTab(
+          onNavigateTab: onSelectTab,
+        );
       case 'subjects':
         return const PedagogySubjectsTab();
       case 'teachers-academic':

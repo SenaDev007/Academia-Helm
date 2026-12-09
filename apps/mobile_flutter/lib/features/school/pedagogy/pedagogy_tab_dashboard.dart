@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'pedagogy_repository.dart';
@@ -19,7 +18,11 @@ import 'pedagogy_shared.dart';
 // ═══════════════════════════════════════════════════════════════════════════
 
 class PedagogyDashboardTab extends ConsumerStatefulWidget {
-  const PedagogyDashboardTab({super.key});
+  const PedagogyDashboardTab({super.key, this.onNavigateTab});
+
+  /// Navigation « Accès rapides » → bascule l'onglet du module
+  /// (parité des cartes cliquables du web PedagogyModuleDashboard.tsx).
+  final ValueChanged<String>? onNavigateTab;
 
   @override
   ConsumerState<PedagogyDashboardTab> createState() => _PedagogyDashboardTabState();
@@ -307,6 +310,109 @@ class _PedagogyDashboardTabState extends ConsumerState<PedagogyDashboardTab> {
                 ),
               ],
             ),
+          ),
+          const SizedBox(height: 16),
+
+          // ── Synthèse globale (direction) ──
+          PedaSectionHeader(title: 'Synthèse globale'),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: HelmPalette.borderLight),
+            ),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: PedaStatCard(
+                    label: 'Documents validés',
+                    value: '${_director.totalValidated}',
+                    sub: 'Documents validés au total',
+                    icon: Icons.check_circle_outline_rounded,
+                    bg: const Color(0xFFDCFCE7),
+                    fg: const Color(0xFF166534),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: PedaStatCard(
+                    label: 'Documents rejetés',
+                    value: '${_director.totalRejected}',
+                    sub: 'Documents rejetés (à corriger)',
+                    icon: Icons.cancel_outlined,
+                    bg: const Color(0xFFFFF1F2),
+                    fg: const Color(0xFF9F1239),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: PedaStatCard(
+                    label: 'Total traités',
+                    value: '${_director.totalProcessed > 0 ? _director.totalProcessed : _director.totalValidated + _director.totalRejected}',
+                    sub: 'Documents traités (toutes catégories)',
+                    icon: Icons.done_all_outlined,
+                    bg: const Color(0xFFEFF6FF),
+                    fg: const Color(0xFF1D4ED8),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // ── Accès rapides (cartes navigables, parité du web) ──
+          PedaSectionHeader(title: 'Accès rapides'),
+          Text(
+            'Naviguez vers les sous-modules',
+            style: const TextStyle(
+                fontSize: 10.5, color: HelmPalette.graphite500),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 7,
+            runSpacing: 7,
+            children: <Widget>[
+              for (final (String tabId, String label, IconData icon) in const <(String, String, IconData)>[
+                ('subjects', 'Matières & programmes', Icons.menu_book_outlined),
+                ('teachers-academic', 'Enseignants & Affectations', Icons.co_present_outlined),
+                ('timetables', 'Emploi du temps', Icons.calendar_month_outlined),
+                ('annual-planning', 'Planification annuelle', Icons.event_note_outlined),
+                ('pedagogical-materials', 'Matériel Pédagogique', Icons.inventory_2_outlined),
+                ('teacher-space', 'Espace Pédagogie', Icons.notebook_outlined),
+                ('director-space', 'Validation Direction', Icons.verified_outlined),
+              ])
+                Material(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(11),
+                  child: InkWell(
+                    onTap: () => widget.onNavigateTab?.call(tabId),
+                    borderRadius: BorderRadius.circular(11),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 11, vertical: 8),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(color: HelmPalette.borderLight),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(icon, size: 14, color: const Color(0xFF1D4ED8)),
+                          const SizedBox(width: 6),
+                          Text(
+                            label,
+                            style: const TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: HelmPalette.graphite700),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ],
       ),

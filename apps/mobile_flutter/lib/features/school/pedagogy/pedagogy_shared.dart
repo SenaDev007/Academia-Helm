@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
@@ -431,6 +435,972 @@ class PedaInfoRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Briques UI pour les onglets à CRUD complet (parité web 1:1).
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// URL absolue du proxy BFF (ouvrable dans un navigateur connecté) —
+/// exports PDF / Excel : `ApiConstants.webAppBase + /api + path`.
+String pedaWebUrl(String path) =>
+    'https://academiahelm.com/api${path.startsWith('/') ? path : '/$path'}';
+
+/// Toast (SnackBar) — remplace `sonner` du web.
+void pedaToast(BuildContext context, String message, {bool error = false}) {
+  ScaffoldMessenger.of(context).hideCurrentSnackBar();
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(message,
+          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+      backgroundColor: error ? const Color(0xFF9F1239) : HelmPalette.navy900,
+      behavior: SnackBarBehavior.floating,
+      duration: const Duration(seconds: 3),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+    ),
+  );
+}
+
+/// Barre de sous-onglets internes d'un onglet (labels exacts du web).
+class PedaSubTabBar extends StatelessWidget {
+  const PedaSubTabBar({super.key, required this.tabs, required this.active, required this.onSelect});
+
+  final List<(String, String)> tabs; // (id, label)
+  final String active;
+  final ValueChanged<String> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 40,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        itemCount: tabs.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 2),
+        itemBuilder: (BuildContext context, int i) {
+          final (String id, String label) = tabs[i];
+          final bool isActive = id == active;
+          return Material(
+            color: isActive ? const Color(0xFFEFF6FF) : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
+            child: InkWell(
+              onTap: () => onSelect(id),
+              borderRadius: BorderRadius.circular(9),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border(
+                    bottom: BorderSide(
+                      width: 2.4,
+                      color: isActive
+                          ? HelmPalette.navySite
+                          : Colors.transparent,
+                    ),
+                  ),
+                ),
+                child: Center(
+                  child: Text(
+                    label,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,
+                      color: isActive
+                          ? HelmPalette.navySite
+                          : HelmPalette.graphite700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Bouton principal coloré — mapping des boutons du web (Nouvelle fiche,
+/// Enregistrer, Soumettre, PDF…).
+class PedaButton extends StatelessWidget {
+  const PedaButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    this.bg = HelmPalette.navySite,
+    this.fg = Colors.white,
+    this.busy = false,
+    this.small = false,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+  final Color bg;
+  final Color fg;
+  final bool busy;
+  final bool small;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: onPressed == null ? const Color(0xFFCBD5E1) : bg,
+      borderRadius: BorderRadius.circular(11),
+      child: InkWell(
+        onTap: busy ? null : onPressed,
+        borderRadius: BorderRadius.circular(11),
+        child: Container(
+          padding: EdgeInsets.symmetric(
+              horizontal: small ? 12 : 15, vertical: small ? 8 : 11),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (busy)
+                SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, valueColor: AlwaysStoppedAnimation<Color>(fg)),
+                )
+              else if (icon != null)
+                Icon(icon, size: small ? 14 : 16, color: fg),
+              if (icon != null || busy) const SizedBox(width: 7),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: small ? 11 : 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Bouton icône compact (actions de ligne : modifier, supprimer, stock…).
+class PedaIconBtn extends StatelessWidget {
+  const PedaIconBtn({
+    super.key,
+    required this.icon,
+    required this.onPressed,
+    this.color = HelmPalette.graphite700,
+    this.bg = const Color(0xFFF1F5F9),
+    this.size = 32,
+    this.iconSize = 16,
+    this.tooltip,
+  });
+
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final Color color;
+  final Color bg;
+  final double size;
+  final double iconSize;
+  final String? tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget inner = Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(size / 2.6),
+      ),
+      child: Icon(icon, size: iconSize, color: color),
+    );
+    return Tooltip(
+      message: tooltip ?? '',
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(size / 2.6),
+        child: inner,
+      ),
+    );
+  }
+}
+
+/// Champ texte de formulaire (modals) — style unifié du web.
+class PedaField extends StatelessWidget {
+  const PedaField({
+    super.key,
+    required this.label,
+    this.controller,
+    this.hint,
+    this.keyboardType,
+    this.maxLines = 1,
+    this.required_ = false,
+    this.enabled = true,
+    this.validator,
+    this.initialValue,
+    this.suffix,
+    this.onChanged,
+  });
+
+  final String label;
+  final TextEditingController? controller;
+  final String? hint;
+  final TextInputType? keyboardType;
+  final int maxLines;
+  final bool required_;
+  final bool enabled;
+  final String? Function(String?)? validator;
+  final String? initialValue;
+  final Widget? suffix;
+  final ValueChanged<String>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text.rich(
+          TextSpan(
+            text: label,
+            style: const TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+              color: HelmPalette.graphite700,
+            ),
+            children: required_
+                ? const <InlineSpan>[
+                    TextSpan(
+                        text: ' *',
+                        style: TextStyle(
+                            color: Color(0xFFDC2626), fontWeight: FontWeight.w900)),
+                  ]
+                : null,
+          ),
+        ),
+        const SizedBox(height: 5),
+        TextFormField(
+          controller: controller,
+          initialValue: initialValue,
+          keyboardType: keyboardType,
+          maxLines: maxLines,
+          enabled: enabled,
+          validator: validator,
+          onChanged: onChanged,
+          style: const TextStyle(fontSize: 12.5, color: HelmPalette.graphite900),
+          decoration: InputDecoration(
+            hintText: hint,
+            hintStyle: const TextStyle(
+                fontSize: 11.5, color: HelmPalette.borderInput),
+            suffixIcon: suffix,
+            isDense: true,
+            filled: true,
+            fillColor: enabled ? Colors.white : const Color(0xFFF8FAFC),
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: BorderSide(color: HelmPalette.borderLight),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: BorderSide(color: HelmPalette.borderLight),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Sélecteur déroulant de formulaire.
+class PedaDropdown extends StatelessWidget {
+  const PedaDropdown({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.items,
+    required this.onChanged,
+    this.required_ = false,
+    this.enabled = true,
+  });
+
+  final String label;
+  final String? value;
+  final List<(String, String)> items; // (id, label)
+  final ValueChanged<String?> onChanged;
+  final bool required_;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text.rich(
+          TextSpan(
+            text: label,
+            style: const TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+              color: HelmPalette.graphite700,
+            ),
+            children: required_
+                ? const <InlineSpan>[
+                    TextSpan(
+                        text: ' *',
+                        style: TextStyle(
+                            color: Color(0xFFDC2626), fontWeight: FontWeight.w900)),
+                  ]
+                : null,
+          ),
+        ),
+        const SizedBox(height: 5),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: enabled ? Colors.white : const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: HelmPalette.borderLight),
+          ),
+          child: DropdownButtonFormField<String>(
+            value: value,
+            isExpanded: true,
+            icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
+            style: const TextStyle(
+              fontSize: 12.5,
+              color: HelmPalette.graphite900,
+              fontWeight: FontWeight.w600,
+            ),
+            decoration: const InputDecoration(
+              isDense: true,
+              border: InputBorder.none,
+              contentPadding: EdgeInsets.symmetric(vertical: 11),
+            ),
+            items: items
+                .map(((String v, String l)) => DropdownMenuItem<String>(
+                      value: v,
+                      child: Text(l, overflow: TextOverflow.ellipsis),
+                    ))
+                .toList(),
+            onChanged: enabled ? onChanged : null,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Boîte de confirmation brandée (ConfirmModal du web).
+Future<bool> pedaConfirm(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String confirmLabel = 'Confirmer',
+  String cancelLabel = 'Annuler',
+  bool danger = false,
+}) async {
+  final bool? ok = await showDialog<bool>(
+    context: context,
+    builder: (BuildContext ctx) => AlertDialog(
+      backgroundColor: Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Row(
+        children: <Widget>[
+          Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: danger ? const Color(0xFFFFE4E6) : const Color(0xFFFEF3C7),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              danger ? Icons.warning_amber_rounded : Icons.help_outline_rounded,
+              size: 17,
+              color: danger ? const Color(0xFF9F1239) : const Color(0xFFB45309),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(title,
+                style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                    color: HelmPalette.graphite900)),
+          ),
+        ],
+      ),
+      content: Text(message,
+          style: const TextStyle(
+              fontSize: 12.5, height: 1.45, color: HelmPalette.graphite700)),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: Text(cancelLabel,
+              style: const TextStyle(
+                  fontSize: 12.5, color: HelmPalette.graphite500)),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: Text(confirmLabel,
+              style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: danger ? const Color(0xFFDC2626) : HelmPalette.navySite)),
+        ),
+      ],
+    ),
+  );
+  return ok ?? false;
+}
+
+/// Feuille modale générique (FormModal du web) — titre + contenu scrollable.
+Future<T?> pedaSheet<T>(
+  BuildContext context, {
+  required String title,
+  required WidgetBuilder builder,
+  bool full = false,
+}) {
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+    ),
+    builder: (BuildContext ctx) => Padding(
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: full
+              ? MediaQuery.of(ctx).size.height * 0.94
+              : MediaQuery.of(ctx).size.height * 0.86,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 12, 0),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(title,
+                        style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: HelmPalette.graphite900)),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                    color: HelmPalette.graphite500,
+                  ),
+                ],
+              ),
+            ),
+            Flexible(child: builder(ctx)),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// Feuille « PDF » — lien copiable (impression côté web), même principe que
+/// les autres modules mobiles (exam-reception, finance).
+Future<void> pedaPdfSheet(BuildContext context, String title, String url) {
+  return showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+    ),
+    builder: (BuildContext ctx) => Padding(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(title,
+              style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: HelmPalette.graphite900)),
+          const SizedBox(height: 8),
+          const Text(
+            'Le PDF est généré par le backend. Copiez le lien ci-dessous et '
+            'ouvrez-le (navigateur connecté à la plateforme).',
+            style: TextStyle(
+                fontSize: 11.5, height: 1.4, color: HelmPalette.graphite500),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: HelmPalette.borderLight),
+            ),
+            child: Text(url,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: 10,
+                    fontFamily: 'monospace',
+                    color: HelmPalette.graphite700)),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: <Widget>[
+              PedaButton(
+                label: 'Copier le lien',
+                icon: Icons.copy_rounded,
+                small: true,
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: url));
+                  Navigator.of(ctx).pop();
+                  pedaToast(ctx, 'Lien PDF copié');
+                },
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Canvas de signature — capture manuscrite, renvoie un dataURL PNG base64
+/// (SignatureCanvas du web). `initial` affiche une signature existante.
+class PedaSignaturePad extends StatefulWidget {
+  const PedaSignaturePad({
+    super.key,
+    this.initial,
+    this.width = 340,
+    this.height = 150,
+  });
+
+  final String? initial;
+  final double width;
+  final double height;
+
+  @override
+  State<PedaSignaturePad> createState() => PedaSignaturePadState();
+}
+
+class PedaSignaturePadState extends State<PedaSignaturePad> {
+  final GlobalKey _paintKey = GlobalKey();
+  final List<List<Offset>> _strokes = <List<Offset>>[];
+  List<Offset>? _current;
+  String? _existing;
+
+  @override
+  void initState() {
+    super.initState();
+    _existing = widget.initial;
+  }
+
+  bool get isEmpty => _strokes.isEmpty && _existing == null;
+
+  void clear() {
+    setState(() {
+      _strokes.clear();
+      _current = null;
+      _existing = null;
+    });
+  }
+
+  /// Exporte la signature en dataURL `data:image/png;base64,…`.
+  Future<String?> export() async {
+    if (isEmpty) return null;
+    if (_strokes.isEmpty && _existing != null) return _existing;
+    try {
+      final RenderObject? ro =
+          _paintKey.currentContext?.findRenderObject();
+      if (ro == null) return null;
+      final double dpr =
+          MediaQuery.of(context).devicePixelRatio.clamp(1.0, 3.0).toDouble();
+      final ui.Image img = await (ro as dynamic)
+          .toImage((widget.width * dpr).round(), (widget.height * dpr).round())
+          as ui.Image;
+      final ByteData? bd =
+          await img.toByteData(format: ui.ImageByteFormat.png);
+      img.dispose();
+      if (bd == null) return null;
+      return 'data:image/png;base64,'
+          '${base64Encode(bd.buffer.asUint8List())}';
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: <Widget>[
+        Container(
+          width: widget.width,
+          height: widget.height,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: HelmPalette.borderLight),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: (_existing != null && _strokes.isEmpty)
+                ? Center(child: PedaSignatureImage(dataUrl: _existing!))
+                : GestureDetector(
+              onPanStart: (DragStartDetails d) {
+                setState(() {
+                  _existing = null;
+                  _current = <Offset>[d.localPosition];
+                  _strokes.add(_current!);
+                });
+              },
+              onPanUpdate: (DragUpdateDetails d) {
+                setState(() => _current?.add(d.localPosition));
+              },
+              onPanEnd: (DragEndDetails d) => setState(() => _current = null),
+              child: RepaintBoundary(
+                key: _paintKey,
+                child: CustomPaint(
+                  painter: _SignaturePainter(strokes: _strokes),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: <Widget>[
+            if (!isEmpty)
+              TextButton.icon(
+                onPressed: clear,
+                icon: const Icon(Icons.backspace_outlined, size: 15),
+                label: const Text('Effacer la signature',
+                    style: TextStyle(fontSize: 11.5)),
+                style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFFDC2626)),
+              ),
+            const Spacer(),
+            if (!isEmpty)
+              const Text('✓ Signature capturée',
+                  style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF047857))),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _SignaturePainter extends CustomPainter {
+  _SignaturePainter({required this.strokes});
+
+  final List<List<Offset>> strokes;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Paint paint = Paint()
+      ..color = HelmPalette.navy900
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    for (final List<Offset> s in strokes) {
+      if (s.isEmpty) continue;
+      final Path p = Path()..moveTo(s.first.dx, s.first.dy);
+      for (int i = 1; i < s.length; i++) {
+        p.lineTo(s[i].dx, s[i].dy);
+      }
+      canvas.drawPath(p, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SignaturePainter oldDelegate) => true;
+}
+
+/// Signature existante (dataURL du profil) — rendue via Image.memory.
+class PedaSignatureImage extends StatelessWidget {
+  const PedaSignatureImage({super.key, required this.dataUrl, this.height = 64});
+
+  final String dataUrl;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final String b64 = dataUrl.contains(',')
+        ? dataUrl.split(',')[1]
+        : dataUrl;
+    return Container(
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      child: Image.memory(
+        base64Decode(b64),
+        height: height,
+        fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => const SizedBox(
+          height: 40,
+          child: Center(
+            child: Text('Signature',
+                style: TextStyle(
+                    fontSize: 10, color: HelmPalette.graphite500)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tableau aéré et responsif — colonnes fixes en tête, largeur min puis
+/// scroll horizontal sur petits écrans (parité des tableaux du web).
+class PedaTable extends StatelessWidget {
+  const PedaTable({
+    super.key,
+    required this.headers,
+    required this.rows,
+    this.widths = const <int>[],
+    this.alignments,
+    this.minTableWidth = 420,
+  });
+
+  final List<String> headers;
+  final List<List<Widget>> rows;
+  final List<int> widths; // flex weights
+  final List<TextAlign>? alignments;
+  final double minTableWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    assert(widths.isEmpty || widths.length == headers.length);
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minWidth: minTableWidth),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              // En-tête
+              Container(
+                color: const Color(0xFFF8FAFC),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                child: Row(
+                  children: <Widget>[
+                    for (int i = 0; i < headers.length; i++)
+                      _cell(
+                        Text(
+                          headers[i],
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w900,
+                            color: HelmPalette.graphite700,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                        i,
+                      ),
+                  ],
+                ),
+              ),
+              // Lignes
+              for (int r = 0; r < rows.length; r++)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      top: BorderSide(color: HelmPalette.borderLight),
+                    ),
+                    color: r.isOdd ? const Color(0xFFFBFDFF) : Colors.white,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: <Widget>[
+                      for (int i = 0; i < rows[r].length; i++) _cell(rows[r][i], i),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _cell(Widget child, int col) {
+    final List<int> w = widths.isEmpty
+        ? List<int>.filled(headers.length, 1)
+        : widths;
+    final TextAlign a = (alignments != null && col < alignments!.length)
+        ? alignments![col]
+        : TextAlign.left;
+    return Expanded(
+      flex: col < w.length ? w[col] : 1,
+      child: Align(
+        alignment: a == TextAlign.center
+            ? Alignment.center
+            : a == TextAlign.right
+                ? Alignment.centerRight
+                : Alignment.centerLeft,
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Texte typique de cellule de tableau.
+Widget pedaCellText(String text,
+    {bool bold = true, Color? color, double size = 11}) {
+  return Text(
+    text,
+    overflow: TextOverflow.ellipsis,
+    maxLines: 2,
+    style: TextStyle(
+      fontSize: size,
+      fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+      color: color ?? HelmPalette.graphite900,
+    ),
+  );
+}
+
+/// Bandeau d'information coloré (bannières bleues / ambre / vertes du web).
+class PedaBanner extends StatelessWidget {
+  const PedaBanner({
+    super.key,
+    required this.text,
+    this.bg = const Color(0xFFEFF6FF),
+    this.fg = const Color(0xFF1E40AF),
+    this.icon,
+    this.trailing,
+  });
+
+  final String text;
+  final Color bg;
+  final Color fg;
+  final IconData? icon;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          if (icon != null) ...<Widget>[
+            Icon(icon, size: 16, color: fg),
+            const SizedBox(width: 9),
+          ],
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                  fontSize: 11.5, height: 1.45, fontWeight: FontWeight.w600, color: fg),
+            ),
+          ),
+          if (trailing != null) ...<Widget>[const SizedBox(width: 8), trailing!],
+        ],
+      ),
+    );
+  }
+}
+
+/// Chips de sélection multiple (classes, matières, checkboxes du web).
+class PedaChipMulti extends StatelessWidget {
+  const PedaChipMulti({
+    super.key,
+    required this.options,
+    required this.selected,
+    required this.onToggle,
+  });
+
+  final List<(String, String)> options; // (id, label)
+  final Set<String> selected;
+  final ValueChanged<String> onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 7,
+      runSpacing: 7,
+      children: <Widget>[
+        for (final (String id, String label) in options)
+          Material(
+            color: selected.contains(id)
+                ? HelmPalette.navySite
+                : Colors.white,
+            borderRadius: BorderRadius.circular(15),
+            child: InkWell(
+              onTap: () => onToggle(id),
+              borderRadius: BorderRadius.circular(15),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(15),
+                  border: Border.all(
+                    color: selected.contains(id)
+                        ? HelmPalette.navySite
+                        : HelmPalette.borderLight,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (selected.contains(id))
+                      const Icon(Icons.check_rounded,
+                          size: 12, color: Colors.white),
+                    if (selected.contains(id)) const SizedBox(width: 4),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight:
+                            selected.contains(id) ? FontWeight.w800 : FontWeight.w600,
+                        color: selected.contains(id)
+                            ? Colors.white
+                            : HelmPalette.graphite700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

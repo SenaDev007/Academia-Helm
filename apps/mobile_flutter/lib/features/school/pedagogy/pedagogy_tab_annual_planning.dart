@@ -1,17 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'pedagogy_repository.dart';
+import 'pedagogy_repository2.dart';
 import 'pedagogy_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Module Pédagogie — Onglet « Planification annuelle »
-// (page /app/pedagogy/annual-planning — réservé Maternelle/Primaire côté web).
-//   • GET /pedagogy/annual-plans/classes?academicYearId= (classes disponibles)
-//   • GET /pedagogy/annual-plans?academicYearId=&classLevel= (plans par classe)
+// Onglet « Planification annuelle » — page /app/pedagogy/annual-planning
+// (AnnualPlanningContent.tsx web, Maternelle + Primaire uniquement).
+//   • GET /pedagogy/annual-plans?academicYearId=&classLevel=
+//   • POST /pedagogy/annual-plans/seed {academicYearId, schoolLevelId, force}
+//     → 1392 planifications (Maternelle, CI…CM2)
+//   • PUT /pedagogy/annual-plans/:id {content} — édition inline
+//   • GET /pedagogy/annual-plans/export-pdf
+//   Mode PRIMAIRE : table Trim/Mois × 14 matières ; mode MATERNELLE :
+//   pagination par mois (Domaines I→V × semaines).
 // ═══════════════════════════════════════════════════════════════════════════
 
 class PedagogyAnnualPlanningTab extends ConsumerStatefulWidget {
@@ -25,10 +30,36 @@ class PedagogyAnnualPlanningTab extends ConsumerStatefulWidget {
 class _PedagogyAnnualPlanningTabState
     extends ConsumerState<PedagogyAnnualPlanningTab> {
   PedagogyRepository? _repo;
+  PedagogyApi2? _api;
   bool _loading = true;
+  bool _busy = false;
   List<PedaAnnualPlanClass> _planClasses = const <PedaAnnualPlanClass>[];
   List<PedaAnnualPlan> _plans = const <PedaAnnualPlan>[];
   String? _selectedClass;
+  int _matPage = 1; // pagination maternelle (1 mois par page)
+
+  // Colonnes du mode PRIMAIRE (exactes du web).
+  static const List<String> _primaryCols = <String>[
+    'Français', 'Maths', 'EST', 'EPS', 'Morale', 'Civisme', 'Histoire',
+    'Géographie', 'Chant', 'Poésie', 'Conte', 'Dessin', 'Couture',
+  ];
+  static const List<(int, List<String>)> _trimMonths = <(int, List<String>)>[
+    (1, <String>['Septembre', 'Octobre', 'Novembre', 'Décembre']),
+    (2, <String>['Janvier', 'Février', 'Mars']),
+    (3, <String>['Avril', 'Mai', 'Juin']),
+  ];
+  // Domaines maternelle (rowspan du web).
+  static const List<(String, String)> _matDomains = <(String, String)>[
+    ('I', 'Education pour la santé, Passage aux toilettes, Lavage des mains, Goûters'),
+    ('II', 'Expression corporelle'),
+    ('III', 'Pré-lecture, Pré-écriture, Pré-mathématique, Observation, Education sensorielle, Travaux manuels'),
+    ('IV', 'Expression plastique, Expression émotionnelle'),
+    ('V', 'Poésie, Chant, Contes, Comptine, Communication orale'),
+  ];
+  static const List<String> _matMonths = <String>[
+    'Septembre', 'Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février',
+    'Mars', 'Avril', 'Mai', 'Juin',
+  ];
 
   @override
   void initState() {
@@ -45,13 +76,13 @@ class _PedagogyAnnualPlanningTabState
         return;
       }
       _repo ??= PedagogyRepository(ref.read(apiClientProvider).dio);
-      final PedagogyRepository repo = _repo!;
+      _api ??= PedagogyApi2(ref.read(apiClientProvider).dio);
       final List<PedaAnnualPlanClass> classes =
-          await repo.annualPlanClasses(yearId);
+          await _repo!.annualPlanClasses(yearId);
       final String selected =
           _selectedClass ?? (classes.isNotEmpty ? classes.first.classLevel : '');
       final List<PedaAnnualPlan> plans =
-          selected.isEmpty ? const <PedaAnnualPlan>[] : await repo.annualPlans(yearId, selected);
+          selected.isEmpty ? const <PedaAnnualPlan>[] : await _repo!.annualPlans(yearId, selected);
       if (!mounted) return;
       setState(() {
         _planClasses = classes;
@@ -64,9 +95,20 @@ class _PedagogyAnnualPlanningTabState
     }
   }
 
-  Future<void> _selectClass(String classLevel) async {
-    setState(() => _selectedClass = classLevel);
-    await _load();
+  bool get _isMaternelle =>
+      (_selectedClass ?? '').toUpperCase().contains('MATERN') ||
+      (_selectedClass ?? '').toUpperCase().contains('MAT');
+
+  PedaAnnualPlan? _planOf(String month, String domainOrSubject) {
+    return _plans
+        .where((PedaAnnualPlan p) =>
+            p.month == month &&
+            (p.theme ?? p.content ?? '') == domainOrSubject)
+        .firstOrNull;
+  }
+
+  PedaAnnualPlan? _planByMonth(String month) {
+    return _plans.where((PedaAnnualPlan p) => p.month == month).firstOrNull;
   }
 
   @override
@@ -87,35 +129,44 @@ class _PedagogyAnnualPlanningTabState
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: <Widget>[
-          // ── KPIs ──
-          Row(
+          // ── Barre d'outils (comme le web) ──
+          PedaSectionHeader(
+            title: 'Planification pédagogique annuelle',
+            trailing: PedaStatusBadge(
+              label: '${_selectedClass ?? '—'}',
+              bg: const Color(0xFFE0E7FF),
+              fg: const Color(0xFF3730A3),
+            ),
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: <Widget>[
-              Expanded(
-                child: PedaStatCard(
-                  label: 'Classes planifiées',
-                  value: '${_planClasses.length}',
-                  sub: 'Maternelle + Primaire (CI → CM2)',
-                  icon: Icons.event_note_outlined,
-                  bg: const Color(0xFFEFF6FF),
-                  fg: const Color(0xFF1D4ED8),
-                ),
+              PedaButton(
+                label: 'PDF',
+                icon: Icons.picture_as_pdf_outlined,
+                small: true,
+                bg: const Color(0xFFDC2626),
+                onPressed: () => _exportPdf(context),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: PedaStatCard(
-                  label: 'Plans de la classe',
-                  value: '${_plans.length}',
-                  sub: _selectedClass ?? '—',
-                  icon: Icons.view_timeline_outlined,
-                  bg: const Color(0xFFECFDF5),
-                  fg: const Color(0xFF047857),
-                ),
+              PedaButton(
+                label: 'Mettre à jour',
+                icon: Icons.refresh_rounded,
+                small: true,
+                bg: const Color(0xFFF5A623),
+                busy: _busy,
+                onPressed: () => _seed(context, force: true),
+              ),
+              PedaIconBtn(
+                icon: Icons.sync_rounded,
+                tooltip: 'Rafraîchir',
+                onPressed: _load,
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
 
-          // ── Sélecteur de classe (comme le web) ──
+          // ── Sélecteur de classe ──
           if (_planClasses.isNotEmpty)
             PedaFilterRow(
               label: 'CLASSE',
@@ -124,106 +175,578 @@ class _PedagogyAnnualPlanningTabState
                       (c.classLevel, c.label ?? c.classLevel) as (String, String))
                   .toList(),
               selectedId: _selectedClass,
-              onSelect: _selectClass,
+              onSelect: (String id) {
+                setState(() {
+                  _selectedClass = id;
+                  _matPage = 1;
+                });
+                _load();
+              },
             ),
           const SizedBox(height: 14),
 
-          // ── Plans mensuels / trimestres ──
-          PedaSectionHeader(title: 'Planification de l\u2019année'),
+          // ── Contenu selon le mode ──
           if (_plans.isEmpty)
-            const PedaEmptyState(
-              message:
-                  'Aucun plan pour cette classe — utilisez « Initialiser la '
-                  'planification » (seed) depuis la version web pour générer '
-                  'le programme annuel type.',
-              icon: Icons.event_note_outlined,
-            )
+            _emptyState(context)
+          else if (_isMaternelle)
+            _maternelleView(context)
           else
-            ..._plans.map(_PlanTile.new),
+            _primaryView(context),
+
+          const SizedBox(height: 14),
+          PedaBanner(
+            text: 'ℹ️ Information : Planification conforme au programme '
+                'officiel ministériel (Bénin). Touchez une cellule pour la '
+                'modifier (direction). Les cellules modifiées sont surlignées '
+                'en ambre. Les enseignants consultent cette planification en '
+                'lecture seule.',
+            icon: Icons.info_outline_rounded,
+          ),
         ],
       ),
     );
   }
-}
 
-/// Tuile plan — mois, trimestre, thème, contenu.
-class _PlanTile extends StatelessWidget {
-  const _PlanTile(this.plan);
-
-  final PedaAnnualPlan plan;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _emptyState(BuildContext context) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: HelmPalette.borderLight),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Row(
+          const Icon(Icons.event_note_outlined, size: 30, color: Color(0xFFCBD5E1)),
+          const SizedBox(height: 10),
+          Text(
+            'Aucune planification disponible pour ${_selectedClass ?? 'cette classe'}.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+                fontSize: 12.5, fontWeight: FontWeight.w700, color: HelmPalette.graphite700),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Initialisez la planification officielle pour TOUTES les classes '
+            '(Maternelle, CI, CP, CE1, CE2, CM1, CM2 — 1392 planifications).',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 11, height: 1.45, color: HelmPalette.graphite500),
+          ),
+          const SizedBox(height: 12),
+          PedaButton(
+            label: 'Initialiser la planification officielle (toutes les classes)',
+            icon: Icons.download_rounded,
+            busy: _busy,
+            onPressed: () => _seed(context, force: false),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // MODE PRIMAIRE — table 2 en-têtes (groupes) Trim|Mois × 13 matières
+  // ═════════════════════════════════════════════════════════════════════════
+  Widget _primaryView(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            // Ligne 1 : groupes (« Éducation Sociale » indigo, « Éducation Artistique » violet)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              color: const Color(0xFFF8FAFC),
+              child: Row(
+                children: <Widget>[
+                  const SizedBox(width: 100),
+                  const SizedBox(width: 56),
+                  SizedBox(
+                    width: 64,
+                    child: const Text('Français',
+                        style: TextStyle(
+                            fontSize: 7, fontWeight: FontWeight.w900, color: HelmPalette.graphite500),
+                        textAlign: TextAlign.center),
+                  ),
+                  SizedBox(
+                    width: 64,
+                    child: const Text('Maths',
+                        style: TextStyle(
+                            fontSize: 7, fontWeight: FontWeight.w900, color: HelmPalette.graphite500),
+                        textAlign: TextAlign.center),
+                  ),
+                  SizedBox(
+                    width: 64,
+                    child: const Text('EST',
+                        style: TextStyle(
+                            fontSize: 7, fontWeight: FontWeight.w900, color: HelmPalette.graphite500),
+                        textAlign: TextAlign.center),
+                  ),
+                  SizedBox(
+                    width: 64,
+                    child: const Text('EPS',
+                        style: TextStyle(
+                            fontSize: 7, fontWeight: FontWeight.w900, color: HelmPalette.graphite500),
+                        textAlign: TextAlign.center),
+                  ),
+                  _groupHeader(4, 'Éducation Sociale', const Color(0xFFE0E7FF)),
+                  _groupHeader(5, 'Éducation Artistique', const Color(0xFFF3E8FF)),
+                ],
+              ),
+            ),
+            // Ligne 2 : colonnes exactes
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+              color: const Color(0xFFF8FAFC),
+              child: Row(
+                children: <Widget>[
+                  const SizedBox(width: 100, child: Text('Trim. | Mois')),
+                  for (final String c in _primaryCols)
+                    SizedBox(
+                      width: 64,
+                      child: Text(
+                        c,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            fontSize: 7,
+                            fontWeight: FontWeight.w900,
+                            color: HelmPalette.graphite700),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            // Lignes mois × trimestre
+            for (final (int trim, List<String> months) in _trimMonths)
+              for (int i = 0; i < months.length; i++)
+                _primaryRow(trim, months[i], trimColor(trim)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _groupHeader(int count, String label, Color bg) {
+    return Container(
+      width: 64 * count,
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(5)),
+      child: Text(
+        label,
+        textAlign: TextAlign.center,
+        style: const TextStyle(fontSize: 7, fontWeight: FontWeight.w900, color: Color(0xFF3730A3)),
+      ),
+    );
+  }
+
+  Color trimColor(int t) =>
+      t == 1 ? const Color(0xFFEFF6FF) : t == 2 ? const Color(0xFFECFDF5) : const Color(0xFFFEF3C7);
+
+  Widget _primaryRow(int trim, String month, Color bg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      color: bg.withValues(alpha: 0.45),
+      child: Row(
+        children: <Widget>[
+          SizedBox(
+            width: 100,
+            child: Row(
+              children: <Widget>[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: trimColor(trim),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Text('T$trim',
+                      style: const TextStyle(
+                          fontSize: 8, fontWeight: FontWeight.w900, color: Color(0xFF3730A3))),
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(month,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 9.5, fontWeight: FontWeight.w800, color: HelmPalette.graphite900)),
+                ),
+              ],
+            ),
+          ),
+          for (final String subject in _primaryCols)
+            _planCell(month, subject, bg),
+        ],
+      ),
+    );
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // MODE MATERNELLE — pagination 1 mois par page, Domaines I→V × semaines
+  // ═════════════════════════════════════════════════════════════════════════
+  Widget _maternelleView(BuildContext context) {
+    final String month = _matMonths[(_matPage - 1).clamp(0, _matMonths.length - 1)];
+    final int trim = month == 'Septembre' || month == 'Octobre' || month == 'Novembre' || month == 'Décembre'
+        ? 1
+        : month == 'Janvier' || month == 'Février' || month == 'Mars'
+            ? 2
+            : 3;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            IconButton(
+              onPressed: _matPage > 1
+                  ? () => setState(() => _matPage--)
+                  : null,
+              icon: const Icon(Icons.chevron_left_rounded),
+              color: HelmPalette.graphite700,
+            ),
+            Expanded(
+              child: Center(
+                child: Wrap(
+                  spacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    PedaStatusBadge(
+                      label: '$trim${trim == 1 ? 'er' : 'e'} Trim.',
+                      bg: trimColor(trim),
+                      fg: const Color(0xFF3730A3),
+                    ),
+                    Text(
+                      'Page $_matPage/${_matMonths.length} — $month',
+                      style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w900,
+                          color: HelmPalette.graphite900),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            IconButton(
+              onPressed: _matPage < _matMonths.length
+                  ? () => setState(() => _matPage++)
+                  : null,
+              icon: const Icon(Icons.chevron_right_rounded),
+              color: HelmPalette.graphite700,
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: HelmPalette.borderLight),
+          ),
+          child: Column(
             children: <Widget>[
               Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEFF6FF),
-                  borderRadius: BorderRadius.circular(9),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                color: const Color(0xFFF8FAFC),
+                child: Row(
+                  children: <Widget>[
+                    const SizedBox(
+                      width: 110,
+                      child: Text('Domaine | Période',
+                          style: TextStyle(
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w900,
+                              color: HelmPalette.graphite700)),
+                    ),
+                    ..._weeksOfMonth(month).map(
+                      (String w) => Expanded(
+                        child: Text(w,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                fontSize: 8,
+                                fontWeight: FontWeight.w900,
+                                color: HelmPalette.graphite700)),
+                      ),
+                    ),
+                  ],
                 ),
-                child: const Icon(Icons.event_note_outlined,
-                    size: 16, color: Color(0xFF1D4ED8)),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  plan.month ?? 'Mois',
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: HelmPalette.graphite900,
-                  ),
-                ),
-              ),
-              if (plan.trimester > 0)
-                PedaStatusBadge(
-                  label: 'T${plan.trimester}',
-                  bg: const Color(0xFFE0E7FF),
-                  fg: const Color(0xFF3730A3),
-                ),
+              for (final (String num, String label) in _matDomains)
+                _maternelleDomainRow(month, num, label, trimColor(trim)),
             ],
           ),
-          if (plan.theme != null) ...<Widget>[
-            const SizedBox(height: 8),
-            Text(
-              plan.theme!,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: HelmPalette.graphite700,
+        ),
+      ],
+    );
+  }
+
+  List<String> _weeksOfMonth(String month) {
+    if (month == 'Décembre') return const <String>['Congés'];
+    if (month == 'Septembre') return const <String>['S3', 'S4'];
+    return const <String>['S1', 'S2', 'S3', 'S4'];
+  }
+
+  Widget _maternelleDomainRow(String month, String num, String label, Color bg) {
+    final List<String> weeks = _weeksOfMonth(month);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: bg.withValues(alpha: 0.35),
+        border: Border(top: BorderSide(color: HelmPalette.borderLight)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: <Widget>[
+          SizedBox(
+            width: 110,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text('Domaine $num',
+                    style: const TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF3730A3))),
+                Text(label,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 7.5, height: 1.3, color: HelmPalette.graphite500)),
+              ],
+            ),
+          ),
+          for (final String w in weeks)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(2),
+                child: _matCell(month, 'Domaine $num — $w'),
               ),
             ),
-          ],
-          if (plan.content != null && plan.content!.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 4),
-            Text(
-              plan.content!,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 10.5,
-                color: HelmPalette.graphite500,
-                height: 1.35,
-              ),
-            ),
-          ],
         ],
+      ),
+    );
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // Cellule éditable inline
+  // ═════════════════════════════════════════════════════════════════════════
+
+  /// Recherche du plan correspondant (matière/mois ou domaine/semaine).
+  PedaAnnualPlan? _findPlan(String month, String key) {
+    return _plans.where((PedaAnnualPlan p) {
+      final String m = p.month ?? '';
+      if (m != month && !m.contains(month)) return false;
+      final String theme = p.theme ?? '';
+      final String content = p.content ?? '';
+      final String k = key.toLowerCase();
+      return theme.toLowerCase().contains(k) ||
+          content.toLowerCase().contains(k) ||
+          (p.week != null && key.toLowerCase().contains(p.week!.toLowerCase()));
+    }).firstOrNull;
+  }
+
+  Widget _planCell(String month, String subject, Color bg) {
+    final PedaAnnualPlan? plan = _findPlan(month, subject);
+    final String text = plan?.content ?? '';
+    return _EditablePlanCell(
+      initialText: text,
+      isCustom: plan?.isCustom == true || (plan != null && text.isNotEmpty),
+      width: 64,
+      onSave: (String v) => _saveCell(context, plan, v),
+    );
+  }
+
+  Widget _matCell(String month, String domainKey) {
+    final PedaAnnualPlan? plan = _findPlan(month, domainKey);
+    final String text = plan?.content ?? '';
+    return _EditablePlanCell(
+      initialText: text,
+      isCustom: plan?.isCustom == true,
+      onSave: (String v) => _saveCell(context, plan, v),
+    );
+  }
+
+  Future<void> _saveCell(
+      BuildContext context, PedaAnnualPlan? plan, String value) async {
+    if (plan == null) {
+      pedaToast(context,
+          'Cellule non initialisée — utilisez « Mettre à jour » pour insérer '
+          'les données officielles.',
+          error: true);
+      return;
+    }
+    try {
+      await _api!.updateAnnualPlan(plan.id, <String, dynamic>{'content': value});
+      if (mounted) pedaToast(context, 'Planification mise à jour');
+      _load();
+    } catch (Object e) {
+      if (mounted) pedaToast(context, '$e', error: true);
+    }
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // Seed + PDF
+  // ═════════════════════════════════════════════════════════════════════════
+  Future<void> _seed(BuildContext context, {required bool force}) async {
+    final String? yearId = pedaAcademicYearId(ref);
+    if (yearId == null) return;
+    setState(() => _busy = true);
+    try {
+      await _api!.seedAnnualPlans(<String, dynamic>{
+        'academicYearId': yearId,
+        'force': force,
+      });
+      if (mounted) {
+        pedaToast(context, force
+            ? 'Mise à jour terminée — dernières données officielles réinsérées.'
+            : 'Initialisation terminée — 1392 planifications insérées.');
+      }
+      _load();
+    } catch (Object e) {
+      if (mounted) pedaToast(context, '$e', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _exportPdf(BuildContext context) async {
+    final String? yearId = pedaAcademicYearId(ref);
+    if (yearId == null || _selectedClass == null) return;
+    pedaPdfSheet(
+      context,
+      'Planification ${_selectedClass}',
+      pedaWebUrl('/pedagogy/annual-plans/export-pdf'
+          '?academicYearId=$yearId&classLevel=$_selectedClass'),
+    );
+  }
+}
+
+/// Cellule de planification éditable inline (textarea + ✓/✕ du web).
+class _EditablePlanCell extends StatefulWidget {
+  const _EditablePlanCell({
+    required this.initialText,
+    required this.isCustom,
+    required this.onSave,
+    this.width,
+  });
+
+  final String initialText;
+  final bool isCustom;
+  final ValueChanged<String> onSave;
+  final double? width;
+
+  @override
+  State<_EditablePlanCell> createState() => _EditablePlanCellState();
+}
+
+class _EditablePlanCellState extends State<_EditablePlanCell> {
+  bool _editing = false;
+  late TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.initialText);
+  }
+
+  @override
+  void didUpdateWidget(_EditablePlanCell old) {
+    super.didUpdateWidget(old);
+    if (widget.initialText != _ctrl.text && !_editing) {
+      _ctrl.text = widget.initialText;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_editing) {
+      return Container(
+        width: widget.width,
+        padding: const EdgeInsets.all(3),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: TextFormField(
+                controller: _ctrl,
+                maxLines: 3,
+                autofocus: true,
+                style: const TextStyle(fontSize: 8),
+                decoration: const InputDecoration(
+                  isDense: true,
+                  filled: true,
+                  fillColor: Colors.white,
+                  border: OutlineInputBorder(),
+                  contentPadding: EdgeInsets.all(4),
+                ),
+              ),
+            ),
+            InkWell(
+              onTap: () {
+                widget.onSave(_ctrl.text.trim());
+                setState(() => _editing = false);
+              },
+              child: const Icon(Icons.check_rounded,
+                  size: 13, color: Color(0xFF16A34A)),
+            ),
+            InkWell(
+              onTap: () => setState(() => _editing = false),
+              child: const Icon(Icons.close_rounded,
+                  size: 13, color: Color(0xFF9F1239)),
+            ),
+          ],
+        ),
+      );
+    }
+    final bool hasText = widget.initialText.isNotEmpty;
+    return InkWell(
+      onTap: () => setState(() => _editing = true),
+      child: Container(
+        width: widget.width,
+        constraints: const BoxConstraints(minHeight: 34),
+        margin: const EdgeInsets.all(1.5),
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: widget.isCustom && hasText
+              ? const Color(0xFFFEF3C7)
+              : Colors.white.withValues(alpha: 0.6),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+              color: hasText ? HelmPalette.borderLight : const Color(0xFFE2E8F0)),
+        ),
+        child: Stack(
+          children: <Widget>[
+            Text(
+              hasText ? widget.initialText : '—',
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 7.5,
+                  height: 1.35,
+                  fontWeight: hasText ? FontWeight.w600 : FontWeight.w400,
+                  color: hasText
+                      ? (widget.isCustom
+                          ? const Color(0xFF92400E)
+                          : HelmPalette.graphite700)
+                      : const Color(0xFFCBD5E1)),
+            ),
+            if (widget.isCustom && hasText)
+              const Positioned(
+                right: 0,
+                bottom: 0,
+                child: Text('✏️', style: TextStyle(fontSize: 7)),
+              ),
+          ],
+        ),
       ),
     );
   }

@@ -54,12 +54,12 @@ class UserScope {
     final bool mat = has('MATERNELLE');
     final bool pri = has('PRIMAIRE');
     final bool sec = has('SECONDAIRE');
-    if (mat && pri && !sec) return 'Niveau maternel et primaire';
-    if (mat && !pri && !sec) return 'Niveau maternel';
-    if (!mat && pri && !sec) return 'Niveau primaire';
-    if (!mat && !pri && sec) return 'Niveau secondaire';
-    if (pri && sec && !mat) return 'Niveau primaire et secondaire';
-    if (mat && sec && !pri) return 'Niveau maternel et secondaire';
+    if (mat && pri && !sec) return 'Niveau Maternel & Primaire';
+    if (mat && !pri && !sec) return 'Niveau Maternelle';
+    if (!mat && pri && !sec) return 'Niveau Primaire';
+    if (!mat && !pri && sec) return 'Niveau Secondaire';
+    if (pri && sec && !mat) return 'Niveau Primaire & Secondaire';
+    if (mat && sec && !pri) return 'Niveau Maternel & Secondaire';
     if (mat && pri && sec) return null; // périmètre complet → pas de badge
     return null;
   }

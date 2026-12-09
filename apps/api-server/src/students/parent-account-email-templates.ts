@@ -77,7 +77,7 @@ export function renderParentAccountEmail(data: ParentAccountEmailData): {
     ${renderBadge('blue', '🔑 Compte parent activé')}
 
     <p style="margin:0 0 16px;font-size:15px;color:#0f172a;line-height:1.6;">
-      ${data.parentName ? `Bonjour <strong>${escHtml(data.parentName)}</strong>,` : 'Bonjour,'}
+      'Bonjour Monsieur/Madame,'
     </p>
 
     <p style="margin:0 0 16px;font-size:15px;color:#0f172a;line-height:1.6;">

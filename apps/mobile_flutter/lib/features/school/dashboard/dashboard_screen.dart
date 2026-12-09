@@ -7,6 +7,7 @@ import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'dashboard_controller.dart';
 import 'dashboard_models.dart';
+import '../../core/i18n/helm_l10n.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Tableau de pilotage école — réplique fidèle de `PilotageDashboardV2.tsx`.
@@ -49,9 +50,16 @@ const List<String> _kLevelOrder = <String>[
 class SchoolPilotageDashboard extends ConsumerWidget {
   const SchoolPilotageDashboard({super.key});
 
+  /// i18n — fonction L(fr, en) selon la locale du profil serveur (useL web).
+  static HelmL lOf(WidgetRef ref) =>
+      helmL(ref.watch(helmIsEnglishProvider));
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final DashboardState st = ref.watch(pilotageDashboardProvider);
+    // ⭐ i18n — la fonction L(fr, en) du profil (mono-piste EN → interface EN).
+    final HelmL l = SchoolPilotageDashboard.lOf(ref);
+    final bool en = ref.watch(helmIsEnglishProvider);
 
     // Valeurs dérivées — mêmes formules que le web (lignes 1894-1915).
     final FinanceKpis kpi = st.financeKpis ?? const FinanceKpis(
@@ -82,6 +90,8 @@ class SchoolPilotageDashboard extends ConsumerWidget {
         children: <Widget>[
           // ── 1. En-tête ──
           _Header(
+            title: l('Tableau de pilotage', 'Pilotage Dashboard'),
+            scopeLabel: l('• Tous les niveaux', '• All levels'),
             yearName: st.academicYearName,
             refreshing: st.refreshing,
             onRefresh: () =>
@@ -135,13 +145,18 @@ class SchoolPilotageDashboard extends ConsumerWidget {
             const SizedBox(height: 16),
 
             // ── 4. Vue d'ensemble effectifs ──
-            _OverviewSection(overview: st.overview, loading: st.initialLoading),
+            _OverviewSection(
+              overview: st.overview,
+              loading: st.initialLoading,
+              en: en,
+            ),
             const SizedBox(height: 16),
 
             // ── 5. Distribution des âges ──
             _AgeDistributionSection(
               data: st.ageDistribution,
               loading: st.initialLoading,
+              en: en,
             ),
             const SizedBox(height: 16),
 
@@ -152,12 +167,13 @@ class SchoolPilotageDashboard extends ConsumerWidget {
             const SizedBox(height: 16),
 
             // ── 7. Personnalisations de frais (si > 0) ──
-            _TuitionSection(data: st.tuition, loading: st.initialLoading),
+            _TuitionSection(data: st.tuition, loading: st.initialLoading, en: en),
 
             // ── 8. Analytics des notes + ORION ──
             _GradeAnalyticsSection(
               data: st.gradeAnalytics,
               loading: st.initialLoading,
+              en: en,
             ),
             const SizedBox(height: 16),
             _OrionCard(alerts: st.orionAlerts, loading: st.initialLoading),
@@ -168,7 +184,7 @@ class SchoolPilotageDashboard extends ConsumerWidget {
               _ActiveAlertsCard(count: alertsCount, items: cons.alerts),
 
             // ── 10. Personnel de l'établissement ──
-            _HrSection(data: st.hrOverview, loading: st.initialLoading),
+            _HrSection(data: st.hrOverview, loading: st.initialLoading, en: en),
             const SizedBox(height: 16),
 
             // ── 11. Accès rapide aux modules ──
@@ -276,16 +292,26 @@ class _Tw {
 // 1. En-tête
 // ─────────────────────────────────────────────────────────────────────────────
 class _Header extends StatelessWidget {
-  const _Header({required this.yearName, required this.refreshing, required this.onRefresh});
+  const _Header({
+    required this.title,
+    required this.scopeLabel,
+    required this.yearName,
+    required this.refreshing,
+    required this.onRefresh,
+  });
 
+  final String title;
+  final String scopeLabel;
   final String? yearName;
   final bool refreshing;
   final VoidCallback onRefresh;
 
   @override
   Widget build(BuildContext context) {
-    final String subtitle =
-        '${yearName?.isNotEmpty == true ? yearName : 'Année en cours'} • Tous les niveaux';
+    final String yearLabel = yearName?.isNotEmpty == true
+        ? yearName
+        : scopeLabel.startsWith('• All') ? 'Current year' : 'Année en cours';
+    final String subtitle = '$yearLabel $scopeLabel';
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -293,8 +319,8 @@ class _Header extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              const Text(
-                'Tableau de pilotage',
+              Text(
+                title,
                 style: TextStyle(
                   fontSize: 21,
                   fontWeight: FontWeight.w800,
@@ -786,7 +812,13 @@ class _MiniKpi extends StatelessWidget {
 // 4. Vue d'ensemble des effectifs + détail par niveau (version cartes mobile)
 // ─────────────────────────────────────────────────────────────────────────────
 class _OverviewSection extends StatelessWidget {
-  const _OverviewSection({required this.overview, required this.loading});
+  const _OverviewSection({
+    required this.overview,
+    required this.loading,
+    this.en = false,
+  });
+
+  final bool en;
 
   final OverviewData? overview;
   final bool loading;
@@ -862,8 +894,8 @@ class _OverviewSection extends StatelessWidget {
         // Tableau détaillé (version cartes — équivalent mobile du web)
         if (data.byLevel.isNotEmpty)
           _SectionCard(
-            title: 'Effectifs détaillés par niveau scolaire',
-            subtitle: 'Répartition par sexe, abandons et situation des scolarités',
+            title: helmL(en)('Effectifs détaillés par niveau scolaire', 'Enrollment by school level'),
+            subtitle: helmL(en)('Répartition par sexe, abandons et situation des scolarités', 'Gender split, dropouts and enrollment status'),
             icon: Icons.school_outlined,
             gradient: const <Color>[_Tw.blue900Header, _Tw.blue800Header],
             headerTextColor: Colors.white,
@@ -1227,7 +1259,13 @@ class _AbandonLine extends StatelessWidget {
 // 5. Distribution des âges
 // ─────────────────────────────────────────────────────────────────────────────
 class _AgeDistributionSection extends StatelessWidget {
-  const _AgeDistributionSection({required this.data, required this.loading});
+  const _AgeDistributionSection({
+    required this.data,
+    required this.loading,
+    this.en = false,
+  });
+
+  final bool en;
 
   final AgeDistributionData? data;
   final bool loading;
@@ -1240,7 +1278,7 @@ class _AgeDistributionSection extends StatelessWidget {
     final AgeDistributionData? d = data;
     final bool empty = d == null || d.totalStudents == 0;
     return _SectionCard(
-      title: 'Distribution des âges',
+      title: helmL(en)('Distribution des âges', 'Age distribution'),
       subtitle: empty
           ? 'Tranches d\u2019âge par niveau scolaire'
           : '${_formatNumber(d.totalStudents)} élèves • Tranches d\u2019âge par niveau scolaire',
@@ -1899,7 +1937,13 @@ class _LegendDot extends StatelessWidget {
 // 7. Personnalisations de frais de scolarité (si > 0)
 // ─────────────────────────────────────────────────────────────────────────────
 class _TuitionSection extends StatelessWidget {
-  const _TuitionSection({required this.data, required this.loading});
+  const _TuitionSection({
+    required this.data,
+    required this.loading,
+    this.en = false,
+  });
+
+  final bool en;
 
   final TuitionPersonalizationsData? data;
   final bool loading;
@@ -1913,9 +1957,9 @@ class _TuitionSection extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: _SectionCard(
-        title: 'Personnalisations de frais de scolarité',
+        title: helmL(en)('Personnalisations de frais de scolarité', 'Tuition personalizations'),
         subtitle:
-            'Élèves bénéficiant d\u2019un tarif personnalisé • ${d.totalOverrides} élève(s) concerné(s)',
+            '${helmL(en)('Élèves bénéficiant d\u2019un tarif personnalisé', 'Students on a personalized rate')} • ${d.totalOverrides} ${helmL(en)('élève(s) concerné(s)', 'student(s) affected')}',
         icon: Icons.savings_outlined,
         gradient: const <Color>[Color(0xFFB45309), Color(0xFFD97706)],
         headerTextColor: Colors.white,
@@ -2121,7 +2165,13 @@ class _TuitionSummary extends StatelessWidget {
 // 8. Analytics des notes
 // ─────────────────────────────────────────────────────────────────────────────
 class _GradeAnalyticsSection extends StatelessWidget {
-  const _GradeAnalyticsSection({required this.data, required this.loading});
+  const _GradeAnalyticsSection({
+    required this.data,
+    required this.loading,
+    this.en = false,
+  });
+
+  final bool en;
 
   final GradeAnalyticsData? data;
   final bool loading;
@@ -2133,11 +2183,12 @@ class _GradeAnalyticsSection extends StatelessWidget {
     }
     final GradeAnalyticsData? d = data;
     final bool empty = d == null || d.byLevel.isEmpty;
+    final HelmL l = helmL(en);
     return _SectionCard(
-      title: 'Analytics des notes',
+      title: l('Analytics des notes', 'Grade analytics'),
       subtitle: empty
-          ? 'Par niveau scolaire'
-          : 'Période : ${d.currentPeriod} • ${_formatNumber(d.totalStudents)} élèves évalués',
+          ? l('Par niveau scolaire', 'By school level')
+          : '${l('Période :', 'Period:')} ${d.currentPeriod} • ${_formatNumber(d.totalStudents)} ${l('élèves évalués', 'students assessed')}',
       icon: Icons.emoji_events_outlined,
       gradient: const <Color>[_Tw.purple900Header, _Tw.purple700Header],
       headerTextColor: Colors.white,
@@ -2709,7 +2760,13 @@ class _ActiveAlertsCard extends StatelessWidget {
 // 10. Personnel de l'établissement
 // ─────────────────────────────────────────────────────────────────────────────
 class _HrSection extends StatelessWidget {
-  const _HrSection({required this.data, required this.loading});
+  const _HrSection({
+    required this.data,
+    required this.loading,
+    this.en = false,
+  });
+
+  final bool en;
 
   final HROverviewData? data;
   final bool loading;
@@ -2722,10 +2779,11 @@ class _HrSection extends StatelessWidget {
     final HROverviewData? d = data;
     if (d == null || d.totalStaff == 0) return const SizedBox.shrink();
 
+    final HelmL l = helmL(en);
     return _SectionCard(
-      title: 'Personnel de l\u2019établissement',
+      title: l('Personnel de l\u2019établissement', 'School staff'),
       subtitle:
-          '${_formatNumber(d.totalStaff)} personne(s) au total • Administration + Corps enseignant',
+          '${_formatNumber(d.totalStaff)} ${l('personne(s) au total', 'people in total')} • ${l('Administration + Corps enseignant', 'Administration + Teaching staff')}',
       icon: Icons.manage_accounts_outlined,
       gradient: const <Color>[_Tw.rose900Header, _Tw.rose800Header],
       headerTextColor: Colors.white,

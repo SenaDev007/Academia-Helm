@@ -22,6 +22,15 @@ import {
 } from '@nestjs/common';
 import { TenantId } from '../common/decorators/tenant-id.decorator';
 import { PrismaService } from '../database/prisma.service';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+
+
+/** ⭐ Isolation niveau scolaire : levelIds du scope restreint, sinon null. */
+function scopeLevelIds(scope: any): string[] | null {
+  if (!scope?.resolved || scope?.allLevels) return null;
+  const ids: any = scope?.levelIds;
+  return Array.isArray(ids) && ids.length > 0 ? ids : null;
+}
 
 @Controller('risk-score/dropout')
 export class DropoutIndicatorController {
@@ -35,6 +44,7 @@ export class DropoutIndicatorController {
    */
   @Get('students')
   async listDropoutStudents(
+    @CurrentUser() user: any,
     @TenantId() tenantId: string,
     @Query('academicYearId') academicYearId: string,
     @Query('quarterId') quarterId: string,
@@ -47,6 +57,16 @@ export class DropoutIndicatorController {
 
     const params: any[] = [tenantId, academicYearId, quarterId];
     let extraWhere = '';
+
+    // ⭐ Isolation niveau scolaire (promoteur/transverse = pas de filtre).
+    const levelIds = scopeLevelIds(user?.scope);
+    if (levelIds) {
+      params.push(levelIds);
+      extraWhere += ` AND EXISTS (SELECT 1 FROM student_enrollments se2
+         JOIN classes c2 ON c2."id" = se2."classId"
+         WHERE se2."studentId" = srs."studentId" AND se2."academicYearId" = srs."academicYearId"
+         AND c2."schoolLevelId" = ANY($${params.length}::text[]))`;
+    }
 
     if (classId) {
       params.push(classId);
@@ -97,12 +117,23 @@ export class DropoutIndicatorController {
   @Get('stats')
   async getDropoutStats(
     @TenantId() tenantId: string,
+    @CurrentUser() user: any,
     @Query('academicYearId') academicYearId: string,
     @Query('quarterId') quarterId: string,
   ) {
     if (!academicYearId || !quarterId) {
       throw new BadRequestException('academicYearId et quarterId sont requis');
     }
+
+    // ⭐ Isolation niveau scolaire (promoteur/transverse = pas de filtre).
+    const levelIds = scopeLevelIds(user?.scope);
+    const levelFilter = levelIds
+      ? ` AND EXISTS (SELECT 1 FROM student_enrollments se2
+         JOIN classes c2 ON c2."id" = se2."classId"
+         WHERE se2."studentId" = student_risk_scores."studentId"
+         AND se2."academicYearId" = student_risk_scores."academicYearId"
+         AND c2."schoolLevelId" = ANY($4::text[]))`
+      : '';
 
     const rows = await this.prisma.$queryRawUnsafe<any[]>(
       `SELECT 
@@ -113,8 +144,8 @@ export class DropoutIndicatorController {
          COALESCE(AVG("scoreDelta") FILTER (WHERE "dropoutRiskFlag" = true), 0) as avg_score_delta,
          COALESCE(MIN("scoreDelta") FILTER (WHERE "dropoutRiskFlag" = true), 0) as worst_score_delta
        FROM student_risk_scores
-       WHERE "tenantId" = $1 AND "academicYearId" = $2 AND "quarterId" = $3`,
-      [tenantId, academicYearId, quarterId],
+       WHERE "tenantId" = $1 AND "academicYearId" = $2 AND "quarterId" = $3 ${levelFilter}`,
+      [tenantId, academicYearId, quarterId, ...(levelIds ? [levelIds] : [])],
     );
 
     const r = rows[0] || {};
@@ -141,11 +172,22 @@ export class DropoutIndicatorController {
   @Get('trends')
   async getDropoutTrends(
     @TenantId() tenantId: string,
+    @CurrentUser() user: any,
     @Query('academicYearId') academicYearId: string,
   ) {
     if (!academicYearId) {
       throw new BadRequestException('academicYearId est requis');
     }
+
+    // ⭐ Isolation niveau scolaire (promoteur/transverse = pas de filtre).
+    const levelIds = scopeLevelIds(user?.scope);
+    const levelFilter = levelIds
+      ? ` AND EXISTS (SELECT 1 FROM student_enrollments se2
+         JOIN classes c2 ON c2."id" = se2."classId"
+         WHERE se2."studentId" = srs."studentId"
+         AND se2."academicYearId" = srs."academicYearId"
+         AND c2."schoolLevelId" = ANY($3::text[]))`
+      : '';
 
     const rows = await this.prisma.$queryRawUnsafe<any[]>(
       `SELECT 
@@ -161,11 +203,11 @@ export class DropoutIndicatorController {
        FROM quarters q
        LEFT JOIN student_risk_scores srs ON srs."quarterId" = q.id
          AND srs."tenantId" = $1
-         AND srs."academicYearId" = $2
+         AND srs."academicYearId" = $2 ${levelFilter}
        WHERE q."tenantId" = $1 AND q."academicYearId" = $2
        GROUP BY q.id, q.name, q.number, q."startDate"
        ORDER BY q."startDate" ASC`,
-      [tenantId, academicYearId],
+      [tenantId, academicYearId, ...(levelIds ? [levelIds] : [])],
     );
 
     return rows.map(r => ({

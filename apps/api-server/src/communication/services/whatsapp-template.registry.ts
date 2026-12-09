@@ -745,7 +745,7 @@ La Direction pedagogique`,
     useCase: 'Payment receipt notification',
     module: 'finance',
     header: 'Recu de paiement',
-    body: `Bonjour {{1}},
+    body: `Bonjour Monsieur/Madame {{1}},
 
 Nous confirmons la reception du paiement pour {{2}} aupres de {{3}}.
 
@@ -778,7 +778,7 @@ Le Service Comptable`,
     useCase: 'Report card notification',
     module: 'pedagogy',
     header: 'Bulletin disponible',
-    body: `Bonjour {{parent_name}},
+    body: `Bonjour Monsieur/Madame {{parent_name}},
 
 Nous vous transmettons le bulletin de {{student_name}} ({{class_name}}) — {{period_name}}.
 

@@ -180,8 +180,20 @@ class SettingsRepository {
   //    promoteur désigné directeur, alors qu'elle s'affichait côté web.
 
   /// GET /hr/director-signature — niveaux dirigés + signature enregistrée.
-  Future<Map<String, dynamic>?> directorSignature() async =>
-      _asMap(await _getRaw('/hr/director-signature'));
+  /// ⭐ STRICT (gap G4) : les erreurs réseau sont RELANCÉES — l'écran
+  ///    Paramètres distingue « erreur réseau » (onglet AFFICHÉ, bannière +
+  ///    Réessayer) de « pas de poste de direction » (onglet masqué). Le
+  ///    _getRaw générique avalait les DioException → null → onglet masqué
+  ///    à tort pour un directeur légitime hors connexion.
+  Future<Map<String, dynamic>?> directorSignature() async {
+    try {
+      return _asMap(await _dio.get<dynamic>('/hr/director-signature'));
+    } on DioException {
+      rethrow;
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// POST /hr/director-signature — enregistrer la signature (le backend
   /// n'expose QUE POST : le PUT historique renvoyait une erreur 404/405).

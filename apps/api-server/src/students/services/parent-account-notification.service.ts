@@ -426,7 +426,7 @@ export class ParentAccountNotificationService {
       const messageText = [
         `🔑 <b>Compte parent activé</b>`,
         ``,
-        `Bonjour ${escapeHtml(params.parentName || 'Parent')},`,
+        `Bonjour Monsieur/Madame,`,
         ``,
         params.studentName
           ? `Le compte de l'espace parent de ${escapeHtml(params.studentName)} est désormais actif.`
@@ -497,7 +497,7 @@ export class ParentAccountNotificationService {
     const schoolName = branding.schoolName || "l'établissement";
     const isPhone = credentials.identifierType === 'PHONE';
     return [
-      `Bonjour ${parentName || 'Parent'},`,
+      `Bonjour Monsieur/Madame,`,
       ``,
       studentName
         ? `Le compte parent de ${studentName} est actif.`

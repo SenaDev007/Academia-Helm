@@ -21,6 +21,14 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { PrismaService } from '../database/prisma.service';
 import { RiskScoreCalculatorService } from './risk-score-calculator.service';
 
+
+/** ⭐ Isolation niveau scolaire : levelIds du scope restreint, sinon null. */
+function scopeLevelIds(scope: any): string[] | null {
+  if (!scope?.resolved || scope?.allLevels) return null;
+  const ids: any = scope?.levelIds;
+  return Array.isArray(ids) && ids.length > 0 ? ids : null;
+}
+
 @Controller('risk-score')
 export class RiskScoreController {
   private readonly logger = new Logger(RiskScoreController.name);
@@ -38,6 +46,7 @@ export class RiskScoreController {
   @Get('students')
   async listStudentScores(
     @TenantId() tenantId: string,
+    @CurrentUser() user: any,
     @Query('academicYearId') academicYearId: string,
     @Query('quarterId') quarterId: string,
     @Query('riskLevel') riskLevel?: string,
@@ -52,6 +61,17 @@ export class RiskScoreController {
     const maxLimit = Math.min(parseInt(limit || '500', 10), 1000);
     const params: any[] = [tenantId, academicYearId, quarterId];
     let extraWhere = '';
+
+    // ⭐ Isolation niveau scolaire : le staff ne voit que les élèves de ses
+    // niveaux (promoteur/transverse = pas de filtre).
+    const levelIds = scopeLevelIds(user?.scope);
+    if (levelIds) {
+      params.push(levelIds);
+      extraWhere += ` AND EXISTS (SELECT 1 FROM student_enrollments se2
+         JOIN classes c2 ON c2."id" = se2."classId"
+         WHERE se2."studentId" = srs."studentId" AND se2."academicYearId" = srs."academicYearId"
+         AND c2."schoolLevelId" = ANY($${params.length}::text[]))`;
+    }
 
     if (riskLevel) {
       params.push(riskLevel);
@@ -152,12 +172,23 @@ export class RiskScoreController {
   @Get('dashboard')
   async getDashboard(
     @TenantId() tenantId: string,
+    @CurrentUser() user: any,
     @Query('academicYearId') academicYearId: string,
     @Query('quarterId') quarterId: string,
   ) {
     if (!academicYearId || !quarterId) {
       throw new BadRequestException('academicYearId et quarterId sont requis');
     }
+
+    // ⭐ Isolation niveau scolaire (promoteur/transverse = pas de filtre).
+    const levelIds = scopeLevelIds(user?.scope);
+    const levelFilter = levelIds
+      ? ` AND EXISTS (SELECT 1 FROM student_enrollments se2
+         JOIN classes c2 ON c2."id" = se2."classId"
+         WHERE se2."studentId" = student_risk_scores."studentId"
+         AND se2."academicYearId" = student_risk_scores."academicYearId"
+         AND c2."schoolLevelId" = ANY($4::text[]))`
+      : '';
 
     const rows = await this.prisma.$queryRawUnsafe<any[]>(
       `SELECT 
@@ -172,8 +203,8 @@ export class RiskScoreController {
          COALESCE(AVG("pedagogyScore"), 0) as avg_pedagogy,
          COALESCE(AVG("attendanceScore"), 0) as avg_attendance
        FROM student_risk_scores
-       WHERE "tenantId" = $1 AND "academicYearId" = $2 AND "quarterId" = $3`,
-      [tenantId, academicYearId, quarterId],
+       WHERE "tenantId" = $1 AND "academicYearId" = $2 AND "quarterId" = $3 ${levelFilter}`,
+      [tenantId, academicYearId, quarterId, ...(levelIds ? [levelIds] : [])],
     );
 
     const r = rows[0] || {};

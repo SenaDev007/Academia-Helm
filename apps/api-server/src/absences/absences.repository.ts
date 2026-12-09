@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
+import { applyLevelScope } from '../common/context/scope-where';
 
 @Injectable()
 export class AbsencesRepository {
@@ -9,15 +10,28 @@ export class AbsencesRepository {
     return this.prisma.absence.create({ data: absenceData });
   }
 
-  async findOne(id: string, tenantId: string): Promise<any | null> {
+  async findOne(id: string, tenantId: string, scope?: any): Promise<any | null> {
+    const where: any = { id, tenantId };
+    applyLevelScope(where, scope);
     return this.prisma.absence.findFirst({
-      where: { id, tenantId },
+      where,
       include: { student: true, class: true },
     });
   }
 
-  async findAll(tenantId: string, studentId?: string, classId?: string, startDate?: Date, endDate?: Date): Promise<any[]> {
+  async findAll(
+    tenantId: string,
+    studentId?: string,
+    classId?: string,
+    startDate?: Date,
+    endDate?: Date,
+    scope?: any,
+  ): Promise<any[]> {
     const where: any = { tenantId };
+    // ⭐ Isolation niveau scolaire : le périmètre du staff (AccessScope) est
+    // appliqué serveur — un directeur/sc secrétaire PRIMARY ne voit que les
+    // absences de son niveau (le promoteur/transverse voit tout, no-op).
+    applyLevelScope(where, scope);
 
     if (studentId) {
       where.studentId = studentId;
@@ -42,17 +56,21 @@ export class AbsencesRepository {
     });
   }
 
-  async update(id: string, tenantId: string, absenceData: any): Promise<any> {
+  async update(id: string, tenantId: string, absenceData: any, scope?: any): Promise<any> {
+    const where: any = { id, tenantId };
+    applyLevelScope(where, scope);
     await this.prisma.absence.updateMany({
-      where: { id, tenantId },
+      where,
       data: absenceData,
     });
-    return this.findOne(id, tenantId);
+    return this.findOne(id, tenantId, scope);
   }
 
-  async delete(id: string, tenantId: string): Promise<void> {
+  async delete(id: string, tenantId: string, scope?: any): Promise<void> {
+    const where: any = { id, tenantId };
+    applyLevelScope(where, scope);
     await this.prisma.absence.deleteMany({
-      where: { id, tenantId },
+      where,
     });
   }
 }

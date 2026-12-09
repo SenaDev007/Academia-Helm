@@ -31,6 +31,16 @@
  */
 
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
+
+/**
+ * ⭐ Isolation niveau scolaire — extrait les levelIds d'un AccessScope restreint
+ * (staff mono/multi-niveau). null = transverse/promoteur/non résolu -> pas de filtre.
+ */
+function scopeLevelIds(scope: any): string[] | null {
+  if (!scope?.resolved || scope?.allLevels) return null;
+  const ids: any = scope?.levelIds;
+  return Array.isArray(ids) && ids.length > 0 ? ids : null;
+}
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../database/prisma.service';
 import { PuppeteerPoolService } from '../common/services/puppeteer-pool.service';
@@ -842,17 +852,23 @@ export class ExamPreparationService {
   // 5. DIRECTION — file d'attente des blocs
   // ===========================================================================
 
-  async getDirectorPendingBlocks(tenantId: string, academicYearId: string, status?: string) {
+  async getDirectorPendingBlocks(tenantId: string, academicYearId: string, status?: string, scope?: any) {
     const statusFilter = status && status !== 'ALL' ? `AND b."status" = $3` : '';
+    // ⭐ Isolation niveau scolaire : périmètre du staff appliqué serveur.
+    const levelIds = scopeLevelIds(scope);
+    const levelFilter = levelIds
+      ? ` AND EXISTS (SELECT 1 FROM classes c3 WHERE c3."id" = b."classId" AND c3."schoolLevelId" = ANY($${statusFilter ? 4 : 3}::text[]))`
+      : '';
     const rows: any = await this.prisma.$queryRawUnsafe(
       `SELECT b.*,
               (SELECT COUNT(*)::int FROM exam_preparation_sheets sh WHERE sh."blockId" = b."id") AS "sheetsCount",
               t."firstName" AS "teacherFirstName", t."lastName" AS "teacherLastName", t."gender" AS "teacherGender"
        FROM exam_preparation_blocks b
        LEFT JOIN teachers t ON t."id" = b."teacherId"
-       WHERE b."tenantId" = $1 AND b."academicYearId" = $2 ${statusFilter}
+       WHERE b."tenantId" = $1 AND b."academicYearId" = $2 ${statusFilter} ${levelFilter}
        ORDER BY (CASE b."status" WHEN 'SUBMITTED' THEN 0 ELSE 1 END), b."submittedAt" DESC NULLS LAST`,
       ...(statusFilter ? [tenantId, academicYearId, status] : [tenantId, academicYearId]),
+      ...(levelIds ? [levelIds] : []),
     ).catch(() => []);
     return rows || [];
   }
@@ -862,7 +878,12 @@ export class ExamPreparationService {
   //    classe → trimestre → mois (pattern catalogue fiches)
   // ===========================================================================
 
-  async getSecretariatEpreuves(tenantId: string, academicYearId: string) {
+  async getSecretariatEpreuves(tenantId: string, academicYearId: string, scope?: any) {
+    // ⭐ Isolation niveau scolaire : périmètre du staff appliqué serveur.
+    const levelIds = scopeLevelIds(scope);
+    const levelFilter = levelIds
+      ? ` AND EXISTS (SELECT 1 FROM classes c3 WHERE c3."id" = b."classId" AND c3."schoolLevelId" = ANY($3::text[]))`
+      : '';
     const rows: any = await this.prisma.$queryRawUnsafe(
       `SELECT b."id", b."title", b."className", b."classId", b."monthLabel", b."trimesterLabel",
               b."examDate", b."status", b."sentToSecretariatAt", b."validatedAt", b."submittedAt",
@@ -873,9 +894,9 @@ export class ExamPreparationService {
        FROM exam_preparation_blocks b
        LEFT JOIN teachers t ON t."id" = b."teacherId"
        WHERE b."tenantId" = $1 AND b."academicYearId" = $2
-         AND b."status" IN ('SENT_TO_SECRETARIAT', 'VALIDATED', 'SUBMITTED')
+         AND b."status" IN ('SENT_TO_SECRETARIAT', 'VALIDATED', 'SUBMITTED') ${levelFilter}
        ORDER BY b."classId" ASC, b."trimesterLabel" ASC, b."monthLabel" ASC, b."examDate" ASC`,
-      tenantId, academicYearId,
+      tenantId, academicYearId, ...(levelIds ? [levelIds] : []),
     ).catch(() => []);
 
     // Hiérarchisation : classe → trimestre → mois → blocs

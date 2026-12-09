@@ -6,6 +6,7 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/auth/role_portal_map.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/helm_palette.dart';
+import 'offline_banner.dart';
 import 'helm_widgets.dart';
 
 /// Shell « liste de modules » — utilisé par les portails Enseignant,
@@ -18,12 +19,18 @@ class ModuleListShell extends ConsumerWidget {
     required this.subtitle,
     required this.modules,
     required this.accent,
+    this.showOfflineBanner = false,
   });
 
   final String portalTitle;
   final String subtitle;
   final List<SimpleModule> modules;
   final Color accent;
+
+  /// ⭐ Parité shells 2026-12-09 : les shells école / parent / enseignant
+  /// affichent le bandeau hors-ligne ; le back-office plateforme l'avait
+  /// manquant. Opt-in pour ne pas impacter les autres usages du shell.
+  final bool showOfflineBanner;
 
   Future<void> _logout(BuildContext context, WidgetRef ref) async {
     final bool? yes = await showDialog<bool>(
@@ -116,6 +123,10 @@ class ModuleListShell extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
+            if (showOfflineBanner) ...<Widget>[
+              const OfflineBanner(),
+              const SizedBox(height: 12),
+            ],
             Row(
               children: <Widget>[
                 Container(

@@ -33,6 +33,7 @@ export class DisciplineController {
   @Get()
   findAll(
     @TenantId() tenantId: string,
+    @CurrentUser() user: any,
     @Query('studentId') studentId?: string,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
@@ -42,6 +43,7 @@ export class DisciplineController {
       studentId,
       startDate ? new Date(startDate) : undefined,
       endDate ? new Date(endDate) : undefined,
+      user?.scope ?? null,
     );
   }
 
@@ -55,13 +57,18 @@ export class DisciplineController {
     @Param('id') id: string,
     @Body() updateDisciplineDto: UpdateDisciplineDto,
     @TenantId() tenantId: string,
+    @CurrentUser() user: any,
   ) {
-    return this.disciplineService.update(id, updateDisciplineDto, tenantId);
+    return this.disciplineService.update(id, updateDisciplineDto, tenantId, user?.scope ?? null);
   }
 
   @Delete(':id')
-  remove(@Param('id') id: string, @TenantId() tenantId: string) {
-    return this.disciplineService.delete(id, tenantId);
+  remove(
+    @Param('id') id: string,
+    @TenantId() tenantId: string,
+    @CurrentUser() user: any,
+  ) {
+    return this.disciplineService.delete(id, tenantId, user?.scope ?? null);
   }
 }
 

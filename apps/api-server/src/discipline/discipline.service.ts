@@ -22,30 +22,36 @@ export class DisciplineService {
     return this.disciplineRepository.create(createData);
   }
 
-  async findAll(tenantId: string, studentId?: string, startDate?: Date, endDate?: Date): Promise<Discipline[]> {
-    return this.disciplineRepository.findAll(tenantId, studentId, startDate, endDate);
+  async findAll(
+    tenantId: string,
+    studentId?: string,
+    startDate?: Date,
+    endDate?: Date,
+    scope?: any,
+  ): Promise<Discipline[]> {
+    return this.disciplineRepository.findAll(tenantId, studentId, startDate, endDate, scope);
   }
 
-  async findOne(id: string, tenantId: string): Promise<Discipline> {
-    const discipline = await this.disciplineRepository.findOne(id, tenantId);
+  async findOne(id: string, tenantId: string, scope?: any): Promise<Discipline> {
+    const discipline = await this.disciplineRepository.findOne(id, tenantId, scope);
     if (!discipline) {
       throw new NotFoundException(`Discipline record with ID ${id} not found`);
     }
     return discipline;
   }
 
-  async update(id: string, updateDisciplineDto: UpdateDisciplineDto, tenantId: string): Promise<Discipline> {
-    await this.findOne(id, tenantId);
+  async update(id: string, updateDisciplineDto: UpdateDisciplineDto, tenantId: string, scope?: any): Promise<Discipline> {
+    await this.findOne(id, tenantId, scope);
     const updateData: any = { ...updateDisciplineDto };
     if (updateDisciplineDto.incidentDate !== undefined) {
       updateData.incidentDate = updateDisciplineDto.incidentDate ? toDate(updateDisciplineDto.incidentDate as any) : null;
     }
-    return this.disciplineRepository.update(id, tenantId, updateData);
+    return this.disciplineRepository.update(id, tenantId, updateData, scope);
   }
 
-  async delete(id: string, tenantId: string): Promise<void> {
-    await this.findOne(id, tenantId);
-    await this.disciplineRepository.delete(id, tenantId);
+  async delete(id: string, tenantId: string, scope?: any): Promise<void> {
+    await this.findOne(id, tenantId, scope);
+    await this.disciplineRepository.delete(id, tenantId, scope);
   }
 }
 

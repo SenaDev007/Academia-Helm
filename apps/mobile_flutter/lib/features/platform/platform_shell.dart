@@ -14,6 +14,7 @@ class PlatformShell extends StatelessWidget {
       portalTitle: 'Back-Office Plateforme',
       subtitle: 'Academia Helm',
       accent: HelmPalette.gold600,
+      showOfflineBanner: true,
       modules: <SimpleModule>[
         SimpleModule("Vue d'ensemble", Icons.dashboard),
         SimpleModule('Écoles / Tenants', Icons.apartment),

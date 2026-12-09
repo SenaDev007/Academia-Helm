@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
+import '../../../shared/widgets/helm_widgets.dart' show FadeSlideIn;
 import 'discipline_repository.dart';
 import 'discipline_sheets.dart';
 import 'discipline_shared.dart';
@@ -183,9 +184,10 @@ class _DisciplineModuleScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        // ── En-tête du module (comme le web) ──
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+        // ── En-tête du module (comme le web) — motion d'entrée ──
+        FadeSlideIn(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
@@ -206,6 +208,7 @@ class _DisciplineModuleScreenState
                     fontSize: 11.5, color: HelmPalette.graphite500),
               ),
             ],
+          ),
           ),
         ),
 

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
+import '../../../shared/widgets/helm_widgets.dart' show FadeSlideIn;
 import 'pedagogy_shared.dart';
 import 'pedagogy_tab_annual_planning.dart';
 import 'pedagogy_tab_dashboard.dart';
@@ -67,8 +68,9 @@ class _PedagogyModuleScreenState extends ConsumerState<PedagogyModuleScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        // ── En-tête du module (comme le web) ──
-        Padding(
+        // ── En-tête du module (comme le web) — motion d'entrée ──
+        FadeSlideIn(
+          child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -91,6 +93,7 @@ class _PedagogyModuleScreenState extends ConsumerState<PedagogyModuleScreen> {
                     fontSize: 11.5, color: HelmPalette.graphite500),
               ),
             ],
+          ),
           ),
         ),
         const SizedBox(height: 12),

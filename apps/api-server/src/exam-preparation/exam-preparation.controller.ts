@@ -41,6 +41,7 @@ import {
 } from '@nestjs/common';
 import { ExamPreparationService } from './exam-preparation.service';
 import { TenantId } from '../common/decorators/tenant-id.decorator';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { TenantGuard } from '../common/guards/tenant.guard';
 
@@ -98,11 +99,12 @@ export class ExamPreparationController {
   @Get('director/pending')
   async getDirectorPending(
     @TenantId() tenantId: string,
+    @CurrentUser() user: any,
     @Query('academicYearId') academicYearId: string,
     @Query('status') status?: string,
   ) {
     if (!academicYearId) throw new BadRequestException('academicYearId est requis');
-    return this.service.getDirectorPendingBlocks(tenantId, academicYearId, status);
+    return this.service.getDirectorPendingBlocks(tenantId, academicYearId, status, user?.scope ?? null);
   }
 
   // ─── SECRÉTARIAT (statique) ───────────────────────────────────────────────
@@ -110,10 +112,11 @@ export class ExamPreparationController {
   @Get('secretariat/epreuves')
   async getSecretariatEpreuves(
     @TenantId() tenantId: string,
+    @CurrentUser() user: any,
     @Query('academicYearId') academicYearId: string,
   ) {
     if (!academicYearId) throw new BadRequestException('academicYearId est requis');
-    return this.service.getSecretariatEpreuves(tenantId, academicYearId);
+    return this.service.getSecretariatEpreuves(tenantId, academicYearId, user?.scope ?? null);
   }
 
   // ─── CATALOGUE (statique) ─────────────────────────────────────────────────

@@ -21,10 +21,12 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { SignatureCanvas } from '@/components/ui/SignatureCanvas';
-import * as settingsService from '@/services/settings.service';
 import {
   Loader2, PenTool, CheckCircle2, Trash2, Info, Save, ShieldCheck,
 } from 'lucide-react';
+
+/** Niveau dirigé (code + libellé) renvoyé par /hr/director-signature. */
+interface DirectorLevel { code: string; name: string }
 
 export default function DirectorSignatureCard() {
   const [savedSignature, setSavedSignature] = useState<string | null>(null);
@@ -33,20 +35,36 @@ export default function DirectorSignatureCard() {
   const [saving, setSaving] = useState(false);
   const [hasDirectorProfile, setHasDirectorProfile] = useState(false);
   const [scopeSource, setScopeSource] = useState<string | null>(null);
-  const [targetLevels, setTargetLevels] = useState<settingsService.DirectorSignatureLevel[]>([]);
+  const [targetLevels, setTargetLevels] = useState<DirectorLevel[]>([]);
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const loadSignature = useCallback(async () => {
     setLoading(true);
     try {
-      const data: any = await settingsService.getDirectorSignature();
-      setSavedSignature(data?.signatureUrl ?? data?.signatureDataUrl ?? null);
-      // ⭐ Visibilité STRICTE — l'API ne renvoie hasDirectorProfile=true que
-      // si des niveaux dirigés ont été résolus (affectation RH → Administration
-      // ou fiche directeur historique). Un promoteur non assigné est masqué.
-      setHasDirectorProfile(data?.hasDirectorProfile === true);
+      // ⭐ UNIFICATION 2026-12-09 (gap G1) : la carte Identité consomme le
+      // MÊME résolveur que l'onglet directeur (/app/director/settings) et le
+      // mobile Flutter — GET/POST/DELETE /hr/director-signature. Avant, un
+      // directeur reconnu par /hr (ex. via staff.schoolLevelId) n'avait PAS la
+      // carte ici alors qu'elle s'affichait ailleurs.
+      const res = await fetch('/api/hr/director-signature', {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      const data = await res.json().catch(() => null);
+      const levels: any[] = Array.isArray(data?.levels) ? data.levels : [];
+      const sig: string | null = data?.signatureDataUrl ?? null;
+      // Visibilité : au moins un niveau dirigé (affectation RH → Administration
+      // ou fiche directeur) ou une signature déjà enregistrée.
+      setHasDirectorProfile(levels.length > 0 || data?.hasFiches === true || !!sig);
       setScopeSource(typeof data?.scopeSource === 'string' ? data.scopeSource : null);
-      setTargetLevels(Array.isArray(data?.targetLevels) ? data.targetLevels : []);
+      setTargetLevels(
+        levels.map((l: any) =>
+          typeof l === 'string'
+            ? { code: l, name: l }
+            : { code: String(l?.code ?? ''), name: String(l?.name ?? l?.code ?? '') },
+        ).filter((l) => l.code || l.name),
+      );
+      setSavedSignature(sig);
     } catch {
       setSavedSignature(null);
       setHasDirectorProfile(false);
@@ -66,17 +84,23 @@ export default function DirectorSignatureCard() {
     setSaving(true);
     setFeedback(null);
     try {
-      const res: any = await settingsService.saveDirectorSignature(drawing);
+      // Le backend résout lui-même les niveaux dirigés du compte connecté.
+      const res = await fetch('/api/hr/director-signature', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ signatureDataUrl: drawing }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        throw new Error(err?.message || "Erreur lors de l'enregistrement.");
+      }
       setSavedSignature(drawing);
       setDrawing(null);
-      const levels: settingsService.DirectorSignatureLevel[] = res?.targetLevels ?? targetLevels;
-      const levelsLabel = levels.length
-        ? levels.map((l) => l.name || l.code).filter(Boolean).join(' et ')
-        : 'vos niveaux dirigés';
+      await loadSignature();
       setFeedback({
         ok: true,
-        msg: res?.message ||
-          `Signature enregistrée — elle sera apposée automatiquement sur les bulletins des élèves ${levelsLabel}.`,
+        msg: `Signature enregistrée — elle sera apposée automatiquement sur les bulletins des élèves ${levelsLabel}.`,
       });
     } catch (e: any) {
       setFeedback({ ok: false, msg: e?.message || "Erreur lors de l'enregistrement." });
@@ -89,7 +113,10 @@ export default function DirectorSignatureCard() {
     setSaving(true);
     setFeedback(null);
     try {
-      await settingsService.deleteDirectorSignature();
+      await fetch('/api/hr/director-signature', {
+        method: 'DELETE',
+        credentials: 'include',
+      });
       setSavedSignature(null);
       setDrawing(null);
       setFeedback({ ok: true, msg: "Signature supprimée — redessinez-la pour réactiver l'apposition automatique." });

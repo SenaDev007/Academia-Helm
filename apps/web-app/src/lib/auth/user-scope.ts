@@ -102,7 +102,12 @@ export function isMonoTrack(scope: UserScope | null): boolean {
  */
 export function canSwitchLocaleForScope(scope: UserScope | null): boolean {
   if (!scope) return true; // scope pas encore chargé → comportement historique
-  return scope.allLevels !== false;
+  // ⭐ FIX 2026-12-09 — cohérent avec le commentaire : un compte est
+  // « switchable » SEULEMENT s'il est transverse (promoteur / plateforme /
+  // filet rétro-compat), c'est-à-dire AUCUNE restriction de niveau ET de
+  // piste. Un staff mono-piste (même couvrant les 3 niveaux) est verrouillé
+  // sur la langue imposée par son profil (scope.locale).
+  return !(scope.allLevels === false || scope.allTracks === false);
 }
 
 /** La seule piste autorisée ('FR' | 'EN') — null si bi-piste/inconnu. */

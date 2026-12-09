@@ -28,6 +28,10 @@ import ProfileDialog from '@/components/profile/ProfileDialog';
 import { useUserProfileStore } from '@/stores/user-profile-store';
 import AcademicYearSelector from './AcademicYearSelector';
 import SchoolLevelSelector from './SchoolLevelSelector';
+// ⭐ 2026-12-09 — le switcher FR/EN revient pour les SEULS comptes transverses
+// (promoteur, plateforme) : LanguageSwitcher retourne null pour un staff
+// mono-piste (I18nContext.canSwitchLocale ← canSwitchLocaleForScope).
+import { LanguageSwitcher } from '@/contexts/I18nContext';
 // ⛔ 2026-09-12 : AcademicTrackSelector RETIRÉ de la topbar — l'utilisateur n'a
 // jamais demandé ces boutons « Piste académique / Francophone / Anglophone ».
 // La locale UI reste pilotée par I18nContext (scope serveur + LanguageSwitcher) ;
@@ -456,6 +460,7 @@ export default function PilotageTopBar({ user, tenant, onMenuClick, mobileDrawer
             <div className="hidden sm:flex items-center space-x-2 md:space-x-3">
               <AcademicYearSelector />
               <SchoolLevelSelector />
+              <LanguageSwitcher />
               {/* ⛔ AcademicTrackSelector retiré (2026-09-12) — boutons jamais demandés,
                   apparition conditionnelle parasite via feature flag BILINGUAL_TRACK */}
             </div>

@@ -33,6 +33,7 @@ export class AbsencesController {
   @Get()
   findAll(
     @TenantId() tenantId: string,
+    @CurrentUser() user: any,
     @Query('studentId') studentId?: string,
     @Query('classId') classId?: string,
     @Query('startDate') startDate?: string,
@@ -44,6 +45,7 @@ export class AbsencesController {
       classId,
       startDate ? new Date(startDate) : undefined,
       endDate ? new Date(endDate) : undefined,
+      user?.scope ?? null,
     );
   }
 
@@ -59,12 +61,22 @@ export class AbsencesController {
     @TenantId() tenantId: string,
     @CurrentUser() user: any,
   ) {
-    return this.absencesService.update(id, updateAbsenceDto, tenantId, user.id);
+    return this.absencesService.update(
+      id,
+      updateAbsenceDto,
+      tenantId,
+      user.id,
+      user?.scope ?? null,
+    );
   }
 
   @Delete(':id')
-  remove(@Param('id') id: string, @TenantId() tenantId: string) {
-    return this.absencesService.delete(id, tenantId);
+  remove(
+    @Param('id') id: string,
+    @TenantId() tenantId: string,
+    @CurrentUser() user: any,
+  ) {
+    return this.absencesService.delete(id, tenantId, user?.scope ?? null);
   }
 }
 

@@ -52,25 +52,38 @@ export class AbsencesService {
     return absence;
   }
 
-  async findAll(tenantId: string, studentId?: string, classId?: string, startDate?: Date, endDate?: Date): Promise<Absence[]> {
-    return this.absencesRepository.findAll(tenantId, studentId, classId, startDate, endDate);
+  async findAll(
+    tenantId: string,
+    studentId?: string,
+    classId?: string,
+    startDate?: Date,
+    endDate?: Date,
+    scope?: any,
+  ): Promise<Absence[]> {
+    return this.absencesRepository.findAll(tenantId, studentId, classId, startDate, endDate, scope);
   }
 
-  async findOne(id: string, tenantId: string): Promise<Absence> {
-    const absence = await this.absencesRepository.findOne(id, tenantId);
+  async findOne(id: string, tenantId: string, scope?: any): Promise<Absence> {
+    const absence = await this.absencesRepository.findOne(id, tenantId, scope);
     if (!absence) {
       throw new NotFoundException(`Absence with ID ${id} not found`);
     }
     return absence;
   }
 
-  async update(id: string, updateAbsenceDto: UpdateAbsenceDto, tenantId: string, justifiedBy?: string): Promise<Absence> {
-    await this.findOne(id, tenantId);
+  async update(
+    id: string,
+    updateAbsenceDto: UpdateAbsenceDto,
+    tenantId: string,
+    justifiedBy?: string,
+    scope?: any,
+  ): Promise<Absence> {
+    await this.findOne(id, tenantId, scope);
     const updateData: any = { ...updateAbsenceDto, justifiedBy };
     if (updateAbsenceDto.date) {
       updateData.date = toDate(updateAbsenceDto.date as any);
     }
-    const updated = await this.absencesRepository.update(id, tenantId, updateData);
+    const updated = await this.absencesRepository.update(id, tenantId, updateData, scope);
 
     // ⭐ V3-4: Si l'absence a été justifiée par le parent/SG, notifier le staff
     if (this.bridge && updated && (updateAbsenceDto as any).isJustified === true) {
@@ -97,8 +110,8 @@ export class AbsencesService {
     return updated;
   }
 
-  async delete(id: string, tenantId: string): Promise<void> {
-    await this.findOne(id, tenantId);
-    await this.absencesRepository.delete(id, tenantId);
+  async delete(id: string, tenantId: string, scope?: any): Promise<void> {
+    await this.findOne(id, tenantId, scope);
+    await this.absencesRepository.delete(id, tenantId, scope);
   }
 }

@@ -191,9 +191,9 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     category: 'UTILITY',
     creditCost: 1,
     bodyText:
-      "Bonjour, {{1}} informe que le bulletin de la période {{2}} de {{3}} est disponible. Téléchargez-le ici : {{4}}. Contact de l'école : {{5}}. Merci.",
+      "Bonjour Monsieur/Madame, {{1}} vous informe que le bulletin de la période {{2}} de {{3}} est disponible. Téléchargez-le ici : {{4}}. Contact de l'école : {{5}}. Merci.",
     bodyVariables: extractVariables(
-      "Bonjour, {{1}} informe que le bulletin de la période {{2}} de {{3}} est disponible. Téléchargez-le ici : {{4}}. Contact de l'école : {{5}}. Merci.",
+      "Bonjour Monsieur/Madame, {{1}} vous informe que le bulletin de la période {{2}} de {{3}} est disponible. Téléchargez-le ici : {{4}}. Contact de l'école : {{5}}. Merci.",
     ),
     variableNames: ['school_name', 'periode', 'eleve', 'lien_bulletin', 'contact_ecole'],
     buttonUrl: 'https://wa.me/{{1}}',
@@ -209,7 +209,7 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
       'bulletin_disponible',
       'fr',
       'UTILITY',
-      "Bonjour, {{1}} informe que le bulletin de la période {{2}} de {{3}} est disponible. Téléchargez-le ici : {{4}}. Contact de l'école : {{5}}. Merci.",
+      "Bonjour Monsieur/Madame, {{1}} vous informe que le bulletin de la période {{2}} de {{3}} est disponible. Téléchargez-le ici : {{4}}. Contact de l'école : {{5}}. Merci.",
       [
         'École Les Étoiles',
         'Trimestre 1',

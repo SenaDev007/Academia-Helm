@@ -1501,7 +1501,7 @@ export class FederisSchoolExamsService {
           const bodyContent = `
             <div style="padding:24px 0;">
               <h2 style="color:#0A2A5E;font-size:22px;margin-bottom:16px;">Relevé de notes — ${escHtml(exam.name)}</h2>
-              <p>Bonjour ${escHtml(entry.parentName ?? 'Parent')},</p>
+              <p>Bonjour Monsieur/Madame,</p>
               <p>Nous mettons à votre disposition le relevé de notes officiel de
               <strong>${escHtml(row.fullName)}</strong> (matricule ${escHtml(row.matricule)})
               pour l'examen <strong>${escHtml(exam.name)}</strong> (${escHtml(exam.code)}).</p>
@@ -1559,7 +1559,7 @@ export class FederisSchoolExamsService {
           const caption = [
             `<b>Relevé de notes — ${escHtml(exam.name)}</b>`,
             ``,
-            `Bonjour ${escHtml(entry.parentName ?? 'Parent')},`,
+            `Bonjour Monsieur/Madame,`,
             `Voici le relevé de notes officiel de ${escHtml(row.fullName)}`,
             `pour l'examen ${escHtml(exam.code)} (${escHtml(exam.name)}).`,
             row.decisionLabel ? `Décision du jury : ${escHtml(row.decisionLabel)}.` : '',

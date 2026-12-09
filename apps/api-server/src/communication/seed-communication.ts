@@ -11,7 +11,7 @@ export async function seedCommunication(prisma: PrismaClient, tenantId: string) 
       category: 'FINANCIAL',
       channel: 'EMAIL',
       subjectFr: 'Rappel de paiement - Scolarité',
-      bodyFr: 'Bonjour {{parentName}}, nous vous rappelons que la prochaine tranche de scolarité pour {{studentName}} est due le {{dueDate}}.',
+      bodyFr: 'Bonjour Monsieur/Madame, nous vous rappelons que la prochaine tranche de scolarité pour {{studentName}} est due le {{dueDate}}.',
       bodyEn: 'Dear {{parentName}}, this is a reminder that the next tuition installment for {{studentName}} is due on {{dueDate}}.',
       variables: ['parentName', 'studentName', 'dueDate']
     },
@@ -39,7 +39,7 @@ export async function seedCommunication(prisma: PrismaClient, tenantId: string) 
       category: 'ADMINISTRATIVE',
       channel: 'EMAIL',
       subjectFr: 'Confirmation d\'inscription - {{studentName}}',
-      bodyFr: 'Bonjour {{parentName}}, l\'inscription de {{studentName}} pour l\'année scolaire {{academicYear}} a été validée avec succès.',
+      bodyFr: 'Bonjour Monsieur/Madame, l\'inscription de {{studentName}} pour l\'année scolaire {{academicYear}} a été validée avec succès.',
       bodyEn: 'Dear {{parentName}}, the admission of {{studentName}} for the academic year {{academicYear}} has been successfully validated.',
       variables: ['parentName', 'studentName', 'academicYear']
     },

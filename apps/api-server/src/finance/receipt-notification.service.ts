@@ -215,7 +215,7 @@ export class ReceiptNotificationService {
    * Génère le message SMS officiel
    */
   private generateSMSMessage(data: any): string {
-    return `ACADEMIA HUB
+    return `ACADEMIA HELM
 
 Paiement reçu pour :
 Élève : ${data.student_name}

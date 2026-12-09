@@ -337,7 +337,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                       top: BorderSide(color: HelmPalette.borderLight),
                       left: BorderSide(
                           width: 3,
-                          color: sel ? const Color(0xFF1D4ED8) : Colors.transparent)),
+                          color: sel ? const HelmPalette.navy700 : Colors.transparent)),
                   color: sel ? const Color(0xFFEFF6FF) : Colors.white,
                 ),
                 child: Row(
@@ -355,7 +355,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                         style: const TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w900,
-                            color: Color(0xFF1D4ED8)),
+                            color: HelmPalette.navy700),
                       ),
                     ),
                     const SizedBox(width: 9),
@@ -431,7 +431,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                       style: const TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w900,
-                          color: Color(0xFF1D4ED8)),
+                          color: HelmPalette.navy700),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -462,7 +462,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                               PedaStatusBadge(
                                 label: t.schoolLevelName!,
                                 bg: const Color(0xFFEFF6FF),
-                                fg: const Color(0xFF1D4ED8),
+                                fg: const HelmPalette.navy700,
                               ),
                             PedaStatusBadge(
                               label: t.status == 'ACTIVE' ? 'Actif' : 'Inactif',
@@ -534,7 +534,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                 value: p == null ? '—' : '${p.maxWeeklyHours}h/sem',
                 icon: Icons.schedule_outlined,
                 bg: const Color(0xFFEFF6FF),
-                fg: const Color(0xFF1D4ED8),
+                fg: const HelmPalette.navy700,
               ),
             ),
             const SizedBox(width: 8),
@@ -702,7 +702,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                           style: const TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w700,
-                              color: Color(0xFF1E40AF)),
+                              color: HelmPalette.navy800),
                         ),
                         const SizedBox(width: 5),
                         InkWell(
@@ -757,7 +757,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                     'automatiquement depuis l\u2019affectation du staff)'
                 : 'Niveau d\u2019affectation : non renseigné',
             bg: const Color(0xFFEFF6FF),
-            fg: const Color(0xFF1E40AF),
+            fg: const HelmPalette.navy800,
           ),
           const SizedBox(height: 8),
           if (p.levelAuths.isEmpty)
@@ -914,7 +914,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                 value: '${_teachers.length}',
                 icon: Icons.people_outline_rounded,
                 bg: const Color(0xFFEFF6FF),
-                fg: const Color(0xFF1D4ED8),
+                fg: const HelmPalette.navy700,
               ),
             ),
             const SizedBox(width: 8),
@@ -1002,7 +1002,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                   style: const TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w900,
-                      color: Color(0xFF1D4ED8)),
+                      color: HelmPalette.navy700),
                 ),
               ),
               const SizedBox(width: 9),
@@ -1913,7 +1913,7 @@ class _PedagogyMultigradeViewState extends ConsumerState<PedagogyMultigradeView>
                           PedaStatusBadge(
                             label: g.language!,
                             bg: const Color(0xFFDBEAFE),
-                            fg: const Color(0xFF1E40AF),
+                            fg: const HelmPalette.navy800,
                           ),
                         ],
                         if (!g.isActive) ...<Widget>[

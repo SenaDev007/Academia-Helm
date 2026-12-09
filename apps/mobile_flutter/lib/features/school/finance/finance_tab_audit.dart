@@ -11,9 +11,11 @@
 //   • Historique audit       → GET /finance/audit-logs?limit=200
 // Les routes BFF web `/api/finance/*` sont des proxy purs vers NestJS : le
 // mobile appelle le NestJS direct (préfixe `/api` déjà porté par la base Dio).
-// Écart noté : les exports PDF/Excel du web sont générés côté client (jsPDF +
-// XLSX via CDN, AUCUN endpoint) → non répliqués sur mobile. Les tableaux
-// larges deviennent des cartes empilées label/valeur.
+// Export : le rapport Excel du web (client-side XLSX) est répliqué en natif
+// via finance_excel_exports.dart (synthèse ORION, anomalies, écarts caisse,
+// transactions suspectes) ; les PDF jsPDF du web n'ont pas d'équivalent
+// endpoint — seul l'Excel est proposé. Les tableaux larges deviennent des
+// cartes empilées label/valeur.
 // ═══════════════════════════════════════════════════════════════════════════
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -21,8 +23,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import 'finance_excel_exports.dart';
 
 // ── Formatage monétaire (identique au web : formatCurrency + « F CFA ») ────
 final NumberFormat _nf = NumberFormat.decimalPattern('fr');
@@ -42,8 +46,8 @@ const Color _kSlate900 = Color(0xFF0F172A);
 const Color _kBlue50 = Color(0xFFEFF6FF);
 const Color _kBlue200 = Color(0xFFBFDBFE);
 const Color _kBlue500 = Color(0xFF3B82F6);
-const Color _kBlue600 = Color(0xFF2563EB);
-const Color _kBlue700 = Color(0xFF1D4ED8);
+const Color _kBlue600 = HelmPalette.navy600;
+const Color _kBlue700 = HelmPalette.navy700;
 const Color _kEmerald50 = Color(0xFFECFDF5);
 const Color _kEmerald200 = Color(0xFFA7F3D0);
 const Color _kEmerald600 = Color(0xFF059669);
@@ -774,47 +778,193 @@ class _FinanceAuditTabState extends ConsumerState<FinanceAuditTab> {
     );
   }
 
-  // ── En-tête (titre + année, comme la toolbar web) ─────────────────────────
+  // ── En-tête (titre + année + export Excel, comme la toolbar web) ──────────
   Widget _buildHeader() {
     return HelmCard(
       padding: const EdgeInsets.all(14),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: _kAmber100,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: _kAmber200),
-            ),
-            child:
-                const Icon(Icons.verified_user, size: 20, color: _kAmber700),
+          Row(
+            children: <Widget>[
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: _kAmber100,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: _kAmber200),
+                ),
+                child:
+                    const Icon(Icons.verified_user, size: 20, color: _kAmber700),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const Text(
+                      'Contrôle & Audit financier',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: _kSlate900,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'Alertes ORION, anomalies, transactions suspectes — '
+                      'année ${_yearLabel()}',
+                      style: const TextStyle(fontSize: 12, color: _kSlate500),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Text(
-                  'Contrôle & Audit financier',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: _kSlate900,
-                  ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _exportingExcel ? null : _exportAuditExcel,
+              icon: _exportingExcel
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: _kAmber700))
+                  : const Icon(Icons.grid_on_outlined,
+                      size: 16, color: _kAmber700),
+              label: const Text(
+                'Exporter Excel',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: _kAmber700,
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  'Alertes ORION, anomalies, transactions suspectes — '
-                  'année ${_yearLabel()}',
-                  style: const TextStyle(fontSize: 12, color: _kSlate500),
-                ),
-              ],
+              ),
+              style: OutlinedButton.styleFrom(
+                backgroundColor: _kAmber50,
+                side: const BorderSide(color: _kAmber200),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+                padding: const EdgeInsets.symmetric(vertical: 10),
+              ),
             ),
           ),
         ],
       ),
     );
+  }
+
+  // ── Export Excel natif (miroir exportAuditReportToExcel web) ─────────────
+  // Comme le web, l'export recharge TOUTES les données audit (anomalies,
+  // suspectes, écarts, clôtures manquées) puis génère les 4 feuilles.
+  bool _exportingExcel = false;
+
+  Future<void> _exportAuditExcel() async {
+    setState(() => _exportingExcel = true);
+    await ExportService.runWithLoader(
+        context, 'Génération du rapport Excel…', 'Fichier partagé.',
+        () async {
+      final String yearId = _yearId ?? '';
+      final List<FinanceAuditAnomaly>? anomalies =
+          await _repo.anomalies(yearId);
+      final FinanceAuditSuspicious? suspicious = await _repo.suspicious(yearId);
+      final List<FinanceAuditMismatch>? mismatches =
+          await _repo.cashMismatches(yearId);
+      final FinanceAuditMissedClosures? missed =
+          await _repo.missedClosures(yearId);
+      if (!mounted) return false;
+      final List<FinanceAuditAnomaly> listAnomalies =
+          anomalies ?? const <FinanceAuditAnomaly>[];
+      final List<FinanceAuditMismatch> listMismatches =
+          mismatches ?? const <FinanceAuditMismatch>[];
+      final FinanceAuditSuspiciousStats stats = suspicious?.stats ??
+          const FinanceAuditSuspiciousStats(
+            reversalCount: 0,
+            reversalTotal: 0,
+            nocturnalCount: 0,
+            highValueCount: 0,
+            highValueTotal: 0,
+          );
+      final FinanceAuditClosureStats closureStats = missed?.stats ??
+          const FinanceAuditClosureStats(
+            totalExpected: 0,
+            totalMissed: 0,
+            totalDone: 0,
+            missRate: 0,
+          );
+      return FinanceExcelExports.auditReport(
+        yearLabel: _yearLabel(),
+        anomalyCount: listAnomalies.length,
+        unresolvedAnomalies: listAnomalies
+            .where((FinanceAuditAnomaly a) => !a.resolved)
+            .length,
+        reversalCount: stats.reversalCount,
+        reversalTotal: stats.reversalTotal,
+        nocturnalCount: stats.nocturnalCount,
+        highValueCount: stats.highValueCount,
+        highValueTotal: stats.highValueTotal,
+        mismatchCount: listMismatches
+            .where((FinanceAuditMismatch m) => m.absEcart > 100)
+            .length,
+        missedRate: closureStats.missRate,
+        missedCount: closureStats.totalMissed,
+        anomalies: listAnomalies
+            .map((FinanceAuditAnomaly a) => (
+                  type: a.typeLabel,
+                  severite: a.severityLabel,
+                  reference: a.referenceLabel,
+                  detecteeLe: _frDate(a.detectedAt),
+                  resolu: a.resolved ? 'Oui' : 'Non',
+                ))
+            .toList(),
+        mismatches: listMismatches
+            .map((FinanceAuditMismatch m) => (
+                  code: m.code.isEmpty ? '—' : m.code,
+                  caisse: m.name.isEmpty ? '—' : m.name,
+                  theorique: m.theoreticalBalance,
+                  declare: m.currentBalance,
+                  ecart: m.ecart,
+                  statut: m.isCritical
+                      ? 'Critique'
+                      : (m.isWarning ? 'À vérifier' : 'OK'),
+                ))
+            .toList(),
+        suspicious: <(DateTime?, String, String, num, String, String, String)>[
+          ...(suspicious?.reversals ?? const <FinanceAuditTx>[])
+              .map((FinanceAuditTx t) => (t.createdAt, t.receiptNumber,
+                  t.studentName, t.amount, t.methodLabel, t.cashierName,
+                  'Annulation')),
+          ...(suspicious?.nocturnal ?? const <FinanceAuditTx>[])
+              .map((FinanceAuditTx t) => (t.createdAt, t.receiptNumber,
+                  t.studentName, t.amount, t.methodLabel, t.cashierName,
+                  'Nocturne (21h–6h)')),
+          ...(suspicious?.highValue ?? const <FinanceAuditTx>[])
+              .map((FinanceAuditTx t) => (t.createdAt, t.receiptNumber,
+                  t.studentName, t.amount, t.methodLabel, t.cashierName,
+                  'Montant élevé')),
+        ]
+            .map(((DateTime?, String, String, num, String, String, String) t) => (
+                  date: DateTime.tryParse(t.$1),
+                  receipt: t.$2,
+                  student: t.$3,
+                  amount: t.$4,
+                  method: t.$5,
+                  cashier: t.$6,
+                  categorie: t.$7,
+                ))
+            .toList(),
+      );
+    });
+    if (mounted) setState(() => _exportingExcel = false);
+  }
+
+  static String _frDate(String iso) {
+    final DateTime? d = DateTime.tryParse(iso);
+    if (d == null) return iso.isEmpty ? '—' : iso;
+    return '${d.day.toString().padLeft(2, '0')}/'
+        '${d.month.toString().padLeft(2, '0')}/${d.year}';
   }
 
   // ── Sous-onglets (chips horizontales scrollables — accent ambre du web) ──

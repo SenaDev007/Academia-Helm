@@ -404,7 +404,7 @@ class _SettingsRolesTabState extends ConsumerState<SettingsRolesTab> {
                             const StatusBadge(
                                 label: 'Système',
                                 bg: Color(0xFFEFF6FF),
-                                fg: Color(0xFF1D4ED8)),
+                                fg: HelmPalette.navy700),
                         ],
                       ),
                     );
@@ -480,7 +480,7 @@ class _SettingsRolesTabState extends ConsumerState<SettingsRolesTab> {
                                   style: const TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w900,
-                                    color: Color(0xFF1D4ED8),
+                                    color: HelmPalette.navy700,
                                   ),
                                 ),
                               ),
@@ -543,7 +543,7 @@ class _SettingsRolesTabState extends ConsumerState<SettingsRolesTab> {
                                         style: const TextStyle(
                                           fontSize: 10,
                                           fontWeight: FontWeight.w800,
-                                          color: Color(0xFF1E40AF),
+                                          color: HelmPalette.navy800,
                                         ),
                                       ),
                                       const SizedBox(width: 4),

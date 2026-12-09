@@ -137,7 +137,7 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
       title: 'Soumettre le dossier',
       message: 'Soumettre ce dossier pour examen ?',
       confirmLabel: 'Soumettre',
-      confirmColor: const Color(0xFF2563EB),
+      confirmColor: const HelmPalette.navy600,
       icon: Icons.send_outlined,
     );
     if (ok) await _run(
@@ -247,7 +247,7 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
           'Soumettre en lot',
           'Soumettre ${ids.length} dossier(s) pour examen ?',
           'Soumettre en lot',
-          const Color(0xFF2563EB)
+          const HelmPalette.navy600
         ),
       'accept' => (
           'Accepter en lot',
@@ -529,7 +529,7 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
         Row(
           children: <Widget>[
             Expanded(child: miniStatNum('Total Demandes', all.length,
-                const Color(0xFF1D4ED8), const Color(0xFFEFF6FF))),
+                const HelmPalette.navy700, const Color(0xFFEFF6FF))),
             const SizedBox(width: 8),
             Expanded(child: miniStatNum('En Attente', enAttente,
                 const Color(0xFF92400E), const Color(0xFFFEF3C7))),
@@ -725,11 +725,11 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
                       style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFF1E3A8A))),
+                          color: HelmPalette.navy900)),
                   PillButton(
                     label: 'Tout désélectionner',
                     compact: true,
-                    color: const Color(0xFF1D4ED8),
+                    color: const HelmPalette.navy700,
                     bg: Colors.white,
                     border: const Color(0xFFBFDBFE),
                     onPressed: () => setState(_selected.clear),
@@ -739,7 +739,7 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
                       label: 'Soumettre en lot',
                       icon: Icons.send_outlined,
                       compact: true,
-                      color: const Color(0xFF1D4ED8),
+                      color: const HelmPalette.navy700,
                       bg: Colors.white,
                       border: const Color(0xFFBFDBFE),
                       onPressed: _busy ? null : () => _batch('submit'),
@@ -1149,7 +1149,7 @@ class _SubTabBtn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: active ? const Color(0xFF2563EB) : Colors.transparent,
+      color: active ? const HelmPalette.navy600 : Colors.transparent,
       borderRadius: BorderRadius.circular(9),
       child: InkWell(
         onTap: onTap,
@@ -1240,7 +1240,7 @@ class _AdmissionRowActions extends StatelessWidget {
           _btn(Icons.edit_outlined, 'Modifier', const Color(0xFFD97706), onEdit),
         if (a.status == 'PENDING')
           _btn(Icons.send_outlined, 'Soumettre pour examen',
-              const Color(0xFF2563EB), onSubmit),
+              const HelmPalette.navy600, onSubmit),
         if (a.status == 'SUBMITTED' || a.status == 'UNDER_REVIEW') ...<Widget>[
           _btn(Icons.check_circle_outline, 'Accepter', const Color(0xFF059669),
               () => onDecide(a.id, true)),
@@ -1638,7 +1638,7 @@ class _AdmissionDetailSheetState extends ConsumerState<_AdmissionDetailSheet> {
                                   children: <Widget>[
                                     const Icon(Icons.insert_drive_file_outlined,
                                         size: 15,
-                                        color: Color(0xFF2563EB)),
+                                        color: HelmPalette.navy600),
                                     const SizedBox(width: 8),
                                     Expanded(
                                       child: Column(
@@ -1841,7 +1841,7 @@ class _AdmissionDetailSheetState extends ConsumerState<_AdmissionDetailSheet> {
                                     _ => Icons.record_voice_over_outlined,
                                   },
                                   size: 16,
-                                  color: const Color(0xFF2563EB)),
+                                  color: const HelmPalette.navy600),
                               const SizedBox(width: 9),
                               Expanded(
                                 child: Column(

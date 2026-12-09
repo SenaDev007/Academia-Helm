@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
@@ -81,7 +82,7 @@ class _HelmLogoState extends State<HelmLogo> with TickerProviderStateMixin {
                         colors: <Color>[
                           Colors.transparent,
                           Colors.transparent,
-                          Color(0xFF1E4FA3),
+                          HelmPalette.blueSite,
                           HelmPalette.goldSite,
                           Colors.transparent,
                         ],
@@ -469,6 +470,146 @@ class ErrorPanel extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Écran de chargement de marque — miroir du `AcademiaLoader` plein écran
+/// web (fond navy, halo or pulsant, anneau rotatif). Utilisé lors de la
+/// connexion à un établissement et des rechargements de session.
+class HelmLoaderScreen extends StatefulWidget {
+  const HelmLoaderScreen({
+    super.key,
+    this.message = 'Connexion à votre établissement…',
+    this.detail,
+  });
+
+  final String message;
+
+  /// Ligne secondaire (nom de l'école, étape en cours…).
+  final String? detail;
+
+  @override
+  State<HelmLoaderScreen> createState() => _HelmLoaderScreenState();
+}
+
+class _HelmLoaderScreenState extends State<HelmLoaderScreen>
+    with TickerProviderStateMixin {
+  late final AnimationController _halo = AnimationController(
+    vsync: this,
+    duration: HelmMotion.pulseLoop,
+  )..repeat(reverse: true);
+  late final AnimationController _ring = AnimationController(
+    vsync: this,
+    duration: HelmMotion.haloLoop,
+  )..repeat();
+  late final AnimationController _dots = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1200),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _halo.dispose();
+    _ring.dispose();
+    _dots.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        statusBarBrightness: Brightness.dark,
+      ),
+      child: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: <Color>[
+              HelmPalette.navyLegacy,
+              HelmPalette.navySite,
+              HelmPalette.navyDeep,
+            ],
+          ),
+        ),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              AnimatedBuilder(
+                animation: Listenable.merge(<Animation<double>>[_halo, _ring]),
+                builder: (BuildContext context, _) {
+                  return Container(
+                    width: 64,
+                    height: 64,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: HelmPalette.goldSite
+                              .withValues(alpha: 0.35 + 0.25 * _halo.value),
+                          blurRadius: 12 + 8 * _halo.value,
+                          spreadRadius: 2,
+                        ),
+                      ],
+                    ),
+                    child: const HelmLogo(size: 64, animated: false),
+                  );
+                },
+              ),
+              const SizedBox(height: 24),
+              Text(
+                widget.message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.2,
+                ),
+              ),
+              if (widget.detail != null && widget.detail!.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 6),
+                Text(
+                  widget.detail!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.6),
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 20),
+              AnimatedBuilder(
+                animation: _dots,
+                builder: (BuildContext context, _) {
+                  final double t = _dots.value;
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: List<Widget>.generate(3, (int i) {
+                      final double phase = (t * 3 - i).clamp(0.0, 1.0);
+                      final double opacity = 0.35 + 0.65 * (1 - (2 * phase - 1).abs());
+                      return Container(
+                        width: 7,
+                        height: 7,
+                        margin: const EdgeInsets.symmetric(horizontal: 4),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: HelmPalette.goldSite.withValues(alpha: opacity),
+                        ),
+                      );
+                    }),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

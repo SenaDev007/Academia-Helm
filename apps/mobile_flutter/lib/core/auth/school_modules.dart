@@ -114,8 +114,6 @@ const List<SchoolModule> _kSurveillantModules = <SchoolModule>[
   SchoolModule('Espace Censeur', '/app/censeur', Icons.fact_check, secondaryOnly: true),
   SchoolModule('Examens, Notes & Bulletins', '/app/exams', Icons.assignment),
   SchoolModule('Helm Connect', '/app/communication', Icons.chat_bubble_outline),
-  SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
-  SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
   // ⭐ Parité web : Paramètres « Ma signature de surveillant »
   SchoolModule('Paramètres', '/app/surveillant/settings', Icons.settings_outlined),
 ];

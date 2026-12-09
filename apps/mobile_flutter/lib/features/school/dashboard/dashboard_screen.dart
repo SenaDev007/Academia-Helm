@@ -211,13 +211,13 @@ class SchoolPilotageDashboard extends ConsumerWidget {
 // Tokens Tailwind utilisés par le dashboard (copie des classes du web)
 // ─────────────────────────────────────────────────────────────────────────────
 class _Tw {
-  static const Color blue600 = Color(0xFF2563EB);
-  static const Color blue700 = Color(0xFF1D4ED8);
+  static const Color blue600 = HelmPalette.navy600;
+  static const Color blue700 = HelmPalette.navy700;
   static const Color blue50 = Color(0xFFEFF6FF);
   static const Color blue100 = Color(0xFFDBEAFE);
   static const Color blue200 = Color(0xFFBFDBFE);
-  static const Color blue900Header = Color(0xFF1E3A8A);
-  static const Color blue800Header = Color(0xFF1E40AF);
+  static const Color blue900Header = HelmPalette.navy900;
+  static const Color blue800Header = HelmPalette.navy800;
   static const Color green600 = Color(0xFF16A34A);
   static const Color green50 = Color(0xFFF0FDF4);
   static const Color emerald700 = Color(0xFF047857);

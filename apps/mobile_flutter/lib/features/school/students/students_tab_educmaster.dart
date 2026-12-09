@@ -1,9 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter/services.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
@@ -21,9 +23,9 @@ import '../../../shared/widgets/helm_widgets.dart';
 //   • GET /students/export/educmaster-excel-secondaire?academicYearId=&className=
 //         (format officiel MEMP « Mes élèves » / Matricule EducMaster)
 //
-// Le web télécharge le blob xlsx côté navigateur ; sur mobile (aucun package
-// fichier autorisé), l'appel est répliqué à l'identique et le lien + le nom de
-// fichier renvoyés par le serveur sont affichés dans une carte + copie.
+// Le web télécharge le blob xlsx côté navigateur ; sur mobile, le même
+// endpoint est appelé avec ResponseType.bytes puis le fichier est partagé via
+// la feuille de partage système (ExportService) — plus aucun « lien copiable ».
 // ═══════════════════════════════════════════════════════════════════════════
 
 class StudentsEducmasterTab extends ConsumerStatefulWidget {
@@ -51,7 +53,6 @@ class _StudentsEducmasterTabState extends ConsumerState<StudentsEducmasterTab> {
   String _syncingLevelId = '';
   bool _syncingSecondaire = false;
   String? _lastExport;
-  final List<_ExportResult> _exports = <_ExportResult>[];
 
   @override
   void initState() {
@@ -121,22 +122,24 @@ class _StudentsEducmasterTabState extends ConsumerState<StudentsEducmasterTab> {
       return;
     }
     setState(() => _syncingLevelId = level.id);
-    final _ExportResult? r = await _repo.exportExcel(
-      academicYearId: _yearId,
-      code: level.code,
-      fallbackFilename: 'Educmaster_${level.code}.xlsx',
-    );
+    await ExportService.runWithLoader(
+        context, 'Génération du fichier Excel…', 'Fichier partagé.', () async {
+      final (Uint8List, String)? res = await _repo.exportExcel(
+        academicYearId: _yearId,
+        code: level.code,
+        fallbackFilename: 'Educmaster_${level.code}.xlsx',
+      );
+      if (res == null) return false;
+      if (!mounted) return false;
+      setState(() => _lastExport = '${level.label} — ${_nowStamp()}');
+      return ExportService.shareBytes(
+        bytes: res.$1,
+        fileName: res.$2,
+        text: 'Export Educmaster ${level.label}',
+      );
+    });
     if (!mounted) return;
     setState(() => _syncingLevelId = '');
-    if (r == null) {
-      _toast('Erreur réseau lors de l\u2019export ${level.label}', ok: false);
-      return;
-    }
-    setState(() {
-      _lastExport = '${level.label} — ${_nowStamp()}';
-      _exports.insert(0, r);
-    });
-    _toast('Export Educmaster ${level.label} généré.');
   }
 
   // ── Export Secondaire (format MEMP « Mes élèves ») ──
@@ -148,22 +151,25 @@ class _StudentsEducmasterTabState extends ConsumerState<StudentsEducmasterTab> {
     }
     if (secondaireClass.isEmpty) return;
     setState(() => _syncingSecondaire = true);
-    final _ExportResult? r = await _repo.exportSecondaireExcel(
-      academicYearId: _yearId,
-      className: secondaireClass,
-      fallbackFilename: 'Educmaster_Secondaire_$secondaireClass.xlsx',
-    );
+    await ExportService.runWithLoader(
+        context, 'Génération du fichier Excel…', 'Fichier partagé.', () async {
+      final (Uint8List, String)? res = await _repo.exportSecondaireExcel(
+        academicYearId: _yearId,
+        className: secondaireClass,
+        fallbackFilename: 'Educmaster_Secondaire_$secondaireClass.xlsx',
+      );
+      if (res == null) return false;
+      if (!mounted) return false;
+      setState(() =>
+          _lastExport = 'Secondaire ($secondaireClass) — ${_nowStamp()}');
+      return ExportService.shareBytes(
+        bytes: res.$1,
+        fileName: res.$2,
+        text: 'Export Educmaster Secondaire ($secondaireClass)',
+      );
+    });
     if (!mounted) return;
     setState(() => _syncingSecondaire = false);
-    if (r == null) {
-      _toast('Erreur réseau lors de l\u2019export Secondaire ($secondaireClass)', ok: false);
-      return;
-    }
-    setState(() {
-      _lastExport = 'Secondaire ($secondaireClass) — ${_nowStamp()}';
-      _exports.insert(0, r);
-    });
-    _toast('Export Educmaster Secondaire ($secondaireClass) généré.');
   }
 
   @override
@@ -268,29 +274,6 @@ class _StudentsEducmasterTabState extends ConsumerState<StudentsEducmasterTab> {
               ),
             ),
           ),
-
-          // ── Fichiers générés (URL exploitables + copie) ──
-          if (_exports.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 14),
-            Row(
-              children: <Widget>[
-                Container(width: 3, height: 14, color: HelmPalette.navy700),
-                const SizedBox(width: 8),
-                const Text(
-                  'Fichiers générés lors de cette session',
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: HelmPalette.navy900),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            ..._exports.map((_ExportResult e) => Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: _ExportResultCard(result: e),
-                )),
-          ],
         ],
       ),
     );
@@ -347,7 +330,7 @@ class _EduHeaderCard extends StatelessWidget {
                     color: const Color(0xFFDBEAFE),
                     borderRadius: BorderRadius.circular(11),
                   ),
-                  child: const Icon(Icons.public, size: 19, color: Color(0xFF2563EB)),
+                  child: const Icon(Icons.public, size: 19, color: HelmPalette.navy600),
                 ),
                 const SizedBox(width: 11),
                 const Expanded(
@@ -520,7 +503,7 @@ class _LevelExportCard extends StatelessWidget {
             gradient: const LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: <Color>[Color(0xFF2563EB), Color(0xFF1D4ED8)],
+              colors: <Color>[HelmPalette.navy600, HelmPalette.navy700],
             ),
             loading: syncing,
             onPressed: disabled ? null : onExport,
@@ -656,7 +639,7 @@ class _SecondaireCardState extends State<_SecondaireCard> {
             children: suggestions.map((String c) {
               final bool active = classNameCtrl.text == c;
               return Material(
-                color: active ? const Color(0xFF2563EB) : Colors.white,
+                color: active ? const HelmPalette.navy600 : Colors.white,
                 borderRadius: BorderRadius.circular(7),
                 child: InkWell(
                   onTap: () {
@@ -669,7 +652,7 @@ class _SecondaireCardState extends State<_SecondaireCard> {
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(7),
                       border: Border.all(
-                        color: active ? const Color(0xFF2563EB) : HelmPalette.borderInput,
+                        color: active ? const HelmPalette.navy600 : HelmPalette.borderInput,
                       ),
                     ),
                     child: Text(
@@ -700,7 +683,7 @@ class _SecondaireCardState extends State<_SecondaireCard> {
                 const Text(
                   'Important',
                   style: TextStyle(
-                      fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFF1E40AF)),
+                      fontSize: 11.5, fontWeight: FontWeight.w800, color: HelmPalette.navy800),
                 ),
                 const SizedBox(height: 3),
                 const Text(
@@ -708,7 +691,7 @@ class _SecondaireCardState extends State<_SecondaireCard> {
                   'Le numéro Educmaster doit être saisi lors de l\u2019inscription de l\u2019élève '
                   '(Étape 1 : Identité → champ « Numéro Educmaster »).',
                   style: TextStyle(
-                      fontSize: 10.5, height: 1.45, color: Color(0xFF1D4ED8)),
+                      fontSize: 10.5, height: 1.45, color: HelmPalette.navy700),
                 ),
               ],
             ),
@@ -767,98 +750,6 @@ class _ExportButton extends StatelessWidget {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Carte résultat d'export — URL + nom de fichier + copie (Clipboard)
-// ═══════════════════════════════════════════════════════════════════════════
-class _ExportResultCard extends StatelessWidget {
-  const _ExportResultCard({required this.result});
-
-  final _ExportResult result;
-
-  @override
-  Widget build(BuildContext context) {
-    return HelmCard(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE8F5E9),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(Icons.check_circle, size: 16, color: Color(0xFF217346)),
-              ),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      result.filename,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: HelmPalette.graphite900),
-                    ),
-                    Text(
-                      result.requestUrl,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 9.5, fontFamily: 'monospace', color: HelmPalette.graphite500),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Material(
-                color: const Color(0xFFEFF6FF),
-                borderRadius: BorderRadius.circular(9),
-                child: InkWell(
-                  onTap: () async {
-                    await Clipboard.setData(
-                        ClipboardData(text: '${result.requestUrl}\n${result.filename}'));
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                      content: Text('Lien de l\u2019export copié.'),
-                      backgroundColor: HelmPalette.emeraldDeep,
-                    ));
-                  },
-                  borderRadius: BorderRadius.circular(9),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Icon(Icons.copy, size: 12, color: Color(0xFF1D4ED8)),
-                        SizedBox(width: 5),
-                        Text(
-                          'Copier',
-                          style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF1D4ED8)),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
 // Repository privé — mêmes helpers _getRaw/_get/_clean que students_repository
 // + GET binaires (ResponseMode.bytes) pour les exports Excel.
 // ═══════════════════════════════════════════════════════════════════════════
@@ -890,7 +781,7 @@ class _EducmasterRepository {
   }
 
   // GET /students/export/educmaster-excel?academicYearId=&code= — Excel binaire.
-  Future<_ExportResult?> exportExcel({
+  Future<(Uint8List, String)?> exportExcel({
     required String academicYearId,
     required String code,
     required String fallbackFilename,
@@ -902,7 +793,7 @@ class _EducmasterRepository {
       );
 
   // GET /students/export/educmaster-excel-secondaire?academicYearId=&className=
-  Future<_ExportResult?> exportSecondaireExcel({
+  Future<(Uint8List, String)?> exportSecondaireExcel({
     required String academicYearId,
     required String className,
     required String fallbackFilename,
@@ -935,9 +826,9 @@ class _EducmasterRepository {
     return 'Une erreur inattendue est survenue.';
   }
 
-  /// GET binaire répliquant le fetch blob du web — renvoie le chemin appelé +
-  /// le nom de fichier du header Content-Disposition (fallback générique).
-  Future<_ExportResult?> _export(
+  /// GET binaire répliquant le fetch blob du web — renvoie les octets du
+  /// fichier + le nom du Content-Disposition (fallback générique).
+  Future<(Uint8List, String)?> _export(
     String path, {
     required Map<String, dynamic> query,
     required String fallbackFilename,
@@ -948,25 +839,14 @@ class _EducmasterRepository {
         queryParameters: _clean(query),
         options: Options(responseType: ResponseType.bytes),
       );
-      String filename = fallbackFilename;
-      final String? disposition = res.headers.value('content-disposition');
-      if (disposition != null) {
-        final RegExp regex = RegExp(
-            'filename\\*?=(?:UTF-8\'\')?"?([^";]+)"?',
-            caseSensitive: false);
-        final RegExpMatch? match = regex.firstMatch(disposition);
-        if (match != null) {
-          try {
-            filename = Uri.decodeComponent(match.group(1)!);
-          } catch (_) {
-            filename = match.group(1)!;
-          }
-        }
-      }
-      final Uri uri = res.requestOptions.uri;
-      return _ExportResult(requestUrl: uri.toString(), filename: filename);
+      final List<int>? data = res.data;
+      if (data == null || data.isEmpty) return null;
+      return (
+        Uint8List.fromList(data),
+        ExportService.fileNameFromHeaders(res.headers, fallbackFilename),
+      );
     } catch (_) {
-      return null; // échec silencieux → toast géré par l'UI
+      return null; // échec silencieux → loader géré par l'UI
     }
   }
 
@@ -1026,13 +906,6 @@ class _EduLevel {
         label: _s(json['label'] ?? json['name']) ?? '',
         isActive: json['isActive'] != false,
       );
-}
-
-/// Résultat d'un export — lien exact appelé + nom de fichier serveur.
-class _ExportResult {
-  final String requestUrl;
-  final String filename;
-  const _ExportResult({required this.requestUrl, required this.filename});
 }
 
 // ── Helpers de parsing (copies locales) ──

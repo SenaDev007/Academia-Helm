@@ -1,11 +1,14 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter/services.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import 'students_pdf_exports.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet « Certificats de Scolarité » — réplique 1:1 du web
@@ -18,9 +21,9 @@ import '../../../shared/widgets/helm_widgets.dart';
 //   • GET /settings/identity — directeur + identité de l'établissement
 //
 // NB : sur le web, le PDF du certificat est généré CÔTÉ CLIENT (jsPDF) à partir
-// de ces données — aucun endpoint serveur n'existe. Sur mobile (aucun package
-// PDF autorisé), l'action « Certificat » assemble les mêmes lignes officielles
-// dans un aperçu + copie presse-papiers.
+// de ces données — aucun endpoint serveur n'existe. Sur mobile, le même
+// document est produit en NATIF (package:pdf — même texte officiel) via
+// students_pdf_exports.dart puis partagé (feuille de partage système).
 // ═══════════════════════════════════════════════════════════════════════════
 
 class StudentsCertificatesTab extends ConsumerStatefulWidget {
@@ -185,7 +188,7 @@ class _StudentsCertificatesTabState
                     color: const Color(0xFFEFF6FF),
                     borderRadius: BorderRadius.circular(11),
                   ),
-                  child: const Icon(Icons.workspace_premium, size: 19, color: Color(0xFF2563EB)),
+                  child: const Icon(Icons.workspace_premium, size: 19, color: HelmPalette.navy600),
                 ),
                 const SizedBox(width: 11),
                 Expanded(
@@ -318,7 +321,7 @@ class _StudentsCertificatesTabState
                         const SizedBox(width: 8),
                         // Bouton d'action (bleu-600 du web)
                         Material(
-                          color: const Color(0xFF2563EB),
+                          color: const HelmPalette.navy600,
                           borderRadius: BorderRadius.circular(10),
                           child: InkWell(
                             onTap: () => _openCertificate(s),
@@ -491,6 +494,31 @@ class _CertificateSheet extends StatelessWidget {
     return b.toString();
   }
 
+  /// Génère le certificat de scolarité en PDF natif (miroir jsPDF du web) et
+  /// ouvre la feuille de partage système.
+  void _generatePdf(BuildContext context) {
+    final String schoolName = (identity?.schoolName.isNotEmpty ?? false)
+        ? identity!.schoolName
+        : (tenantName.isNotEmpty ? tenantName : 'Établissement');
+    ExportService.runWithLoader(
+        context, 'Génération du certificat…', 'Fichier partagé.', () async {
+      return StudentsPdfExports.shareCertificatScolarite(
+        studentName:
+            '${student.lastName} ${student.firstName}'.trim(),
+        placeOfBirth: student.placeOfBirth,
+        dateOfBirth: _formatDateFR(student.dateOfBirth),
+        matricule: student.matricule.isNotEmpty
+            ? student.matricule
+            : student.studentCode,
+        className: student.className,
+        enrollmentDate: _formatDateFR(student.enrollmentDate),
+        schoolName: schoolName,
+        directorName: identity?.directorName ?? '',
+        city: identity?.city ?? '',
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final String content = _buildContent();
@@ -514,7 +542,7 @@ class _CertificateSheet extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(20, 14, 12, 12),
                 child: Row(
                   children: <Widget>[
-                    const Icon(Icons.workspace_premium, size: 18, color: Color(0xFF2563EB)),
+                    const Icon(Icons.workspace_premium, size: 18, color: HelmPalette.navy600),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(
@@ -569,20 +597,15 @@ class _CertificateSheet extends StatelessWidget {
                       ),
                       const SizedBox(height: 14),
                       GradientButton(
-                        label: 'Copier le contenu du certificat',
-                        icon: Icons.copy,
-                        onPressed: () async {
-                          await Clipboard.setData(ClipboardData(text: content));
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                            content: Text('Contenu du certificat copié.'),
-                            backgroundColor: HelmPalette.emeraldDeep,
-                          ));
-                        },
+                        label: 'Générer le PDF',
+                        icon: Icons.picture_as_pdf_outlined,
+                        onPressed: () => _generatePdf(context),
                       ),
                       const SizedBox(height: 8),
                       const Text(
-                        'Le PDF officiel (en-tête école + logo + cachet) est généré par le portail web.',
+                        'Le PDF officiel (texte réglementaire exact du modèle '
+                        'jsPDF du web) est généré sur l\'appareil puis partagé '
+                        'via la feuille système (WhatsApp, e-mail, Enregistrer).',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                             fontSize: 9.5,

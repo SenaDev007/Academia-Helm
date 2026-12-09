@@ -251,7 +251,7 @@ export class BulletinDeliveryService {
         const bodyContent = `
           <div style="padding:24px 0;">
             <h2 style="color:#0A2A5E;font-size:22px;margin-bottom:16px;">📄 Bulletin de ${escHtml(params.periodName)}</h2>
-            <p>Bonjour ${escHtml(parent.name)},</p>
+            <p>Bonjour Monsieur/Madame,</p>
             <p>Nous vous informons que le bulletin de <strong>${escHtml(params.studentName)}</strong>${meta.className ? `, élève en <strong>${escHtml(meta.className)}</strong>` : ''},
             pour la période <strong>${escHtml(params.periodName)}</strong>, est désormais disponible.</p>
             ${statsLine ? `<p style="background:#F1F5F9;border-radius:8px;padding:12px 16px;">${statsLine}</p>` : ''}
@@ -327,7 +327,7 @@ export class BulletinDeliveryService {
         const caption = [
           `📄 <b>Bulletin — ${escHtml(params.periodName)}</b>`,
           ``,
-          `Bonjour ${escHtml(parent.name)},`,
+          `Bonjour Monsieur/Madame,`,
           `Voici le bulletin de <b>${escHtml(params.studentName)}</b>${meta.className ? ` (${escHtml(meta.className)})` : ''} pour ${escHtml(params.periodName)}.`,
           ...(statsTxt ? [`<i>${statsTxt}</i>`] : []),
           ``,
@@ -364,7 +364,7 @@ export class BulletinDeliveryService {
               content: [
                 `📄 <b>Bulletin — ${escHtml(params.periodName)}</b>`,
                 ``,
-                `Bonjour ${escHtml(parent.name)},`,
+                `Bonjour Monsieur/Madame,`,
                 `Le bulletin de <b>${escHtml(params.studentName)}</b> pour ${escHtml(params.periodName)} est disponible dans votre espace parent.`,
                 ...(statsTxt ? [`<i>${statsTxt}</i>`] : []),
                 ``,

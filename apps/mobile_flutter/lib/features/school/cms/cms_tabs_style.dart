@@ -314,7 +314,7 @@ class _CmsThemesTabState extends ConsumerState<CmsThemesTab> {
                       style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFF1D4ED8),
+                        color: HelmPalette.navy700,
                       ),
                     ),
                     const SizedBox(height: 3),
@@ -1079,7 +1079,7 @@ class _ThemeCard extends StatelessWidget {
                   ),
                   if (current)
                     const Icon(Icons.check_circle,
-                        size: 13, color: Color(0xFF1D4ED8)),
+                        size: 13, color: HelmPalette.navy700),
                 ],
               ),
               Text(

@@ -1,17 +1,47 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
+import { AccessScope } from '../common/context/access-scope.service';
 
 @Injectable()
 export class ClassesRepository {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * ⭐ ISOLATION PAR NIVEAU — périmètre serveur (AccessScopeService).
+   *    - scope absent / non résolu / allLevels (promoteur, plateforme) → aucun
+   *      filtre additionnel (comportement transverse inchangé) ;
+   *    - compte restreint (staff/affectations RH/rôle suffixé) → les classes
+   *      hors périmètre sont INVISIBLES, même sans header x-school-level-id
+   *      (cas natif Flutter, appels BFF, anciens clients) ;
+   *    - le filtre explicite (header/query) ne peut qu'AFFINER dans le
+   *      périmètre — AccessScopeGuard renvoie déjà 403 hors périmètre.
+   */
+  private scopeLevelFilter(
+    scope?: AccessScope | null,
+    schoolLevelId?: string,
+  ): Record<string, unknown> | null {
+    const explicit =
+      schoolLevelId && schoolLevelId !== 'ALL' ? schoolLevelId : null;
+    if (explicit) return { schoolLevelId: explicit };
+    if (!scope || !scope.resolved || scope.allLevels) return null;
+    if (!scope.levelIds || scope.levelIds.length === 0) {
+      // Périmètre résolu mais vide : compte sans niveau autorisé → rien.
+      return { schoolLevelId: '__NO_LEVEL_IN_SCOPE__' };
+    }
+    return { schoolLevelId: { in: scope.levelIds } };
+  }
+
   async create(classData: any): Promise<any> {
     return this.prisma.class.create({ data: classData });
   }
 
-  async findOne(id: string, tenantId: string, schoolLevelId: string): Promise<any | null> {
+  async findOne(id: string, tenantId: string, schoolLevelId: string, scope?: AccessScope | null): Promise<any | null> {
     return this.prisma.class.findFirst({
-      where: { id, tenantId, schoolLevelId },
+      where: {
+        id,
+        tenantId,
+        ...(this.scopeLevelFilter(scope, schoolLevelId) ?? {}),
+      },
       include: { academicYear: true },
     });
   }
@@ -21,6 +51,7 @@ export class ClassesRepository {
     schoolLevelId: string,
     pagination: { skip: number; take: number },
     academicYearId?: string,
+    scope?: AccessScope | null,
   ): Promise<any[]> {
     const where: any = {
       tenantId,
@@ -55,10 +86,10 @@ export class ClassesRepository {
       },
     };
 
-    // 'ALL' ou absent → ne pas filtrer par niveau (retourner toutes les classes)
-    if (schoolLevelId && schoolLevelId !== 'ALL') {
-      where.schoolLevelId = schoolLevelId;
-    }
+    // 'ALL' ou absent → ne pas filtrer par niveau explicite — MAIS le périmètre
+    // serveur (scope) s'applique quand même pour les comptes restreints.
+    const levelFilter = this.scopeLevelFilter(scope, schoolLevelId);
+    if (levelFilter) Object.assign(where, levelFilter);
 
     if (academicYearId) {
       where.academicYearId = academicYearId;
@@ -119,6 +150,7 @@ export class ClassesRepository {
     tenantId: string,
     schoolLevelId: string,
     academicYearId?: string,
+    scope?: AccessScope | null,
   ): Promise<number> {
     const where: any = {
       tenantId,
@@ -130,9 +162,8 @@ export class ClassesRepository {
         { officialClassId: null },
       ],
     };
-    if (schoolLevelId && schoolLevelId !== 'ALL') {
-      where.schoolLevelId = schoolLevelId;
-    }
+    const levelFilter = this.scopeLevelFilter(scope, schoolLevelId);
+    if (levelFilter) Object.assign(where, levelFilter);
     if (academicYearId) {
       where.academicYearId = academicYearId;
     }

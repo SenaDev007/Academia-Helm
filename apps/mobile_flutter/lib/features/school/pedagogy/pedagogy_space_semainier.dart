@@ -228,7 +228,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
   Widget _statusBadge(String status) {
     const Map<String, (String, Color, Color)> m = <String, (String, Color, Color)>{
       'PENDING': ('En attente', Color(0xFFF1F5F9), Color(0xFF64748B)),
-      'SIGNED': ('Signé', Color(0xFFDBEAFE), Color(0xFF1E40AF)),
+      'SIGNED': ('Signé', Color(0xFFDBEAFE), HelmPalette.navy800),
       'SUBMITTED': ('Soumis', Color(0xFFFEF3C7), Color(0xFFB45309)),
       'VALIDATED': ('Validé', Color(0xFFDCFCE7), Color(0xFF166534)),
       'REJECTED': ('Rejeté', Color(0xFFFFF1F2), Color(0xFF9F1239)),
@@ -330,7 +330,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
                       value: '${data['studentPresenceRate'] ?? '—'}',
                       icon: Icons.school_outlined,
                       bg: const Color(0xFFEFF6FF),
-                      fg: const Color(0xFF1D4ED8),
+                      fg: const HelmPalette.navy700,
                     ),
                   ),
                   const SizedBox(width: 6),
@@ -491,7 +491,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
                       value: '${data['staffPresenceRate'] ?? '—'}',
                       icon: Icons.co_present_outlined,
                       bg: const Color(0xFFEFF6FF),
-                      fg: const Color(0xFF1D4ED8),
+                      fg: const HelmPalette.navy700,
                     ),
                   ),
                   const SizedBox(width: 6),
@@ -738,7 +738,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
                     color: mine
-                        ? const Color(0xFF1D4ED8).withValues(alpha: 0.4)
+                        ? const HelmPalette.navy700.withValues(alpha: 0.4)
                         : HelmPalette.borderLight),
               ),
               child: Row(

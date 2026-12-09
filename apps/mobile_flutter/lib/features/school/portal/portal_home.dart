@@ -49,7 +49,7 @@ class PortalHomeScreen extends ConsumerWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
             gradient: const LinearGradient(
-              colors: <Color>[Color(0xFF1D4ED8), Color(0xFF172554)],
+              colors: <Color>[HelmPalette.navy700, HelmPalette.navy900],
             ),
           ),
           child: Column(

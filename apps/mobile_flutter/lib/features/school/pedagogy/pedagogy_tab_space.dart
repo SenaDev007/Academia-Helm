@@ -193,7 +193,7 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
               PedaStatusBadge(
                 label: '${_classes.length} ${en ? 'assigned class(es)' : 'classe(s) assignée(s)'}',
                 bg: const Color(0xFFEFF6FF),
-                fg: const Color(0xFF1D4ED8),
+                fg: const HelmPalette.navy700,
               ),
             ],
           ),
@@ -236,7 +236,7 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
                   borderRadius: BorderRadius.circular(11),
                 ),
                 child: const Icon(Icons.groups_outlined,
-                    size: 18, color: Color(0xFF1D4ED8)),
+                    size: 18, color: HelmPalette.navy700),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -287,7 +287,7 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
                   PedaStatusBadge(
                     label: '+${c.subjects.length - 4}',
                     bg: const Color(0xFFEFF6FF),
-                    fg: const Color(0xFF1D4ED8),
+                    fg: const HelmPalette.navy700,
                   ),
               ],
             ),
@@ -655,7 +655,7 @@ class _PedagogyAttendanceViewState extends ConsumerState<PedagogyAttendanceView>
   Widget _saveBadge() {
     if (_saveState == 'saving') {
       return const PedaStatusBadge(
-          label: 'Enregistrement…', bg: Color(0xFFDBEAFE), fg: Color(0xFF1E40AF));
+          label: 'Enregistrement…', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800);
     }
     if (_saveState.startsWith('saved:')) {
       return PedaStatusBadge(
@@ -999,7 +999,7 @@ class _PedagogyCahierTexteViewState extends ConsumerState<PedagogyCahierTexteVie
                           : const Color(0xFFDBEAFE),
                       fg: entries.isEmpty
                           ? const Color(0xFF64748B)
-                          : const Color(0xFF1E40AF),
+                          : const HelmPalette.navy800,
                     ),
                   ],
                 ),
@@ -1083,7 +1083,7 @@ class _PedagogyCahierTexteViewState extends ConsumerState<PedagogyCahierTexteVie
           Text(
             '⏰ ${e.startTime ?? '—'} → ${e.endTime ?? '—'} · ${e.subjectName ?? 'Générale'}',
             style: const TextStyle(
-                fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF1D4ED8)),
+                fontSize: 10, fontWeight: FontWeight.w700, color: HelmPalette.navy700),
           ),
           if (e.content != null && e.content!.isNotEmpty) ...<Widget>[
             const SizedBox(height: 6),
@@ -1136,7 +1136,7 @@ class _PedagogyCahierTexteViewState extends ConsumerState<PedagogyCahierTexteVie
                     style: const TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w900,
-                        color: Color(0xFF1D4ED8)),
+                        color: HelmPalette.navy700),
                   ),
                   const SizedBox(height: 4),
                   ...byDate[k]!.map(_entryCard),
@@ -1427,7 +1427,7 @@ class _PedagogyTeacherMaterialsViewState
                   value: '${_assignments.where((PedaMaterialAssign a) => a.returnStatus == 'SUBMITTED').length}',
                   icon: Icons.send_outlined,
                   bg: const Color(0xFFDBEAFE),
-                  fg: const Color(0xFF1E40AF),
+                  fg: const HelmPalette.navy800,
                 ),
               ),
               const SizedBox(width: 6),
@@ -1447,7 +1447,7 @@ class _PedagogyTeacherMaterialsViewState
                   value: '${_assignments.length}',
                   icon: Icons.inventory_2_outlined,
                   bg: const Color(0xFFEFF6FF),
-                  fg: const Color(0xFF1D4ED8),
+                  fg: const HelmPalette.navy700,
                 ),
               ),
             ],
@@ -1624,7 +1624,7 @@ class _PedagogyTeacherMaterialsViewState
   Widget _returnStatusBadge(String status) {
     const Map<String, (String, Color, Color)> m = <String, (String, Color, Color)>{
       'PENDING': ('À compléter', Color(0xFFFEF3C7), Color(0xFFB45309)),
-      'SUBMITTED': ('Soumis à la direction', Color(0xFFDBEAFE), Color(0xFF1E40AF)),
+      'SUBMITTED': ('Soumis à la direction', Color(0xFFDBEAFE), HelmPalette.navy800),
       'VALIDATED': ('Validé par la direction', Color(0xFFDCFCE7), Color(0xFF166534)),
       'REJECTED': ('Refusé — à corriger', Color(0xFFFFF1F2), Color(0xFF9F1239)),
     };

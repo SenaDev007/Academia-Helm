@@ -642,9 +642,12 @@ export default function StudentFamiliesContent() {
         ? `229${rawPhone}`
         : rawPhone;
     const credentials = result?.credentials;
+    // ⭐ 2026-12-09 — Formule polie « Bonjour Monsieur/Madame » (exigence
+    //    promoteur, cohérente avec les reçus finance et les bulletins) :
+    //    plus de nom brut du tuteur dans la salutation.
     const message = credentials
       ? [
-          `Bonjour ${sg.guardian.firstName || ''} ${sg.guardian.lastName || ''}`.trim() + ',',
+          `Bonjour Monsieur/Madame,`,
           ``,
           `Votre compte parent est actif. Voici vos identifiants :`,
           ``,

@@ -42,4 +42,45 @@ class HelmMotion {
       },
     );
   }
+
+  /// Page GoRouter avec la même transition que [fadeSlide] — à brancher
+  /// dans `pageBuilder` de chaque route (`HelmMotion.fadeSlidePage(page)`).
+  static CustomTransitionPage<T> fadeSlidePage<T>(Widget page) {
+    return CustomTransitionPage<T>(
+      child: page,
+      transitionDuration: const Duration(milliseconds: 280),
+      reverseTransitionDuration: const Duration(milliseconds: 220),
+      transitionsBuilder: (_, animation, __, child) {
+        final CurvedAnimation curved =
+            CurvedAnimation(parent: animation, curve: Curves.easeOut);
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.015),
+              end: Offset.zero,
+            ).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+
+  /// Builder standard d'un [AnimatedSwitcher] (bascule de module / d'onglet) :
+  /// fondu + glissement vertical 10 px, durée [normal].
+  static Widget switcherTransition(Widget child, Animation<double> animation) {
+    final CurvedAnimation curved =
+        CurvedAnimation(parent: animation, curve: Curves.easeOut);
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0, 0.012),
+          end: Offset.zero,
+        ).animate(curved),
+        child: child,
+      ),
+    );
+  }
 }

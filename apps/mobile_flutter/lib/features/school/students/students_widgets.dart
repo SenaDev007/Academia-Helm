@@ -45,7 +45,7 @@ const Map<String, ({String label, Color bg, Color fg})> kEnrollmentBadges =
   'ACTIVE': (label: 'Inscrit', bg: Color(0xFFDCFCE7), fg: Color(0xFF166534)),
   'VALIDATED': (label: 'Validé', bg: Color(0xFFDCFCE7), fg: Color(0xFF166534)),
   'ADMITTED': (label: 'Admis', bg: Color(0xFFFEF3C7), fg: Color(0xFF92400E)),
-  'PRE_REGISTERED': (label: 'Pré-inscrit', bg: Color(0xFFDBEAFE), fg: Color(0xFF1E40AF)),
+  'PRE_REGISTERED': (label: 'Pré-inscrit', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
   'RE_ENROLLED': (label: 'Réinscrit', bg: Color(0xFFE0E7FF), fg: Color(0xFF3730A3)),
   'PROMOTED': (label: 'Promu', bg: Color(0xFFDCFCE7), fg: Color(0xFF166534)),
   'PENDING': (label: 'En attente', bg: Color(0xFFFFEDD5), fg: Color(0xFF9A3412)),
@@ -59,7 +59,7 @@ const Map<String, ({String label, Color bg, Color fg})> kEnrollmentBadges =
 const Map<String, ({String label, Color bg, Color fg})> kAdmissionBadges =
     <String, ({String label, Color bg, Color fg})>{
   'PENDING': (label: 'Brouillon', bg: Color(0xFFF1F5F9), fg: Color(0xFF475569)),
-  'SUBMITTED': (label: 'Soumis', bg: Color(0xFFDBEAFE), fg: Color(0xFF1E40AF)),
+  'SUBMITTED': (label: 'Soumis', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
   'UNDER_REVIEW': (label: 'En examen', bg: Color(0xFFFEF3C7), fg: Color(0xFF92400E)),
   'ACCEPTED': (label: 'Accepté', bg: Color(0xFFDCFCE7), fg: Color(0xFF166534)),
   'REJECTED': (label: 'Refusé', bg: Color(0xFFFFE4E6), fg: Color(0xFF9F1239)),
@@ -455,7 +455,7 @@ class SolidButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.icon,
-    this.color = const Color(0xFF2563EB),
+    this.color = const HelmPalette.navy600,
     this.isLoading = false,
     this.height = 44,
   });
@@ -552,7 +552,7 @@ class HelmField extends StatelessWidget {
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(10),
-              borderSide: const BorderSide(color: Color(0xFF2563EB), width: 1.4),
+              borderSide: const BorderSide(color: HelmPalette.navy600, width: 1.4),
             ),
             disabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(10),
@@ -795,7 +795,7 @@ class FilterChip2 extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: active ? const Color(0xFF2563EB) : Colors.white,
+      color: active ? const HelmPalette.navy600 : Colors.white,
       borderRadius: BorderRadius.circular(9),
       child: InkWell(
         onTap: onTap,
@@ -806,7 +806,7 @@ class FilterChip2 extends StatelessWidget {
             borderRadius: BorderRadius.circular(9),
             border: Border.all(
               color: active
-                  ? const Color(0xFF2563EB)
+                  ? const HelmPalette.navy600
                   : HelmPalette.borderLight,
             ),
           ),

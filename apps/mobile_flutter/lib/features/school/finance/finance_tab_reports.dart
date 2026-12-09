@@ -13,13 +13,15 @@
 // Export comptable      → GET /finance/exports/compta/{fec|ohada|csv}
 // Les routes BFF web `/api/finance/*` sont des proxy purs vers NestJS : le
 // mobile appelle le NestJS direct (préfixe `/api` déjà porté par la base Dio).
-// Écarts notés : exports PDF/Excel du web générés côté client (jsPDF + XLSX
-// chargés via CDN, AUCUN endpoint) → non répliqués sur mobile ; l'export
-// comptable (seul export passant par un endpoint) est répliqué à l'identique :
-// même appel, puis lien du fichier affiché dans une feuille + copie Clipboard.
+// Exports : l'export comptable (FEC/OHADA/CSV) est téléchargé puis partagé
+// (feuille système) ; les exports Excel côté client du web (Bilan périodique,
+// Journal de caisse, État des arriérés) sont répliqués en natif via
+// finance_excel_exports.dart.
 // La courbe et le camembert recharts sont remplacés par des barres/jauges
 // Containers animés (sans package), les tableaux larges par cartes empilées.
 // ═══════════════════════════════════════════════════════════════════════════
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -28,9 +30,11 @@ import 'package:intl/intl.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import 'finance_excel_exports.dart';
 
 // ── Formatage monétaire (identique au web : formatCurrency + « F CFA ») ────
 final NumberFormat _nf = NumberFormat.decimalPattern('fr');
@@ -63,9 +67,9 @@ const Color _kBlue100 = Color(0xFFDBEAFE);
 const Color _kBlue200 = Color(0xFFBFDBFE);
 const Color _kBlue300 = Color(0xFF93C5FD);
 const Color _kBlue500 = Color(0xFF3B82F6);
-const Color _kBlue600 = Color(0xFF2563EB);
-const Color _kBlue700 = Color(0xFF1D4ED8);
-const Color _kBlue800 = Color(0xFF1E40AF);
+const Color _kBlue600 = HelmPalette.navy600;
+const Color _kBlue700 = HelmPalette.navy700;
+const Color _kBlue800 = HelmPalette.navy800;
 const Color _kEmerald50 = Color(0xFFECFDF5);
 const Color _kEmerald100 = Color(0xFFD1FAE5);
 const Color _kEmerald200 = Color(0xFFA7F3D0);
@@ -694,10 +698,9 @@ class _Repo {
   }
 
   /// Export comptable FEC / OHADA / CSV (web : fetch
-  /// /api/finance/exports/compta/{format}) — même appel ; le web télécharge
-  /// le binaire, le mobile vérifie la réponse puis affiche/copie le lien.
-  /// Retourne l'URL absolue du fichier en cas de succès.
-  Future<String> exportCompta({
+  /// /api/finance/exports/compta/{format}) — renvoie les octets du fichier +
+  /// le nom du Content-Disposition (téléchargement réel + partage mobile).
+  Future<(Uint8List, String)?> exportCompta({
     required String format,
     required String dateFrom,
     required String dateTo,
@@ -710,14 +713,22 @@ class _Repo {
     };
     final String path = '/finance/exports/compta/$format';
     try {
-      await _dio.get<dynamic>(
+      final Response<List<int>> res = await _dio.get<List<int>>(
         path,
         queryParameters: query,
         options: Options(responseType: ResponseType.bytes),
       );
-      final String base = _dio.options.baseUrl;
-      final String qs = Uri(queryParameters: query).query;
-      return '$base$path?$qs';
+      final List<int>? data = res.data;
+      if (data == null || data.isEmpty) return null;
+      final String fallback = format == 'fec'
+          ? 'FEC_${dateFrom}_${dateTo}.txt'
+          : (format == 'ohada'
+              ? 'OHADA_${dateFrom}_${dateTo}.csv'
+              : 'Export_compta_${dateFrom}_${dateTo}.csv');
+      return (
+        Uint8List.fromList(data),
+        ExportService.fileNameFromHeaders(res.headers, fallback),
+      );
     } on DioException catch (e) {
       throw ApiException.fromDio(e);
     }
@@ -989,16 +1000,29 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
     }
     setState(() => _exporting = format);
     try {
-      final String link = await _repo.exportCompta(
+      final (Uint8List, String)? res = await _repo.exportCompta(
         format: format,
         dateFrom: _dateFrom,
         dateTo: _dateTo,
         academicYearId: _yearId!,
       );
       if (!mounted) return;
-      _toast('Export comptable généré',
-          detail: 'Format ${_comptaLabel(format)} — le lien du fichier est prêt.');
-      _showExportLink(link, format);
+      if (res == null) {
+        _toast('Erreur export comptable',
+            detail: 'Le fichier est vide ou indisponible.', error: true);
+        return;
+      }
+      final bool ok = await ExportService.shareBytes(
+        bytes: res.$1,
+        fileName: res.$2,
+        text: 'Export comptable ${_comptaLabel(format)}',
+      );
+      if (!mounted) return;
+      _toast(
+        ok ? 'Export comptable partagé' : 'Partage impossible',
+        detail: 'Format ${_comptaLabel(format)} — ${res.$2}',
+        error: !ok,
+      );
     } on ApiException catch (e) {
       if (mounted) _toast('Erreur export comptable', detail: e.message, error: true);
     } catch (_) {
@@ -1022,90 +1046,109 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
     }
   }
 
-  /// Affiche le lien retourné par l'endpoint d'export + bouton de copie
-  /// (le web télécharge le fichier ; sur mobile on copie le lien).
-  void _showExportLink(String link, String format) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (BuildContext ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Container(
-                    padding: const EdgeInsets.all(9),
-                    decoration: BoxDecoration(
-                      color: _kViolet100,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(Icons.calculate,
-                        size: 18, color: _kViolet700),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'Export ${_comptaLabel(format)} prêt',
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w800,
-                        color: _kSlate900,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(ctx).pop(),
-                    icon: const Icon(Icons.close, size: 20),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              const Text(
-                'Le web télécharge ce fichier directement. Sur mobile, copiez '
-                'le lien ci-dessous pour le récupérer (session requise).',
-                style: TextStyle(fontSize: 11.5, color: _kSlate500, height: 1.4),
-              ),
-              const SizedBox(height: 10),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: _kSlate50,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: _kSlate200),
-                ),
-                child: SelectableText(
-                  link,
-                  style: const TextStyle(fontSize: 10.5, color: _kSlate700),
-                ),
-              ),
-              const SizedBox(height: 14),
-                SizedBox(
-                  width: double.infinity,
-                  child: GradientButton(
-                    label: 'Copier le lien',
-                    icon: Icons.copy,
-                    height: 44,
-                    onPressed: () async {
-                      await Clipboard.setData(ClipboardData(text: link));
-                      if (!mounted) return;
-                      Navigator.of(context).pop();
-                      _toast('Lien copié dans le presse-papiers.');
-                    },
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
+  // ── Export Excel natif du sous-onglet courant (miroir reports-exports.ts) ─
+  Future<void> _exportSubTabExcel() async {
+    switch (_subTab) {
+      case 'bilan':
+        final FinanceReportsBilan? b = _bilan;
+        if (b == null) {
+          _toast('Aucune donnée', detail: 'Chargez le bilan périodique avant '
+              'de lancer l\u2019export.', error: true);
+          return;
+        }
+        await ExportService.runWithLoader(
+            context, 'Génération du classeur Excel…', 'Fichier partagé.',
+            () async {
+          final String periode =
+              'Du ${_shortDate(_dateFrom)} au ${_shortDate(_dateTo)}'
+              '${_dateFrom.isEmpty && _dateTo.isEmpty ? 'Année en cours' : ''}';
+          return FinanceExcelExports.bilanPeriodique(
+            totalEncaissement: b.kpi.totalEncaissement,
+            totalDepenses: b.kpi.totalDepenses,
+            soldeNet: b.kpi.soldeNet,
+            parClasse: b.parClasse
+                .map((FinanceReportsBilanRow r) => (
+                      label: r.label,
+                      total: r.total,
+                      count: r.count,
+                    ))
+                .toList(),
+            parCategorie: b.parCategorie
+                .map((FinanceReportsBilanRow r) => (
+                      label: r.label,
+                      total: r.total,
+                      count: r.count,
+                    ))
+                .toList(),
+            periode: periode,
+          );
+        });
+        break;
+      case 'journal':
+        final FinanceReportsJournal? j = _journal;
+        if (j == null || j.rows.isEmpty) {
+          _toast('Aucune donnée',
+              detail: 'Chargez le journal de caisse avant de lancer '
+                  'l\u2019export.', error: true);
+          return;
+        }
+        await ExportService.runWithLoader(
+            context, 'Génération du classeur Excel…', 'Fichier partagé.',
+            () async {
+          final String periode =
+              'Du ${_shortDate(_dateFrom)} au ${_shortDate(_dateTo)}'
+              '${_dateFrom.isEmpty && _dateTo.isEmpty ? 'Année en cours' : ''}';
+          return FinanceExcelExports.cashJournal(
+            rows: j.rows
+                .map((FinanceReportsJournalRow r) => (
+                      date: DateTime.tryParse(r.createdAt),
+                      receipt: r.receiptNumber,
+                      student: r.studentName,
+                      classe: r.className,
+                      caisse: r.cashRegister,
+                      amount: r.amount,
+                      type: r.type,
+                      method: _kMethodLabels[r.paymentMethod] ?? r.paymentMethod,
+                      cashier: r.cashierName,
+                    ))
+                .toList(),
+            totalIn: j.totals.totalIn,
+            totalOut: j.totals.totalOut,
+            netBalance: j.totals.netBalance,
+            periode: periode,
+          );
+        });
+        break;
+      case 'arrieres':
+        final List<FinanceReportsArrear> list = _filteredArrears;
+        if (list.isEmpty) {
+          _toast('Aucune donnée', detail: 'Aucun arriéré à exporter.', error: true);
+          return;
+        }
+        await ExportService.runWithLoader(
+            context, 'Génération du classeur Excel…', 'Fichier partagé.',
+            () async {
+          return FinanceExcelExports.arrears(
+            rows: list
+                .map((FinanceReportsArrear a) => (
+                      student: a.studentName,
+                      classe: a.className,
+                      annee: a.yearLabel,
+                      due: a.totalDue,
+                      paid: a.totalPaid,
+                      balance: a.balanceDue,
+                      level: a.level,
+                      status: a.status,
+                    ))
+                .toList(),
+          );
+        });
+        break;
+      default:
+        _toast('Export Excel',
+            detail: 'Le comparatif ne dispose pas d\u2019export Excel '
+                '(comme sur le portail web).');
+    }
   }
 
   // ═════════════════════════════════════════════════════════════════════════
@@ -1379,6 +1422,33 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
                         color: _kViolet700,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+              if (_subTab == 'bilan' || _subTab == 'journal' ||
+                  _subTab == 'arrieres') ...<Widget>[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _exportSubTabExcel,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      side: BorderSide(
+                          color: _kEmerald600.withValues(alpha: 0.4)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    icon: const Icon(Icons.grid_on_outlined,
+                        size: 16, color: _kEmerald700),
+                    label: const Text(
+                      'Exporter Excel',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: _kEmerald700,
                       ),
                     ),
                   ),

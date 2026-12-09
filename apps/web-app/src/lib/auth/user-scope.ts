@@ -90,6 +90,21 @@ export function isMonoTrack(scope: UserScope | null): boolean {
   return Array.isArray(scope.trackCodes) && scope.trackCodes.length === 1;
 }
 
+/**
+ * ⭐ 2026-12-09 (exigence promoteur) — LE SWITCHER FR/EN NE CONCERNE QUE LES
+ * COMPTES TRANSVERSES. Un staff d'école (directeur, secrétaire, comptable,
+ * enseignant, surveillant…) ne change JAMAIS la langue UI :
+ *   - piste francophone → français uniquement ;
+ *   - piste anglophone → anglais uniquement ;
+ *   - la locale est imposée par son profil (scope.locale, résolu serveur).
+ * Seuls les comptes transverses (promoteur, plateforme, et le filet
+ * rétro-compat sans périmètre) conservent le toggle FR/EN.
+ */
+export function canSwitchLocaleForScope(scope: UserScope | null): boolean {
+  if (!scope) return true; // scope pas encore chargé → comportement historique
+  return scope.allLevels !== false;
+}
+
 /** La seule piste autorisée ('FR' | 'EN') — null si bi-piste/inconnu. */
 export function getOnlyTrack(scope: UserScope | null): 'FR' | 'EN' | null {
   if (!isMonoTrack(scope)) return null;

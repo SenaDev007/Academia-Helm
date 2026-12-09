@@ -256,7 +256,7 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
           color: sel ? const Color(0xFFEFF6FF) : Colors.white,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-              color: sel ? const Color(0xFF1D4ED8) : HelmPalette.borderLight),
+              color: sel ? const HelmPalette.navy700 : HelmPalette.borderLight),
         ),
         child: Row(
           children: <Widget>[
@@ -496,7 +496,7 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
             style: const TextStyle(
                 fontSize: 10.5,
                 fontWeight: FontWeight.w700,
-                color: Color(0xFF1D4ED8)),
+                color: HelmPalette.navy700),
           ),
         ],
       ),
@@ -608,7 +608,7 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
             style: const TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w900,
-                color: Color(0xFF1E40AF)),
+                color: HelmPalette.navy800),
           ),
           const SizedBox(height: 4),
           Text(
@@ -616,7 +616,7 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
             'autres sections (ex. 6ème B) peuvent avoir un autre professeur '
             'principal.',
             style: const TextStyle(
-                fontSize: 10, color: Color(0xFF1D4ED8)),
+                fontSize: 10, color: HelmPalette.navy700),
           ),
           const SizedBox(height: 8),
           Row(
@@ -834,7 +834,7 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
                                       style: const TextStyle(
                                           fontSize: 11,
                                           fontWeight: FontWeight.w900,
-                                          color: Color(0xFF1D4ED8)),
+                                          color: HelmPalette.navy700),
                                     ),
                                   ),
                                   const SizedBox(width: 9),

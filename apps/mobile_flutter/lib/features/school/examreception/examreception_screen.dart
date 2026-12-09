@@ -18,7 +18,7 @@ import 'examreception_repository.dart';
 const Map<String, ({String label, Color bg, Color fg})> kBlockStatus =
     <String, ({String label, Color bg, Color fg})>{
   'DRAFT': (label: 'Brouillon', bg: Color(0xFFF1F5F9), fg: Color(0xFF475569)),
-  'SUBMITTED': (label: 'Transmis à la direction', bg: Color(0xFFEFF6FF), fg: Color(0xFF1D4ED8)),
+  'SUBMITTED': (label: 'Transmis à la direction', bg: Color(0xFFEFF6FF), fg: HelmPalette.navy700),
   'VALIDATED': (label: 'Validé par la direction', bg: Color(0xFFECFDF5), fg: Color(0xFF059669)),
   'REJECTED': (label: 'Rejeté par la direction', bg: Color(0xFFFFF1F2), fg: Color(0xFFDC2626)),
   'SENT_TO_SECRETARIAT': (label: 'Envoyé au secrétariat', bg: Color(0xFFF5F3FF), fg: Color(0xFF6D28D9)),
@@ -354,7 +354,7 @@ class _BlockCard extends StatelessWidget {
                   child: Row(
                     children: <Widget>[
                       const Icon(Icons.description_outlined,
-                          size: 13, color: Color(0xFF2563EB)),
+                          size: 13, color: HelmPalette.navy600),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
@@ -368,7 +368,7 @@ class _BlockCard extends StatelessWidget {
                         ),
                       ),
                       const Icon(Icons.download_outlined,
-                          size: 13, color: Color(0xFF2563EB)),
+                          size: 13, color: HelmPalette.navy600),
                     ],
                   ),
                 ),

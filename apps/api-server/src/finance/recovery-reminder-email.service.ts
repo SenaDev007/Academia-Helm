@@ -265,7 +265,7 @@ export class RecoveryReminderEmailService {
             <td style="padding:28px 24px;">
 
               <p style="margin:0 0 16px;font-size:14px;color:#475569;line-height:1.6;">
-                Bonjour <strong>${guardianName}</strong>,
+                Bonjour Monsieur/Madame,
               </p>
 
               <p style="margin:0 0 20px;font-size:14px;color:#475569;line-height:1.6;">

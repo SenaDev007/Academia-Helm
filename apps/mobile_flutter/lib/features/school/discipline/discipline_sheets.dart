@@ -997,7 +997,7 @@ class _ConductSettingsSheetState extends State<ConductSettingsSheet> {
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w600,
-              color: Color(0xFF1D4ED8),
+              color: HelmPalette.navy700,
               height: 1.45,
             ),
           ),

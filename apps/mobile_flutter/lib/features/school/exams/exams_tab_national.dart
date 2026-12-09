@@ -24,7 +24,7 @@ import 'exams_shared.dart';
 
 const Map<String, ({String label, IconData icon, Color color})> kNationalExamTypes =
     <String, ({String label, IconData icon, Color color})>{
-  'CEP': (label: 'CEP', icon: Icons.school, color: Color(0xFF1D4ED8)),
+  'CEP': (label: 'CEP', icon: Icons.school, color: HelmPalette.navy700),
   'BEPC': (label: 'BEPC', icon: Icons.menu_book, color: Color(0xFF047857)),
   'BAC': (label: 'Baccalauréat', icon: Icons.workspace_premium, color: Color(0xFFB45309)),
   'CAP': (label: 'CAP', icon: Icons.construction, color: Color(0xFF9333EA)),
@@ -481,7 +481,7 @@ class _ExamsNationalTabState extends ConsumerState<ExamsNationalTab> {
                       value: '${_students.length}',
                       icon: Icons.groups,
                       bg: const Color(0xFFEFF6FF),
-                      fg: const Color(0xFF1D4ED8),
+                      fg: const HelmPalette.navy700,
                     ),
                   ),
                   const SizedBox(width: 8),

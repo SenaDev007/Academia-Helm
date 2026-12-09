@@ -38,6 +38,10 @@ class HelmPalette {
   static const Color emeraldDeep = Color(0xFF16A34A);
   static const Color amber = Color(0xFFF59E0B);
 
+  /// Texte or foncé (badges « année scolaire », badges « À venir ») —
+  /// dérivé du gold-600, utilisé partout sur fond gold 13 %.
+  static const Color goldText = Color(0xFF9A6E00);
+
   // ── Site public / portails (palette « Helm exclusive ») ──
   static const Color navySite = Color(0xFF0B2F73);
   static const Color blueSite = Color(0xFF1D4FA5);
@@ -107,4 +111,32 @@ class HelmPalette {
     final int? parsed = int.tryParse(value, radix: 16);
     return parsed == null ? fallback : Color(parsed);
   }
+}
+
+/// Rayons officiels de l'app mobile — tokens uniques pour tous les écrans
+/// (reprennent la logique web : inputs doux, cartes arrondies, sheets très
+/// arrondis, pills pleins). TOUT nouveau code doit passer par ces tokens.
+class HelmRadius {
+  HelmRadius._();
+
+  /// Puces, mini-badges, segments internes d'une carte.
+  static const double chip = 8;
+
+  /// Champs de saisie, boutons compacts, tuiles de liste.
+  static const double field = 12;
+
+  /// Boutons CTA (hauteur 48), entrées larges.
+  static const double button = 12;
+
+  /// Cartes standard (HelmCard), panneaux, tableaux.
+  static const double card = 14;
+
+  /// Dialogues et menus.
+  static const double dialog = 16;
+
+  /// Bottom sheets plein écran partiel.
+  static const double sheet = 20;
+
+  /// Pills entièrement arrondies (badges ronds, avatars de statut).
+  static const double pill = 999;
 }

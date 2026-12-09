@@ -342,7 +342,7 @@ class _DashboardTab extends StatelessWidget {
                       style: const TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFF2563EB))),
+                          color: HelmPalette.navy600)),
                 ],
               ),
             ),

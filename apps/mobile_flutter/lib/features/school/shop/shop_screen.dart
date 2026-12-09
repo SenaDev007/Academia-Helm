@@ -273,7 +273,7 @@ class _Dashboard extends StatelessWidget {
                 value: '${s.totalSalesMonth}',
                 subtitle: 'transactions',
                 icon: Icons.shopping_cart_outlined,
-                color: const Color(0xFF2563EB)),
+                color: const HelmPalette.navy600),
             ShopStatCard(
                 title: 'Commandes en attente',
                 value: '${s.totalOrders}',
@@ -478,7 +478,7 @@ class _ProductTile extends StatelessWidget {
               borderRadius: BorderRadius.circular(10),
             ),
             child: const Icon(Icons.inventory_2_outlined,
-                size: 17, color: Color(0xFF2563EB)),
+                size: 17, color: HelmPalette.navy600),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -535,7 +535,7 @@ class _ProductTile extends StatelessWidget {
 const Map<String, ({String label, Color bg, Color fg})> kShopOrderBadges =
     <String, ({String label, Color bg, Color fg})>{
   'PENDING': (label: 'En attente', bg: Color(0xFFFEF3C7), fg: Color(0xFF92400E)),
-  'PREPARING': (label: 'En préparation', bg: Color(0xFFDBEAFE), fg: Color(0xFF1E40AF)),
+  'PREPARING': (label: 'En préparation', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
   'READY': (label: 'Prête', bg: Color(0xFFEDE9FE), fg: Color(0xFF5B21B6)),
   'DELIVERED': (label: 'Livrée', bg: Color(0xFFDCFCE7), fg: Color(0xFF166534)),
   'COMPLETED': (label: 'Terminée', bg: Color(0xFFDCFCE7), fg: Color(0xFF166534)),

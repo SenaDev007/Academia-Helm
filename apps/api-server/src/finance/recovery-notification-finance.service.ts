@@ -334,7 +334,7 @@ export class RecoveryNotificationFinanceService {
           <!-- Body -->
           <div style="padding: 32px;">
             <p style="margin: 0 0 16px; font-size: 15px; color: #1e293b;">
-              Bonjour${params.parentName ? ` ${params.parentName}` : ''},
+              Bonjour Monsieur/Madame,
             </p>
             <p style="margin: 0 0 16px; font-size: 14px; color: #475569; line-height: 1.6;">
               Nous vous contactons concernant ${contextLabel} de votre enfant
@@ -460,7 +460,7 @@ export class RecoveryNotificationFinanceService {
       : '';
 
     const message = `${levelConfig.emoji} ${levelConfig.waTitle}\n\n` +
-      `Bonjour${params.parentName ? ` ${params.parentName}` : ''},\n\n` +
+      `Bonjour Monsieur/Madame,\n\n` +
       `${levelConfig.waBody}\n\n` +
       `${yearPart}` +
       `👤 Élève : ${params.studentName}${classPart}\n` +

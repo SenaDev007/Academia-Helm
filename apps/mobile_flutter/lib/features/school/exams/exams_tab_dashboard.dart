@@ -263,7 +263,7 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
       counts[code] = (counts[code] ?? 0) + 1;
     }
     const List<Color> palette = <Color>[
-      Color(0xFF1D4ED8),
+      HelmPalette.navy700,
       Color(0xFF10B981),
       Color(0xFFF59E0B),
       Color(0xFF8B5CF6),
@@ -335,7 +335,7 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
                               value: _kNum.format(_kpi?['totalEvaluations'] ?? _totalEvals),
                               icon: Icons.calendar_month,
                               bg: const Color(0xFFEFF6FF),
-                              fg: const Color(0xFF1D4ED8),
+                              fg: const HelmPalette.navy700,
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -467,7 +467,7 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
                   style: const TextStyle(
                     fontSize: 9.5,
                     fontWeight: FontWeight.w900,
-                    color: Color(0xFF1D4ED8),
+                    color: HelmPalette.navy700,
                   ),
                 ),
               ),
@@ -739,7 +739,7 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
             icon: Icons.post_add_outlined,
             title: 'Créer une évaluation',
             subtitle: 'Planifier une nouvelle évaluation',
-            color: const Color(0xFF1D4ED8),
+            color: const HelmPalette.navy700,
             bg: const Color(0xFFEFF6FF),
             onTap: () => widget.onNavigate?.call('evaluations'),
           ),
@@ -832,7 +832,7 @@ class _LevelChip extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 9,
                     fontWeight: FontWeight.w900,
-                    color: active ? Colors.white : const Color(0xFF1D4ED8),
+                    color: active ? Colors.white : const HelmPalette.navy700,
                   ),
                 ),
               ),
@@ -867,7 +867,7 @@ class _NoticeBox extends StatelessWidget {
           Icon(
             error ? Icons.error_outline : Icons.info_outline,
             size: 16,
-            color: error ? const Color(0xFF991B1B) : const Color(0xFF1E40AF),
+            color: error ? const Color(0xFF991B1B) : const HelmPalette.navy800,
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -875,7 +875,7 @@ class _NoticeBox extends StatelessWidget {
               text,
               style: TextStyle(
                 fontSize: 11.5,
-                color: error ? const Color(0xFF991B1B) : const Color(0xFF1E40AF),
+                color: error ? const Color(0xFF991B1B) : const HelmPalette.navy800,
                 height: 1.45,
               ),
             ),

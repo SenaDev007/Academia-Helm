@@ -132,7 +132,7 @@ class SettingsNotice extends StatelessWidget {
           Icon(
             error ? Icons.error_outline : Icons.info_outline,
             size: 16,
-            color: error ? const Color(0xFF991B1B) : const Color(0xFF1E40AF),
+            color: error ? const Color(0xFF991B1B) : const HelmPalette.navy800,
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -140,7 +140,7 @@ class SettingsNotice extends StatelessWidget {
               text,
               style: TextStyle(
                 fontSize: 11.5,
-                color: error ? const Color(0xFF991B1B) : const Color(0xFF1E40AF),
+                color: error ? const Color(0xFF991B1B) : const HelmPalette.navy800,
                 height: 1.45,
               ),
             ),

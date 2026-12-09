@@ -1,11 +1,16 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
+
+import '../../../core/api/api_exception.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Repository du module Personnel, RH & Paie — appelle les MÊMES endpoints
 // NestJS que le web (`hr/overview`, `hr/staff`, `hr/contracts`,
 // `hr/leaves`, `hr/attendance`, `hr/allowances`, `hr/payroll`, `hr/cnss`,
-// `hr/recruitment`, `staff-admin-assignments`).
-// Échec silencieux par appel (section vide), comme le web.
+// `hr/recruitment`, `hr/taxes`, `staff-admin-assignments`).
+// Échec silencieux en LECTURE (section vide), comme le web ; erreur
+// explicite (ApiException — message FR prêt à afficher) en ÉCRITURE.
 // ═══════════════════════════════════════════════════════════════════════════
 
 /// Snapshot du tableau de bord RH (miroir hr-kpi.service — HROverview.tsx).
@@ -68,6 +73,14 @@ class HrStaff {
   final num? salary;
   final String? hireDate;
   final String? statutContractuel;
+  final String? contractType;
+  final String? contractId;
+  final String? contractStatus;
+  final String? terminationType;
+  final String? cnssNumber;
+  final String? gender;
+  final String? address;
+  final String? nationality;
 
   const HrStaff({
     required this.id,
@@ -83,25 +96,235 @@ class HrStaff {
     this.salary,
     this.hireDate,
     this.statutContractuel,
+    this.contractType,
+    this.contractId,
+    this.contractStatus,
+    this.terminationType,
+    this.cnssNumber,
+    this.gender,
+    this.address,
+    this.nationality,
   });
 
-  factory HrStaff.fromJson(Map<String, dynamic> json) => HrStaff(
-        id: _s(json['id']) ?? '',
-        firstName: _s(json['firstName']) ?? '',
-        lastName: _s(json['lastName']) ?? '',
-        position: _s(json['position']),
-        department: _s(json['department']),
-        roleType: _s(json['roleType']) ?? 'TEACHER',
-        status: _s(json['status']) ?? 'ACTIVE',
-        employeeNumber: _s(json['employeeNumber']),
-        phone: _s(json['phone']),
-        email: _s(json['email']),
-        salary: json['salary'] == null ? null : _n(json['salary']),
-        hireDate: _s(json['hireDate']),
-        statutContractuel: _s(json['statutContractuel']),
-      );
+  factory HrStaff.fromJson(Map<String, dynamic> json) {
+    final List<Map<String, dynamic>> contracts = _asMapList(json['contracts']);
+    final Map<String, dynamic> contract =
+        contracts.isNotEmpty ? contracts.first : const <String, dynamic>{};
+    return HrStaff(
+      id: _s(json['id']) ?? '',
+      firstName: _s(json['firstName']) ?? '',
+      lastName: _s(json['lastName']) ?? '',
+      position: _s(json['position']),
+      department: _s(json['department']),
+      roleType: _s(json['roleType']) ?? 'TEACHER',
+      status: _s(json['status']) ?? 'ACTIVE',
+      employeeNumber: _s(json['tenantMatricule'] ?? json['employeeNumber']),
+      phone: _s(json['phone']),
+      email: _s(json['email']),
+      salary: json['salary'] == null ? null : _n(json['salary']),
+      hireDate: _s(json['hireDate']),
+      statutContractuel: _s(json['statutContractuel']),
+      contractType: _s(contract['contractType'] ?? json['contractType']),
+      contractId: _s(contract['id']),
+      contractStatus: _s(contract['status']),
+      terminationType: _s(json['terminationType']),
+      cnssNumber: _s(json['cnssNumber']),
+      gender: _s(json['gender']),
+      address: _s(json['address']),
+      nationality: _s(json['nationality']),
+    );
+  }
 
   String get fullName => '$firstName $lastName'.trim();
+}
+
+/// Contrat de travail (GET /hr/contracts — miroir ContractsWorkspace).
+class HrContract {
+  final String id;
+  final String? staffId;
+  final String? staffName;
+  final String? contractType;
+  final String status;
+  final String? startDate;
+  final String? endDate;
+  final num? baseSalary;
+  final String? statutContractuel;
+
+  const HrContract({
+    required this.id,
+    this.staffId,
+    this.staffName,
+    this.contractType,
+    required this.status,
+    this.startDate,
+    this.endDate,
+    this.baseSalary,
+    this.statutContractuel,
+  });
+
+  factory HrContract.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> staff =
+        json['staff'] is Map<String, dynamic> ? json['staff'] as Map<String, dynamic> : const {};
+    return HrContract(
+      id: _s(json['id']) ?? '',
+      staffId: _s(staff['id'] ?? json['staffId']),
+      staffName: _s(staff['fullName'] ??
+          '${staff['firstName'] ?? ''} ${staff['lastName'] ?? ''}'.trim()),
+      contractType: _s(json['contractType']),
+      status: _s(json['status']) ?? 'PENDING',
+      startDate: _s(json['startDate']),
+      endDate: _s(json['endDate']),
+      baseSalary: json['baseSalary'] == null ? null : _n(json['baseSalary']),
+      statutContractuel: _s(json['statutContractuel']),
+    );
+  }
+}
+
+/// Ligne de paie d'un salarié dans une période (GET /hr/payroll/periods/:id).
+class HrPayrollItem {
+  final String id;
+  final String? staffId;
+  final String? staffName;
+  final String? position;
+  final String status;
+  final num netSalary;
+  final num grossSalary;
+  final String? matricule;
+
+  const HrPayrollItem({
+    required this.id,
+    this.staffId,
+    this.staffName,
+    this.position,
+    required this.status,
+    required this.netSalary,
+    required this.grossSalary,
+    this.matricule,
+  });
+
+  factory HrPayrollItem.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> staff =
+        json['staff'] is Map<String, dynamic> ? json['staff'] as Map<String, dynamic> : const {};
+    return HrPayrollItem(
+      id: _s(json['id']) ?? '',
+      staffId: _s(staff['id'] ?? json['staffId']),
+      staffName: _s(staff['fullName'] ??
+          '${staff['firstName'] ?? ''} ${staff['lastName'] ?? ''}'.trim()) ??
+          _s(json['staffName']),
+      position: _s(staff['position']),
+      status: _s(json['status'] ?? json['paymentStatus']) ?? 'DRAFT',
+      netSalary: _n(json['netSalary'] ?? json['netPay']),
+      grossSalary: _n(json['grossSalary'] ?? json['grossPay']),
+      matricule: _s(staff['tenantMatricule'] ?? staff['employeeNumber']),
+    );
+  }
+}
+
+/// État de la fiche du PROMOTEUR (GET /hr/staff/promoter-status).
+class HrPromoterStatus {
+  final bool exists;
+  final bool active;
+  final String? promoterId;
+  final String? promoterName;
+
+  const HrPromoterStatus({
+    required this.exists,
+    required this.active,
+    this.promoterId,
+    this.promoterName,
+  });
+
+  factory HrPromoterStatus.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> promoter =
+        json['promoter'] is Map<String, dynamic> ? json['promoter'] as Map<String, dynamic> : const {};
+    return HrPromoterStatus(
+      exists: json['exists'] == true,
+      active: json['active'] == true,
+      promoterId: _s(promoter['id']),
+      promoterName: _s('${promoter['firstName'] ?? ''} ${promoter['lastName'] ?? ''}'.trim()),
+    );
+  }
+}
+
+/// Candidature (GET /hr/recruitment/applications — statut pipeline).
+class HrApplicationItem {
+  final String id;
+  final String? candidateName;
+  final String? jobTitle;
+  final String status;
+  final String? review;
+  final String? createdAt;
+
+  const HrApplicationItem({
+    required this.id,
+    this.candidateName,
+    this.jobTitle,
+    required this.status,
+    this.review,
+    this.createdAt,
+  });
+
+  factory HrApplicationItem.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> candidate =
+        json['candidate'] is Map<String, dynamic> ? json['candidate'] as Map<String, dynamic> : const {};
+    final Map<String, dynamic> job =
+        json['job'] is Map<String, dynamic> ? json['job'] as Map<String, dynamic> : const {};
+    return HrApplicationItem(
+      id: _s(json['id']) ?? '',
+      candidateName: _s('${candidate['firstName'] ?? ''} ${candidate['lastName'] ?? ''}'.trim()),
+      jobTitle: _s(job['title']),
+      status: _s(json['status']) ?? 'NOUVEAU',
+      review: _s(json['review']),
+      createdAt: _s(json['createdAt']),
+    );
+  }
+}
+
+/// Déclaration fiscale (GET /hr/taxes/declarations — IST / CNSS / AIB…).
+class HrTaxDeclaration {
+  final String id;
+  final String type;
+  final String? period;
+  final String status;
+  final num amountDue;
+
+  const HrTaxDeclaration({
+    required this.id,
+    required this.type,
+    this.period,
+    required this.status,
+    required this.amountDue,
+  });
+
+  factory HrTaxDeclaration.fromJson(Map<String, dynamic> json) => HrTaxDeclaration(
+        id: _s(json['id']) ?? '',
+        type: _s(json['type'] ?? json['declarationType']) ?? '',
+        period: _s(json['period'] ?? json['month']),
+        status: _s(json['status']) ?? 'DRAFT',
+        amountDue: _n(json['amountDue'] ?? json['amount'] ?? json['totalAmount']),
+      );
+}
+
+/// Synthèse d'export CNSS (GET /hr/cnss/export).
+class HrCnssSummary {
+  final int declaredCount;
+  final String? frequencyLabel;
+  final String? nextDueDate;
+  final num totalBase;
+
+  const HrCnssSummary({
+    required this.declaredCount,
+    this.frequencyLabel,
+    this.nextDueDate,
+    required this.totalBase,
+  });
+
+  factory HrCnssSummary.fromJson(Map<String, dynamic> json) => HrCnssSummary(
+        declaredCount: _i(json['effectif'] ?? json['declaredCount'] ?? json['count']),
+        frequencyLabel: _s(json['frequencyLabel'] ?? json['frequency']),
+        nextDueDate: _s(json['nextDueDate'] ?? json['dueDate']),
+        totalBase: _n(json['totalBase'] ?? json['baseTotal']),
+      );
 }
 
 /// Demande de congé / absence.
@@ -151,6 +374,7 @@ class HrLeave {
 /// Entrée de présence du personnel.
 class HrAttendance {
   final String id;
+  final String? staffId;
   final String? staffName;
   final String? date;
   final String status;
@@ -159,6 +383,7 @@ class HrAttendance {
 
   const HrAttendance({
     required this.id,
+    this.staffId,
     this.staffName,
     this.date,
     required this.status,
@@ -171,6 +396,7 @@ class HrAttendance {
         json['staff'] is Map<String, dynamic> ? json['staff'] as Map<String, dynamic> : const {};
     return HrAttendance(
       id: _s(json['id']) ?? '',
+      staffId: _s(staff['id'] ?? json['staffId']),
       staffName: _s(staff['fullName'] ??
           '${staff['firstName'] ?? ''} ${staff['lastName'] ?? ''}'
               .trim()) ??
@@ -422,8 +648,27 @@ class HrRepository {
     return rows.map(HrStaff.fromJson).toList();
   }
 
-  Future<List<Map<String, dynamic>>> contracts(String tenantId) =>
-      _list('/hr/contracts', query: <String, dynamic>{'tenantId': tenantId});
+  /// includePromoter=true → le serveur CRÉE la fiche du PROMOTEUR si absente
+  /// (LOT 225 — même auto-création que le web RH > Administration).
+  Future<List<HrStaff>> staffWithPromoter(String tenantId) async {
+    final List<Map<String, dynamic>> rows = _asMapList(await _getRaw(
+        '/hr/staff',
+        query: <String, dynamic>{'tenantId': tenantId, 'includePromoter': 'true'}));
+    return rows.map(HrStaff.fromJson).toList();
+  }
+
+  Future<List<HrContract>> contracts(String tenantId) async {
+    final List<Map<String, dynamic>> rows = _asMapList(await _getRaw(
+        '/hr/contracts', query: <String, dynamic>{'tenantId': tenantId}));
+    return rows.map(HrContract.fromJson).toList();
+  }
+
+  Future<List<HrApplicationItem>> recruitmentApplications(String tenantId) async {
+    final List<Map<String, dynamic>> rows = _asMapList(await _getRaw(
+        '/hr/recruitment/applications',
+        query: <String, dynamic>{'tenantId': tenantId}));
+    return rows.map(HrApplicationItem.fromJson).toList();
+  }
 
   // ── Congés & Absences ──
   Future<List<HrLeave>> leaveRequests(
@@ -559,6 +804,270 @@ class HrRepository {
   Future<Map<String, dynamic>?> contractSettings(String tenantId) =>
       _get('/hr/contracts/settings',
           query: <String, dynamic>{'tenantId': tenantId});
+
+  // ════════════════════════════════════════════════════════════════════════
+  // ÉCRITURES — mêmes routes que le web (BFF /api/hr/* → NestJS /hr/*).
+  // Chaque méthode lève une [ApiException] avec message FR affichable.
+  // ════════════════════════════════════════════════════════════════════════
+
+  // ── Collaborateurs (staff-prisma.controller) ──
+  Future<Map<String, dynamic>?> createStaff(Map<String, dynamic> payload) =>
+      _write('POST', '/hr/staff', payload);
+
+  Future<Map<String, dynamic>?> updateStaff(String id, Map<String, dynamic> payload) =>
+      _write('PUT', '/hr/staff/$id', payload);
+
+  /// Soft delete (statut → INACTIVE) ; le web n'expose pas de suppression
+  /// dure dans les grilles RH → même comportement ici.
+  Future<Map<String, dynamic>?> archiveStaff(String id) =>
+      _write('DELETE', '/hr/staff/$id');
+
+  Future<Map<String, dynamic>?> terminateStaff(String id, Map<String, dynamic> body) =>
+      _write('POST', '/hr/staff/$id/terminate', body);
+
+  Future<Map<String, dynamic>?> reactivateStaff(String id) =>
+      _write('POST', '/hr/staff/$id/reactivate');
+
+  Future<Map<String, dynamic>?> generateCredentials(String id) =>
+      _write('POST', '/hr/staff/$id/generate-credentials');
+
+  Future<Map<String, dynamic>?> uploadStaffPhoto(String id, String photoDataUrl) =>
+      _write('POST', '/hr/staff/$id/upload-photo', <String, dynamic>{'photoDataUrl': photoDataUrl});
+
+  Future<Map<String, dynamic>?> promoterStatus(String tenantId) =>
+      _get('/hr/staff/promoter-status', query: <String, dynamic>{'tenantId': tenantId});
+
+  Future<Map<String, dynamic>?> togglePromoter(bool active) =>
+      _write('POST', '/hr/staff/toggle-promoter', <String, dynamic>{'active': active});
+
+  /// POST /hr/staff/:id/termination/generate-pdf?type=… → { pdfUrl }
+  /// puis téléchargement du fichier hébergé (URL de stockage publique).
+  Future<Uint8List?> terminationDocumentBytes(
+    String tenantId,
+    String staffId, {
+    required String type,
+  }) async {
+    final Map<String, dynamic>? res = await _write(
+      'POST',
+      '/hr/staff/$staffId/termination/generate-pdf',
+      null,
+      query: <String, dynamic>{'tenantId': tenantId, 'type': type},
+    );
+    final String? pdfUrl = _s(res?['pdfUrl']);
+    if (pdfUrl == null || pdfUrl.isEmpty) return null;
+    try {
+      final String target = pdfUrl.startsWith('http')
+          ? pdfUrl
+          : (pdfUrl.startsWith('/api') ? pdfUrl : '/api$pdfUrl');
+      final Response<List<int>> res2 = await _dio.get<List<int>>(
+        target,
+        options: Options(responseType: ResponseType.bytes),
+      );
+      return res2.data == null ? null : Uint8List.fromList(res2.data!);
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  // ── Contrats (contracts-prisma.controller) ──
+  Future<Map<String, dynamic>?> createContract(Map<String, dynamic> payload) =>
+      _write('POST', '/hr/contracts', payload);
+
+  Future<Map<String, dynamic>?> updateContract(String id, Map<String, dynamic> payload) =>
+      _write('PUT', '/hr/contracts/$id', payload);
+
+  Future<Map<String, dynamic>?> terminateContract(
+    String id, {
+    required String reason,
+    String? terminatedAt,
+    String? terminationType,
+  }) =>
+      _write('PUT', '/hr/contracts/$id/terminate', <String, dynamic>{
+        'reason': reason,
+        'terminatedAt': terminatedAt,
+        'terminationType': terminationType,
+      });
+
+  Future<Map<String, dynamic>?> deleteContract(String id) =>
+      _write('DELETE', '/hr/contracts/$id');
+
+  Future<Map<String, dynamic>?> contractSettingsUpdate(Map<String, dynamic> payload) =>
+      _write('PUT', '/hr/contracts/settings', payload);
+
+  // ── Congés (leaves-prisma.controller) ──
+  Future<Map<String, dynamic>?> createLeaveRequest(Map<String, dynamic> payload) =>
+      _write('POST', '/hr/leaves/requests', payload);
+
+  Future<Map<String, dynamic>?> processLeaveRequest(
+    String id, {
+    required String status,
+    String? rejectedReason,
+  }) =>
+      _write('PUT', '/hr/leaves/requests/$id/process', <String, dynamic>{
+        'status': status,
+        'rejectedReason': rejectedReason,
+      });
+
+  Future<Map<String, dynamic>?> deleteLeaveRequest(String id) =>
+      _write('DELETE', '/hr/leaves/requests/$id');
+
+  // ── Présences (attendance-prisma.controller) ──
+  Future<Map<String, dynamic>?> recordAttendance(Map<String, dynamic> payload) =>
+      _write('POST', '/hr/attendance', payload);
+
+  Future<Map<String, dynamic>?> updateAttendance(String id, Map<String, dynamic> payload) =>
+      _write('PUT', '/hr/attendance/$id', payload);
+
+  Future<Map<String, dynamic>?> deleteAttendance(String id) =>
+      _write('DELETE', '/hr/attendance/$id');
+
+  // ── Indemnités (allowances-prisma.controller) ──
+  Future<Map<String, dynamic>?> createAllowanceType(Map<String, dynamic> payload) =>
+      _write('POST', '/hr/allowances/types', payload);
+
+  Future<Map<String, dynamic>?> updateAllowanceType(String id, Map<String, dynamic> payload) =>
+      _write('PUT', '/hr/allowances/types/$id', payload);
+
+  Future<Map<String, dynamic>?> deleteAllowanceType(String id) =>
+      _write('DELETE', '/hr/allowances/types/$id');
+
+  Future<Map<String, dynamic>?> assignAllowance(Map<String, dynamic> payload) =>
+      _write('POST', '/hr/allowances/assignments', payload);
+
+  Future<Map<String, dynamic>?> updateAllowanceAssignment(String id, Map<String, dynamic> payload) =>
+      _write('PUT', '/hr/allowances/assignments/$id', payload);
+
+  Future<Map<String, dynamic>?> deleteAllowanceAssignment(String id) =>
+      _write('DELETE', '/hr/allowances/assignments/$id');
+
+  // ── Paie (payroll-prisma.controller) ──
+  Future<Map<String, dynamic>?> createPayrollPeriod(Map<String, dynamic> payload) =>
+      _write('POST', '/hr/payroll/periods', payload);
+
+  Future<Map<String, dynamic>?> payrollPeriod(String tenantId, String periodId) =>
+      _get('/hr/payroll/periods/$periodId', query: <String, dynamic>{'tenantId': tenantId});
+
+  Future<Map<String, dynamic>?> generatePayrolls(String tenantId, String periodId, String yearId) =>
+      _write('POST', '/hr/payroll/periods/$periodId/generate', null,
+          query: <String, dynamic>{'tenantId': tenantId, 'academicYearId': yearId});
+
+  Future<Map<String, dynamic>?> calculatePeriod(String tenantId, String periodId, String yearId) =>
+      _write('POST', '/hr/payroll/periods/$periodId/calculate', null,
+          query: <String, dynamic>{'tenantId': tenantId, 'academicYearId': yearId});
+
+  Future<Map<String, dynamic>?> validateAllPayrollItems(String tenantId, String periodId, String yearId) =>
+      _write('POST', '/hr/payroll/periods/$periodId/validate-all', <String, dynamic>{
+        // Paramètre optionnel côté backend — omis si aucune année active.
+        if (yearId.isNotEmpty) 'academicYearId': yearId,
+      }, query: <String, dynamic>{'tenantId': tenantId});
+
+  Future<Map<String, dynamic>?> calculatePayrollItem(String tenantId, String itemId, String yearId) =>
+      _write('POST', '/hr/payroll/items/$itemId/calculate', null,
+          query: <String, dynamic>{'tenantId': tenantId, 'academicYearId': yearId});
+
+  /// POST /hr/payroll/items/:id/manual-validate — body { academicYearId, note? }
+  /// requis par le backend (validation manuelle « payé en espèces »).
+  Future<Map<String, dynamic>?> manualValidatePayrollItem(String tenantId, String itemId, String yearId) =>
+      _write('POST', '/hr/payroll/items/$itemId/manual-validate', <String, dynamic>{
+        'academicYearId': yearId,
+      }, query: <String, dynamic>{'tenantId': tenantId});
+
+  // ── CNSS (cnss-prisma.controller) ──
+  Future<Map<String, dynamic>?> createCnssDeclaration(Map<String, dynamic> payload) =>
+      _write('POST', '/hr/cnss/declarations', payload);
+
+  /// PUT /hr/cnss/declarations/:id/finalize — body { status, ... } requis par
+  /// le backend ('SUBMITTED' verrouille la déclaration, 'PAID' après règlement).
+  Future<Map<String, dynamic>?> finalizeCnssDeclaration(
+    String tenantId,
+    String id, {
+    required String status,
+    String? paymentReference,
+  }) =>
+      _write('PUT', '/hr/cnss/declarations/$id/finalize', <String, dynamic>{
+        'status': status,
+        'paymentReference': paymentReference,
+      }, query: <String, dynamic>{'tenantId': tenantId});
+
+  Future<HrCnssSummary?> cnssExportSummary(String tenantId) async {
+    final Map<String, dynamic>? data =
+        await _get('/hr/cnss/export', query: <String, dynamic>{'tenantId': tenantId});
+    if (data == null) return null;
+    return HrCnssSummary.fromJson(data);
+  }
+
+  // ── Recrutement (recruitment.controller) ──
+  Future<Map<String, dynamic>?> createJob(Map<String, dynamic> payload) =>
+      _write('POST', '/hr/recruitment/jobs', payload);
+
+  Future<Map<String, dynamic>?> updateJob(String id, Map<String, dynamic> payload) =>
+      _write('PUT', '/hr/recruitment/jobs/$id', payload);
+
+  Future<Map<String, dynamic>?> deactivateJob(String id) =>
+      _write('PUT', '/hr/recruitment/jobs/$id/deactivate');
+
+  Future<Map<String, dynamic>?> republishJob(String id) =>
+      _write('PUT', '/hr/recruitment/jobs/$id/republish');
+
+  Future<Map<String, dynamic>?> deleteJob(String id) =>
+      _write('DELETE', '/hr/recruitment/jobs/$id');
+
+  Future<Map<String, dynamic>?> createInterview(Map<String, dynamic> payload) =>
+      _write('POST', '/hr/recruitment/interviews', payload);
+
+  Future<Map<String, dynamic>?> deleteInterview(String id) =>
+      _write('DELETE', '/hr/recruitment/interviews/$id');
+
+  Future<Map<String, dynamic>?> updateApplicationStatus(
+    String id, {
+    required String status,
+    String? review,
+  }) =>
+      _write('PUT', '/hr/recruitment/applications/$id/status', <String, dynamic>{
+        'status': status,
+        'review': review,
+      });
+
+  Future<Map<String, dynamic>?> updateRecruiterProfile(Map<String, dynamic> payload) =>
+      _write('PUT', '/hr/recruitment/recruiter-profile', payload);
+
+  // ── Affectations administratives (staff-admin-assignment.controller) ──
+  Future<Map<String, dynamic>?> createAdminAssignment(Map<String, dynamic> payload) =>
+      _write('POST', '/staff-admin-assignments', payload);
+
+  Future<Map<String, dynamic>?> updateAdminAssignment(String id, Map<String, dynamic> payload) =>
+      _write('PUT', '/staff-admin-assignments/$id', payload);
+
+  Future<Map<String, dynamic>?> deleteAdminAssignment(String id) =>
+      _write('DELETE', '/staff-admin-assignments/$id');
+
+  // ── Taxes & déclarations (taxes.controller) ──
+  Future<List<HrTaxDeclaration>> taxDeclarations(String yearId) async {
+    final List<Map<String, dynamic>> rows = _asMapList(await _getRaw(
+        '/hr/taxes/declarations',
+        query: <String, dynamic>{'academicYearId': yearId}));
+    return rows.map(HrTaxDeclaration.fromJson).toList();
+  }
+
+  // ── Helpers d'écriture ──
+  Future<Map<String, dynamic>?> _write(
+    String method,
+    String path, [
+    Object? body,
+    Map<String, dynamic> query = const <String, dynamic>{},
+  ]) async {
+    try {
+      final Response<dynamic> res = await _dio.request<dynamic>(
+        path,
+        data: body,
+        queryParameters: _clean(query),
+        options: Options(method: method),
+      );
+      return res.data is Map<String, dynamic> ? res.data as Map<String, dynamic> : null;
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
 
   // ── Helpers privés ──
   Future<List<Map<String, dynamic>>> _list(String path,

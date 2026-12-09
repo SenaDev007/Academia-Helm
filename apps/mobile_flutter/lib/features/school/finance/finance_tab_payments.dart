@@ -1,16 +1,19 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/auth/auth_controller.dart';
-import '../../../core/constants/api_constants.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import 'finance_excel_exports.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet « Encaissements » du module Finances & Économat — réplique 1:1 du
@@ -90,8 +93,36 @@ const Map<String, String> _kMethodLabels = <String, String>{
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Widget public
+// Helpers partagés de l'onglet — reçu PDF réel + ouverture externe wa.me.
 // ═══════════════════════════════════════════════════════════════════════════
+
+/// Télécharge le reçu PDF d'une transaction puis ouvre la feuille de partage
+/// système (feuille de progression pendant la génération).
+Future<void> shareTxnReceipt(BuildContext context, _PaymentsRepo repo,
+    String transactionId, String label) async {
+  await ExportService.runWithLoader(
+      context, 'Téléchargement du reçu…', 'Fichier partagé.', () async {
+    final (Uint8List, String)? res = await repo.receiptBytes(transactionId);
+    if (res == null) return false;
+    return ExportService.shareBytes(
+      bytes: res.$1,
+      fileName: res.$2,
+      text: label,
+    );
+  });
+}
+
+/// Ouvre un lien externe (wa.me…) dans l'app cible — false si impossible.
+Future<bool> launchExternalLink(String url) async {
+  try {
+    final Uri uri = Uri.parse(url);
+    if (!await canLaunchUrl(uri)) return false;
+    return launchUrl(uri, mode: LaunchMode.externalApplication);
+  } catch (_) {
+    return false;
+  }
+}
+
 class FinancePaymentsTab extends ConsumerStatefulWidget {
   const FinancePaymentsTab({super.key});
 
@@ -327,16 +358,22 @@ class _FinancePaymentsTabState extends ConsumerState<FinancePaymentsTab> {
                   return;
                 }
                 if (!mounted) return;
-                showModalBottomSheet<void>(
-                  context: context,
-                  backgroundColor: Colors.transparent,
-                  builder: (BuildContext ctx2) => _LinkSheet(
-                    title: 'WhatsApp — message pré-rempli',
-                    url: url,
-                    message: _s(data['message']),
-                    phone: _s(data['phone']),
-                  ),
-                );
+                // Ouverture directe de WhatsApp (app native) — fallback :
+                // feuille « copier » si l'appareil ne peut pas l'ouvrir.
+                final bool opened = await launchExternalLink(url);
+                if (!mounted) return;
+                if (!opened) {
+                  showModalBottomSheet<void>(
+                    context: context,
+                    backgroundColor: Colors.transparent,
+                    builder: (BuildContext ctx2) => _LinkSheet(
+                      title: 'WhatsApp — message pré-rempli',
+                      url: url,
+                      message: _s(data['message']),
+                      phone: _s(data['phone']),
+                    ),
+                  );
+                }
               } catch (e) {
                 _toast('Erreur', desc: _ApiError.messageOf(e), error: true);
               }
@@ -428,7 +465,7 @@ class _FinancePaymentsTabState extends ConsumerState<FinancePaymentsTab> {
                     icon: Icons.monetization_on_outlined,
                     label: 'Tous les encaissements',
                     active: !_generalTab,
-                    activeColor: const Color(0xFF1D4ED8),
+                    activeColor: const HelmPalette.navy700,
                     onTap: () {
                       if (!_generalTab) return;
                       setState(() {
@@ -527,11 +564,9 @@ class _FinancePaymentsTabState extends ConsumerState<FinancePaymentsTab> {
                     child: _TxnCard(
                       txn: e.value,
                       generalTab: _generalTab,
-                      onViewReceipt: () => _showLinkSheet(
-                        title: 'Reçu PDF — '
-                            '${e.value.receiptNumber.isEmpty ? e.value.id : e.value.receiptNumber}',
-                        url: _repo.receiptUrl(e.value.id),
-                      ),
+                      onViewReceipt: () => shareTxnReceipt(context, _repo,
+                          e.value.id,
+                          'Reçu ${e.value.receiptNumber.isEmpty ? e.value.id : e.value.receiptNumber}'),
                       onEmail: () =>
                           _resend(e.value, <String>['email'], 'email'),
                       onSms: () => _resend(e.value, <String>['sms'], 'sms'),
@@ -574,13 +609,30 @@ class _FinancePaymentsTabState extends ConsumerState<FinancePaymentsTab> {
     );
   }
 
-  void _showLinkSheet({required String title, required String url}) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (BuildContext ctx) =>
-          _LinkSheet(title: title, url: url, message: ''),
-    );
+  // ── Export Excel natif (miroir exportTransactionsToExcel web) ──────────
+  Future<void> _exportTransactionsExcel() async {
+    final List<_PayTxn> rows = _filteredByDate;
+    if (rows.isEmpty) {
+      _toast('Aucune donnée', desc: 'Aucun encaissement à exporter.', error: true);
+      return;
+    }
+    await ExportService.runWithLoader(
+        context, 'Génération du classeur Excel…', 'Fichier partagé.',
+        () async {
+      return FinanceExcelExports.transactions(
+        rows: rows
+            .map((_PayTxn t) => (
+                  date: DateTime.tryParse(t.createdAt),
+                  receipt: t.receiptNumber.isEmpty ? '—' : t.receiptNumber,
+                  student: t.studentName.isEmpty ? '—' : t.studentName,
+                  amount: t.amount,
+                  method: t.paymentMethod.isEmpty ? '—' : t.paymentMethod,
+                  type: t.type.isEmpty ? '—' : t.type,
+                  generalShare: t.generalShare,
+                ))
+            .toList(),
+      );
+    });
   }
 
   Widget _subTabButton({
@@ -705,6 +757,30 @@ class _FinancePaymentsTabState extends ConsumerState<FinancePaymentsTab> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _filteredByDate.isEmpty ? null : _exportTransactionsExcel,
+              icon: const Icon(Icons.grid_on_outlined,
+                  size: 16, color: Color(0xFF047857)),
+              label: const Text(
+                'Exporter Excel',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF047857),
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                backgroundColor: const Color(0xFFECFDF5),
+                side: const BorderSide(color: Color(0xFFA7F3D0)),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+                padding: const EdgeInsets.symmetric(vertical: 10),
+              ),
+            ),
           ),
         ],
       ),
@@ -994,7 +1070,7 @@ class _TxnCard extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: isReversal
                         ? const Color(0xFFDC2626)
-                        : const Color(0xFF2563EB),
+                        : const HelmPalette.navy600,
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
@@ -1790,9 +1866,9 @@ class _NewPaymentSheetState extends ConsumerState<_NewPaymentSheet> {
                     height: 36,
                     onPressed: receiptId.isEmpty
                         ? null
-                        : () => _openLink(
-                            'Reçu PDF — $receiptNumber',
-                            widget.repo.receiptUrl(receiptId)),
+                        : () => shareTxnReceipt(context, widget.repo,
+                            receiptId,
+                            'Reçu ${receiptNumber.isEmpty ? receiptId : receiptNumber}'),
                   ),
                   _chipAction('Email', Icons.mail_outline,
                       receiptId.isEmpty ? null : () => _resendChannel(receiptId, 'email')),
@@ -1862,7 +1938,12 @@ class _NewPaymentSheetState extends ConsumerState<_NewPaymentSheet> {
         return;
       }
       if (!mounted) return;
-      _openLink('WhatsApp — message pré-rempli', url);
+      // Ouverture directe de WhatsApp — fallback : feuille copier.
+      final bool opened = await launchExternalLink(url);
+      if (!mounted) return;
+      if (!opened) {
+        _openLink('WhatsApp — message pré-rempli', url);
+      }
     } catch (e) {
       _toast('Erreur', desc: _ApiError.messageOf(e), error: true);
     }
@@ -2002,7 +2083,7 @@ class _NewPaymentSheetState extends ConsumerState<_NewPaymentSheet> {
                   label: 'Cascade automatique',
                   icon: Icons.bolt,
                   active: !_manualMode,
-                  activeColor: const Color(0xFF1D4ED8),
+                  activeColor: const HelmPalette.navy700,
                   activeBorder: const Color(0xFFBFDBFE),
                   onTap: () => setState(() => _manualMode = false),
                 ),
@@ -2977,9 +3058,9 @@ class _GeneralFeeSheetState extends ConsumerState<_GeneralFeeSheet> {
                     height: 36,
                     onPressed: receiptId.isEmpty
                         ? null
-                        : () => _openLink(
-                            'Reçu PDF — $receiptNumber',
-                            widget.repo.receiptUrl(receiptId)),
+                        : () => shareTxnReceipt(context, widget.repo,
+                            receiptId,
+                            'Reçu ${receiptNumber.isEmpty ? receiptId : receiptNumber}'),
                   ),
                   _chipAction('Email', Icons.mail_outline,
                       receiptId.isEmpty ? null : () => _resendChannel(receiptId, 'email')),
@@ -3051,7 +3132,12 @@ class _GeneralFeeSheetState extends ConsumerState<_GeneralFeeSheet> {
         return;
       }
       if (!mounted) return;
-      _openLink('WhatsApp — message pré-rempli', url);
+      // Ouverture directe de WhatsApp — fallback : feuille copier.
+      final bool opened = await launchExternalLink(url);
+      if (!mounted) return;
+      if (!opened) {
+        _openLink('WhatsApp — message pré-rempli', url);
+      }
     } catch (e) {
       _toast('Erreur', desc: _ApiError.messageOf(e), error: true);
     }
@@ -3446,6 +3532,33 @@ class _LinkSheet extends StatelessWidget {
               children: <Widget>[
                 Expanded(
                   child: GradientButton(
+                    label: 'Ouvrir le lien',
+                    icon: Icons.open_in_new,
+                    height: 42,
+                    onPressed: () async {
+                      final bool opened = await launchExternalLink(url);
+                      if (!context.mounted) return;
+                      Navigator.of(context).pop();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                              opened
+                                  ? 'Lien ouvert dans l\u2019application externe.'
+                                  : 'Ouverture impossible — lien copié dans le '
+                                      'presse-papiers.',
+                              style: const TextStyle(fontSize: 12.5)),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                      if (!opened) {
+                        await Clipboard.setData(ClipboardData(text: url));
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: GradientButton(
                     label: 'Copier le lien',
                     icon: Icons.copy,
                     height: 42,
@@ -3458,6 +3571,9 @@ class _LinkSheet extends StatelessWidget {
                         ),
                       );
                     },
+                    gradient: const LinearGradient(
+                      colors: <Color>[Color(0xFF475569), Color(0xFF334155)],
+                    ),
                   ),
                 ),
                 if (message.isNotEmpty) ...<Widget>[
@@ -4066,8 +4182,27 @@ class _PaymentsRepo {
     return (id == null || id.isEmpty) ? null : id;
   }
 
-  String receiptUrl(String transactionId) =>
-      '${ApiConstants.baseUrl}/finance/transactions/$transactionId/receipt.pdf';
+  /// Reçu PDF d'une transaction — octets + nom de fichier du
+  /// Content-Disposition (téléchargement réel + partage mobile).
+  Future<(Uint8List, String)?> receiptBytes(String transactionId) async {
+    try {
+      final Response<List<int>> res = await _dio.get<List<int>>(
+        '/finance/transactions/$transactionId/receipt.pdf',
+        options: Options(responseType: ResponseType.bytes),
+      );
+      final List<int>? data = res.data;
+      if (data == null || data.isEmpty) return null;
+      final String short = transactionId.length > 8
+          ? transactionId.substring(0, 8)
+          : transactionId;
+      return (
+        Uint8List.fromList(data),
+        ExportService.fileNameFromHeaders(res.headers, 'Recu_$short.pdf'),
+      );
+    } on DioException {
+      return null;
+    }
+  }
 
   // ── Écritures (exceptions pour les toasts d'erreur) ────────────────────
 

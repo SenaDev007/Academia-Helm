@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/api/api_exception.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
@@ -9,8 +10,10 @@ import 'hr_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module RH — Onglet « Congés & Absences » (LeavesWorkspace web).
-//   • GET /hr/leaves/requests?tenantId=&status=
-//   Liste des demandes (type, période, statut) + compteurs par statut.
+//   • GET    /hr/leaves/requests?tenantId=&status=
+//   • POST   /hr/leaves/requests              — demande pour un collaborateur
+//   • PUT    /hr/leaves/requests/:id/process  — approuver / refuser (motif)
+//   • DELETE /hr/leaves/requests/:id          — annulation d'une demande
 // ═══════════════════════════════════════════════════════════════════════════
 
 const Map<String, String> _leaveTypeLabels = <String, String>{
@@ -22,6 +25,7 @@ const Map<String, String> _leaveTypeLabels = <String, String>{
   'PATERNITY': 'Congé paternité',
   'UNPAID': 'Congé sans solde',
   'EXCEPTIONAL': 'Autorisation exceptionnelle',
+  'ABSENCE': 'Absence justifiée',
   'LEAVE': 'Congé',
 };
 
@@ -36,6 +40,7 @@ class _HrLeavesTabState extends ConsumerState<HrLeavesTab> {
   HrRepository? _repo;
   bool _loading = true;
   List<HrLeave> _leaves = const <HrLeave>[];
+  List<HrStaff> _staff = const <HrStaff>[];
   String? _statusFilter;
 
   @override
@@ -54,9 +59,11 @@ class _HrLeavesTabState extends ConsumerState<HrLeavesTab> {
       }
       _repo ??= HrRepository(ref.read(apiClientProvider).dio);
       final List<HrLeave> leaves = await _repo!.leaveRequests(tenantId);
+      final List<HrStaff> staff = await _repo!.staff(tenantId, status: 'ACTIVE');
       if (!mounted) return;
       setState(() {
         _leaves = leaves;
+        _staff = staff;
         _loading = false;
       });
     } catch (_) {
@@ -74,6 +81,85 @@ class _HrLeavesTabState extends ConsumerState<HrLeavesTab> {
   int _count(String status) => _leaves
       .where((HrLeave l) => l.status.toUpperCase() == status)
       .length;
+
+  // ── Nouvelle demande de congé ──
+  Future<void> _openCreateSheet() async {
+    final String? tenantId = hrTenantId(ref);
+    if (tenantId == null || _repo == null) return;
+    await hrShowSheet(
+      context,
+      builder: (_) => _LeaveFormSheet(
+        staff: _staff,
+        yearId: hrAcademicYearId(ref),
+        onSubmit: (Map<String, dynamic> payload) async {
+          await _repo!.createLeaveRequest(payload);
+          if (mounted) Navigator.of(context).pop();
+          hrToast(context, 'Demande de congé soumise.');
+          _load();
+        },
+      ),
+    );
+  }
+
+  // ── Validation / refus ──
+  Future<void> _approve(HrLeave leave) async {
+    final bool ok = await hrConfirm(
+      context,
+      title: 'Approuver la demande',
+      message: 'Approuver la demande de ${leave.staffName ?? 'ce collaborateur'} '
+          '(${_leaveTypeLabels[leave.type.toUpperCase()] ?? leave.type}) ?',
+      confirmLabel: 'Approuver',
+    );
+    if (!ok) return;
+    try {
+      await _repo!.processLeaveRequest(leave.id, status: 'APPROVED');
+      if (mounted) hrToast(context, 'Demande approuvée.');
+      _load();
+    } on ApiException catch (e) {
+      if (mounted) hrToast(context, e.message, error: true);
+    } catch (_) {
+      if (mounted) hrToast(context, 'Erreur lors du traitement.', error: true);
+    }
+  }
+
+  Future<void> _reject(HrLeave leave) async {
+    await hrShowSheet(
+      context,
+      builder: (_) => _RejectSheet(
+        leave: leave,
+        onSubmit: (String reason) async {
+          await _repo!.processLeaveRequest(
+            leave.id,
+            status: 'REJECTED',
+            rejectedReason: reason,
+          );
+          if (mounted) Navigator.of(context).pop();
+          hrToast(context, 'Demande refusée.');
+          _load();
+        },
+      ),
+    );
+  }
+
+  Future<void> _delete(HrLeave leave) async {
+    final bool ok = await hrConfirm(
+      context,
+      title: 'Annuler la demande',
+      message: 'La demande de congé sera supprimée définitivement.',
+      confirmLabel: 'Annuler la demande',
+      danger: true,
+    );
+    if (!ok) return;
+    try {
+      await _repo!.deleteLeaveRequest(leave.id);
+      if (mounted) hrToast(context, 'Demande supprimée.');
+      _load();
+    } on ApiException catch (e) {
+      if (mounted) hrToast(context, e.message, error: true);
+    } catch (_) {
+      if (mounted) hrToast(context, 'Erreur lors de la suppression.', error: true);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -130,6 +216,17 @@ class _HrLeavesTabState extends ConsumerState<HrLeavesTab> {
           ),
           const SizedBox(height: 14),
 
+          // ── Action de création ──
+          FadeSlideIn(
+            child: GradientButton(
+              label: 'Nouvelle demande de congé',
+              icon: Icons.event_available,
+              height: 44,
+              onPressed: _openCreateSheet,
+            ),
+          ),
+          const SizedBox(height: 14),
+
           HrSectionHeader(
             title: 'Demandes de congé',
             trailing: Text(
@@ -155,12 +252,21 @@ class _HrLeavesTabState extends ConsumerState<HrLeavesTab> {
           if (filtered.isEmpty)
             const HrEmptyState(
               message:
-                  'Aucune demande de congé — les demandes des collaborateurs '
-                  '(portail « Ma Présence & Congés ») apparaissent ici.',
+                  'Aucune demande de congé — créez-en une pour un collaborateur '
+                  'ou les demandes du portail « Ma Présence & Congés » apparaîtront ici.',
               icon: Icons.event_busy_outlined,
             )
           else
-            ...filtered.map(_LeaveTile.new),
+            for (int i = 0; i < filtered.length; i++)
+              FadeSlideIn(
+                delay: Duration(milliseconds: (i * 40) % 400),
+                child: _LeaveTile(
+                  filtered[i],
+                  onApprove: () => _approve(filtered[i]),
+                  onReject: () => _reject(filtered[i]),
+                  onDelete: () => _delete(filtered[i]),
+                ),
+              ),
         ],
       ),
     );
@@ -168,9 +274,17 @@ class _HrLeavesTabState extends ConsumerState<HrLeavesTab> {
 }
 
 class _LeaveTile extends StatelessWidget {
-  const _LeaveTile(this.leave);
+  const _LeaveTile({
+    required this.leave,
+    required this.onApprove,
+    required this.onReject,
+    required this.onDelete,
+  });
 
   final HrLeave leave;
+  final VoidCallback onApprove;
+  final VoidCallback onReject;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -178,6 +292,7 @@ class _LeaveTile extends StatelessWidget {
         _leaveTypeLabels[leave.type.toUpperCase()] ?? leave.type;
     final String period =
         '${hrDate(leave.startDate)} → ${hrDate(leave.endDate)}';
+    final bool pending = leave.status.toUpperCase() == 'PENDING';
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(11),
@@ -233,6 +348,30 @@ class _LeaveTile extends StatelessWidget {
                       ),
                     ),
                   ),
+                if (pending)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: <Widget>[
+                        HrActionChip(
+                            label: 'Approuver',
+                            icon: Icons.check,
+                            onTap: onApprove),
+                        HrActionChip(
+                            label: 'Refuser',
+                            icon: Icons.close,
+                            danger: true,
+                            onTap: onReject),
+                        HrActionChip(
+                            label: 'Annuler',
+                            icon: Icons.delete_outline,
+                            danger: true,
+                            onTap: onDelete),
+                      ],
+                    ),
+                  ),
               ],
             ),
           ),
@@ -240,6 +379,207 @@ class _LeaveTile extends StatelessWidget {
           hrBadge(kLeaveStatusBadges, leave.status.toUpperCase()),
         ],
       ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Feuille « nouvelle demande de congé » (CreateLeaveRequestDto).
+// ─────────────────────────────────────────────────────────────────────────────
+class _LeaveFormSheet extends StatefulWidget {
+  const _LeaveFormSheet({
+    required this.staff,
+    required this.yearId,
+    required this.onSubmit,
+  });
+
+  final List<HrStaff> staff;
+  final String? yearId;
+  final Future<void> Function(Map<String, dynamic> payload) onSubmit;
+
+  @override
+  State<_LeaveFormSheet> createState() => _LeaveFormSheetState();
+}
+
+class _LeaveFormSheetState extends State<_LeaveFormSheet> {
+  String? _staffId;
+  String _type = 'ANNUAL';
+  final TextEditingController _start = TextEditingController(
+      text: DateTime.now().toIso8601String().substring(0, 10));
+  final TextEditingController _end = TextEditingController(
+      text: DateTime.now().toIso8601String().substring(0, 10));
+  final TextEditingController _reason = TextEditingController();
+  bool _loading = false;
+  String? _error;
+
+  Future<void> _submit() async {
+    if (_staffId == null || _staffId!.isEmpty) {
+      setState(() => _error = 'Sélectionnez le collaborateur concerné.');
+      return;
+    }
+    final DateTime? start = DateTime.tryParse(_start.text.trim());
+    final DateTime? end = DateTime.tryParse(_end.text.trim());
+    if (start == null || end == null) {
+      setState(() => _error = 'Renseignez les dates de début et de fin.');
+      return;
+    }
+    if (end.isBefore(start)) {
+      setState(() => _error = 'La date de fin doit suivre la date de début.');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      await widget.onSubmit(<String, dynamic>{
+        'staffId': _staffId,
+        'type': _type,
+        'startDate': _start.text.trim(),
+        'endDate': _end.text.trim(),
+        'reason': _reason.text.trim().isEmpty ? null : _reason.text.trim(),
+        'academicYearId': widget.yearId,
+      });
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = e.message;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Erreur lors de la soumission de la demande.';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return HrSheetShell(
+      title: 'Nouvelle demande de congé',
+      subtitle: 'Déposée par la direction pour un collaborateur',
+      submitLabel: 'Soumettre la demande',
+      submitIcon: Icons.event_available,
+      loading: _loading,
+      onSubmit: _submit,
+      children: <Widget>[
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(_error!,
+                style: const TextStyle(
+                    fontSize: 11.5,
+                    color: HelmPalette.crimson600,
+                    fontWeight: FontWeight.w700)),
+          ),
+        HrSelectField(
+          label: 'Collaborateur',
+          value: _staffId,
+          options: widget.staff
+              .map((HrStaff s) => (s.id, s.fullName.isEmpty ? 'Collaborateur' : s.fullName))
+              .toList(),
+          onChanged: (String? v) => setState(() => _staffId = v),
+        ),
+        HrSelectField(
+          label: 'Type de congé',
+          value: _type,
+          options: const <(String, String)>[
+            ('ANNUAL', 'Congé annuel'),
+            ('SICK', 'Congé maladie'),
+            ('MATERNITY', 'Congé maternité'),
+            ('PATERNITY', 'Congé paternité'),
+            ('UNPAID', 'Congé sans solde'),
+            ('EXCEPTIONAL', 'Autorisation exceptionnelle'),
+            ('ABSENCE', 'Absence justifiée'),
+          ],
+          onChanged: (String? v) => setState(() => _type = v ?? 'ANNUAL'),
+        ),
+        HrDateField(label: 'Date de début', controller: _start),
+        HrDateField(label: 'Date de fin', controller: _end),
+        HrField(
+          label: 'Motif',
+          controller: _reason,
+          maxLines: 3,
+          hint: 'Justification (facultatif)',
+        ),
+      ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Feuille « refus avec commentaire » (ProcessLeaveRequestDto).
+// ─────────────────────────────────────────────────────────────────────────────
+class _RejectSheet extends StatefulWidget {
+  const _RejectSheet({required this.leave, required this.onSubmit});
+
+  final HrLeave leave;
+  final Future<void> Function(String reason) onSubmit;
+
+  @override
+  State<_RejectSheet> createState() => _RejectSheetState();
+}
+
+class _RejectSheetState extends State<_RejectSheet> {
+  final TextEditingController _reason = TextEditingController();
+  bool _loading = false;
+  String? _error;
+
+  Future<void> _submit() async {
+    if (_reason.text.trim().length < 5) {
+      setState(() => _error = 'Indiquez le motif du refus (min. 5 caractères).');
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      await widget.onSubmit(_reason.text.trim());
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = e.message;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Erreur lors du refus de la demande.';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return HrSheetShell(
+      title: 'Refuser la demande',
+      subtitle: '${widget.leave.staffName ?? 'Collaborateur'} — le motif sera notifié',
+      submitLabel: 'Confirmer le refus',
+      submitIcon: Icons.block_outlined,
+      loading: _loading,
+      onSubmit: _submit,
+      children: <Widget>[
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(_error!,
+                style: const TextStyle(
+                    fontSize: 11.5,
+                    color: HelmPalette.crimson600,
+                    fontWeight: FontWeight.w700)),
+          ),
+        HrField(
+          label: 'Motif du refus',
+          controller: _reason,
+          maxLines: 3,
+          hint: 'Ex. : période d\'examens, effectif insuffisant…',
+        ),
+      ],
     );
   }
 }

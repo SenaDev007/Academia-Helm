@@ -309,7 +309,7 @@ class _ConversationTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
           color: conv.unreadCount > 0
-              ? const Color(0xFF1D4ED8).withValues(alpha: 0.45)
+              ? const HelmPalette.navy700.withValues(alpha: 0.45)
               : HelmPalette.borderLight,
         ),
       ),
@@ -362,7 +362,7 @@ class _ConversationTile extends StatelessWidget {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF1D4ED8),
+                  color: const HelmPalette.navy700,
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
@@ -606,7 +606,7 @@ class _MessageBubble extends StatelessWidget {
                   style: const TextStyle(
                     fontSize: 9.5,
                     fontWeight: FontWeight.w900,
-                    color: Color(0xFF1D4ED8),
+                    color: HelmPalette.navy700,
                   ),
                 ),
               ),
@@ -680,7 +680,7 @@ class ConvAvatar extends StatelessWidget {
     return CircleAvatar(
       radius: size / 2,
       backgroundColor:
-          isGroup ? HelmPalette.navySite : const Color(0xFF1D4ED8),
+          isGroup ? HelmPalette.navySite : const HelmPalette.navy700,
       child: Text(
         initials,
         style: TextStyle(

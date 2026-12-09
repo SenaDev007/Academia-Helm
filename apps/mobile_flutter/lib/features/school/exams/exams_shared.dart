@@ -18,7 +18,7 @@ String? examsAcademicYearId(WidgetRef ref) =>
 const Map<String, ({String label, Color bg, Color fg})> kEvalStatusBadges =
     <String, ({String label, Color bg, Color fg})>{
   'DRAFT': (label: 'Brouillon', bg: Color(0xFFF1F5F9), fg: Color(0xFF475569)),
-  'PLANNED': (label: 'Planifié', bg: Color(0xFFDBEAFE), fg: Color(0xFF1E40AF)),
+  'PLANNED': (label: 'Planifié', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
   'OPEN_FOR_GRADING': (label: 'En saisie', bg: Color(0xFFFEF3C7), fg: Color(0xFF92400E)),
   'SUBMITTED': (label: 'Soumis', bg: Color(0xFFE0E7FF), fg: Color(0xFF3730A3)),
   'VALIDATED': (label: 'Validé', bg: Color(0xFFDCFCE7), fg: Color(0xFF166534)),
@@ -31,7 +31,7 @@ const Map<String, ({String label, Color bg, Color fg})> kWorkflowBadges =
     <String, ({String label, Color bg, Color fg})>{
   'NONE': (label: 'Aucun bulletin', bg: Color(0xFFF1F5F9), fg: Color(0xFF475569)),
   'DRAFT': (label: 'Brouillon', bg: Color(0xFFF1F5F9), fg: Color(0xFF475569)),
-  'DIRECTOR_SIGNED': (label: 'Signé Directeur', bg: Color(0xFFDBEAFE), fg: Color(0xFF1E40AF)),
+  'DIRECTOR_SIGNED': (label: 'Signé Directeur', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
   'TEACHER_DISTRIBUTED': (label: 'Chez l\u2019enseignant', bg: Color(0xFFFEF3C7), fg: Color(0xFF92400E)),
   'TEACHER_SIGNED': (label: 'Signé Enseignant', bg: Color(0xFFE0E7FF), fg: Color(0xFF3730A3)),
   'TEACHER_RETURNED': (label: 'Renvoyé au directeur', bg: Color(0xFFFFFBEB), fg: Color(0xFFB45309)),

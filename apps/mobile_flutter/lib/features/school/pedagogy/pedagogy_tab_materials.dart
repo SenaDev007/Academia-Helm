@@ -311,7 +311,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: const Icon(Icons.inventory_2_outlined,
-                    size: 16, color: Color(0xFF1D4ED8)),
+                    size: 16, color: HelmPalette.navy700),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -359,7 +359,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
                 PedaStatusBadge(
                   label: m.schoolLevelName!,
                   bg: const Color(0xFFEFF6FF),
-                  fg: const Color(0xFF1D4ED8),
+                  fg: const HelmPalette.navy700,
                 ),
               if (m.subjectName != null)
                 PedaStatusBadge(
@@ -390,7 +390,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
               PedaIconBtn(
                 icon: Icons.arrow_upward_rounded,
                 tooltip: 'Ajouter du stock',
-                color: const Color(0xFF1D4ED8),
+                color: const HelmPalette.navy700,
                 bg: const Color(0xFFEFF6FF),
                 onPressed: () => _addStockModal(context, m),
               ),
@@ -752,7 +752,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
                                   style: const TextStyle(
                                       fontSize: 9.5,
                                       fontWeight: FontWeight.w700,
-                                      color: Color(0xFF1D4ED8)),
+                                      color: HelmPalette.navy700),
                                 ),
                             ],
                           ),
@@ -827,7 +827,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
                         color: picked
-                            ? const Color(0xFF1D4ED8)
+                            ? const HelmPalette.navy700
                             : HelmPalette.borderLight),
                   ),
                   child: Row(
@@ -1347,7 +1347,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
           mainAxisSpacing: 8,
           crossAxisSpacing: 8,
           children: <Widget>[
-            _kpi('Enseignants', '${_comparisons.length}', const Color(0xFFEFF6FF), const Color(0xFF1D4ED8)),
+            _kpi('Enseignants', '${_comparisons.length}', const Color(0xFFEFF6FF), const HelmPalette.navy700),
             _kpi('Total reçu', '$totalReceived', const Color(0xFFECFDF5), const Color(0xFF047857)),
             _kpi('Total rendu', '$totalReturned', const Color(0xFFECFDF5), const Color(0xFF047857)),
             _kpi('Total perdu', '$totalLost', const Color(0xFFFFF1F2), const Color(0xFF9F1239)),
@@ -1515,7 +1515,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
                 style: const TextStyle(
                     fontSize: 10.5,
                     fontWeight: FontWeight.w800,
-                    color: Color(0xFF1D4ED8)),
+                    color: HelmPalette.navy700),
               ),
             ],
           ),
@@ -1575,7 +1575,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
   Widget _returnStatusBadge(String status) {
     const Map<String, (String, Color, Color)> m = <String, (String, Color, Color)>{
       'PENDING': ('À compléter', Color(0xFFFEF3C7), Color(0xFFB45309)),
-      'SUBMITTED': ('Soumis', Color(0xFFDBEAFE), Color(0xFF1E40AF)),
+      'SUBMITTED': ('Soumis', Color(0xFFDBEAFE), HelmPalette.navy800),
       'VALIDATED': ('Validé', Color(0xFFDCFCE7), Color(0xFF166534)),
       'REJECTED': ('Refusé', Color(0xFFFFF1F2), Color(0xFF9F1239)),
     };

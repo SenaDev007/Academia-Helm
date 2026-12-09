@@ -103,7 +103,7 @@ export function renderReceiptEmail(data: ReceiptEmailData): { subject: string; h
     ${renderBadge('green', '🧾 Reçu de paiement')}
 
     <p style="margin:0 0 16px;font-size:15px;color:#0f172a;line-height:1.6;">
-      Bonjour <strong>${escHtml(data.parentName || 'Parent')}</strong>,
+      Bonjour Monsieur/Madame,
     </p>
 
     <p style="margin:0 0 16px;font-size:14px;color:#334155;line-height:1.6;">

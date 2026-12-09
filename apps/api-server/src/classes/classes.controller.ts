@@ -37,9 +37,17 @@ export class ClassesController {
     @TenantId() tenantId: string,
     @SchoolLevelId() schoolLevelId: string,
     @Query() pagination: PaginationDto,
+    @CurrentUser() user: any,
     @Query('academicYearId') academicYearId?: string,
   ) {
-    return this.classesService.findAll(tenantId, schoolLevelId, pagination, academicYearId);
+    // ⭐ ISOLATION PAR NIVEAU (règle structurante) : sans header/x-school-level-id
+    //    explicite (cas natif mobile et anciens clients web), le périmètre serveur
+    //    (AccessScopeService — Staff/StaffAdminAssignment/Rôle) s'applique quand
+    //    même : un secrétaire-comptable affecté au secondaire ne voit QUE les
+    //    classes du secondaire, jamais celles de maternelle/primaire.
+    return this.classesService.findAll(
+      tenantId, schoolLevelId, pagination, academicYearId, user?.scope,
+    );
   }
 
   @Get(':id')
@@ -47,8 +55,9 @@ export class ClassesController {
     @Param('id') id: string,
     @TenantId() tenantId: string,
     @SchoolLevelId() schoolLevelId: string,
+    @CurrentUser() user: any,
   ) {
-    return this.classesService.findOne(id, tenantId, schoolLevelId);
+    return this.classesService.findOne(id, tenantId, schoolLevelId, user?.scope);
   }
 
   @Patch(':id')

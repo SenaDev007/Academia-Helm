@@ -391,7 +391,7 @@ export class FinanceTransactionController {
         `Reliquat rendu : ${Number(tx.changeGiven ?? 0).toLocaleString('fr-FR')} FCFA\n`
       : '';
 
-    const message = `Bonjour${contacts.name ? ` ${contacts.name}` : ''},\n\n` +
+    const message = `Bonjour Monsieur/Madame,\n\n` +
       `Nous confirmons la réception du paiement pour ${studentName} (Classe: ${className}) auprès de ${schoolName}.\n\n` +
       `Reçu n° : ${tx.receiptNumber}\n` +
       `Montant : ${amountStr} FCFA\n` +

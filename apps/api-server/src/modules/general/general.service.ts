@@ -24,6 +24,7 @@ import { SchoolLevelsService } from '../../school-levels/school-levels.service';
 import { AuditLogsService } from '../../audit-logs/audit-logs.service';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 import { PrismaService } from '../../database/prisma.service';
+import { AccessScope } from '../../common/context/access-scope.service';
 // ⭐ FIX « directeur fusion Maternelle + Primaire » : résolution du filtre de
 //    niveau EFFECTIF (UUID school_levels / UUID education_levels / miroirs EN /
 //    composites fused 'MAT_PRI') pour que les agrégations ne portent QUE sur
@@ -71,9 +72,18 @@ export class GeneralService {
   private async resolveActiveLevels(
     tenantId: string,
     schoolLevelId?: string,
+    scope?: AccessScope | null,
   ) {
     const levels = await this.schoolLevelsService.findAll(tenantId);
     let activeLevels = levels.filter(l => l.isActive);
+    // ⭐ ISOLATION PAR NIVEAU (2026-12-09) : périmètre serveur — un compte
+    //    restreint (secrétaire-comptable secondaire…) n'agrège QUE ses niveaux,
+    //    même sans filtre explicite. Transverses (promoteur…) → tout.
+    if (scope && scope.resolved && !scope.allLevels && Array.isArray(scope.levelIds) && scope.levelIds.length > 0) {
+      const allowed = new Set<string>(scope.levelIds);
+      const scoped = activeLevels.filter(l => allowed.has(l.id));
+      if (scoped.length > 0) activeLevels = scoped;
+    }
     if (schoolLevelId && typeof schoolLevelId === 'string' && schoolLevelId.toUpperCase() !== 'ALL') {
       try {
         const resolvedIds = await resolveSchoolLevelFilter(this.prisma, tenantId, schoolLevelId);
@@ -98,9 +108,10 @@ export class GeneralService {
     academicYearId: string,
     userId: string,
     schoolLevelId?: string,
+    scope?: AccessScope | null,
   ): Promise<CrossLevelAggregation> {
     // Récupérer les niveaux actifs (du périmètre demandé le cas échéant)
-    const activeLevels = await this.resolveActiveLevels(tenantId, schoolLevelId);
+    const activeLevels = await this.resolveActiveLevels(tenantId, schoolLevelId, scope);
 
     // Calculer l'effectif par niveau pour l'année scolaire donnée
     const byLevel: LevelAggregation[] = [];
@@ -168,9 +179,10 @@ export class GeneralService {
     startDate?: Date,
     endDate?: Date,
     schoolLevelId?: string,
+    scope?: AccessScope | null,
   ): Promise<CrossLevelAggregation> {
-    // ⭐ FIX « directeur fusion » : périmètre de niveaux effectif
-    const activeLevels = await this.resolveActiveLevels(tenantId, schoolLevelId);
+    // ⭐ FIX « directeur fusion » : périmètre de niveaux effectif (+ scope serveur)
+    const activeLevels = await this.resolveActiveLevels(tenantId, schoolLevelId, scope);
 
     const byLevel: LevelAggregation[] = [];
     let total = 0;
@@ -238,6 +250,7 @@ export class GeneralService {
     academicYearId: string,
     userId: string,
     schoolLevelId?: string,
+    scope?: AccessScope | null,
   ): Promise<{
     weightedAverage: number;
     byLevel: Array<LevelAggregation & { studentCount: number; average: number }>;
@@ -249,8 +262,8 @@ export class GeneralService {
       weights: Record<string, number>;
     };
   }> {
-    // ⭐ FIX « directeur fusion » : périmètre de niveaux effectif
-    const activeLevels = await this.resolveActiveLevels(tenantId, schoolLevelId);
+    // ⭐ FIX « directeur fusion » : périmètre de niveaux effectif (+ scope serveur)
+    const activeLevels = await this.resolveActiveLevels(tenantId, schoolLevelId, scope);
 
     const byLevel: Array<LevelAggregation & { studentCount: number; average: number }> = [];
     let totalWeightedSum = 0;
@@ -344,6 +357,7 @@ export class GeneralService {
     academicYearId: string,
     userId: string,
     schoolLevelId?: string,
+    scope?: AccessScope | null,
   ): Promise<{
     enrollment: CrossLevelAggregation;
     revenue: CrossLevelAggregation;
@@ -354,10 +368,11 @@ export class GeneralService {
     generatedAt: Date;
     academicYearId: string;
   }> {
+    // ⭐ ISOLATION PAR NIVEAU : le scope serveur traverse les 3 agrégations.
     const [enrollment, revenue, weightedAverage] = await Promise.all([
-      this.getTotalEnrollment(tenantId, academicYearId, userId, schoolLevelId),
-      this.getTotalRevenue(tenantId, academicYearId, userId, undefined, undefined, schoolLevelId),
-      this.getWeightedAverage(tenantId, academicYearId, userId, schoolLevelId),
+      this.getTotalEnrollment(tenantId, academicYearId, userId, schoolLevelId, scope),
+      this.getTotalRevenue(tenantId, academicYearId, userId, undefined, undefined, schoolLevelId, scope),
+      this.getWeightedAverage(tenantId, academicYearId, userId, schoolLevelId, scope),
     ]);
 
     return {

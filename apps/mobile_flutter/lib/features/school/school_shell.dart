@@ -5,8 +5,12 @@ import 'package:go_router/go_router.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/role_portal_map.dart';
 import '../../core/auth/school_modules.dart';
+import '../../core/auth/user_scope.dart';
 import '../../core/models/models.dart';
+import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
+import '../../shared/notifications/notification_center.dart';
+import '../../shared/profile/profile_sheet.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import 'dashboard/dashboard_screen.dart';
 import 'canteen/canteen_screen.dart';
@@ -47,6 +51,54 @@ class SchoolShell extends ConsumerStatefulWidget {
 class _SchoolShellState extends ConsumerState<SchoolShell> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // ⭐ Périmètre serveur (niveaux/pistes du compte) — sert au BADGE DE
+    //    NIVEAU de l'en-tête (« Niveau maternel et primaire », « Niveau
+    //    secondaire »…) et au verrouillage de la piste. Silencieux.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(userScopeProvider.notifier).refresh();
+    });
+  }
+
+  /// Chips d'en-tête du périmètre : niveau (« Niveau maternel et primaire »,
+  /// « Niveau secondaire »…) + piste mono (« Piste anglophone »…).
+  /// Comptes transverses (promoteur, plateforme) : aucune chip — ils voient
+  /// tout et basculent dans les sélecteurs des modules.
+  List<Widget> _scopeBadges(UserScope? scope) {
+    final String? levelLabel = scope?.levelBadgeLabel;
+    final String? trackLabel = scope?.trackBadgeLabel;
+    final List<String> labels = <String>[
+      if (levelLabel != null) levelLabel,
+      if (trackLabel != null) trackLabel,
+    ];
+    return labels
+        .map((String label) => Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: HelmPalette.navy700.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: HelmPalette.navy700.withValues(alpha: 0.18),
+                  ),
+                ),
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w700,
+                    color: HelmPalette.navy700,
+                  ),
+                ),
+              ),
+            ))
+        .toList();
+  }
 
   Future<void> _confirmLogout() async {
     final bool? yes = await showDialog<bool>(
@@ -158,6 +210,11 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
                               ),
                               const SizedBox(width: 6),
                             ],
+                            // ⭐ BADGE DE NIVEAU DU PÉRIMÈTRE (exigence promoteur)
+                            //    — « Niveau maternel et primaire », « Niveau
+                            //    secondaire »… masqué pour un compte transverse.
+                            ..._scopeBadges(ref.watch(userScopeProvider)),
+                            const SizedBox(width: 6),
                             Text(
                               roleDisplayLabel(role),
                               style: TextStyle(
@@ -170,28 +227,8 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
                       ],
                     ),
                   ),
-                  IconButton(
-                    onPressed: () {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                        content: Text(
-                            'Les notifications arrivent avec le module Helm Connect.'),
-                      ));
-                    },
-                    icon: Stack(
-                      alignment: Alignment.topRight,
-                      children: <Widget>[
-                        const Icon(Icons.notifications_outlined, size: 21),
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: const BoxDecoration(
-                            color: HelmPalette.crimson500,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      ],
-                    ),
-                    color: HelmPalette.graphite700,
+                  const NotificationBell(
+                    iconColor: HelmPalette.graphite700,
                   ),
                   const SizedBox(width: 6),
                   GestureDetector(
@@ -224,13 +261,21 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
             ),
           ),
         ),
-      body: modules[selected].route == '/app/surveillant'
-          ? PortalHomeScreen(
-              modules: modules,
-              currentIndex: selected,
-              onSelect: (int i) => setState(() => _index = i),
-            )
-          : _moduleBody(modules[selected]),
+      body: AnimatedSwitcher(
+        duration: HelmMotion.normal,
+        switchInCurve: HelmMotion.entrance,
+        transitionBuilder: HelmMotion.switcherTransition,
+        child: KeyedSubtree(
+          key: ValueKey<String>(modules[selected].route),
+          child: modules[selected].route == '/app/surveillant'
+              ? PortalHomeScreen(
+                  modules: modules,
+                  currentIndex: selected,
+                  onSelect: (int i) => setState(() => _index = i),
+                )
+              : _moduleBody(modules[selected]),
+        ),
+      ),
       bottomNavigationBar: NavigationBar(
         height: 66,
         selectedIndex: selected >= 3 ? 3 : selected,
@@ -506,7 +551,10 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
               iconColor: HelmPalette.graphite700,
               title: const Text('Mon profil',
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-              onTap: () {},
+              onTap: () {
+                Navigator.of(context).pop();
+                showProfileSheet(context);
+              },
             ),
             ListTile(
               leading: const Icon(Icons.logout, size: 20),

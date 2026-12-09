@@ -16,9 +16,11 @@ import 'package:intl/intl.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import 'finance_excel_exports.dart';
 
 // ── Formatage monétaire (identique au web : formatCurrency + « F CFA ») ────
 final NumberFormat _nf = NumberFormat.decimalPattern('fr');
@@ -28,7 +30,9 @@ String _money(num? v) => '${_nf.format(v ?? 0)} F CFA';
 const Color _kRose50 = Color(0xFFFFF1F2);
 const Color _kRose600 = Color(0xFFE11D48);
 const Color _kEmerald600 = Color(0xFF059669);
-const Color _kBlue600 = Color(0xFF2563EB);
+const Color _kEmerald700 = Color(0xFF047857);
+const Color _kEmerald50 = Color(0xFFECFDF5);
+const Color _kBlue600 = HelmPalette.navy600;
 const Color _kAmber600 = Color(0xFFD97706);
 const Color _kSlate100 = Color(0xFFF1F5F9);
 const Color _kSlate400 = Color(0xFF94A3B8);
@@ -540,9 +544,59 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
               ),
             ),
           ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _expenses.isEmpty ? null : _exportExcel,
+              icon: const Icon(Icons.grid_on_outlined,
+                  size: 16, color: _kEmerald700),
+              label: const Text(
+                'Exporter Excel',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: _kEmerald700,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                backgroundColor: _kEmerald50,
+                side: BorderSide(color: _kEmerald600.withValues(alpha: 0.4)),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+                padding: const EdgeInsets.symmetric(vertical: 10),
+              ),
+            ),
+          ),
         ],
       ),
     );
+  }
+
+  // ── Export Excel natif (miroir exportExpensesToExcel web) ────────────────
+  Future<void> _exportExcel() async {
+    await ExportService.runWithLoader(
+        context, 'Génération du classeur Excel…', 'Fichier partagé.',
+        () async {
+      return FinanceExcelExports.expenses(
+        rows: _expenses
+            .map((FinanceExpensesExpense e) => (
+                  date: _shortDate(e.date),
+                  categorie: e.category,
+                  description: e.description,
+                  amount: e.amount,
+                  status: e.status,
+                ))
+            .toList(),
+      );
+    });
+  }
+
+  static String _shortDate(String iso) {
+    final DateTime? d = DateTime.tryParse(iso);
+    if (d == null) return iso.isEmpty ? '—' : iso;
+    return '${d.day.toString().padLeft(2, '0')}/'
+        '${d.month.toString().padLeft(2, '0')}/${d.year}';
   }
 
   // ── Carte dépense (web : icône rose, description, badge catégorie, date,

@@ -420,7 +420,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
   Widget _statusBadge(String status) {
     const Map<String, (String, Color, Color)> m = <String, (String, Color, Color)>{
       'DRAFT': ('Brouillon', Color(0xFFF1F5F9), Color(0xFF64748B)),
-      'SUBMITTED': ('Soumis', Color(0xFFDBEAFE), Color(0xFF1E40AF)),
+      'SUBMITTED': ('Soumis', Color(0xFFDBEAFE), HelmPalette.navy800),
       'VALIDATED': ('Validé', Color(0xFFDCFCE7), Color(0xFF166534)),
       'REJECTED': ('Rejeté', Color(0xFFFFF1F2), Color(0xFF9F1239)),
     };
@@ -845,7 +845,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                         style: const TextStyle(
                             fontSize: 9.5,
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFF1D4ED8)),
+                            color: HelmPalette.navy700),
                       ),
                     ],
                   ],
@@ -1046,7 +1046,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                       style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFF1D4ED8))),
+                          color: HelmPalette.navy700)),
                 ),
                 const SizedBox(width: 10),
                 InkWell(
@@ -1310,7 +1310,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
               PedaStatusBadge(
                 label: _sheetTypeLabels[type] ?? type,
                 bg: const Color(0xFFEFF6FF),
-                fg: const Color(0xFF1D4ED8),
+                fg: const HelmPalette.navy700,
               ),
               const SizedBox(width: 6),
               _statusBadge(status),
@@ -1385,7 +1385,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
   Widget _statusBadge(String status) {
     const Map<String, (String, Color, Color)> m = <String, (String, Color, Color)>{
       'DRAFT': ('Brouillon', Color(0xFFF1F5F9), Color(0xFF64748B)),
-      'SUBMITTED': ('Soumis', Color(0xFFDBEAFE), Color(0xFF1E40AF)),
+      'SUBMITTED': ('Soumis', Color(0xFFDBEAFE), HelmPalette.navy800),
       'VALIDATED': ('Validé', Color(0xFFDCFCE7), Color(0xFF166534)),
       'REJECTED': ('Rejeté', Color(0xFFFFF1F2), Color(0xFF9F1239)),
     };
@@ -1560,7 +1560,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
               style: const TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w900,
-                  color: Color(0xFF1D4ED8)),
+                  color: HelmPalette.navy700),
             ),
             const SizedBox(height: 6),
             PedaField(
@@ -1580,7 +1580,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
               style: const TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w900,
-                  color: Color(0xFF1D4ED8)),
+                  color: HelmPalette.navy700),
             ),
             const SizedBox(height: 6),
             PedaField(
@@ -1595,7 +1595,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
               style: const TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w900,
-                  color: Color(0xFF1D4ED8)),
+                  color: HelmPalette.navy700),
             ),
             const SizedBox(height: 6),
             PedaField(
@@ -1880,7 +1880,7 @@ class _PedagogyCatalogueTabState extends ConsumerState<PedagogyCatalogueTab> {
             style: const TextStyle(
                 fontSize: 10.5,
                 fontWeight: FontWeight.w700,
-                color: Color(0xFF1D4ED8)),
+                color: HelmPalette.navy700),
           ),
           const SizedBox(height: 8),
           ...years.map((Map<String, dynamic> y) => _yearSection(className, y)),

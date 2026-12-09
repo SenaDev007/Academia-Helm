@@ -27,9 +27,11 @@ import 'package:intl/intl.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import '../students/students_widgets.dart';
+import 'finance_excel_exports.dart';
 
 final NumberFormat _kNum = NumberFormat.decimalPattern('fr');
 String _money(num? v) => '${_kNum.format(v ?? 0)} F CFA';
@@ -42,8 +44,8 @@ const Color _kSlate600 = Color(0xFF475569);
 const Color _kSlate700 = Color(0xFF334155);
 const Color _kSlate800 = Color(0xFF1E293B);
 const Color _kSlate900 = Color(0xFF0F172A);
-const Color _kBlue700 = Color(0xFF1D4ED8);
-const Color _kBlue600 = Color(0xFF2563EB);
+const Color _kBlue700 = HelmPalette.navy700;
+const Color _kBlue600 = HelmPalette.navy600;
 const Color _kBlue50 = Color(0xFFEFF6FF);
 const Color _kBlue200 = Color(0xFFBFDBFE);
 const Color _kRed600 = Color(0xFFE11D48);
@@ -556,6 +558,73 @@ class _FinanceCollectionSummaryTabState
     if (id == 'promoter' && _promoterRows.isEmpty) _loadPromoter();
   }
 
+  // ── Export Excel natif (miroir handleExportExcel de
+  // CollectionSummaryContent — 2 feuilles « Bilan détaillé » + « Récapitulatif »)
+  Future<void> _exportExcel() async {
+    final List<_SummaryStudent> students = _filteredStudents;
+    final List<_SummaryRecap> recap = _data?.recap ?? const <_SummaryRecap>[];
+    if (students.isEmpty && recap.isEmpty) {
+      _toast('Aucune donnée à exporter. Veuillez sélectionner une année '
+          'scolaire et une classe.', error: true);
+      return;
+    }
+    await ExportService.runWithLoader(
+        context, 'Génération du classeur Excel…', 'Fichier partagé.',
+        () async {
+      final List<String> trancheLabels = (_data?.installments ??
+              const <_Installment>[])
+          .map((_Installment i) => i.label)
+          .toList();
+      // Totaux de synthèse — mêmes lignes que le pied de tableau web.
+      final List<({String student, String classe, num arrearRemaining,
+              num inscriptionPaid, num reinscriptionPaid, num scolarite,
+              String personalisation, Map<String, num> tranches, num totalDue,
+              num totalPaid, num reste})> detailRows = students
+          .map((_SummaryStudent r) => (
+                student: r.studentName,
+                classe: r.className,
+                arrearRemaining: r.arrearRemaining,
+                inscriptionPaid: r.inscriptionPaid,
+                reinscriptionPaid: r.reinscriptionPaid,
+                scolarite: r.scolarite,
+                personalisation: r.hasPersonalization
+                    ? 'Oui (${_money(r.personalizationReduction)})'
+                    : 'Non',
+                tranches: r.tuitionInstallments,
+                totalDue: r.totalDue,
+                totalPaid: r.totalPaid,
+                reste: r.reste,
+              ))
+          .toList();
+      final List<({int effectif, String classe, num arrieres,
+              num inscriptionPaid, num reinscriptionPaid, num scolarite,
+              int personnalisations, num reduction, Map<String, num> tranches,
+              num totalDue, num totalPaid, num reste,
+              num soldeParClasse})> recapRows = recap
+          .map((_SummaryRecap r) => (
+                effectif: r.effectif,
+                classe: r.className,
+                arrieres: r.arrieres,
+                inscriptionPaid: r.inscriptionPaid,
+                reinscriptionPaid: r.reinscriptionPaid,
+                scolarite: r.scolarite,
+                personnalisations: r.personalizationCount,
+                reduction: r.personalizationReduction,
+                tranches: r.tuitionInstallments,
+                totalDue: r.totalDue,
+                totalPaid: r.totalPaid,
+                reste: r.reste,
+                soldeParClasse: r.soldeParClasse,
+              ))
+          .toList();
+      return FinanceExcelExports.collectionSummary(
+        students: detailRows,
+        recap: recapRows,
+        trancheLabels: trancheLabels,
+      );
+    });
+  }
+
   // ── Mode édition ──
   void _enterEditMode() {
     _editBuffer.clear();
@@ -748,6 +817,15 @@ class _FinanceCollectionSummaryTabState
             spacing: 8,
             runSpacing: 8,
             children: <Widget>[
+              if (!_editMode)
+                PillButton(
+                  label: 'Exporter Excel',
+                  icon: Icons.grid_on_outlined,
+                  onPressed: hasRows ? _exportExcel : null,
+                  color: _kGreen700,
+                  bg: _kGreen100,
+                  border: _kGreen200,
+                ),
               if (detail && !_editMode)
                 PillButton(
                   label: 'Modifier',

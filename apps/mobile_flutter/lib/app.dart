@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import 'core/auth/auth_controller.dart';
 import 'core/auth/role_portal_map.dart';
+import 'core/theme/helm_motion.dart';
 import 'core/theme/helm_theme.dart';
 import 'features/auth/forgot_password_screen.dart';
 import 'features/auth/login_screen.dart';
@@ -60,57 +61,68 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
       GoRoute(
         path: '/',
         name: 'splash',
-        builder: (_, __) => const SplashScreen(),
+        pageBuilder: (_, GoRouterState state) =>
+            HelmMotion.fadeSlidePage(const SplashScreen()),
       ),
       GoRoute(
         path: '/portal',
         name: 'portal',
-        builder: (_, __) => const PortalEntry(),
+        pageBuilder: (_, GoRouterState state) =>
+            HelmMotion.fadeSlidePage(const PortalEntry()),
       ),
       GoRoute(
         path: '/login',
         name: 'login',
-        builder: (_, __) => const LoginScreen(),
+        pageBuilder: (_, GoRouterState state) =>
+            HelmMotion.fadeSlidePage(const LoginScreen()),
       ),
       GoRoute(
         path: '/two-factor',
         name: 'two-factor',
-        builder: (_, __) => const TwoFactorScreen(),
+        pageBuilder: (_, GoRouterState state) =>
+            HelmMotion.fadeSlidePage(const TwoFactorScreen()),
       ),
       GoRoute(
         path: '/forgot-password',
         name: 'forgot-password',
-        builder: (_, __) => const ForgotPasswordScreen(),
+        pageBuilder: (_, GoRouterState state) =>
+            HelmMotion.fadeSlidePage(const ForgotPasswordScreen()),
       ),
       GoRoute(
         path: '/pre-inscription',
         name: 'pre-inscription',
-        builder: (_, __) => const PreInscriptionScreen(),
+        pageBuilder: (_, GoRouterState state) =>
+            HelmMotion.fadeSlidePage(const PreInscriptionScreen()),
       ),
       GoRoute(
         path: '/promoteur',
         name: 'promoteur',
-        builder: (_, __) => const PromoteurScreen(),
+        pageBuilder: (_, GoRouterState state) =>
+            HelmMotion.fadeSlidePage(const PromoteurScreen()),
       ),
       GoRoute(
         path: '/school',
         name: 'school',
-        builder: (_, __) => const SchoolShell(),
+        pageBuilder: (_, GoRouterState state) =>
+            HelmMotion.fadeSlidePage(const SchoolShell()),
       ),
       GoRoute(
         path: '/teacher',
         name: 'teacher',
-        builder: (_, __) => const TeacherShell(),
+        pageBuilder: (_, GoRouterState state) =>
+            HelmMotion.fadeSlidePage(const TeacherShell()),
       ),
       GoRoute(
         path: '/parent',
         name: 'parent',
-        builder: (_, __) => const ParentShell(),
+        pageBuilder: (_, GoRouterState state) =>
+            HelmMotion.fadeSlidePage(const ParentShell()),
       ),
       GoRoute(
         path: '/platform',
         name: 'platform',
-        builder: (_, __) => const PlatformShell(),
+        pageBuilder: (_, GoRouterState state) =>
+            HelmMotion.fadeSlidePage(const PlatformShell()),
       ),
     ],
   );

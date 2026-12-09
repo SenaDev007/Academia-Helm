@@ -266,7 +266,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
   Widget _statusBadge(String status) {
     const Map<String, (String, Color, Color)> m = <String, (String, Color, Color)>{
       'DRAFT': ('Brouillon', Color(0xFFF1F5F9), Color(0xFF64748B)),
-      'SUBMITTED': ('Soumis', Color(0xFFDBEAFE), Color(0xFF1E40AF)),
+      'SUBMITTED': ('Soumis', Color(0xFFDBEAFE), HelmPalette.navy800),
       'VALIDATED': ('Validé', Color(0xFFDCFCE7), Color(0xFF166534)),
       'REJECTED': ('Rejeté', Color(0xFFFFF1F2), Color(0xFF9F1239)),
     };
@@ -750,7 +750,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
         ? const Color(0xFF166534)
         : status == 'SUBMITTED'
             ? const Color(0xFF5B21B6)
-            : const Color(0xFF1E40AF);
+            : const HelmPalette.navy800;
     final String badgeText = status == 'VALIDATED' || status == 'LOCKED'
         ? 'Validée par l\u2019administration — Notes verrouillées'
         : status == 'SUBMITTED'

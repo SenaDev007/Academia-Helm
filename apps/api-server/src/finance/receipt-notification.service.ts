@@ -234,7 +234,7 @@ Merci.`;
    * Génère le message WhatsApp professionnel
    */
   private generateWhatsAppMessage(data: any): string {
-    return `Bonjour ${data.parent_name},
+    return `Bonjour Monsieur/Madame,
 
 Nous confirmons la réception de votre paiement pour l'élève :
 

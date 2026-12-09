@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/api/api_exception.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
@@ -9,10 +10,14 @@ import 'hr_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module RH — Onglet « Administration » (UnifiedAdministrationWorkspace web).
-// Affectations administratives (staff_admin_assignments) : qui dirige /
-// gère quel niveau — la base des cachets nominatifs et des signatures
-// officielles (bulletins, reçus, registre d'appel).
-//   • GET /staff-admin-assignments?academicYearId=
+//   • GET    /hr/staff?includePromoter=true   — la fiche du PROMOTEUR est
+//                                              AUTO-CRÉÉE côté serveur si absente
+//   • GET    /hr/staff/promoter-status        — état de la fiche promoteur
+//   • POST   /hr/staff/toggle-promoter        — activer / désactiver
+//   • GET    /staff-admin-assignments         — affectations administratives
+//   • POST   /staff-admin-assignments         — affecter un poste + niveau
+//   • PUT    /staff-admin-assignments/:id     — modifier / désactiver
+//   • DELETE /staff-admin-assignments/:id     — supprimer
 // ═══════════════════════════════════════════════════════════════════════════
 
 const Map<String, IconData> _roleIcons = <String, IconData>{
@@ -41,6 +46,9 @@ class _HrAdministrationTabState extends ConsumerState<HrAdministrationTab> {
   HrRepository? _repo;
   bool _loading = true;
   List<HrAdminAssignment> _assignments = const <HrAdminAssignment>[];
+  List<HrStaff> _staff = const <HrStaff>[];
+  HrPromoterStatus? _promoter;
+  bool _busy = false;
 
   @override
   void initState() {
@@ -48,24 +56,142 @@ class _HrAdministrationTabState extends ConsumerState<HrAdministrationTab> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool ensurePromoter = false}) async {
     setState(() => _loading = true);
     try {
+      final String? tenantId = hrTenantId(ref);
       final String? yearId = hrAcademicYearId(ref);
-      if (yearId == null || yearId.isEmpty) {
+      if (tenantId == null || tenantId.isEmpty) {
         setState(() => _loading = false);
         return;
       }
       _repo ??= HrRepository(ref.read(apiClientProvider).dio);
-      final List<HrAdminAssignment> rows =
-          await _repo!.adminAssignments(yearId);
+      // includePromoter=true → le serveur crée la fiche promoteur si absente
+      // (même comportement que le web RH > Administration).
+      final List<HrStaff> staff = ensurePromoter
+          ? await _repo!.staffWithPromoter(tenantId)
+          : await _repo!.staff(tenantId);
+      final HrPromoterStatus? promoter = await _repo!.promoterStatus(tenantId);
+      final List<HrAdminAssignment> rows = yearId == null || yearId.isEmpty
+          ? const <HrAdminAssignment>[]
+          : await _repo!.adminAssignments(yearId);
       if (!mounted) return;
       setState(() {
+        _staff = staff;
+        _promoter = promoter;
         _assignments = rows;
         _loading = false;
       });
     } catch (_) {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  // ── « Créer ma fiche » — déclenche l'auto-création côté serveur ──
+  Future<void> _ensurePromoterFiche() async {
+    setState(() => _busy = true);
+    try {
+      await _load(ensurePromoter: true);
+      if (mounted) {
+        hrToast(
+          context,
+          (_promoter?.exists ?? false)
+              ? 'Votre fiche promoteur est prête.'
+              : 'Aucun compte promoteur détecté — connectez-vous avec le compte '
+                  'promoteur de l\u2019établissement.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  // ── Bascule visibilité promoteur (POST toggle-promoter) ──
+  Future<void> _togglePromoter(bool active) async {
+    final bool ok = await hrConfirm(
+      context,
+      title: active ? 'Réactiver ma fiche' : 'Désactiver ma fiche',
+      message: active
+          ? 'La fiche du promoteur redevient visible dans toutes les listes RH.'
+          : 'La fiche du promoteur sera masquée de toutes les listes RH '
+              '(elle reste conservée).',
+      confirmLabel: active ? 'Réactiver' : 'Désactiver',
+      danger: !active,
+    );
+    if (!ok) return;
+    setState(() => _busy = true);
+    try {
+      await _repo!.togglePromoter(active);
+      if (mounted) hrToast(context, active ? 'Fiche réactivée.' : 'Fiche désactivée.');
+      await _load();
+    } on ApiException catch (e) {
+      if (mounted) hrToast(context, e.message, error: true);
+    } catch (_) {
+      if (mounted) hrToast(context, 'Erreur lors de la bascule.', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  // ── Affectations administratives ──
+  Future<void> _openAssignmentSheet({HrAdminAssignment? assignment}) async {
+    final String? yearId = hrAcademicYearId(ref);
+    await hrShowSheet(
+      context,
+      builder: (_) => _AssignmentFormSheet(
+        staff: _staff,
+        assignment: assignment,
+        yearId: yearId,
+        onSubmit: (Map<String, dynamic> payload) async {
+          if (assignment == null) {
+            await _repo!.createAdminAssignment(payload);
+            if (mounted) hrToast(context, 'Affectation créée.');
+          } else {
+            await _repo!.updateAdminAssignment(assignment.id, payload);
+            if (mounted) hrToast(context, 'Affectation mise à jour.');
+          }
+          if (mounted) Navigator.of(context).pop();
+          _load();
+        },
+      ),
+    );
+  }
+
+  Future<void> _deleteAssignment(HrAdminAssignment a) async {
+    final bool ok = await hrConfirm(
+      context,
+      title: 'Supprimer l\u2019affectation',
+      message: '${kAdminRoleLabels[a.adminRole.toUpperCase()] ?? a.adminRole} '
+          '(${a.staffName ?? 'non affecté'}) sera retiré pour ce niveau.',
+      confirmLabel: 'Supprimer',
+      danger: true,
+    );
+    if (!ok) return;
+    try {
+      await _repo!.deleteAdminAssignment(a.id);
+      if (mounted) hrToast(context, 'Affectation supprimée.');
+      _load();
+    } on ApiException catch (e) {
+      if (mounted) hrToast(context, e.message, error: true);
+    } catch (_) {
+      if (mounted) hrToast(context, 'Erreur lors de la suppression.', error: true);
+    }
+  }
+
+  Future<void> _toggleAssignmentActive(HrAdminAssignment a) async {
+    setState(() => _busy = true);
+    try {
+      await _repo!.updateAdminAssignment(a.id, <String, dynamic>{'isActive': !a.isActive});
+      if (mounted) {
+        hrToast(context, a.isActive ? 'Affectation désactivée.' : 'Affectation réactivée.');
+      }
+      await _load();
+    } on ApiException catch (e) {
+      if (mounted) hrToast(context, e.message, error: true);
+    } catch (_) {
+      if (mounted) hrToast(context, 'Erreur lors de la bascule.', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -83,10 +209,108 @@ class _HrAdministrationTabState extends ConsumerState<HrAdministrationTab> {
       );
     }
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: () => _load(),
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: <Widget>[
+          // ── Fiche du promoteur (statut + actions) ──
+          FadeSlideIn(
+            child: Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: (_promoter?.exists ?? false)
+                      ? HelmPalette.navySite.withValues(alpha: 0.18)
+                      : HelmPalette.borderLight,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: HelmPalette.goldSite.withValues(alpha: 0.15),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.star_outline,
+                            size: 16, color: HelmPalette.navySite),
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Text(
+                          'Ma fiche (promoteur)',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: HelmPalette.graphite900,
+                          ),
+                        ),
+                      ),
+                      if (_promoter?.exists ?? false)
+                        HrStatusBadge(
+                          label: (_promoter!.active) ? 'Active' : 'Désactivée',
+                          bg: _promoter!.active
+                              ? kStaffStatusBadges['ACTIVE']!.bg
+                              : kStaffStatusBadges['INACTIVE']!.bg,
+                          fg: _promoter!.active
+                              ? kStaffStatusBadges['ACTIVE']!.fg
+                              : kStaffStatusBadges['INACTIVE']!.fg,
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    (_promoter?.exists ?? false)
+                        ? 'Fiche : ${_promoter!.promoterName ?? '—'} — elle alimente les '
+                            'cachets et signatures officiels des documents.'
+                        : 'Aucune fiche promoteur — le serveur la crée '
+                            'automatiquement à partir de votre compte.',
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      color: HelmPalette.graphite500,
+                      height: 1.45,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: <Widget>[
+                      if (!(_promoter?.exists ?? false))
+                        HrActionChip(
+                          label: 'Créer ma fiche',
+                          icon: Icons.badge_outlined,
+                          onTap: _busy ? () {} : _ensurePromoterFiche,
+                        )
+                      else ...<Widget>[
+                        if (!(_promoter!.active))
+                          HrActionChip(
+                            label: 'Réactiver ma fiche',
+                            icon: Icons.restore_outlined,
+                            onTap: _busy ? () {} : () => _togglePromoter(true),
+                          )
+                        else
+                          HrActionChip(
+                            label: 'Désactiver ma fiche',
+                            icon: Icons.archive_outlined,
+                            danger: true,
+                            onTap: _busy ? () {} : () => _togglePromoter(false),
+                          ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+
           HrSectionHeader(
             title: 'Affectations administratives',
             trailing: Text(
@@ -94,39 +318,73 @@ class _HrAdministrationTabState extends ConsumerState<HrAdministrationTab> {
               style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
             ),
           ),
-          const Padding(
-            padding: EdgeInsets.only(bottom: 10),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
             child: Text(
               'Qui occupe quel poste pour quel niveau — cette configuration '
               'alimente les cachets nominatifs et les signatures appliquées '
               'automatiquement aux bulletins, reçus de paiement et registres.',
-              style: TextStyle(
+              style: const TextStyle(
                 fontSize: 10.5,
                 color: HelmPalette.graphite500,
                 height: 1.45,
               ),
             ),
           ),
+
+          FadeSlideIn(
+            child: GradientButton(
+              label: 'Affecter un poste administratif',
+              icon: Icons.admin_panel_settings_outlined,
+              height: 44,
+              onPressed: () => _openAssignmentSheet(),
+            ),
+          ),
+          const SizedBox(height: 12),
+
           if (_assignments.isEmpty)
             const HrEmptyState(
               message:
                   'Aucune affectation administrative pour cette année — '
-                  'paramétrez les postes (directeur, comptable, secrétaire…) '
-                  'depuis le module RH > Administration du web.',
+                  'affectez les postes (directeur, comptable, secrétaire…) '
+                  'avec « Affecter un poste administratif ».',
               icon: Icons.badge_outlined,
             )
           else
-            ..._assignments.map(_AssignmentTile.new),
+            for (int i = 0; i < _assignments.length; i++)
+              FadeSlideIn(
+                delay: Duration(milliseconds: (i * 40) % 400),
+                child: _AssignmentTile(
+                  _assignments[i],
+                  busy: _busy,
+                  onEdit: () => _openAssignmentSheet(assignment: _assignments[i]),
+                  onToggle: () => _toggleAssignmentActive(_assignments[i]),
+                  onDelete: () => _deleteAssignment(_assignments[i]),
+                ),
+              ),
         ],
       ),
     );
   }
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Tuile affectation (modifier / activer-désactiver / supprimer).
+// ─────────────────────────────────────────────────────────────────────────────
 class _AssignmentTile extends StatelessWidget {
-  const _AssignmentTile(this.a);
+  const _AssignmentTile({
+    required this.a,
+    required this.busy,
+    required this.onEdit,
+    required this.onToggle,
+    required this.onDelete,
+  });
 
   final HrAdminAssignment a;
+  final bool busy;
+  final VoidCallback onEdit;
+  final VoidCallback onToggle;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -147,6 +405,7 @@ class _AssignmentTile extends StatelessWidget {
         ),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Container(
             width: 30,
@@ -178,9 +437,34 @@ class _AssignmentTile extends StatelessWidget {
                   style: const TextStyle(
                       fontSize: 9.5, color: HelmPalette.graphite500),
                 ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: <Widget>[
+                    HrActionChip(
+                        label: 'Modifier',
+                        icon: Icons.edit_outlined,
+                        onTap: busy ? () {} : onEdit),
+                    HrActionChip(
+                      label: a.isActive ? 'Désactiver' : 'Réactiver',
+                      icon: a.isActive
+                          ? Icons.archive_outlined
+                          : Icons.restore_outlined,
+                      danger: a.isActive,
+                      onTap: busy ? () {} : onToggle,
+                    ),
+                    HrActionChip(
+                        label: 'Supprimer',
+                        icon: Icons.delete_outline,
+                        danger: true,
+                        onTap: busy ? () {} : onDelete),
+                  ],
+                ),
               ],
             ),
           ),
+          const SizedBox(width: 6),
           if (a.isActive)
             const HrStatusBadge(
                 label: 'Actif',
@@ -193,6 +477,149 @@ class _AssignmentTile extends StatelessWidget {
                 fg: Color(0xFF475569)),
         ],
       ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Feuille « affectation administrative » (POST/PUT staff-admin-assignments).
+// ─────────────────────────────────────────────────────────────────────────────
+class _AssignmentFormSheet extends StatefulWidget {
+  const _AssignmentFormSheet({
+    required this.staff,
+    required this.yearId,
+    required this.onSubmit,
+    this.assignment,
+  });
+
+  final List<HrStaff> staff;
+  final String? yearId;
+  final HrAdminAssignment? assignment;
+  final Future<void> Function(Map<String, dynamic> payload) onSubmit;
+
+  @override
+  State<_AssignmentFormSheet> createState() => _AssignmentFormSheetState();
+}
+
+class _AssignmentFormSheetState extends State<_AssignmentFormSheet> {
+  late String _role =
+      widget.assignment == null ? 'DIRECTEUR' : widget.assignment!.adminRole;
+  late String _level = widget.assignment == null
+      ? 'ALL'
+      : widget.assignment!.schoolLevelCode;
+  String? _staffId;
+  bool _loading = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    // La fiche du promoteur figure aussi dans la liste (le web l'auto-crée).
+    for (final HrStaff s in widget.staff) {
+      if (s.roleType.toUpperCase() == 'PROMOTEUR') {
+        _staffId ??= s.id;
+        break;
+      }
+    }
+  }
+
+  Future<void> _submit() async {
+    if (widget.assignment == null && (_staffId == null || _staffId!.isEmpty)) {
+      setState(() => _error = 'Sélectionnez le collaborateur à affecter.');
+      return;
+    }
+    if (widget.yearId == null || widget.yearId!.isEmpty) {
+      setState(() => _error =
+          'Aucune année académique active — sélectionnez votre établissement.');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      if (widget.assignment == null) {
+        await widget.onSubmit(<String, dynamic>{
+          'staffId': _staffId,
+          'adminRole': _role,
+          'schoolLevelCode': _level,
+          'academicYearId': widget.yearId,
+        });
+      } else {
+        await widget.onSubmit(<String, dynamic>{
+          'adminRole': _role,
+          'schoolLevelCode': _level,
+          'academicYearId': widget.yearId,
+        });
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = e.message;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Erreur lors de l\u2019enregistrement de l\u2019affectation.';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return HrSheetShell(
+      title: widget.assignment == null
+          ? 'Affecter un poste administratif'
+          : 'Modifier l\u2019affectation',
+      subtitle: 'Poste + niveau — base des cachets et signatures officiels',
+      submitLabel: widget.assignment == null ? 'Affecter' : 'Enregistrer',
+      submitIcon: Icons.admin_panel_settings_outlined,
+      loading: _loading,
+      onSubmit: _submit,
+      children: <Widget>[
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(_error!,
+                style: const TextStyle(
+                    fontSize: 11.5,
+                    color: HelmPalette.crimson600,
+                    fontWeight: FontWeight.w700)),
+          ),
+        if (widget.assignment == null)
+          HrSelectField(
+            label: 'Collaborateur',
+            value: _staffId,
+            options: widget.staff
+                .map((HrStaff s) => (
+                      s.id,
+                      '${s.fullName.isEmpty ? 'Collaborateur' : s.fullName}'
+                      '${s.roleType.toUpperCase() == 'PROMOTEUR' ? ' (promoteur)' : ''}'
+                    ))
+                .toList(),
+            onChanged: (String? v) => setState(() => _staffId = v),
+          ),
+        HrSelectField(
+          label: 'Poste administratif',
+          value: _role,
+          options: kAdminRoleLabels.entries
+              .map((MapEntry<String, String> e) => (e.key, e.value))
+              .toList(),
+          onChanged: (String? v) => setState(() => _role = v ?? 'DIRECTEUR'),
+        ),
+        HrSelectField(
+          label: 'Niveau administré',
+          value: _level,
+          options: kLevelCodeLabels.entries
+              .map((MapEntry<String, String> e) => (e.key, e.value))
+              .toList(),
+          onChanged: (String? v) => setState(() => _level = v ?? 'ALL'),
+        ),
+      ],
     );
   }
 }

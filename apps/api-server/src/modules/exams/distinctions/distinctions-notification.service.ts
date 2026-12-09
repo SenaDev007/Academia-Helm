@@ -104,7 +104,7 @@ export class DistinctionsNotificationService {
         const bodyContent = `
           <div style="padding:24px 0;">
             <h2 style="color:#0A2A5E;font-size:22px;margin-bottom:16px;">🎓 Tableau d'honneur</h2>
-            <p>Bonjour ${escHtml(parent.name)},</p>
+            <p>Bonjour Monsieur/Madame,</p>
             <p>Nous avons le plaisir de vous annoncer que <strong>${escHtml(studentName)}</strong>,
             élève en <strong>${escHtml(className)}</strong>, a obtenu la mention
             <strong style="color:#B45309;">${escHtml(distinctionLabel)}</strong>
@@ -164,7 +164,7 @@ export class DistinctionsNotificationService {
         const caption = [
           `🎓 <b>Tableau d'honneur</b>`,
           ``,
-          `Bonjour ${escHtml(parent.name)},`,
+          `Bonjour Monsieur/Madame,`,
           `Nous avons le plaisir de vous annoncer que ${escHtml(studentName)},`,
           `élève en ${escHtml(className)}, a obtenu la mention :`,
           `<b>${escHtml(distinctionLabel)}</b>`,

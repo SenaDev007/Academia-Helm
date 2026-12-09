@@ -327,7 +327,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
             trailing: PedaStatusBadge(
               label: '${list.length} matières',
               bg: const Color(0xFFEFF6FF),
-              fg: const Color(0xFF1D4ED8),
+              fg: const HelmPalette.navy700,
             )),
         if (list.isEmpty)
           const PedaEmptyState(
@@ -400,7 +400,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
                   ),
                   pedaCellText(_levelLabel(s.schoolLevelId) ?? '—'),
                   pedaCellText('${s.weeklyHours}h',
-                      color: const Color(0xFF1D4ED8)),
+                      color: const HelmPalette.navy700),
                   pedaCellText(s.coefficient.toString(),
                       color: const Color(0xFFB45309)),
                   Row(
@@ -412,7 +412,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
                             style: TextStyle(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w800,
-                                color: Color(0xFF1D4ED8))),
+                                color: HelmPalette.navy700)),
                       ),
                       const SizedBox(width: 8),
                       InkWell(
@@ -574,7 +574,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
               PedaIconBtn(
                 icon: Icons.person_add_alt_1_outlined,
                 tooltip: 'Affecter des matières',
-                color: const Color(0xFF1D4ED8),
+                color: const HelmPalette.navy700,
                 bg: const Color(0xFFEFF6FF),
                 onPressed: () => _openAssignWizard(context, presetClassId: c.id),
               ),
@@ -636,7 +636,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
             style: const TextStyle(
                 fontSize: 10.5,
                 fontWeight: FontWeight.w700,
-                color: Color(0xFF1D4ED8)),
+                color: HelmPalette.navy700),
           ),
         ],
       ),
@@ -1257,7 +1257,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
                       style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFF1D4ED8))),
+                          color: HelmPalette.navy700)),
                 ),
                 const SizedBox(width: 12),
                 InkWell(
@@ -1311,7 +1311,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
                       style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFF1D4ED8))),
+                          color: HelmPalette.navy700)),
                 ),
                 const SizedBox(width: 12),
                 InkWell(
@@ -1502,7 +1502,7 @@ class _ClassAssignBlockState extends State<_ClassAssignBlock> {
                   PedaStatusBadge(
                     label: '${links.length} matière(s)',
                     bg: const Color(0xFFEFF6FF),
-                    fg: const Color(0xFF1D4ED8),
+                    fg: const HelmPalette.navy700,
                   ),
                 ],
               ),

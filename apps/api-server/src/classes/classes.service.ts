@@ -5,6 +5,7 @@ import { CreateClassDto } from './dto/create-class.dto';
 import { UpdateClassDto } from './dto/update-class.dto';
 import { PaginationDto, PaginatedResponse } from '../common/dto/pagination.dto';
 import { createPaginatedResponse } from '../common/helpers/pagination.helper';
+import { AccessScope } from '../common/context/access-scope.service';
 
 @Injectable()
 export class ClassesService {
@@ -27,19 +28,27 @@ export class ClassesService {
     schoolLevelId: string,
     pagination: PaginationDto,
     academicYearId?: string,
+    scope?: AccessScope | null,
   ): Promise<PaginatedResponse<Class>> {
     // Mode "année stricte" : academicYearId fortement recommandé
     // (si non fourni, on retourne toutes les classes du tenant — mais l'interceptor
     // l'injecte automatiquement depuis le header, donc en pratique toujours présent)
+    // ⭐ scope (AccessScopeService) : intersecte le périmètre niveau de l'utilisateur
+    //    avec le filtre explicite — un compte restreint ne peut jamais élargir.
     const [data, total] = await Promise.all([
-      this.classesRepository.findAll(tenantId, schoolLevelId, pagination, academicYearId),
-      this.classesRepository.count(tenantId, schoolLevelId, academicYearId),
+      this.classesRepository.findAll(tenantId, schoolLevelId, pagination, academicYearId, scope),
+      this.classesRepository.count(tenantId, schoolLevelId, academicYearId, scope),
     ]);
     return createPaginatedResponse(data, total, pagination);
   }
 
-  async findOne(id: string, tenantId: string, schoolLevelId: string): Promise<Class> {
-    const classEntity = await this.classesRepository.findOne(id, tenantId, schoolLevelId);
+  async findOne(
+    id: string,
+    tenantId: string,
+    schoolLevelId: string,
+    scope?: AccessScope | null,
+  ): Promise<Class> {
+    const classEntity = await this.classesRepository.findOne(id, tenantId, schoolLevelId, scope);
     if (!classEntity) {
       throw new NotFoundException(`Class with ID ${id} not found`);
     }

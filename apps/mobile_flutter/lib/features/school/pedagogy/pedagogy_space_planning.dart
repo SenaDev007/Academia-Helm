@@ -245,7 +245,7 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
               text: '📋 Planification soumise — en attente de validation du '
                   'directeur.',
               bg: const Color(0xFFDBEAFE),
-              fg: const Color(0xFF1E40AF),
+              fg: const HelmPalette.navy800,
             ),
           ],
           if (_plan.status == 'VALIDATED') ...<Widget>[
@@ -410,7 +410,7 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
   Widget _statusBadge(String status) {
     const Map<String, (String, Color, Color)> m = <String, (String, Color, Color)>{
       'DRAFT': ('Brouillon', Color(0xFFF1F5F9), Color(0xFF64748B)),
-      'SUBMITTED': ('Soumis', Color(0xFFDBEAFE), Color(0xFF1E40AF)),
+      'SUBMITTED': ('Soumis', Color(0xFFDBEAFE), HelmPalette.navy800),
       'VALIDATED': ('Validé', Color(0xFFDCFCE7), Color(0xFF166534)),
       'REJECTED': ('Rejeté', Color(0xFFFFF1F2), Color(0xFF9F1239)),
     };

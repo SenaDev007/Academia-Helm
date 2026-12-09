@@ -3,6 +3,11 @@ import 'package:google_fonts/google_fonts.dart';
 
 import 'helm_palette.dart';
 
+/// Rayons officiels de l'app (tokens uniques — cf. HelmRadius).
+const double kHelmCardRadius = HelmRadius.card;
+const double kHelmFieldRadius = HelmRadius.field;
+const double kHelmDialogRadius = HelmRadius.dialog;
+
 /// Génère une nuance claire/foncée d'une couleur en manipulant la
 /// luminosité HSL (pour construire un MaterialColor à partir de la
 /// couleur du tenant).
@@ -83,6 +88,82 @@ ThemeData buildHelmTheme({Color? primary, Color? accent}) {
       color: HelmPalette.borderLight,
       thickness: 1,
       space: 1,
+    ),
+    // ── Formes officielles (border radius unifiés, cf. HelmRadius) ──
+    cardTheme: CardThemeData(
+      color: Colors.white,
+      elevation: 0,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(kHelmCardRadius),
+        side: const BorderSide(color: HelmPalette.borderLight),
+      ),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: Colors.white,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(kHelmFieldRadius),
+        borderSide: const BorderSide(color: HelmPalette.borderInput),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(kHelmFieldRadius),
+        borderSide: const BorderSide(color: HelmPalette.borderInput),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(kHelmFieldRadius),
+        borderSide: const BorderSide(color: HelmPalette.navy700, width: 1.4),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(kHelmFieldRadius),
+        borderSide: const BorderSide(color: HelmPalette.crimson500),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(kHelmFieldRadius),
+        borderSide: const BorderSide(color: HelmPalette.crimson500, width: 1.4),
+      ),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(kHelmDialogRadius),
+      ),
+    ),
+    bottomSheetTheme: const BottomSheetThemeData(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      showDragHandle: true,
+      dragHandleColor: HelmPalette.borderInput,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(HelmRadius.sheet)),
+      ),
+    ),
+    chipTheme: ChipThemeData(
+      backgroundColor: HelmPalette.mist,
+      side: BorderSide.none,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(HelmRadius.pill),
+      ),
+      labelStyle: GoogleFonts.inter(fontSize: 12, color: HelmPalette.graphite700),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(HelmRadius.button),
+        ),
+        textStyle: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 14),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(HelmRadius.button),
+        ),
+        side: const BorderSide(color: HelmPalette.borderInput),
+        textStyle: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 13.5),
+      ),
     ),
   );
 }

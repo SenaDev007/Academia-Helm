@@ -27,7 +27,7 @@
  */
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
-import { getUserScope, isMonoTrack } from '@/lib/auth/user-scope';
+import { getUserScope, canSwitchLocaleForScope } from '@/lib/auth/user-scope';
 
 export type Locale = 'fr' | 'en' | 'ar';
 
@@ -102,10 +102,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       const scope = getUserScope();
       if (scope?.locale === 'en' || scope?.locale === 'fr') {
         setLocaleState(scope.locale);
-        // Mono-piste → UI verrouillée sur la langue du profil
-        if (isMonoTrack(scope)) {
-          setCanSwitchLocale(false);
-        }
+        // ⭐ 2026-12-09 (exigence promoteur) : TOUT compte non transverse
+        //    (staff école) a la langue UI verrouillée sur SON profil —
+        //    francophone → français, anglophone → anglais, sans toggle.
+        //    Seuls promoteur/plateforme conservent le switcher FR/EN.
+        setCanSwitchLocale(canSwitchLocaleForScope(scope));
         return true;
       }
       return false;
@@ -146,7 +147,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       const scope = getUserScope();
       if (scope?.locale === 'en' || scope?.locale === 'fr') {
         setLocaleState(scope.locale);
-        if (isMonoTrack(scope)) setCanSwitchLocale(false);
+        // ⭐ Même règle : staff école → switcher masqué, langue du profil.
+        setCanSwitchLocale(canSwitchLocaleForScope(scope));
         // Persister la langue du profil (les prochains chargements partent
         // directement sur la bonne locale, sans attendre le bootstrap)
         if (typeof window !== 'undefined') {

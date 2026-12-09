@@ -362,7 +362,7 @@ class _LinkCard extends StatelessWidget {
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w900,
-                    color: Color(0xFF1E3A8A),
+                    color: HelmPalette.navy900,
                   ),
                 ),
               ),
@@ -518,7 +518,7 @@ class _SurveillantsTab extends StatelessWidget {
                   ? '…'
                   : 'Notifier tous les enseignants',
               bg: const Color(0xFFEFF6FF),
-              fg: const Color(0xFF1D4ED8),
+              fg: const HelmPalette.navy700,
               onTap: parent._busyAssignmentId == 'all'
                   ? null
                   : parent._notifyAll,
@@ -1040,7 +1040,7 @@ class FedStatusBadge extends StatelessWidget {
       'JOINED' => (bg: const Color(0xFFDCFCE7), fg: const Color(0xFF166534)),
       'REJECTED' => (bg: const Color(0xFFFFE4E6), fg: const Color(0xFF9F1239)),
       'SUSPENDED' => (bg: const Color(0xFFE2E8F0), fg: const Color(0xFF475569)),
-      _ => (bg: const Color(0xFFEFF6FF), fg: const Color(0xFF1D4ED8)),
+      _ => (bg: const Color(0xFFEFF6FF), fg: const HelmPalette.navy700),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),

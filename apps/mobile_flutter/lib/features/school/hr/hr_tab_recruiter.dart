@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/api/api_exception.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
@@ -10,8 +11,9 @@ import 'hr_shared.dart';
 // ═══════════════════════════════════════════════════════════════════════════
 // Module RH — Onglet « Recruteur » (RecruiterSettingsWorkspace web).
 //   • GET /hr/recruitment/recruiter-profile?tenantId=
-//   Identité du recruteur (promoteur / RH dédié / délégataire), contacts et
-//   signature — personnalisent les e-mails envoyés aux candidats.
+//   • PUT /hr/recruitment/recruiter-profile — identité du recruteur
+//     (promoteur / RH dédié / délégataire), contacts et signature —
+//     personnalisent les e-mails envoyés aux candidats.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class HrRecruiterTab extends ConsumerStatefulWidget {
@@ -53,6 +55,22 @@ class _HrRecruiterTabState extends ConsumerState<HrRecruiterTab> {
     }
   }
 
+  // ── Édition du profil recruteur (PUT recruiter-profile) ──
+  Future<void> _openEditSheet() async {
+    await hrShowSheet(
+      context,
+      builder: (_) => _RecruiterFormSheet(
+        profile: _profile,
+        onSubmit: (Map<String, dynamic> payload) async {
+          await _repo!.updateRecruiterProfile(payload);
+          if (mounted) Navigator.of(context).pop();
+          hrToast(context, 'Profil recruteur enregistré.');
+          _load();
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -91,7 +109,7 @@ class _HrRecruiterTabState extends ConsumerState<HrRecruiterTab> {
                       HrInfoRow(
                         label: 'Fonction',
                         value:
-                            '${_profile!['function'] ?? _profile!['position'] ?? '—'}',
+                            '${_profile!['function'] ?? _profile!['position'] ?? _profile!['functionLabel'] ?? '—'}',
                       ),
                       HrInfoRow(
                         label: 'E-mail',
@@ -131,8 +149,8 @@ class _HrRecruiterTabState extends ConsumerState<HrRecruiterTab> {
                 : const Text(
                     'Aucun profil recruteur configuré — définissez l\u2019identité '
                     'du recruteur (promoteur, RH dédié ou délégataire), ses '
-                    'contacts et sa signature depuis le module RH > Recruteur '
-                    'du web pour personnaliser les e-mails envoyés aux candidats.',
+                    'contacts et sa signature pour personnaliser les e-mails '
+                    'envoyés aux candidats.',
                     style: TextStyle(
                       fontSize: 11.5,
                       color: HelmPalette.graphite500,
@@ -141,14 +159,125 @@ class _HrRecruiterTabState extends ConsumerState<HrRecruiterTab> {
                   ),
           ),
           const SizedBox(height: 14),
+          FadeSlideIn(
+            child: GradientButton(
+              label: hasProfile
+                  ? 'Modifier le profil recruteur'
+                  : 'Configurer le profil recruteur',
+              icon: Icons.badge_outlined,
+              height: 44,
+              onPressed: _openEditSheet,
+            ),
+          ),
+          const SizedBox(height: 14),
           const HrEmptyState(
             message:
-                'La modification du profil recruteur se fait depuis le web '
-                '(RH > Recruteur) — cette vue reflète la configuration active.',
+                'La signature manuscrite (dessin) se configure depuis le web '
+                '(RH > Recruteur) — ici vous gérez l\u2019identité et les contacts.',
             icon: Icons.info_outline,
           ),
         ],
       ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Feuille « profil recruteur » (UpsertRecruiterProfileDto).
+// ─────────────────────────────────────────────────────────────────────────────
+class _RecruiterFormSheet extends StatefulWidget {
+  const _RecruiterFormSheet({required this.profile, required this.onSubmit});
+
+  final Map<String, dynamic>? profile;
+  final Future<void> Function(Map<String, dynamic> payload) onSubmit;
+
+  @override
+  State<_RecruiterFormSheet> createState() => _RecruiterFormSheetState();
+}
+
+class _RecruiterFormSheetState extends State<_RecruiterFormSheet> {
+  late final TextEditingController _name = TextEditingController(
+      text: '${widget.profile?['recruiterName'] ?? widget.profile?['name'] ?? ''}');
+  late final TextEditingController _function = TextEditingController(
+      text: '${widget.profile?['function'] ?? widget.profile?['position'] ?? widget.profile?['functionLabel'] ?? ''}');
+  late final TextEditingController _email = TextEditingController(
+      text: '${widget.profile?['email'] ?? widget.profile?['contactEmail'] ?? ''}');
+  late final TextEditingController _phone = TextEditingController(
+      text: '${widget.profile?['phone'] ?? widget.profile?['contactPhone'] ?? ''}');
+  late String _recruiterType = '${widget.profile?['recruiterType'] ?? 'PROMOTER'}';
+  bool _loading = false;
+  String? _error;
+
+  Future<void> _submit() async {
+    if (_name.text.trim().isEmpty || _email.text.trim().isEmpty) {
+      setState(() => _error = 'Le nom et l\u2019e-mail du recruteur sont obligatoires.');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      await widget.onSubmit(<String, dynamic>{
+        'recruiterType': _recruiterType,
+        'fullName': _name.text.trim(),
+        'functionLabel':
+            _function.text.trim().isEmpty ? null : _function.text.trim(),
+        'email': _email.text.trim(),
+        'phone': _phone.text.trim().isEmpty ? null : _phone.text.trim(),
+        'isActive': true,
+      });
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = e.message;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Erreur lors de l\u2019enregistrement du profil.';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return HrSheetShell(
+      title: 'Profil recruteur',
+      subtitle: 'Identité utilisée dans les e-mails envoyés aux candidats',
+      submitLabel: 'Enregistrer le profil',
+      submitIcon: Icons.badge_outlined,
+      loading: _loading,
+      onSubmit: _submit,
+      children: <Widget>[
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(_error!,
+                style: const TextStyle(
+                    fontSize: 11.5,
+                    color: HelmPalette.crimson600,
+                    fontWeight: FontWeight.w700)),
+          ),
+        HrSelectField(
+          label: 'Type de recruteur',
+          value: _recruiterType,
+          options: const <(String, String)>[
+            ('PROMOTER', 'Promoteur'),
+            ('DEDICATED_RH', 'RH dédié'),
+            ('DELEGATED', 'Délégataire'),
+          ],
+          onChanged: (String? v) => setState(() => _recruiterType = v ?? 'PROMOTER'),
+        ),
+        HrField(label: 'Nom du recruteur', controller: _name),
+        HrField(label: 'Fonction', controller: _function, hint: 'Ex. : Directrice des ressources humaines'),
+        HrField(label: 'E-mail', controller: _email, keyboardType: TextInputType.emailAddress),
+        HrField(label: 'Téléphone', controller: _phone, keyboardType: TextInputType.phone),
+      ],
     );
   }
 }

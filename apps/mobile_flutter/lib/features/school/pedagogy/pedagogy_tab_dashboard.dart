@@ -122,7 +122,7 @@ class _PedagogyDashboardTabState extends ConsumerState<PedagogyDashboardTab> {
                   sub: _cyclesCount > 0 ? '$_cyclesCount cycles' : null,
                   icon: Icons.layers_outlined,
                   bg: const Color(0xFFEFF6FF),
-                  fg: const Color(0xFF1D4ED8),
+                  fg: const HelmPalette.navy700,
                 ),
               ),
               const SizedBox(width: 8),
@@ -353,7 +353,7 @@ class _PedagogyDashboardTabState extends ConsumerState<PedagogyDashboardTab> {
                     sub: 'Documents traités (toutes catégories)',
                     icon: Icons.done_all_outlined,
                     bg: const Color(0xFFEFF6FF),
-                    fg: const Color(0xFF1D4ED8),
+                    fg: const HelmPalette.navy700,
                   ),
                 ),
               ],
@@ -398,7 +398,7 @@ class _PedagogyDashboardTabState extends ConsumerState<PedagogyDashboardTab> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
-                          Icon(icon, size: 14, color: const Color(0xFF1D4ED8)),
+                          Icon(icon, size: 14, color: const HelmPalette.navy700),
                           const SizedBox(width: 6),
                           Text(
                             label,
@@ -447,7 +447,7 @@ class _CategoryRow extends StatelessWidget {
               color: const Color(0xFFEFF6FF),
               borderRadius: BorderRadius.circular(9),
             ),
-            child: Icon(icon, size: 15, color: const Color(0xFF1D4ED8)),
+            child: Icon(icon, size: 15, color: const HelmPalette.navy700),
           ),
           const SizedBox(width: 10),
           Expanded(

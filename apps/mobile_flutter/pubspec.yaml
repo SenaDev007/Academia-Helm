@@ -1,7 +1,7 @@
 name: academia_helm
 description: "Academia Helm — Application mobile native Flutter (réplique du portail web, multi-tenant)."
 publish_to: "none"
-version: 1.0.14+21
+version: 1.0.15+22
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -25,6 +25,17 @@ dependencies:
   image_picker: ^1.1.2
   share_plus: ^10.1.2
   path_provider: ^2.1.4
+
+  # ─ Ouverture de liens externes (wa.me WhatsApp, e-mail:, PDF publics)
+  #    — même comportement que les <a href> du web ─
+  url_launcher: ^6.3.0
+
+  # ─ Génération de documents côté client (exports sans endpoint backend :
+  #    certificat de scolarité, fiche de transfert, Excel finance, liste du
+  #    personnel RH — miroir des exports jsPDF / ExcelJS du web) ─
+  pdf: ^3.11.1
+  printing: ^5.13.3
+  syncfusion_flutter_xlsio: ^28.1.33
 
   # ─ UI ─
   google_fonts: ^6.2.1

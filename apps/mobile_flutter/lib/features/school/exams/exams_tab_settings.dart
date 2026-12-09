@@ -1039,7 +1039,7 @@ class _ExamsSettingsTabState extends ConsumerState<ExamsSettingsTab> {
                 style: const TextStyle(
                   fontSize: 10.5,
                   fontWeight: FontWeight.w800,
-                  color: Color(0xFF1D4ED8),
+                  color: HelmPalette.navy700,
                 ),
               ),
             ),
@@ -1394,7 +1394,7 @@ class _ExamsSettingsTabState extends ConsumerState<ExamsSettingsTab> {
                     _formulaDescription.text,
                     style: const TextStyle(
                         fontSize: 10.5,
-                        color: Color(0xFF1E40AF),
+                        color: HelmPalette.navy800,
                         height: 1.45),
                   ),
                 ),
@@ -1482,7 +1482,7 @@ class _ExamsSettingsTabState extends ConsumerState<ExamsSettingsTab> {
                                 style: const TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w900,
-                                  color: Color(0xFF1D4ED8),
+                                  color: HelmPalette.navy700,
                                 ),
                               ),
                             ),
@@ -2193,7 +2193,7 @@ class _LevelChip extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 9,
                     fontWeight: FontWeight.w900,
-                    color: active ? Colors.white : const Color(0xFF1D4ED8),
+                    color: active ? Colors.white : const HelmPalette.navy700,
                   ),
                 ),
               ),
@@ -2224,7 +2224,7 @@ class _NoticeBox extends StatelessWidget {
         ? const Color(0xFF991B1B)
         : tone == _NoticeTone.warning
             ? const Color(0xFF92400E)
-            : const Color(0xFF1E40AF);
+            : const HelmPalette.navy800;
     final Color border = tone == _NoticeTone.error
         ? const Color(0xFFFECACA)
         : tone == _NoticeTone.warning

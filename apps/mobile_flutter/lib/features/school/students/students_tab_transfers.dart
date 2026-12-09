@@ -4,8 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import 'students_pdf_exports.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet « Transferts & Mobilité » — réplique 1:1 du web
@@ -19,6 +21,8 @@ import '../../../shared/widgets/helm_widgets.dart';
 //   • GET  /students/transfers/destination-classes/:id — catalogue d'accueil
 //   • POST /students/transfers/:id/approve | /reject | /confirm-exit | /execute
 //   • GET  /students/transfers/:id/dossier?level=FULL — carte de demande
+//   • GET  /settings/identity — directeur (fiche de transfert PDF native,
+//     miroir FicheTransfertModal.tsx — package:pdf, feuille de partage)
 // ═══════════════════════════════════════════════════════════════════════════
 
 class StudentsTransfersTab extends ConsumerStatefulWidget {
@@ -181,6 +185,41 @@ class _StudentsTransfersTabState extends ConsumerState<StudentsTransfersTab> {
     if (mounted) _load();
   }
 
+  /// Fiche de transfert PDF NATIVE (miroir FicheTransfertModal.tsx — modèle
+  /// Educmaster, A4 paysage) : directeur via GET /settings/identity, données
+  /// de la demande de transfert sortante, feuille de partage système.
+  Future<void> _generateTransferFiche(_TransferRec t) async {
+    final String tenantName =
+        ref.read(authControllerProvider).tenant?.name ?? '';
+    final String yearLabel =
+        ref.read(authControllerProvider).tenant?.academicYearName ?? '';
+    await ExportService.runWithLoader(
+        context, 'Génération de la fiche de transfert…', 'Fichier partagé.',
+        () async {
+      final Map<String, dynamic> identity = await _repo.identity();
+      return StudentsPdfExports.shareFicheTransfert(
+        students: <TransfertStudentRow>[
+          TransfertStudentRow(
+            name: t.studentName.isEmpty ? '—' : t.studentName,
+            matricule: t.matricule,
+            // Classe suivie dans l'ancienne école : non portée par la demande
+            // (l'école source complète à la main, comme sur le web).
+            classeSuivie: '',
+            // Classe souhaitée dans la nouvelle école (catalogue d'accueil).
+            classeASuivre: t.requestedClassName,
+          ),
+        ],
+        targetSchool: t.targetSchoolName,
+        motif: t.motif,
+        schoolName: tenantName,
+        directorName: identity['directorName']?.toString() ??
+            identity['director_name']?.toString() ??
+            '',
+        academicYearLabel: yearLabel,
+      );
+    });
+  }
+
   Future<void> _openDossier(_TransferRec t) async {
     await showModalBottomSheet<void>(
       context: context,
@@ -264,7 +303,7 @@ class _StudentsTransfersTabState extends ConsumerState<StudentsTransfersTab> {
               itemBuilder: (BuildContext context, int i) {
                 final bool active = _subTabs[i].id == _subTab;
                 return Material(
-                  color: active ? const Color(0xFF2563EB) : Colors.white,
+                  color: active ? const HelmPalette.navy600 : Colors.white,
                   borderRadius: BorderRadius.circular(18),
                   child: InkWell(
                     onTap: () => setState(() => _subTab = _subTabs[i].id),
@@ -274,7 +313,7 @@ class _StudentsTransfersTabState extends ConsumerState<StudentsTransfersTab> {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(18),
                         border: Border.all(
-                          color: active ? const Color(0xFF2563EB) : HelmPalette.borderLight,
+                          color: active ? const HelmPalette.navy600 : HelmPalette.borderLight,
                         ),
                       ),
                       child: Row(
@@ -381,6 +420,7 @@ class _StudentsTransfersTabState extends ConsumerState<StudentsTransfersTab> {
                     rec: t,
                     isIncoming: _isCardIncoming(t),
                     onDossier: () => _openDossier(t),
+                    onFichePdf: _isCardIncoming(t) ? null : () => _generateTransferFiche(t),
                     onApprove: () => _openAction(t, _TransferAction.approve),
                     onReject: () => _openAction(t, _TransferAction.reject),
                     onConfirmExit: () => _openAction(t, _TransferAction.confirmExit),
@@ -471,7 +511,7 @@ class _HeaderCard extends StatelessWidget {
                         color: const Color(0xFFDBEAFE),
                         borderRadius: BorderRadius.circular(11),
                       ),
-                      child: const Icon(Icons.swap_horiz, size: 19, color: Color(0xFF2563EB)),
+                      child: const Icon(Icons.swap_horiz, size: 19, color: HelmPalette.navy600),
                     ),
                     const SizedBox(width: 11),
                     const Expanded(
@@ -517,7 +557,7 @@ class _HeaderCard extends StatelessWidget {
                       child: _HeaderAction(
                         label: 'Initier un transfert',
                         icon: Icons.send,
-                        bg: const Color(0xFF2563EB),
+                        bg: const HelmPalette.navy600,
                         onPressed: onWizard,
                       ),
                     ),
@@ -530,7 +570,7 @@ class _HeaderCard extends StatelessWidget {
             padding: const EdgeInsets.all(10),
             child: Row(
               children: <Widget>[
-                Expanded(child: _MiniStat('Sortants', outgoing, const Color(0xFF2563EB), const Color(0xFFEFF6FF))),
+                Expanded(child: _MiniStat('Sortants', outgoing, const HelmPalette.navy600, const Color(0xFFEFF6FF))),
                 const SizedBox(width: 7),
                 Expanded(child: _MiniStat('Entrants', incoming, const Color(0xFF059669), const Color(0xFFECFDF5))),
                 const SizedBox(width: 7),
@@ -638,6 +678,7 @@ class _TransferCard extends StatelessWidget {
     required this.rec,
     required this.isIncoming,
     required this.onDossier,
+    required this.onFichePdf,
     required this.onApprove,
     required this.onReject,
     required this.onConfirmExit,
@@ -646,6 +687,7 @@ class _TransferCard extends StatelessWidget {
 
   final _TransferRec rec;
   final bool isIncoming;
+  final VoidCallback? onFichePdf;
   final VoidCallback onDossier;
   final VoidCallback onApprove;
   final VoidCallback onReject;
@@ -683,7 +725,7 @@ class _TransferCard extends StatelessWidget {
                 ),
                 child: Text(
                   rec.initials,
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF1E3A8A)),
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: HelmPalette.navy900),
                 ),
               ),
               const SizedBox(width: 10),
@@ -732,7 +774,7 @@ class _TransferCard extends StatelessWidget {
                         Text('•', style: TextStyle(color: Colors.grey.shade300, fontSize: 9)),
                         Text(
                           '${isIncoming ? 'De : ' : 'Vers : '}$otherSchool',
-                          style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 0.3, color: Color(0xFF2563EB)),
+                          style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 0.3, color: HelmPalette.navy600),
                         ),
                       ],
                     ),
@@ -776,6 +818,16 @@ class _TransferCard extends StatelessWidget {
                 fg: HelmPalette.graphite700,
                 onPressed: onDossier,
               ),
+              // Fiche de transfert PDF native (sortants uniquement — l'école
+              // d'origine émet le document, comme FicheTransfertModal web).
+              if (!isIncoming && onFichePdf != null)
+                _CardButton(
+                  label: 'Fiche de transfert PDF',
+                  icon: Icons.picture_as_pdf_outlined,
+                  bg: const Color(0xFFB91C1C),
+                  fg: Colors.white,
+                  onPressed: onFichePdf!,
+                ),
               // Actions contextuelles selon le statut (comme le web)
               if (isIncoming && rec.status == 'SENT_TO_DESTINATION') ...<Widget>[
                 _CardButton(
@@ -804,7 +856,7 @@ class _TransferCard extends StatelessWidget {
                 _CardButton(
                   label: 'Inscrire l\u2019élève',
                   icon: Icons.school_outlined,
-                  bg: const Color(0xFF1E3A8A),
+                  bg: const HelmPalette.navy900,
                   fg: Colors.white,
                   onPressed: onExecute,
                 ),
@@ -822,7 +874,7 @@ class _TransferCard extends StatelessWidget {
                 _CardChip(
                   label: 'Attente inscription destination',
                   bg: const Color(0xFFEFF6FF),
-                  fg: const Color(0xFF1D4ED8),
+                  fg: const HelmPalette.navy700,
                   border: const Color(0xFFBFDBFE),
                 ),
             ],
@@ -1067,7 +1119,7 @@ class _SettingsPanelState extends State<_SettingsPanel> {
                   children: <Widget>[
                     const Row(
                       children: <Widget>[
-                        Icon(Icons.refresh, size: 14, color: Color(0xFF2563EB)),
+                        Icon(Icons.refresh, size: 14, color: HelmPalette.navy600),
                         SizedBox(width: 6),
                         Text(
                           'RÈGLES OFFLINE-FIRST',
@@ -1098,7 +1150,7 @@ class _SettingsPanelState extends State<_SettingsPanel> {
                                       fontSize: 8,
                                       fontWeight: FontWeight.w800,
                                       letterSpacing: 0.4,
-                                      color: item.offline ? const Color(0xFF1D4ED8) : const Color(0xFF047857)),
+                                      color: item.offline ? const HelmPalette.navy700 : const Color(0xFF047857)),
                                 ),
                               ),
                             ],
@@ -1204,7 +1256,7 @@ class _PolicyCheck extends StatelessWidget {
             height: 20,
             child: Checkbox(
               value: value,
-              activeColor: const Color(0xFF2563EB),
+              activeColor: const HelmPalette.navy600,
               materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
               onChanged: (bool? v) => onChanged(v == true),
             ),
@@ -1409,7 +1461,7 @@ class _TransferActionSheetState extends State<_TransferActionSheet> {
                       ),
                       child: Text(
                         widget.rec.initials,
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF1E3A8A)),
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: HelmPalette.navy900),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -1485,7 +1537,7 @@ class _TransferActionSheetState extends State<_TransferActionSheet> {
                       children: <Widget>[
                         const Text(
                           'ACCUEIL SOUHAITÉ (DÉFINI PAR L\u2019ÉCOLE D\u2019ORIGINE)',
-                          style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w800, letterSpacing: 0.5, color: Color(0xFF1D4ED8)),
+                          style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w800, letterSpacing: 0.5, color: HelmPalette.navy700),
                         ),
                         const SizedBox(height: 3),
                         Text(
@@ -1746,7 +1798,7 @@ class _TransferDossierSheetState extends State<_TransferDossierSheet> {
                 padding: const EdgeInsets.fromLTRB(20, 14, 12, 12),
                 child: Row(
                   children: <Widget>[
-                    const Icon(Icons.description_outlined, size: 18, color: Color(0xFF2563EB)),
+                    const Icon(Icons.description_outlined, size: 18, color: HelmPalette.navy600),
                     const SizedBox(width: 8),
                     const Expanded(
                       child: Text(
@@ -2180,7 +2232,7 @@ class _TransferWizardSheetState extends State<_TransferWizardSheet> {
         child: Text(
           'Aucun niveau configuré — ${cat.schoolName} n\u2019a pas encore configuré ses niveaux scolaires. '
           'La classe sera définie lors de la validation du transfert par l\u2019école d\u2019accueil.',
-          style: const TextStyle(fontSize: 11, height: 1.4, color: Color(0xFF1E40AF)),
+          style: const TextStyle(fontSize: 11, height: 1.4, color: HelmPalette.navy800),
         ),
       );
     }
@@ -2286,7 +2338,7 @@ class _TransferWizardSheetState extends State<_TransferWizardSheet> {
         children: <Widget>[
           const Text(
             'Récapitulatif du dossier de transfert',
-            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFF1E40AF)),
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: HelmPalette.navy800),
           ),
           const SizedBox(height: 6),
           _RecapRow('Élève', s?.displayName ?? '—'),
@@ -2346,7 +2398,7 @@ class _WizardSection extends StatelessWidget {
                 height: 22,
                 alignment: Alignment.center,
                 decoration: const BoxDecoration(
-                  color: Color(0xFF2563EB),
+                  color: HelmPalette.navy600,
                   shape: BoxShape.circle,
                 ),
                 child: Text(
@@ -2568,7 +2620,7 @@ class _StudentPickerState extends State<_StudentPicker> {
                       ),
                     if (selected) ...<Widget>[
                       const SizedBox(width: 6),
-                      const Icon(Icons.check_circle, size: 16, color: Color(0xFF2563EB)),
+                      const Icon(Icons.check_circle, size: 16, color: HelmPalette.navy600),
                     ],
                   ],
                 ),
@@ -2697,7 +2749,7 @@ class _SchoolPickerState extends State<_SchoolPicker> {
                       height: 30,
                       alignment: Alignment.center,
                       decoration: const BoxDecoration(color: Color(0xFFDBEAFE), borderRadius: BorderRadius.all(Radius.circular(8))),
-                      child: const Icon(Icons.location_city, size: 14, color: Color(0xFF1E3A8A)),
+                      child: const Icon(Icons.location_city, size: 14, color: HelmPalette.navy900),
                     ),
                     const SizedBox(width: 9),
                     Expanded(
@@ -2718,7 +2770,7 @@ class _SchoolPickerState extends State<_SchoolPicker> {
                         ],
                       ),
                     ),
-                    if (selected) const Icon(Icons.check_circle, size: 16, color: Color(0xFF2563EB)),
+                    if (selected) const Icon(Icons.check_circle, size: 16, color: HelmPalette.navy600),
                   ],
                 ),
               ),
@@ -2943,7 +2995,7 @@ class _FicheSheetState extends State<_FicheSheet> {
                                       style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: HelmPalette.graphite900),
                                     ),
                                   ),
-                                  const Icon(Icons.add_circle_outline, size: 15, color: Color(0xFF2563EB)),
+                                  const Icon(Icons.add_circle_outline, size: 15, color: HelmPalette.navy600),
                                 ],
                               ),
                             ),
@@ -3175,6 +3227,19 @@ class _TransfersRepository {
       throw StateError('Dio non attaché au repository des transferts');
     }
     return d;
+  }
+
+  /// GET /settings/identity — identité de l'établissement + nom du directeur
+  /// (fiche de transfert PDF, miroir FicheTransfertModal.tsx web).
+  Future<Map<String, dynamic>> identity() async {
+    try {
+      final Response<dynamic> res = await dio.get<dynamic>('/settings/identity');
+      final dynamic data = res.data;
+      if (data is Map<String, dynamic>) return data;
+    } catch (_) {
+      // Identité indisponible → la fiche part sans nom de directeur.
+    }
+    return const <String, dynamic>{};
   }
 
   // GET /students/transfers/outgoing
@@ -3473,11 +3538,11 @@ class _TransferRec {
       case 'SENT_TO_DESTINATION':
         return (label: 'Envoyé', bg: const Color(0xFFFFFBEB), fg: const Color(0xFFB45309), border: const Color(0xFFFDE68A));
       case 'ACCEPTED_BY_DESTINATION':
-        return (label: 'Accepté par destination', bg: const Color(0xFFEFF6FF), fg: const Color(0xFF1D4ED8), border: const Color(0xFFBFDBFE));
+        return (label: 'Accepté par destination', bg: const Color(0xFFEFF6FF), fg: const HelmPalette.navy700, border: const Color(0xFFBFDBFE));
       case 'REJECTED_BY_DESTINATION':
         return (label: 'Rejeté par destination', bg: const Color(0xFFFFF1F2), fg: const Color(0xFFBE123C), border: const Color(0xFFFECDD3));
       case 'APPROVED_BY_SOURCE':
-        return (label: 'Approuvé par source', bg: const Color(0xFFEFF6FF), fg: const Color(0xFF1D4ED8), border: const Color(0xFFBFDBFE));
+        return (label: 'Approuvé par source', bg: const Color(0xFFEFF6FF), fg: const HelmPalette.navy700, border: const Color(0xFFBFDBFE));
       case 'COMPLETED':
         return (label: 'Complété', bg: const Color(0xFFECFDF5), fg: const Color(0xFF047857), border: const Color(0xFFA7F3D0));
       case 'CANCELLED':

@@ -1,0 +1,1282 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/auth/auth_controller.dart';
+import '../../core/auth/user_scope.dart';
+import '../../core/theme/helm_motion.dart';
+import '../../core/theme/helm_palette.dart';
+import '../../shared/widgets/helm_widgets.dart';
+import 'teacher_repository.dart';
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Examens & Notes enseignant — réplique de `/app/teacher/exams/page.tsx` :
+//   • MES évaluations : GET /institutional-exams/evaluations?academicYearId&teacherId
+//     (teacherId = périmètre autoritaire — miroir lot 222, pas de schoolLevelId) ;
+//   • présentation « cartes par classe » → sessions groupées
+//     (classe × type × période) → fiche de saisie ;
+//   • fiche de saisie : GET /institutional-exams/grades/evaluation/:id,
+//     POST /institutional-exams/grades/evaluation/:id/bulk (status DRAFT),
+//     POST /institutional-exams/evaluations/:id/open (validation) ;
+//   • Maternelle : saisie qualitative TS/S/PS.
+// ═══════════════════════════════════════════════════════════════════════════
+
+class TeacherExamsScreen extends ConsumerStatefulWidget {
+  const TeacherExamsScreen({super.key});
+
+  @override
+  ConsumerState<TeacherExamsScreen> createState() => _TeacherExamsScreenState();
+}
+
+class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
+
+  /// Enseignant mono-piste EN (scope serveur) → libellés EN (parité web).
+  bool get _isEnglishTrack {
+    final UserScope? scope = ref.watch(userScopeProvider);
+    return scope != null && scope.isMonoTrack && scope.trackCodes.first == 'EN';
+  }
+
+  TeacherRepository? _repo;
+  bool _loading = true;
+  String? _error;
+  List<TeacherExamEvaluation> _evaluations = const <TeacherExamEvaluation>[];
+
+  /// Navigation 3 niveaux (miroir web) : classe → session → fiche de saisie.
+  _ClassCard? _selectedClass;
+  _SessionGroup? _selectedSession;
+
+  String get _teacherId => ref.read(authControllerProvider).user?.id ?? '';
+  String? get _yearId => ref.read(authControllerProvider).tenant?.academicYearId;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (_yearId == null || _yearId!.isEmpty) {
+      setState(() {
+        _loading = false;
+        _error = 'Année scolaire introuvable — reconnectez-vous.';
+      });
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    _repo ??= TeacherRepository(ref.read(apiClientProvider).dio);
+    try {
+      final List<TeacherExamEvaluation> list = await _repo!.evaluations(
+        academicYearId: _yearId!,
+        teacherId: _teacherId,
+      );
+      if (!mounted) return;
+      setState(() {
+        _evaluations = list;
+        _selectedClass = null;
+        _selectedSession = null;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  /// Regroupement web : classId|typeId|periodId|startDate|endDate.
+  List<_SessionGroup> get _groups {
+    final Map<String, _SessionGroup> map = <String, _SessionGroup>{};
+    for (final TeacherExamEvaluation ev in _evaluations) {
+      final String classId = ev.classId ?? '_no_class';
+      final String typeId = ev.evaluationTypeId ?? '_no_type';
+      final String periodId = ev.periodId ?? '_no_period';
+      final String sd = ev.startDate ?? ev.evaluationDate ?? '';
+      final String ed = ev.endDate ?? ev.startDate ?? ev.evaluationDate ?? '';
+      final String key = '$classId|$typeId|$periodId|$sd|$ed';
+      final _SessionGroup g = map.putIfAbsent(
+        key,
+        () => _SessionGroup(
+          classId: classId,
+          className: ev.className ?? 'Sans classe',
+          evaluationTypeId: typeId,
+          evaluationTypeName: ev.evaluationTypeName ?? 'Évaluation',
+          periodId: periodId,
+          periodName: ev.periodName ?? '',
+          startDate: ev.startDate,
+          endDate: ev.endDate,
+          firstEvaluation: ev,
+        ),
+      );
+      if (ev.subjectId != null &&
+          ev.subjectName != null &&
+          !g.subjects.any((({String? id, String name}) s) => s.id == ev.subjectId)) {
+        g.subjects.add((id: ev.subjectId, name: ev.subjectName!));
+      }
+      g.evaluationIds.add(ev.id);
+      g.subjectByEvalId[ev.id] = ev.subjectId;
+      g.statuses.add(ev.status);
+    }
+    return map.values.toList();
+  }
+
+  List<_ClassCard> get _classCards {
+    final Map<String, _ClassCard> map = <String, _ClassCard>{};
+    for (final _SessionGroup g in _groups) {
+      final _ClassCard card = map.putIfAbsent(
+        g.classId,
+        () => _ClassCard(
+            classId: g.classId, className: g.className, groups: <_SessionGroup>[]),
+      );
+      card.groups.add(g);
+    }
+    return map.values.toList();
+  }
+
+  bool _isMaternelle(_SessionGroup group) {
+    final String code = (group.firstEvaluation.classLevelCode ?? '').toUpperCase();
+    if (code.contains('MATERN')) return true;
+    // Fallback : toutes les classes chargées maternelles ?
+    return _evaluations.any((TeacherExamEvaluation e) =>
+        (e.classLevelCode ?? '').toUpperCase().contains('MATERN'));
+  }
+
+  /// Lecture seule si l'évaluation n'est plus PLANNED/DRAFT (hors CANCELLED).
+  bool _isReadOnly(_SessionGroup group) {
+    final List<String> active = group.statuses
+        .where((String s) => s != 'CANCELLED')
+        .toList();
+    if (active.isEmpty) return true;
+    return !active.every((String s) => s == 'PLANNED' || s == 'DRAFT');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget body;
+    if (_selectedSession != null) {
+      body = TeacherGradingSheetView(
+        repo: _repo,
+        group: _selectedSession!,
+        isMaternelle: _isMaternelle(_selectedSession!),
+        isReadOnly: _isReadOnly(_selectedSession!),
+        onBack: () => setState(() => _selectedSession = null),
+        onChanged: _load,
+        // ⭐ Piste du profil serveur — miroir `language={currentTrack}` web.
+        isEnglishTrack: _isEnglishTrack,
+      );
+    } else if (_selectedClass != null) {
+      body = _ClassGroupsView(
+        card: _selectedClass!,
+        isEnglishTrack: _isEnglishTrack,
+        onBack: () => setState(() => _selectedClass = null),
+        onOpenSession: (_SessionGroup g) =>
+            setState(() => _selectedSession = g),
+      );
+    } else {
+      body = _ClassCardsView(
+        loading: _loading,
+        error: _error,
+        cards: _classCards,
+        onRetry: _load,
+        onOpen: (_ClassCard c) => setState(() => _selectedClass = c),
+      );
+    }
+
+    return AnimatedSwitcher(
+      duration: HelmMotion.normal,
+      switchInCurve: HelmMotion.entrance,
+      transitionBuilder: HelmMotion.switcherTransition,
+      child: KeyedSubtree(
+        key: ValueKey<String>(
+            'exams|${_selectedClass?.classId ?? ''}|${_selectedSession?.classId ?? ''}|${_selectedSession?.evaluationTypeId ?? ''}'),
+        child: body,
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Modèles de navigation
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _ClassCard {
+  const _ClassCard({
+    required this.classId,
+    required this.className,
+    required this.groups,
+  });
+
+  final String classId;
+  final String className;
+  final List<_SessionGroup> groups;
+}
+
+class _SessionGroup {
+  const _SessionGroup({
+    required this.classId,
+    required this.className,
+    required this.evaluationTypeId,
+    required this.evaluationTypeName,
+    required this.periodId,
+    required this.periodName,
+    required this.startDate,
+    required this.endDate,
+    required this.firstEvaluation,
+  });
+
+  final String classId;
+  final String className;
+  final String evaluationTypeId;
+  final String evaluationTypeName;
+  final String periodId;
+  final String periodName;
+  final String? startDate;
+  final String? endDate;
+  final TeacherExamEvaluation firstEvaluation;
+  final List<({String? id, String name})> subjects =
+      <({String? id, String name})>[];
+  final List<String> evaluationIds = <String>[];
+  final Map<String, String?> subjectByEvalId = <String, String?>{};
+  final List<String> statuses = <String>[];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Niveau 1 — cartes par classe
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _ClassCardsView extends StatelessWidget {
+  const _ClassCardsView({
+    required this.loading,
+    required this.error,
+    required this.cards,
+    required this.onRetry,
+    required this.onOpen,
+  });
+
+  final bool loading;
+  final String? error;
+  final List<_ClassCard> cards;
+  final VoidCallback onRetry;
+  final ValueChanged<_ClassCard> onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Text(
+                'Examens & Notes',
+                style: TextStyle(
+                  fontSize: 18.5,
+                  fontWeight: FontWeight.w800,
+                  color: HelmPalette.navy900,
+                  letterSpacing: -0.3,
+                ),
+              ),
+              const SizedBox(height: 3),
+              const Text(
+                'Mes évaluations et saisie de notes',
+                style: TextStyle(fontSize: 11.5, color: HelmPalette.graphite500),
+              ),
+            ],
+          ),
+        ),
+        if (loading)
+          const HelmCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                ShimmerBox(width: 170, height: 14),
+                SizedBox(height: 10),
+                ShimmerBox(height: 56, radius: HelmRadius.field),
+                SizedBox(height: 8),
+                ShimmerBox(height: 56, radius: HelmRadius.field),
+              ],
+            ),
+          )
+        else if (error != null)
+          ErrorPanel(message: 'Chargement impossible : $error', onRetry: onRetry)
+        else if (cards.isEmpty)
+          HelmCard(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              children: <Widget>[
+                const Icon(Icons.edit_note_outlined,
+                    size: 38, color: HelmPalette.borderInput),
+                const SizedBox(height: 10),
+                const Text(
+                  'Aucune évaluation programmée pour vos classes',
+                  textAlign: TextAlign.center,
+                  style:
+                      TextStyle(fontSize: 13.5, color: HelmPalette.graphite700),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Les évaluations programmées par la direction apparaîtront ici.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: HelmPalette.graphite500.withValues(alpha: 0.85)),
+                ),
+              ],
+            ),
+          )
+        else
+          LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints c) {
+              final bool wide = c.maxWidth >= 600;
+              return GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: wide ? 2 : 1,
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                  childAspectRatio: wide ? 2.8 : 2.6,
+                ),
+                itemCount: cards.length,
+                itemBuilder: (BuildContext context, int i) {
+                  final _ClassCard card = cards[i];
+                  final int sessionCount = card.groups.length;
+                  final Set<String> subjectNames = <String>{
+                    for (final _SessionGroup g in card.groups)
+                      ...g.subjects.map((({String? id, String name}) s) => s.name),
+                  };
+                  final Set<String> typeNames = <String>{
+                    for (final _SessionGroup g in card.groups) g.evaluationTypeName,
+                  };
+                  return FadeSlideIn(
+                    delay: Duration(milliseconds: i * 40),
+                    child: HelmCard(
+                      onTap: () => onOpen(card),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              const Icon(Icons.class_outlined,
+                                  size: 18, color: HelmPalette.navy700),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  card.className,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                    color: HelmPalette.navy900,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const Icon(Icons.chevron_right,
+                                  size: 16, color: HelmPalette.borderInput),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            '$sessionCount session(s) programmée(s)',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: HelmPalette.graphite700,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Matières : ${subjectNames.isEmpty ? '—' : subjectNames.join(', ')}',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: HelmPalette.graphite500.withValues(alpha: 0.9),
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (typeNames.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 4),
+                            Text(
+                              'Types : ${typeNames.join(', ')}',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: HelmPalette.graphite500.withValues(alpha: 0.9),
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+      ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Niveau 2 — sessions de la classe
+// ─────────────────────────────────────────────────────────────────────────────
+
+/⼀⼀ Bilingue fiche enseignant — FR par défaut, EN si piste anglophone
+// (miroir du prop `language={currentTrack}` de GradingSheet web).
+bool _tEn(bool trackEn, String fr, String en) => trackEn ? en : fr;
+
+class _ClassGroupsView extends StatelessWidget {
+  const _ClassGroupsView({
+    required this.card,
+    required this.onBack,
+    required this.onOpenSession,
+    this.isEnglishTrack = false,
+  });
+
+  final _ClassCard card;
+  final VoidCallback onBack;
+  final ValueChanged<_SessionGroup> onOpenSession;
+
+  /// Piste EN (scope serveur) — libellés anglais.
+  final bool isEnglishTrack;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+      children: <Widget>[
+        HelmCard(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: <Widget>[
+              IconButton(
+                onPressed: onBack,
+                icon: const Icon(Icons.arrow_back, size: 20),
+                color: HelmPalette.navy700,
+                tooltip: _tEn(isEnglishTrack, 'Retour aux classes', 'Back to classes'),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      card.className,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.navy900,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      _tEn(isEnglishTrack,
+                          '${card.groups.length} session(s) d\u2019évaluation',
+                          '${card.groups.length} assessment session(s)'),
+                      style: const TextStyle(
+                          fontSize: 11.5, color: HelmPalette.graphite500),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        ...card.groups.asMap().entries.map((MapEntry<int, _SessionGroup> e) {
+          final _SessionGroup g = e.value;
+          final bool readonly =
+              g.statuses.where((String s) => s != 'CANCELLED').isNotEmpty &&
+                  !g.statuses
+                      .where((String s) => s != 'CANCELLED')
+                      .every((String s) => s == 'PLANNED' || s == 'DRAFT');
+          return FadeSlideIn(
+            delay: Duration(milliseconds: (e.key * 40).clamp(0, 240)),
+            child: HelmCard(
+              margin: const EdgeInsets.only(bottom: 10),
+              onTap: () => onOpenSession(g),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          g.evaluationTypeName,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: HelmPalette.navy900,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding:
+                            const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: readonly
+                              ? HelmPalette.emerald.withValues(alpha: 0.10)
+                              : HelmPalette.gold500.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(HelmRadius.chip),
+                        ),
+                        child: Text(
+                          readonly
+                              ? _tEn(isEnglishTrack, 'Saisie termin\u00e9e', 'Grading completed')
+                              : _tEn(isEnglishTrack, '\u00c0 saisir', 'To enter'),
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: readonly
+                                ? HelmPalette.emeraldDeep
+                                : HelmPalette.goldText,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '${g.periodName.isNotEmpty ? '${g.periodName} · ' : ''}'
+                    '${_dateFR(g.startDate)} → ${_dateFR(g.endDate ?? g.startDate)}',
+                    style: const TextStyle(
+                        fontSize: 11.5, color: HelmPalette.graphite500),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: g.subjects
+                        .map((({String? id, String name}) s) => Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: HelmPalette.mist,
+                                borderRadius:
+                                    BorderRadius.circular(HelmRadius.chip),
+                              ),
+                              child: Text(
+                                s.name,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: HelmPalette.graphite700,
+                                ),
+                              ),
+                            ))
+                        .toList(),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  static String _dateFR(String? iso) {
+    if (iso == null || iso.isEmpty) return '—';
+    final DateTime? d = DateTime.tryParse(iso);
+    if (d == null) return iso;
+    return '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Niveau 3 — fiche de saisie des notes (grille élèves)
+// ─────────────────────────────────────────────────────────────────────────────
+
+class TeacherGradingSheetView extends ConsumerStatefulWidget {
+  const TeacherGradingSheetView({
+    super.key,
+    required this.repo,
+    required this.group,
+    required this.isMaternelle,
+    required this.isReadOnly,
+    required this.onBack,
+    required this.onChanged,
+    this.isEnglishTrack = false,
+  });
+
+  final TeacherRepository? repo;
+  final _SessionGroup group;
+  final bool isMaternelle;
+  final bool isReadOnly;
+  final VoidCallback onBack;
+  final VoidCallback onChanged;
+
+  /// ⭐ Parité web (`language={currentTrack}` de GradingSheet) : enseignant
+  ///    mono-piste anglophone → libellés EN (piste du périmètre serveur).
+  final bool isEnglishTrack;
+
+  /// Helper bilingue local (fr par défaut).
+  String _l(String fr, String en) => isEnglishTrack ? en : fr;
+
+  @override
+  ConsumerState<TeacherGradingSheetView> createState() =>
+      _TeacherGradingSheetViewState();
+}
+
+class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetView> {
+  bool _loading = true;
+  String? _error;
+  List<_GradeRow> _rows = <_GradeRow>[];
+  bool _saving = false;
+  String? _actionError;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      // Une fiche de notes PAR évaluation du groupe (chaque évaluation = une matière).
+      final Map<String, List<GradeStudentRow>> sheets = <String, List<GradeStudentRow>>{};
+      for (final String evId in widget.group.evaluationIds) {
+        try {
+          sheets[evId] = await widget.repo!.gradingSheet(evId);
+        } catch (_) {
+          sheets[evId] = const <GradeStudentRow>[];
+        }
+      }
+      // Fusion : une ligne par élève, notes par matière.
+      final Map<String, _GradeRow> byStudent = <String, _GradeRow>{};
+      for (final String evId in widget.group.evaluationIds) {
+        final String? subjectId = widget.group.subjectByEvalId[evId];
+        if (subjectId == null) continue;
+        for (final GradeStudentRow g in sheets[evId] ?? const <GradeStudentRow>[]) {
+          final _GradeRow row = byStudent.putIfAbsent(
+            g.studentId,
+            () => _GradeRow(
+              studentId: g.studentId,
+              studentName: g.studentName,
+              matricule: g.matricule,
+            ),
+          );
+          row.scores[subjectId] = (
+            score: g.score,
+            qualitative: g.qualitativeCode,
+            absent: g.isAbsent,
+          );
+        }
+      }
+      final List<_GradeRow> rows = byStudent.values.toList()
+        ..sort((a, b) => a.studentName.compareTo(b.studentName));
+      if (!mounted) return;
+      setState(() {
+        _rows = rows;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _save({required bool submit}) async {
+    if (_saving) return;
+    if (submit) {
+      final bool? yes = await showDialog<bool>(
+        context: context,
+        builder: (BuildContext ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(HelmRadius.dialog)),
+          title: Text(
+            _tEn(widget.isEnglishTrack,
+                'Valider la saisie des notes de ${widget.group.className} ?',
+                'Submit grades for ${widget.group.className} ?'),
+            style: const TextStyle(fontSize: 16),
+          ),
+          content: const Text(
+            _tEn(widget.isEnglishTrack,
+                'Les notes seront transmises \u00e0 l\u2019Espace P\u00e9dagogique pour signature '
+                'et soumission au directeur. Vous ne pourrez plus les modifier.',
+                'Grades will be sent to the Pedagogical Space for signature '
+                'and submitted to the Head teacher. You will not be able to edit them anymore.'),
+            style: TextStyle(fontSize: 13, height: 1.4),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(_tEn(widget.isEnglishTrack, 'Annuler', 'Cancel')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(_tEn(widget.isEnglishTrack, 'Valider', 'Submit'),
+                  style: TextStyle(color: HelmPalette.navy700)),
+            ),
+          ],
+        ),
+      );
+      if (yes != true) return;
+    }
+    setState(() {
+      _saving = true;
+      _actionError = null;
+    });
+    try {
+      for (final String evId in widget.group.evaluationIds) {
+        final String? subjectId = widget.group.subjectByEvalId[evId];
+        if (subjectId == null) continue;
+        final List<Map<String, dynamic>> grades = <Map<String, dynamic>>[];
+        for (final _GradeRow row in _rows) {
+          final ({num? score, String? qualitative, bool absent})? cell =
+              row.scores[subjectId];
+          if (cell == null) continue;
+          if (cell.score == null && cell.qualitative == null && !cell.absent) {
+            continue;
+          }
+          grades.add(<String, dynamic>{
+            'studentId': row.studentId,
+            'subjectId': subjectId,
+            'score': cell.score,
+            'qualitativeCode': cell.qualitative,
+            'isAbsent': cell.absent,
+            'comment': '',
+            'status': 'DRAFT',
+          });
+        }
+        if (grades.isEmpty) continue;
+        await widget.repo!.saveGradesBulk(evId, grades);
+      }
+      if (submit) {
+        for (final String evId in widget.group.evaluationIds) {
+          try {
+            await widget.repo!.openEvaluation(evId);
+          } catch (_) {
+            // Idempotent côté web : déjà ouverte → ignoré.
+          }
+        }
+      }
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text(
+          submit ? 'Notes validées' : 'Notes enregistrées',
+          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+        ),
+        backgroundColor: HelmPalette.navy900,
+      ));
+      if (submit) {
+        widget.onChanged();
+        widget.onBack();
+      } else {
+        _load();
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _actionError = e.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final _SessionGroup group = widget.group;
+    final String dates = group.startDate != null && group.startDate!.isNotEmpty
+        ? ' · ${_dateFR(group.startDate)} → ${_dateFR(group.endDate ?? group.startDate)}'
+        : '';
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+      children: <Widget>[
+        HelmCard(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: <Widget>[
+              IconButton(
+                onPressed: widget.onBack,
+                icon: const Icon(Icons.arrow_back, size: 20),
+                color: HelmPalette.navy700,
+                tooltip: 'Retour aux sessions',
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      '${group.className} · ${group.evaluationTypeName}',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.navy900,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '${group.periodName.isNotEmpty ? '${group.periodName}$dates' : dates.isNotEmpty ? dates.substring(3) : ''}'
+                      ' · ${group.subjects.length} matière(s) · ${_rows.length} élève(s)',
+                      style: const TextStyle(
+                          fontSize: 11, color: HelmPalette.graphite500),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (widget.isReadOnly) ...<Widget>[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: HelmPalette.emerald.withValues(alpha: 0.08),
+              border:
+                  Border.all(color: HelmPalette.emerald.withValues(alpha: 0.35)),
+              borderRadius: BorderRadius.circular(HelmRadius.field),
+            ),
+            child: Text(
+              _tEn(widget.isEnglishTrack,
+                  'Saisie termin\u00e9e \u2014 les notes ne sont plus modifiables (\u00e9valuation d\u00e9j\u00e0 valid\u00e9e).',
+                  'Grading completed \u2014 grades are locked (evaluation already validated).'),
+              style: TextStyle(
+                  fontSize: 11.5, height: 1.4, color: HelmPalette.emeraldDeep),
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        if (_loading)
+          const HelmCard(
+            child: Column(
+              children: <Widget>[
+                ShimmerBox(height: 44, radius: HelmRadius.field),
+                SizedBox(height: 8),
+                ShimmerBox(height: 44, radius: HelmRadius.field),
+                SizedBox(height: 8),
+                ShimmerBox(height: 44, radius: HelmRadius.field),
+              ],
+            ),
+          )
+        else if (_error != null)
+          ErrorPanel(message: _tEn(widget.isEnglishTrack, 'Chargement impossible : $_error', 'Could not load: $_error'), onRetry: _load)
+        else if (_rows.isEmpty)
+          HelmCard(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              children: <Widget>[
+                const Icon(Icons.people_outline,
+                    size: 38, color: HelmPalette.borderInput),
+                const SizedBox(height: 10),
+                Text(
+                  _tEn(widget.isEnglishTrack,
+                      'Aucun \u00e9l\u00e8ve inscrit dans cette classe',
+                      'No student enrolled in this class'),
+                  style:
+                      TextStyle(fontSize: 13.5, color: HelmPalette.graphite700),
+                ),
+              ],
+            ),
+          )
+        else ...<Widget>[
+          ..._rows.asMap().entries.map((MapEntry<int, _GradeRow> e) {
+            final _GradeRow row = e.value;
+            return FadeSlideIn(
+              delay: Duration(milliseconds: (e.key * 30).clamp(0, 240)),
+              child: _StudentGradeCard(
+                row: row,
+                subjects: group.subjects,
+                isMaternelle: widget.isMaternelle,
+                isReadOnly: widget.isReadOnly,
+              ),
+            );
+          }),
+          if (!widget.isReadOnly) ...<Widget>[
+            const SizedBox(height: 6),
+            if (_actionError != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  _tEn(widget.isEnglishTrack,
+                      'Enregistrement impossible : $_actionError',
+                      'Could not save: $_actionError'),
+                  style: const TextStyle(
+                      fontSize: 11.5, color: HelmPalette.crimson500),
+                ),
+              ),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: GradientButton(
+                    label: _tEn(widget.isEnglishTrack, 'Enregistrer', 'Save'),
+                    icon: Icons.save_outlined,
+                    loading: _saving,
+                    onPressed: () => _save(submit: false),
+                    height: 44,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: GradientButton(
+                    label: _tEn(widget.isEnglishTrack, 'Valider la saisie', 'Submit grades'),
+                    icon: Icons.check_circle_outline,
+                    loading: _saving,
+                    gradient: const LinearGradient(
+                      colors: <Color>[HelmPalette.emerald, HelmPalette.emeraldDeep],
+                    ),
+                    onPressed: () => _save(submit: true),
+                    height: 44,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
+  static String _dateFR(String? iso) {
+    if (iso == null || iso.isEmpty) return '—';
+    final DateTime? d = DateTime.tryParse(iso);
+    if (d == null) return iso;
+    return '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+  }
+}
+
+class _GradeRow {
+  _GradeRow({
+    required this.studentId,
+    required this.studentName,
+    this.matricule,
+  });
+
+  final String studentId;
+  final String studentName;
+  final String? matricule;
+  final Map<String, ({num? score, String? qualitative, bool absent})> scores =
+      <String, ({num? score, String? qualitative, bool absent})>{};
+}
+
+class _StudentGradeCard extends ConsumerStatefulWidget {
+  const _StudentGradeCard({
+    required this.row,
+    required this.subjects,
+    required this.isMaternelle,
+    required this.isReadOnly,
+  });
+
+  final _GradeRow row;
+  final List<({String? id, String name})> subjects;
+  final bool isMaternelle;
+  final bool isReadOnly;
+
+  @override
+  ConsumerState<_StudentGradeCard> createState() => _StudentGradeCardState();
+}
+
+class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
+  /// Contrôleurs de saisie par matière — instables à chaque rebuild sinon
+  /// (perte du focus au clavier numérique pendant la frappe).
+  final Map<String, TextEditingController> _ctrls =
+      <String, TextEditingController>{};
+
+  @override
+  void didUpdateWidget(covariant _StudentGradeCard old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.row, widget.row)) {
+      // Rechargement après enregistrement : on resynchronise les champs.
+      for (final ({String? id, String name}) subject in widget.subjects) {
+        final TextEditingController? c = _ctrls[subject.id ?? ''];
+        if (c == null) continue;
+        final ({num? score, String? qualitative, bool absent})? cell =
+            widget.row.scores[subject.id ?? ''];
+        final String text = cell == null || cell.score == null
+            ? ''
+            : _fmt(cell.score!);
+        if (c.text != text) c.text = text;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final TextEditingController c in _ctrls.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  TextEditingController _ctrlFor(String subjectId) {
+    return _ctrls.putIfAbsent(subjectId, () {
+      final ({num? score, String? qualitative, bool absent})? cell =
+          widget.row.scores[subjectId];
+      return TextEditingController(
+        text: cell == null || cell.score == null ? '' : _fmt(cell.score!),
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final _GradeRow row = widget.row;
+    return HelmCard(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  row.studentName,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: HelmPalette.navy900,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (row.matricule != null && row.matricule!.isNotEmpty)
+                Text(
+                  row.matricule!,
+                  style: const TextStyle(
+                      fontSize: 10.5, color: HelmPalette.graphite500),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ...widget.subjects.map((({String? id, String name}) subject) {
+            final String subjectId = subject.id ?? '';
+            final ({num? score, String? qualitative, bool absent}) cell =
+                row.scores[subjectId] ??
+                    (score: null, qualitative: null, absent: false);
+            void update(
+                {num? score,
+                String? qualitative,
+                bool? absent,
+                bool clearScore = false,
+                bool repaint = false}) {
+              final void Function() apply = () {
+                row.scores[subjectId] = (
+                  score: clearScore ? null : (score ?? cell.score),
+                  qualitative: qualitative ?? cell.qualitative,
+                  absent: absent ?? cell.absent,
+                );
+              };
+              // La frappe au clavier ne re-dessine PAS la carte (sinon perte
+              // du focus) ; la bascule absent/représent oui.
+              if (repaint) {
+                setState(apply);
+              } else {
+                apply();
+              }
+            }
+
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  SizedBox(
+                    width: 96,
+                    child: Text(
+                      subject.name,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: HelmPalette.graphite700,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Expanded(
+                    child: widget.isMaternelle
+                        ? _QualitativePicker(
+                            value: cell.qualitative,
+                            readOnly: widget.isReadOnly,
+                            onChanged: (String? v) =>
+                                update(qualitative: v, clearScore: true, repaint: true),
+                          )
+                        : TextField(
+                            enabled: !widget.isReadOnly && !cell.absent,
+                            keyboardType:
+                                const TextInputType.numberWithOptions(decimal: true),
+                            controller: _ctrlFor(subjectId),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.w700),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              hintText: widget.isMaternelle ? 'TS/S/PS' : '/20',
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 9),
+                              filled: true,
+                              fillColor: cell.absent
+                                  ? HelmPalette.mist
+                                  : HelmPalette.cloud,
+                              border: OutlineInputBorder(
+                                borderRadius:
+                                    BorderRadius.circular(HelmRadius.field),
+                                borderSide:
+                                    const BorderSide(color: HelmPalette.borderInput),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius:
+                                    BorderRadius.circular(HelmRadius.field),
+                                borderSide: BorderSide(
+                                    color: HelmPalette.borderInput
+                                        .withValues(alpha: 0.7)),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius:
+                                    BorderRadius.circular(HelmRadius.field),
+                                borderSide:
+                                    const BorderSide(color: HelmPalette.navy700),
+                              ),
+                            ),
+                            onChanged: (String v) {
+                              final num? parsed = num.tryParse(v.replaceAll(',', '.'));
+                              update(score: parsed, clearScore: v.isEmpty);
+                            },
+                          ),
+                  ),
+                  const SizedBox(width: 8),
+                  _AbsentToggle(
+                    absent: cell.absent,
+                    readOnly: widget.isReadOnly,
+                    onChanged: (bool v) =>
+                        update(absent: v, clearScore: v, repaint: true),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  static String _fmt(num v) =>
+      v % 1 == 0 ? v.toInt().toString() : v.toString();
+}
+
+class _QualitativePicker extends StatelessWidget {
+  const _QualitativePicker({
+    required this.value,
+    required this.readOnly,
+    required this.onChanged,
+  });
+
+  final String? value;
+  final bool readOnly;
+  final ValueChanged<String?> onChanged;
+
+  static const List<({String code, String label, Color color})> _options =
+      <({String code, String label, Color color})>[
+    (code: 'TS', label: 'Très Satisfaisant', color: HelmPalette.emeraldDeep),
+    (code: 'S', label: 'Satisfaisant', color: HelmPalette.navy700),
+    (code: 'PS', label: 'Peu Satisfaisant', color: HelmPalette.crimson500),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: _options.map((({String code, String label, Color color}) opt) {
+        final bool selected = value == opt.code;
+        return Expanded(
+          child: Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: Material(
+              color: selected ? opt.color : Colors.white,
+              borderRadius: BorderRadius.circular(HelmRadius.chip),
+              child: InkWell(
+                onTap: readOnly ? null : () => onChanged(selected ? null : opt.code),
+                borderRadius: BorderRadius.circular(HelmRadius.chip),
+                child: Container(
+                  height: 34,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(HelmRadius.chip),
+                    border: Border.all(
+                      color: selected
+                          ? opt.color
+                          : HelmPalette.borderInput.withValues(alpha: 0.7),
+                    ),
+                  ),
+                  child: Text(
+                    opt.code,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: selected ? Colors.white : HelmPalette.graphite700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }).toList(),
+    );
+  }
+}
+
+class _AbsentToggle extends StatelessWidget {
+  const _AbsentToggle({
+    required this.absent,
+    required this.readOnly,
+    required this.onChanged,
+  });
+
+  final bool absent;
+  final bool readOnly;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: absent ? 'Marquer présent' : 'Marquer absent',
+      child: InkWell(
+        onTap: readOnly ? null : () => onChanged(!absent),
+        borderRadius: BorderRadius.circular(HelmRadius.chip),
+        child: Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: absent
+                ? HelmPalette.crimson500.withValues(alpha: 0.12)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(HelmRadius.chip),
+            border: Border.all(
+              color: absent
+                  ? HelmPalette.crimson500
+                  : HelmPalette.borderInput.withValues(alpha: 0.7),
+            ),
+          ),
+          child: Icon(
+            absent ? Icons.person_off_outlined : Icons.person_outline,
+            size: 16,
+            color: absent ? HelmPalette.crimson500 : HelmPalette.graphite500,
+          ),
+        ),
+      ),
+    );
+  }
+}

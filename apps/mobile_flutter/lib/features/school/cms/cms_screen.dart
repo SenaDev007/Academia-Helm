@@ -1723,7 +1723,7 @@ class _CollectionItemEditorState extends State<_CollectionItemEditor> {
                   style: const TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w900,
-                    color: Color(0xFF1D4ED8),
+                    color: HelmPalette.navy700,
                   ),
                 ),
               ),

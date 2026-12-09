@@ -26,12 +26,12 @@ import '../../../shared/widgets/helm_widgets.dart';
 // ─────────────────────────────────────────────────────────────────────────────
 // Couleurs exactes du web (Tailwind → hex)
 // ─────────────────────────────────────────────────────────────────────────────
-const Color _kBlue600 = Color(0xFF2563EB);
-const Color _kBlue700 = Color(0xFF1D4ED8);
+const Color _kBlue600 = HelmPalette.navy600;
+const Color _kBlue700 = HelmPalette.navy700;
 const Color _kBlue50 = Color(0xFFEFF6FF);
 const Color _kBlue100 = Color(0xFFDBEAFE);
 const Color _kBlue200 = Color(0xFFBFDBFE);
-const Color _kBlue900 = Color(0xFF1E3A8A);
+const Color _kBlue900 = HelmPalette.navy900;
 const Color _kEmerald600 = Color(0xFF059669);
 const Color _kEmerald700 = Color(0xFF047857);
 const Color _kEmerald50 = Color(0xFFECFDF5);

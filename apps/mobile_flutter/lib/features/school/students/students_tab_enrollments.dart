@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
-import '../../../core/constants/api_constants.dart';
+import '../../../core/auth/auth_controller.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../finance/finance_accounts_focus_page.dart';
 import 'students_controller.dart';
@@ -85,8 +88,46 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
     });
   }
 
-  String _webUrl(String path) =>
-      '${ApiConstants.webAppBase}${ApiConstants.webApiPrefix}$path';
+  // ── Exports réels (téléchargement binaire authentifié + partage système) ──
+  Future<void> _downloadExport(
+    String path,
+    Map<String, dynamic> query,
+    String fallbackFileName,
+    String shareText,
+  ) async {
+    await ExportService.runWithLoader(
+        context, 'Génération du fichier…', 'Fichier partagé.', () async {
+      final Response<List<int>> res =
+          await ref.read(apiClientProvider).dio.get<List<int>>(
+                path,
+                queryParameters: query,
+                options: Options(responseType: ResponseType.bytes),
+              );
+      final List<int>? data = res.data;
+      if (data == null || data.isEmpty) return false;
+      return ExportService.shareBytes(
+        bytes: Uint8List.fromList(data),
+        fileName: ExportService.fileNameFromHeaders(res.headers, fallbackFileName),
+        text: shareText,
+      );
+    });
+  }
+
+  // GET /students/export/global-excel — une feuille par classe officielle.
+  Future<void> _exportGlobalExcel(String yearId) => _downloadExport(
+        '/students/export/global-excel',
+        <String, dynamic>{'academicYearId': yearId},
+        'ToutesClasses.xlsx',
+        'Excel global — toutes les classes officielles',
+      );
+
+  // GET /students/export/global-pdf — page-break par classe officielle.
+  Future<void> _exportGlobalPdf(String yearId) => _downloadExport(
+        '/students/export/global-pdf',
+        <String, dynamic>{'academicYearId': yearId},
+        'Listes_ToutesClasses.pdf',
+        'PDF global — toutes les classes officielles',
+      );
 
   // ── Actions ──
 
@@ -372,7 +413,7 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
                   leading: Icon(Icons.class_outlined,
                       size: 17,
                       color: c.id == initial
-                          ? const Color(0xFF2563EB)
+                          ? const HelmPalette.navy600
                           : HelmPalette.graphite500),
                   title: Text(c.label,
                       style: const TextStyle(fontSize: 13)),
@@ -406,7 +447,7 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.event_repeat,
-                      size: 17, color: Color(0xFF2563EB)),
+                      size: 17, color: HelmPalette.navy600),
                   title: Text(y.name, style: const TextStyle(fontSize: 13)),
                   onTap: () => Navigator.of(ctx).pop(y.id),
                 ),
@@ -468,7 +509,7 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
                 'Inscrits', s?.active ?? 0, const Color(0xFF166534), const Color(0xFFDCFCE7))),
             const SizedBox(width: 6),
             Expanded(child: miniStatNum('Nouveaux', countType('NEW'),
-                const Color(0xFF1D4ED8), const Color(0xFFEFF6FF))),
+                const HelmPalette.navy700, const Color(0xFFEFF6FF))),
             const SizedBox(width: 6),
             Expanded(child: miniStatNum('Réinscrits', countType('RE_ENROLLMENT'),
                 const Color(0xFF3730A3), const Color(0xFFE0E7FF))),
@@ -509,13 +550,7 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
               onPressed: () async {
                 final String? yearId = await ctrl.currentYearId();
                 if (yearId != null && mounted) {
-                  openWebLinkSheet(
-                    context,
-                    title: 'Excel global — toutes les classes officielles',
-                    url: _webUrl(
-                        '/students/export/global-excel?academicYearId=$yearId'),
-                    hint: 'ToutesClasses.xlsx — une feuille par classe.',
-                  );
+                  await _exportGlobalExcel(yearId);
                 }
               },
             ),
@@ -529,13 +564,7 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
               onPressed: () async {
                 final String? yearId = await ctrl.currentYearId();
                 if (yearId != null && mounted) {
-                  openWebLinkSheet(
-                    context,
-                    title: 'PDF global — toutes les classes officielles',
-                    url: _webUrl(
-                        '/students/export/global-pdf?academicYearId=$yearId'),
-                    hint: 'Listes_ToutesClasses.pdf — page-break par classe.',
-                  );
+                  await _exportGlobalPdf(yearId);
                 }
               },
             ),
@@ -586,11 +615,11 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
                     style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFF1E3A8A))),
+                        color: HelmPalette.navy900)),
                 PillButton(
                   label: 'Tout désélectionner',
                   compact: true,
-                  color: const Color(0xFF1D4ED8),
+                  color: const HelmPalette.navy700,
                   bg: Colors.white,
                   border: const Color(0xFFBFDBFE),
                   onPressed: () => setState(_bulkSelection.clear),
@@ -610,7 +639,7 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
                   label: 'Marquer nouveaux',
                   icon: Icons.person_add_alt,
                   compact: true,
-                  color: const Color(0xFF1D4ED8),
+                  color: const HelmPalette.navy700,
                   bg: const Color(0xFFEFF6FF),
                   border: const Color(0xFFBFDBFE),
                   onPressed: _busy
@@ -1078,7 +1107,7 @@ class _RowActions extends StatelessWidget {
             () => onEdit(e)),
         if (noMatricule)
           _btn(Icons.badge_outlined, 'Générer le matricule',
-              const Color(0xFF2563EB), () => onMatricule(e)),
+              const HelmPalette.navy600, () => onMatricule(e)),
         _btn(Icons.restart_alt, 'Réinscrire', const Color(0xFF4F46E5),
             () => onReEnroll(e)),
         _btn(
@@ -1090,7 +1119,7 @@ class _RowActions extends StatelessWidget {
               : 'Marquer comme nouvel élève (frais d\'inscription)',
           e.enrollmentType == 'NEW'
               ? const Color(0xFFD97706)
-              : const Color(0xFF2563EB),
+              : const HelmPalette.navy600,
           () => onToggleType(e),
         ),
         // « Régime & Finance » — navigation croisée vers Comptes élèves
@@ -1379,7 +1408,7 @@ class _EditEnrollmentDialogState extends State<_EditEnrollmentDialog> {
             // 'remove' | data URL | null (inchangée) — miroir des 3 cas web.
             'photoAction': _photoAction,
           }),
-          style: TextButton.styleFrom(foregroundColor: const Color(0xFF2563EB)),
+          style: TextButton.styleFrom(foregroundColor: const HelmPalette.navy600),
           child: const Text('Enregistrer',
               style: TextStyle(fontWeight: FontWeight.w800)),
         ),
@@ -1764,7 +1793,7 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   color: _step >= s.num
-                                      ? const Color(0xFF2563EB)
+                                      ? const HelmPalette.navy600
                                       : const Color(0xFFE2E8F0),
                                 ),
                                 alignment: Alignment.center,
@@ -1785,7 +1814,7 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
                                       fontSize: 9.5,
                                       fontWeight: FontWeight.w700,
                                       color: _step == s.num
-                                          ? const Color(0xFF2563EB)
+                                          ? const HelmPalette.navy600
                                           : HelmPalette.graphite500)),
                             ],
                           ),

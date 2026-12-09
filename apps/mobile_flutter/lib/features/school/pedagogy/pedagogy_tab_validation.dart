@@ -228,7 +228,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                           style: const TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w800,
-                              color: Color(0xFF1E40AF)),
+                              color: HelmPalette.navy800),
                         ),
                       ),
                     ],
@@ -238,7 +238,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                     children: <Widget>[
                       Expanded(
                         child: _miniTile('En attente', '${_counts.totalPending}',
-                            const Color(0xFF1E40AF)),
+                            const HelmPalette.navy800),
                       ),
                       const SizedBox(width: 6),
                       Expanded(
@@ -272,7 +272,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                 PedaStatusBadge(
                   label: '${_ficheTypeLabel(e.key)} : ${e.value}',
                   bg: const Color(0xFFEFF6FF),
-                  fg: const Color(0xFF1D4ED8),
+                  fg: const HelmPalette.navy700,
                 ),
             ],
           ),
@@ -322,7 +322,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
         _counts.pendingCahierJournals,
         _counts.validatedCahierJournals,
         const Color(0xFFEFF6FF),
-        const Color(0xFF1D4ED8),
+        const HelmPalette.navy700,
         'menu_book_outlined'
       ),
       (
@@ -445,7 +445,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
               PedaStatusBadge(
                 label: '${docs.length}',
                 bg: const Color(0xFFEFF6FF),
-                fg: const Color(0xFF1D4ED8),
+                fg: const HelmPalette.navy700,
               ),
               const SizedBox(width: 6),
               PedaIconBtn(
@@ -489,7 +489,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
         borderRadius: BorderRadius.circular(13),
         border: Border.all(
             color: pending
-                ? const Color(0xFF1E40AF).withValues(alpha: 0.3)
+                ? const HelmPalette.navy800.withValues(alpha: 0.3)
                 : d.status == 'REJECTED'
                     ? const Color(0xFF9F1239).withValues(alpha: 0.3)
                     : const Color(0xFF166534).withValues(alpha: 0.3)),
@@ -857,7 +857,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                   style: const TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w900,
-                      color: Color(0xFF1E40AF)),
+                      color: HelmPalette.navy800),
                 ),
               ),
               const SizedBox(width: 7),
@@ -1075,7 +1075,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
     const Map<String, (String, Color, Color)> statusMap =
         <String, (String, Color, Color)>{
       'DRAFT': ('Brouillon', Color(0xFFF1F5F9), Color(0xFF64748B)),
-      'SUBMITTED': ('À valider', Color(0xFFDBEAFE), Color(0xFF1E40AF)),
+      'SUBMITTED': ('À valider', Color(0xFFDBEAFE), HelmPalette.navy800),
       'VALIDATED': ('Validé', Color(0xFFDCFCE7), Color(0xFF166534)),
       'REJECTED': ('Rejeté', Color(0xFFFFF1F2), Color(0xFF9F1239)),
       'SENT_TO_SECRETARIAT': ('Au secrétariat', Color(0xFFEDE9FE), Color(0xFF5B21B6)),
@@ -1107,7 +1107,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                   style: const TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w900,
-                      color: Color(0xFF1E40AF)),
+                      color: HelmPalette.navy800),
                 ),
               ),
               const SizedBox(width: 6),
@@ -1477,7 +1477,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
   Widget _semBadge(String status) {
     const Map<String, (String, Color, Color)> m = <String, (String, Color, Color)>{
       'PENDING': ('En attente', Color(0xFFF1F5F9), Color(0xFF64748B)),
-      'SIGNED': ('Signé', Color(0xFFDBEAFE), Color(0xFF1E40AF)),
+      'SIGNED': ('Signé', Color(0xFFDBEAFE), HelmPalette.navy800),
       'SUBMITTED': ('Soumis', Color(0xFFFEF3C7), Color(0xFFB45309)),
       'VALIDATED': ('Validé', Color(0xFFDCFCE7), Color(0xFF166534)),
       'REJECTED': ('Rejeté', Color(0xFFFFF1F2), Color(0xFF9F1239)),

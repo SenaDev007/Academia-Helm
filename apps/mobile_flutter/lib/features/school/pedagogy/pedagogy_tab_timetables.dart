@@ -233,7 +233,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                   for (final int d in kPedaWeekDays.asMap().keys)
                     Material(
                       color: _schoolDays.contains(d + 1)
-                          ? const Color(0xFF1D4ED8)
+                          ? const HelmPalette.navy700
                           : Colors.white,
                       borderRadius: BorderRadius.circular(10),
                       child: InkWell(
@@ -250,7 +250,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(
                                 color: _schoolDays.contains(d + 1)
-                                    ? const Color(0xFF1D4ED8)
+                                    ? const HelmPalette.navy700
                                     : HelmPalette.borderLight),
                           ),
                           child: Text(
@@ -306,7 +306,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                       style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w900,
-                          color: Color(0xFF1D4ED8)),
+                          color: HelmPalette.navy700),
                     ),
                   ),
                 ],
@@ -1015,7 +1015,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
       padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
         color: const Color(0xFFEFF6FF),
-        border: Border.all(color: const Color(0xFF1D4ED8), width: 1.4),
+        border: Border.all(color: const HelmPalette.navy700, width: 1.4),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Column(
@@ -1133,7 +1133,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF1D4ED8),
+                      color: const HelmPalette.navy700,
                       borderRadius: BorderRadius.circular(7),
                     ),
                     child: Center(
@@ -1182,7 +1182,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
 
   Color _entryColor(String name) {
     const List<Color> palette = <Color>[
-      Color(0xFF2563EB),
+      HelmPalette.navy600,
       Color(0xFF059669),
       Color(0xFFD97706),
       Color(0xFF7C3AED),

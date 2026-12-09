@@ -920,7 +920,10 @@ export class BulletinsController {
     ].filter(Boolean).join(' · ');
 
     if (isEn) {
-      const message = `Hello${parentName ? ` ${parentName}` : ''},\n\n`
+      // ⭐ 2026-12-09 — Formule POLIE « Dear Sir/Madam » (retour promoteur) :
+      //    plus d'apposition du nom brut du tuteur — salutation respectueuse
+      //    générique, le genre des tuteurs n'étant pas fiable en base.
+      const message = `Dear Sir/Madam,\n\n`
         + `${schoolName} — Academic year ${body.academicYearName || ''}\n\n`
         + `Please find below ${studentName}'s report card (${body.className || ''}) for ${periodPart || 'the current period'}.\n\n`
         + (avgLine ? `${avgLine}\n` : '')
@@ -942,7 +945,12 @@ export class BulletinsController {
       };
     }
 
-    const message = `Bonjour${parentName ? ` ${parentName}` : ''},\n\n`
+    // ⭐ 2026-12-09 — Formule POLIE « Bonjour Monsieur/Madame » (retour
+    //    promoteur) : plus d'apposition du nom brut du tuteur dans la
+    //    salutation — le genre des tuteurs n'étant pas fiable en base, la
+    //    formule générique respectueuse s'applique à TOUS les messages
+    //    (envoi unitaire ET envoi groupé Cloud, lien wa.me + Cloud API).
+    const message = `Bonjour Monsieur/Madame,\n\n`
       + `${schoolName} — Année scolaire ${body.academicYearName || ''}\n\n`
       + `Nous vous transmettons le bulletin ${deStudent} (${body.className || 'classe non précisée'}) — ${periodPart || 'période courante'}.\n\n`
       + (avgLine ? `${avgLine}\n` : '')

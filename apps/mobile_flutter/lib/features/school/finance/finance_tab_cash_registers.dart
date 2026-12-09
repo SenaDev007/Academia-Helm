@@ -15,11 +15,12 @@
 //   • Alerter le promoteur          → POST   /finance/cash-registers/dashboard
 //   • Staff RH (responsables)       → GET    /hr/staff?category=ADMIN|SUPPORT
 //   • Export PDF (par caisse/tout)  → GET    /finance/exports/cash-register(s)/pdf
-// Écarts notés (voir bas de fichier) : constellation circulaire → grille
-// mobile ; exports Excel client-side web (aucun endpoint) non répliqués ;
-// exports PDF appelés au même endpoint mais retournent un flux binaire
-// non affichable sans package de fichiers → dialogue d'information.
+// Exports : PDF serveur téléchargé puis partagé (feuille système) et Excel
+// natif (syncfusion_flutter_xlsio — même contenu que exportAllCashRegisters
+// ToExcel web) via finance_excel_exports.dart.
 // ═══════════════════════════════════════════════════════════════════════════
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,9 +28,11 @@ import 'package:intl/intl.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import 'finance_excel_exports.dart';
 
 final NumberFormat _nf = NumberFormat.decimalPattern('fr');
 String _money(num? v) => '${_nf.format(v ?? 0)} F CFA';
@@ -85,8 +88,8 @@ const Color _kAmber800 = Color(0xFF92400E);
 const Color _kAmber50 = Color(0xFFFFFBEB);
 const Color _kAmber100 = Color(0xFFFEF3C7);
 const Color _kAmber200 = Color(0xFFFDE68A);
-const Color _kBlue600 = Color(0xFF2563EB);
-const Color _kBlue700 = Color(0xFF1D4ED8);
+const Color _kBlue600 = HelmPalette.navy600;
+const Color _kBlue700 = HelmPalette.navy700;
 const Color _kBlue50 = Color(0xFFEFF6FF);
 const Color _kViolet700 = Color(0xFF6D28D9);
 const Color _kViolet50 = Color(0xFFF5F3FF);
@@ -714,17 +717,24 @@ class _Repo {
         .toList();
   }
 
-  /// Export PDF serveur (flux binaire côté web) — même appel que le web.
-  Future<bool> exportPdf(String path, Map<String, dynamic> query) async {
+  /// Export PDF serveur (flux binaire téléchargé puis partagé sur mobile) —
+  /// même appel que le web, avec le nom de fichier du Content-Disposition.
+  Future<(Uint8List, String)?> exportPdfBytes(
+      String path, Map<String, dynamic> query) async {
     try {
-      await _dio.get<dynamic>(
+      final Response<List<int>> res = await _dio.get<List<int>>(
         path,
-        queryParameters: query,
-        options: Options(responseType: ResponseType.plain),
+        queryParameters: _clean(query),
+        options: Options(responseType: ResponseType.bytes),
       );
-      return true;
-    } on DioException catch (_) {
-      return false;
+      final List<int>? data = res.data;
+      if (data == null || data.isEmpty) return null;
+      return (
+        Uint8List.fromList(data),
+        ExportService.fileNameFromHeaders(res.headers, 'caisses.pdf'),
+      );
+    } on DioException {
+      return null;
     }
   }
 
@@ -1199,39 +1209,68 @@ class _FinanceCashRegistersTabState
     }
   }
 
-  // Export PDF — même endpoint que le web ; le serveur renvoie un flux
-  // binaire (non affichable en mobile sans package de fichiers).
+  // Export PDF — téléchargement réel (octets + feuille de partage système).
   Future<void> _exportPdf({bool all = false}) async {
     final FinanceCashRegistersRegister? sel = _selected;
     if (!all && sel == null) return;
-    setState(() => _busy = true);
-    final bool ok = all
-        ? await _repo.exportPdf('/finance/exports/cash-registers/pdf', const <String, dynamic>{})
-        : await _repo.exportPdf('/finance/exports/cash-register/pdf',
-            <String, dynamic>{'registerId': sel!.id});
-    if (!mounted) return;
-    setState(() => _busy = false);
-    if (ok) {
-      await showDialog<void>(
-        context: context,
-        builder: (BuildContext ctx) => AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('PDF généré'),
-          content: const Text(
-            'Le PDF a été généré par le serveur. Son affichage nécessite le portail web (flux binaire non exploitable sur mobile).',
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Fermer'),
-            ),
-          ],
-        ),
+    await ExportService.runWithLoader(context, 'Génération du PDF…',
+        'Fichier partagé.', () async {
+      final (Uint8List, String)? res = all
+          ? await _repo.exportPdfBytes('/finance/exports/cash-registers/pdf',
+              const <String, dynamic>{})
+          : await _repo.exportPdfBytes('/finance/exports/cash-register/pdf',
+              <String, dynamic>{'registerId': sel!.id});
+      if (res == null) return false;
+      return ExportService.shareBytes(
+        bytes: res.$1,
+        fileName: res.$2,
+        text: all
+            ? 'PDF de toutes les caisses'
+            : 'PDF de la caisse ${sel?.name}',
       );
-    } else {
-      _toast('Erreur export PDF', error: true);
-    }
+    });
+  }
+
+  // Export Excel natif — même contenu que exportAllCashRegistersToExcel web
+  // (synthèse des caisses + une feuille de transactions par caisse).
+  Future<void> _exportExcel() async {
+    if (_registers.isEmpty) return;
+    await ExportService.runWithLoader(context, 'Génération du classeur Excel…',
+        'Fichier partagé.', () async {
+      final Map<String,
+              List<({DateTime? date, String receipt, String student, num amount,
+                  String method})>> txs = <String,
+          List<({DateTime? date, String receipt, String student, num amount,
+              String method})>>{};
+      for (final FinanceCashRegistersRegister r in _registers) {
+        txs[r.code] = r.transactions
+            .map((FinanceCashRegistersTx t) => (
+                  date: t.createdAt,
+                  receipt: t.receiptNumber.isEmpty ? '—' : t.receiptNumber,
+                  student: t.studentName.isEmpty ? '—' : t.studentName,
+                  amount: t.amount,
+                  method: t.paymentMethod.isEmpty ? '—' : t.paymentMethod,
+                ))
+            .toList();
+      }
+      return FinanceExcelExports.cashRegisters(
+        registers: _registers
+            .map((FinanceCashRegistersRegister r) => (
+                  code: r.code,
+                  nom: r.name,
+                  responsable: r.responsibleUser != null
+                      ? '${r.responsibleUser!.firstName} ${r.responsibleUser!.lastName}'
+                          .trim()
+                      : '—',
+                  statut: r.isOpen ? 'Ouverte' : 'Fermée',
+                  opening: r.openingBalance,
+                  balance: r.currentBalance,
+                  txCount: r.txCount,
+                ))
+            .toList(),
+        transactionsByRegister: txs,
+      );
+    });
   }
 
   Future<void> _openCreateSheet() async {
@@ -1435,6 +1474,22 @@ class _FinanceCashRegistersTabState
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _registers.isEmpty || _busy ? null : _exportExcel,
+              icon: const Icon(Icons.grid_on_outlined, size: 16),
+              label: const Text('Exporter Excel'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _kEmerald700,
+                side: BorderSide(color: _kEmerald600.withValues(alpha: 0.4)),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+                padding: const EdgeInsets.symmetric(vertical: 10),
+              ),
+            ),
           ),
         ],
       ),

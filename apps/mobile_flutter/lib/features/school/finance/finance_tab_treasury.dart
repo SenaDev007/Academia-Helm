@@ -33,7 +33,7 @@ const Color _kSlate500 = Color(0xFF64748B);
 const Color _kSlate600 = Color(0xFF475569);
 const Color _kSlate700 = Color(0xFF334155);
 const Color _kSlate800 = Color(0xFF1E293B);
-const Color _kBlue600 = Color(0xFF2563EB);
+const Color _kBlue600 = HelmPalette.navy600;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Modèle — clôture journalière

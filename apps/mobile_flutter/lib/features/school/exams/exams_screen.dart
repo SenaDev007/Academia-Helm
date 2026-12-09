@@ -197,7 +197,7 @@ class _HeaderKpis extends StatelessWidget {
                   value: '${totalEvaluations ?? 0}',
                   icon: Icons.calendar_month,
                   bg: const Color(0xFFEFF6FF),
-                  fg: const Color(0xFF1D4ED8),
+                  fg: const HelmPalette.navy700,
                 ),
               ),
               const SizedBox(width: 8),

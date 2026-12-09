@@ -47,8 +47,10 @@ export class SchoolLevelsController {
 
   @Get()
   @Permissions('school-levels.read', 'school-levels.manage')
-  findAll(@TenantId() tenantId: string) {
-    return this.schoolLevelsService.findAll(tenantId);
+  findAll(@TenantId() tenantId: string, @CurrentUser() user: any) {
+    // ⭐ ISOLATION PAR NIVEAU — liste restreinte au périmètre du compte
+    //    (staff secondaire → « Secondaire » uniquement…). Transverses → tout.
+    return this.schoolLevelsService.findAll(tenantId, user?.scope);
   }
 
   @Get(':id')

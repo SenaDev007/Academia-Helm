@@ -1153,7 +1153,7 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
                         value: '${usage['credits'] ?? usage['creditsRemaining'] ?? '—'}',
                         icon: Icons.account_balance_wallet_outlined,
                         bg: const Color(0xFFEFF6FF),
-                        fg: const Color(0xFF1D4ED8),
+                        fg: const HelmPalette.navy700,
                       ),
                     ),
                   ],
@@ -1448,7 +1448,7 @@ class _SettingsBillingTabState extends ConsumerState<SettingsBillingTab> {
                         if (isCurrent)
                           const StatusBadge(
                               label: 'Plan actuel',
-                              bg: Color(0xFF1D4ED8),
+                              bg: HelmPalette.navy700,
                               fg: Colors.white)
                         else
                           _MiniBtn(

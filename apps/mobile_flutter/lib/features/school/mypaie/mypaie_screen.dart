@@ -253,7 +253,7 @@ class _PayslipCard extends StatelessWidget {
               isEtat ? Icons.receipt_long_outlined : Icons.badge_outlined,
               size: 17,
               color: isEtat
-                  ? const Color(0xFF2563EB)
+                  ? const HelmPalette.navy600
                   : const Color(0xFF059669),
             ),
           ),

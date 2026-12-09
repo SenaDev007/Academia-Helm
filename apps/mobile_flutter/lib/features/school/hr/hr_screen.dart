@@ -178,7 +178,7 @@ class _HeaderKpis extends StatelessWidget {
                   sub: '${snap.totalTeachers} ens. · ${snap.totalAdmin} admin',
                   icon: Icons.groups_2,
                   bg: const Color(0xFFEFF6FF),
-                  fg: const Color(0xFF1D4ED8),
+                  fg: HelmPalette.navy700,
                 ),
               ),
               const SizedBox(width: 8),

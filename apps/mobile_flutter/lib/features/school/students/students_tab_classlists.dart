@@ -1,7 +1,11 @@
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/constants/api_constants.dart';
+import '../../../core/auth/auth_controller.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
 import 'students_controller.dart';
 import 'students_models.dart';
@@ -54,52 +58,62 @@ class _StudentsClassListsTabState extends ConsumerState<StudentsClassListsTab> {
     super.dispose();
   }
 
-  // ── Exports (liens BFF — pattern « lien copiable » de l'app mobile) ──
-
-  String _webUrl(String path) =>
-      '${ApiConstants.webAppBase}${ApiConstants.webApiPrefix}$path';
-
-  void _exportGlobalExcel(String yearId) {
-    openWebLinkSheet(
-      context,
-      title: 'Excel global — toutes les sections (une feuille par section)',
-      url: _webUrl('/students/export/global-physical-excel?academicYearId=$yearId'),
-      hint: 'Le fichier Excel (ToutesSections.xlsx) est généré par le web. '
-          'Copiez le lien et ouvrez-le dans un navigateur connecté.',
-    );
+  // ── Exports réels (téléchargement binaire authentifié + partage système) ──
+  Future<void> _downloadExport(
+    String path,
+    Map<String, dynamic> query,
+    String fallbackFileName,
+    String shareText,
+  ) async {
+    await ExportService.runWithLoader(
+        context, 'Génération du fichier…', 'Fichier partagé.', () async {
+      final Response<List<int>> res =
+          await ref.read(apiClientProvider).dio.get<List<int>>(
+                path,
+                queryParameters: query,
+                options: Options(responseType: ResponseType.bytes),
+              );
+      final List<int>? data = res.data;
+      if (data == null || data.isEmpty) return false;
+      return ExportService.shareBytes(
+        bytes: Uint8List.fromList(data),
+        fileName: ExportService.fileNameFromHeaders(res.headers, fallbackFileName),
+        text: shareText,
+      );
+    });
   }
 
-  void _exportGlobalPdf(String yearId) {
-    openWebLinkSheet(
-      context,
-      title: 'PDF global — toutes les sections (page-break par section)',
-      url: _webUrl('/students/export/global-physical-pdf?academicYearId=$yearId'),
-      hint: 'Le PDF (Listes_ToutesSections.pdf) est généré par le web. '
-          'Copiez le lien et ouvrez-le dans un navigateur connecté.',
-    );
-  }
+  // GET /students/export/global-physical-excel — une feuille par section.
+  void _exportGlobalExcel(String yearId) => _downloadExport(
+        '/students/export/global-physical-excel',
+        <String, dynamic>{'academicYearId': yearId},
+        'ToutesSections.xlsx',
+        'Excel global — toutes les sections',
+      );
 
-  void _viewClassPdf(String classId, String yearId) {
-    openWebLinkSheet(
-      context,
-      title: 'Liste de classe (PDF stocké)',
-      url: _webUrl('/students/class-list/$classId/pdf/stored'
-          '?academicYearId=$yearId&mode=physical'),
-      hint: 'Le PDF stocké en base est servi par le web. Copiez le lien et '
-          'ouvrez-le dans un navigateur connecté.',
-    );
-  }
+  // GET /students/export/global-physical-pdf — page-break par section.
+  void _exportGlobalPdf(String yearId) => _downloadExport(
+        '/students/export/global-physical-pdf',
+        <String, dynamic>{'academicYearId': yearId},
+        'Listes_ToutesSections.pdf',
+        'PDF global — toutes les sections',
+      );
 
-  void _exportClassExcel(String classId, String yearId) {
-    openWebLinkSheet(
-      context,
-      title: 'Excel de la section',
-      url: _webUrl('/students/export/physical-class-excel'
-          '?academicYearId=$yearId&classId=$classId'),
-      hint: 'Le fichier Excel de cette section est généré par le web. '
-          'Copiez le lien et ouvrez-le dans un navigateur connecté.',
-    );
-  }
+  // GET /students/class-list/:id/pdf/stored — PDF stocké en base.
+  void _viewClassPdf(String classId, String yearId) => _downloadExport(
+        '/students/class-list/$classId/pdf/stored',
+        <String, dynamic>{'academicYearId': yearId, 'mode': 'physical'},
+        'Liste_de_classe.pdf',
+        'Liste de classe (PDF stocké)',
+      );
+
+  // GET /students/export/physical-class-excel — Excel de la section.
+  void _exportClassExcel(String classId, String yearId) => _downloadExport(
+        '/students/export/physical-class-excel',
+        <String, dynamic>{'academicYearId': yearId, 'classId': classId},
+        'Liste_de_section.xlsx',
+        'Excel de la section',
+      );
 
   // ── Générer le PDF d'une classe (POST generate, comme le web) ──
 
@@ -438,7 +452,7 @@ class _LevelBlock extends StatelessWidget {
     if (n.contains('MAT')) return const Color(0xFFF59E0B);
     if (n.contains('PRIM')) return const Color(0xFF059669);
     if (n.contains('SEC') || n.contains('COLL') || n.contains('LYC')) {
-      return const Color(0xFF2563EB);
+      return const HelmPalette.navy600;
     }
     return HelmPalette.navySite;
   }
@@ -677,7 +691,7 @@ class _ClassActions extends StatelessWidget {
                       onViewPdf(classId, yearId);
                     }
                   },
-            color: const Color(0xFF2563EB),
+            color: const HelmPalette.navy600,
           ),
           buildBtn(
             Icons.grid_on_outlined,

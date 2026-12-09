@@ -1,9 +1,12 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
@@ -43,8 +46,8 @@ import 'students_tab_cards_visual.dart';
 // ── Couleurs tailwind du web (statuts, boutons, badges) ──────────────────────
 const Color _kGreen600 = Color(0xFF16A34A);
 const Color _kGreen700 = Color(0xFF15803D);
-const Color _kBlue600 = Color(0xFF2563EB);
-const Color _kBlue700 = Color(0xFF1D4ED8);
+const Color _kBlue600 = HelmPalette.navy600;
+const Color _kBlue700 = HelmPalette.navy700;
 const Color _kBlue100 = Color(0xFFDBEAFE);
 const Color _kBlue200 = Color(0xFFBFDBFE);
 const Color _kBlue50 = Color(0xFFEFF6FF);
@@ -2492,108 +2495,47 @@ class _StudentsCardsTabState extends ConsumerState<StudentsCardsTab> {
     );
   }
 
-  // ── PDF — mêmes endpoints que le web (réponse binaire) : lien copiable ────
+  // ── PDF — mêmes endpoints que le web : téléchargement réel + partage ─────
 
-  String get _apiBase => ref.read(apiClientProvider).dio.options.baseUrl;
-
+  // GET /students/id-cards/:id/download — PDF individuel de la carte.
   Future<void> _openCardPdfSheet(StudentsCardsCardData card) async {
-    final String url =
-        '$_apiBase/students/id-cards/${card.id}/download';
-    await _openPdfSheet(title: 'PDF de la carte ${card.cardNumber}', url: url);
+    await ExportService.runWithLoader(
+        context, 'Génération du PDF…', 'Fichier partagé.', () async {
+      final Response<List<int>> res =
+          await ref.read(apiClientProvider).dio.get<List<int>>(
+                '/students/id-cards/${card.id}/download',
+                options: Options(responseType: ResponseType.bytes),
+              );
+      final List<int>? data = res.data;
+      if (data == null || data.isEmpty) return false;
+      return ExportService.shareBytes(
+        bytes: Uint8List.fromList(data),
+        fileName: ExportService.fileNameFromHeaders(res.headers,
+            'Carte_scolaire_${card.cardNumber.isEmpty ? card.id : card.cardNumber}.pdf'),
+        text: 'Carte scolaire — ${card.cardNumber}',
+      );
+    });
   }
 
+  // GET /students/id-cards/class/:id/bundle-pdf — PDF groupé de la classe.
   Future<void> _openClassPdfSheet(StudentsCardsGroupedClass cls) async {
-    final String url =
-        '$_apiBase/students/id-cards/class/${cls.classId}/bundle-pdf'
-        '?academicYearId=$_yearId';
-    await _openPdfSheet(title: 'PDF groupé — ${cls.className}', url: url);
-  }
-
-  Future<void> _openPdfSheet({
-    required String title,
-    required String url,
-  }) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (BuildContext sheetCtx) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    const Icon(Icons.picture_as_pdf,
-                        size: 16, color: _kBlue700),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          color: HelmPalette.navy900,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Le PDF est généré par le serveur à la demande (mêmes '
-                  'endpoints que le web). Copiez le lien ci-dessous pour '
-                  'l\u2019ouvrir avec une session active.',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    height: 1.45,
-                    color: HelmPalette.graphite700,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: _kSlate50,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: _kSlate200),
-                  ),
-                  child: Text(
-                    url,
-                    style: const TextStyle(
-                      fontSize: 10.5,
-                      height: 1.35,
-                      color: HelmPalette.navy800,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                GradientButton(
-                  label: 'Copier le lien',
-                  icon: Icons.copy,
-                  height: 42,
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(text: url));
-                    Navigator.of(sheetCtx).pop();
-                    _toast(
-                      'Lien copié',
-                      description:
-                          'Collez-le dans un navigateur avec votre session '
-                          'active.',
-                    );
-                  },
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
+    await ExportService.runWithLoader(
+        context, 'Génération du PDF groupé…', 'Fichier partagé.', () async {
+      final Response<List<int>> res =
+          await ref.read(apiClientProvider).dio.get<List<int>>(
+                '/students/id-cards/class/${cls.classId}/bundle-pdf',
+                queryParameters: <String, dynamic>{'academicYearId': _yearId},
+                options: Options(responseType: ResponseType.bytes),
+              );
+      final List<int>? data = res.data;
+      if (data == null || data.isEmpty) return false;
+      return ExportService.shareBytes(
+        bytes: Uint8List.fromList(data),
+        fileName: ExportService.fileNameFromHeaders(res.headers,
+            'Cartes_classe_${cls.className.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')}.pdf'),
+        text: 'Cartes scolaires — ${cls.className}',
+      );
+    });
   }
 
   // ── Paramétrage des cartes (design + éléments + textes + heures) ──────────

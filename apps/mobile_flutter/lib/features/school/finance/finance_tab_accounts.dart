@@ -1,16 +1,19 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/auth/auth_controller.dart';
-import '../../../core/constants/api_constants.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import 'finance_excel_exports.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet « Comptes élèves » du module Finances & Économat — réplique 1:1 du
@@ -68,6 +71,34 @@ String _fmtDateTime(String? iso) {
   return t.isEmpty ? d : '$d $t';
 }
 
+/// Télécharge le reçu PDF d'une transaction (endpoint NestJS authentifié)
+/// puis ouvre la feuille de partage système — remplace le lien copiable.
+Future<void> shareTransactionReceipt(BuildContext context, _AccountsRepo repo,
+    String transactionId, String label) async {
+  await ExportService.runWithLoader(
+      context, 'Téléchargement du reçu…', 'Fichier partagé.', () async {
+    final (Uint8List, String)? res = await repo.receiptBytes(transactionId);
+    if (res == null) return false;
+    return ExportService.shareBytes(
+      bytes: res.$1,
+      fileName: res.$2,
+      text: label,
+    );
+  });
+}
+
+/// Ouvre un lien externe (wa.me, http…) dans l'app cible — retourne false si
+/// l'appareil ne peut pas l'ouvrir (fallback « copier » par l'appelant).
+Future<bool> launchExternalUrl(String url) async {
+  try {
+    final Uri uri = Uri.parse(url);
+    if (!await canLaunchUrl(uri)) return false;
+    return launchUrl(uri, mode: LaunchMode.externalApplication);
+  } catch (_) {
+    return false;
+  }
+}
+
 // ── Parsing JSON tolérant ───────────────────────────────────────────────────
 Map<String, dynamic> _m(dynamic v) =>
     v is Map<String, dynamic> ? v : const <String, dynamic>{};
@@ -89,7 +120,7 @@ const Map<String, ({Color bg, Color fg})> _kStatusColors =
   'PARTIAL': (bg: Color(0xFFFEF9C3), fg: Color(0xFF854D0E)),
   'OVERDUE': (bg: Color(0xFFFFEDD5), fg: Color(0xFF9A3412)),
   'BLOCKED': (bg: Color(0xFFFEE2E2), fg: Color(0xFF991B1B)),
-  'ACTIVE': (bg: Color(0xFFDBEAFE), fg: Color(0xFF1E40AF)),
+  'ACTIVE': (bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
   'CLOSED': (bg: Color(0xFFF3F4F6), fg: Color(0xFF1F2937)),
 };
 
@@ -485,6 +516,31 @@ class _FinanceAccountsTabState extends ConsumerState<FinanceAccountsTab> {
     ).whenComplete(() => motifCtrl.dispose());
   }
 
+  // ── Export Excel natif (miroir exportStudentAccountsToExcel web) ─────────
+  Future<void> _exportAccountsExcel() async {
+    await ExportService.runWithLoader(
+        context, 'Génération du classeur Excel…', 'Fichier partagé.',
+        () async {
+      final String yearLabel =
+          ref.read(authControllerProvider).tenant?.academicYearName ?? '';
+      return FinanceExcelExports.studentAccounts(
+        yearLabel: yearLabel.isEmpty ? 'en cours' : yearLabel,
+        rows: _sorted
+            .map((_Account a) => (
+                  student: a.name,
+                  matricule: a.matricule,
+                  classe: a.className,
+                  due: a.totalDue,
+                  paid: a.totalPaid,
+                  arrears: a.actualArrears,
+                  balance: a.balance,
+                  status: a.status,
+                ))
+            .toList(),
+      );
+    });
+  }
+
   // ═══════════════════════════════════════════════════════════════════════
   // Build
   // ═══════════════════════════════════════════════════════════════════════
@@ -541,6 +597,28 @@ class _FinanceAccountsTabState extends ConsumerState<FinanceAccountsTab> {
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
                   color: Color(0xFF334155),
+                ),
+              ),
+              const Spacer(),
+              OutlinedButton.icon(
+                onPressed: sorted.isEmpty ? null : _exportAccountsExcel,
+                icon: const Icon(Icons.grid_on_outlined,
+                    size: 15, color: Color(0xFF047857)),
+                label: const Text(
+                  'Exporter Excel',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF047857),
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  backgroundColor: const Color(0xFFECFDF5),
+                  side: const BorderSide(color: Color(0xFFA7F3D0)),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(9)),
                 ),
               ),
             ],
@@ -959,15 +1037,15 @@ class _AccountCard extends StatelessWidget {
                 left: BorderSide(color: rc.border, width: 4),
                 top: BorderSide(
                     color: selected
-                        ? const Color(0xFF2563EB)
+                        ? const HelmPalette.navy600
                         : rc.border.withValues(alpha: 0.35)),
                 right: BorderSide(
                     color: selected
-                        ? const Color(0xFF2563EB)
+                        ? const HelmPalette.navy600
                         : rc.border.withValues(alpha: 0.35)),
                 bottom: BorderSide(
                     color: selected
-                        ? const Color(0xFF2563EB)
+                        ? const HelmPalette.navy600
                         : rc.border.withValues(alpha: 0.35)),
               ),
             ),
@@ -1018,7 +1096,7 @@ class _AccountCard extends StatelessWidget {
                               ? 'Nouveau'
                               : 'Ancien',
                           fg: account.enrollmentType == 'NEW'
-                              ? const Color(0xFF1D4ED8)
+                              ? const HelmPalette.navy700
                               : const Color(0xFFB45309),
                           bg: account.enrollmentType == 'NEW'
                               ? const Color(0xFFDBEAFE)
@@ -1369,12 +1447,18 @@ class _AccountDetailSheetState extends ConsumerState<_AccountDetailSheet> {
                   return;
                 }
                 if (!mounted) return;
-                _showLinkSheet(
-                  title: 'WhatsApp — message pré-rempli',
-                  url: url,
-                  message: _s(data['message']),
-                  phone: _s(data['phone']),
-                );
+                // Ouverture directe de WhatsApp (app native) — le message
+                // pré-rempli est porté par l'URL wa.me.
+                final bool opened = await launchExternalUrl(url);
+                if (!mounted) return;
+                if (!opened) {
+                  _showLinkSheet(
+                    title: 'WhatsApp — message pré-rempli',
+                    url: url,
+                    message: _s(data['message']),
+                    phone: _s(data['phone']),
+                  );
+                }
               } catch (e) {
                 _toast('Erreur', desc: _ApiError.messageOf(e), error: true);
               }
@@ -2041,11 +2125,9 @@ class _AccountDetailSheetState extends ConsumerState<_AccountDetailSheet> {
             _TxnTile(
               txn: t,
               isPromoter: widget.isPromoter,
-              onViewReceipt: () => _showLinkSheet(
-                title:
-                    'Reçu PDF — ${t.receiptNumber.isEmpty ? t.id : t.receiptNumber}',
-                url: widget.repo.receiptUrl(t.id),
-              ),
+              onViewReceipt: () => shareTransactionReceipt(context,
+                  widget.repo, t.id,
+                  'Reçu ${t.receiptNumber.isEmpty ? t.id : t.receiptNumber}'),
               onEmail: () => _resend(t, <String>['email'], 'email'),
               onSms: () => _resend(t, <String>['sms'], 'sms'),
               onWhatsApp: () => _showWhatsAppMenu(t),
@@ -2625,7 +2707,7 @@ class _NewPaymentSheetState extends ConsumerState<_NewPaymentSheet> {
                             style: TextStyle(
                                 fontSize: 9.5,
                                 fontWeight: FontWeight.w700,
-                                color: Color(0xFF1D4ED8))),
+                                color: HelmPalette.navy700)),
                       ),
                       const SizedBox(width: 8),
                       InkWell(
@@ -2758,9 +2840,9 @@ class _NewPaymentSheetState extends ConsumerState<_NewPaymentSheet> {
                     height: 36,
                     onPressed: receiptId.isEmpty
                         ? null
-                        : () => _openLink(
-                            'Reçu PDF — $receiptNumber',
-                            widget.repo.receiptUrl(receiptId)),
+                        : () => shareTransactionReceipt(context,
+                            widget.repo, receiptId,
+                            'Reçu ${receiptNumber.isEmpty ? receiptId : receiptNumber}'),
                   ),
                   _chipAction('Email', Icons.mail_outline,
                       receiptId.isEmpty ? null : () => _resendChannel(receiptId, 'email')),
@@ -2829,7 +2911,12 @@ class _NewPaymentSheetState extends ConsumerState<_NewPaymentSheet> {
         return;
       }
       if (!mounted) return;
-      _openLink('WhatsApp — message pré-rempli', url);
+      // Ouverture directe de WhatsApp — fallback : feuille copier.
+      final bool opened = await launchExternalUrl(url);
+      if (!mounted) return;
+      if (!opened) {
+        _openLink('WhatsApp — message pré-rempli', url);
+      }
     } catch (e) {
       _toast('Erreur', desc: _ApiError.messageOf(e), error: true);
     }
@@ -2901,7 +2988,7 @@ class _NewPaymentSheetState extends ConsumerState<_NewPaymentSheet> {
               alignment: Alignment.center,
               decoration: const BoxDecoration(
                 shape: BoxShape.circle,
-                color: Color(0xFF2563EB),
+                color: HelmPalette.navy600,
               ),
               child: Text(
                 a.initials,
@@ -2971,7 +3058,7 @@ class _NewPaymentSheetState extends ConsumerState<_NewPaymentSheet> {
                   label: 'Cascade automatique',
                   icon: Icons.bolt,
                   active: !_manualMode,
-                  activeColor: const Color(0xFF1D4ED8),
+                  activeColor: const HelmPalette.navy700,
                   activeBorder: const Color(0xFFBFDBFE),
                   onTap: () => setState(() => _manualMode = false),
                 ),
@@ -3119,7 +3206,7 @@ class _NewPaymentSheetState extends ConsumerState<_NewPaymentSheet> {
           padding: EdgeInsets.only(top: 4),
           child: Text(
             'Les paiements en ligne sont automatiquement rattachés à la Caisse Paiements en Ligne (créée automatiquement si elle n\u2019existe pas).',
-            style: TextStyle(fontSize: 11, color: Color(0xFF2563EB)),
+            style: TextStyle(fontSize: 11, color: HelmPalette.navy600),
           ),
         ),
       if (_paymentMethod == 'CASH') ...<Widget>[
@@ -4395,6 +4482,33 @@ class _LinkSheet extends StatelessWidget {
               children: <Widget>[
                 Expanded(
                   child: GradientButton(
+                    label: 'Ouvrir le lien',
+                    icon: Icons.open_in_new,
+                    height: 42,
+                    onPressed: () async {
+                      final bool opened = await launchExternalUrl(url);
+                      if (!context.mounted) return;
+                      Navigator.of(context).pop();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                              opened
+                                  ? 'Lien ouvert dans l\u2019application externe.'
+                                  : 'Ouverture impossible — lien copié dans le '
+                                      'presse-papiers.',
+                              style: const TextStyle(fontSize: 12.5)),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                      if (!opened) {
+                        await Clipboard.setData(ClipboardData(text: url));
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: GradientButton(
                     label: 'Copier le lien',
                     icon: Icons.copy,
                     height: 42,
@@ -4407,6 +4521,9 @@ class _LinkSheet extends StatelessWidget {
                         ),
                       );
                     },
+                    gradient: const LinearGradient(
+                      colors: <Color>[Color(0xFF475569), Color(0xFF334155)],
+                    ),
                   ),
                 ),
                 if (message.isNotEmpty) ...<Widget>[
@@ -5104,8 +5221,27 @@ class _AccountsRepo {
         .toList();
   }
 
-  String receiptUrl(String transactionId) =>
-      '${ApiConstants.baseUrl}/finance/transactions/$transactionId/receipt.pdf';
+  /// Reçu PDF d'une transaction — octets + nom de fichier du
+  /// Content-Disposition (téléchargement réel + partage mobile).
+  Future<(Uint8List, String)?> receiptBytes(String transactionId) async {
+    try {
+      final Response<List<int>> res = await _dio.get<List<int>>(
+        '/finance/transactions/$transactionId/receipt.pdf',
+        options: Options(responseType: ResponseType.bytes),
+      );
+      final List<int>? data = res.data;
+      if (data == null || data.isEmpty) return null;
+      final String short = transactionId.length > 8
+          ? transactionId.substring(0, 8)
+          : transactionId;
+      return (
+        Uint8List.fromList(data),
+        ExportService.fileNameFromHeaders(res.headers, 'Recu_$short.pdf'),
+      );
+    } on DioException {
+      return null;
+    }
+  }
 
   // ── Écritures (exceptions pour messages d'erreur des toasts) ───────────
 

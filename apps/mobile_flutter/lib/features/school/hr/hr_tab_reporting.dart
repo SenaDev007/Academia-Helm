@@ -1,17 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/api/api_exception.dart';
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'hr_repository.dart';
 import 'hr_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Module RH — Onglet « Rapports » (ReportingWorkspace web).
-//   • GET /hr/overview/analytics?tenantId=&academicYearId=
-//   Analytics RH consolidés : effectifs par catégorie, répartition par
-//   département, turnover — lecture seule (l'impression se fait sur le web).
+// Module RH — Onglet « Rapports » (ReportingWorkspace + module Taxes web).
+//   • GET /hr/overview/analytics                  — analytics RH consolidés
+//   • GET /hr/taxes/declarations                 — déclarations IST/CNSS/AIB…
+//   • GET /hr/taxes/declarations/:id/pdf         — PDF d'une déclaration
+//   • GET /hr/taxes/financial-statements-pdf     — états financiers (4 types)
+//   • GET /hr/taxes/export/financial-statements  — Excel d'un état financier
+//   • GET /hr/taxes/export/financial-notes       — Excel des notes annexes
+//   • GET /hr/taxes/export/payslips              — Excel bulletins de paie
+//   • GET /hr/taxes/export/staff-fiscal          — Excel personnel fiscal
 // ═══════════════════════════════════════════════════════════════════════════
 
 class HrReportingTab extends ConsumerStatefulWidget {
@@ -25,6 +32,7 @@ class _HrReportingTabState extends ConsumerState<HrReportingTab> {
   HrRepository? _repo;
   bool _loading = true;
   Map<String, dynamic>? _analytics;
+  List<HrTaxDeclaration> _declarations = const <HrTaxDeclaration>[];
 
   @override
   void initState() {
@@ -44,9 +52,12 @@ class _HrReportingTabState extends ConsumerState<HrReportingTab> {
       _repo ??= HrRepository(ref.read(apiClientProvider).dio);
       final Map<String, dynamic>? analytics =
           await _repo!.overviewAnalytics(tenantId, yearId ?? '');
+      final List<HrTaxDeclaration> declarations =
+          await _repo!.taxDeclarations(yearId ?? '');
       if (!mounted) return;
       setState(() {
         _analytics = analytics;
+        _declarations = declarations;
         _loading = false;
       });
     } catch (_) {
@@ -83,6 +94,116 @@ class _HrReportingTabState extends ConsumerState<HrReportingTab> {
     }
     return const <(String, num)>[];
   }
+
+  // ── Exports (feuille de génération + partage système) ──
+  Future<void> _download({
+    required String loaderLabel,
+    required String successLabel,
+    required String path,
+    required Map<String, dynamic> query,
+    required String fallbackFileName,
+    required String shareText,
+  }) async {
+    final String? tenantId = hrTenantId(ref);
+    if (tenantId == null) return;
+    await ExportService.runWithLoader(
+      context,
+      loaderLabel,
+      successLabel,
+      () => ExportService.downloadAndShare(
+        context,
+        ref,
+        client: ref.read(apiClientProvider),
+        method: 'GET',
+        path: path,
+        query: query,
+        fallbackFileName: fallbackFileName,
+        shareText: shareText,
+      ),
+    );
+  }
+
+  Future<void> _declarationPdf(HrTaxDeclaration d) => _download(
+        loaderLabel: 'Génération du PDF…',
+        successLabel: 'Déclaration partagée.',
+        path: '/hr/taxes/declarations/${d.id}/pdf',
+        query: <String, dynamic>{},
+        fallbackFileName: '${d.type}_${d.period ?? 'declaration'}.pdf',
+        shareText:
+            'Déclaration ${kTaxTypeLabels[d.type.toUpperCase()] ?? d.type} — ${d.period ?? ''}',
+      );
+
+  Future<void> _statementPdf(String type, String label) => _download(
+        loaderLabel: 'Génération du PDF…',
+        successLabel: 'État financier partagé.',
+        path: '/hr/taxes/financial-statements-pdf',
+        query: <String, dynamic>{
+          'academicYearId': hrAcademicYearId(ref) ?? '',
+          'type': type,
+        },
+        fallbackFileName: '$type.pdf',
+        shareText: 'État financier — $label (Academia Helm)',
+      );
+
+  Future<void> _exportPayslipsExcel() async {
+    final String? yearId = hrAcademicYearId(ref);
+    if (yearId == null || yearId.isEmpty) {
+      hrToast(context, 'Aucune année académique active.', error: true);
+      return;
+    }
+    final int nowMonth = DateTime.now().month;
+    final int nowYear = DateTime.now().year;
+    await hrShowSheet(
+      context,
+      builder: (_) => _PeriodPickSheet(
+        onSubmit: (String period) async {
+          Navigator.of(context).pop();
+          await _download(
+            loaderLabel: 'Génération du fichier Excel…',
+            successLabel: 'Export Excel partagé.',
+            path: '/hr/taxes/export/payslips',
+            query: <String, dynamic>{'academicYearId': yearId, 'period': period},
+            fallbackFileName: 'paie_$period.xlsx',
+            shareText: 'Bulletins de paie — $period (Academia Helm)',
+          );
+        },
+        initialMonth: nowMonth,
+        initialYear: nowYear,
+      ),
+    );
+  }
+
+  Future<void> _exportStaffFiscalExcel() => _download(
+        loaderLabel: 'Génération du fichier Excel…',
+        successLabel: 'Export Excel partagé.',
+        path: '/hr/taxes/export/staff-fiscal',
+        query: <String, dynamic>{},
+        fallbackFileName: 'personnel_fiscal.xlsx',
+        shareText: 'Personnel — données fiscales (Academia Helm)',
+      );
+
+  /// Excel d'un état financier (GET /hr/taxes/export/financial-statements).
+  Future<void> _exportStatementExcel(String type, String label) => _download(
+        loaderLabel: 'Génération du fichier Excel…',
+        successLabel: 'Export Excel partagé.',
+        path: '/hr/taxes/export/financial-statements',
+        query: <String, dynamic>{
+          'academicYearId': hrAcademicYearId(ref) ?? '',
+          'type': type,
+        },
+        fallbackFileName: '$type.xlsx',
+        shareText: 'État financier — $label (Academia Helm)',
+      );
+
+  /// Excel des notes annexes (GET /hr/taxes/export/financial-notes).
+  Future<void> _exportFinancialNotesExcel() => _download(
+        loaderLabel: 'Génération du fichier Excel…',
+        successLabel: 'Export Excel partagé.',
+        path: '/hr/taxes/export/financial-notes',
+        query: <String, dynamic>{'academicYearId': hrAcademicYearId(ref) ?? ''},
+        fallbackFileName: 'notes_annexes.xlsx',
+        shareText: 'Notes annexes aux états financiers (Academia Helm)',
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -121,11 +242,146 @@ class _HrReportingTabState extends ConsumerState<HrReportingTab> {
           _SeriesCard(series: attendance, unit: '%'),
           const SizedBox(height: 14),
 
-          const HrEmptyState(
-            message:
-                'Rapports imprimables (annuaire, états de paie, CNSS) : '
-                'générez-les depuis le module RH > Rapports du web.',
-            icon: Icons.print_outlined,
+          // ── Déclarations fiscales + PDF ──
+          HrSectionHeader(
+            title: 'Déclarations fiscales',
+            trailing: Text(
+              '${_declarations.length}',
+              style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
+            ),
+          ),
+          if (_declarations.isEmpty)
+            const HrEmptyState(
+              message:
+                  'Aucune déclaration pour cette année — elles sont générées '
+                  'automatiquement depuis la paie (IST, CNSS, AIB).',
+              icon: Icons.receipt_long_outlined,
+            )
+          else
+            for (int i = 0; i < _declarations.length && i < 12; i++)
+              FadeSlideIn(
+                delay: Duration(milliseconds: (i * 40) % 400),
+                child: _DeclarationRow(
+                  _declarations[i],
+                  onPdf: () => _declarationPdf(_declarations[i]),
+                ),
+              ),
+          const SizedBox(height: 14),
+
+          // ── États financiers ──
+          HrSectionHeader(title: 'États financiers (PDF)'),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: HelmPalette.borderLight),
+            ),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: <Widget>[
+                for (int i = 0; i < kStatementTypes.length; i++)
+                  FadeSlideIn(
+                    delay: Duration(milliseconds: (i * 40) % 320),
+                    child: HrActionChip(
+                      label: kStatementTypes[i].label,
+                      icon: Icons.picture_as_pdf_outlined,
+                      onTap: () => _statementPdf(
+                          kStatementTypes[i].value, kStatementTypes[i].label),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // ── États financiers (Excel) + notes annexes ──
+          HrSectionHeader(title: 'États financiers & notes (Excel)'),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: HelmPalette.borderLight),
+            ),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: <Widget>[
+                for (int i = 0; i < kStatementTypes.length; i++)
+                  FadeSlideIn(
+                    delay: Duration(milliseconds: (i * 40) % 320),
+                    child: HrActionChip(
+                      label: kStatementTypes[i].label,
+                      icon: Icons.table_view_outlined,
+                      onTap: () => _exportStatementExcel(
+                          kStatementTypes[i].value, kStatementTypes[i].label),
+                    ),
+                  ),
+                FadeSlideIn(
+                  delay: const Duration(milliseconds: 160),
+                  child: HrActionChip(
+                    label: 'Notes annexes',
+                    icon: Icons.description_outlined,
+                    onTap: _exportFinancialNotesExcel,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // ── Exports Excel ──
+          HrSectionHeader(title: 'Exports Excel'),
+          FadeSlideIn(
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: GradientButton(
+                    label: 'Bulletins de paie (Excel)',
+                    icon: Icons.table_view_outlined,
+                    height: 44,
+                    onPressed: _exportPayslipsExcel,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Material(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    child: InkWell(
+                      onTap: _exportStaffFiscalExcel,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        height: 44,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                              color: HelmPalette.navySite.withValues(alpha: 0.35)),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: <Widget>[
+                            const Icon(Icons.download_outlined,
+                                size: 16, color: HelmPalette.navySite),
+                            const SizedBox(width: 6),
+                            const Text(
+                              'Personnel fiscal',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: HelmPalette.navySite,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -133,6 +389,133 @@ class _HrReportingTabState extends ConsumerState<HrReportingTab> {
   }
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Sélecteur de période (mois + année) pour l'export Excel des bulletins.
+// ─────────────────────────────────────────────────────────────────────────────
+class _PeriodPickSheet extends StatefulWidget {
+  const _PeriodPickSheet({
+    required this.onSubmit,
+    required this.initialMonth,
+    required this.initialYear,
+  });
+
+  final int initialMonth;
+  final int initialYear;
+  final ValueChanged<String> onSubmit;
+
+  @override
+  State<_PeriodPickSheet> createState() => _PeriodPickSheetState();
+}
+
+class _PeriodPickSheetState extends State<_PeriodPickSheet> {
+  late int _month = widget.initialMonth;
+  late int _year = widget.initialYear;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<int> years = <int>[
+      for (int y = DateTime.now().year - 3; y <= DateTime.now().year + 1; y++) y
+    ];
+    return HrSheetShell(
+      title: 'Export Excel des bulletins',
+      subtitle: 'Choisissez le mois de paie à exporter',
+      submitLabel: 'Générer l\u2019export',
+      submitIcon: Icons.table_view_outlined,
+      loading: false,
+      onSubmit: () => widget
+          .onSubmit('$_year-${_month.toString().padLeft(2, '0')}'),
+      children: <Widget>[
+        HrSelectField(
+          label: 'Mois',
+          value: '$_month',
+          options: <(String, String)>[
+            for (int i = 1; i <= 12; i++) ('$i', kMonthNames[i - 1]),
+          ],
+          onChanged: (String? v) => setState(() => _month = int.tryParse(v ?? '') ?? _month),
+        ),
+        HrSelectField(
+          label: 'Année',
+          value: '$_year',
+          options: <(String, String)>[
+            for (final int y in years) ('$y', '$y'),
+          ],
+          onChanged: (String? v) => setState(() => _year = int.tryParse(v ?? '') ?? _year),
+        ),
+      ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Rangée déclaration fiscale + bouton PDF.
+// ─────────────────────────────────────────────────────────────────────────────
+class _DeclarationRow extends StatelessWidget {
+  const _DeclarationRow({required this.d, required this.onPdf});
+
+  final HrTaxDeclaration d;
+  final VoidCallback onPdf;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: HelmPalette.navySite.withValues(alpha: 0.07),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: const Icon(Icons.receipt_long_outlined,
+                size: 15, color: HelmPalette.navySite),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  kTaxTypeLabels[d.type.toUpperCase()] ?? d.type,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: HelmPalette.graphite900,
+                  ),
+                ),
+                Text(
+                  'Période ${d.period ?? '—'}${d.amountDue > 0 ? ' · ${hrMoney(d.amountDue)}' : ''}',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 9.5, color: HelmPalette.graphite500),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          hrBadge(kTaxStatusBadges, d.status.toUpperCase()),
+          const SizedBox(width: 6),
+          HrActionChip(
+              label: 'PDF',
+              icon: Icons.picture_as_pdf_outlined,
+              onTap: onPdf),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Carte de série analytique (barres horizontales — identique au look initial).
+// ─────────────────────────────────────────────────────────────────────────────
 class _SeriesCard extends StatelessWidget {
   const _SeriesCard({required this.series, this.unit = ''});
 

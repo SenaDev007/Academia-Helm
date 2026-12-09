@@ -343,11 +343,11 @@ class _DashboardTab extends ConsumerWidget {
               width: 30,
               height: 30,
               decoration: BoxDecoration(
-                color: const Color(0xFF2563EB).withValues(alpha: 0.10),
+                color: const HelmPalette.navy600.withValues(alpha: 0.10),
                 borderRadius: BorderRadius.circular(9),
               ),
               child: const Icon(Icons.dashboard_outlined,
-                  size: 16, color: Color(0xFF2563EB)),
+                  size: 16, color: HelmPalette.navy600),
             ),
             const SizedBox(width: 9),
             Expanded(
@@ -384,7 +384,7 @@ class _DashboardTab extends ConsumerWidget {
             _KpiData('Élèves inscrits', s.active,
                 const Color(0xFF059669), const Color(0xFFECFDF5)),
             _KpiData('Pré-inscrits', s.preRegistered,
-                const Color(0xFF2563EB), const Color(0xFFEFF6FF)),
+                const HelmPalette.navy600, const Color(0xFFEFF6FF)),
             _KpiData('Adm. acceptées', s.admissionsAccepted,
                 const Color(0xFFD97706), const Color(0xFFFFFBEB)),
             _KpiData('Adm. en attente', s.admissionsPending,
@@ -493,7 +493,7 @@ class _DashboardTab extends ConsumerWidget {
                       Row(
                         children: <Widget>[
                           const Icon(Icons.menu_book_outlined,
-                              size: 15, color: Color(0xFF2563EB)),
+                              size: 15, color: HelmPalette.navy600),
                           const SizedBox(width: 7),
                           const SectionTitle('Sous-modules'),
                         ],
@@ -586,7 +586,7 @@ class _DashboardTab extends ConsumerWidget {
           label: 'Admissions & cycle de vie',
           desc: 'Pré-inscription, admission, réinscription, affectation classe, transfert',
           icon: Icons.how_to_reg_outlined,
-          color: Color(0xFF2563EB),
+          color: HelmPalette.navy600,
         ),
         _SubModule(
           tabId: 'dossiers',

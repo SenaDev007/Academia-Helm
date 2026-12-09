@@ -260,7 +260,7 @@ class _Dashboard extends StatelessWidget {
                 title: 'Élèves inscrits',
                 value: '${s.enrolledStudents}',
                 icon: Icons.groups_outlined,
-                color: const Color(0xFF2563EB)),
+                color: const HelmPalette.navy600),
             CanteenStatCard(
                 title: 'Repas du jour',
                 value: '${s.mealsToday}',
@@ -603,7 +603,7 @@ class _EnrollmentTile extends StatelessWidget {
               style: const TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w900,
-                color: Color(0xFF1D4ED8),
+                color: HelmPalette.navy700,
               ),
             ),
           ),

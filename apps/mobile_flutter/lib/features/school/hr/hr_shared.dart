@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
+import '../../../shared/widgets/helm_widgets.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Widgets partagés du module Personnel, RH & Paie — badges statut, helpers
@@ -52,7 +53,7 @@ const Map<String, ({String label, Color bg, Color fg})> kStaffStatusBadges =
   'ACTIVE': (label: 'Actif', bg: Color(0xFFDCFCE7), fg: Color(0xFF166534)),
   'SUSPENDED': (label: 'Suspendu', bg: Color(0xFFFEF3C7), fg: Color(0xFF92400E)),
   'TERMINATED': (label: 'Sorti', bg: Color(0xFFFFE4E6), fg: Color(0xFF9F1239)),
-  'PENDING_SIGNATURE': (label: 'Contrat à signer', bg: Color(0xFFDBEAFE), fg: Color(0xFF1E40AF)),
+  'PENDING_SIGNATURE': (label: 'Contrat à signer', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
   'INACTIVE': (label: 'Inactif', bg: Color(0xFFF1F5F9), fg: Color(0xFF475569)),
 };
 
@@ -60,7 +61,7 @@ const Map<String, ({String label, Color bg, Color fg})> kStaffStatusBadges =
 const Map<String, ({String label, Color bg, Color fg})> kPayrollStatusBadges =
     <String, ({String label, Color bg, Color fg})>{
   'DRAFT': (label: 'Brouillon', bg: Color(0xFFF1F5F9), fg: Color(0xFF475569)),
-  'OPEN': (label: 'Ouverte', bg: Color(0xFFDBEAFE), fg: Color(0xFF1E40AF)),
+  'OPEN': (label: 'Ouverte', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
   'PROCESSING': (label: 'En calcul', bg: Color(0xFFFEF3C7), fg: Color(0xFF92400E)),
   'VALIDATED': (label: 'Validée', bg: Color(0xFFE0E7FF), fg: Color(0xFF3730A3)),
   'APPROVED': (label: 'Approuvée', bg: Color(0xFFDCFCE7), fg: Color(0xFF166534)),
@@ -73,7 +74,7 @@ const Map<String, ({String label, Color bg, Color fg})> kPayrollStatusBadges =
 const Map<String, ({String label, Color bg, Color fg})> kCnssStatusBadges =
     <String, ({String label, Color bg, Color fg})>{
   'DRAFT': (label: 'Brouillon', bg: Color(0xFFF1F5F9), fg: Color(0xFF475569)),
-  'GENERATED': (label: 'Générée', bg: Color(0xFFDBEAFE), fg: Color(0xFF1E40AF)),
+  'GENERATED': (label: 'Générée', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
   'SUBMITTED': (label: 'Transmise', bg: Color(0xFFFEF3C7), fg: Color(0xFF92400E)),
   'ACCEPTED': (label: 'Acceptée', bg: Color(0xFFDCFCE7), fg: Color(0xFF166534)),
   'REJECTED': (label: 'Rejetée', bg: Color(0xFFFFE4E6), fg: Color(0xFF9F1239)),
@@ -82,9 +83,9 @@ const Map<String, ({String label, Color bg, Color fg})> kCnssStatusBadges =
 /// Badges pipeline recrutement.
 const Map<String, ({String label, Color bg, Color fg})> kRecruitmentStatusBadges =
     <String, ({String label, Color bg, Color fg})>{
-  'OPEN': (label: 'Ouvert', bg: Color(0xFFDBEAFE), fg: Color(0xFF1E40AF)),
+  'OPEN': (label: 'Ouvert', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
   'CLOSED': (label: 'Clôturé', bg: Color(0xFFF1F5F9), fg: Color(0xFF475569)),
-  'NEW': (label: 'Nouveau', bg: Color(0xFFDBEAFE), fg: Color(0xFF1E40AF)),
+  'NEW': (label: 'Nouveau', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
   'SCREENING': (label: 'Présélection', bg: Color(0xFFFEF3C7), fg: Color(0xFF92400E)),
   'INTERVIEW': (label: 'Entretien', bg: Color(0xFFE0E7FF), fg: Color(0xFF3730A3)),
   'TEST': (label: 'Test', bg: Color(0xFFFCE7F3), fg: Color(0xFF9D174D)),
@@ -117,6 +118,124 @@ const Map<String, String> kLevelCodeLabels = <String, String>{
   'MAT_PRI': 'Maternelle + Primaire',
   'ALL': 'Tous les niveaux',
 };
+
+/// Libellés des catégories de personnel (staff.roleType — OnboardingWizard web).
+const Map<String, String> kRoleTypeLabels = <String, String>{
+  'TEACHER': 'Enseignant',
+  'ADMIN': 'Administratif',
+  'SUPPORT': 'Personnel d\'appui',
+  'DIRECTOR': 'Direction',
+  'OTHER': 'Autre',
+  'PROMOTEUR': 'Promoteur',
+};
+
+/// Libellés des types de contrat (CreateContractDto — gabarits web).
+const Map<String, String> kContractTypeLabels = <String, String>{
+  'CDI': 'CDI',
+  'CDD': 'CDD',
+  'VACATAIRE': 'Vacataire',
+  'STAGE': 'Stage',
+  'CONSULTANT': 'Consultant',
+  'PRESTATION': 'Prestation de service',
+};
+
+/// Libellés du statut contractuel RH Bénin.
+const Map<String, String> kStatutContractuelLabels = <String, String>{
+  'SALARIE_DECLARE': 'Salarié déclaré',
+  'SALARIE_NON_DECLARE': 'Salarié non déclaré',
+  'PRESTATAIRE_SERVICE': 'Prestataire de service',
+};
+
+/// Libellés des types de résiliation / débauchage.
+const Map<String, String> kTerminationTypeLabels = <String, String>{
+  'RESIGNATION': 'Démission',
+  'DISMISSAL': 'Licenciement',
+  'MUTUAL_AGREEMENT': 'Rupture conventionnelle',
+  'END_OF_CONTRACT': 'Fin de contrat',
+  'OTHER': 'Autre',
+};
+
+/// Badges de statut de candidature (HrApplication.status — pipeline web
+/// RecruitmentWorkspace) — réutilise les pastilles existantes.
+const Map<String, ({String label, Color bg, Color fg})>
+    kApplicationStatusBadges = <String, ({String label, Color bg, Color fg})>{
+  'NOUVEAU': (
+    label: 'Nouveau',
+    bg: kRecruitmentStatusBadges['NEW']!.bg,
+    fg: kRecruitmentStatusBadges['NEW']!.fg,
+  ),
+  'EN_COURS': (
+    label: 'En cours',
+    bg: kRecruitmentStatusBadges['SCREENING']!.bg,
+    fg: kRecruitmentStatusBadges['SCREENING']!.fg,
+  ),
+  'ENTRETIEN': kRecruitmentStatusBadges['INTERVIEW']!,
+  'TEST': kRecruitmentStatusBadges['TEST']!,
+  'ÉLIGIBLE': (
+    label: 'Éligible',
+    bg: kRecruitmentStatusBadges['OFFER']!.bg,
+    fg: kRecruitmentStatusBadges['OFFER']!.fg,
+  ),
+  'EMBAUCHÉ': kRecruitmentStatusBadges['HIRED']!,
+  'REJETÉ': kRecruitmentStatusBadges['REJECTED']!,
+};
+
+/// Badges de statut de contrat (hr/contracts — ContractsWorkspace web).
+const Map<String, ({String label, Color bg, Color fg})> kContractStatusBadges =
+    <String, ({String label, Color bg, Color fg})>{
+  'DRAFT': kPayrollStatusBadges['DRAFT']!,
+  'PENDING': (
+    label: 'À signer',
+    bg: kStaffStatusBadges['PENDING_SIGNATURE']!.bg,
+    fg: kStaffStatusBadges['PENDING_SIGNATURE']!.fg,
+  ),
+  'ACTIVE': kStaffStatusBadges['ACTIVE']!,
+  'TERMINATED': kStaffStatusBadges['TERMINATED']!,
+};
+
+/// Libellés des déclarations fiscales (hr/taxes — TaxDashboard web).
+const Map<String, String> kTaxTypeLabels = <String, String>{
+  'IST': 'IST (Impôt Sur les Traitements et Salaires)',
+  'IRPP': 'IRPP',
+  'CNSS': 'CNSS (trimestrielle)',
+  'AIB': 'AIB',
+  'VPS': 'VPS (Vacataires)',
+};
+
+/// Libellés des statuts de déclaration fiscale.
+const Map<String, ({String label, Color bg, Color fg})> kTaxStatusBadges =
+    <String, ({String label, Color bg, Color fg})>{
+  'DRAFT': kPayrollStatusBadges['DRAFT']!,
+  'GENERATED': kCnssStatusBadges['GENERATED']!,
+  'SUBMITTED': kCnssStatusBadges['SUBMITTED']!,
+  'PAID': kPayrollStatusBadges['PAID']!,
+  'DECLARED': kCnssStatusBadges['ACCEPTED']!,
+  'ACCEPTED': kCnssStatusBadges['ACCEPTED']!,
+  'REJECTED': kCnssStatusBadges['REJECTED']!,
+};
+
+/// Types d'états financiers (FinancialStatements.tsx web).
+const List<({String value, String label})> kStatementTypes =
+    <({String value, String label})>[
+  (value: 'BILAN_ACTIF', label: 'Bilan — Actif'),
+  (value: 'BILAN_PASSIF', label: 'Bilan — Passif'),
+  (value: 'COMPTE_RESULTAT', label: 'Compte de résultat'),
+  (value: 'TFT', label: 'Tableau de flux de trésorerie'),
+];
+
+/// Libellés des types de document de rupture (TerminationPdfService web).
+const Map<String, String> kTerminationDocLabels = <String, String>{
+  'letter': 'Lettre de licenciement / rupture',
+  'certificate': 'Certificat de travail',
+  'settlement': 'Reçu pour solde de tout compte',
+  'attestation': 'Attestation d\'employeur',
+};
+
+/// Mois de l'année (Paie — libellés identiques au backend).
+const List<String> kMonthNames = <String>[
+  'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
+  'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre',
+];
 
 /// Badge statut générique (fond pastille + texte coloré).
 class HrStatusBadge extends StatelessWidget {
@@ -430,6 +549,433 @@ class HrInfoRow extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Formulaires & actions CRUD partagés (bottom sheets + confirmations).
+// Même ergonomie que le web : champs étiquetés, sélecteurs, confirmation
+// avant suppression, toasts FR.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Toast FR — succès (par défaut) ou erreur.
+void hrToast(BuildContext context, String message, {bool error = false}) {
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+    content: Text(message),
+    backgroundColor: error ? HelmPalette.crimson600 : null,
+  ));
+}
+
+/// Confirmation avant une action sensible (suppression, résiliation…).
+Future<bool> hrConfirm(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String confirmLabel = 'Confirmer',
+  bool danger = false,
+}) async {
+  final bool? ok = await showDialog<bool>(
+    context: context,
+    builder: (BuildContext ctx) => AlertDialog(
+      backgroundColor: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(HelmRadius.dialog),
+      ),
+      title: Text(
+        title,
+        style: const TextStyle(
+          fontSize: 15.5,
+          fontWeight: FontWeight.w800,
+          color: HelmPalette.navy900,
+        ),
+      ),
+      content: Text(
+        message,
+        style: const TextStyle(
+          fontSize: 12.5,
+          color: HelmPalette.graphite700,
+          height: 1.5,
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Annuler'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(true),
+          style: TextButton.styleFrom(
+            foregroundColor: danger ? HelmPalette.crimson600 : HelmPalette.navySite,
+            fontWeight: FontWeight.w800,
+          ),
+          child: Text(confirmLabel),
+        ),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
+/// Ouvre une feuille de saisie (radius [HelmRadius.sheet], fond blanc).
+Future<T?> hrShowSheet<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+  bool scrollControlled = true,
+}) {
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: scrollControlled,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(HelmRadius.sheet)),
+    ),
+    builder: builder,
+  );
+}
+
+/// Coquille de feuille CRUD : titre, sous-titre, contenu scrollable,
+/// bouton de soumission [GradientButton] en bas (états loading).
+class HrSheetShell extends StatelessWidget {
+  const HrSheetShell({
+    super.key,
+    required this.title,
+    required this.children,
+    required this.submitLabel,
+    required this.onSubmit,
+    this.subtitle,
+    this.submitIcon,
+    this.loading = false,
+    this.footerExtras,
+  });
+
+  final String title;
+  final String? subtitle;
+  final List<Widget> children;
+  final String submitLabel;
+  final IconData? submitIcon;
+  final VoidCallback onSubmit;
+  final bool loading;
+  final Widget? footerExtras;
+
+  @override
+  Widget build(BuildContext context) {
+    final double bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          color: HelmPalette.navy900,
+                        ),
+                      ),
+                      if (subtitle != null) ...<Widget>[
+                        const SizedBox(height: 3),
+                        Text(
+                          subtitle!,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: HelmPalette.graphite500,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close, size: 20),
+                  color: HelmPalette.graphite500,
+                  tooltip: 'Fermer',
+                ),
+              ],
+            ),
+            const Divider(color: HelmPalette.borderLight, height: 20),
+            ...children,
+            const SizedBox(height: 18),
+            if (footerExtras != null) ...<Widget>[footerExtras!, const SizedBox(height: 10)],
+            GradientButton(
+              label: submitLabel,
+              icon: submitIcon,
+              loading: loading,
+              onPressed: loading ? null : onSubmit,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Champ texte étiqueté (label uppercase compact + TextField bordé).
+class HrField extends StatelessWidget {
+  const HrField({
+    super.key,
+    required this.label,
+    required this.controller,
+    this.hint,
+    this.keyboardType,
+    this.maxLines = 1,
+    this.enabled = true,
+    this.prefixIcon,
+    this.suffix,
+  });
+
+  final String label;
+  final TextEditingController controller;
+  final String? hint;
+  final TextInputType? keyboardType;
+  final int maxLines;
+  final bool enabled;
+  final IconData? prefixIcon;
+  final Widget? suffix;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            label.toUpperCase(),
+            style: const TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w900,
+              color: HelmPalette.graphite500,
+              letterSpacing: 1.1,
+            ),
+          ),
+          const SizedBox(height: 6),
+          TextField(
+            controller: controller,
+            keyboardType: keyboardType,
+            maxLines: maxLines,
+            enabled: enabled,
+            style: const TextStyle(fontSize: 13, color: HelmPalette.graphite900),
+            decoration: InputDecoration(
+              hintText: hint,
+              hintStyle: const TextStyle(fontSize: 12, color: HelmPalette.borderInput),
+              prefixIcon: prefixIcon != null
+                  ? Icon(prefixIcon, size: 17, color: HelmPalette.graphite500)
+                  : null,
+              suffixIcon: suffix,
+              isDense: true,
+              filled: true,
+              fillColor: Colors.white,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(HelmRadius.field),
+                borderSide: const BorderSide(color: HelmPalette.borderLight),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(HelmRadius.field),
+                borderSide: const BorderSide(color: HelmPalette.borderLight),
+              ),
+              disabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(HelmRadius.field),
+                borderSide:
+                    const BorderSide(color: HelmPalette.borderLight),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Champ date étiqueté — sélecteur natif habillé aux couleurs Helm.
+class HrDateField extends StatelessWidget {
+  const HrDateField({
+    super.key,
+    required this.label,
+    required this.controller,
+    this.initialDate,
+  });
+
+  final String label;
+  final TextEditingController controller;
+  final DateTime? initialDate;
+
+  Future<void> _pick(BuildContext context) async {
+    final DateTime now = DateTime.now();
+    final DateTime? picked = await showDatePicker(
+      context: context,
+      initialDate: initialDate ?? now,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+      builder: (BuildContext c, Widget? child) => Theme(
+        data: Theme.of(c).copyWith(
+          colorScheme: Theme.of(c)
+              .colorScheme
+              .copyWith(primary: HelmPalette.navySite),
+        ),
+        child: child!,
+      ),
+    );
+    if (picked != null) {
+      controller.text = picked.toIso8601String().substring(0, 10);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return HrField(
+      label: label,
+      controller: controller,
+      hint: 'AAAA-MM-JJ',
+      prefixIcon: Icons.calendar_today_outlined,
+      suffix: GestureDetector(
+        onTap: () => _pick(context),
+        child: const Padding(
+          padding: EdgeInsets.only(right: 10),
+          child: Icon(Icons.expand_more, size: 18, color: HelmPalette.graphite500),
+        ),
+      ),
+    );
+  }
+}
+
+/// Champ sélecteur étiqueté — options (id, label).
+class HrSelectField extends StatelessWidget {
+  const HrSelectField({
+    super.key,
+    required this.label,
+    required this.options,
+    required this.value,
+    required this.onChanged,
+    this.emptyLabel = '— Aucune option —',
+  });
+
+  final String label;
+  final List<(String, String)> options;
+  final String? value;
+  final ValueChanged<String?> onChanged;
+  final String emptyLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            label.toUpperCase(),
+            style: const TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w900,
+              color: HelmPalette.graphite500,
+              letterSpacing: 1.1,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(HelmRadius.field),
+              border: Border.all(color: HelmPalette.borderLight),
+            ),
+            child: options.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(
+                      emptyLabel,
+                      style: const TextStyle(
+                          fontSize: 12, color: HelmPalette.graphite500),
+                    ),
+                  )
+                : DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      // Repli : une valeur hors catalogue (donnée serveur
+                      // historique) ne doit jamais faire planter le sélecteur.
+                      value: options.any(((String, String) o) => o.$1 == value)
+                          ? value
+                          : null,
+                      isExpanded: true,
+                      icon: const Icon(Icons.expand_more,
+                          size: 18, color: HelmPalette.graphite500),
+                      dropdownColor: Colors.white,
+                      style: const TextStyle(
+                          fontSize: 13, color: HelmPalette.graphite900),
+                      items: options
+                          .map(((String, String) o) => DropdownMenuItem<String>(
+                                value: o.$1,
+                                child: Text(
+                                  o.$2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ))
+                          .toList(),
+                      onChanged: onChanged,
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Bouton d'action compact d'une fiche (icône + libellé, contour).
+class HrActionChip extends StatelessWidget {
+  const HrActionChip({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.onTap,
+    this.danger = false,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+  final bool danger;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color accent = danger ? HelmPalette.crimson600 : HelmPalette.navySite;
+    return Material(
+      color: danger ? accent.withValues(alpha: 0.06) : HelmPalette.navySite.withValues(alpha: 0.05),
+      borderRadius: BorderRadius.circular(HelmRadius.chip),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(HelmRadius.chip),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(icon, size: 13.5, color: accent),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: accent,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

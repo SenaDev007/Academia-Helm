@@ -77,13 +77,13 @@ int? _ageOf(String? dob) {
 const Map<String, ({String label, Color bg, Color fg, Color border})>
     _kStatus = <String, ({String label, Color bg, Color fg, Color border})>{
   'ACTIVE': (label: 'Actif', bg: Color(0xFFECFDF5), fg: Color(0xFF047857), border: Color(0xFFA7F3D0)),
-  'PRE_REGISTERED': (label: 'Pré-inscrit', bg: Color(0xFFEFF6FF), fg: Color(0xFF1D4ED8), border: Color(0xFFBFDBFE)),
+  'PRE_REGISTERED': (label: 'Pré-inscrit', bg: Color(0xFFEFF6FF), fg: HelmPalette.navy700, border: Color(0xFFBFDBFE)),
   'ADMITTED': (label: 'Admis', bg: Color(0xFFFFFBEB), fg: Color(0xFFB45309), border: Color(0xFFFDE68A)),
   'ARCHIVED': (label: 'Archivé', bg: Color(0xFFF8FAFC), fg: Color(0xFF475569), border: Color(0xFFE2E8F0)),
   'WITHDRAWN': (label: 'Abandon', bg: Color(0xFFFFF1F2), fg: Color(0xFFBE123C), border: Color(0xFFFECDD3)),
   'EXCLUDED': (label: 'Exclu', bg: Color(0xFFFEF2F2), fg: Color(0xFFB91C1C), border: Color(0xFFFECACA)),
   'INACTIVE': (label: 'Inactif', bg: Color(0xFFF8FAFC), fg: Color(0xFF475569), border: Color(0xFFE2E8F0)),
-  'PENDING': (label: 'En attente', bg: Color(0xFFEFF6FF), fg: Color(0xFF1D4ED8), border: Color(0xFFBFDBFE)),
+  'PENDING': (label: 'En attente', bg: Color(0xFFEFF6FF), fg: HelmPalette.navy700, border: Color(0xFFBFDBFE)),
 };
 
 const Map<String, String> _kDocTypes = <String, String>{
@@ -100,7 +100,7 @@ const Map<String, String> _kDocTypes = <String, String>{
 
 const Map<String, ({String label, Color color})> _kActions =
     <String, ({String label, Color color})>{
-  'CHANGE_CLASS': (label: 'Changement de classe', color: Color(0xFF2563EB)),
+  'CHANGE_CLASS': (label: 'Changement de classe', color: HelmPalette.navy600),
   'WITHDRAW': (label: 'Abandon / Départ', color: Color(0xFFE11D48)),
   'EXCLUDE': (label: 'Exclusion administrative', color: Color(0xFFDC2626)),
   'EXIT': (label: 'Sortie fin d\u2019année', color: Color(0xFFD97706)),
@@ -130,7 +130,7 @@ const Map<String, ({String label, Color bg, Color fg})> _kRcStatus =
   'PUBLISHED': (label: 'Publié', bg: Color(0xFFECFDF5), fg: Color(0xFF047857)),
   'VALIDATED': (label: 'Validé', bg: Color(0xFFECFDF5), fg: Color(0xFF047857)),
   'DIRECTOR_SIGNED': (label: 'Signé (direction)', bg: Color(0xFFEEF2FF), fg: Color(0xFF4338CA)),
-  'TEACHER_DISTRIBUTED': (label: 'Distribué', bg: Color(0xFFEFF6FF), fg: Color(0xFF1D4ED8)),
+  'TEACHER_DISTRIBUTED': (label: 'Distribué', bg: Color(0xFFEFF6FF), fg: HelmPalette.navy700),
   'TEACHER_SIGNED': (label: 'Signé (enseignant)', bg: Color(0xFFEEF2FF), fg: Color(0xFF4338CA)),
   'PARENT_SENT': (label: 'Envoyé aux parents', bg: Color(0xFFF0FDFA), fg: Color(0xFF0F766E)),
 };
@@ -1335,7 +1335,7 @@ class _StudentsDossiersTabState extends ConsumerState<StudentsDossiersTab> {
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: const Icon(Icons.shield_outlined,
-                            size: 20, color: Color(0xFF2563EB)),
+                            size: 20, color: HelmPalette.navy600),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -1508,7 +1508,7 @@ class _StudentsDossiersTabState extends ConsumerState<StudentsDossiersTab> {
                       style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF1D4ED8),
+                        color: HelmPalette.navy700,
                       ),
                     ),
                     style: OutlinedButton.styleFrom(
@@ -1855,14 +1855,14 @@ class _StudentCard extends StatelessWidget {
             child: const Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: <Widget>[
-                Icon(Icons.remove_red_eye_outlined, size: 12, color: Color(0xFF2563EB)),
+                Icon(Icons.remove_red_eye_outlined, size: 12, color: HelmPalette.navy600),
                 SizedBox(width: 5),
                 Text(
                   'Voir le dossier complet',
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w700,
-                    color: Color(0xFF2563EB),
+                    color: HelmPalette.navy600,
                   ),
                 ),
               ],
@@ -1878,7 +1878,7 @@ class _StudentCard extends StatelessWidget {
         style: const TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w800,
-          color: Color(0xFF2563EB),
+          color: HelmPalette.navy600,
         ),
       );
 }
@@ -1988,7 +1988,7 @@ class _StudentsDossiersDetailViewState
               gradient: const LinearGradient(
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
-                colors: <Color>[Color(0xFF0D1F6E), Color(0xFF1E3A8A)],
+                colors: <Color>[Color(0xFF0D1F6E), HelmPalette.navy900],
               ),
               boxShadow: HelmPalette.cardShadow,
             ),
@@ -2909,7 +2909,7 @@ class _StudentsDossiersDetailViewState
         _ => (
             label: 'Primaire — évaluation quantitative /20 (coef. 1)',
             bg: const Color(0xFFEFF6FF),
-            fg: const Color(0xFF1D4ED8),
+            fg: const HelmPalette.navy700,
           ),
       };
       out.add(Padding(
@@ -2974,7 +2974,7 @@ class _StudentsDossiersDetailViewState
         gradient: const LinearGradient(
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
-          colors: <Color>[Color(0xFF0D1F6E), Color(0xFF1E3A8A)],
+          colors: <Color>[Color(0xFF0D1F6E), HelmPalette.navy900],
         ),
       ),
       child: Column(
@@ -3115,7 +3115,7 @@ class _StudentsDossiersDetailViewState
                         style: TextStyle(
                           fontSize: 8.5,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFF1E3A8A),
+                          color: HelmPalette.navy900,
                         ),
                       ),
                       const SizedBox(height: 6),

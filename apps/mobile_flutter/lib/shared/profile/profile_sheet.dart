@@ -1,0 +1,508 @@
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../../core/auth/auth_controller.dart';
+import '../../core/auth/role_portal_map.dart';
+import '../../core/theme/helm_palette.dart';
+import '../widgets/helm_widgets.dart';
+
+/// Feuille « Mon profil » — transposée du `ProfileDialog` web :
+///   GET    /users/me/profile   → profil (photo, téléphone, avatar RH)
+///   POST   /users/me/avatar    → upload photo personnelle (multipart)
+///   DELETE /users/me/avatar    → suppression photo
+///   POST   /auth/request-password-change → code OTP 6 chiffres par email
+///   POST   /auth/reset-password { email, code, newPassword }
+/// Ouverte depuis les tiroirs des shells école / enseignant / parent.
+Future<void> showProfileSheet(BuildContext context) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(HelmRadius.sheet)),
+    ),
+    builder: (BuildContext ctx) => const _ProfileSheet(),
+  );
+}
+
+class _ProfileSheet extends ConsumerStatefulWidget {
+  const _ProfileSheet();
+
+  @override
+  ConsumerState<_ProfileSheet> createState() => _ProfileSheetState();
+}
+
+class _ProfileSheetState extends ConsumerState<_ProfileSheet> {
+  Map<String, dynamic>? _profile;
+  bool _loading = true;
+  bool _uploading = false;
+  bool _otpSending = false;
+  bool _changingPassword = false;
+  final TextEditingController _codeCtrl = TextEditingController();
+  final TextEditingController _pwdCtrl = TextEditingController();
+  final TextEditingController _pwd2Ctrl = TextEditingController();
+  String? _pwdEmail;
+  bool _otpSent = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _codeCtrl.dispose();
+    _pwdCtrl.dispose();
+    _pwd2Ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final Dio dio = ref.read(apiClientProvider).dio;
+      final Response<dynamic> res = await dio.get<dynamic>('/users/me/profile');
+      final dynamic d = res.data;
+      if (!mounted) return;
+      setState(() {
+        _profile =
+            d is Map<String, dynamic> ? d : (d?['profile'] as Map<String, dynamic>?);
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+    }
+  }
+
+  String? _avatarUrl() {
+    final Map<String, dynamic>? p = _profile;
+    if (p == null) return null;
+    final String personal = p['avatarUrl']?.toString() ?? '';
+    if (personal.isNotEmpty) return personal;
+    final String hr = p['hrPhotoUrl']?.toString() ?? '';
+    if (hr.isNotEmpty) return hr;
+    return null;
+  }
+
+  Future<void> _changeAvatar({required bool remove}) async {
+    final Dio dio = ref.read(apiClientProvider).dio;
+    setState(() => _uploading = true);
+    try {
+      if (remove) {
+        await dio.delete<dynamic>('/users/me/avatar');
+      } else {
+        final XFile? picked = await ImagePicker().pickImage(
+          source: ImageSource.gallery,
+          maxWidth: 1024,
+          maxHeight: 1024,
+          imageQuality: 85,
+        );
+        if (picked == null) {
+          setState(() => _uploading = false);
+          return;
+        }
+        final FormData form = FormData.fromMap(<String, dynamic>{
+          'file': await MultipartFile.fromFile(picked.path,
+              filename: picked.name),
+        });
+        await dio.post<dynamic>('/users/me/avatar', data: form);
+      }
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Photo non enregistrée : ${e.toString().split(':').last.trim()}'),
+        backgroundColor: HelmPalette.crimson600,
+      ));
+    }
+    if (mounted) setState(() => _uploading = false);
+  }
+
+  Future<void> _requestOtp() async {
+    setState(() => _otpSending = true);
+    try {
+      final Dio dio = ref.read(apiClientProvider).dio;
+      final Response<dynamic> res =
+          await dio.post<dynamic>('/auth/request-password-change');
+      final dynamic d = res.data;
+      if (!mounted) return;
+      final String? email =
+          d is Map<String, dynamic> ? d['email']?.toString() : null;
+      setState(() {
+        _otpSent = true;
+        _pwdEmail = email ??
+            ref.read(authControllerProvider).user?.email ??
+            _profile?['email']?.toString();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text(
+            "Un code à 6 chiffres vient d'être envoyé sur votre adresse e-mail."),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+            "Envoi du code impossible : ${e.toString().split(':').last.trim()}"),
+        backgroundColor: HelmPalette.crimson600,
+      ));
+    }
+    if (mounted) setState(() => _otpSending = false);
+  }
+
+  Future<void> _confirmPassword() async {
+    final String code = _codeCtrl.text.trim();
+    final String pwd = _pwdCtrl.text;
+    final String pwd2 = _pwd2Ctrl.text;
+    if (code.length < 6) {
+      _toast('Saisissez le code à 6 chiffres reçu par e-mail.');
+      return;
+    }
+    if (pwd.length < 8) {
+      _toast('Le nouveau mot de passe doit contenir au moins 8 caractères.');
+      return;
+    }
+    if (pwd != pwd2) {
+      _toast('Les deux mots de passe ne correspondent pas.');
+      return;
+    }
+    setState(() => _changingPassword = true);
+    try {
+      final Dio dio = ref.read(apiClientProvider).dio;
+      await dio.post<dynamic>('/auth/reset-password', data: <String, dynamic>{
+        'email': _pwdEmail,
+        'code': code,
+        'newPassword': pwd,
+      });
+      if (!mounted) return;
+      setState(() {
+        _otpSent = false;
+        _codeCtrl.clear();
+        _pwdCtrl.clear();
+        _pwd2Ctrl.clear();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text(
+            'Mot de passe modifié. Reconnectez-vous sur vos autres appareils.'),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+            "Changement refusé : ${e.toString().split(':').last.trim()}"),
+        backgroundColor: HelmPalette.crimson600,
+      ));
+    }
+    if (mounted) setState(() => _changingPassword = false);
+  }
+
+  void _toast(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final AuthState auth = ref.watch(authControllerProvider);
+    final double maxHeight = MediaQuery.of(context).size.height * 0.82;
+    return SizedBox(
+      height: maxHeight,
+      child: Column(
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 4, 18, 8),
+            child: Row(
+              children: <Widget>[
+                const Icon(Icons.person_outline,
+                    size: 20, color: HelmPalette.navy700),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Mon profil',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: HelmPalette.navy900,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close, size: 18),
+                  color: HelmPalette.graphite500,
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: _loading
+                ? ListView(
+                    padding: const EdgeInsets.all(18),
+                    children: const <Widget>[
+                      ShimmerBox(height: 120, radius: 16),
+                      SizedBox(height: 14),
+                      ShimmerBox(height: 48, radius: 12),
+                      SizedBox(height: 10),
+                      ShimmerBox(height: 48, radius: 12),
+                    ],
+                  )
+                : ListView(
+                    padding: const EdgeInsets.all(18),
+                    children: <Widget>[
+                      Center(
+                        child: Stack(
+                          children: <Widget>[
+                            Container(
+                              width: 92,
+                              height: 92,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: HelmPalette.goldSite.withValues(alpha: 0.6),
+                                  width: 2,
+                                ),
+                              ),
+                              child: ClipOval(
+                                child: _avatarUrl() != null
+                                    ? Image.network(
+                                        _avatarUrl()!,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, __, ___) =>
+                                            _initialsAvatar(auth),
+                                        loadingBuilder:
+                                            (BuildContext c, Widget child,
+                                                ImageChunkEvent? p) =>
+                                        p == null
+                                            ? child
+                                            : _initialsAvatar(auth),
+                                      )
+                                    : _initialsAvatar(auth),
+                              ),
+                            ),
+                            Positioned(
+                              right: 0,
+                              bottom: 0,
+                              child: InkWell(
+                                onTap: _uploading
+                                    ? null
+                                    : () => _changeAvatar(remove: false),
+                                child: Container(
+                                  width: 30,
+                                  height: 30,
+                                  decoration: const BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    gradient: HelmPalette.brandGradient,
+                                  ),
+                                  child: _uploading
+                                      ? const Padding(
+                                          padding: EdgeInsets.all(7),
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            valueColor:
+                                                AlwaysStoppedAnimation<Color>(
+                                                    Colors.white),
+                                          ),
+                                        )
+                                      : const Icon(Icons.photo_camera,
+                                          size: 15, color: Colors.white),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_avatarUrl() != null) ...<Widget>[
+                        const SizedBox(height: 8),
+                        Center(
+                          child: TextButton(
+                            onPressed: _uploading
+                                ? null
+                                : () => _changeAvatar(remove: true),
+                            child: const Text(
+                              'Supprimer ma photo',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: HelmPalette.crimson500,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      _InfoRow(
+                          label: 'Nom complet',
+                          value: auth.user?.fullName ?? '—'),
+                      _InfoRow(
+                          label: 'Rôle',
+                          value: roleDisplayLabel(auth.user?.role ?? '')),
+                      _InfoRow(
+                          label: 'E-mail',
+                          value: _profile?['email']?.toString() ??
+                              auth.user?.email ??
+                              '—'),
+                      if (_profile?['phone'] != null &&
+                          _profile!['phone'].toString().isNotEmpty)
+                        _InfoRow(
+                            label: 'Téléphone',
+                            value: _profile!['phone'].toString()),
+                      _InfoRow(
+                          label: 'Établissement',
+                          value: auth.tenant?.name ?? '—'),
+                      const SizedBox(height: 20),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: HelmPalette.mist,
+                          borderRadius: BorderRadius.circular(HelmRadius.card),
+                          border:
+                              Border.all(color: HelmPalette.borderLight),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            const Text(
+                              'Sécurité',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: HelmPalette.navy900,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            const Text(
+                              "Changer mon mot de passe (code de confirmation envoyé sur mon e-mail) — même procédure que sur la version web.",
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                height: 1.45,
+                                color: HelmPalette.graphite500,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            GradientButton(
+                              label: _otpSent
+                                  ? 'Renvoyer le code'
+                                  : 'Envoyer le code de confirmation',
+                              icon: Icons.mark_email_read_outlined,
+                              loading: _otpSending,
+                              onPressed: _requestOtp,
+                              height: 44,
+                            ),
+                            if (_otpSent) ...<Widget>[
+                              const SizedBox(height: 12),
+                              TextField(
+                                controller: _codeCtrl,
+                                keyboardType: TextInputType.number,
+                                maxLength: 6,
+                                decoration: const InputDecoration(
+                                  labelText: 'Code reçu par e-mail',
+                                  counterText: '',
+                                  prefixIcon: Icon(Icons.pin, size: 18),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: _pwdCtrl,
+                                obscureText: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Nouveau mot de passe',
+                                  prefixIcon: Icon(Icons.lock_outline, size: 18),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: _pwd2Ctrl,
+                                obscureText: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Confirmer le nouveau mot de passe',
+                                  prefixIcon: Icon(Icons.lock, size: 18),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              GradientButton(
+                                label: 'Enregistrer le nouveau mot de passe',
+                                icon: Icons.check_circle_outline,
+                                loading: _changingPassword,
+                                onPressed: _confirmPassword,
+                                height: 44,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Photo personnelle > photo du dossier RH — même priorité que sur le web.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: HelmPalette.graphite500,
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _initialsAvatar(AuthState auth) {
+    return Container(
+      color: HelmPalette.navySite.withValues(alpha: 0.08),
+      alignment: Alignment.center,
+      child: Text(
+        auth.user?.initials ?? 'AH',
+        style: const TextStyle(
+          fontSize: 26,
+          fontWeight: FontWeight.w800,
+          color: HelmPalette.navy700,
+        ),
+      ),
+    );
+  }
+}
+
+class _InfoRow extends StatelessWidget {
+  const _InfoRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          SizedBox(
+            width: 110,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                color: HelmPalette.graphite500.withValues(alpha: 0.95),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: HelmPalette.navy900,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

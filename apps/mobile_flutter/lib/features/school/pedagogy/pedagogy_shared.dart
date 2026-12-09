@@ -40,7 +40,7 @@ String pedaDate(String? iso) {
 /// (DirectorPedagogyControl.tsx : SUBMITTED/VALIDATED/REJECTED).
 const Map<String, ({String label, Color bg, Color fg})> kPedaDocStatusBadges =
     <String, ({String label, Color bg, Color fg})>{
-  'SUBMITTED': (label: 'En attente', bg: Color(0xFFDBEAFE), fg: Color(0xFF1E40AF)),
+  'SUBMITTED': (label: 'En attente', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
   'VALIDATED': (label: 'Validé', bg: Color(0xFFDCFCE7), fg: Color(0xFF166534)),
   'REJECTED': (label: 'Rejeté', bg: Color(0xFFFFE4E6), fg: Color(0xFF9F1239)),
   'DRAFT': (label: 'Brouillon', bg: Color(0xFFF1F5F9), fg: Color(0xFF475569)),
@@ -1297,7 +1297,7 @@ class PedaBanner extends StatelessWidget {
     super.key,
     required this.text,
     this.bg = const Color(0xFFEFF6FF),
-    this.fg = const Color(0xFF1E40AF),
+    this.fg = const HelmPalette.navy800,
     this.icon,
     this.trailing,
   });

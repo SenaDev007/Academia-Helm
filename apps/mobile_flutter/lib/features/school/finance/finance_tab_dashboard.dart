@@ -31,7 +31,7 @@ class _Tw {
   static const Color indigo50 = Color(0xFFEEF2FF);
   static const Color purple600 = Color(0xFF9333EA);
   static const Color purple50 = Color(0xFFFAF5FF);
-  static const Color blue600 = Color(0xFF2563EB);
+  static const Color blue600 = HelmPalette.navy600;
   static const Color blue50 = Color(0xFFEFF6FF);
   static const Color blue500 = Color(0xFF3B82F6);
   static const Color emerald600 = Color(0xFF059669);

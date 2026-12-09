@@ -166,7 +166,7 @@ class _DisciplineRulesTabState extends ConsumerState<DisciplineRulesTab> {
                   sub: 'fautes référencées',
                   icon: Icons.rule_outlined,
                   bg: const Color(0xFFEFF6FF),
-                  fg: const Color(0xFF1D4ED8),
+                  fg: const HelmPalette.navy700,
                 ),
               ),
               const SizedBox(width: 8),
@@ -200,7 +200,7 @@ class _DisciplineRulesTabState extends ConsumerState<DisciplineRulesTab> {
               trailing: DiscStatusBadge(
                 label: '${_rules.length} règle(s)',
                 bg: const Color(0xFFEFF6FF),
-                fg: const Color(0xFF1D4ED8),
+                fg: const HelmPalette.navy700,
               )),
           if (_rules.isEmpty)
             const DiscEmptyState(
@@ -347,7 +347,7 @@ class _RuleTile extends StatelessWidget {
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: const Icon(Icons.edit_outlined,
-                          size: 15, color: Color(0xFF1D4ED8)),
+                          size: 15, color: HelmPalette.navy700),
                     ),
                   ),
                   const SizedBox(width: 6),

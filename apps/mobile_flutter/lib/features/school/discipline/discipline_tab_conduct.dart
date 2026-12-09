@@ -158,7 +158,7 @@ class _DisciplineConductTabState extends ConsumerState<DisciplineConductTab> {
                   value: '${_rows.length}',
                   icon: Icons.people_outline,
                   bg: const Color(0xFFEFF6FF),
-                  fg: const Color(0xFF1D4ED8),
+                  fg: const HelmPalette.navy700,
                 ),
               ),
               const SizedBox(width: 8),

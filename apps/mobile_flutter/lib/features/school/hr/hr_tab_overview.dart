@@ -120,7 +120,7 @@ class _HrOverviewTabState extends ConsumerState<HrOverviewTab> {
                   sub: '${snap.totalTeachers} ens. · ${snap.totalAdmin} admin',
                   icon: Icons.groups_2,
                   bg: const Color(0xFFEFF6FF),
-                  fg: const Color(0xFF1D4ED8),
+                  fg: HelmPalette.navy700,
                 ),
               ),
               const SizedBox(width: 8),
@@ -250,7 +250,7 @@ class _HrOverviewTabState extends ConsumerState<HrOverviewTab> {
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: const Icon(Icons.event_busy,
-                      size: 17, color: Color(0xFF1D4ED8)),
+                      size: 17, color: HelmPalette.navy700),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -300,7 +300,7 @@ class _OrionAlertTile extends StatelessWidget {
         ? const Color(0xFFBE123C)
         : severity == 'MEDIUM' || severity == 'WARNING'
             ? const Color(0xFFB45309)
-            : const Color(0xFF1D4ED8);
+            : HelmPalette.navy700;
     final Color bg = severity == 'CRITICAL' || severity == 'HIGH'
         ? const Color(0xFFFFF1F2)
         : severity == 'MEDIUM' || severity == 'WARNING'

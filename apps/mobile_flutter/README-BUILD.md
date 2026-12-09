@@ -14,14 +14,27 @@ en conformité stricte avec `apps/web-app`.
 | Fichier de signature | `android/keystore.properties` + `android/app/academia-helm-release.keystore` |
 | `minSdk` | **23** (valeur historique Capacitor — ne pas augmenter) |
 | `targetSdk` / `compileSdk` | 35 |
-| Version actuelle | **versionCode 14 / versionName 1.0.7** (pubspec.yaml `version: 1.0.7+14`) |
+| Version actuelle | celle de `pubspec.yaml` (ex. `version: 1.0.17+24` → versionCode 24 / versionName 1.0.17) |
 
 > Le Play Store a refusé le versionCode 13 (« Le code de version 13 a déjà
 > été utilisé ») → ce projet démarre à **14**. Pour la livraison suivante,
-> incrémenter dans `pubspec.yaml` : `version: 1.0.8+15`, etc.
+> incrémenter dans `pubspec.yaml` (ex. `version: 1.0.18+25`), etc.
 > Le `android/app/build.gradle` lit automatiquement `flutter.versionCode`
 > / `flutter.versionName` depuis `local.properties` (généré par l'outil
 > Flutter à partir du pubspec).
+
+## Prérequis de versions (chaîne Android)
+
+| Outil | Version |
+|---|---|
+| Gradle (wrapper) | **8.14.3** — minimum exigé par les Flutter récents : 8.14.0 |
+| Android Gradle Plugin (AGP) | **8.11.1** (dernière combinaison validée avec KGP 2.2.20) |
+| Kotlin Gradle Plugin | **2.2.20** |
+| JDK | **17 minimum** (requis par AGP 8.x et Flutter récent) |
+
+> Ces versions sont fixées dans `android/gradle/wrapper/gradle-wrapper.properties`
+> et `android/settings.gradle`. Ne pas descendre en dessous des minimums,
+> sinon le build échoue (« Gradle version lower than Flutter's minimum »).
 
 ## Mise en place (Windows, une seule fois)
 

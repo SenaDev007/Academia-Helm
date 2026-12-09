@@ -508,6 +508,13 @@ export class StudentsLifecycleService {
     schoolLevelId: string;
     classId?: string | null;  // ← optionnel : si null, on génère quand même le matricule
     validateDocuments?: boolean;
+    /** ⭐ 2026-12-09 (retour promoteur) — statut FINAL imposé :
+     *  - onglet INSCRIPTION (wizard) : SANS finalStatus → dérivé de
+     *    l'enrollmentType du dossier (REPEAT → RE_ENROLLED « Réinscrit »,
+     *    sinon ACTIVE « Inscrit ») — l'élève devient inscrit DÈS le wizard ;
+     *  - onglet ADMISSION (conversion) : finalStatus='ADMITTED' → l'élève
+     *    reste « Admis » jusqu'à la validation (affectation de classe). */
+    finalStatus?: string;
   }, userId?: string) {
     // Note : pas de assertCanEnroll ici car l'élève a déjà été pré-inscrit
     // (donc déjà compté dans le nombre d'élèves). L'admission ne fait que
@@ -537,6 +544,15 @@ export class StudentsLifecycleService {
     );
     if (!enrollment) throw new BadRequestException('Aucune pré-inscription trouvée pour cette année');
 
+    // ⭐ Statut final : imposé (admission → ADMITTED) ou dérivé du type de
+    //    dossier (wizard inscription → INSCRIT / REINSCRIT — cf. doc type).
+    const finalStatus = String(
+      data.finalStatus
+      || (String(enrollment.enrollmentType || '').toUpperCase() === 'REPEAT'
+          ? ENROLLMENT_STATUS.RE_ENROLLED
+          : ENROLLMENT_STATUS.ACTIVE),
+    ).toUpperCase();
+
     const schoolCode = await this.matriculeService.getSchoolCode(tenantId);
     const enrollmentYear = await this.matriculeService.getEnrollmentYearFromAcademicYear(data.academicYearId);
 
@@ -564,7 +580,9 @@ export class StudentsLifecycleService {
           // Si classId est null/undefined, on garde l'enrollment sans classe
           // (l'élève sera affecté plus tard via changeClass). Sinon on assigne.
           ...(data.classId && { classId: data.classId }),
-          status: ENROLLMENT_STATUS.ADMITTED,
+          // ⭐ INSCRIT (ACTIVE) / REINSCRIT (RE_ENROLLED) via le wizard —
+          //    ADMIS (ADMITTED) uniquement pour la piste Admission.
+          status: finalStatus,
         },
       });
 
@@ -580,7 +598,7 @@ export class StudentsLifecycleService {
         update: {
           ...(data.classId && { classId: data.classId }),
           schoolLevelId: data.schoolLevelId,
-          enrollmentStatus: 'ADMITTED',
+          enrollmentStatus: finalStatus,
         },
         create: {
           tenantId,
@@ -588,7 +606,7 @@ export class StudentsLifecycleService {
           academicYearId: data.academicYearId,
           ...(data.classId && { classId: data.classId }),
           schoolLevelId: data.schoolLevelId,
-          enrollmentStatus: 'ADMITTED',
+          enrollmentStatus: finalStatus,
         },
       });
     });
@@ -603,8 +621,10 @@ export class StudentsLifecycleService {
       data.studentId,
       data.academicYearId,
       data.classId,
-      'ADMITTED',
-      'Admission formelle et gÃ©nÃ©ration matricule',
+      finalStatus,
+      finalStatus === ENROLLMENT_STATUS.ADMITTED
+        ? 'Admission formelle et gÃ©nÃ©ration matricule'
+        : 'Inscription finalisÃ©e (wizard) : matricule gÃ©nÃ©rÃ©',
       userId,
     );
 

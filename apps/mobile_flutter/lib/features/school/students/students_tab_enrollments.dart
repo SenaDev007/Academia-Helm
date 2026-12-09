@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -16,6 +17,54 @@ import 'students_controller.dart';
 import 'students_models.dart';
 import 'students_tab_import.dart';
 import 'students_widgets.dart';
+
+
+/// ⭐ 2026-12-09 (retour promoteur) — recadrage CENTRÉ au format officiel de
+/// photo d'identité : 3:4 portrait, sortie 450×600 px. Parité avec le wizard
+/// web (StudentEnrollmentForm.capturePhoto + ratio 3/4 du helper media).
+/// Implémentation dart:ui pure — AUCUNE nouvelle dépendance (pas de
+/// image_cropper) ; fallback tolérant : si le décodage/recadrage échoue,
+/// on renvoie la data URL d'origine (comportement historique).
+Future<String> cropToIdPhotoFormat(String dataUrl) async {
+  try {
+    if (!dataUrl.startsWith('data:')) return dataUrl;
+    final Uint8List bytes = base64Decode(dataUrl.split(',').last);
+    final ui.Image src = await ui.decodeImageFromList(bytes);
+    const int targetW = 450;
+    const int targetH = 600;
+    const double targetRatio = targetW / targetH;
+    int sx = 0;
+    int sy = 0;
+    int sw = src.width;
+    int sh = src.height;
+    final double srcRatio = src.width / src.height;
+    if ((srcRatio - targetRatio).abs() > 0.01) {
+      if (srcRatio > targetRatio) {
+        sw = (src.height * targetRatio).round();
+        sx = (src.width - sw) ~/ 2;
+      } else {
+        sh = (src.width / targetRatio).round();
+        sy = (src.height - sh) ~/ 2;
+      }
+    }
+    final ui.PictureRecorder recorder = ui.PictureRecorder();
+    final Canvas canvas = Canvas(recorder);
+    canvas.drawImageRect(
+      src,
+      Rect.fromLTWH(sx.toDouble(), sy.toDouble(), sw.toDouble(), sh.toDouble()),
+      Rect.fromLTWH(0, 0, targetW, targetH),
+      Paint(),
+    );
+    final ui.Image out = await recorder.endRecording().toImage(targetW, targetH);
+    final ByteData? bd = await out.toByteData(format: ui.ImageByteFormat.png);
+    src.dispose();
+    out.dispose();
+    if (bd == null) return dataUrl;
+    return 'data:image/png;base64,${base64Encode(bd.buffer.asUint8List())}';
+  } catch (_) {
+    return dataUrl; // fallback : photo non recadrée (jamais bloquant)
+  }
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet « Inscriptions » — réplique de EnrollmentsContent.tsx.
@@ -1202,8 +1251,12 @@ class _EditEnrollmentDialogState extends State<_EditEnrollmentDialog> {
       }
       final List<int> bytes = await file.readAsBytes();
       if (!mounted) return;
+      // ⭐ format officiel 3:4 (450×600) — recadrage centré
+      final String cropped = await cropToIdPhotoFormat(
+          'data:image/jpeg;base64,${base64Encode(bytes)}');
+      if (!mounted) return;
       setState(() {
-        _photoPreview = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+        _photoPreview = cropped;
         _photoBusy = false;
       });
     } catch (e) {
@@ -1594,8 +1647,9 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
         return;
       }
       final List<int> bytes = await file.readAsBytes();
-      final String dataUrl =
-          'data:image/jpeg;base64,${base64Encode(bytes)}';
+      // ⭐ 2026-12-09 — format officiel de photo d'identité : 3:4 (450×600)
+      final String dataUrl = await cropToIdPhotoFormat(
+          'data:image/jpeg;base64,${base64Encode(bytes)}');
       if (!mounted) return;
       setState(() {
         _photoDataUrl = dataUrl;

@@ -18,6 +18,9 @@ export type CompressImageFileOptions = {
   mimeType?: 'image/png' | 'image/jpeg' | 'image/webp';
   /** Preserver la transparence (defaut: true). Si true, PNG pour images avec alpha. */
   preserveTransparency?: boolean;
+  /** ⭐ 2026-12-09 — Recadrage CENTRE au ratio largeur/hauteur demande avant
+   *  le fit dans maxEdge. Photo d'identite officielle : 3/4 (portrait). */
+  ratio?: number;
 };
 
 const DEFAULT_MAX = 600;
@@ -98,15 +101,35 @@ export async function compressImageFileToDataUrl(
   const bitmap = await createImageBitmap(file);
   try {
     const { width, height } = bitmap;
-    let w = width;
-    let h = height;
-    if (width > maxEdge || height > maxEdge) {
-      if (width >= height) {
+    // ⭐ Recadrage CENTRE au ratio demande (ex : 3/4 photo d'identite
+    //    officielle) AVANT le fit dans maxEdge.
+    let sx = 0;
+    let sy = 0;
+    let sw = width;
+    let sh = height;
+    if (opts.ratio && opts.ratio > 0) {
+      const srcRatio = width / height;
+      if (Math.abs(srcRatio - opts.ratio) > 0.01) {
+        if (srcRatio > opts.ratio) {
+          // source trop large -> rogner les cotes
+          sw = Math.max(1, Math.round(height * opts.ratio));
+          sx = Math.round((width - sw) / 2);
+        } else {
+          // source trop haute -> rogner haut/bas
+          sh = Math.max(1, Math.round(width / opts.ratio));
+          sy = Math.round((height - sh) / 2);
+        }
+      }
+    }
+    let w = sw;
+    let h = sh;
+    if (sw > maxEdge || sh > maxEdge) {
+      if (sw >= sh) {
         w = maxEdge;
-        h = Math.max(1, Math.round((height * maxEdge) / width));
+        h = Math.max(1, Math.round((sh * maxEdge) / sw));
       } else {
         h = maxEdge;
-        w = Math.max(1, Math.round((width * maxEdge) / height));
+        w = Math.max(1, Math.round((sw * maxEdge) / sh));
       }
     }
 
@@ -118,7 +141,7 @@ export async function compressImageFileToDataUrl(
       throw new Error('Canvas 2D indisponible');
     }
 
-    ctx.drawImage(bitmap, 0, 0, w, h);
+    ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, w, h);
 
     // Tentative WebP en premier (meilleure compression)
     if (mimeType === 'image/webp') {

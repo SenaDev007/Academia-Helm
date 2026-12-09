@@ -173,9 +173,9 @@ export class SettingsController {
    */
   private static expandUnitToLevelCodes(raw: string): string[] {
     const code = String(raw || '').toUpperCase().trim();
-    if (code === 'MAT' || code === 'MATERNELLE') return ['MATERNELLE'];
-    if (code === 'PRI' || code === 'PRIMAIRE') return ['PRIMAIRE'];
-    if (code === 'SEC' || code === 'SECONDAIRE') return ['SECONDAIRE'];
+    if (code === 'MAT' || code === 'MATERNELLE' || code.startsWith('MAT')) return ['MATERNELLE'];
+    if (code === 'PRI' || code === 'PRIMAIRE' || code.startsWith('PRI')) return ['PRIMAIRE'];
+    if (code === 'SEC' || code === 'SECONDAIRE' || code.startsWith('SEC')) return ['SECONDAIRE'];
     if (code === 'MAT_PRI') return ['MATERNELLE', 'PRIMAIRE'];
     if (code === 'ALL') return ['MATERNELLE', 'PRIMAIRE', 'SECONDAIRE'];
     return [];
@@ -271,6 +271,61 @@ export class SettingsController {
         }).catch(() => null);
       }
     }
+    // ⭐⭐ FIX 2026-12-09 (retour promoteur — « aucun niveau scolaire dirigé
+    //     n'a été trouvé » alors que RH → Administration est défini) :
+    //  a) rattachement du dossier staff par NOM normalisé quand le dossier
+    //     n'a ni userId ni email joignable (email dérivé ≠ login) ;
+    //  b) lecture DIRECTE des affectations de direction par identité du
+    //     compte (userId / email / nom) — couvre les doublons de dossiers
+    //     staff où l'affectation est sur l'autre dossier que celui lié.
+    if (!staff) {
+      const identityName = SettingsController.normalizeName(
+        `${user?.firstName || ''} ${user?.lastName || ''}`);
+      if (identityName.length >= 6) {
+        const candidates = await this.prisma.staff.findMany({
+          where: { tenantId },
+          select: { id: true, firstName: true, lastName: true, email: true },
+        }).catch(() => [] as Array<{ id: string; firstName: string | null; lastName: string | null; email: string | null }>);
+        const match = (candidates || []).find(
+          (s) => SettingsController.normalizeName(`${s.firstName || ''} ${s.lastName || ''}`) === identityName,
+        );
+        if (match) {
+          staff = {
+            id: String(match.id),
+            firstName: match.firstName ?? null,
+            lastName: match.lastName ?? null,
+            email: match.email ?? null,
+          };
+        }
+      }
+    }
+    let identityAssignmentCodes: string[] = [];
+    if (!staff) {
+      const rowsDirect = await this.prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(
+        `SELECT a."schoolLevelCode", s."firstName", s."lastName",
+                s."email", s."userId"
+         FROM staff_admin_assignments a
+         JOIN staff s ON s.id = a."staffId"
+         WHERE a."tenantId" = $1 AND a."isActive" = true
+           AND UPPER(a."adminRole") = ANY($2::text[])`,
+        tenantId, DIRECTOR_ADMIN_ROLES_SQL,
+      ).catch(() => [] as Array<Record<string, unknown>>);
+      const emailNorm = email;
+      const identityName = SettingsController.normalizeName(
+        `${user?.firstName || ''} ${user?.lastName || ''}`);
+      for (const r of rowsDirect || []) {
+        const sEmail = String(r['email'] || '').toLowerCase().trim();
+        const sName = SettingsController.normalizeName(
+          `${r['firstName'] || ''} ${r['lastName'] || ''}`);
+        const emailMatch = !!emailNorm && sEmail === emailNorm;
+        const uidMatch = !!r['userId'] && String(r['userId']) === uid;
+        const nameMatch = identityName.length >= 6 && sName === identityName;
+        if (emailMatch || uidMatch || nameMatch) {
+          identityAssignmentCodes.push(String(r['schoolLevelCode'] || ''));
+        }
+      }
+    }
+
     // Repli final : détection de la PROPRIÉTÉ du tenant (user_tenants) — un
     // promoteur-directeur SANS dossier staff doit quand même être reconnu
     // comme promoteur pour bénéficier du filet « fiches directeur ».
@@ -324,6 +379,12 @@ export class SettingsController {
         wanted.add(c);
       }
     }
+    // ⭐ affectations retrouvées par IDENTITÉ (doublons de dossiers staff)
+    for (const code of identityAssignmentCodes) {
+      for (const c of SettingsController.expandUnitToLevelCodes(code)) {
+        wanted.add(c);
+      }
+    }
     let target: Array<{ id: string; code: string | null; name: string | null }> = [];
     let scopeSource: 'RH_ADMINISTRATION' | 'FICHE_DIRECTEUR' | null = null;
     if (wanted.size > 0) {
@@ -334,6 +395,7 @@ export class SettingsController {
         scopeSource = 'RH_ADMINISTRATION';
       }
     }
+    void scopeSource; // (élargi par identité ci-dessus — même source RH)
 
     // 2) Filet de compatibilité — directeurs historiques sans affectation RH,
     //    fiches rattachées à CE staff ou portant SON email / SON nom exact.

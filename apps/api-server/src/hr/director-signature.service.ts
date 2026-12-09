@@ -164,9 +164,9 @@ export class DirectorSignatureService {
    */
   private unitCodeToLevelWanted(code: string, wanted: Set<string>): void {
     const c = String(code || '').toUpperCase().trim();
-    if (c === 'MAT' || c === 'MATERNELLE') wanted.add('MATERNELLE');
-    else if (c === 'PRI' || c === 'PRIMAIRE') wanted.add('PRIMAIRE');
-    else if (c === 'SEC' || c === 'SECONDAIRE') wanted.add('SECONDAIRE');
+    if (c === 'MAT' || c === 'MATERNELLE' || c.startsWith('MAT')) wanted.add('MATERNELLE');
+    else if (c === 'PRI' || c === 'PRIMAIRE' || c.startsWith('PRI')) wanted.add('PRIMAIRE');
+    else if (c === 'SEC' || c === 'SECONDAIRE' || c.startsWith('SEC')) wanted.add('SECONDAIRE');
     else if (c === 'MAT_PRI') { wanted.add('MATERNELLE'); wanted.add('PRIMAIRE'); }
     else if (c === 'ALL') { wanted.add('MATERNELLE'); wanted.add('PRIMAIRE'); wanted.add('SECONDAIRE'); }
   }
@@ -204,11 +204,35 @@ export class DirectorSignatureService {
     userEmail?: string | null,
     userFullName?: string | null,
   ): Promise<{ staff: any | null; user: { email: string | null; fullName: string | null }; ficheLevelIds: string[]; nameMatchedLevelIds: string[]; assignmentLevelIds: string[]; isPromoter: boolean; hasRhAssignment: boolean }> {
-    const staff = await this.getStaffForUser(tenantId, userId, userEmail);
+    let staff = await this.getStaffForUser(tenantId, userId, userEmail);
     // Identité utilisateur (email + nom) : depuis le JWT si fourni, sinon DB
     let identity = { email: userEmail ?? null, fullName: userFullName ?? null };
     if (!identity.email && !identity.fullName) {
       identity = await this.getUserIdentity(tenantId, userId);
+    }
+
+    // ⭐ 2026-12-09 (retour promoteur — « aucun niveau dirigé » alors que
+    //    RH → Administration est défini) : filet de rattachement par NOM
+    //    quand le dossier staff n'a ni userId ni email joignable (email
+    //    dérivé différent du login). Matching strict sur le nom normalisé.
+    if (!staff && identity.fullName && normalizeName(identity.fullName).length >= 6) {
+      const all = await this.prisma.$queryRawUnsafe<any[]>(
+        `SELECT s.id, s."firstName", s."lastName", s.position, s.email, s.phone,
+                s."schoolLevelId", s."roleType"
+         FROM staff s
+         WHERE s."tenantId" = $1`,
+        tenantId,
+      ).catch(() => []);
+      const want = normalizeName(identity.fullName);
+      const m = (all || []).find(
+        (s) => normalizeName(`${s.firstName || ''} ${s.lastName || ''}`) === want,
+      );
+      if (m) {
+        staff = m;
+        this.logger.log(
+          `[DirectorSignature] staff rattaché par NOM normalisé (id ${String(m.id).slice(0, 8)}…)`,
+        );
+      }
     }
 
     const userRole = String(role || '').toUpperCase();
@@ -240,6 +264,52 @@ export class DirectorSignatureService {
         assignmentLevelIds = (levels || [])
           .filter((l) => wantedCodes.has(String(l.code || '').toUpperCase()))
           .map((l) => l.id);
+      }
+    }
+
+    // 1-bis. ⭐ 2026-12-09 — affectations de direction retrouvées PAR
+    //    IDENTITÉ du compte (userId / email / nom) même quand le lien
+    //    user↔staff pointe un DOUBLON de dossier sans affectation : la
+    //    source de vérité reste staff_admin_assignments, seule la clé de
+    //    jointure est élargie. Matching strict, jamais « tous les niveaux ».
+    if (assignmentLevelIds.length === 0) {
+      const rowsDirect = await this.prisma.$queryRawUnsafe<any[]>(
+        `SELECT a."schoolLevelCode", s."firstName", s."lastName",
+                s."email", s."userId"
+         FROM staff_admin_assignments a
+         JOIN staff s ON s.id = a."staffId"
+         WHERE a."tenantId" = $1 AND a."isActive" = true
+           AND UPPER(a."adminRole") = ANY($2::text[])`,
+        tenantId, DIRECTOR_ROLE_CODES,
+      ).catch(() => []);
+      const emailNorm = String(identity.email || userEmail || '').toLowerCase().trim();
+      const fullNameNorm = normalizeName(identity.fullName || '');
+      const wantedDirect = new Set<string>();
+      for (const r of rowsDirect || []) {
+        const sEmail = String(r.email || '').toLowerCase().trim();
+        const sName = normalizeName(`${r.firstName || ''} ${r.lastName || ''}`);
+        const emailMatch = !!emailNorm && sEmail === emailNorm;
+        const uidMatch = !!r.userId && String(r.userId) === String(userId);
+        const nameMatch =
+          fullNameNorm.length >= 6 && sName === fullNameNorm;
+        if (emailMatch || uidMatch || nameMatch) {
+          this.unitCodeToLevelWanted(String(r.schoolLevelCode || ''), wantedDirect);
+        }
+      }
+      if (wantedDirect.size > 0) {
+        const levels = await this.prisma.$queryRawUnsafe<any[]>(
+          `SELECT id, code FROM school_levels WHERE "tenantId" = $1`,
+          tenantId,
+        ).catch(() => []);
+        const direct = (levels || [])
+          .filter((l) => wantedDirect.has(String(l.code || '').toUpperCase()))
+          .map((l) => l.id);
+        if (direct.length > 0) {
+          assignmentLevelIds = direct;
+          this.logger.log(
+            `[DirectorSignature] affectations de direction résolues par IDENTITÉ (${direct.length} niveau(x))`,
+          );
+        }
       }
     }
 

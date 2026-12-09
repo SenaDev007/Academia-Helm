@@ -571,6 +571,11 @@ export class AdmissionService {
           academicYearId: admission.academicYearId,
           schoolLevelId: studentSchoolLevelId,  // ← school_levels UUID
           classId: classIdForAdmit,  // ← peut être null (admit() le gère)
+          // ⭐ 2026-12-09 (retour promoteur) — onglet ADMISSION : l'élève
+          //    converti reste « Admis » (ADMITTED) jusqu'à la validation.
+          //    Sans ce finalStatus explicite, admit() dériverait du type de
+          //    dossier et passerait l'élève directement « Inscrit ».
+          finalStatus: 'ADMITTED',
         }, userId);
 
         this.logger.log(

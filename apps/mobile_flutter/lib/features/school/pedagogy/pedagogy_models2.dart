@@ -892,12 +892,33 @@ class PedaAttendanceRow {
         notes: pedaStr(json['notes']),
       );
 
+  /// ⭐ 2026-12-09 (audit parité — Vie scolaire BLOQUANT) : le backend
+  /// (pedagogical-space.service) compare littéralement ABSENT / EXCUSED /
+  /// PRESENT sur morningStatus/afternoonStatus/eveningStatus. Les codes
+  /// courts mobiles (PM/AM/EM, PS/AS/ES, PE/AE/EE) faisaient compter
+  /// « présent » tout élève marqué absent depuis le mobile.
+  static String _fullStatus(String code) {
+    final String c = code.toUpperCase().trim();
+    if (c == 'ABSENT' || c == 'EXCUSED' || c == 'PRESENT' || c == 'LATE') {
+      return c;
+    }
+    if (c.isEmpty) return 'PRESENT';
+    switch (c[0]) {
+      case 'A':
+        return 'ABSENT';
+      case 'E':
+        return 'EXCUSED';
+      default:
+        return 'PRESENT';
+    }
+  }
+
   Map<String, dynamic> toRecord() => <String, dynamic>{
         'studentId': studentId,
         'status': late ? 'LATE' : 'PRESENT',
-        'morningStatus': morningStatus,
-        'afternoonStatus': afternoonStatus,
-        'eveningStatus': eveningStatus,
+        'morningStatus': _fullStatus(morningStatus),
+        'afternoonStatus': _fullStatus(afternoonStatus),
+        'eveningStatus': _fullStatus(eveningStatus),
         'late': late,
         if (notes != null) 'notes': notes,
       };

@@ -351,7 +351,8 @@ export default function StudentEnrollmentForm({
     if (!file) return;
     setPhotoUploading(true);
     try {
-      const dataUrl = await compressImageFileToDataUrl(file, { maxEdge: 600, quality: 0.8 });
+      // ⭐ 2026-12-09 — format officiel de photo d'identité : 3:4 portrait
+      const dataUrl = await compressImageFileToDataUrl(file, { maxEdge: 600, quality: 0.8, ratio: 3 / 4 });
       setPhotoPreview(dataUrl);
       setFormData(prev => ({ ...prev, photoUrl: dataUrl }));
     } catch (err) {
@@ -389,15 +390,19 @@ export default function StudentEnrollmentForm({
     if (!videoRef.current || !canvasRef.current) return;
     const video = videoRef.current;
     const canvas = canvasRef.current;
-    const size = Math.min(video.videoWidth, video.videoHeight);
-    canvas.width = size;
-    canvas.height = size;
+    // ⭐ 2026-12-09 — format officiel de photo d'identité : 3:4 portrait
+    //    (450×600) — recadrage centré depuis le flux vidéo.
+    const canvasW = 450;
+    const canvasH = 600;
+    canvas.width = canvasW;
+    canvas.height = canvasH;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    // Centrer et cropper en carré
-    const sx = (video.videoWidth - size) / 2;
-    const sy = (video.videoHeight - size) / 2;
-    ctx.drawImage(video, sx, sy, size, size, 0, 0, size, size);
+    const srcH = video.videoHeight;
+    const srcW = Math.min(video.videoWidth, Math.round(srcH * (canvasW / canvasH)));
+    const sx = Math.round((video.videoWidth - srcW) / 2);
+    const sy = 0;
+    ctx.drawImage(video, sx, sy, srcW, srcH, 0, 0, canvasW, canvasH);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
     setPhotoPreview(dataUrl);
     setFormData(prev => ({ ...prev, photoUrl: dataUrl }));

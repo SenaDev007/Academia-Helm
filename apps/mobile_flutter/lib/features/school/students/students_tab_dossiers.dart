@@ -76,7 +76,7 @@ int? _ageOf(String? dob) {
 // ─────────────────────────────────────────────────────────────────────────────
 const Map<String, ({String label, Color bg, Color fg, Color border})>
     _kStatus = <String, ({String label, Color bg, Color fg, Color border})>{
-  'ACTIVE': (label: 'Actif', bg: Color(0xFFECFDF5), fg: Color(0xFF047857), border: Color(0xFFA7F3D0)),
+  'ACTIVE': (label: 'Inscrit', bg: Color(0xFFECFDF5), fg: Color(0xFF047857), border: Color(0xFFA7F3D0)),
   'PRE_REGISTERED': (label: 'Pré-inscrit', bg: Color(0xFFEFF6FF), fg: HelmPalette.navy700, border: Color(0xFFBFDBFE)),
   'ADMITTED': (label: 'Admis', bg: Color(0xFFFFFBEB), fg: Color(0xFFB45309), border: Color(0xFFFDE68A)),
   'ARCHIVED': (label: 'Archivé', bg: Color(0xFFF8FAFC), fg: Color(0xFF475569), border: Color(0xFFE2E8F0)),
@@ -114,7 +114,7 @@ const Map<String, ({String label, Color color})> _kActions =
 };
 
 const Map<String, String> _kEnrollStatus = <String, String>{
-  'ACTIVE': 'Actif', 'PENDING': 'En attente', 'ADMITTED': 'Admis',
+  'ACTIVE': 'Inscrit', 'PENDING': 'En attente', 'ADMITTED': 'Admis',
   'PRE_REGISTERED': 'Pré-inscrit', 'COMPLETED': 'Terminé',
   'WITHDRAWN': 'Abandon', 'ARCHIVED': 'Archivé', 'TRANSFERRED': 'Transféré',
   'GRADUATED': 'Diplômé',

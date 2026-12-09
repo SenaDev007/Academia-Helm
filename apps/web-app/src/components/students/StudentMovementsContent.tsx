@@ -79,7 +79,7 @@ const STATUS_LABELS: Record<string, { label: string; color: string; icon: any }>
   WITHDRAWN: { label: 'Abandon', color: 'bg-rose-50 text-rose-700 border-rose-200', icon: LogOut },
   ARCHIVED: { label: 'Archivé', color: 'bg-slate-50 text-slate-600 border-slate-200', icon: Archive },
   TRANSFERRED: { label: 'Transféré', color: 'bg-blue-50 text-blue-700 border-blue-200', icon: ArrowRightLeft },
-  ACTIVE: { label: 'Actif', color: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: Users },
+  ACTIVE: { label: 'Inscrit', color: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: Users },
   // ⭐ P1.5 — Statuts manquants qui tombaient avant sur le fallback "Actif" (trompeur)
   EXCLUDED: { label: 'Exclu', color: 'bg-red-100 text-red-800 border-red-300', icon: Ban },
   INACTIVE: { label: 'Inactif', color: 'bg-gray-100 text-gray-700 border-gray-300', icon: UserX },

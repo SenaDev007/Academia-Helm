@@ -236,7 +236,7 @@ export default function StudentsModuleDashboard({
                 PROMOTED:     { label: 'Promu',       color: 'emerald', bg: 'bg-emerald-50',     text: 'text-emerald-700' },
                 ADMITTED:     { label: 'Admis',       color: 'blue',    bg: 'bg-blue-50',        text: 'text-blue-700' },
                 RE_ENROLLED:  { label: 'Réinscrit',   color: 'indigo',  bg: 'bg-indigo-50',      text: 'text-indigo-700' },
-                ACTIVE:       { label: 'Actif',      color: 'green',   bg: 'bg-green-50',       text: 'text-green-700' },
+                ACTIVE:       { label: 'Inscrit',    color: 'green',   bg: 'bg-green-50',       text: 'text-green-700' },
                 PRE_REGISTERED: { label: 'Pré-inscrit', color: 'cyan',  bg: 'bg-cyan-50',        text: 'text-cyan-700' },
                 PENDING:      { label: 'En attente', color: 'amber',   bg: 'bg-amber-50',       text: 'text-amber-700' },
                 WITHDRAWN:    { label: 'Abandon',    color: 'rose',    bg: 'bg-rose-50',        text: 'text-rose-700' },

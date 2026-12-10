@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../core/models/models.dart';
+import '../../core/storage/session_store.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import 'school_search_sheet.dart';
@@ -74,13 +77,39 @@ extension PortalTypeX on PortalType {
   }
 }
 
-/// Page « Accéder à votre portail » — point d'entrée public.
+/// Page « Accéder à votre portail » — DEUXIÈME étape du flux public (après
+/// la sélection de l'école, comme sur le web) : l'utilisateur choisit le
+/// portail (école, enseignant, parent, public) puis rejoint la connexion.
 /// Palette Helm exclusive : Navy #0B2F73, Blue #1D4FA5, Gold #F5B335.
-class PortalEntry extends ConsumerWidget {
+class PortalEntry extends ConsumerStatefulWidget {
   const PortalEntry({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PortalEntry> createState() => _PortalEntryState();
+}
+
+class _PortalEntryState extends ConsumerState<PortalEntry> {
+  PublicSchool? _school;
+  bool _loadingSchool = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSchool();
+  }
+
+  Future<void> _loadSchool() async {
+    final PublicSchool? school =
+        await ref.read(sessionStoreProvider).readSelectedSchool();
+    if (!mounted) return;
+    setState(() {
+      _school = school;
+      _loadingSchool = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     const List<PortalType> portals = PortalType.values;
     final double topInset = MediaQuery.of(context).padding.top;
 
@@ -191,6 +220,28 @@ class PortalEntry extends ConsumerWidget {
                             ),
                           ),
                           const SizedBox(height: 18),
+
+                          // ── École sélectionnée (étape 1) — bandeau ──
+                          if (_loadingSchool)
+                            const Padding(
+                              padding: EdgeInsets.only(bottom: 10),
+                              child: ShimmerBox(
+                                  width: double.infinity,
+                                  height: 56,
+                                  radius: 12),
+                            )
+                          else ...<Widget>[
+                            if (_school != null)
+                              _SelectedSchoolBanner(
+                                school: _school!,
+                                onChange: () => context.push('/schools'),
+                              )
+                            else
+                              _NoSchoolHint(
+                                onSelect: () => context.push('/schools'),
+                              ),
+                          ],
+                          const SizedBox(height: 4),
                           ...List<Widget>.generate(portals.length, (int i) {
                             return FadeSlideIn(
                               delay: Duration(milliseconds: 80 + i * 60),
@@ -198,7 +249,7 @@ class PortalEntry extends ConsumerWidget {
                                 padding: const EdgeInsets.only(bottom: 10),
                                 child: _PortalCard(
                                   type: portals[i],
-                                  onTap: () => _openSchoolSearch(context, portals[i]),
+                                  onTap: () => _openPortal(context, portals[i]),
                                 ),
                               ),
                             );
@@ -245,16 +296,28 @@ class PortalEntry extends ConsumerWidget {
     );
   }
 
-  void _openSchoolSearch(BuildContext context, PortalType type) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (_) => SchoolSearchSheet(type: type),
-    );
+  /// Portail choisi : si une école est déjà sélectionnée (étape 1 du flux),
+  /// navigation directe vers la connexion (ou la pré-inscription pour le
+  /// portail public). Sinon, filet de sécurité : feuille de recherche pour
+  /// que l'utilisateur choisisse son établissement d'abord.
+  void _openPortal(BuildContext context, PortalType type) {
+    if (_school == null) {
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.white,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        builder: (_) => SchoolSearchSheet(type: type),
+      );
+      return;
+    }
+    if (type == PortalType.publicPortal) {
+      context.go('/pre-inscription');
+    } else {
+      context.go('/login');
+    }
   }
 }
 
@@ -270,6 +333,140 @@ class _Blob extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(shape: BoxShape.circle, color: color),
+    );
+  }
+}
+
+/// Bandeau « école sélectionnée » (étape 1 du flux) — logo + nom + bouton
+/// « Changer d'école » qui ramène à la sélection des établissements.
+class _SelectedSchoolBanner extends StatelessWidget {
+  const _SelectedSchoolBanner({required this.school, required this.onChange});
+
+  final PublicSchool school;
+  final VoidCallback onChange;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: HelmPalette.navySite.withValues(alpha: 0.35),
+          width: 1.4,
+        ),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: HelmPalette.navySite.withValues(alpha: 0.05),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        children: <Widget>[
+          SchoolLogoAvatar(logoUrl: school.logoUrl, size: 42, radius: 11),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  school.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: HelmPalette.navySite,
+                    height: 1.2,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                const Row(
+                  children: <Widget>[
+                    Icon(Icons.check_circle, size: 12, color: Color(0xFF059669)),
+                    SizedBox(width: 4),
+                    Text(
+                      'Établissement sélectionné',
+                      style: TextStyle(
+                          fontSize: 10.5, color: Color(0xFF047857)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: onChange,
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text(
+              'Changer',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: HelmPalette.navySite,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Aucune école sélectionnée : rappel de l'étape 1 + bouton de sélection.
+class _NoSchoolHint extends StatelessWidget {
+  const _NoSchoolHint({required this.onSelect});
+
+  final VoidCallback onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFFDE68A)),
+      ),
+      child: Row(
+        children: <Widget>[
+          const Icon(Icons.school_outlined,
+              size: 18, color: Color(0xFFB45309)),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Text(
+              'Aucune école sélectionnée — choisissez d\'abord votre '
+              'établissement.',
+              style: TextStyle(
+                  fontSize: 11, color: Color(0xFF92400E), height: 1.35),
+            ),
+          ),
+          TextButton(
+            onPressed: onSelect,
+            style: TextButton.styleFrom(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text(
+              'Sélectionner',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF92400E),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

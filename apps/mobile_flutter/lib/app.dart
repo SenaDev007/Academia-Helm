@@ -13,6 +13,7 @@ import 'features/auth/two_factor_screen.dart';
 import 'features/parent/parent_shell.dart';
 import 'features/platform/platform_shell.dart';
 import 'features/portal/portal_screen.dart';
+import 'features/portal/school_selection_screen.dart';
 import 'features/promoteur/promoteur_screen.dart';
 import 'features/public/pre_inscription_screen.dart';
 import 'features/school/school_shell.dart';
@@ -37,6 +38,7 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
 
       const Set<String> publicRoutes = <String>{
         '/',
+        '/schools',
         '/portal',
         '/login',
         '/two-factor',
@@ -50,12 +52,13 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
       if (auth.status == AuthStatus.unauthenticated) {
         // ⭐ FIX « spinner infini » : le splash (/) n'est qu'un écran
         //    transitoire. Dès que la session est résolue (absente ou expirée),
-        //    on laisse la place à la page d'accueil publique : sélection de
-        //    l'école → portail → page de login. Avant, « / » étant public,
-        //    la redirection laissait l'utilisateur BLOQUÉ sur le splash avec
-        //    le spinner qui tournait sans fin.
-        if (loc == '/') return '/portal';
-        return publicRoutes.contains(loc) ? null : '/portal';
+        //    on laisse la place à la SÉLECTION DE L'ÉCOLE (étape 1 du flux
+        //    public, comme le web) : sélection de l'école → choix du portail
+        //    (école / enseignant / parent / public) → page de login. Avant,
+        //    « / » étant public, la redirection laissait l'utilisateur BLOQUÉ
+        //    sur le splash avec le spinner qui tournait sans fin.
+        if (loc == '/') return '/schools';
+        return publicRoutes.contains(loc) ? null : '/schools';
       }
       // Authentifié : les routes de session publique renvoient au shell du rôle.
       final String home = homeRouteForRole(
@@ -71,6 +74,12 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
         name: 'splash',
         pageBuilder: (_, GoRouterState state) =>
             HelmMotion.fadeSlidePage(const SplashScreen()),
+      ),
+      GoRoute(
+        path: '/schools',
+        name: 'schools',
+        pageBuilder: (_, GoRouterState state) =>
+            HelmMotion.fadeSlidePage(const SchoolSelectionScreen()),
       ),
       GoRoute(
         path: '/portal',

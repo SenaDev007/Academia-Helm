@@ -10,6 +10,7 @@ import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
 import 'exams_shared.dart';
+import 'exams_tab_educmaster_template.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Examens — Onglet « Importation Educmaster » (après « Bulletins »).
@@ -63,6 +64,14 @@ class _ExamsEducmasterImportTabState
 
   String _busyClassId = '';
   String? _lastExport;
+
+  /// Mode du flux (miroir de la page web educmaster-import) :
+  ///  • 'template' (DÉFAUT, recommandé) — remplissage du template EduMaster
+  ///    téléchargé (élèves + matricules déjà présents), avec validation des
+  ///    noms et arbitrage par élève ;
+  ///  • 'direct' (avancé) — génération directe des fichiers depuis la
+  ///    plateforme (ancien flux, conservé).
+  String _mode = 'template';
 
   @override
   void initState() {
@@ -444,6 +453,16 @@ class _ExamsEducmasterImportTabState
           ),
           const SizedBox(height: 10),
 
+          // ── Bascule de mode (miroir de la page web educmaster-import) ──
+          FadeSlideIn(
+            delay: const Duration(milliseconds: 30),
+            child: _ModeSwitch(
+              mode: _mode,
+              onChanged: (String m) => setState(() => _mode = m),
+            ),
+          ),
+          const SizedBox(height: 8),
+
           // ── Sélecteur de niveau (l'interface s'adapte au niveau) ──
           if (_levels.isNotEmpty)
             FadeSlideIn(
@@ -459,10 +478,14 @@ class _ExamsEducmasterImportTabState
             ),
           const SizedBox(height: 8),
 
-          // ── Contenu adapté au niveau ──
-          if (_isMaternelleView) ..._maternelleSection(),
-          if (_isPrimaireView) ..._primaireSection(),
-          if (_isSecondaireView) ..._secondaireSection(),
+          // ── Contenu selon le mode ──
+          if (_mode == 'template')
+            ..._templateSection()
+          else ...<Widget>[
+            if (_isMaternelleView) ..._maternelleSection(),
+            if (_isPrimaireView) ..._primaireSection(),
+            if (_isSecondaireView) ..._secondaireSection(),
+          ],
 
           const SizedBox(height: 12),
 
@@ -505,6 +528,63 @@ class _ExamsEducmasterImportTabState
   bool get _isMaternelleView => _selectedLevel == 'MATERNELLE';
   bool get _isPrimaireView => _selectedLevel == 'PRIMAIRE';
   bool get _isSecondaireView => _selectedLevel == 'SECONDAIRE';
+
+  // ── Mode TEMPLATE (défaut) : remplissage du fichier EduMaster téléchargé,
+  //    validation des élèves + arbitrage des noms, ordre EduMaster conservé. ──
+  List<Widget> _templateSection() {
+    // Miroir web : l'importation Educ Master n'existe pas pour la maternelle.
+    if (_isMaternelleView) {
+      return <Widget>[
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFFBEB),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFFDE68A)),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: const <Widget>[
+              Icon(Icons.info_outline, size: 16, color: Color(0xFFB45309)),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Importation Educmaster non disponible pour la maternelle : '
+                  'Educ Master n\'importe pas de notes chiffrées à ce niveau '
+                  '(évaluations qualitatives TS / S / PS). Basculez sur les '
+                  'niveaux primaire ou secondaire.',
+                  style: TextStyle(
+                      fontSize: 10.5, color: Color(0xFF92400E), height: 1.45),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ];
+    }
+    if (_yearId.isEmpty) {
+      return const <Widget>[
+        EmptyState(
+          message:
+              'Sélectionnez une année scolaire pour utiliser ce flux.',
+          icon: Icons.event_note_outlined,
+        ),
+      ];
+    }
+    // Le niveau sélectionné filtre les classes proposées ; le flux reçoit
+    // déjà la liste filtrée + les trimestres du parent.
+    return <Widget>[
+      ExamsEducmasterTemplateFlow(
+        key: ValueKey<String>('tpl-$_selectedLevel-$_yearId'),
+        yearId: _yearId,
+        level: _selectedLevel.isEmpty ? 'PRIMAIRE' : _selectedLevel,
+        classes: _filteredClasses,
+        periods: _periods,
+        periodId: _periodId,
+        onPeriodChanged: (String id) => setState(() => _periodId = id),
+      ),
+    ];
+  }
 
   // ── Section MATERNELLE : info + classes en lecture seule ──
   List<Widget> _maternelleSection() {
@@ -816,6 +896,132 @@ class _HeaderCard extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Bascule de mode — miroir de la page web educmaster-import :
+/// « Remplir le template EduMaster » (défaut, recommandé) /
+/// « Génération directe » (avancé).
+class _ModeSwitch extends StatelessWidget {
+  const _ModeSwitch({required this.mode, required this.onChanged});
+
+  final String mode; // 'template' | 'direct'
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Expanded(
+          child: _modeCard(
+            selected: mode == 'template',
+            icon: Icons.upload_file,
+            title: 'Remplir le template',
+            subtitle: 'Template EduMaster téléchargé (élèves + matricules)',
+            badge: 'Recommandé',
+            onTap: () => onChanged('template'),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _modeCard(
+            selected: mode == 'direct',
+            icon: Icons.bolt_outlined,
+            title: 'Génération directe',
+            subtitle: 'Avancé — fichiers générés par la plateforme',
+            badge: null,
+            onTap: () => onChanged('direct'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _modeCard({
+    required bool selected,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required String? badge,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: selected ? const Color(0xFFF0F6FF) : Colors.white,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected
+                  ? HelmPalette.navySite
+                  : HelmPalette.borderLight,
+              width: selected ? 1.6 : 1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Icon(icon,
+                      size: 16,
+                      color: selected
+                          ? HelmPalette.navySite
+                          : HelmPalette.graphite500),
+                  const Spacer(),
+                  if (selected)
+                    const Icon(Icons.check_circle,
+                        size: 14, color: HelmPalette.navySite),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: selected
+                      ? HelmPalette.navySite
+                      : HelmPalette.graphite700,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                subtitle,
+                style: const TextStyle(
+                    fontSize: 9,
+                    color: HelmPalette.graphite500,
+                    height: 1.3),
+              ),
+              if (badge != null) ...<Widget>[
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: HelmPalette.goldSite.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    badge,
+                    style: const TextStyle(
+                      fontSize: 8,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF8A5A00),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

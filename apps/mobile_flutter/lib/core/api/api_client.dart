@@ -164,8 +164,12 @@ class ApiClient {
       }
 
       // b. Écriture : mise en file OUTBOX (replay HTTP exact à la
-      //    reconnexion) — sauf auth/sync/uploads multipart.
+      //    reconnexion) — sauf auth/sync/uploads multipart ET requêtes
+      //    marquées `extra: {'noOutbox': true}` (ex. parse/fill EduMaster :
+      //    payloads volumineux + corrections de base → un replay différée
+      //    n'aurait aucun sens et risquerait de doubler les corrections).
       if (isMutation &&
+          opts.extra['noOutbox'] != true &&
           !_isAuthPath(opts.path) &&
           !(opts.data is FormData)) {
         try {

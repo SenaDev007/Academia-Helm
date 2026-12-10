@@ -1,0 +1,554 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/api/api_exception.dart';
+import '../../core/auth/auth_controller.dart';
+import '../../core/constants/api_constants.dart';
+import '../../core/models/models.dart';
+import '../../core/storage/session_store.dart';
+import '../../core/theme/helm_palette.dart';
+import '../../shared/widgets/helm_widgets.dart';
+
+/// Écran « Sélectionnez votre école » — PREMIÈRE étape du flux public
+/// (miroir du web : chargement → sélection de l'école → choix du portail →
+/// connexion). Plein écran, même design que la page de chargement
+/// « Portail officiel sécurisé » : en-tête navy + logo officiel, blobs,
+/// pied « portail officiel sécurisé ».
+///
+/// La recherche est identique à la feuille web : filtre local (debounce
+/// 300 ms) sur nom / ville / slug / pays. La sélection enregistre l'école
+/// (SessionStore + branding tenant) puis ouvre le choix du portail.
+class SchoolSelectionScreen extends ConsumerStatefulWidget {
+  const SchoolSelectionScreen({super.key});
+
+  @override
+  ConsumerState<SchoolSelectionScreen> createState() =>
+      _SchoolSelectionScreenState();
+}
+
+class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
+  final TextEditingController _controller = TextEditingController();
+  final FocusNode _focus = FocusNode();
+
+  List<PublicSchool> _schools = const <PublicSchool>[];
+  bool _loading = true;
+  bool _failed = false;
+  String? _errorMessage;
+  PublicSchool? _selected;
+  Timer? _debounce;
+
+  @override
+  void initState() {
+    super.initState();
+    _restorePrevious();
+    _fetch();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  /// École choisie lors d'une session précédente : présélectionnée.
+  Future<void> _restorePrevious() async {
+    final PublicSchool? school =
+        await ref.read(sessionStoreProvider).readSelectedSchool();
+    if (!mounted || school == null) return;
+    setState(() => _selected = school);
+  }
+
+  Future<void> _fetch() async {
+    setState(() {
+      _loading = true;
+      _failed = false;
+    });
+    try {
+      final dynamic res = await ref
+          .read(apiClientProvider)
+          .dio
+          .get<dynamic>(ApiConstants.publicSchoolsList);
+      final List<PublicSchool> all = PublicSchool.listFromResponse(res.data);
+      if (!mounted) return;
+      setState(() => _schools = all);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _failed = true;
+        _errorMessage = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _failed = true;
+        _errorMessage = 'Erreur de connexion au serveur. Cliquez sur Réessayer.';
+      });
+    }
+  }
+
+  void _onSearchChanged(String value) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), () {
+      if (mounted) setState(() {});
+    });
+  }
+
+  bool get hasQuery => _controller.text.trim().isNotEmpty;
+
+  List<PublicSchool> get _filtered {
+    final String q = _controller.text.trim().toLowerCase();
+    if (q.isEmpty) return _schools;
+    return _schools.where((PublicSchool s) {
+      final String hay = <String>[
+        s.name,
+        s.city ?? '',
+        s.slug,
+        s.subdomain ?? '',
+        s.country ?? '',
+      ].join(' ').toLowerCase();
+      return hay.contains(q);
+    }).toList();
+  }
+
+  /// École confirmée → enregistrement + branding → choix du portail.
+  Future<void> _continue() async {
+    final PublicSchool? school = _selected;
+    if (school == null) return;
+    if (school.effectiveSlug.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text(
+            "Erreur : cette école n'a pas de slug configuré. Veuillez contacter le support."),
+      ));
+      return;
+    }
+    await ref.read(sessionStoreProvider).saveSelectedSchool(school);
+    ref.read(tenantBrandingProvider.notifier).state =
+        TenantBranding.fromSchool(school);
+    if (!mounted) return;
+    // push (et non go) : le retour depuis le portail ramène à la sélection.
+    context.push('/portal');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<PublicSchool> results = _filtered;
+    final double topInset = MediaQuery.of(context).padding.top;
+    final double bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        statusBarBrightness: Brightness.dark,
+      ),
+      child: Scaffold(
+        body: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: <Color>[Color(0xFFF8FAFC), Colors.white, Color(0xFFEFF4FB)],
+            ),
+          ),
+          child: Stack(
+            children: <Widget>[
+              // Blobs décoratifs (identiques au portail / à la page de chargement).
+              Positioned(
+                top: topInset + 40,
+                left: -60,
+                child: _Blob(220, HelmPalette.navySite.withValues(alpha: 0.12)),
+              ),
+              Positioned(
+                bottom: 140,
+                right: -50,
+                child: _Blob(240, HelmPalette.goldSite.withValues(alpha: 0.10)),
+              ),
+              Positioned(
+                top: MediaQuery.of(context).size.height * 0.45,
+                left: MediaQuery.of(context).size.width * 0.3,
+                child: _Blob(180, HelmPalette.blueSite.withValues(alpha: 0.10)),
+              ),
+              Column(
+                children: <Widget>[
+                  // ── Header navy (identique au portail) ──
+                  Container(
+                    height: 56 + topInset,
+                    color: HelmPalette.navySite,
+                    padding: EdgeInsets.fromLTRB(14, topInset, 14, 0),
+                    child: Row(
+                      children: <Widget>[
+                        const HelmLogo(size: 38),
+                        const SizedBox(width: 10),
+                        const HelmWordmark(),
+                        const Spacer(),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.15)),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Icon(Icons.shield_outlined,
+                                  color: HelmPalette.goldSite, size: 15),
+                              SizedBox(width: 6),
+                              Text(
+                                'Officiel',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  // ── Contenu ──
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(16, 18, 16, 24 + bottomInset * 0.2),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          FadeSlideIn(
+                            horizontalOffset: const Offset(-10, 0),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                const Text(
+                                  'Sélectionnez votre école',
+                                  style: TextStyle(
+                                    fontSize: 22,
+                                    height: 1.15,
+                                    fontWeight: FontWeight.w800,
+                                    color: HelmPalette.navySite,
+                                    letterSpacing: -0.3,
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Text(
+                                  'Étape 1 sur 2 — puis choisissez votre portail '
+                                  '(école, enseignant, parent ou public)',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color:
+                                        HelmPalette.graphite500.withValues(alpha: 0.9),
+                                    height: 1.35,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          // ── Champ de recherche ──
+                          FadeSlideIn(
+                            delay: const Duration(milliseconds: 60),
+                            child: TextField(
+                              controller: _controller,
+                              focusNode: _focus,
+                              onChanged: _onSearchChanged,
+                              decoration: InputDecoration(
+                                hintText: 'Rechercher un établissement...',
+                                hintStyle: const TextStyle(
+                                    fontSize: 13.5,
+                                    color: HelmPalette.graphite500),
+                                prefixIcon: const Icon(Icons.search,
+                                    color: HelmPalette.navySite, size: 20),
+                                suffixIcon: _loading
+                                    ? const Padding(
+                                        padding: EdgeInsets.all(12),
+                                        child: SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                              strokeWidth: 2),
+                                        ),
+                                      )
+                                    : (_controller.text.isNotEmpty
+                                        ? IconButton(
+                                            icon: const Icon(Icons.clear,
+                                                size: 17),
+                                            color: HelmPalette.graphite500,
+                                            onPressed: () {
+                                              _controller.clear();
+                                              setState(() {});
+                                            },
+                                          )
+                                        : null),
+                                filled: true,
+                                fillColor: Colors.white.withValues(alpha: 0.85),
+                                contentPadding:
+                                    const EdgeInsets.symmetric(vertical: 12),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(
+                                    color: HelmPalette.navySite
+                                        .withValues(alpha: 0.16),
+                                    width: 1.6,
+                                  ),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: const BorderSide(
+                                    color: HelmPalette.navySite,
+                                    width: 1.8,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          // ── Compteur ──
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                _loading
+                                    ? 'Chargement…'
+                                    : (hasQuery
+                                        ? '${results.length} résultat${results.length > 1 ? 's' : ''}'
+                                        : '${results.length} établissement${results.length > 1 ? 's' : ''}'),
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: HelmPalette.navySite,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          // ── Liste / états / sélection ──
+                          _buildBody(results),
+                          // ── CTA de confirmation ──
+                          if (_selected != null) ...<Widget>[
+                            const SizedBox(height: 6),
+                            GradientButton(
+                              label: 'Continuer — choisir le portail',
+                              icon: Icons.arrow_forward,
+                              onPressed: _continue,
+                            ),
+                          ],
+                          const SizedBox(height: 18),
+                          Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.8),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: HelmPalette.navySite
+                                      .withValues(alpha: 0.08),
+                                ),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Icon(Icons.verified_user_outlined,
+                                      color: HelmPalette.navySite, size: 15),
+                                  SizedBox(width: 7),
+                                  Text(
+                                    'Portail officiel sécurisé Academia Helm',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: HelmPalette.graphite500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody(List<PublicSchool> results) {
+    if (_loading) {
+      return Column(
+        children: <Widget>[
+          for (int i = 0; i < 5; i++)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: ShimmerBox(
+                  width: double.infinity, height: 64, radius: 12),
+            ),
+        ],
+      );
+    }
+    if (_failed) {
+      return ErrorPanel(message: _errorMessage ?? '', onRetry: _fetch);
+    }
+    if (results.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 8),
+        child: Column(
+          children: <Widget>[
+            Icon(Icons.location_city,
+                size: 40, color: HelmPalette.graphite500.withValues(alpha: 0.4)),
+            const SizedBox(height: 12),
+            Text(
+              hasQuery
+                  ? 'Aucun établissement trouvé pour "${_controller.text.trim()}"'
+                  : 'Aucun établissement disponible',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                color: HelmPalette.graphite500.withValues(alpha: 0.9),
+                height: 1.4,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return Column(
+      children: <Widget>[
+        ...results.map((PublicSchool school) {
+          final bool isSelected = _selected?.id == school.id && school.id.isNotEmpty;
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: FadeSlideIn(
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => setState(() => _selected = school),
+                  child: Ink(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? const Color(0xFFF0F6FF)
+                          : Colors.white.withValues(alpha: 0.9),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: isSelected
+                            ? HelmPalette.navySite
+                            : HelmPalette.borderLight,
+                        width: isSelected ? 1.6 : 1,
+                      ),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        SchoolLogoAvatar(
+                            logoUrl: school.logoUrl, size: 40, radius: 10),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                school.name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: HelmPalette.navySite,
+                                  height: 1.2,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                <String>[
+                                  if (school.city != null &&
+                                      school.city!.isNotEmpty) school.city!,
+                                  if (school.typeLabel.isNotEmpty)
+                                    school.typeLabel,
+                                  if (school.country != null &&
+                                      school.country!.isNotEmpty &&
+                                      school.country!.toLowerCase() != 'benin')
+                                    school.country!,
+                                ].join(' · '),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: HelmPalette.graphite500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Icon(
+                          isSelected
+                              ? Icons.check_circle
+                              : Icons.radio_button_unchecked,
+                          size: 20,
+                          color: isSelected
+                              ? const Color(0xFF059669)
+                              : HelmPalette.borderInput,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        }),
+        if (_selected != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Row(
+              children: <Widget>[
+                const Icon(Icons.check_circle,
+                    color: Color(0xFF059669), size: 16),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    'École sélectionnée : ${_selected!.name}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF047857),
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _Blob extends StatelessWidget {
+  const _Blob(this.size, this.color);
+
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(shape: BoxShape.circle, color: color),
+    );
+  }
+}

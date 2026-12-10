@@ -10,107 +10,35 @@ import '../../core/theme/helm_palette.dart';
 // ═══════════════════════════════════════════════════════════════════════════
 
 /// Logo de marque — LOGO OFFICIEL Academia Helm (écusson : intérieur blanc,
-/// motif navy, point doré central — le même fichier que le site web/PWA)
-/// + halo doré pulsant et anneau conique rotatif (comme le `LoadingScreen`
-/// web : halo or pulsé + anneau conique rotatif). Remplace l'ancien
-/// monogramme « AH ».
-class HelmLogo extends StatefulWidget {
+/// motif navy, point doré central — le même fichier que le site web/PWA).
+/// ⭐ 2026-12-10 — SUPPRESSION DU HALO (retour direction) : ni lueur dorée
+/// pulsante (BoxShadow), ni anneau conique rotatif autour du logo —
+/// l'écusson officiel est posé proprement, sans décor. Le paramètre
+/// [animated] reste accepté pour compatibilité avec les 13 appels existants
+/// mais n'a plus aucun effet.
+class HelmLogo extends StatelessWidget {
   const HelmLogo({super.key, this.size = 38, this.animated = true});
 
   final double size;
+
+  /// Ignoré depuis la suppression du halo (compatibilité des appels).
+  // ignore: unused_element_parameter
   final bool animated;
 
   @override
-  State<HelmLogo> createState() => _HelmLogoState();
-}
-
-class _HelmLogoState extends State<HelmLogo> with TickerProviderStateMixin {
-  late final AnimationController _halo = AnimationController(
-    vsync: this,
-    duration: HelmMotion.pulseLoop,
-  );
-  late final AnimationController _ring = AnimationController(
-    vsync: this,
-    duration: HelmMotion.haloLoop,
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.animated) {
-      _halo.repeat(reverse: true);
-      _ring.repeat();
-    }
-  }
-
-  @override
-  void dispose() {
-    _halo.dispose();
-    _ring.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final double s = widget.size;
-    return AnimatedBuilder(
-      animation: Listenable.merge(<Animation<double>>[_halo, _ring]),
-      builder: (BuildContext context, _) {
-        return Container(
-          width: s,
-          height: s,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            boxShadow: <BoxShadow>[
-              BoxShadow(
-                color: HelmPalette.goldSite.withValues(alpha: 0.30 + 0.22 * _halo.value),
-                blurRadius: 10 + 6 * _halo.value,
-                spreadRadius: 1,
-              ),
-            ],
-          ),
-          child: Stack(
-            alignment: Alignment.center,
-            children: <Widget>[
-              // Anneau conique rotatif (halo doré « limelight »).
-              Transform.rotate(
-                angle: _ring.value * 2 * 3.14159,
-                child: SizedBox(
-                  width: s,
-                  height: s,
-                  child: const DecoratedBox(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: SweepGradient(
-                        colors: <Color>[
-                          Colors.transparent,
-                          Colors.transparent,
-                          HelmPalette.blueSite,
-                          HelmPalette.goldSite,
-                          Colors.transparent,
-                        ],
-                        stops: <double>[0.0, 0.33, 0.5, 0.62, 0.85],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              // ⭐ LOGO OFFICIEL — écusson Academia Helm (asset web identique),
-              //    posé directement comme le LoadingScreen web (« logo only »).
-              Padding(
-                padding: EdgeInsets.all(s * 0.10),
-                child: Image.asset(
-                  'assets/brand/logo_academia_helm.png',
-                  width: s,
-                  height: s,
-                  fit: BoxFit.contain,
-                  filterQuality: FilterQuality.medium,
-                ),
-              ),
-            ],
-          ),
-        );
-      },
+    final double s = size;
+    // ⭐ LOGO OFFICIEL — écusson Academia Helm (asset web identique), posé
+    //    directement (« logo only »), SANS halo ni anneau.
+    return Padding(
+      padding: EdgeInsets.all(s * 0.10),
+      child: Image.asset(
+        'assets/brand/logo_academia_helm.png',
+        width: s,
+        height: s,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.medium,
+      ),
     );
   }
 }

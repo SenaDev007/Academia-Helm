@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -24,8 +26,27 @@ import 'features/teacher/teacher_shell.dart';
 class _AuthListenable extends ChangeNotifier {
   _AuthListenable(Ref ref) {
     ref.listen<AuthState>(authControllerProvider, (_, __) => notifyListeners());
+    // ⭐ 2026-12-10 — DURÉE MINIMALE DU SPLASH (retour direction : « le splash
+    //    doit rester 3 à 4 secondes pour le stylisme, il disparaît trop vite »).
+    //    Pendant ce délai, le routeur maintient l'utilisateur sur '/' (écran
+    //    stylé : logo, wordmark, tagline, spinner) — même si la session est
+    //    déjà résolue depuis le cache local. À l'expiration, la notification
+    //    déclenche la redirection normale (sélection école / shell du rôle).
+    Timer(kMinSplashDuration, () {
+      _splashMinElapsed = true;
+      notifyListeners();
+    });
   }
+
+  bool _splashMinElapsed = false;
+
+  /// Vrai dès que le splash a tenu sa durée minimale (3,5 s).
+  bool get splashMinElapsed => _splashMinElapsed;
 }
+
+/// ⭐ Durée d'affichage minimale du splash : 3,5 s (consigne direction :
+/// « environ 3 secondes ou 4 secondes »).
+const Duration kMinSplashDuration = Duration(milliseconds: 3500);
 
 final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
   final _AuthListenable listenable = _AuthListenable(ref);
@@ -47,6 +68,11 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
       };
 
       if (auth.status == AuthStatus.unknown) {
+        return loc == '/' ? null : '/';
+      }
+      // ⭐ 2026-12-10 — SPLASH 3,5 s : tant que la durée minimale n'est pas
+      //    écoulée, on reste sur le splash ('/') quelle que soit la session.
+      if (!listenable.splashMinElapsed) {
         return loc == '/' ? null : '/';
       }
       if (auth.status == AuthStatus.unauthenticated) {

@@ -11,6 +11,7 @@ import 'exams_tab_audit.dart';
 import 'exams_tab_bulletins.dart';
 import 'exams_tab_dashboard.dart';
 import 'exams_tab_distinction.dart';
+import 'exams_tab_educmaster_import.dart';
 import 'exams_tab_evaluations.dart';
 import 'exams_tab_grades.dart';
 import 'exams_tab_national.dart';
@@ -29,11 +30,11 @@ import 'exams_tab_validation.dart';
 // validation, bulletins et promotions » + 4 KPIs d'en-tête mappés depuis
 // GET /institutional-exams/dashboard/kpi (totalEvaluations, pendingValidation,
 // missingGradesCount, completionRate).
-// 15 onglets avec les labels exacts du web ; chaque onglet est autonome et
+// 16 onglets avec les labels exacts du web ; chaque onglet est autonome et
 // charge ses propres données (mêmes endpoints NestJS que le web).
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// Les 15 onglets du web — labels exacts (`sub-modules.ts`).
+/// Les 16 onglets du web — labels exacts (`sub-modules.ts`).
 const List<({String id, String label})> kExamsTabs = <({String id, String label})>[
   (id: 'dashboard', label: 'Tableau de bord'),
   (id: 'evaluations', label: 'Évaluations'),
@@ -43,6 +44,7 @@ const List<({String id, String label})> kExamsTabs = <({String id, String label}
   (id: 'registre', label: 'Registre des notes'),
   (id: 'term-recap', label: 'Récapitulatif trimestriel'),
   (id: 'bulletins', label: 'Bulletins'),
+  (id: 'educmaster-import', label: 'Importation Educmaster'),
   (id: 'distinction', label: 'Distinction'),
   (id: 'proc-verbal', label: 'Procès-verbal'),
   (id: 'promotion', label: 'Promotion & Redoublement'),
@@ -397,6 +399,8 @@ class _TabContent extends StatelessWidget {
         return const ExamsRecapTab();
       case 'bulletins':
         return const ExamsBulletinsTab();
+      case 'educmaster-import':
+        return const ExamsEducmasterImportTab();
       case 'distinction':
         return const ExamsDistinctionTab();
       case 'proc-verbal':

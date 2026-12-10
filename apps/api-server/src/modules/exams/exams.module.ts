@@ -42,6 +42,8 @@ import { DistinctionsNotificationService } from './distinctions/distinctions-not
 // ⭐ 2026-10-01 — Educ Master Import / Interopérabilité
 import { EducMasterController } from './educ-master/educ-master.controller';
 import { EducMasterService } from './educ-master/educ-master.service';
+// ⭐ 2026-12-10 — Génération des fichiers d'importation des notes Educ Master
+import { EducMasterNotesExportService } from './educ-master/educ-master-notes-export.service';
 // ⭐ 2026-09-30 — ParentProvisioningModule pour l'envoi email/Helm Connect aux parents
 import { ParentProvisioningModule } from '../../students/parent-provisioning.module';
 
@@ -80,6 +82,7 @@ import { ParentProvisioningModule } from '../../students/parent-provisioning.mod
     PvStatsPromotionPdfService,
     DistinctionsNotificationService,
     EducMasterService,
+    EducMasterNotesExportService,
   ],
   exports: [
     ExamsDashboardService,

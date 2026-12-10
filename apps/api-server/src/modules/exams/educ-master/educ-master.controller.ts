@@ -18,11 +18,24 @@
  *     Response: PDF binaire (Excel rempli)
  *
  * ⭐ Niveau maternelle NON supporté — l'endpoint renvoie 400 si level=maternelle
+ *
+ * ⭐ 2026-12-10 — Nouvelle génération directe (onglet « Importation Educmaster »
+ *    du module Examen, juste après Bulletins) — GET :
+ *   GET /api/exams/educ-master/notes-export/secondaire
+ *       ?academicYearId=&classId=&periodId=
+ *     → Excel binaire : une feuille par matière (Moy. interro | Devoir 1 | Devoir 2)
+ *       + feuille Conduite, élèves triés alphabétiquement, matricules EduMaster.
+ *       Nom de fichier : notes-premier-trimestre-<classe>.xlsx
+ *   GET /api/exams/educ-master/notes-export/primaire
+ *       ?academicYearId=&classId=&kind=formative|sommative1|sommative2|sommative3
+ *     → Excel binaire : feuille unique « Notes - <classe> » avec les matières
+ *       du template primaire (Note obtenue = CM, Note perfectionnement = CP).
+ *       Nom de fichier : note-evaluation-formative-<classe>.xlsx etc.
  * ============================================================================
  */
 
 import {
-  Controller, Post, Body, UseGuards, Res, Headers, Logger, BadRequestException,
+  Controller, Post, Body, Get, Query, UseGuards, Res, Headers, Logger, BadRequestException,
 } from '@nestjs/common';
 import { Response } from 'express';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
@@ -32,6 +45,7 @@ import { Permissions } from '../../../auth/decorators/permissions.decorator';
 import { TenantId } from '../../../common/decorators/tenant-id.decorator';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { EducMasterService } from './educ-master.service';
+import { EducMasterNotesExportService } from './educ-master-notes-export.service';
 import type { ExcelStudent, FillOptions } from './educ-master.service';
 
 @Controller('exams/educ-master')
@@ -39,7 +53,92 @@ import type { ExcelStudent, FillOptions } from './educ-master.service';
 export class EducMasterController {
   private readonly logger = new Logger(EducMasterController.name);
 
-  constructor(private readonly educMasterService: EducMasterService) {}
+  constructor(
+    private readonly educMasterService: EducMasterService,
+    private readonly notesExportService: EducMasterNotesExportService,
+  ) {}
+
+  /**
+   * GET /api/exams/educ-master/notes-export/secondaire
+   *    Query: academicYearId, classId, periodId
+   *    → Génération du fichier d'importation des notes SECONDAIRE pour
+   *      Educ Master (une feuille par matière + Conduite).
+   */
+  @Get('notes-export/secondaire')
+  @Permissions('exams.read')
+  async exportSecondaireNotes(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: any,
+    @Headers() headers: any,
+    @Query('academicYearId') academicYearId: string,
+    @Query('classId') classId: string,
+    @Query('periodId') periodId: string,
+    @Res() res: Response,
+  ) {
+    const resolvedTenantId = tenantId || user?.tenantId || user?.tenant_id || headers?.['x-tenant-id'] || headers?.['X-Tenant-Id'];
+    if (!academicYearId || !classId || !periodId) {
+      return res.status(400).json({ error: 'academicYearId, classId et periodId sont requis' });
+    }
+    try {
+      const { buffer, filename } = await this.notesExportService.generateSecondaireNotes(
+        resolvedTenantId, academicYearId, classId, periodId,
+      );
+      const safeName = filename.replace(/["\\]/g, '');
+      res.set({
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition': `attachment; filename="${encodeURIComponent(safeName)}"; filename*=UTF-8''${encodeURIComponent(safeName)}`,
+        'Content-Length': buffer.length,
+      });
+      return res.end(buffer);
+    } catch (err: any) {
+      this.logger.error('Erreur export notes secondaire:', err);
+      const status = err?.status || err?.getStatus?.() || 500;
+      return res.status(status).json({ error: err.message || 'Erreur lors de la génération du fichier' });
+    }
+  }
+
+  /**
+   * GET /api/exams/educ-master/notes-export/primaire
+   *    Query: academicYearId, classId, kind (formative|sommative1|sommative2|sommative3)
+   *    → Génération du fichier d'importation des notes PRIMAIRE pour
+   *      Educ Master (feuille unique « Notes - <classe> »).
+   */
+  @Get('notes-export/primaire')
+  @Permissions('exams.read')
+  async exportPrimaireNotes(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: any,
+    @Headers() headers: any,
+    @Query('academicYearId') academicYearId: string,
+    @Query('classId') classId: string,
+    @Query('kind') kind: string,
+    @Res() res: Response,
+  ) {
+    const resolvedTenantId = tenantId || user?.tenantId || user?.tenant_id || headers?.['x-tenant-id'] || headers?.['X-Tenant-Id'];
+    if (!academicYearId || !classId || !kind) {
+      return res.status(400).json({ error: 'academicYearId, classId et kind sont requis' });
+    }
+    if (!['formative', 'sommative1', 'sommative2', 'sommative3'].includes(kind)) {
+      return res.status(400).json({ error: "kind doit être formative, sommative1, sommative2 ou sommative3" });
+    }
+    try {
+      const { buffer, filename } = await this.notesExportService.generatePrimaireNotes(
+        resolvedTenantId, academicYearId, classId,
+        kind as 'formative' | 'sommative1' | 'sommative2' | 'sommative3',
+      );
+      const safeName = filename.replace(/["\\]/g, '');
+      res.set({
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition': `attachment; filename="${encodeURIComponent(safeName)}"; filename*=UTF-8''${encodeURIComponent(safeName)}`,
+        'Content-Length': buffer.length,
+      });
+      return res.end(buffer);
+    } catch (err: any) {
+      this.logger.error('Erreur export notes primaire:', err);
+      const status = err?.status || err?.getStatus?.() || 500;
+      return res.status(status).json({ error: err.message || 'Erreur lors de la génération du fichier' });
+    }
+  }
 
   /**
    * POST /api/exams/educ-master/parse

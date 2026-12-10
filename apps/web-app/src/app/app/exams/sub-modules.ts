@@ -28,6 +28,7 @@ import {
   ScrollText,
   TrendingUp,
   Award,
+  FileSpreadsheet,
 } from 'lucide-react';
 
 export const EXAMS_SUB_MODULES = [
@@ -81,6 +82,22 @@ export const EXAMS_SUB_MODULES = [
     label: 'Bulletins',
     href: '/app/exams/bulletins',
     icon: FileText
+  },
+  {
+    // ⭐ 2026-12-10 — Importation Educmaster (juste après Bulletins).
+    //    Génère les fichiers Excel d'importation des notes pour la plateforme
+    //    nationale Educ Master (MEMP), en reproduisant exactement les
+    //    templates officiels :
+    //    · SECONDAIRE : notes-<trimestre>-<classe>.xlsx — une feuille par
+    //      matière (Moy. interro | Devoir 1 | Devoir 2) + feuille Conduite.
+    //    · PRIMAIRE : note-evaluation-<type>-<classe>.xlsx — feuille unique
+    //      « Notes - <classe> » (Note obtenue = CM, Note perfectionnement = CP),
+    //      4 types d'évaluation (formative = mensuelle 1 T1, sommative 1/2/3 =
+    //      certificative T1/T2/T3). L'interface s'adapte au niveau sélectionné.
+    id: 'educmaster-import',
+    label: 'Importation Educmaster',
+    href: '/app/exams/educmaster-import',
+    icon: FileSpreadsheet
   },
   {
     // ⭐ 2026-09-30 — Tableau d'honneur / Distinctions (par niveau scolaire)

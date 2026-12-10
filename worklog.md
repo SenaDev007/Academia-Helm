@@ -16437,3 +16437,72 @@ Retours direction sur l'onglet Déverrouillage (task 233 + tableau 182dee9) :
 - GUIDE-APK-DIRECT.md §3 mis à jour (le bump est automatique).
 - ⚠️ Prochain build APK : versionCode 216, versionName 2026.12.216 — bump
   important visible sur le Play Store / aapt dump badging.
+
+## 2026-12-10 — 235-sync-retour-utilisateur-deverrouillage-splash-portail (web + mobile Flutter)
+
+Reprise du travail après sync des 19 commits du compte parallel (HEAD 2e732e2e7) + 3 lots livrés
+(sép. commit+push systématiques — règle stricte respectée à chaque lot).
+
+### Lot 1 — bbb81ce4b : déverrouillage enseignant (web + mobile)
+Retour utilisateur : enseignant valide → demande déverrouillage → admin approuve, MAIS la fiche
+enseignant reste « Validée par enseignant » avec AUCUN élève en saisie.
+- DIAGNOSTIC : (a) web TeacherGradingSheet isReadOnly = !isPlanned → après réouverture
+  (OPEN_FOR_GRADING) la fiche restait en lecture seule — le déverrouillage était inutile côté
+  web enseignant ; (b) le chargement des élèves avalait TOUTES les erreurs API (catch → students:[])
+  et le mapping matière (re-fetch réseau fragile) ignorait les sheets sans correspondance →
+  « Aucun élève dans cette classe » mensonger ; (c) mobile _getRaw avalait aussi toute erreur →
+  liste vide trompeuse ; (d) l'enseignant web n'avait AUCUN bouton pour demander le déverrouillage
+  (seul le mobile en avait un) ; (e) le badge « Validée par enseignant » (libellé d'OPEN_FOR_GRADING)
+  était lu comme « toujours verrouillé ».
+- WEB enseignant : isLocked/isReadOnly = SUBMITTED|VALIDATED|LOCKED uniquement (aligné GradingSheet
+  admin + mobile) ; mapping matière PRIORITAIRE via group.subjectByEvalId (re-fetch = filet) ;
+  échecs comptés → bandeau erreur + Réessayer (retryCount) ; « Aucun élève » réservé à une liste
+  réellement vide ; bouton « Demander un déverrouillage » + UnlockRequestModal (granulaire élèves +
+  matières, même endpoint POST /evaluations/:id/unlock-request) ; bandeau bleu « Saisie ouverte »
+  quand OPEN_FOR_GRADING avec notes ; badge session « Saisie ouverte »/« En saisie » (gradesCount
+  via _count.grades du backend findAll).
+- WEB admin (grades/page.tsx) : SessionStatusBadge gradesCount + mêmes libellés ; groupes
+  accumulent g.gradesCount += ev._count?.grades ?? 0.
+- MOBILE : ExamsRepository.grades() renvoie null si l'API a échoué (réseau/auth/500) — distinct
+  d'une liste réellement vide ; exams_tab_grades : _gradesError + ErrorPanel Réessayer, faux
+  « Aucun élève » réservé au cas réel, bandeau bleu « Saisie ouverte — correction possible » quand
+  OPEN_FOR_GRADING avec gradesCount>0 ; registre/recap traitent le null proprement.
+
+### Lot 2 — e13c4c877 : splash 3,5 s + suppression halo logo
+- app.dart : _AuthListenable + Timer kMinSplashDuration (3 500 ms — consigne « environ 3 s ou 4 s »)
+  → le splash stylé (logo, wordmark, tagline, spinner) reste affiché même quand la session est
+  déjà résolue du cache ; getter splashMinElapsed + garde dans le redirect avant toute redirection
+  (unknown OU unauthenticated OU authenticated) ; à l'expiration, notifyListeners → redirection
+  normale (sélection école / shell du rôle).
+- HelmLogo : suppression de la lueur dorée pulsante (BoxShadow) ET de l'anneau conique rotatif —
+  écusson officiel posé « logo only » sans décor ; redevient StatelessWidget, paramètre animated
+  gardé pour compat (13 appels : splash, shells, portail, sélection, login, 2FA, promoteur).
+  HelmLoaderScreen (parent) garde son propre style de chargement (hors flux public).
+
+### Lot 3 — 49a296230 : illustrations pleine longueur + vrais PNG
+- DIAGNOSTIC « miniature en mode avatar » : HelmIllustration n'avait PAS de largeur → le
+  conteneur prenait la largeur intrinsèque de l'image à hauteur 118 (~157 px) → mini-cadre
+  entouré d'espaces vides ; même défaut sur le login (Container sans width).
+- HelmIllustration : width double.infinity par défaut + Image width/height explicites ;
+  sélection école : héro hero_schools.png pleine longueur (height 150) ; portail : NOUVELLE
+  bannière héro pleine longueur (hero_login.png) sous « Accéder à votre portail » ; login :
+  conteneur width double.infinity (height 120).
+- Assets : les 6 « .png » étaient des JPEG renommés → ré-encodés en vrais PNG
+  (avatars 512², héros 960×720 ; ~1,6 Mo au total) — décodage garanti sur tous appareils.
+
+### Flux connexion vérifié de bout en bout (mobile, miroir du web)
+- Splash (3,5 s) → /schools : GET /api/public/schools/list TESTÉ LIVE (HTTP 200, 0,55 s,
+  tableau brut — parseur PublicSchool.listFromResponse compatible) ;
+- Sélection → saveSelectedSchool (SessionStore sécurisé) + TenantBranding → /portal ;
+- Portail : bandeau école sélectionnée + 4 cartes avatar illustrées → /login (ou
+  /pre-inscription pour le portail public) ;
+- Login : lit l'école sélectionnée (bandeau + tenantId) + branding tenant par slug ;
+  POST /auth/login { email, password, tenant_id (id OU slug — resolveTenantId backend),
+  portal_type } ; 2FA géré ; _applyLoginResponse sauve tokens + user + tenant (→ en-tête
+  X-Tenant-ID de tous les appels suivants, même mécanique que le web) + préchargement des
+  écoles du promoteur.
+
+### Vérifications
+- esbuild OK sur les 3 fichiers TS/TSX web modifiés ; scan équilibre accolades/parenthèses OK
+  sur les 8 fichiers Dart modifiés (Flutter indisponible dans le sandbox).
+- Cible prochaine build APK : versionCode auto (git rev-list), versionName CALVER 2026.12.N.

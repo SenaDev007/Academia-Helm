@@ -13,7 +13,8 @@ if (localPropertiesFile.exists()) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// VERSION — source de vérité : pubspec.yaml (version: 1.0.7+14)
+// VERSION — source de vérité : pubspec.yaml (actuellement 1.0.17+24
+// → versionCode 24 / versionName 1.0.17).
 // Valeurs de repli alignées sur le ticket Play Store :
 //   « Le code de version 13 a déjà été utilisé » → prochaine livraison ≥ 14.
 // ═══════════════════════════════════════════════════════════════════════════
@@ -50,7 +51,10 @@ android {
     // Package définitif Play Store — DOIT rester identique à la version
     // Capacitor pour remplacer l'app existante sur le même listing.
     namespace "com.yehiortech.academiahelm"
-    compileSdk 35
+    // 36 : exigé par les plugins récents (flutter_plugin_android_lifecycle,
+    // image_picker_android, path_provider, shared_preferences, sqflite,
+    // url_launcher) ET exigence Play Store : targetSdk ≥ 36 depuis août 2026.
+    compileSdk 36
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_11
@@ -67,7 +71,9 @@ android {
         // (variables.gradle). Ne PAS augmenter : les utilisateurs déjà
         // installés doivent pouvoir mettre à jour l'app sur le Play Store.
         minSdk 23
-        targetSdk 35
+        // targetSdk 36 : exigence Play Store depuis août 2026 (Android 16).
+        // compileSdk 36 ci-dessus aligne aussi les 6 plugins récents.
+        targetSdk 36
         versionCode flutterVersionCode.toInteger()
         versionName flutterVersionName
     }

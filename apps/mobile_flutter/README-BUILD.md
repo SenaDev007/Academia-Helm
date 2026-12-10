@@ -13,7 +13,7 @@ en conformité stricte avec `apps/web-app`.
 | Alias du keystore | `academiahelm` |
 | Fichier de signature | `android/keystore.properties` + `android/app/academia-helm-release.keystore` |
 | `minSdk` | **23** (valeur historique Capacitor — ne pas augmenter) |
-| `targetSdk` / `compileSdk` | 35 |
+| `targetSdk` / `compileSdk` | **36** — exigé par les plugins récents ET par le Play Store (targetSdk ≥ 36 depuis août 2026 ; il faut donc le paquet « SDK Platform 36 » dans le SDK Manager) |
 | Version actuelle | celle de `pubspec.yaml` (ex. `version: 1.0.17+24` → versionCode 24 / versionName 1.0.17) |
 
 > Le Play Store a refusé le versionCode 13 (« Le code de version 13 a déjà
@@ -27,6 +27,7 @@ en conformité stricte avec `apps/web-app`.
 
 | Outil | Version |
 |---|---|
+| SDK Flutter / Dart | Flutter stable récent (validé avec **3.50.2 / Dart 3.14.2**) — Dart ≥ **3.12** exigé (pdf 3.13.x). Sinon : `flutter upgrade` |
 | Gradle (wrapper) | **8.14.3** — minimum exigé par les Flutter récents : 8.14.0 |
 | Android Gradle Plugin (AGP) | **8.11.1** (dernière combinaison validée avec KGP 2.2.20) |
 | Kotlin Gradle Plugin | **2.2.20** |
@@ -35,6 +36,11 @@ en conformité stricte avec `apps/web-app`.
 > Ces versions sont fixées dans `android/gradle/wrapper/gradle-wrapper.properties`
 > et `android/settings.gradle`. Ne pas descendre en dessous des minimums,
 > sinon le build échoue (« Gradle version lower than Flutter's minimum »).
+
+> Les avertissements « support for Gradle/AGP/Kotlin … will soon be dropped »
+> (suggestion Gradle ≥ 9.1.0 / AGP ≥ 9.0.1 / Kotlin ≥ 2.3.20) sont
+> **informatifs et non bloquants** avec la chaîne ci-dessus — ne pas y toucher
+> tant que le build passe.
 
 ## Mise en place (Windows, une seule fois)
 

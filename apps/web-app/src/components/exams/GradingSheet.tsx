@@ -2698,7 +2698,7 @@ function StudentNameCell({
       <button
         type="button"
         onClick={() => onEdit(row)}
-        title={isEN ? 'Correct pupil name' : 'Corriger le nom / prénom'}
+        title={isEN ? 'Edit pupil record (name, gender, parent phone)' : 'Corriger la fiche (nom, sexe, téléphone parent)'}
         className="inline-flex items-center justify-center p-0.5 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-100 transition-colors shrink-0"
       >
         <Pencil className="w-3 h-3" />
@@ -2707,15 +2707,36 @@ function StudentNameCell({
   );
 }
 
-// ─── Modal de correction Nom / Prénom (2026-11-20) ───────────────────────────
+// ─── Modal de correction fiche élève (2026-11-20) — Nom/Prénom + Sexe +
+//     Téléphone du parent (2026-12-11, demande promoteur) ────────────────────
+
+/** Responsable (parent/tuteur) affiché dans le modal de correction fiche. */
+interface GuardianRow {
+  guardianId: string;
+  name: string;
+  relationship: string;
+  phone: string;
+  isPrimary: boolean;
+}
+
+/** Normalise un sexe stocké en base vers 'M' | 'F' | '' (non renseigné). */
+function normalizeGender(raw: unknown): 'M' | 'F' | '' {
+  const g = String(raw ?? '').trim().toUpperCase();
+  if (g.startsWith('M') || g === 'MALE' || g === 'MASCULIN' || g === 'GARCON' || g === 'GARÇON') return 'M';
+  if (g.startsWith('F') || g === 'FEMALE' || g === 'FEMININ' || g === 'FÉMININ' || g === 'FILLE') return 'F';
+  return '';
+}
 
 /**
  * ⭐ Demande promoteur : pendant la saisie des notes on constate des erreurs
  * de noms/prénoms. Ce modal permet de corriger DIRECTEMENT depuis la fiche :
  *   1. GET /students/:id → valeurs exactes firstName/lastName (on ne devine
- *      PAS le découpage du nom complet affiché)
- *   2. PUT /students/:id { firstName, lastName } → persisté en base
- *   3. Le nom est recalculé PARTOUT en direct depuis Student.firstName/
+ *      PAS le découpage du nom complet affiché) + sexe + responsables
+ *   2. PUT /students/:id { firstName, lastName, gender? } → persisté en base
+ *   3. PUT /students/:id/guardians/:guardianId { phone } pour chaque
+ *      responsable dont le téléphone a changé (2026-12-11 : « modifier
+ *      également le sexe et le numéro de téléphone du parent »)
+ *   4. Le nom est recalculé PARTOUT en direct depuis Student.firstName/
  *      lastName (fiches de saisie, registre des notes, bulletins, finance,
  *      exports…) — une seule écriture, propagation système complète.
  */
@@ -2730,6 +2751,12 @@ function StudentNameEditModal({
   const isEN = language === 'EN';
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
+  // ⭐ 2026-12-11 — Sexe ('' = non renseigné) + téléphones des responsables
+  //    (parents/tuteurs) éditables depuis le modal (demande promoteur :
+  //    « modifier également le sexe et le numéro de téléphone du parent »).
+  const [gender, setGender] = useState<'M' | 'F' | ''>('');
+  const [guardians, setGuardians] = useState<GuardianRow[]>([]);
+  const [guardianPhones, setGuardianPhones] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -2748,6 +2775,28 @@ function StudentNameEditModal({
         if (cancelled) return;
         setFirstName(s?.firstName ?? '');
         setLastName(s?.lastName ?? '');
+        setGender(normalizeGender(s?.gender));
+        // Responsables renvoyés par findStudentById (include
+        // studentGuardians.guardian) — tri : primaire d'abord, puis nom.
+        const sgs: GuardianRow[] = Array.isArray(s?.studentGuardians)
+          ? (s.studentGuardians as any[])
+              .filter((sg) => sg?.guardian?.id)
+              .map((sg) => ({
+                guardianId: String(sg.guardian.id),
+                name: `${sg.guardian.firstName ?? ''} ${sg.guardian.lastName ?? ''}`.trim(),
+                relationship: String(sg.relationship ?? ''),
+                phone: String(sg.guardian.phone ?? ''),
+                isPrimary: sg.isPrimary === true,
+              }))
+              .sort((a, b) =>
+                (a.isPrimary === b.isPrimary)
+                  ? a.name.localeCompare(b.name, 'fr')
+                  : (a.isPrimary ? -1 : 1))
+          : [];
+        setGuardians(sgs);
+        const phones: Record<string, string> = {};
+        for (const sg of sgs) phones[sg.guardianId] = sg.phone;
+        setGuardianPhones(phones);
       } catch {
         if (!cancelled) setError(isEN ? 'Could not load the pupil record.' : "Impossible de charger la fiche de l'élève.");
       } finally {
@@ -2770,15 +2819,58 @@ function StudentNameEditModal({
     try {
       // ⭐ PUT /students/:id — persisté en base de données. Anti-IDOR côté
       //    serveur (scope rôles × pistes × niveaux) comme toute écriture élève.
-      await apiClient.put(`/students/${encodeURIComponent(student.studentId)}`, {
+      //    Le sexe n'est envoyé QUE s'il est défini (M/F) — l'absence de
+      //    valeur laisse le champ actuel inchangé (DTO @IsIn(['M','F'])).
+      const studentPayload: Record<string, string> = {
         firstName: fn,
         lastName: ln,
-      });
+      };
+      if (gender === 'M' || gender === 'F') studentPayload.gender = gender;
+      await apiClient.put(`/students/${encodeURIComponent(student.studentId)}`, studentPayload);
+
+      // ⭐ Téléphones des responsables : PUT /students/:id/guardians/:guardianId
+      //    uniquement pour les responsables dont le numéro a réellement changé.
+      const phoneErrors: string[] = [];
+      let changedPhones = 0;
+      for (const sg of guardians) {
+        const nextPhone = (guardianPhones[sg.guardianId] ?? '').trim();
+        if (nextPhone === sg.phone) continue; // inchangé → aucun appel
+        changedPhones += 1;
+        try {
+          await apiClient.put(
+            `/students/${encodeURIComponent(student.studentId)}/guardians/${encodeURIComponent(sg.guardianId)}`,
+            { phone: nextPhone },
+          );
+        } catch (err: any) {
+          const m = err?.response?.data?.message || err?.response?.data?.error;
+          phoneErrors.push(
+            `${sg.name || (isEN ? 'Guardian' : 'Responsable')} : ${
+              Array.isArray(m) ? m.join(' • ') : (typeof m === 'string' && m) || (isEN ? 'failed' : 'échec')
+            }`,
+          );
+        }
+      }
+
       // Format d'affichage de la fiche de saisie : « NOM Prénom »
       // (grades.service.ts : `${lastName} ${firstName}`.trim()).
       onSaved(student.studentId, `${ln} ${fn}`.trim());
-      toastSuccess(isEN ? 'Pupil name updated — effective everywhere.' : "Nom de l'élève mis à jour — effectif partout.");
-      onClose();
+      if (phoneErrors.length > 0) {
+        // La fiche élève est enregistrée ; seuls certains téléphones ont
+        // échoué — on affiche le détail plutôt qu'un faux succès.
+        setError(
+          (isEN
+            ? 'Pupil record saved, but some guardian phones failed: '
+            : "Fiche élève enregistrée, mais certains téléphones ont échoué : ") + phoneErrors.join(' • '),
+        );
+        toastSuccess(isEN ? 'Name saved — check guardian phones.' : 'Nom enregistré — vérifiez les téléphones parents.');
+      } else {
+        toastSuccess(
+          isEN
+            ? `Pupil record updated — effective everywhere.${changedPhones > 0 ? ` ${changedPhones} guardian phone(s) saved.` : ''}`
+            : `Fiche de l'élève mise à jour — effectif partout.${changedPhones > 0 ? ` ${changedPhones} téléphone(s) parent enregistré(s).` : ''}`,
+        );
+        onClose();
+      }
     } catch (err: any) {
       const backendMsg = err?.response?.data?.message || err?.response?.data?.error;
       setError(
@@ -2803,7 +2895,7 @@ function StudentNameEditModal({
           <div>
             <h3 className="text-lg font-bold flex items-center gap-2">
               <Pencil className="w-5 h-5" />
-              {isEN ? 'Correct Pupil Name' : 'Corriger Nom / Prénom'}
+              {isEN ? 'Edit Pupil Record' : 'Corriger la fiche élève'}
             </h3>
             <p className="text-xs text-blue-100 mt-0.5">
               {student.studentName}
@@ -2858,6 +2950,52 @@ function StudentNameEditModal({
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-slate-50"
                 />
               </div>
+              {/* ⭐ 2026-12-11 — Sexe (M/F) — même convention que le module
+                  Élèves (AdmissionForm : options M/F). '' = non renseigné. */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  {isEN ? 'Gender' : 'Sexe'}
+                </label>
+                <select
+                  value={gender}
+                  onChange={(e) => setGender(e.target.value === 'M' ? 'M' : e.target.value === 'F' ? 'F' : '')}
+                  disabled={saving}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-slate-50"
+                >
+                  <option value="">{isEN ? 'Not specified' : 'Non renseigné'}</option>
+                  <option value="M">{isEN ? 'Boy (M)' : 'Masculin (M)'}</option>
+                  <option value="F">{isEN ? 'Girl (F)' : 'Féminin (F)'}</option>
+                </select>
+              </div>
+              {/* ⭐ 2026-12-11 — Téléphone(s) du/des parent(s) — un champ par
+                  responsable (primaire en premier). Ne consomme le réseau que
+                  pour les numéros réellement modifiés. */}
+              {guardians.length > 0 && (
+                <div className="border border-slate-200 rounded-lg p-3 space-y-3 bg-slate-50/60">
+                  <p className="text-xs font-semibold text-slate-600">
+                    {isEN ? 'Parent / guardian phone' : 'Téléphone du parent'}
+                  </p>
+                  {guardians.map((sg) => (
+                    <div key={sg.guardianId}>
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                        {sg.name || (isEN ? 'Guardian' : 'Responsable')}
+                        {sg.relationship ? ` · ${sg.relationship}` : ''}
+                        {sg.isPrimary ? (isEN ? ' · primary' : ' · principal') : ''}
+                      </label>
+                      <input
+                        type="tel"
+                        inputMode="tel"
+                        value={guardianPhones[sg.guardianId] ?? ''}
+                        onChange={(e) =>
+                          setGuardianPhones((prev) => ({ ...prev, [sg.guardianId]: e.target.value }))}
+                        placeholder={isEN ? 'e.g. +229 97 00 00 00' : 'ex. +229 97 00 00 00'}
+                        disabled={saving}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-slate-50"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
             </>
           )}
 

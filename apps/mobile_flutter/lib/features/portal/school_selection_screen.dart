@@ -94,6 +94,15 @@ class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
       if (!mounted) return;
       setState(() {
         _schools = all;
+        // ⭐ FIX RACINE « les écoles ne chargent jamais » (2026-12-11) :
+        //    _loading était passé à true au démarrage du fetch mais JAMAIS
+        //    remis à false (ni en succès, ni en échec) depuis la création de
+        //    l'écran (git log -S "_loading = false" = vide). Résultat : même
+        //    quand l'API répondait parfaitement, _buildBody rendait les 5
+        //    ShimmerBox à l'infini — les panneaux d'erreur et d'effectif
+        //    vide étaient inatteignables. C'est LA cause du « chargement en
+        //    boucle sans cesse » observé sur appareil réel et Play Store.
+        _loading = false;
         _statusMessage = null;
       });
     } on ApiException catch (e) {
@@ -116,6 +125,9 @@ class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
     }
     setState(() {
       _failed = true;
+      // ⭐ FIX RACINE (même lot) : sans _loading=false, le panneau d'erreur
+      //    n'était JAMAIS affiché — l'écran restait sur les skeletons.
+      _loading = false;
       _errorMessage = message;
       _statusMessage = null;
     });

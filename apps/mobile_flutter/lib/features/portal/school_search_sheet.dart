@@ -62,17 +62,25 @@ class _SchoolSearchSheetState extends ConsumerState<SchoolSearchSheet> {
       final List<PublicSchool> all =
           await ref.read(publicSchoolsRepositoryProvider).fetch();
       if (!mounted) return;
-      setState(() => _schools = all);
+      setState(() {
+        _schools = all;
+        // ⭐ FIX RACINE « les écoles ne chargent jamais » (2026-12-11) —
+        //    même bug que school_selection_screen : _loading jamais remis à
+        //    false → skeletons infinis même en cas de succès.
+        _loading = false;
+      });
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
         _failed = true;
+        _loading = false;
         _errorMessage = e.message;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _failed = true;
+        _loading = false;
         _errorMessage = 'Erreur de connexion au serveur. Cliquez sur Réessayer.';
       });
     }

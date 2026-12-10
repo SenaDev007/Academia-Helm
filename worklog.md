@@ -17099,3 +17099,44 @@ Stage Summary:
 - Suivis : CRUD cantine/shop mobile, pipeline embauche mobile, suite fiscale
   CNSS mobile, périodes/WhatsApp/SMTP mobile, Connect (pièces jointes,
   création conv, WebSocket), class_students vide (teacher-portal autonome).
+
+---
+Task ID: 245-cause-racine-reelle-ecoles-mobile-loading-state (mobile)
+Agent: main
+Date: 2026-12-11
+Task: Le promoteur a testé un APK RÉEL construit depuis 84668d10f (contenant
+PublicSchoolsRepository + retries + warmup) : les écoles ne chargent TOUJOURS
+pas, en boucle sans cesse, sur appareil réel. L'hypothèse « APK jamais publié »
+est donc INVALIDÉE — recherche de la cause racine côté client uniquement.
+
+Work Log:
+1. CAUSE RACINE TROUVÉE (déterministe, indépendante du réseau) :
+   school_selection_screen.dart — `bool _loading = true` (init + fetch) et
+   AUCUN `_loading = false` dans TOUT le fichier, ni en succès ni en échec
+   (git log -S "_loading = false" sur l'historique complet du fichier = VIDE).
+   → _buildBody : `if (_loading) return 5×ShimmerBox` — les skeletons
+   s'affichent À L'INFINI même quand l'API répond parfaitement (la liste
+   _schools était bien remplie) ; les branches `_failed` (panneau Réessayer)
+   et `results.isEmpty` étaient INATTEIGNABLES. L'écran était cassé DEPUIS SA
+   CRÉATION — c'est pourquoi les utilisateurs du Play Store (tous builds)
+   rencontraient le bug, quel que soit l'état du backend.
+2. Même bug exact dans school_search_sheet.dart (créé f32b6353a) — corrigé
+   pareil (succès + les 2 chemins d'échec).
+3. Scan automatique anti-pattern (scripts/scan_loading_states.py, validé sur
+   HEAD : trouve exactement les 2 fichiers cassés) sur les 205 fichiers Dart :
+   AUCUN autre écran affecté.
+4. Les correctifs réseau du lot 244 (connectTimeout par tentative, auto-retry,
+   erreur explicite) restent utiles (cold start Railway) mais étaient
+   secondaires : la page ne sortait JAMAIS de son état de chargement, même
+   avec une réponse 200 en 0,5 s.
+5. Version mobile 1.0.27+34 (APK à reconstruire — le fix se voit désormais à
+   chaque ouverture de la page école, réseau sain requis comme avant).
+
+Stage Summary:
+- 2 fichiers corrigés (school_selection_screen, school_search_sheet) :
+  _loading=false en succès ET en échec — la page école affiche enfin la liste
+  réelle des écoles, le panneau d'erreur en cas de panne, l'état vide sinon.
+- Scan complet : zéro autre occurrence de l'anti-pattern dans l'app.
+- Leçon : la page « attendait » un réseau parfait ET un reset d'état qui
+  n'existait pas — d'où « en boucle sans cesse » quelle que soit la qualité
+  du réseau ou du backend.

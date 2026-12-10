@@ -9,6 +9,7 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/auth/role_portal_map.dart';
 import '../../core/theme/helm_palette.dart';
 import '../widgets/helm_widgets.dart';
+import '../widgets/otp_boxes.dart';
 
 /// Feuille « Mon profil » — transposée du `ProfileDialog` web :
 ///   GET    /users/me/profile   → profil (photo, téléphone, avatar RH)
@@ -47,6 +48,20 @@ class _ProfileSheetState extends ConsumerState<_ProfileSheet> {
   final TextEditingController _pwd2Ctrl = TextEditingController();
   String? _pwdEmail;
   bool _otpSent = false;
+  bool _obscurePwd = true;
+  bool _obscurePwd2 = true;
+
+  // Force du nouveau mot de passe (0-4) — mêmes critères que le backend
+  // (8 caractères, majuscule, chiffre, caractère spécial).
+  int get _pwdStrength {
+    final String p = _pwdCtrl.text;
+    int s = 0;
+    if (p.length >= 8) s++;
+    if (RegExp(r'[A-Z]').hasMatch(p)) s++;
+    if (RegExp(r'\d').hasMatch(p)) s++;
+    if (RegExp(r'[^A-Za-z0-9]').hasMatch(p)) s++;
+    return s;
+  }
 
   @override
   void initState() {
@@ -395,37 +410,119 @@ class _ProfileSheetState extends ConsumerState<_ProfileSheet> {
                             ),
                             if (_otpSent) ...<Widget>[
                               const SizedBox(height: 12),
-                              TextField(
-                                controller: _codeCtrl,
-                                keyboardType: TextInputType.number,
-                                maxLength: 6,
-                                decoration: const InputDecoration(
-                                  labelText: 'Code reçu par e-mail',
-                                  counterText: '',
-                                  prefixIcon: Icon(Icons.pin, size: 18),
+                              const Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  'Code reçu par e-mail',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: HelmPalette.graphite700,
+                                  ),
                                 ),
                               ),
-                              const SizedBox(height: 10),
+                              const SizedBox(height: 6),
+                              // ⭐ OTP 6 cases séparées — même ergonomie que
+                              //    le mot de passe oublié et la 2FA.
+                              OtpCodeBoxes(
+                                controller: _codeCtrl,
+                                enabled: !_changingPassword,
+                                autofocus: false,
+                              ),
+                              const SizedBox(height: 12),
                               TextField(
                                 controller: _pwdCtrl,
-                                obscureText: true,
-                                decoration: const InputDecoration(
+                                obscureText: _obscurePwd,
+                                onChanged: (_) => setState(() {}),
+                                decoration: InputDecoration(
                                   labelText: 'Nouveau mot de passe',
-                                  prefixIcon: Icon(Icons.lock_outline, size: 18),
+                                  prefixIcon: const Icon(Icons.lock_outline,
+                                      size: 18),
+                                  suffixIcon: IconButton(
+                                    onPressed: () => setState(
+                                        () => _obscurePwd = !_obscurePwd),
+                                    icon: Icon(
+                                      _obscurePwd
+                                          ? Icons.visibility_off_outlined
+                                          : Icons.visibility_outlined,
+                                      size: 18,
+                                    ),
+                                  ),
                                 ),
                               ),
+                              // Jauge de force — critères backend en direct.
+                              if (_pwdCtrl.text.isNotEmpty) ...<Widget>[
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(4),
+                                        child: LinearProgressIndicator(
+                                          value: _pwdStrength / 4,
+                                          minHeight: 5,
+                                          backgroundColor: HelmPalette.mist,
+                                          valueColor:
+                                              AlwaysStoppedAnimation<Color>(
+                                            _pwdStrength <= 1
+                                                ? HelmPalette.crimson500
+                                                : _pwdStrength == 2
+                                                    ? HelmPalette.amber
+                                                    : _pwdStrength == 3
+                                                        ? HelmPalette.goldSite
+                                                        : HelmPalette.emerald,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      _pwdStrength <= 1
+                                          ? 'Faible'
+                                          : _pwdStrength == 2
+                                              ? 'Moyen'
+                                              : _pwdStrength == 3
+                                                  ? 'Bon'
+                                                  : 'Excellent',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: _pwdStrength <= 1
+                                            ? HelmPalette.crimson500
+                                            : _pwdStrength == 2
+                                                ? HelmPalette.amber
+                                                : _pwdStrength == 3
+                                                    ? HelmPalette.goldSite
+                                                    : HelmPalette.emerald,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                               const SizedBox(height: 10),
                               TextField(
                                 controller: _pwd2Ctrl,
-                                obscureText: true,
-                                decoration: const InputDecoration(
-                                  labelText: 'Confirmer le nouveau mot de passe',
-                                  prefixIcon: Icon(Icons.lock, size: 18),
+                                obscureText: _obscurePwd2,
+                                decoration: InputDecoration(
+                                  labelText:
+                                      'Confirmer le nouveau mot de passe',
+                                  prefixIcon: const Icon(Icons.lock, size: 18),
+                                  suffixIcon: IconButton(
+                                    onPressed: () => setState(
+                                        () => _obscurePwd2 = !_obscurePwd2),
+                                    icon: Icon(
+                                      _obscurePwd2
+                                          ? Icons.visibility_off_outlined
+                                          : Icons.visibility_outlined,
+                                      size: 18,
+                                    ),
+                                  ),
                                 ),
                               ),
                               const SizedBox(height: 12),
                               GradientButton(
-                                label: 'Enregistrer le nouveau mot de passe',
+                                label:
+                                    'Enregistrer le nouveau mot de passe',
                                 icon: Icons.check_circle_outline,
                                 loading: _changingPassword,
                                 onPressed: _confirmPassword,

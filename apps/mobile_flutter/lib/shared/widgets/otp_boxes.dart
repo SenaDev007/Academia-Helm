@@ -47,10 +47,24 @@ class _OtpCodeBoxesState extends State<OtpCodeBoxes> {
     for (int i = 0; i < widget.boxCount && i < initial.length; i++) {
       _boxCtrls[i].text = initial[i];
     }
+    // ⭐ Synchronisation inverse : si le code externe est modifié/vidé de
+    //    l'extérieur (ex. clear() après un succès), les cases suivent.
+    widget.controller.addListener(_onExternalChange);
+  }
+
+  void _onExternalChange() {
+    final String external = widget.controller.text.replaceAll(RegExp(r'\D'), '');
+    final String current = _boxCtrls.map((TextEditingController c) => c.text).join();
+    if (external == current) return;
+    for (int i = 0; i < widget.boxCount; i++) {
+      _boxCtrls[i].text = i < external.length ? external[i] : '';
+    }
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    widget.controller.removeListener(_onExternalChange);
     for (final TextEditingController c in _boxCtrls) {
       c.dispose();
     }

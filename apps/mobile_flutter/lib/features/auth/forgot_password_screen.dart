@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,28 +9,64 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/constants/api_constants.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
+import '../../shared/widgets/otp_boxes.dart';
 
 /// Réinitialisation de mot de passe — 3 étapes identiques au web :
 ///  1) email → envoi d'un code OTP (expire 10 min) ;
-///  2) saisie du code à 6 chiffres ;
-///  3) nouveau mot de passe (min 8, majuscule, chiffre, caractère spécial).
+///  2) saisie du code à 6 chiffres (6 cases séparées + renvoi 60 s) ;
+///  3) nouveau mot de passe (min 8, majuscule, chiffre, caractère spécial —
+///     jauge de force en direct).
+///
+/// ⭐ Design 2026-12-10 : héro dégradé navy avec illustration éducative pleine
+/// longueur (même charte que la page de connexion), indicateur d'étapes,
+/// OTP en 6 cases et retours d'erreur illustrés — professionnelle de bout en
+/// bout.
 class ForgotPasswordScreen extends ConsumerStatefulWidget {
   const ForgotPasswordScreen({super.key});
 
   @override
-  ConsumerState<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
+  ConsumerState<ForgotPasswordScreen> createState() =>
+      _ForgotPasswordScreenState();
 }
 
 class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
   int _step = 1;
   bool _loading = false;
+  bool _resending = false;
+  bool _obscure1 = true;
+  bool _obscure2 = true;
   String? _error;
   String? _info;
+  int _resendCountdown = 0;
+  Timer? _resendTimer;
 
   final TextEditingController _email = TextEditingController();
   final TextEditingController _code = TextEditingController();
   final TextEditingController _password = TextEditingController();
   final TextEditingController _confirm = TextEditingController();
+
+  @override
+  void dispose() {
+    _resendTimer?.cancel();
+    _email.dispose();
+    _code.dispose();
+    _password.dispose();
+    _confirm.dispose();
+    super.dispose();
+  }
+
+  void _startResendCountdown() {
+    _resendTimer?.cancel();
+    setState(() => _resendCountdown = 60);
+    _resendTimer = Timer.periodic(const Duration(seconds: 1), (Timer t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      setState(() => _resendCountdown = _resendCountdown - 1);
+      if (_resendCountdown <= 0) t.cancel();
+    });
+  }
 
   Future<void> _run(Future<void> Function() action) async {
     setState(() {
@@ -41,14 +79,16 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
     } on ApiException catch (e) {
       setState(() => _error = e.message);
     } catch (_) {
-      setState(() => _error = 'Erreur de connexion au serveur. Veuillez réessayer.');
+      setState(() =>
+          _error = 'Erreur de connexion au serveur. Veuillez réessayer.');
     }
     if (mounted) setState(() => _loading = false);
   }
 
-  void _sendEmail() {
+  void _sendEmail({bool resend = false}) {
     final String email = _email.text.trim();
-    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+    if (!resend &&
+        !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
       setState(() => _error = "Format d'email invalide.");
       return;
     }
@@ -59,8 +99,10 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
           );
       setState(() {
         _step = 2;
-        _info = 'Un code à 6 chiffres a été envoyé à $email. Il expire dans 10 minutes.';
+        _info = 'Un code à 6 chiffres a été envoyé à $email. '
+            'Il expire dans 10 minutes.';
       });
+      _startResendCountdown();
     });
   }
 
@@ -107,6 +149,17 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
     });
   }
 
+  // ── Force du mot de passe (0-4) — critères du backend ──
+  int get _strength {
+    final String p = _password.text;
+    int s = 0;
+    if (p.length >= 8) s++;
+    if (RegExp(r'[A-Z]').hasMatch(p)) s++;
+    if (RegExp(r'\d').hasMatch(p)) s++;
+    if (RegExp(r'[^A-Za-z0-9]').hasMatch(p)) s++;
+    return s;
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -118,29 +171,125 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                IconButton(
-                  onPressed: () => context.go('/login'),
-                  icon: const Icon(Icons.arrow_back, size: 20),
-                  color: HelmPalette.graphite700,
+                // ── En-tête ──
+                Row(
+                  children: <Widget>[
+                    IconButton(
+                      onPressed: () => context.go('/login'),
+                      icon: const Icon(Icons.arrow_back, size: 20),
+                      color: HelmPalette.graphite700,
+                    ),
+                    const Spacer(),
+                    const HelmLogo(size: 34),
+                    const SizedBox(width: 10),
+                    RichText(
+                      textScaler: const TextScaler.linear(0.85),
+                      text: const TextSpan(
+                        children: <InlineSpan>[
+                          TextSpan(
+                            text: 'Academia ',
+                            style: TextStyle(
+                              color: Color(0xBF0F172A),
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15,
+                            ),
+                          ),
+                          TextSpan(
+                            text: 'Helm',
+                            style: TextStyle(
+                              color: HelmPalette.gold600,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 4),
-                const Text(
-                  'Mot de passe oublié',
-                  style: TextStyle(
-                    fontSize: 21,
-                    fontWeight: FontWeight.w800,
-                    color: HelmPalette.navy900,
+                const SizedBox(height: 14),
+
+                // ── Héro : illustration éducative pleine longueur ──
+                FadeSlideIn(
+                  delay: const Duration(milliseconds: 40),
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      gradient: HelmPalette.heroCardGradient,
+                      borderRadius: BorderRadius.circular(18),
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: HelmPalette.navySite.withValues(alpha: 0.30),
+                          blurRadius: 22,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            PortalAvatar(
+                              asset:
+                                  'assets/illustrations/avatar_portail_ecole.png',
+                              size: 52,
+                              radius: 14,
+                            ),
+                            const SizedBox(width: 14),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    'Mot de passe oublié',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 16.5,
+                                      fontWeight: FontWeight.w800,
+                                      height: 1.2,
+                                    ),
+                                  ),
+                                  SizedBox(height: 4),
+                                  Text(
+                                    'Retrouvez l\'accès à votre espace en 3 étapes',
+                                    style: TextStyle(
+                                      color: Color(0xB8FFFFFF),
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
+                          height: 110,
+                          width: double.infinity,
+                          clipBehavior: Clip.antiAlias,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: HelmPalette.goldSite.withValues(alpha: 0.45),
+                              width: 1.2,
+                            ),
+                          ),
+                          child: Image.asset(
+                            'assets/illustrations/hero_login.png',
+                            width: double.infinity,
+                            fit: BoxFit.cover,
+                            filterQuality: FilterQuality.medium,
+                            semanticLabel:
+                                'Illustration de récupération d\'accès sécurisée',
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  'Suivez les trois étapes pour retrouver l\'accès à votre compte.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: HelmPalette.graphite500.withValues(alpha: 0.95),
-                  ),
-                ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 18),
 
                 // Indicateur d'étapes
                 Row(
@@ -161,7 +310,8 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: HelmPalette.navySite.withValues(alpha: 0.10)),
+                      border: Border.all(
+                          color: HelmPalette.navySite.withValues(alpha: 0.10)),
                       boxShadow: HelmPalette.cardShadow,
                     ),
                     child: Column(
@@ -175,7 +325,8 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                               color: HelmPalette.emerald.withValues(alpha: 0.08),
                               borderRadius: BorderRadius.circular(10),
                               border: Border.all(
-                                  color: HelmPalette.emerald.withValues(alpha: 0.3)),
+                                  color:
+                                      HelmPalette.emerald.withValues(alpha: 0.3)),
                             ),
                             child: Row(
                               children: <Widget>[
@@ -219,13 +370,59 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                                 fontWeight: FontWeight.w600,
                                 color: HelmPalette.graphite700),
                           ),
-                          const SizedBox(height: 6),
-                          _field(
+                          const SizedBox(height: 10),
+                          // ⭐ OTP 6 cases séparées (même ergonomie que le
+                          //    web) + validation auto à la 6e case.
+                          OtpCodeBoxes(
                             controller: _code,
-                            hint: '••••••',
-                            icon: Icons.pin_outlined,
-                            maxLength: 6,
-                            digitsOnly: true,
+                            enabled: !_loading,
+                            error: _error != null,
+                            onCompleted: (_) => _verifyOtp(),
+                          ),
+                          const SizedBox(height: 10),
+                          // Renvoi du code avec compte à rebours.
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: <Widget>[
+                              Text(
+                                _resendCountdown > 0
+                                    ? 'Code non reçu ? Nouvel envoi dans ${_resendCountdown}s'
+                                    : 'Code non reçu ?',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: HelmPalette.graphite500
+                                      .withValues(alpha: 0.9),
+                                ),
+                              ),
+                              if (_resendCountdown <= 0) ...<Widget>[
+                                const SizedBox(width: 4),
+                                TextButton(
+                                  onPressed: _resending
+                                      ? null
+                                      : () => _sendEmail(resend: true),
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 6),
+                                    minimumSize: const Size(40, 34),
+                                  ),
+                                  child: _resending
+                                      ? const SizedBox(
+                                          width: 14,
+                                          height: 14,
+                                          child: CircularProgressIndicator(
+                                              strokeWidth: 2),
+                                        )
+                                      : const Text(
+                                          'Renvoyer un code',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: HelmPalette.navy700,
+                                          ),
+                                        ),
+                                ),
+                              ],
+                            ],
                           ),
                         ] else ...<Widget>[
                           const Text(
@@ -240,8 +437,68 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                             controller: _password,
                             hint: 'Minimum 8 caractères, sécurisé',
                             icon: Icons.lock_outline,
-                            obscure: true,
+                            obscure: _obscure1,
+                            onChanged: (_) => setState(() {}),
+                            suffix: IconButton(
+                              onPressed: () =>
+                                  setState(() => _obscure1 = !_obscure1),
+                              icon: Icon(
+                                _obscure1
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                                size: 19,
+                                color: HelmPalette.graphite500,
+                              ),
+                            ),
                           ),
+                          // Jauge de force — 4 critères du backend.
+                          if (_password.text.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 8),
+                            Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(4),
+                                    child: LinearProgressIndicator(
+                                      value: _strength / 4,
+                                      minHeight: 5,
+                                      backgroundColor: HelmPalette.mist,
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        _strength <= 1
+                                            ? HelmPalette.crimson500
+                                            : _strength == 2
+                                                ? HelmPalette.amber
+                                                : _strength == 3
+                                                    ? HelmPalette.goldSite
+                                                    : HelmPalette.emerald,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  _strength <= 1
+                                      ? 'Faible'
+                                      : _strength == 2
+                                          ? 'Moyen'
+                                          : _strength == 3
+                                              ? 'Bon'
+                                              : 'Excellent',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: _strength <= 1
+                                        ? HelmPalette.crimson500
+                                        : _strength == 2
+                                            ? HelmPalette.amber
+                                            : _strength == 3
+                                                ? HelmPalette.goldSite
+                                                : HelmPalette.emerald,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                           const SizedBox(height: 12),
                           const Text(
                             'Confirmation',
@@ -255,17 +512,69 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                             controller: _confirm,
                             hint: 'Répétez le mot de passe',
                             icon: Icons.lock_reset_outlined,
-                            obscure: true,
+                            obscure: _obscure2,
+                            suffix: IconButton(
+                              onPressed: () =>
+                                  setState(() => _obscure2 = !_obscure2),
+                              icon: Icon(
+                                _obscure2
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                                size: 19,
+                                color: HelmPalette.graphite500,
+                              ),
+                            ),
                           ),
+                          if (_confirm.text.isNotEmpty &&
+                              _confirm.text != _password.text)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 6),
+                              child: Row(
+                                children: <Widget>[
+                                  Icon(Icons.info_outline,
+                                      size: 14,
+                                      color: HelmPalette.crimson500),
+                                  SizedBox(width: 5),
+                                  Text(
+                                    'Les mots de passe ne correspondent pas.',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: HelmPalette.crimson600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                         ],
                         if (_error != null) ...<Widget>[
                           const SizedBox(height: 12),
-                          Text(
-                            _error!,
-                            style: const TextStyle(
-                                fontSize: 12,
-                                color: HelmPalette.crimson600,
-                                height: 1.35),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(11),
+                            decoration: BoxDecoration(
+                              color:
+                                  HelmPalette.crimson500.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                  color: HelmPalette.crimson500
+                                      .withValues(alpha: 0.25)),
+                            ),
+                            child: Row(
+                              children: <Widget>[
+                                const Icon(Icons.error_outline,
+                                    color: HelmPalette.crimson500, size: 17),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _error!,
+                                    style: const TextStyle(
+                                        fontSize: 12,
+                                        color: HelmPalette.crimson600,
+                                        height: 1.35),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                         const SizedBox(height: 16),
@@ -276,14 +585,49 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                                   ? 'Vérifier le code'
                                   : 'Réinitialiser le mot de passe',
                           onPressed: _step == 1
-                              ? _sendEmail
+                              ? () => _sendEmail()
                               : _step == 2
                                   ? _verifyOtp
                                   : _resetPassword,
                           loading: _loading,
                           height: 50,
                         ),
+                        if (_step == 2) ...<Widget>[
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: TextButton(
+                              onPressed: _loading
+                                  ? null
+                                  : () => setState(() {
+                                        _step = 1;
+                                        _code.clear();
+                                        _info = null;
+                                        _error = null;
+                                      }),
+                              child: const Text(
+                                'Modifier mon adresse email',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: HelmPalette.graphite500,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Center(
+                  child: Text(
+                    'Code de vérification expirant sous 10 minutes — session sécurisée.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: HelmPalette.graphite500.withValues(alpha: 0.7),
                     ),
                   ),
                 ),
@@ -348,17 +692,21 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
     bool obscure = false,
     int? maxLength,
     bool digitsOnly = false,
+    Widget? suffix,
+    ValueChanged<String>? onChanged,
   }) {
     return TextField(
       controller: controller,
       obscureText: obscure,
       maxLength: maxLength,
+      onChanged: onChanged,
       keyboardType: textInputType ??
           (digitsOnly ? TextInputType.number : TextInputType.text),
       decoration: InputDecoration(
         hintText: hint,
         counterText: '',
         prefixIcon: Icon(icon, size: 19, color: HelmPalette.navySite),
+        suffixIcon: suffix,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: const BorderSide(color: HelmPalette.borderInput),
@@ -369,9 +717,11 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: HelmPalette.navySite, width: 1.7),
+          borderSide:
+              const BorderSide(color: HelmPalette.navySite, width: 1.7),
         ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       ),
     );
   }

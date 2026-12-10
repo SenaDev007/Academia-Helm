@@ -582,6 +582,28 @@ async function bootstrap() {
       logger.warn(`classes.mainTeacherId ensure warning: ${e.message}`);
     }
 
+    // ─── Ensure grades.absenceType (cas de maladie — lot 2026-12-10) ─────────
+    // ⭐ 2026-12-10 — FIX RÉGRESSION GÉNÉRALE « aucun élève dans la fiche de
+    //    saisie » : le service grades lit `absenceType` sur TOUTES les lectures
+    //    (fiche enseignant, batch registre/récap) ET écritures (bulkSave). La
+    //    migration 20261210080000_grade_absence_type n'a PAS pu être appliquée
+    //    manuellement depuis la sandbox (mot de passe Neon tourné) et le
+    //    Dockerfile ne lance pas `prisma migrate deploy` au boot → colonne
+    //    absente en prod → P2022 sur chaque fiche → 500 → « aucun élève ».
+    //    Garde de boot idempotent (même pattern que classes.mainTeacherId) :
+    //    la colonne est créée + backfillée automatiquement à chaque démarrage.
+    try {
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "grades" ADD COLUMN IF NOT EXISTS "absenceType" TEXT`,
+      );
+      await prisma.$executeRawUnsafe(
+        `UPDATE "grades" SET "absenceType" = 'ABSENT' WHERE "isAbsent" = true AND "absenceType" IS NULL`,
+      );
+      logger.log('grades.absenceType ensured (cas de maladie ABSENT/SICK — lot 2026-12-10)');
+    } catch (e: any) {
+      logger.warn(`grades.absenceType ensure warning: ${e.message}`);
+    }
+
     // ─── Ensure pedagogy + discipline + risk-score tables exist (idempotent) ──
     // These tables may not be created by prisma migrate deploy if migrations
     // weren't applied. CREATE TABLE IF NOT EXISTS is idempotent.

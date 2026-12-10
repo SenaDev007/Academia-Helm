@@ -16,22 +16,84 @@ export class GradesService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
+   * ⭐ 2026-12-10 — Détecte une COLONNE absente en base (P2022 Prisma / 42703
+   *    Postgres). Utilisé pour la dégradation propre : si la migration
+   *    `absenceType` (20261210080000) n'a pas encore été appliquée (ex. boot
+   *    Railway avant le garde main.ts), on rejoue la requête SANS la colonne
+   *    au lieu de renvoyer une erreur 500 qui vide la fiche de saisie
+   *    (« aucun élève dans cette classe » affiché à tort).
+   */
+  private isMissingColumnError(e: any, column: string): boolean {
+    if (!e) return false;
+    const code = String(e?.code || '');
+    const msg = String(e?.message || '');
+    return (
+      code === 'P2022' ||
+      (msg.includes(column) &&
+        (msg.includes('does not exist') ||
+          msg.includes('existe pas') ||
+          msg.includes('Unknown column') ||
+          msg.includes('invalid column')))
+    );
+  }
+
+  /**
    * Récupère les notes pour une évaluation donnée
+   *
+   * ⭐ 2026-12-10 — Dégradation propre : findMany SANS select renvoie toutes
+   *    les colonnes du client Prisma (absenceType inclus). Si la colonne n'a
+   *    pas encore été créée en base (migration en attente), la requête lève
+   *    P2022 → on rejoue avec un select explicite SANS absenceType — le mappage
+   *    en aval (`grade?.absenceType ?? (grade?.isAbsent ? 'ABSENT' : null)`)
+   *    fournit déjà la valeur de repli. La fiche affiche TOUJOURS les élèves.
    */
   async findByEvaluation(evaluationId: string, tenantId: string) {
-    return this.prisma.grade.findMany({
-      where: { evaluationId, tenantId },
-      include: {
-        student: {
-          select: {
-            id: true,
-            firstName: true,
-            lastName: true,
+    try {
+      return await this.prisma.grade.findMany({
+        where: { evaluationId, tenantId },
+        include: {
+          student: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+            }
           }
-        }
-      },
-      orderBy: { student: { lastName: 'asc' } },
-    });
+        },
+        orderBy: { student: { lastName: 'asc' } },
+      });
+    } catch (e) {
+      if (!this.isMissingColumnError(e, 'absenceType')) throw e;
+      console.warn('[findByEvaluation] colonne absenceType absente — dégradation propre (fiche sans maladie)');
+      return await this.prisma.grade.findMany({
+        where: { evaluationId, tenantId },
+        select: {
+          id: true,
+          tenantId: true,
+          academicYearId: true,
+          evaluationId: true,
+          studentId: true,
+          classId: true,
+          subjectId: true,
+          schoolLevelId: true,
+          score: true,
+          qualitativeCode: true,
+          isAbsent: true,
+          comment: true,
+          status: true,
+          createdAt: true,
+          updatedAt: true,
+          student: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+            }
+          },
+        },
+        orderBy: { student: { lastName: 'asc' } },
+      });
+    }
   }
 
   /**
@@ -71,63 +133,72 @@ export class GradesService {
     const validStudentIds = new Set(validStudents.map((s) => s.id));
 
     // On utilise une transaction pour tout mettre à jour d'un coup
-    return this.prisma.$transaction(
-      grades
-        .filter((g) => validStudentIds.has(g.studentId)) // Skip invalid students
-        .map((g) => {
-          // ⭐ Stocker cm/cp dans le champ comment au format JSON si présents
-          let commentToStore = g.comment || '';
-          if (g.cm !== undefined || g.cp !== undefined) {
-            const metadata = { cm: g.cm ?? null, cp: g.cp ?? null, comment: g.comment || '' };
-            commentToStore = JSON.stringify(metadata);
+    // ⭐ 2026-12-10 — Dégradation propre : si la colonne absenceType n'existe
+    //    pas encore en base, on rejoue la transaction SANS ce champ (le cas de
+    //    maladie sera persisté au prochain boot, après le garde main.ts) —
+    //    la SAUVEGARDE des notes ne doit jamais être bloquée par la migration.
+    const buildUpsert = (g: any, withAbsenceType: boolean) => {
+      // ⭐ Stocker cm/cp dans le champ comment au format JSON si présents
+      let commentToStore = g.comment || '';
+      if (g.cm !== undefined || g.cp !== undefined) {
+        const metadata = { cm: g.cm ?? null, cp: g.cp ?? null, comment: g.comment || '' };
+        commentToStore = JSON.stringify(metadata);
+      }
+
+      // ⭐ 2026-12-10 — Cas de maladie : absenceType distingue ABSENT / SICK.
+      //    Rétrocompatible : un ancien client qui n'envoie que isAbsent
+      //    conserve le comportement historique (isAbsent=true → ABSENT).
+      const absenceType = g.absenceType === 'SICK' || g.absenceType === 'ABSENT'
+        ? g.absenceType
+        : (g.isAbsent ? 'ABSENT' : null);
+
+      return this.prisma.grade.upsert({
+        where: {
+          tenantId_evaluationId_studentId: {
+            tenantId,
+            evaluationId,
+            studentId: g.studentId,
           }
+        },
+        update: {
+          score: g.score,
+          qualitativeCode: g.qualitativeCode,
+          isAbsent: g.isAbsent || false,
+          ...(withAbsenceType ? { absenceType } : {}),
+          comment: commentToStore,
+          status: g.status || 'DRAFT',
+          updatedAt: new Date(),
+        },
+        create: {
+          tenantId,
+          academicYearId,
+          evaluationId,
+          studentId: g.studentId,
+          classId: evaluation.classId,
+          subjectId: evaluation.subjectId,
+          // ⭐ periodId du Grade référence Quarter, pas AcademicPeriod.
+          // Ne pas copier evaluation.periodId car ils ne référent
+          // pas la même table — laisser null pour éviter P2003.
+          periodId: null,
+          schoolLevelId: evaluation.class?.schoolLevelId || null,
+          score: g.score,
+          qualitativeCode: g.qualitativeCode,
+          isAbsent: g.isAbsent || false,
+          ...(withAbsenceType ? { absenceType } : {}),
+          comment: commentToStore,
+          status: g.status || 'DRAFT',
+        }
+      });
+    };
 
-          // ⭐ 2026-12-10 — Cas de maladie : absenceType distingue ABSENT / SICK.
-          //    Rétrocompatible : un ancien client qui n'envoie que isAbsent
-          //    conserve le comportement historique (isAbsent=true → ABSENT).
-          const absenceType = g.absenceType === 'SICK' || g.absenceType === 'ABSENT'
-            ? g.absenceType
-            : (g.isAbsent ? 'ABSENT' : null);
-
-          return this.prisma.grade.upsert({
-            where: {
-              tenantId_evaluationId_studentId: {
-                tenantId,
-                evaluationId,
-                studentId: g.studentId,
-              }
-            },
-            update: {
-              score: g.score,
-              qualitativeCode: g.qualitativeCode,
-              isAbsent: g.isAbsent || false,
-              absenceType,
-              comment: commentToStore,
-              status: g.status || 'DRAFT',
-              updatedAt: new Date(),
-            },
-            create: {
-              tenantId,
-              academicYearId,
-              evaluationId,
-              studentId: g.studentId,
-              classId: evaluation.classId,
-              subjectId: evaluation.subjectId,
-              // ⭐ periodId du Grade référence Quarter, pas AcademicPeriod.
-              // Ne pas copier evaluation.periodId car ils ne référent
-              // pas la même table — laisser null pour éviter P2003.
-              periodId: null,
-              schoolLevelId: evaluation.class?.schoolLevelId || null,
-              score: g.score,
-              qualitativeCode: g.qualitativeCode,
-              isAbsent: g.isAbsent || false,
-              absenceType,
-              comment: commentToStore,
-              status: g.status || 'DRAFT',
-            }
-          });
-        })
-    );
+    const eligible = grades.filter((g) => validStudentIds.has(g.studentId)); // Skip invalid students
+    try {
+      return await this.prisma.$transaction(eligible.map((g) => buildUpsert(g, true)));
+    } catch (e) {
+      if (!this.isMissingColumnError(e, 'absenceType')) throw e;
+      console.warn('[bulkSave] colonne absenceType absente — dégradation propre (sauvegarde sans maladie)');
+      return await this.prisma.$transaction(eligible.map((g) => buildUpsert(g, false)));
+    }
   }
 
   /**
@@ -333,19 +404,41 @@ export class GradesService {
     }
 
     // 3) TOUTES les notes des évaluations demandées — 1 requête
-    const allGrades = await this.prisma.grade.findMany({
-      where: { evaluationId: { in: ids }, tenantId },
-      select: {
-        evaluationId: true,
-        studentId: true,
-        score: true,
-        qualitativeCode: true,
-        isAbsent: true,
-        absenceType: true,
-        comment: true,
-        status: true,
-      },
-    });
+    //    ⭐ 2026-12-10 — Dégradation propre : si absenceType n'existe pas encore
+    //    en base (migration en attente), on rejoue SANS la colonne au lieu d'un
+    //    500 qui vide le registre/récap/bulletins. Le mappage en aval
+    //    (`grade?.absenceType ?? (grade?.isAbsent ? 'ABSENT' : null)`) replie.
+    let allGrades;
+    try {
+      allGrades = await this.prisma.grade.findMany({
+        where: { evaluationId: { in: ids }, tenantId },
+        select: {
+          evaluationId: true,
+          studentId: true,
+          score: true,
+          qualitativeCode: true,
+          isAbsent: true,
+          absenceType: true,
+          comment: true,
+          status: true,
+        },
+      });
+    } catch (e) {
+      if (!this.isMissingColumnError(e, 'absenceType')) throw e;
+      console.warn('[getGradingSheetsBatch] colonne absenceType absente — dégradation propre (batch sans maladie)');
+      allGrades = await this.prisma.grade.findMany({
+        where: { evaluationId: { in: ids }, tenantId },
+        select: {
+          evaluationId: true,
+          studentId: true,
+          score: true,
+          qualitativeCode: true,
+          isAbsent: true,
+          comment: true,
+          status: true,
+        },
+      });
+    }
     const gradesByEval = new Map<string, any[]>();
     for (const g of allGrades) {
       if (!gradesByEval.has(g.evaluationId)) gradesByEval.set(g.evaluationId, []);

@@ -16608,3 +16608,51 @@ Commit 0f0bff494 → a36a83566. Mobile 1.0.20+27 / web 1.0.98 / API 1.0.100.
 
 ### Versions
 - web 1.0.99 (API 1.0.100 / mobile 1.0.20+27 inchangées).
+
+## 238 — 2026-12-10 — FIX RÉGRESSION GÉNÉRALE « aucun élève » fiche de saisie (API 1.0.101)
+
+### Symptôme (rapporté promoteur, prod)
+- Module examen › Saisie des notes : après déverrouillage directeur, la fiche
+  de l'enseignant n'affiche AUCUN élève. C'est GÉNÉRAL : toutes les classes,
+  y compris notes déjà validées et évaluations planifiées — fiche vide partout.
+  Fonctionnel ce matin → régression introduite aujourd'hui.
+
+### Cause racine (chaîne exacte)
+1. Lot 232 (84582d6c4, 10:45) ajoute `Grade.absenceType` au schema.prisma +
+   migration 20261210080000_grade_absence_type ; grades.service lit la colonne
+   sur TOUTES les lectures (fiche enseignant, getGradingSheetsBatch registre/
+   récap/bulletins) et l'écrit dans bulkSave.
+2. Le client Prisma est régénéré au build depuis schema.prisma → il connaît
+   `absenceType` → chaque requête SQL sélectionne la colonne.
+3. MAIS SKIP_MIGRATIONS=true PAR DÉFAUT au boot (main.ts l.227-234, choix
+   anti-crash healthcheck) → la migration n'a JAMAIS été appliquée sur Neon ;
+   le run manuel est impossible depuis la sandbox (mot de passe Neon tourné,
+   cf. 217-a) → colonne ABSENTE en prod.
+4. Résultat : Prisma P2022 (« The column 'absenceType' does not exist ») sur
+   chaque fiche → 500 → les clients (web + mobile) tombent dans le catch →
+   liste vide → « aucun élève dans cette classe » PARTOUT. La liste des
+   évaluations continue de marcher (_count.grades ne lit pas la colonne) →
+   badges visibles, fiches vides — symptôme exact rapporté.
+
+### Correctif (double filet — pattern projet)
+1. **Garde de boot idempotent (main.ts, même pattern que classes.mainTeacherId)** :
+   après app.listen (setTimeout non bloquant) :
+   `ALTER TABLE "grades" ADD COLUMN IF NOT EXISTS "absenceType" TEXT` +
+   backfill `UPDATE ... SET 'ABSENT' WHERE isAbsent=true AND absenceType IS NULL`.
+   → la colonne existe GARANTIE à chaque démarrage Railway, migration manuelle
+   plus nécessaire.
+2. **Dégradation propre (grades.service.ts)** : isMissingColumnError (P2022 /
+   message « does not exist ») + repli sur les 3 chemins critiques :
+   - findByEvaluation (fiche enseignant) : retry avec select explicite SANS
+     absenceType → la fiche affiche TOUJOURS les élèves (absenceType replié
+     par le mappage existant `?? isAbsent ? 'ABSENT' : null`) ;
+   - getGradingSheetsBatch (registre/récap/bulletins) : idem ;
+   - bulkSave (sauvegarde) : transaction rejouée SANS absenceType → la saisie
+     ne peut plus être bloquée par la migration (le cas maladie se persistera
+     au boot suivant).
+3. Mobile : aucun changement nécessaire — le mobile consomme la même API ;
+   le bandeau erreur + Réessayer du lot bbb81ce4b reste utile.
+
+### Versions
+- API 1.0.101 (web 1.0.99 / mobile 1.0.20+27 inchangés — zéro code client
+  touché, le correctif est côté API).

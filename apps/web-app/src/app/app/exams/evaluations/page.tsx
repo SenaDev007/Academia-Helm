@@ -334,7 +334,7 @@ interface GroupedEvaluation {
   firstEvaluation: Evaluation;
   // ⭐ FIX 2026-11-19 — 1ère évaluation NON annulée du groupe : le badge de
   // la carte doit refléter le jeu courant, pas une évaluation CANCELLED
-  // (soft-cancel d'une reprogrammation avec notes) qui partage la même clé.
+  // (annulation explicite via l'action « Annuler ») qui partage la même clé.
   firstActiveEvaluation?: Evaluation;
   // ⭐ FIX 2026-11-19 (garde-fou reprogrammation) — TOUTES les évaluations du
   // groupe (y compris les annulées — pour la suppression définitive et le
@@ -1441,8 +1441,9 @@ export default function EvaluationsPage() {
     }
 
     const classNames = Array.from(new Set(selectedGroups.map((g) => g.className))).join(', ');
-    // ⭐ FIX 2026-11-19 — remove() est désormais propre : les évaluations avec
-    //    notes sont annulées ET leurs notes supprimées (+ lot clôturé).
+    // ⭐ FIX 2026-12-10 — remove() est une suppression DÉFINITIVE PROPRE :
+    //    notes supprimées + lot de validation supprimé + ligne d'évaluation
+    //    supprimée (aucun résidu CANCELLED dans le back-office).
     const gradesTotal = selectedGroups.reduce(
       (n, g) => n + (g.evaluations || []).reduce((m, ev) => m + ((ev as any)._count?.grades || 0), 0),
       0,
@@ -1451,7 +1452,7 @@ export default function EvaluationsPage() {
       `Supprimer ${deletableIds.length} évaluation(s) sur ${selectedGroups.length} classe(s) ?\n\nClasses : ${classNames}` +
         (skipped > 0 ? `\n\n⚠ ${skipped} évaluation(s) verrouillée(s) seront ignorées.` : '') +
         (gradesTotal > 0 ? `\n\n⚠ ${gradesTotal} note(s) rattachée(s) seront supprimées définitivement.` : '') +
-        `\n\n⚠ Les évaluations portant des notes seront ANNULÉES (conservées dans l'historique) avec leurs notes SUPPRIMÉES ; les autres seront définitivement supprimées.`,
+        `\n\n⚠ Toutes les évaluations sélectionnées seront supprimées DÉFINITIVEMENT avec leurs notes — aucun résidu ne reste dans le back-office.`,
       'Suppression multiple',
       'Cette action est irréversible. Les notes saisies pour ces évaluations seront supprimées.'
     );
@@ -1711,9 +1712,9 @@ export default function EvaluationsPage() {
         //    vierges (cf. CP B Mon Avenir Plus : badge « Planifiée » après
         //    validation de la direction).
         //    Désormais :
-        //      1. matières DÉCOCHÉES → deleteEvaluation — remove() PROPRE côté
-        //         serveur (notes supprimées + lot de validation clôturé +
-        //         CANCELLED pour l'historique) ;
+        //      1. matières DÉCOCHÉES → deleteEvaluation — suppression DÉFINITIVE
+        //         côté serveur (notes + lot de validation + déblocages + ligne
+        //         d'évaluation : AUCUN résidu back-office) ;
         //      2. matières CONSERVÉES → updateEvaluation des métadonnées
         //         (dates, période, type, barème, coefficient, titre) — les
         //         notes et le statut sont PRÉSERVÉS ; les VALIDATED/LOCKED
@@ -1737,22 +1738,40 @@ export default function EvaluationsPage() {
         const keptSubjectList = existingSubjectIds.filter((sid) => keptSubjectIds.has(sid));
         const addedSubjectIds = form.subjectIds.filter((sid) => !bySubject.has(sid));
 
+        // ⭐ FIX 2026-12-10 — purger AUSSI les zombies CANCELLED hérités des
+        //    anciennes reprogrammations (avant le fix serveur, retirer une
+        //    matière laissait une ligne CANCELLED à vie → carte « Partiellement
+        //    annulée » + résidus back-office). Supprimées définitivement ici.
+        const removalTargets = removedSubjectIds.map((sid) => bySubject.get(sid)!);
+        const removalTargetIds = new Set(removalTargets.map((ev) => ev.id));
+        const purgeTargets = (group?.evaluations || []).filter(
+          (ev) => ev.status === 'CANCELLED' && ev.id && !removalTargetIds.has(ev.id),
+        );
+
         // ┚ Garde-fou UX : confirmation EXPLICITE quand on retire des
         //    matières — surtout si elles portent déjà des notes saisies.
-        if (removedSubjectIds.length > 0) {
-          const removedWithGrades = removedSubjectIds
-            .map((sid) => bySubject.get(sid)!)
+        //    Inclut les lignes annulées résiduelles portant des notes
+        //    (annulation explicite antérieure) — elles sont purgées aussi.
+        const purgeWithGrades = purgeTargets.filter((ev) => (ev._count?.grades || 0) > 0);
+        if (removedSubjectIds.length > 0 || purgeTargets.length > 0) {
+          const removedWithGrades = removalTargets
             .filter((ev) => (ev._count?.grades || 0) > 0);
           const subjectNames = removedSubjectIds
             .map((sid) => bySubject.get(sid)?.subject?.name || '—');
-          const ok = removedWithGrades.length > 0
+          const withGradesList = [...removedWithGrades, ...purgeWithGrades];
+          const ok = withGradesList.length > 0
             ? await warning(
                 (isEN
                   ? `Remove ${removedWithGrades.length} subject(s) whose grades are already entered?\n\n`
                   : `Retirer ${removedWithGrades.length} matière(s) dont les notes sont déjà saisies ?\n\n`) +
-                removedWithGrades
-                  .map((ev) => `• ${ev.subject?.name} (${ev._count?.grades} ${isEN ? 'grades' : 'notes'})`)
+                withGradesList
+                  .map((ev) => `• ${ev.subject?.name}${ev.status === 'CANCELLED' ? ' (annulée)' : ''} (${ev._count?.grades} ${isEN ? 'grades' : 'notes'})`)
                   .join('\n') +
+                (purgeTargets.length > 0
+                  ? (isEN
+                      ? `\n\n${purgeTargets.length} cancelled residual line(s) will also be permanently removed (no residue left in the back office).`
+                      : `\n\n${purgeTargets.length} ligne(s) annulée(s) résiduelle(s) seront également supprimées définitivement (aucun résidu au back-office).`)
+                  : '') +
                 (isEN
                   ? '\n\nThese grades will be permanently deleted — the subject will not be assessed. The other subjects keep their grades and status.'
                   : '\n\nCes notes seront supprimées définitivement — la matière ne sera pas évaluée. Les autres matières conservent leurs notes et leur statut.'),
@@ -1762,10 +1781,19 @@ export default function EvaluationsPage() {
                   : 'Action irréversible — les notes saisies pour ces matières seront supprimées.',
               )
             : await warning(
-                (isEN
-                  ? `Remove ${removedSubjectIds.length} subject(s) from the session (${group?.className})?\n\n`
-                  : `Retirer ${removedSubjectIds.length} matière(s) de la session (${group?.className}) ?\n\n`) +
-                subjectNames.map((n) => `• ${n}`).join('\n'),
+                (removedSubjectIds.length > 0
+                  ? (isEN
+                      ? `Remove ${removedSubjectIds.length} subject(s) from the session (${group?.className})?\n\n`
+                      : `Retirer ${removedSubjectIds.length} matière(s) de la session (${group?.className}) ?\n\n`) +
+                    subjectNames.map((n) => `• ${n}`).join('\n')
+                  : (isEN
+                      ? `Clean up this session (${group?.className})?\n\n`
+                      : `Nettoyer cette session (${group?.className}) ?\n\n`)) +
+                (purgeTargets.length > 0
+                  ? (isEN
+                      ? `\n\n${purgeTargets.length} cancelled residual line(s) will also be permanently removed (no residue left in the back office).`
+                      : `\n\n${purgeTargets.length} ligne(s) annulée(s) résiduelle(s) seront également supprimées définitivement (aucun résidu au back-office).`)
+                  : ''),
                 isEN ? 'Remove subject(s)' : 'Retirer des matières',
                 isEN
                   ? 'The other subjects keep their grades and status.'
@@ -1783,17 +1811,21 @@ export default function EvaluationsPage() {
           return Array.isArray(msg) ? msg.join(' · ') : msg;
         };
 
-        // 1. Supprimer les évaluations des matières retirées (remove() propre)
+        // 1. Supprimer les évaluations des matières retirées (remove() PROPRE :
+        //    hard delete serveur — notes + lot de validation + déblocages —
+        //    AUCUN résidu CANCELLED dans le back-office) + purge des zombies
+        //    CANCELLED résiduels (voir plus haut).
         await Promise.all(
-          removedSubjectIds.map(async (sid) => {
-            const ev = bySubject.get(sid)!;
-            try {
-              await institutionalExamsService.deleteEvaluation(ev.id);
-            } catch (e: any) {
-              console.warn(`Failed to delete eval ${ev.id}:`, e);
-              failures.push(`${ev.subject?.name}: ${errMessage(e)}`);
-            }
-          }),
+          [...removalTargets, ...purgeTargets]
+            .filter(Boolean)
+            .map(async (ev) => {
+              try {
+                await institutionalExamsService.deleteEvaluation(ev.id);
+              } catch (e: any) {
+                console.warn(`Failed to delete eval ${ev.id}:`, e);
+                failures.push(`${ev.subject?.name || '—'}: ${errMessage(e)}`);
+              }
+            }),
         );
 
         // 2. Mettre à jour les métadonnées des évaluations conservées
@@ -1957,9 +1989,10 @@ export default function EvaluationsPage() {
 
   const handleDelete = async (group: GroupedEvaluation) => {
     // ⭐ Demander à l'utilisateur : toutes les matières ou une seule ?
-    //    ⭐ FIX 2026-11-19 — remove() côté serveur est désormais PROPRE :
-    //    une évaluation portant des notes est annulée ET ses notes supprimées
-    //    (+ son lot de validation clôturé) — le message de confirmation le dit.
+    // ⭐ FIX 2026-12-10 — remove() côté serveur est une suppression
+    //    DÉFINITIVE PROPRE : une évaluation portant des notes est supprimée
+    //    avec ses notes (+ son lot de validation + ses déblocages) — aucun
+    //    résidu CANCELLED dans le back-office.
     const subjectCount = group.subjects.length;
     const subjectNames = group.subjects.map((s) => s.name).join(', ');
     const gradesTotal = (group.evaluations || []).reduce(

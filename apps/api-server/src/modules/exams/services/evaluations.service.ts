@@ -15,7 +15,8 @@
  *   - findOne (GET /evaluations/:id)
  *   - create (POST /evaluations) → status=PLANNED
  *   - update (PATCH /evaluations/:id) — bloqué si VALIDATED/LOCKED/CANCELLED
- *   - remove (DELETE /evaluations/:id) — soft-cancel si notes, sinon hard delete
+ *   - remove (DELETE /evaluations/:id) — hard delete PROPRE (notes + lots +
+ *     déblocages + évaluation), sauf LOCKED protégée
  *   - open (POST /evaluations/:id/open) — PLANNED → OPEN_FOR_GRADING
  *   - submitForValidation (PATCH /evaluations/:id/submit)
  *   - validate (PATCH /evaluations/:id/validate)
@@ -1115,29 +1116,28 @@ export class EvaluationsService {
   }
 
   /**
-   * Supprime une évaluation
-   * - Si l'évaluation a des notes → soft-cancel (status=CANCELLED) PROPRE
-   * - Sinon → hard delete
+   * Supprime une évaluation — SUPPRESSION DÉFINITIVE PROPRE (2026-12-10)
    *
-   * ⭐ FIX 2026-11-19 (garde-fou reprogrammation — CP B Mon Avenir Plus) :
-   *    l'ancien soft-cancel laissait SUR PLACE les notes de l'évaluation
-   *    annulée + son éventuel lot de validation PENDING. Résultat : après une
-   *    reprogrammation (l'école retire une matière, même avec des notes déjà
-   *    saisies), l'ancienne évaluation CANCELLED coexistait avec la nouvelle
-   *    dans la même session (classe × type × période × dates) → badge de
-   *    session « Planifiée » au lieu de « Validée » après validation de la
-   *    direction, notes zombies attachées, lots PENDING orphelins visibles
-   *    dans l'onglet Validation.
-   *    → Désormais, retirer une matière de la programmation supprime :
+   * ⭐ FIX 2026-12-10 (retour promoteur « ça met partiellement en ligne /
+   *    résidus dans le back-office ») : l'ancien comportement basculait
+   *    l'évaluation en statut CANCELLED (soft-cancel) quand elle portait
+   *    des notes. Résultat : la carte de session affichait « Partiellement
+   *    annulée » et la ligne CANCELLED restait À VIE dans le back-office
+   *    (résidu), même après le retrait de la matière de la programmation.
+   *    → Désormais, retirer une matière supprime TOUT, en une transaction :
    *      1. Ses notes (elles ne comptent plus nulle part — la matière ne
    *         sera pas évaluée) ;
-   *      2. Son lot de validation PENDING (clôturé en REJECTED — plus jamais
-   *         dans la file de validation) ;
-   *      3. L'évaluation passe en CANCELLED (historique conservé — elle peut
-   *         être supprimée définitivement d'un second clic, les notes étant
-   *         parties le hard-delete s'applique).
+   *      2. Son lot de validation, quel que soit son statut (ni dans la
+   *         file, ni orphelin dans l'historique de validation) ;
+   *      3. Ses demandes de déblocage éventuelles ;
+   *      4. La ligne d'évaluation elle-même (hard delete).
+   *    → AUCUN résidu : ni statut « Partiellement annulée », ni zombies
+   *    CANCELLED, ni lots orphelins. Seules les évaluations LOCKED
+   *    (délibération/conseil — acte officiel) restent protégées : leur
+   *    suppression passe par un déblocage explicite (exam_unlock_requests).
    *    Comportement demandé par le promoteur : le retrait d'une matière avec
-   *    notes déjà saisies doit être possible et fluide, pour tous les tenants.
+   *    notes déjà saisies doit être possible, fluide et PROPRE, pour tous
+   *    les tenants.
    */
   async remove(id: string, tenantId: string) {
     const evaluation = await this.prisma.evaluation.findFirst({
@@ -1147,54 +1147,69 @@ export class EvaluationsService {
 
     if (!evaluation) throw new NotFoundException('Évaluation non trouvée');
 
-    // ⭐ (sept. 2026 — retour promoteur « aucune évaluation supprimable dans
-    //    la sélection ») : les évaluations VALIDÉES sont désormais supprimables
-    //    — le workflow manuel suggéré (« Annulez-la d'abord ») est automatisé :
-    //    avec notes → CANCELLED (conservée dans l'historique) ; sans note →
-    //    suppression définitive. Seules les évaluations LOCKED (verrouillées
-    //    par délibération/conseil — acte officiel) restent protégées : leur
-    //    suppression passe par un déblocage explicite (exam_unlock_requests).
+    // Seules les évaluations LOCKED (verrouillées par délibération/conseil —
+    // acte officiel) restent protégées : leur suppression passe par un
+    // déblocage explicite (exam_unlock_requests). Tous les autres statuts
+    // (VALIDÉES comprises) sont supprimables — proprement, sans résidu.
     if (evaluation.status === 'LOCKED') {
       throw new BadRequestException(
         `Impossible de supprimer une évaluation verrouillée (délibération). Débloquez-la d'abord via une demande de déblocage.`
       );
     }
 
-    if (evaluation._count.grades > 0) {
-      // ⭐ FIX 2026-11-19 — annulation PROPRE (transaction) : notes supprimées,
-      // lot PENDING clôturé, évaluation CANCELLED pour l'historique.
-      return this.prisma.$transaction(async (tx) => {
-        // 1. Supprimer les notes rattachées — elles ne doivent plus exister
-        //    (la matière est retirée de la session : registre, bulletins et
-        //    moyennes n'en tiendront jamais compte).
-        await tx.grade.deleteMany({ where: { evaluationId: id } });
+    // ⭐ FIX 2026-12-10 — suppression DÉFINITIVE transactionnelle : plus
+    //    AUCUN résidu côté back-office (l'ancien soft-cancel CANCELLED
+    //    laissait la ligne à vie dans l'historique et faisait afficher
+    //    « Partiellement annulée » sur la carte de session).
+    await this.prisma.$transaction(async (tx) => {
+      // 1. Supprimer les notes rattachées — elles ne doivent plus exister
+      //    (la matière est retirée de la session : registre, bulletins et
+      //    moyennes n'en tiendront jamais compte). Les demandes de
+      //    correction rattachées partent en cascade (onDelete: Cascade).
+      await tx.grade.deleteMany({ where: { evaluationId: id } });
 
-        // 2. Clôturer le lot de validation PENDING éventuel (miroir de
-        //    approveBatch/rejectBatch) — sinon il resterait dans la file de
-        //    l'onglet Validation alors que l'évaluation est annulée.
-        await tx.gradeValidationBatch.updateMany({
-          where: { evaluationId: id, status: 'PENDING' },
-          data: {
-            status: 'REJECTED',
-            reviewedAt: new Date(),
-            reviewComment:
-              'Évaluation annulée (retirée de la programmation) — notes supprimées',
-          },
-        });
+      // 2. Supprimer le lot de validation rattaché (TOUT statut — PENDING,
+      //    APPROVED, REJECTED) : l'entrée ne doit rester ni dans la file de
+      //    l'onglet Validation ni comme orphelin de l'historique. La FK
+      //    étant obligatoire (unique), la ligne DOIT partir avant
+      //    l'évaluation.
+      await tx.gradeValidationBatch.deleteMany({ where: { evaluationId: id } });
 
-        // 3. Soft-cancel : l'évaluation reste visible dans l'historique
-        //    (badge « Annulée ») ; un second clic la supprime définitivement
-        //    puisque ses notes sont parties.
-        return tx.evaluation.update({
-          where: { id },
-          data: { status: 'CANCELLED' },
-        });
-      });
-    }
+      // 3. Supprimer les demandes de déblocage éventuelles (table brute,
+      //    hors schéma Prisma) — sinon la FK bloquerait la suppression.
+      try {
+        await tx.$executeRawUnsafe(
+          `DELETE FROM evaluation_unlock_requests WHERE "evaluationId" = $1`,
+          id,
+        );
+      } catch (e: any) {
+        // Table absente sur certains environnements — silencieux.
+        console.warn(`[remove] unlock_requests cleanup: ${e?.message}`);
+      }
 
-    // Hard delete — aucune note associée
-    await this.prisma.evaluation.delete({ where: { id } });
-    return { id, deleted: true };
+      // 4. Hard delete de l'évaluation — AUCUNE ligne CANCELLED résiduelle.
+      await tx.evaluation.delete({ where: { id } });
+    });
+
+    // ⭐ V1 audit — tracer la suppression définitive (matière retirée de la
+    //    programmation) pour l'audit académique.
+    this.traceAudit(
+      tenantId,
+      (evaluation as any).academicYearId,
+      'EVALUATION_DELETE',
+      id,
+      {
+        status: evaluation.status,
+        classId: evaluation.classId,
+        subjectId: evaluation.subjectId,
+        periodId: evaluation.periodId,
+        gradesCount: evaluation._count.grades,
+      },
+      { deleted: true },
+      undefined,
+    );
+
+    return { id, deleted: true, gradesDeleted: evaluation._count.grades };
   }
 
   /**

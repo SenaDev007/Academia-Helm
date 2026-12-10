@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#0B2F73</color>
+    <!-- ⭐ 2026-12-10 — icône launcher : logo officiel Academia
+         Helm sur FOND BLANC (retour promoteur), au lieu du navy. -->
+    <color name="ic_launcher_background">#FFFFFF</color>
 </resources>

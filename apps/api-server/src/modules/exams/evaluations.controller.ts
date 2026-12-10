@@ -22,7 +22,9 @@ import { PermissionsGuard } from '../../auth/guards/permissions.guard';
  *   GET    /:id                                — détail d'une évaluation
  *   POST   /                                   — créer une évaluation
  *   PATCH  /:id                                — mettre à jour
- *   DELETE /:id                                — supprimer (ou soft-cancel si notes)
+ *   DELETE /:id                                — supprimer PROPREMENT (hard delete :
+ *                                               notes + lot de validation + déblocages —
+ *                                               aucun résidu ; LOCKED protégée)
  *   POST   /:id/open                           — ouvrir pour saisie (PLANNED → OPEN_FOR_GRADING)
  *   PATCH  /:id/submit                         — soumettre pour validation
  *   PATCH  /:id/validate                       — valider (admin/directeur)

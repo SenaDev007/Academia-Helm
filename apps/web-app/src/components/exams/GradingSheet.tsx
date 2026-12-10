@@ -2757,6 +2757,17 @@ function StudentNameEditModal({
   const [gender, setGender] = useState<'M' | 'F' | ''>('');
   const [guardians, setGuardians] = useState<GuardianRow[]>([]);
   const [guardianPhones, setGuardianPhones] = useState<Record<string, string>>({});
+  // ⭐ 2026-12-12 (retour promoteur « le champ numéro ne figure pas ») — la
+  //    section téléphone n'était rendue QUE si l'élève avait déjà un
+  //    responsable lié (guardians.length > 0). Pour un élève SANS parent lié
+  //    (import, admission sans étape famille…), aucun champ numéro n'apparaissait
+  //    du tout. Désormais la section est TOUJOURS affichée : soit un champ par
+  //    responsable existant, soit un mini-formulaire de création du parent
+  //    (prénom, nom, relation, numéro) — sans création de compte utilisateur.
+  const [newGFirst, setNewGFirst] = useState('');
+  const [newGLast, setNewGLast] = useState('');
+  const [newGRel, setNewGRel] = useState('PÈRE');
+  const [newGPhone, setNewGPhone] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -2814,6 +2825,18 @@ function StudentNameEditModal({
       setError(isEN ? 'First name and last name are both required.' : 'Le prénom et le nom sont tous deux obligatoires.');
       return;
     }
+    // ⭐ Nouveau parent (aucun responsable lié) : si l'un des 4 champs est
+    //    rempli, prénom + nom + numéro sont requis ensemble.
+    if (guardians.length === 0 && (newGFirst.trim() || newGLast.trim() || newGPhone.trim())) {
+      if (!newGFirst.trim() || !newGLast.trim() || !newGPhone.trim()) {
+        setError(
+          isEN
+            ? 'To add the parent: first name, last name and phone number are all required.'
+            : "Pour ajouter le parent : le prénom, le nom et le numéro sont tous requis."
+        );
+        return;
+      }
+    }
     setSaving(true);
     setError(null);
     try {
@@ -2851,6 +2874,35 @@ function StudentNameEditModal({
         }
       }
 
+      // ⭐ 2026-12-12 — Aucun responsable lié + formulaire rempli → CRÉER le
+      //    parent (POST /students/:id/guardians, isPrimary, createAccount:
+      //    false — la correction de fiche ne doit pas provisionner de compte
+      //    ni envoyer de SMS ; ça reste une correction rapide de saisie).
+      let createdGuardian = false;
+      if (guardians.length === 0 && newGPhone.trim()) {
+        try {
+          await apiClient.post(
+            `/students/${encodeURIComponent(student.studentId)}/guardians`,
+            {
+              firstName: newGFirst.trim(),
+              lastName: newGLast.trim(),
+              relationship: newGRel || 'TUTEUR',
+              phone: newGPhone.trim(),
+              isPrimary: true,
+              createAccount: false,
+            },
+          );
+          createdGuardian = true;
+        } catch (err: any) {
+          const m = err?.response?.data?.message || err?.response?.data?.error;
+          phoneErrors.push(
+            `${isEN ? 'Parent' : 'Parent'} : ${
+              Array.isArray(m) ? m.join(' • ') : (typeof m === 'string' && m) || (isEN ? 'failed' : 'échec')
+            }`,
+          );
+        }
+      }
+
       // Format d'affichage de la fiche de saisie : « NOM Prénom »
       // (grades.service.ts : `${lastName} ${firstName}`.trim()).
       onSaved(student.studentId, `${ln} ${fn}`.trim());
@@ -2866,8 +2918,8 @@ function StudentNameEditModal({
       } else {
         toastSuccess(
           isEN
-            ? `Pupil record updated — effective everywhere.${changedPhones > 0 ? ` ${changedPhones} guardian phone(s) saved.` : ''}`
-            : `Fiche de l'élève mise à jour — effectif partout.${changedPhones > 0 ? ` ${changedPhones} téléphone(s) parent enregistré(s).` : ''}`,
+            ? `Pupil record updated — effective everywhere.${changedPhones > 0 ? ` ${changedPhones} guardian phone(s) saved.` : ''}${createdGuardian ? ' 1 parent added.' : ''}`
+            : `Fiche de l'élève mise à jour — effectif partout.${changedPhones > 0 ? ` ${changedPhones} téléphone(s) parent enregistré(s).` : ''}${createdGuardian ? ' 1 parent ajouté.' : ''}`,
         );
         onClose();
       }
@@ -2967,15 +3019,20 @@ function StudentNameEditModal({
                   <option value="F">{isEN ? 'Girl (F)' : 'Féminin (F)'}</option>
                 </select>
               </div>
-              {/* ⭐ 2026-12-11 — Téléphone(s) du/des parent(s) — un champ par
-                  responsable (primaire en premier). Ne consomme le réseau que
-                  pour les numéros réellement modifiés. */}
-              {guardians.length > 0 && (
-                <div className="border border-slate-200 rounded-lg p-3 space-y-3 bg-slate-50/60">
-                  <p className="text-xs font-semibold text-slate-600">
-                    {isEN ? 'Parent / guardian phone' : 'Téléphone du parent'}
-                  </p>
-                  {guardians.map((sg) => (
+              {/* ⭐ 2026-12-12 — Téléphone du parent TOUJOURS visible (retour
+                  promoteur : « le champ numéro ne figure pas »). Deux cas :
+                  a) responsable(s) lié(s) → un champ éditable par responsable
+                     (primaire en premier, réseau sollicité uniquement pour les
+                     numéros réellement modifiés) ;
+                  b) AUCUN responsable → mini-formulaire de création du parent
+                     (prénom, nom, relation, numéro) → POST /students/:id/
+                     guardians avec createAccount: false. */}
+              <div className="border border-slate-200 rounded-lg p-3 space-y-3 bg-slate-50/60">
+                <p className="text-xs font-semibold text-slate-600">
+                  {isEN ? 'Parent / guardian phone' : 'Téléphone du parent'}
+                </p>
+                {guardians.length > 0 ? (
+                  guardians.map((sg) => (
                     <div key={sg.guardianId}>
                       <label className="block text-[11px] font-medium text-slate-500 mb-1">
                         {sg.name || (isEN ? 'Guardian' : 'Responsable')}
@@ -2993,9 +3050,76 @@ function StudentNameEditModal({
                         className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-slate-50"
                       />
                     </div>
-                  ))}
-                </div>
-              )}
+                  ))
+                ) : (
+                  <>
+                    <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
+                      {isEN
+                        ? 'No parent is linked to this pupil yet — fill in this form to add one with their phone number (no user account will be created).'
+                        : "Aucun parent n'est lié à cet élève — remplissez ce formulaire pour l'ajouter avec son numéro (aucun compte utilisateur ne sera créé)."}
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                          {isEN ? 'First name' : 'Prénom'}
+                        </label>
+                        <input
+                          type="text"
+                          value={newGFirst}
+                          onChange={(e) => setNewGFirst(e.target.value)}
+                          disabled={saving}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-slate-50"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                          {isEN ? 'Last name' : 'Nom'}
+                        </label>
+                        <input
+                          type="text"
+                          value={newGLast}
+                          onChange={(e) => setNewGLast(e.target.value)}
+                          disabled={saving}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-slate-50"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                          {isEN ? 'Relationship' : 'Relation'}
+                        </label>
+                        <select
+                          value={newGRel}
+                          onChange={(e) => setNewGRel(e.target.value)}
+                          disabled={saving}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-slate-50"
+                        >
+                          <option value="PÈRE">{isEN ? 'Father (PÈRE)' : 'Père'}</option>
+                          <option value="MÈRE">{isEN ? 'Mother (MÈRE)' : 'Mère'}</option>
+                          <option value="TUTEUR">{isEN ? 'Guardian (TUTEUR)' : 'Tuteur'}</option>
+                          <option value="TUTRICE">{isEN ? 'Guardian (TUTRICE)' : 'Tutrice'}</option>
+                          <option value="AUTRE">{isEN ? 'Other' : 'Autre'}</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                          {isEN ? 'Phone number' : 'Numéro de téléphone'}
+                        </label>
+                        <input
+                          type="tel"
+                          inputMode="tel"
+                          value={newGPhone}
+                          onChange={(e) => setNewGPhone(e.target.value)}
+                          placeholder={isEN ? 'e.g. +229 97 00 00 00' : 'ex. +229 97 00 00 00'}
+                          disabled={saving}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-slate-50"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
             </>
           )}
 

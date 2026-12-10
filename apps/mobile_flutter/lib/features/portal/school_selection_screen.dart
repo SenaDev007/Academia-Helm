@@ -38,6 +38,17 @@ class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
   bool _loading = true;
   bool _failed = false;
   String? _errorMessage;
+
+  /// ⭐ Relances AUTOMATIQUES (anti « boucle sans cesse ») : un démarrage à
+  ///    froid Railway/Neon peut dépasser la date limite d'un cycle complet.
+  ///    Avant d'afficher le panneau d'erreur manuel, on relance jusqu'à
+  ///    [_maxAutoRetries] fois (2 s / 4 s de pause) — le compteur repart à
+  ///    zéro dès qu'un essai réussit. Jamais de spinner infini : au bout du
+  ///    compte, l'utilisateur voit TOUJOURS un message + un bouton.
+  int _autoRetries = 0;
+  static const int _maxAutoRetries = 2;
+  String? _statusMessage;
+
   PublicSchool? _selected;
   Timer? _debounce;
 
@@ -64,33 +75,50 @@ class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
     setState(() => _selected = school);
   }
 
-  Future<void> _fetch() async {
+  Future<void> _fetch({bool auto = false}) async {
+    if (!auto) {
+      // Relance manuelle (bouton Réessayer) → le compteur d'auto-retry
+      // repart de zéro.
+      _autoRetries = 0;
+    }
     setState(() {
       _loading = true;
       _failed = false;
+      _statusMessage = auto
+          ? 'Nouvelle tentative $_autoRetries/$_maxAutoRetries — le serveur démarre peut-être…'
+          : null;
     });
-    // ⭐ MÊME STRATÉGIE QUE LE WEB (use-public-schools.ts) : BFF Vercel → API
-    //    directe → BFF, cache mémoire 5 min + date limite globale. Le splash
-    //    a déjà PRÉCHAUFFÉ la liste pendant ses 7 s → cas nominal : retour
-    //    immédiat depuis le cache mémoire, la page école s'affiche prête.
     try {
       final List<PublicSchool> all =
           await ref.read(publicSchoolsRepositoryProvider).fetch();
       if (!mounted) return;
-      setState(() => _schools = all);
+      setState(() {
+        _schools = all;
+        _statusMessage = null;
+      });
     } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _failed = true;
-        _errorMessage = e.message;
-      });
+      await _handleFailure(e.message);
     } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _failed = true;
-        _errorMessage = 'Erreur de connexion au serveur. Cliquez sur Réessayer.';
-      });
+      await _handleFailure(
+          'Erreur de connexion au serveur. Cliquez sur Réessayer.');
     }
+  }
+
+  /// Échec : relance automatique tant que le budget le permet, sinon panneau
+  /// d'erreur avec bouton Réessayer (l'utilisateur garde toujours la main).
+  Future<void> _handleFailure(String message) async {
+    if (!mounted) return;
+    if (_autoRetries < _maxAutoRetries) {
+      _autoRetries++;
+      await Future<void>.delayed(Duration(seconds: 2 * _autoRetries));
+      if (!mounted) return;
+      return _fetch(auto: true);
+    }
+    setState(() {
+      _failed = true;
+      _errorMessage = message;
+      _statusMessage = null;
+    });
   }
 
   void _onSearchChanged(String value) {
@@ -258,10 +286,11 @@ class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
                           // Campus éducatif flat vector (palette navy/or),
                           // coins arrondis généreux + flottement doux
                           // (motion design de marque).
-                          // ⭐ 2026-12-10 — PLEINE LONGUEUR (retour direction) :
-                          //    la bannière occupe toute la largeur écran —
-                          //    avant, elle s'affichait en miniature « avatar »
-                          //    avec des espaces inutiles de part et d'autre.
+                          // ⭐ 2026-12-11 — IMAGE ENTIÈRE (retour direction) :
+                          //    HelmIllustration adapte la zone au ratio
+                          //    naturel de l'asset (4:3) — avant : hauteur
+                          //    fixe 150 dp + BoxFit.cover → haut et bas de
+                          //    l'illustration coupés.
                           const FadeSlideIn(
                             delay: Duration(milliseconds: 30),
                             child: HelmIllustration(
@@ -338,7 +367,7 @@ class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
                               alignment: Alignment.centerLeft,
                               child: Text(
                                 _loading
-                                    ? 'Chargement…'
+                                    ? (_statusMessage ?? 'Chargement…')
                                     : (hasQuery
                                         ? '${results.length} résultat${results.length > 1 ? 's' : ''}'
                                         : '${results.length} établissement${results.length > 1 ? 's' : ''}'),
@@ -419,7 +448,7 @@ class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
       );
     }
     if (_failed) {
-      return ErrorPanel(message: _errorMessage ?? '', onRetry: _fetch);
+      return ErrorPanel(message: _errorMessage ?? '', onRetry: () => _fetch());
     }
     if (results.isEmpty) {
       return Padding(

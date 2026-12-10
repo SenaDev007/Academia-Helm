@@ -786,7 +786,7 @@ export class HelmConnectNotificationBridgeService {
         where: {
           tenantId,
           classId,
-          status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED'] },
+          status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED'] },
         },
         select: { studentId: true },
       });
@@ -858,7 +858,7 @@ export class HelmConnectNotificationBridgeService {
           tenantId,
           classId,
           academicYearId,
-          status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED'] },
+          status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED'] },
         },
         select: { studentId: true },
       });

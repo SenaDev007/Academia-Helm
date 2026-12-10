@@ -492,7 +492,7 @@ export class BulletinsService {
   ) {
     // Récupérer tous les élèves de la classe
     const enrollments = await this.prisma.studentEnrollment.findMany({
-      where: { tenantId, academicYearId, classId, status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED'] } },
+      where: { tenantId, academicYearId, classId, status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED'] } },
       select: { studentId: true, schoolLevelId: true },
     });
 
@@ -1080,7 +1080,7 @@ export class BulletinsService {
       this.prisma.studentEnrollment.count({
         where: {
           tenantId, academicYearId, classId,
-          status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED'] },
+          status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED'] },
         },
       }),
       this.prisma.classStudent.count({

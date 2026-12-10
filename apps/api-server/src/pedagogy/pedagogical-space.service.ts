@@ -24,6 +24,7 @@ import { PrismaService } from '../database/prisma.service';
 import { PuppeteerPoolService } from '../common/services/puppeteer-pool.service';
 import { EmailService } from '../communication/services/email.service';
 import { compareClassesCanonically } from '../common/utils/benin-class-order';
+import { OFFICIAL_LIST_ENROLLMENT_STATUSES } from '../common/constants/official-list-statuses';
 // ⭐ 2026-09-16 — Cachets + signature du directeur appliqués automatiquement
 //    sur le PDF du cahier journal (même moteur que RH > Administration).
 import { DocumentSealsService } from '../settings/services/document-seals.service';
@@ -422,7 +423,7 @@ export class PedagogicalSpaceService {
           tenantId,
           academicYearId,
           classId: cls.classId,
-          status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED'] },
+          status: { in: [...OFFICIAL_LIST_ENROLLMENT_STATUSES] },
         },
         include: {
           student: {
@@ -442,7 +443,7 @@ export class PedagogicalSpaceService {
             //    tenant rattachées à cette AcademicClass polluaient les effectifs.
             physicalClasses: { select: { id: true }, where: { tenantId, academicYearId } },
             studentEnrollments: {
-              where: { status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED'] } },
+              where: { status: { in: [...OFFICIAL_LIST_ENROLLMENT_STATUSES] } },
               include: {
                 student: {
                   select: { id: true, gender: true, firstName: true, lastName: true, matricule: true, photoUrl: true },
@@ -461,7 +462,7 @@ export class PedagogicalSpaceService {
                   tenantId,
                   academicYearId,
                   classId: { in: physicalClassIds },
-                  status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED'] },
+                  status: { in: [...OFFICIAL_LIST_ENROLLMENT_STATUSES] },
                 },
                 include: {
                   student: {
@@ -541,7 +542,7 @@ export class PedagogicalSpaceService {
           tenantId,
           academicYearId,
           classId: cls.id,
-          status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED'] },
+          status: { in: [...OFFICIAL_LIST_ENROLLMENT_STATUSES] },
         },
         include: {
           student: {
@@ -617,7 +618,7 @@ export class PedagogicalSpaceService {
             tenantId,
             academicYearId,
             academicClassId: ac.id,
-            status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED'] },
+            status: { in: [...OFFICIAL_LIST_ENROLLMENT_STATUSES] },
           },
           include: {
             student: {
@@ -686,7 +687,7 @@ export class PedagogicalSpaceService {
       where: {
         tenantId,
         classId,
-        status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED'] },
+        status: { in: [...OFFICIAL_LIST_ENROLLMENT_STATUSES] },
       },
       include: {
         student: {
@@ -2024,7 +2025,7 @@ ${SCHOOL_FONTS_CSS}
     const enrollments = await this.prisma.studentEnrollment.findMany({
       where: {
         tenantId, academicYearId, classId,
-        status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED'] },
+        status: { in: [...OFFICIAL_LIST_ENROLLMENT_STATUSES] },
       },
       include: {
         student: {
@@ -2601,7 +2602,7 @@ ${SCHOOL_FONTS_CSS}
         tenantId,
         academicYearId,
         classId: data.classId,
-        status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED'] },
+        status: { in: [...OFFICIAL_LIST_ENROLLMENT_STATUSES] },
       },
       select: { studentId: true },
     });
@@ -2741,7 +2742,7 @@ ${SCHOOL_FONTS_CSS}
           tenantId,
           academicYearId: existing.academicYearId,
           classId: data.classId,
-          status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED'] },
+          status: { in: [...OFFICIAL_LIST_ENROLLMENT_STATUSES] },
         },
         select: { studentId: true },
       });
@@ -10078,7 +10079,7 @@ ${SCHOOL_FONTS_CSS}
        FROM "student_enrollments" se
        INNER JOIN "students" s ON s."id" = se."studentId"
        WHERE se."tenantId" = $1 AND se."academicYearId" = $2 AND se."classId" = $3
-       AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED')
+       AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED')
        ORDER BY s."lastName", s."firstName"`,
       tenantId, test_.academicYearId, test_.classId,
     );

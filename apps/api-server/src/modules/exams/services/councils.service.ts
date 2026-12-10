@@ -153,7 +153,7 @@ export class CouncilsService {
         some: {
           tenantId,
           academicYearId: data.academicYearId,
-          status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED'] },
+          status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED'] },
         },
       },
     };
@@ -278,7 +278,7 @@ export class CouncilsService {
         classId: council.classId,
         tenantId,
         academicYearId: council.academicYearId,
-        status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED'] },
+        status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED'] },
       },
       include: {
         student: {
@@ -455,7 +455,7 @@ export class CouncilsService {
         classId: council.classId,
         tenantId,
         academicYearId: council.academicYearId,
-        status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED'] },
+        status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED'] },
       },
       include: {
         student: {

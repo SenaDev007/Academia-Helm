@@ -83,10 +83,15 @@ class SettingsRepository {
     return _asMapList(data);
   }
 
-  /// POST /settings/identity/activate/:versionId — restaure une version.
+  /// PUT /settings/identity/activate/:versionId — restaure une version.
+  /// ⭐ FIX 2026-12-11 : le backend n'expose QUE @Put('identity/activate/:versionId')
+  ///    (settings.controller.ts:749) — avant : POST → 404 systématique, la
+  ///    restauration de version était cassée côté mobile avec échec silencieux
+  ///    (l'erreur étant avalée par le catch, l'utilisateur ne voyait qu'un
+  ///    générique « Erreur lors de l'enregistrement »).
   Future<Map<String, dynamic>?> activateIdentityVersion(
           String versionId, String reason) =>
-      _postMap('/settings/identity/activate/$versionId',
+      _putMap('/settings/identity/activate/$versionId',
           <String, dynamic>{'changeReason': reason});
 
   /// GET /settings/identity/geolocation — pointage géolocalisé.
@@ -368,6 +373,18 @@ class SettingsRepository {
     try {
       final Response<dynamic> res = await _dio
           .post<dynamic>(path, data: body)
+          .timeout(const Duration(seconds: 40));
+      return _asMap(res.data);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>?> _putMap(String path,
+      [Map<String, dynamic> body = const <String, dynamic>{}]) async {
+    try {
+      final Response<dynamic> res = await _dio
+          .put<dynamic>(path, data: body)
           .timeout(const Duration(seconds: 40));
       return _asMap(res.data);
     } catch (_) {

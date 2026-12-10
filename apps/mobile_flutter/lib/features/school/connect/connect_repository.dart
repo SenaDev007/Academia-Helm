@@ -204,6 +204,21 @@ class ConnectRepository {
     }
   }
 
+  /// Marque tous les messages de la conversation comme lus — même appel que
+  /// le web à l'ouverture d'un fil (POST /chat/conversations/:id/mark-read).
+  /// ⭐ FIX 2026-12-11 : sans cet appel, les badges de non-lus ne se
+  ///    remettaient JAMAIS à zéro côté mobile.
+  Future<void> markRead(String conversationId, String userId) async {
+    try {
+      await _dio.post<dynamic>(
+        '/chat/conversations/$conversationId/mark-read',
+        data: <String, dynamic>{'userId': userId},
+      );
+    } catch (_) {
+      // Non bloquant : le badge reste tel quel si l'appel échoue.
+    }
+  }
+
   Future<dynamic> _getRaw(String path,
       {Map<String, dynamic> query = const <String, dynamic>{}}) async {
     try {

@@ -791,7 +791,7 @@ export class NotificationService {
         where: {
           tenantId,
           classId,
-          status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED'] },
+          status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED'] },
         },
         select: { studentId: true },
       });

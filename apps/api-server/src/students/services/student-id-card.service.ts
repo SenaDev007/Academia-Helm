@@ -139,7 +139,7 @@ export class StudentIdCardService {
             academicYearId,
             // ⚠️ Inclure plusieurs statuts possibles (ACTIVE, ADMITTED, ENROLLED)
             // car selon le workflow d'admission, le statut peut varier.
-            status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'PRE_REGISTERED'] },
+            status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'PRE_REGISTERED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED'] },
           },
           include: {
             class: {
@@ -1052,7 +1052,7 @@ export class StudentIdCardService {
         tenantId,
         studentId: card.studentId,
         academicYearId: card.academicYearId,
-        status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'PRE_REGISTERED'] },
+        status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'PRE_REGISTERED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED'] },
       },
       include: { class: { select: { id: true, name: true } } },
     });

@@ -320,7 +320,7 @@ export class StudentsOrionService {
         studentEnrollments: {
           where: {
             ...(academicYearId ? { academicYearId } : {}),
-            status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'PRE_REGISTERED'] },
+            status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'PRE_REGISTERED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED'] },
           },
           take: 1,
         },

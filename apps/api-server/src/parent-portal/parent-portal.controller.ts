@@ -174,7 +174,7 @@ export class ParentPortalController {
        INNER JOIN "student_enrollments" se ON se."studentId" = sg."studentId"
        WHERE sg."guardianId" = $1 AND sg."tenantId" = $2
        AND se."classId" = $3 AND se."academicYearId" = $4
-       AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED')
+       AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED')
        LIMIT 1`,
       guardianId, tenantId, classId, academicYearId,
     ).catch(() => []);
@@ -223,7 +223,7 @@ export class ParentPortalController {
        LEFT JOIN "school_levels" sl ON sl."id" = se."schoolLevelId"
        WHERE s."tenantId" = $1
        AND se."academicYearId" = $2
-       AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED')
+       AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED')
        AND sg."guardianId" = $3
        ORDER BY s."lastName", s."firstName"`,
       tenantId, academicYearId, guardianId,
@@ -318,7 +318,7 @@ export class ParentPortalController {
          FROM "student_enrollments" se
          INNER JOIN "students" s ON s."id" = se."studentId"
          WHERE se."classId" = $1 AND se."academicYearId" = $2
-         AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED')`,
+         AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED')`,
         student.classId, academicYearId,
       ).catch(() => []);
       classStats = stats?.[0] || null;

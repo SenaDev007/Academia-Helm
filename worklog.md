@@ -17032,3 +17032,70 @@ Stage Summary:
 - Suivis documentés : RH mobile en lecture seule (embauche/perçu/cachets),
   CRUD cantine/shop mobile, bureau Federis mobile, pièces jointes Connect,
   WebSocket Connect — endpoints backend déjà prêts.
+
+---
+Task ID: 244-parite-rh-cantine-shop-connect-fixes-enseignants (web + api + mobile)
+Agent: main
+Date: 2026-12-11
+Task: (1) Diagnostic définitif « les écoles ne chargent toujours pas » mobile +
+audit parité web↔Flutter des modules RH, cantine, shop, Helm Connect,
+paramètres (onglets/sous-onglets/tableaux/boutons/CRUD) + bug « les enseignants
+n'ont pas la totalité de leurs élèves » (Mon Avenir + 6e A=33/6e B=31).
+
+Work Log:
+1. ÉCOLES MOBILE — diagnostic : API + BFF répondent 200 en <1,1 s (testés
+   live) ; le code corrigé (PublicSchoolsRepository retries/deadline) n'a
+   JAMAIS été publié (« APK à reconstruire » sessions 240/242/243) → les
+   utilisateurs Play Store tournent sur l'ancien build. Blindage supplémentaire :
+   connectTimeout 12 s PAR TENTATIVE (Dio n'hérite pas ce champ de
+   send/receiveTimeout — une connexion TCP pendante mangeait tout le budget
+   45 s = vraie cause du spinner « infini » sur réseau mobile dégradé) ;
+   sources toutes vides → erreur explicite (plus de « Aucun établissement »
+   trompeur) ; auto-retry écran ×2 (2 s/4 s, message « le serveur démarre
+   peut-être… ») ; version 1.0.26+33.
+2. IMAGES ENTIÈRES (retour direction) : HelmIllustration résout le ratio
+   intrinsèque de l'asset (ImageStream) et adapte la zone : hauteur =
+   largeur/ratio (bornée par maxHeight ; au-delà la largeur s'ajuste — JAMAIS
+   de recadrage). Avant : hero 4:3 dans boîte 110-150 dp + BoxFit.cover →
+   ~50 % rogné. 4 écrans auth migrés vers le widget (liseré or préservé via
+   borderColor) ; school_selection + portal adaptés.
+3. ENSEIGNANTS/ÉLÈVES — cause racine (SQL live Neon) : class_students VIDE
+   pour tout le tenant ; student_enrollments 6e A = 13 ACTIVE + 20 RE_ENROLLED
+   = 33 (chiffres promoteur exacts). 22 filtres d'effectifs côté API excluaient
+   RE_ENROLLED (introduit par la migration admis→inscrit du 10/12) :
+   pedagogical-space.service (10 sites → OFFICIAL_LIST_ENROLLMENT_STATUSES),
+   exams-prisma (2 SQL), saisiemaster, parent-portal (3 SQL), helm-connect-bridge,
+   bulletins controller+service (3), councils (3), notification, student-id-card,
+   orion. Impact corrige aussi : bulletins envoyés aux réinscrits, parents
+   retrouvent leurs enfants réinscrits, messages Connect par classe complets.
+4. AUDIT PARITÉ (2 sous-agents lecture seule, 163 outils) :
+   - RH mobile : LECTURE SEULE OBSOLÈTE — tout est désormais câblé (staff,
+     contrats, congés, présences, indemnités, paie, CNSS, recrutement) ; restent
+     web-only : pipeline embauche (Tests/Embauches/Talent pool), suite fiscale
+     CNSS (11 sous-onglets), sous-onglets Collaborateurs, barèmes paie
+     éditables, heures supplémentaires, documents officiels paie.
+   - Paramètres : BUG BLOQUANT P1 corrigé (restore version identité POST→PUT,
+     le backend n'a que @Put → 404 + échec silencieux) ; restent : périodes
+     scolaires, abonnement WhatsApp, config SMTP, édition rôles/matrice,
+     salles/séries/grades, calendrier scolaire.
+   - Cantine + Shop mobile : 100 % lecture seule (CRUD = suivi prioritaire) ;
+     BUG Shop « Paiements » corrigé (GET shop/payments inexistant → shop/sales
+     comme le web).
+   - Helm Connect mobile : bouton d'envoi mort corrigé (GestureDetector) ;
+     mark-read appelé à l'ouverture d'un fil (badges remis à zéro, comme le
+     web) ; restent : pièces jointes, création conversation, WebSocket.
+5. Travail documenté dans download/AUDIT-PARITE-WEB-MOBILE-2026-12-11.md
+   (tableaux complets + roadmap priorisée).
+
+Stage Summary:
+- 4 bugs mobiles corrigés : écoles (connectTimeout + auto-retry + erreur
+  explicite), restore identité (PUT), shop paiements (shop/sales), Connect
+  (bouton envoi + mark-read) ; images entières (ratio auto, 6 écrans).
+- 22 filtres API enrichis RE_ENROLLED/PROMOTED/VALIDATED — les enseignants
+  retrouvent leurs 33/31 élèves (avant : 13/18), bulletins/parents/Connect
+  complets.
+- Versions : mobile 1.0.26+33 (APK À RECONSTRUIRE ET PUBLIER — le fix écoles
+  n'atteint les utilisateurs qu'à cette condition), API à redéployer (filtres).
+- Suivis : CRUD cantine/shop mobile, pipeline embauche mobile, suite fiscale
+  CNSS mobile, périodes/WhatsApp/SMTP mobile, Connect (pièces jointes,
+  création conv, WebSocket), class_students vide (teacher-portal autonome).

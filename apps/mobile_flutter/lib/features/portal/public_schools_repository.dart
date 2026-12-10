@@ -52,6 +52,11 @@ class PublicSchoolsRepository {
   /// Timeout PAR TENTATIVE (le web utilise 15 s sur son BFF — même valeur).
   static const Duration _attemptTimeout = Duration(seconds: 15);
 
+  /// Timeout de CONNEXION TCP par tentative — indispensable : Dio n'hérite
+  /// pas ce champ de send/receiveTimeout, une connexion pendante bloquait
+  /// au-delà de la date limite globale (spinner « infini » observé).
+  static const Duration _connectTimeout = Duration(seconds: 12);
+
   /// Date limite globale : au-delà, on abandonne et l'écran d'erreur prend
   /// le relais (jamais de spinner infini).
   static const Duration _hardDeadline = Duration(seconds: 45);
@@ -111,6 +116,12 @@ class PublicSchoolsRepository {
         final Response<dynamic> res = await _dio.get<dynamic>(
           urls[i],
           options: Options(
+            // ⭐ connectTimeout PAR TENTATIVE : Dio n'hérite PAS ce champ de
+            //    send/receiveTimeout. Sans lui, une connexion TCP pendante
+            //    (réseau mobile dégradé) bloque bien au-delà de la date
+            //    limite globale → c'est LA cause réelle des « écoles qui ne
+            //    chargent jamais » : chaque tentative mangait le budget.
+            connectTimeout: _connectTimeout,
             sendTimeout: _attemptTimeout,
             receiveTimeout: _attemptTimeout,
           ),
@@ -125,8 +136,9 @@ class PublicSchoolsRepository {
         // 2xx mais liste vide : le BFF renvoie {error:'timeout'} avec une
         // liste vide quand le backend dépasse 15 s (miroir de la gestion
         // `data?.error === 'timeout'` côté web). On retente la source
-        // suivante ; si TOUTES renvoient vide, on rendra une liste vide
-        // (l'écran affichera « Aucun établissement disponible »).
+        // suivante ; si TOUTES renvoient vide, on lève l'erreur « serveur
+        // trop lent » (une base de production n'est JAMAIS vide — afficher
+        // « Aucun établissement disponible » serait un mensonge à l'écran).
         gotEmptyResponse = true;
       } catch (err) {
         lastError = err;
@@ -139,8 +151,15 @@ class PublicSchoolsRepository {
       return _memoryCache!;
     }
 
-    // Toutes les sources ont répondu 2xx avec une liste vide.
-    if (lastError == null && gotEmptyResponse) return const <PublicSchool>[];
+    // Toutes les sources ont répondu 2xx avec une liste vide (= miroir d'un
+    // timeout backend) → erreur explicite, l'écran affichera « Réessayer ».
+    if (gotEmptyResponse) {
+      throw const ApiException(
+        message:
+            'Le serveur met trop de temps à répondre (démarrage à froid). Cliquez sur Réessayer.',
+        isNetworkError: true,
+      );
+    }
 
     throw _toFriendlyError(lastError);
   }

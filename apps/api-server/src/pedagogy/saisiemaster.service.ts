@@ -334,7 +334,7 @@ export class SaisieMasterService {
        FROM "student_enrollments" se
        INNER JOIN "students" s ON s."id" = se."studentId"
        WHERE se."tenantId" = $1 AND se."academicYearId" = $2 AND se."classId" = $3
-       AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED')
+       AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED')
        ORDER BY s."lastName", s."firstName"`,
       tenantId, eval_.academicYearId, eval_.classId,
     );

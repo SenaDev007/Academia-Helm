@@ -160,26 +160,18 @@ class _TwoFactorScreenState extends ConsumerState<TwoFactorScreen> {
                           ],
                         ),
                         const SizedBox(height: 12),
-                        Container(
-                          height: 110,
-                          width: double.infinity,
-                          clipBehavior: Clip.antiAlias,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: HelmPalette.goldSite.withValues(alpha: 0.45),
-                              width: 1.2,
-                            ),
-                          ),
-                          child: Image.asset(
-                            'assets/illustrations/hero_login.png',
-                            width: double.infinity,
-                            fit: BoxFit.cover,
-                            filterQuality: FilterQuality.medium,
-                            semanticLabel:
-                                'Illustration de vérification sécurisée Academia Helm',
-                          ),
+                        // ⭐ 2026-12-11 — IMAGE ENTIÈRE (retour direction) :
+                        //    HelmIllustration adapte la zone au ratio naturel
+                        //    de l'asset (4:3) — avant : hauteur fixe 110 dp +
+                        //    BoxFit.cover → visuel rogné en haut et en bas.
+                        const HelmIllustration(
+                          asset: 'assets/illustrations/hero_login.png',
+                          height: 140,
+                          maxHeight: 200,
+                          radius: 14,
+                          borderColor: Color(0x73F5B335),
+                          semanticLabel:
+                              'Illustration de vérification sécurisée Academia Helm',
                         ),
                       ],
                     ),

@@ -32,9 +32,12 @@ const List<({String id, String label})> kShopTabs = <({String id, String label})
 ];
 
 /// Ressources API génériques des onglets étendus (modules-complementaires).
+/// ⭐ FIX 2026-12-11 — « Paiements » : GET shop/payments N'EXISTE PAS côté
+///    API (404 avalé → liste vide permanente) ; le web lit shop/sales
+///    (ShopPayments.tsx) — alignement sur la même source.
 const Map<String, String> kShopResources = <String, String>{
   'pos': 'shop/sales',
-  'payments': 'shop/payments',
+  'payments': 'shop/sales',
   'inventory': 'shop/stocks',
   'suppliers': 'shop/suppliers',
   'kits': 'shop/kits',

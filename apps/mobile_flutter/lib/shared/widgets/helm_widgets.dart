@@ -533,14 +533,23 @@ class _HelmLoaderScreenState extends State<HelmLoaderScreen>
 // ═══════════════════════════════════════════════════════════════════════════
 
 /// Illustration de marque animée — image asset posée dans un conteneur à
-/// coins très arrondis, ombre douce navy + liseré or discret ; léger
+/// coins très arrondis, ombre douce navy + liseré discret ; léger
 /// flottement vertical en boucle (comme les blobs animés du web).
-/// Utilisée en bandeau héro des écrans « Sélectionnez votre école » et
-/// « Connexion ».
-/// ⭐ 2026-12-10 — PLEINE LONGUEUR (retour direction) : la bannière occupe
-/// TOUTE la largeur disponible (avant, elle prenait la largeur intrinsèque
-/// de l'image → mini-cadre « en mode avatar » + espaces inutiles). Le
-/// rognage BoxFit.cover cadre proprement quelle que soit la largeur écran.
+/// Utilisée en bandeau héro des écrans « Sélectionnez votre école », du
+/// portail et de la connexion.
+///
+/// ⭐ 2026-12-11 — IMAGE ENTIÈRE, ZONE ADAPTÉE AU RATIO NATUREL (retour
+///    direction : « les images sont trop zoomées, coupées en haut comme en
+///    bas, il faut qu'on voie TOUTE l'image »). Avant : hauteur fixe
+///    (110-150 dp) + BoxFit.cover sur une image 4:3 → ~50 % du visuel
+///    rogné verticalement. Maintenant :
+///    1. le ratio intrinsèque de l'asset est résolu au chargement
+///       (ImageStream listener) ;
+///    2. la zone épouse EXACTEMENT ce ratio : hauteur = largeur / ratio
+///       (bornée par [maxHeight] — si la borne s'applique, c'est la LARGEUR
+///       qui s'ajuste au ratio, jamais l'image qui est rognée) ;
+///    3. l'image est donc toujours affichée ENTIÈRE, sans bandes blanches
+///       (fit cover dans une boîte de ratio identique = pixel-perfect).
 class HelmIllustration extends StatefulWidget {
   const HelmIllustration({
     super.key,
@@ -550,6 +559,8 @@ class HelmIllustration extends StatefulWidget {
     this.radius = 18,
     this.float = true,
     this.fit = BoxFit.cover,
+    this.maxHeight = 320,
+    this.borderColor,
     this.semanticLabel,
   });
 
@@ -559,6 +570,14 @@ class HelmIllustration extends StatefulWidget {
   final double radius;
   final bool float;
   final BoxFit fit;
+
+  /// Hauteur maximale de la zone : au-delà, la largeur se réduit pour
+  /// conserver le ratio (l'image reste entière — aucun recadrage).
+  final double maxHeight;
+
+  /// Couleur du liseré (par défaut : navy discret ; les écrans d'auth
+  /// passent l'or de marque pour garder leur design d'origine).
+  final Color? borderColor;
   final String? semanticLabel;
 
   @override
@@ -575,50 +594,112 @@ class _HelmIllustrationState extends State<HelmIllustration>
   late final Animation<double> _float = Tween<double>(begin: -4, end: 4)
       .animate(CurvedAnimation(parent: _c, curve: Curves.easeInOut));
 
+  /// Ratio intrinsèque (largeur / hauteur) de l'asset — résolu au chargement.
+  double? _ratio;
+  ImageStream? _stream;
+  ImageStreamListener? _listener;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveRatio();
+  }
+
+  @override
+  void didUpdateWidget(covariant HelmIllustration oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.asset != widget.asset) _resolveRatio();
+  }
+
+  void _resolveRatio() {
+    final ImageStream newStream =
+        AssetImage(widget.asset).resolve(const ImageConfiguration());
+    final ImageStreamListener listener =
+        ImageStreamListener((ImageInfo info, bool _) {
+      final int w = info.image.width;
+      final int h = info.image.height;
+      if (w > 0 && h > 0 && mounted) {
+        setState(() => _ratio = w / h);
+      }
+    });
+    newStream.addListener(listener);
+    _stream = newStream;
+    _listener = listener;
+  }
+
   @override
   void dispose() {
+    if (_stream != null && _listener != null) {
+      _stream!.removeListener(_listener!);
+    }
     _c.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final Widget card = Container(
-      height: widget.height,
-      width: widget.width,
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(widget.radius),
-        border: Border.all(color: HelmPalette.navySite.withValues(alpha: 0.10)),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: HelmPalette.navySite.withValues(alpha: 0.10),
-            blurRadius: 18,
-            offset: const Offset(0, 8),
-          ),
-          BoxShadow(
-            color: HelmPalette.goldSite.withValues(alpha: 0.08),
-            blurRadius: 24,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Image.asset(
-        widget.asset,
-        width: widget.width,
-        height: widget.height,
-        fit: widget.fit,
-        semanticLabel: widget.semanticLabel,
-        filterQuality: FilterQuality.medium,
-      ),
-    );
-    if (!widget.float) return card;
     return AnimatedBuilder(
       animation: _float,
       builder: (BuildContext context, _) => Transform.translate(
         offset: Offset(0, _float.value),
-        child: card,
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final double available = widget.width == double.infinity
+                ? constraints.maxWidth
+                : widget.width!;
+            // Zone EXACTEMENT au ratio naturel de l'image (image entière) ;
+            // au-delà de maxHeight, la largeur se réduit — jamais de recadrage.
+            double boxWidth = available;
+            double boxHeight = widget.height;
+            if (_ratio != null && _ratio! > 0 && available.isFinite) {
+              final double exact = available / _ratio!;
+              if (exact <= widget.maxHeight) {
+                boxHeight = exact;
+              } else {
+                boxHeight = widget.maxHeight;
+                boxWidth = widget.maxHeight * _ratio!;
+              }
+            }
+            return Center(
+              child: Container(
+                width: boxWidth,
+                height: boxHeight,
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(widget.radius),
+                  border: Border.all(
+                    color: widget.borderColor ??
+                        HelmPalette.navySite.withValues(alpha: 0.10),
+                  ),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: HelmPalette.navySite.withValues(alpha: 0.10),
+                      blurRadius: 18,
+                      offset: const Offset(0, 8),
+                    ),
+                    BoxShadow(
+                      color: HelmPalette.goldSite.withValues(alpha: 0.08),
+                      blurRadius: 24,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                // Avant résolution du ratio : contain (aucun recadrage) ;
+                // après : cover dans une boîte de ratio identique = image
+                // entière, sans bandes.
+                child: Image.asset(
+                  widget.asset,
+                  width: boxWidth,
+                  height: boxHeight,
+                  fit: _ratio == null ? BoxFit.contain : widget.fit,
+                  semanticLabel: widget.semanticLabel,
+                  filterQuality: FilterQuality.medium,
+                ),
+              ),
+            );
+          },
+        ),
       ),
     );
   }

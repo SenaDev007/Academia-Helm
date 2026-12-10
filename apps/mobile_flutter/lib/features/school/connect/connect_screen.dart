@@ -88,6 +88,13 @@ class _ConnectModuleScreenState extends ConsumerState<ConnectModuleScreen> {
       _messages = const <ConnectMessage>[];
     });
     await _loadMessages();
+    // ⭐ FIX 2026-12-11 — remise à zéro des non-lus : même comportement que
+    //    le web (POST mark-read à l'ouverture du fil), sinon les badges de
+    //    la liste ne se remettent jamais à zéro.
+    if (_myId != null) {
+      await _repo!.markRead(conv.id, _myId!);
+      _loadConversations(silent: true);
+    }
     // Polling 5 s — équivalent mobile du polling de secours du web.
     _poll = Timer.periodic(const Duration(seconds: 5),
         (Timer _) => _loadMessages(silent: true));
@@ -524,18 +531,25 @@ class _ConversationView extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              CircleAvatar(
-                radius: 21,
-                backgroundColor: HelmPalette.navySite,
-                child: parent._sending
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Icon(Icons.send,
-                        size: 17, color: Colors.white),
+              // ⭐ FIX 2026-12-11 — bouton d'envoi CLIQUABLE : avant, un
+              //    CircleAvatar sans zone tactile — l'envoi ne passait que
+              //    par la touche « envoyer » du clavier (onSubmitted), le
+              //    bouton à l'écran était mort.
+              GestureDetector(
+                onTap: parent._sending ? null : parent._send,
+                child: CircleAvatar(
+                  radius: 21,
+                  backgroundColor: HelmPalette.navySite,
+                  child: parent._sending
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.send,
+                          size: 17, color: Colors.white),
+                ),
               ),
             ],
           ),

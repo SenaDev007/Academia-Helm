@@ -753,7 +753,7 @@ export class ExamsPrismaService {
       FROM "student_enrollments" se
       INNER JOIN "students" s ON s."id" = se."studentId"
       WHERE se."classId" = $1 AND se."tenantId" = $2 AND se."academicYearId" = $3
-        AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED')
+        AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED')
     `, [classId, tenantId, academicYearId]).catch(() => []);
 
     // ✅ Prisma $queryRawUnsafe returns column names in lowercase by default
@@ -1120,7 +1120,7 @@ export class ExamsPrismaService {
       FROM "student_enrollments" se
       INNER JOIN "students" s ON s."id" = se."studentId"
       WHERE se."classId" = $1 AND se."tenantId" = $2 AND se."academicYearId" = $3
-        AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED')
+        AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED')
       ORDER BY s."lastName", s."firstName"
     `, [classId, tenantId, academicYearId]).catch(() => []);
 

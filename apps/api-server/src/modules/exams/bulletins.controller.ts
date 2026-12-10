@@ -1062,7 +1062,7 @@ export class BulletinsController {
 
     // 1. Élèves actifs de la classe (même filtre que « Envoyer aux parents »)
     const enrollments = await this.prisma.studentEnrollment.findMany({
-      where: { tenantId: resolvedTenantId, academicYearId, classId, status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED'] } },
+      where: { tenantId: resolvedTenantId, academicYearId, classId, status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED'] } },
       select: { studentId: true },
     });
     const studentIds = enrollments.map((e) => e.studentId).filter(Boolean);

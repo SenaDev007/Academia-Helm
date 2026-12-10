@@ -238,11 +238,11 @@ class _PortalEntryState extends ConsumerState<PortalEntry> {
                           ),
                           const SizedBox(height: 18),
 
-                          // ⭐ 2026-12-10 — Illustration héro PLEINE LONGUEUR
-                          //    (retour direction : « l'image illustrative doit
-                          //    prendre toute la longueur, pas d'espaces
-                          //    inutiles ») — plateforme digitale éducative,
-                          //    même bannière que l'écran de connexion.
+                          // ⭐ 2026-12-11 — IMAGE ENTIÈRE (retour direction) :
+                          //    HelmIllustration adapte la zone au ratio
+                          //    naturel de l'asset (4:3) — avant : hauteur
+                          //    fixe 150 dp + BoxFit.cover → haut et bas de
+                          //    l'illustration coupés.
                           const FadeSlideIn(
                             delay: Duration(milliseconds: 30),
                             child: HelmIllustration(

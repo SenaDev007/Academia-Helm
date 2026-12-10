@@ -317,30 +317,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                         const SizedBox(height: 12),
                         // Illustration éducative (carte blanche arrondie).
-                        // ⭐ 2026-12-10 — PLEINE LONGUEUR (retour direction) :
-                        //    width: double.infinity — avant, le conteneur sans
-                        //    largeur prenait la largeur intrinsèque de l'image
-                        //    (miniature « avatar » + espaces inutiles).
-                        Container(
-                          height: 120,
-                          width: double.infinity,
-                          clipBehavior: Clip.antiAlias,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: HelmPalette.goldSite.withValues(alpha: 0.45),
-                              width: 1.2,
-                            ),
-                          ),
-                          child: Image.asset(
-                            'assets/illustrations/hero_login.png',
-                            width: double.infinity,
-                            fit: BoxFit.cover,
-                            filterQuality: FilterQuality.medium,
-                            semanticLabel:
-                                'Illustration d\'élèves en formation sur Academia Helm',
-                          ),
+                        // ⭐ 2026-12-11 — IMAGE ENTIÈRE (retour direction) :
+                        //    HelmIllustration adapte la zone au ratio naturel
+                        //    de l'asset (4:3) — avant : hauteur fixe 120 dp +
+                        //    BoxFit.cover → moitié du visuel rognée. La borne
+                        //    220 dp garde le formulaire utilisable : au-delà,
+                        //    la largeur s'ajuste, JAMAIS l'image rognée.
+                        const HelmIllustration(
+                          asset: 'assets/illustrations/hero_login.png',
+                          height: 150,
+                          maxHeight: 220,
+                          radius: 14,
+                          borderColor: Color(0x73F5B335),
+                          semanticLabel:
+                              'Illustration d\'élèves en formation sur Academia Helm',
                         ),
                       ],
                     ),

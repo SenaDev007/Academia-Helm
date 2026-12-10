@@ -255,8 +255,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                         const SizedBox(height: 12),
                         // Illustration éducative (carte blanche arrondie).
+                        // ⭐ 2026-12-10 — PLEINE LONGUEUR (retour direction) :
+                        //    width: double.infinity — avant, le conteneur sans
+                        //    largeur prenait la largeur intrinsèque de l'image
+                        //    (miniature « avatar » + espaces inutiles).
                         Container(
-                          height: 104,
+                          height: 120,
+                          width: double.infinity,
                           clipBehavior: Clip.antiAlias,
                           decoration: BoxDecoration(
                             color: Colors.white,
@@ -268,6 +273,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ),
                           child: Image.asset(
                             'assets/illustrations/hero_login.png',
+                            width: double.infinity,
                             fit: BoxFit.cover,
                             filterQuality: FilterQuality.medium,
                             semanticLabel:

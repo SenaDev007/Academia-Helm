@@ -537,11 +537,16 @@ class _HelmLoaderScreenState extends State<HelmLoaderScreen>
 /// flottement vertical en boucle (comme les blobs animés du web).
 /// Utilisée en bandeau héro des écrans « Sélectionnez votre école » et
 /// « Connexion ».
+/// ⭐ 2026-12-10 — PLEINE LONGUEUR (retour direction) : la bannière occupe
+/// TOUTE la largeur disponible (avant, elle prenait la largeur intrinsèque
+/// de l'image → mini-cadre « en mode avatar » + espaces inutiles). Le
+/// rognage BoxFit.cover cadre proprement quelle que soit la largeur écran.
 class HelmIllustration extends StatefulWidget {
   const HelmIllustration({
     super.key,
     required this.asset,
     this.height = 120,
+    this.width = double.infinity,
     this.radius = 18,
     this.float = true,
     this.fit = BoxFit.cover,
@@ -550,6 +555,7 @@ class HelmIllustration extends StatefulWidget {
 
   final String asset;
   final double height;
+  final double? width;
   final double radius;
   final bool float;
   final BoxFit fit;
@@ -579,6 +585,7 @@ class _HelmIllustrationState extends State<HelmIllustration>
   Widget build(BuildContext context) {
     final Widget card = Container(
       height: widget.height,
+      width: widget.width,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: Colors.white,
@@ -599,6 +606,8 @@ class _HelmIllustrationState extends State<HelmIllustration>
       ),
       child: Image.asset(
         widget.asset,
+        width: widget.width,
+        height: widget.height,
         fit: widget.fit,
         semanticLabel: widget.semanticLabel,
         filterQuality: FilterQuality.medium,

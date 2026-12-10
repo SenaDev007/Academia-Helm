@@ -238,6 +238,23 @@ class _PortalEntryState extends ConsumerState<PortalEntry> {
                           ),
                           const SizedBox(height: 18),
 
+                          // ⭐ 2026-12-10 — Illustration héro PLEINE LONGUEUR
+                          //    (retour direction : « l'image illustrative doit
+                          //    prendre toute la longueur, pas d'espaces
+                          //    inutiles ») — plateforme digitale éducative,
+                          //    même bannière que l'écran de connexion.
+                          const FadeSlideIn(
+                            delay: Duration(milliseconds: 30),
+                            child: HelmIllustration(
+                              asset: 'assets/illustrations/hero_login.png',
+                              height: 150,
+                              radius: 20,
+                              semanticLabel:
+                                  'Illustration de la plateforme Academia Helm',
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+
                           // ── École sélectionnée (étape 1) — bandeau ──
                           if (_loadingSchool)
                             const Padding(

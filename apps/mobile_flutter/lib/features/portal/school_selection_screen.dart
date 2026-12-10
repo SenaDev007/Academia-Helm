@@ -257,11 +257,15 @@ class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
                           // Campus éducatif flat vector (palette navy/or),
                           // coins arrondis généreux + flottement doux
                           // (motion design de marque).
+                          // ⭐ 2026-12-10 — PLEINE LONGUEUR (retour direction) :
+                          //    la bannière occupe toute la largeur écran —
+                          //    avant, elle s'affichait en miniature « avatar »
+                          //    avec des espaces inutiles de part et d'autre.
                           const FadeSlideIn(
                             delay: Duration(milliseconds: 30),
                             child: HelmIllustration(
                               asset: 'assets/illustrations/hero_schools.png',
-                              height: 118,
+                              height: 150,
                               radius: 20,
                               semanticLabel:
                                   'Illustration d\'un campus scolaire Academia Helm',

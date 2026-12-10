@@ -16359,3 +16359,81 @@ corrige ses notes → resoumet. Rejet → notification avec motif.
   fonctionnelles via le fallback c."schoolLevelId", mais les anciennes lignes
   NULL ne sont visibles que via ce même fallback et les champs granulaires ne
   sont pas persistés).
+
+## 2026-12-10 — 234-deverrouillage-tableau-corrections-direction (web + mobile Flutter + backend)
+
+Retours direction sur l'onglet Déverrouillage (task 233 + tableau 182dee9) :
+1. le tableau doit être en BORDER RADIUS ;
+2. plusieurs demandes = trop compliqué → BANDE DÉROULABLE simple ;
+3. colonne « Enseignant » : le nom de l'enseignant À QUI LA CLASSE A ÉTÉ
+   AFFECTÉE (teacher_class_assignments) et NON le user connecté/demandeur ;
+4. boutons « Déverrouiller tout » et « Rejeter tout » ;
+5. le tableau CLIGNOTE à une certaine fréquence — corriger web + mobile ;
+6. mobile : bump de version — version AUTOMATIQUE et DYNAMIQUE (plus de
+   versionCode/versionName codés en dur).
+
+### Backend (api-server — unlock-requests.controller.ts)
+- findAll : LEFT JOIN LATERAL teacher_class_assignments→teachers —
+  assignedTeacherFirstName/LastName (priorité : affectation de la matière de
+  la demande > année scolaire de l'évaluation > la plus récente) ;
+- POST bulk-approve { ids, reviewComment? } : traite les demandes UNE PAR UNE
+  DANS L'ORDRE (séquentiel, jamais Promise.all) → APPROVED + évaluation
+  OPEN_FOR_GRADING + trace audit UNLOCK_REQUEST_BULK_APPROVED ;
+- POST bulk-reject { ids, reviewComment } (motif ≥ 5 car.) : séquentiel +
+  audit UNLOCK_REQUEST_BULK_REJECTED ; renvoient approvedCount/skippedCount/
+  failedCount pour les toasts de synthèse.
+- Fusion propre avec 0c33f3c (traceAudit unitaire, colonnes granulaires,
+  fallback schoolLevelId NULL) — les deux jeux de fonctionnalités coexistent.
+
+### Web (unlock-requests/page.tsx — refonte tableau complet)
+- Tableau style « Saisie des notes » : conteneur bg-white border-2
+  border-slate-800 ROUNDED-XL (border radius), bandeau titre slate-800,
+  en-têtes colonnes sticky, lignes alternées ;
+- BANDE DÉROULABLE : max-h-[62vh] overflow-y-auto + overflow-x-auto (mobile) ;
+- Colonnes : No · Classe · Évaluation(+période) · Matière · ENSEIGNANT (affecté)
+  · Élèves · Motif(+réponse) · Statut · Reçue le · Action ;
+- Barre d'actions globales : commentaire partagé + « Tout déverrouiller (N) » +
+  « Tout rejeter (N) » (confirm modal, bulk endpoints, résultats synthèse) ;
+- ⭐ FIN DU CLIGNOTEMENT :
+  a) auto-refresh 30 s conservé mais SILENCIEUX (avant : setLoading(true) →
+     le tableau était remplacé par le loader toutes les 30 s → clignote) ;
+  b) loader plein écran UNIQUEMENT au premier chargement ; rechargements
+     suivants = icône Actualiser qui tourne, tableau monté ;
+  c) deps de loadRequests en PRIMITIVES (schoolLevelUuid string mémoïsée au
+     lieu de la référence availableLevels qui changeait d'identité à chaque
+     cycle React Query / refresh token → refetch en boucle) ;
+  d) layout.tsx : valeur du contexte ExamScope mémoïsée (useMemo) — avant,
+     un objet littéral par rendu du layout re-rendait toutes les pages du
+     module examen et re-déclenchait les fetches ;
+- bannière d'erreur + Réessayer conservée (héritage 0c33f3c).
+
+### Mobile Flutter (miroir exact)
+- exams_repository.dart : UnlockRequest.assignedTeacherName (parse
+  assignedTeacherFirstName/LastName) ; bulkApproveUnlocks/bulkRejectUnlocks
+  (records (ok, fail), timeout 60 s) ;
+- exams_tab_unlock.dart :
+  - colonne Enseignant = enseignant affecté (retombée demandeur si absent),
+    y compris feuille de détail (« Enseignant (classe affectée) ») ;
+  - barre d'actions globales _GlobalActionBar (Tout déverrouiller (N) /
+    Tout rejeter (N), spinner pendant traitement) — les bandeaux de groupe
+    ambre classe·type·période sont SUPPRIMÉS (trop compliqués, retour
+    direction) ; dialog de motif pour le rejet global (≥ 5 car.) ;
+  - ⭐ anti-clignotement : rechargements après action → _load(silent: true)
+    (avant : _load() → shimmer plein écran à chaque action/30 s) ;
+  - cadre tableau déjà arrondi (BorderRadius 12 + Clip.antiAlias) conservé ;
+  - auto-refresh 30 s conservé, garde _bulkBusy ajoutée.
+- Vérifié : délimiteurs équilibrés (scan par état), Dart/Flutter non
+  disponibles dans le sandbox.
+
+### Version mobile AUTOMATIQUE & DYNAMIQUE (build.gradle)
+- ❌ avant : versionCode 13 / versionName "1.0.6" codés en dur (bump manuel
+  à chaque publication) ;
+- ✅ maintenant : versionCode = git rev-list --count HEAD (216 au push —
+  > 13 publié, monotone, Play Store OK) ; versionName = CALVER
+  ANNÉE.MOIS.COMMITS (ex. 2026.12.216) — bump AUTOMATIQUE à chaque build ;
+- overrides : -PversionCode=/-PversionName= ou env VERSION_CODE/VERSION_NAME ;
+- fallback : compteur persistant android/version.properties (gitignore),
+  incrémenté uniquement pendant assemble*/bundle* (jamais les sync IDE) ;
+- GUIDE-APK-DIRECT.md §3 mis à jour (le bump est automatique).
+- ⚠️ Prochain build APK : versionCode 216, versionName 2026.12.216 — bump
+  important visible sur le Play Store / aapt dump badging.

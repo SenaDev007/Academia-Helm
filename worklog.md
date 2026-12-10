@@ -16268,3 +16268,4 @@ absent — sur le web ET le mobile Flutter.
 - tsc web : zéro erreur nouvelle (GradingSheet / RegistreTable propres ; erreurs
   préexistantes ailleurs inchangées). Flutter indisponible dans le sandbox
   (analyse manuelle : types records, équilibre accolades, refs obsolètes purgées).
+- Migration absenceType rendue idempotente (ADD COLUMN IF NOT EXISTS — pattern projet).

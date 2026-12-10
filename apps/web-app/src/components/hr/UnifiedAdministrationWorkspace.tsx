@@ -43,7 +43,6 @@
  *   PUT    /api/hr/staff/:staffId                      → mettre à jour un staff
  *                                                        (schoolLevelId, assignedLanguages)
  *   POST   /api/hr/staff/:staffId/generate-credentials → envoyer identifiants
- *   POST   /api/settings/stamps/generate               → générer cachets par niveau
  *   POST   /api/settings/signature/generate            → générer signature officielle
  *
  * Remplace :
@@ -55,7 +54,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Loader2, AlertCircle, CheckCircle2, Trash2, Upload, Pen, School,
-  Stamp, Plus, Mail, UserCheck, Eraser, FileSignature, X, Globe,
+  Plus, Mail, UserCheck, Eraser, FileSignature, X, Globe,
   ShieldCheck, Calendar, Send, GraduationCap, Search, Filter,
   Baby, BookOpen, Users, Edit3, Info, RefreshCw, UserMinus,
 } from 'lucide-react';
@@ -373,7 +372,7 @@ export default function UnifiedAdministrationWorkspace() {
   const currentAcademicYear = moduleCtx?.academicYear;
   const tenantId = moduleCtx?.tenantId;
   const academicYearId = currentAcademicYear?.id;
-  // ⭐ Session pour accéder au promoteur (génération de cachet)
+  // ⭐ Session : détermine le profil promoteur (accréditations, vues dédiées)
   const { user: sessionUser } = useAppSession();
 
   // ── États UI ──────────────────────────────────────────────────────────────
@@ -381,10 +380,10 @@ export default function UnifiedAdministrationWorkspace() {
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [sendingCredentials, setSendingCredentials] = useState<string | null>(null);
-  const [generatingStamp, setGeneratingStamp] = useState<string | null>(null);
-  // ⭐ Stamp version: incremented after each generation to force StampPreviewCard to refetch
-  const [stampVersion, setStampVersion] = useState(Date.now());
   const [generatingSignature, setGeneratingSignature] = useState(false);
+  // ⭐ Version des images de signature (cache-buster `_t`) — bumpée après
+  //    (re)génération ou réinitialisation d'une signature manuscrite.
+  const [signatureVersion, setSignatureVersion] = useState(Date.now());
   const [generatingRowSignature, setGeneratingRowSignature] = useState<string | null>(null);
   // ⭐ Resetting signature: per-assignment id being reset to null
   const [resettingSignature, setResettingSignature] = useState<string | null>(null);
@@ -393,17 +392,6 @@ export default function UnifiedAdministrationWorkspace() {
   //    and to display the existing signature image instead of the
   //    "Lien signature" button.
   const [signatures, setSignatures] = useState<any[]>([]);
-  // ⭐ Stamp modal state — opened when user clicks "Cachet" on a row.
-  //    Stores the staff info + the URLs of the generated circular and
-  //    rectangular nominative stamps so they can be displayed in a modal.
-  const [stampModal, setStampModal] = useState<{
-    open: boolean;
-    staffName: string;
-    holderRole: string;
-    circularUrl: string | null;
-    rectangularUrl: string | null;
-    loading: boolean;
-  }>({ open: false, staffName: '', holderRole: '', circularUrl: null, rectangularUrl: null, loading: false });
   // ⭐ État pour le modal d'affectation enseignant (permet d'affecter
   //    un poste enseignant à n'importe quel staff, même un admin/comptable)
   const [teacherAssignModalOpen, setTeacherAssignModalOpen] = useState(false);
@@ -1282,198 +1270,6 @@ export default function UnifiedAdministrationWorkspace() {
     }
   };
 
-  // ── Générer cachets pour une unité ────────────────────────────────────────
-  // ⭐ Génère: (1) les cachets institutionnels (circulaire/rectangulaire/ovale)
-  //    + (2) les cachets nominatifs pour CHAQUE personne assignée à cette unité
-  //    (directeur, secrétaire-comptable, comptable, etc.) + le promoteur.
-  //    Le cachet nominatif est un tampon rectangulaire avec le nom + le rôle,
-  //    utilisant le moteur de rendu professionnel (effet encre SVG).
-  const handleGenerateStamp = async (unit: string) => {
-    setGeneratingStamp(unit);
-    setError(null);
-    setSuccess(null);
-    try {
-      let educationLevelId: string | null = null;
-      if (unit !== 'MAT_PRI') {
-        const unitLevelCode = Object.entries(LEVEL_CODE_TO_UNIT).find(([, u]) => u === unit)?.[0];
-        const level = schoolLevels.find((l) => l.code === unitLevelCode);
-        educationLevelId = level?.id ?? null;
-      }
-
-      // 1. Générer les cachets institutionnels (circulaire/rectangulaire/ovale)
-      await authedFetch('/api/settings/stamps/generate', {
-        method: 'POST',
-        body: { formats: ['circular', 'rectangular', 'oval'], educationLevelId },
-      });
-
-      // 2. Générer les cachets nominatifs pour chaque personne assignée à cette unité
-      const unitAssignments = assignments.filter((a) => a.adminUnit === unit && a.staff);
-      const roleLabelMap: Record<string, string> = {
-        DIRECTEUR: 'DIRECTEUR',
-        DIRECTEUR_ADJOINT: 'DIRECTEUR ADJOINT',
-        SECRETAIRE: 'SECRÉTAIRE',
-        SECRETAIRE_COMPTABLE: 'SECRÉTAIRE-COMPTABLE',
-        COMPTABLE: 'COMPTABLE',
-        ECONOME: 'ÉCONOME',
-        INTENDANT: 'INTENDANT',
-        CENSEUR: 'CENSEUR',
-        SURVEILLANT: 'SURVEILLANT',
-        RESP_SCOLARITE: 'RESPONSABLE SCOLARITÉ',
-        PROMOTEUR: 'PROMOTEUR',
-        AUTRE: 'PERSONNEL ADMINISTRATIF',
-      };
-
-      let nominativeCount = 0;
-      for (const assignment of unitAssignments) {
-        if (!assignment.staff) continue;
-        const holderName = `${assignment.staff.firstName || ''} ${assignment.staff.lastName || ''}`.trim();
-        if (!holderName) continue;
-        const holderRole = roleLabelMap[assignment.adminRole] || assignment.adminRole;
-        try {
-          await authedFetch('/api/settings/stamps/generate-nominative', {
-            method: 'POST',
-            body: { holderName, holderRole, educationLevelId },
-          });
-          nominativeCount++;
-        } catch (e: any) {
-          // Continue even if one fails
-          console.error(`Cachet nominatif échoué pour ${holderName}:`, e.message);
-        }
-      }
-
-      // 3. Générer le cachet du promoteur (si l'utilisateur connecté est promoteur)
-      if (sessionUser && (sessionUser.role === 'PROMOTEUR' || sessionUser.role === 'PROMOTER')) {
-        const promoterName = `${sessionUser.firstName || ''} ${sessionUser.lastName || ''}`.trim();
-        if (promoterName) {
-          try {
-            await authedFetch('/api/settings/stamps/generate-nominative', {
-              method: 'POST',
-              body: { holderName: promoterName, holderRole: 'PROMOTEUR', educationLevelId },
-            });
-            nominativeCount++;
-          } catch (e: any) {
-            console.error(`Cachet promoteur échoué:`, e.message);
-          }
-        }
-      }
-
-      const unitLabel = ADMIN_UNIT_LABELS[unit] || unit;
-      setSuccess(`Cachets générés pour ${unitLabel}: ${nominativeCount > 0 ? `${nominativeCount} cachet(s) nominatif(s) + ` : ''}cachets institutionnels prêts.`);
-      // ⭐ Force stamp preview cards to refetch the newly generated PNGs
-      setStampVersion(Date.now());
-    } catch (err: any) {
-      setError(err.message || 'Erreur lors de la génération des cachets');
-    } finally {
-      setGeneratingStamp(null);
-    }
-  };
-
-  // ── Générer cachet NOMINATIF pour un titulaire de poste ──────────────────
-  // ⭐ NOUVELLE STRATÉGIE (sept 2026) : le bouton « Cachet » génère les DEUX
-  //    cachets pour le staff et ouvre un MODAL qui les affiche côte à côte :
-  //      1. Cachet CIRCULAIRE nominatif — acronyme école en haut + adresse
-  //         en bas + RÔLE du titulaire au centre (au lieu du logo)
-  //      2. Cachet RECTANGULAIRE nominatif — nom du titulaire (grand) +
-  //         rôle en dessous
-  //    Les deux PNGs sont persistés dans uploads/tenant-stamps/<tenantId>/
-  //    <level>/nominative/ et récupérés via le endpoint
-  //    /api/settings/stamps/asset?type=nominative_circular&signature_id=...
-  //    (et nominative_rectangular pour le rectangulaire).
-  const handleGenerateNominativeStamp = async (staffId: string, adminRole: string, unit: string) => {
-    if (!staffId || !adminRole) {
-      setError('Staff et rôle requis pour générer les cachets.');
-      return;
-    }
-    setGeneratingStamp(`nominative-${staffId}`);
-    setError(null);
-    // Ouvrir le modal immédiatement en mode "loading" pour feedback user
-    const staff = staffList.find((s) => s.id === staffId);
-    const staffNamePreview = staff ? `${staff.firstName || ''} ${staff.lastName || ''}`.trim() : '—';
-
-    // Convertir le code de rôle admin en libellé français lisible
-    const roleLabelMap: Record<string, string> = {
-      DIRECTEUR: 'DIRECTEUR',
-      DIRECTEUR_ADJOINT: 'DIRECTEUR ADJOINT',
-      SECRETAIRE: 'SECRÉTAIRE',
-      SECRETAIRE_COMPTABLE: 'SECRÉTAIRE-COMPTABLE',
-      COMPTABLE: 'COMPTABLE',
-      ECONOME: 'ÉCONOME',
-      INTENDANT: 'INTENDANT',
-      CENSEUR: 'CENSEUR',
-      SURVEILLANT: 'SURVEILLANT',
-      RESP_SCOLARITE: 'RESPONSABLE SCOLARITÉ',
-      AUTRE: 'PERSONNEL ADMINISTRATIF',
-    };
-    const holderRole = roleLabelMap[adminRole] || adminRole;
-
-    setStampModal({
-      open: true,
-      staffName: staffNamePreview,
-      holderRole,
-      circularUrl: null,
-      rectangularUrl: null,
-      loading: true,
-    });
-
-    try {
-      if (!staff) throw new Error('Staff introuvable');
-      const holderName = `${staff.firstName || ''} ${staff.lastName || ''}`.trim();
-      if (!holderName) throw new Error('Nom du titulaire introuvable');
-
-      let educationLevelId: string | null = null;
-      if (unit !== 'MAT_PRI') {
-        const unitLevelCode = Object.entries(LEVEL_CODE_TO_UNIT).find(([, u]) => u === unit)?.[0];
-        const level = schoolLevels.find((l) => l.code === unitLevelCode);
-        educationLevelId = level?.id ?? null;
-      }
-
-      // ⭐ Appelle le nouveau endpoint qui génère les 2 cachets en une fois
-      const data = await authedFetch<{
-        circularStampUrl: string;
-        rectangularStampUrl: string;
-        generatedAt: string;
-      }>('/api/settings/stamps/generate-for-staff', {
-        method: 'POST',
-        body: { holderName, holderRole, educationLevelId },
-      });
-
-      // ⭐ Construire les URLs d'asset pour afficher les PNGs dans le modal.
-      //    On utilise le endpoint /api/settings/stamps/asset avec type
-      //    nominative_circular / nominative_rectangular + signature_id
-      //    formaté comme "nominative_<levelFolder>_<roleSlug>".
-      const levelFolder = educationLevelId ?? 'global';
-      const roleSlug = (holderRole || 'role')
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '');
-      const signatureId = `nominative_${levelFolder}_${roleSlug}`;
-      // ⭐ Cache-bust via _t=Date.now() pour forcer le navigateur à
-      //    re-fetch le PNG (sinon il sert une version stale)
-      const cb = Date.now();
-      const circularUrl = `/api/settings/stamps/asset?type=nominative_circular&signature_id=${signatureId}&_t=${cb}`;
-      const rectangularUrl = `/api/settings/stamps/asset?type=nominative_rectangular&signature_id=${signatureId}&_t=${cb}`;
-
-      setStampModal({
-        open: true,
-        staffName: holderName,
-        holderRole,
-        circularUrl,
-        rectangularUrl,
-        loading: false,
-      });
-      setSuccess(`Cachets générés pour ${holderName} (${holderRole}).`);
-      // ⭐ Force stamp preview cards to refetch
-      setStampVersion(Date.now());
-    } catch (err: any) {
-      setError(err.message || 'Erreur lors de la génération des cachets');
-      setStampModal((prev) => ({ ...prev, loading: false }));
-    } finally {
-      setGeneratingStamp(null);
-    }
-  };
-
   // ── Réinitialiser la signature d'un staff (remet signatureUrl à null) ──
   // ⭐ Appelé par le bouton "Réinitialiser" qui apparaît à côté de la
   //    signature déjà uploadée. Permet au staff de re-signer (le bouton
@@ -1512,6 +1308,8 @@ export default function UnifiedAdministrationWorkspace() {
       const sigsData = await authedFetch<any[]>('/api/settings/signatures');
       const sigs = Array.isArray(sigsData) ? sigsData : (sigsData?.items ?? []);
       setSignatures(sigs);
+      // ⭐ Cache-buster des images de signature : force le rechargement après reset.
+      setSignatureVersion(Date.now());
       const staffName = `${assignment.staff.firstName || ''} ${assignment.staff.lastName || ''}`.trim();
       setSuccess(`Signature réinitialisée pour ${staffName}. Le bouton "Lien signature" est de nouveau visible.`);
     } catch (err: any) {
@@ -1550,6 +1348,8 @@ export default function UnifiedAdministrationWorkspace() {
           educationLevelId,
         },
       });
+      // ⭐ Cache-buster : les images de signature affichées se rechargent.
+      setSignatureVersion(Date.now());
       setSuccess(`Signature officielle générée pour ${selectedStaff.firstName} ${selectedStaff.lastName} (${roleLabel}).`);
     } catch (err: any) {
       setError(err.message || 'Erreur lors de la génération de la signature');
@@ -2033,21 +1833,6 @@ export default function UnifiedAdministrationWorkspace() {
                     <div className="flex flex-wrap items-center gap-2">
                       <Button
                         type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleGenerateStamp(group.unit)}
-                        disabled={generatingStamp === group.unit}
-                        className="text-xs"
-                      >
-                        {generatingStamp === group.unit ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <Stamp className="w-3 h-3" />
-                        )}
-                        Générer le cachet
-                      </Button>
-                      <Button
-                        type="button"
                         size="sm"
                         onClick={() => openAssignModal(group.unit)}
                         className="text-xs"
@@ -2202,7 +1987,7 @@ export default function UnifiedAdministrationWorkspace() {
                                         //    image + un bouton "Réinitialiser" pour permettre
                                         //    au staff de re-signer.
                                         const sigId = existingSig.id;
-                                        const sigUrl = `/api/settings/stamps/asset?type=signature&signature_id=${sigId}&_t=${stampVersion}`;
+                                        const sigUrl = `/api/settings/stamps/asset?type=signature&signature_id=${sigId}&_t=${signatureVersion}`;
                                         return (
                                           <div className="flex flex-col gap-1">
                                             <img
@@ -2251,23 +2036,6 @@ export default function UnifiedAdministrationWorkspace() {
                                         </button>
                                       );
                                     })()}
-                                    {/* ⭐ Bouton Cachet — ouvre un modal qui affiche les
-                                        2 cachets générés (circulaire avec rôle au centre +
-                                        rectangulaire avec nom + rôle). */}
-                                    <button
-                                      type="button"
-                                      onClick={() => handleGenerateNominativeStamp(a.staffId, a.adminRole, group.unit)}
-                                      disabled={generatingStamp === `nominative-${a.staffId}` || !a.staff}
-                                      className="inline-flex items-center gap-1 text-[10px] md:text-xs text-red-600 hover:text-red-800 hover:bg-red-50 px-2 py-1 rounded disabled:opacity-40 disabled:cursor-not-allowed mt-1"
-                                      title="Générer / régénérer les cachets (circulaire + nominatif) pour ce titulaire"
-                                    >
-                                      {generatingStamp === `nominative-${a.staffId}` ? (
-                                        <Loader2 className="w-3 h-3 animate-spin" />
-                                      ) : (
-                                        <Stamp className="w-3 h-3" />
-                                      )}
-                                      <span className="hidden md:inline">Cachet</span>
-                                    </button>
                                   </TableCell>
                                   <TableCell className="text-right">
                                     <div className="flex items-center justify-end gap-1">
@@ -2816,125 +2584,6 @@ export default function UnifiedAdministrationWorkspace() {
       })()}
 
       {/* ═══════════════════════════════════════════════════════════════════════
-          ⭐ SECTION : Cachets & Tampons générés
-          Affiche les cachets institutionnels (circulaire) + nominatifs générés
-          pour le niveau sélectionné. Permet de visualiser le rendu.
-          ═══════════════════════════════════════════════════════════════════ */}
-      {selectedUnit && (() => {
-        // Construire l'URL de l'asset cachet pour le niveau sélectionné
-        let educationLevelId: string | null = null;
-        if (selectedUnit !== 'MAT_PRI') {
-          const unitLevelCode = Object.entries(LEVEL_CODE_TO_UNIT).find(([, u]) => u === selectedUnit)?.[0];
-          const level = schoolLevels.find((l) => l.code === unitLevelCode);
-          educationLevelId = level?.id ?? null;
-        }
-        const levelFolder = educationLevelId ?? 'global';
-        const stampBase = `/api/settings/stamps/asset?type=`;
-        const stampParams = educationLevelId ? `&education_level_id=${educationLevelId}` : '';
-        const circularUrl = `${stampBase}circular${stampParams}`;
-        const rectangularUrl = `${stampBase}rectangular${stampParams}`;
-        const ovalUrl = `${stampBase}oval${stampParams}`;
-
-        // Cachets nominatifs : un par poste assigné
-        const unitAssignmentsForStamps = assignments.filter((a) => a.adminUnit === selectedUnit && a.staff);
-        const roleLabelMap: Record<string, string> = {
-          PROMOTEUR: 'PROMOTEUR',
-          DIRECTEUR: 'DIRECTEUR',
-          DIRECTEUR_ADJOINT: 'DIRECTEUR ADJOINT',
-          SECRETAIRE: 'SECRETAIRE',
-          SECRETAIRE_COMPTABLE: 'SECRETAIRE-COMPTABLE',
-          COMPTABLE: 'COMPTABLE',
-          ECONOME: 'ECONOME',
-          INTENDANT: 'INTENDANT',
-          CENSEUR: 'CENSEUR',
-          SURVEILLANT: 'SURVEILLANT',
-          RESP_SCOLARITE: 'RESPONSABLE SCOLARITE',
-          AUTRE: 'PERSONNEL ADMINISTRATIF',
-        };
-
-        return (
-          <div className="space-y-4">
-            <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-              <div className="flex items-center gap-2 mb-4">
-                <Stamp className="w-5 h-5 text-red-600" />
-                <h3 className="text-sm font-bold text-gray-900">
-                  Cachets & Tampons — {ADMIN_UNIT_LABELS[selectedUnit] || selectedUnit}
-                </h3>
-              </div>
-              <p className="text-xs text-gray-500 mb-4">
-                Cachets institutionnels et nominatifs générés pour ce niveau. Cliquez sur « Générer le cachet » ci-dessus pour (re)générer.
-              </p>
-
-              {/* Cachets institutionnels */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-                <StampPreviewCard
-                  title="Cachet circulaire"
-                  url={circularUrl}
-                  description="Cachet officiel de l'établissement (effet encre rouge)"
-                  stampVersion={stampVersion}
-                />
-                <StampPreviewCard
-                  title="Cachet rectangulaire"
-                  url={rectangularUrl}
-                  description="Tampon rectangulaire avec acronyme"
-                  stampVersion={stampVersion}
-                />
-                {/* ⭐ Cachet ovale supprimé à la demande de l'utilisateur */}
-              </div>
-
-              {/* Cachets nominatifs */}
-              {unitAssignmentsForStamps.length > 0 && (
-                <div>
-                  <h4 className="text-xs font-bold text-gray-600 uppercase tracking-wider mb-3">
-                    Cachets nominatifs (par titulaire de poste)
-                  </h4>
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {unitAssignmentsForStamps.map((a) => {
-                      const holderName = a.staff
-                        ? `${a.staff.firstName || ''} ${a.staff.lastName || ''}`.trim()
-                        : '—';
-                      const holderRole = roleLabelMap[a.adminRole] || a.adminRole;
-                      // ⭐ 2026-09-16 — FIX : slug identique au backend (NFD, accents
-                      //    retirés) + type=nominative_rectangular (avant : type=signature
-                      //    → l'asset route cherchait dans uploads/tenant-signatures au
-                      //    lieu de uploads/tenant-stamps/<level>/nominative/ → 404).
-                      const roleSlug = (holderRole || 'role')
-                        .toLowerCase()
-                        .normalize('NFD')
-                        .replace(/[\u0300-\u036f]/g, '')
-                        .replace(/[^a-z0-9]+/g, '-')
-                        .replace(/^-+|-+$/g, '');
-                      const nominativeUrl = `/api/settings/stamps/asset?type=nominative_rectangular&signature_id=nominative_${levelFolder}_${roleSlug}&_t=${stampVersion}`;
-                      return (
-                        <StampPreviewCard
-                          key={a.id}
-                          title={`${holderName}`}
-                          subtitle={holderRole}
-                          url={nominativeUrl}
-                          description="Cachet nominatif (nom + rôle)"
-                          stampVersion={stampVersion}
-                        />
-                      );
-                    })}
-                    {/* Cachet du promoteur */}
-                    {sessionUser && (sessionUser.role === 'PROMOTEUR' || sessionUser.role === 'PROMOTER') && (
-                      <StampPreviewCard
-                        title={`${sessionUser.firstName || ''} ${sessionUser.lastName || ''}`}
-                        subtitle="PROMOTEUR"
-                        url={`/api/settings/stamps/asset?type=nominative_rectangular&signature_id=nominative_${levelFolder}_promoteur&_t=${stampVersion}`}
-                        description="Cachet nominatif du promoteur"
-                        stampVersion={stampVersion}
-                      />
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* ═══════════════════════════════════════════════════════════════════════
           MODAL : Affecter un poste administratif
           ═══════════════════════════════════════════════════════════════════ */}
       <Dialog open={modalOpen} onOpenChange={(open) => {
@@ -3103,7 +2752,7 @@ export default function UnifiedAdministrationWorkspace() {
                   {generatingSignature ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
                   ) : (
-                    <Stamp className="w-3 h-3" />
+                    <Pen className="w-3 h-3" />
                   )}
                   Générer signature officielle
                 </button>
@@ -3539,86 +3188,6 @@ export default function UnifiedAdministrationWorkspace() {
         </DialogContent>
       </Dialog>
 
-      {/* ═══════════════════════════════════════════════════════════════════════
-          MODAL : Cachets générés pour un staff
-          Affiche les 2 cachets générés (circulaire nominatif + rectangulaire
-          nominatif) côte à côte, avec bouton de téléchargement pour chacun.
-          ═══════════════════════════════════════════════════════════════════ */}
-      <Dialog open={stampModal.open} onOpenChange={(open) => {
-        if (!open) {
-          setStampModal((prev) => ({ ...prev, open: false }));
-        }
-      }}>
-        <DialogContent className="sm:max-w-3xl max-h-[92vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base">
-              <Stamp className="w-4 h-4 text-red-600" />
-              Cachets générés — {stampModal.staffName}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="py-2">
-            {stampModal.loading ? (
-              <div className="flex flex-col items-center justify-center py-12 gap-3">
-                <Loader2 className="w-8 h-8 animate-spin text-red-600" />
-                <p className="text-sm text-gray-500">
-                  Génération des cachets en cours pour {stampModal.staffName}...
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-6">
-                {/* Cachet circulaire nominatif */}
-                <div>
-                  <h4 className="text-xs font-bold text-gray-700 uppercase tracking-wider mb-2 flex items-center gap-2">
-                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-red-600" />
-                    Cachet circulaire
-                  </h4>
-                  <p className="text-[11px] text-gray-500 mb-3">
-                    Acronyme école + adresse + <strong>{stampModal.holderRole}</strong> au centre
-                  </p>
-                  <div className="flex items-center justify-center bg-slate-50 rounded-lg p-6 min-h-[280px]">
-                    {stampModal.circularUrl && (
-                      <img
-                        src={stampModal.circularUrl}
-                        alt={`Cachet circulaire de ${stampModal.staffName}`}
-                        className="max-w-full max-h-72 object-contain"
-                      />
-                    )}
-                  </div>
-                </div>
-
-                {/* Cachet rectangulaire nominatif */}
-                <div>
-                  <h4 className="text-xs font-bold text-gray-700 uppercase tracking-wider mb-2 flex items-center gap-2">
-                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-red-600" />
-                    Cachet rectangulaire nominatif
-                  </h4>
-                  <p className="text-[11px] text-gray-500 mb-3">
-                    <strong>{stampModal.staffName}</strong> (nom) + <strong>{stampModal.holderRole}</strong> (poste en dessous)
-                  </p>
-                  <div className="flex items-center justify-center bg-slate-50 rounded-lg p-6 min-h-[180px]">
-                    {stampModal.rectangularUrl && (
-                      <img
-                        src={stampModal.rectangularUrl}
-                        alt={`Cachet nominatif de ${stampModal.staffName}`}
-                        className="max-w-full max-h-40 object-contain"
-                      />
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setStampModal((prev) => ({ ...prev, open: false }))}
-            >
-              Fermer
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
       {/* ════════════════════════════════════════════════════════════════════════
           MODAL DE CONFIRMATION PERSONNALISÉ — Supprimer une affectation admin
           (remplace le confirm() générique du navigateur)
@@ -3780,60 +3349,6 @@ export default function UnifiedAdministrationWorkspace() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
-  );
-}
-
-// ⭐ Stamp Preview Card — affiche un cachet généré (PNG) avec titre + description
-// ⭐ stampVersion: un timestamp qui change après chaque génération pour forcer le rechargement de l'image
-function StampPreviewCard({ title, subtitle, url, description, stampVersion }: {
-  title: string;
-  subtitle?: string;
-  url: string;
-  description?: string;
-  stampVersion?: number;
-}) {
-  const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState(false);
-
-  // ⭐ Reset loaded/error when stampVersion changes (after regeneration)
-  useEffect(() => {
-    setLoaded(false);
-    setError(false);
-  }, [stampVersion]);
-
-  // ⭐ Cache-bust: append timestamp to URL to force browser to re-fetch
-  const cacheBustUrl = stampVersion ? `${url}&_t=${stampVersion}` : url;
-
-  return (
-    <div className="border border-gray-200 rounded-lg p-4 bg-white hover:shadow-sm transition-shadow">
-      <div className="mb-2">
-        <h4 className="text-xs font-bold text-gray-900 truncate">{title}</h4>
-        {subtitle && <p className="text-[10px] text-gray-500 font-medium">{subtitle}</p>}
-      </div>
-      <div className="flex items-center justify-center bg-slate-50 rounded-lg p-4 min-h-[120px]">
-        {!loaded && !error && (
-          <div className="flex items-center justify-center">
-            <Loader2 className="w-5 h-5 animate-spin text-gray-300" />
-          </div>
-        )}
-        {error ? (
-          <div className="text-center">
-            <Stamp className="w-8 h-8 text-gray-200 mx-auto mb-1" />
-            <p className="text-[10px] text-gray-400">Non généré</p>
-          </div>
-        ) : (
-          <img
-            src={cacheBustUrl}
-            alt={title}
-            className="max-w-full max-h-32 object-contain"
-            style={{ display: loaded ? 'block' : 'none' }}
-            onLoad={() => setLoaded(true)}
-            onError={() => { setError(true); setLoaded(true); }}
-          />
-        )}
-      </div>
-      {description && <p className="text-[10px] text-gray-400 mt-2">{description}</p>}
     </div>
   );
 }

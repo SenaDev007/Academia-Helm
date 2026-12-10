@@ -19,7 +19,14 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 export async function POST(request: NextRequest) {
-  const body = (await request.json()) as { pendingToken?: string; otp?: string };
+  // ⭐ 2026-12-10 — Flow MOBILE : l'app Android passe la pending session
+  //    complète (cookieValue, reçue via le deep link academiahelm:// dans le
+  //    paramètre `cv`) dans le BODY — elle n'a pas de cookie navigateur.
+  const body = (await request.json()) as {
+    pendingToken?: string;
+    otp?: string;
+    cookieValue?: string;
+  };
   if (!body.pendingToken || !body.otp) {
     return NextResponse.json(
       { error: 'pendingToken et otp requis' },
@@ -28,7 +35,9 @@ export async function POST(request: NextRequest) {
   }
 
   // Lire le cookie pending (contient la session complète pour Vercel serverless)
-  const pendingCookie = request.cookies.get('academia_school_google_pending')?.value;
+  // — le body est prioritaire (flow mobile), sinon fallback sur le cookie web.
+  const pendingCookie =
+    body.cookieValue || request.cookies.get('academia_school_google_pending')?.value;
 
   // Vérifier l'OTP (avec cookieValue pour Vercel serverless)
   const result = verifySchoolOtp(body.pendingToken, body.otp.trim(), pendingCookie);

@@ -95,6 +95,29 @@ function hashOtp(otp: string): string {
   return crypto.createHash('sha256').update(otp + getJwtSecret()).digest('hex');
 }
 
+// ─── State mobile signé (flow « Continuer avec Google » de l'app Android) ───
+//
+// Sur le web, le state CSRF est vérifié via le cookie school_oauth_state posé
+// par /init dans le NAVIGATEUR. Depuis l'app mobile, /init est appelé par le
+// client HTTP natif (Dio) : le navigateur qui ouvre l'URL Google ne possède
+// PAS ce cookie → la vérification cookie échouerait systématiquement.
+//
+// Solution : pour le flow mobile, /init signe le state (HMAC-SHA256 via la
+// même clé que hashOtp) et le callback vérifie la signature à la place du
+// cookie. Format : `<payloadBase64url>.<signatureHex>` — l'app ouvre l'URL
+// Google telle que renvoyée par /init, Google renvoie le state intact.
+export function signMobileState(payloadB64: string): string {
+  return crypto.createHmac('sha256', getJwtSecret()).update(payloadB64).digest('hex');
+}
+
+export function verifyMobileStateSig(payloadB64: string, sig: string): boolean {
+  const expected = signMobileState(payloadB64);
+  const a = Buffer.from(expected);
+  const b = Buffer.from(sig);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 function generateToken(): string {
   return crypto.randomBytes(32).toString('hex');
 }

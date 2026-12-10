@@ -10,7 +10,11 @@
  */
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { buildGoogleAuthUrl, isGoogleConfigured } from '@/lib/auth/school-google-auth-server';
+import {
+  buildGoogleAuthUrl,
+  isGoogleConfigured,
+  signMobileState,
+} from '@/lib/auth/school-google-auth-server';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -30,6 +34,12 @@ export async function POST(request: NextRequest) {
     tenantId?: string;
     tenantSlug?: string;
     schoolName?: string;
+    // ⭐ 2026-12-10 — Flow MOBILE : l'app Android appelle /init via son client
+    //    HTTP natif puis ouvre authUrl dans le navigateur système. Le callback
+    //    doit alors vérifier le state par SIGNATURE (HMAC) au lieu du cookie
+    //    school_oauth_state (que le navigateur ne possède pas), et rediriger
+    //    vers le deep link academiahelm:// pour rendre la main à l'app.
+    platform?: 'web' | 'mobile';
   };
 
   if (!body.tenantId && !body.tenantSlug) {
@@ -39,6 +49,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const isMobile = body.platform === 'mobile';
+
   // State CSRF contenant le tenant + schoolName + marqueur de flow 'school'
   const statePayload = {
     f: 'school',
@@ -46,8 +58,16 @@ export async function POST(request: NextRequest) {
     s: body.tenantSlug || '',
     sn: body.schoolName || '', // schoolName pour personnaliser l'email OTP
     n: crypto.randomUUID(),
+    ...(isMobile ? { m: 1 } : {}),
   };
-  const state = Buffer.from(JSON.stringify(statePayload)).toString('base64url');
+  const payloadB64 = Buffer.from(JSON.stringify(statePayload)).toString('base64url');
+
+  // Web : state simple (vérifié via cookie). Mobile : state SIGNÉ
+  // `<payload>.<sig>` (vérifié par HMAC — le navigateur du flow mobile ne
+  // possède pas le cookie posé à l'app native).
+  const state = isMobile
+    ? `${payloadB64}.${signMobileState(payloadB64)}`
+    : payloadB64;
 
   const url = buildGoogleAuthUrl(state);
 

@@ -43,6 +43,7 @@ import {
   exchangeGoogleCode,
   serializeSchoolPendingCookie,
   sendSchoolOtpEmail,
+  verifyMobileStateSig,
 } from '@/lib/auth/school-google-auth-server';
 
 export const dynamic = 'force-dynamic';
@@ -54,23 +55,44 @@ interface DecodedState {
   tenantId: string;
   tenantSlug: string;
   schoolName: string;
+  // ⭐ 2026-12-10 — Flow MOBILE (app Android) : state signé, redirection vers
+  //    le deep link academiahelm://google-callback au lieu de /login web.
+  mobile: boolean;
 }
 
 /**
  * Décode le state CSRF (base64url JSON) pour récupérer le contexte tenant.
  * Le state a été posé par /api/school-auth/google/init sous la forme :
  *   { f: 'school', t: tenantId, s: tenantSlug, sn: schoolName, n: nonce }
+ *
+ * ⭐ Flow MOBILE : le state est `<payload>.<signatureHex>` (HMAC-SHA256, cf.
+ *    signMobileState). La signature est vérifiée ICI — elle remplace la
+ *    vérification par cookie school_oauth_state (que le navigateur du flow
+ *    mobile ne possède pas, /init ayant été appelé par le client HTTP natif).
  */
 function decodeState(state: string): DecodedState | null {
   try {
+    let payload = state;
+    let mobile = false;
+    if (state.includes('.')) {
+      const dot = state.lastIndexOf('.');
+      const payloadB64 = state.slice(0, dot);
+      const sig = state.slice(dot + 1);
+      if (!payloadB64 || !sig || !verifyMobileStateSig(payloadB64, sig)) {
+        return null;
+      }
+      payload = payloadB64;
+      mobile = true;
+    }
     const decoded = JSON.parse(
-      Buffer.from(state, 'base64url').toString('utf-8'),
-    ) as { t?: string; s?: string; sn?: string; f?: string };
+      Buffer.from(payload, 'base64url').toString('utf-8'),
+    ) as { t?: string; s?: string; sn?: string; f?: string; m?: number };
     if (!decoded.t) return null;
     return {
       tenantId: decoded.t,
       tenantSlug: decoded.s || decoded.t,
       schoolName: decoded.sn || '',
+      mobile: mobile || decoded.m === 1,
     };
   } catch {
     return null;
@@ -109,6 +131,34 @@ function buildLoginRedirectUrl(params: {
   return `${url.pathname}${url.search}`;
 }
 
+/**
+ * ⭐ 2026-12-10 — DEEP LINK MOBILE : rend la main à l'app Android après le
+ * consentement Google + envoi de l'OTP par email. L'app intercepte
+ * academiahelm://google-callback (intent-filter), ouvre son écran de saisie
+ * du code OTP puis appelle /api/school-auth/verify-otp avec pendingToken
+ * ET cookieValue (cv) — la pending session ne transitant PAS par un cookie
+ * navigateur côté app, elle voyage dans le deep link (même contenu signé
+ * JSON que le cookie web).
+ */
+function buildMobileDeepLinkUrl(params: {
+  otpPending?: boolean;
+  email?: string;
+  token?: string;
+  tenant?: string;
+  cv?: string;
+  error?: string;
+}): string {
+  const url = new URL('academiahelm://google-callback');
+  url.searchParams.set('portal', 'school');
+  if (params.otpPending) url.searchParams.set('otp_pending', '1');
+  if (params.email) url.searchParams.set('email', params.email);
+  if (params.token) url.searchParams.set('token', params.token);
+  if (params.tenant) url.searchParams.set('tenant', params.tenant);
+  if (params.cv) url.searchParams.set('cv', params.cv);
+  if (params.error) url.searchParams.set('google_error', params.error);
+  return url.toString();
+}
+
 // ─── GET handler (chemin principal) ───────────────────────────────────────
 
 export async function GET(request: NextRequest) {
@@ -123,17 +173,10 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(new URL(target, request.url), 302);
   }
 
-  // ── Vérifier le state CSRF ──
-  const cookieState = request.cookies.get('school_oauth_state')?.value;
-  if (!cookieState || cookieState !== state) {
-    const target = buildLoginRedirectUrl({
-      error:
-        "Session Google invalide (state CSRF). Veuillez relancer la connexion Google.",
-    });
-    return NextResponse.redirect(new URL(target, request.url), 302);
-  }
-
   // ── Décoder le state ──
+  // ⭐ Flow MOBILE : le state est signé (HMAC) — la vérification est faite
+  //    par decodeState (pas de cookie school_oauth_state disponible : /init
+  //    a été appelé par le client HTTP natif de l'app, pas par le navigateur).
   const decoded = decodeState(state);
   if (!decoded) {
     const target = buildLoginRedirectUrl({
@@ -142,29 +185,58 @@ export async function GET(request: NextRequest) {
     });
     return NextResponse.redirect(new URL(target, request.url), 302);
   }
+
+  // ── Vérifier le state CSRF (flow WEB uniquement — cookie) ──
+  if (!decoded.mobile) {
+    const cookieState = request.cookies.get('school_oauth_state')?.value;
+    if (!cookieState || cookieState !== state) {
+      const target = buildLoginRedirectUrl({
+        error:
+          "Session Google invalide (state CSRF). Veuillez relancer la connexion Google.",
+      });
+      return NextResponse.redirect(new URL(target, request.url), 302);
+    }
+  }
+
   const { tenantId, tenantSlug, schoolName } = decoded;
+
+  // ⭐ Rédirection selon la plateforme : web → /login (modal OTP) ;
+  //    mobile → deep link academiahelm:// (écran OTP de l'app).
+  const redirectFor = (
+    params: {
+      otpPending?: boolean;
+      email?: string;
+      token?: string;
+      tenant?: string;
+      cv?: string;
+      error?: string;
+    },
+  ): NextResponse => {
+    if (decoded.mobile) {
+      return NextResponse.redirect(buildMobileDeepLinkUrl(params), 302);
+    }
+    return NextResponse.redirect(new URL(buildLoginRedirectUrl(params), request.url), 302);
+  };
 
   // ── Échanger le code Google ──
   const userInfo = await exchangeGoogleCode(code);
   if (!userInfo) {
-    const target = buildLoginRedirectUrl({
+    return redirectFor({
       error:
         "Échange du code Google échoué. Veuillez réessayer.",
       tenant: tenantSlug,
     });
-    return NextResponse.redirect(new URL(target, request.url), 302);
   }
 
   // ── Vérifier l'utilisateur côté backend NestJS ──
   const checkResult = await checkSchoolUserExists(userInfo.email, tenantId);
   if (!checkResult.ok) {
-    const target = buildLoginRedirectUrl({
+    return redirectFor({
       error:
         checkResult.reason ||
         "Votre email Google n'est pas associé à un compte établissement. Contactez votre administration.",
       tenant: tenantSlug,
     });
-    return NextResponse.redirect(new URL(target, request.url), 302);
   }
 
   // ── Créer la session pending + générer OTP ──
@@ -185,23 +257,23 @@ export async function GET(request: NextRequest) {
     schoolName,
   );
   if (!sent) {
-    const target = buildLoginRedirectUrl({
+    return redirectFor({
       error:
         "Impossible d'envoyer le code OTP par email. Réessayez plus tard.",
       tenant: tenantSlug,
     });
-    return NextResponse.redirect(new URL(target, request.url), 302);
   }
 
-  // ── Succès : rediriger vers /login avec otp_pending=1 + token ──
-  const target = buildLoginRedirectUrl({
+  // ── Succès : otp_pending=1 + token (+ cv = pending session complète) ──
+  const res = redirectFor({
     otpPending: true,
     email: userInfo.email,
     token: pendingToken,
     tenant: tenantSlug,
+    cv: cookieValue,
   });
-  const res = NextResponse.redirect(new URL(target, request.url), 302);
-  // Pose le cookie pending contenant la session complète (pour Vercel serverless)
+  // Pose le cookie pending contenant la session complète (pour Vercel
+  // serverless — web) ; le mobile l'a déjà reçue via le deep link (cv).
   res.headers.set('Set-Cookie', serializeSchoolPendingCookie(cookieValue));
   // Supprime le cookie state CSRF (utilisé)
   res.cookies.delete('school_oauth_state');

@@ -12,7 +12,7 @@
  * ============================================================================
  */
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Lock, Unlock, Check, X, Clock, User, Users, BookOpen, RefreshCw,
   AlertCircle, Loader2, MessageSquare, ShieldCheck,
@@ -71,6 +71,7 @@ export default function UnlockRequestsPage() {
   const { levelCode: scopeLevel, language: scopeLang } = useExamScope();
   const [requests, setRequests] = useState<UnlockRequest[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<'PENDING' | 'ALL' | 'APPROVED' | 'REJECTED'>('PENDING');
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [reviewComment, setReviewComment] = useState<Record<string, string>>({});
@@ -103,8 +104,14 @@ export default function UnlockRequestsPage() {
       );
       const data = res.data;
       setRequests(Array.isArray(data) ? data : []);
+      setError(null);
     } catch (err: any) {
       console.error('Erreur:', err);
+      setError(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Impossible de charger les demandes de déverrouillage.',
+      );
       setRequests([]);
     } finally {
       setLoading(false);
@@ -114,6 +121,24 @@ export default function UnlockRequestsPage() {
   useEffect(() => {
     loadRequests();
   }, [loadRequests]);
+
+  // ⭐ FIX 2026-12-10 — « La demande de déverrouillage est reçue plutôt tard » :
+  //    rafraîchissement automatique toutes les 30 s (uniquement quand l'onglet
+  //    est visible et qu'aucune action n'est en cours) pour que les nouvelles
+  //    demandes des enseignants apparaissent SANS manipulation manuelle.
+  const loadRef = useRef(loadRequests);
+  const actionLoadingRef = useRef(actionLoading);
+  useEffect(() => { loadRef.current = loadRequests; }, [loadRequests]);
+  useEffect(() => { actionLoadingRef.current = actionLoading; }, [actionLoading]);
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible'
+        && !actionLoadingRef.current) {
+        loadRef.current();
+      }
+    }, 30_000);
+    return () => clearInterval(id);
+  }, []);
 
   const handleApprove = async (requestId: string) => {
     setActionLoading(requestId);
@@ -216,6 +241,19 @@ export default function UnlockRequestsPage() {
               <div className="flex items-center justify-center py-16">
                 <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
                 <span className="ml-3 text-sm text-gray-500">Chargement…</span>
+              </div>
+            ) : error ? (
+              <div className="bg-white rounded-xl border border-red-200 shadow-sm p-8 text-center">
+                <AlertCircle className="w-10 h-10 text-red-400 mx-auto mb-3" />
+                <p className="text-gray-800 font-semibold">Erreur de chargement</p>
+                <p className="text-sm text-gray-500 mt-1">{error}</p>
+                <button
+                  onClick={loadRequests}
+                  className="mt-4 px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg inline-flex items-center gap-2"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  Réessayer
+                </button>
               </div>
             ) : requests.length === 0 ? (
               <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-10 text-center">

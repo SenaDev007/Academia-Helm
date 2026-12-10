@@ -256,6 +256,8 @@ class BulletinWorkflow {
 }
 
 /// Demande de déverrouillage de saisie.
+/// ⭐ 2026-12-10 — champs enrichis (parité avec la page web) : demandeur,
+/// matière, type d'évaluation, élèves/matières concernés, réponse direction.
 class UnlockRequest {
   final String id;
   final String? reason;
@@ -263,6 +265,16 @@ class UnlockRequest {
   final String? className;
   final String? evaluationTitle;
   final String createdAt;
+  final String? requestedByName;
+  final String? subjectName;
+  final String? evaluationTypeName;
+  final String? periodName;
+  final String? studentNames;
+  final String? subjectNames;
+  final String? reviewComment;
+  final String? reviewedByName;
+  final String? reviewedAt;
+  final String? evaluationStatus;
 
   const UnlockRequest({
     required this.id,
@@ -271,6 +283,16 @@ class UnlockRequest {
     this.className,
     this.evaluationTitle,
     required this.createdAt,
+    this.requestedByName,
+    this.subjectName,
+    this.evaluationTypeName,
+    this.periodName,
+    this.studentNames,
+    this.subjectNames,
+    this.reviewComment,
+    this.reviewedByName,
+    this.reviewedAt,
+    this.evaluationStatus,
   });
 
   factory UnlockRequest.fromJson(Map<String, dynamic> json) {
@@ -278,6 +300,20 @@ class UnlockRequest {
         json['class'] is Map<String, dynamic> ? json['class'] as Map<String, dynamic> : const {};
     final Map<String, dynamic> ev =
         json['evaluation'] is Map<String, dynamic> ? json['evaluation'] as Map<String, dynamic> : const {};
+    String? requesterName() {
+      final String? f = _s(json['requestedByFirstName'] ?? json['requesterFirstName']);
+      final String? l = _s(json['requestedByLastName'] ?? json['requesterLastName']);
+      final String name = <String>[f ?? '', l ?? ''].where((String p) => p.isNotEmpty).join(' ');
+      return name.isEmpty ? null : name;
+    }
+
+    String? reviewerName() {
+      final String? f = _s(json['reviewedByFirstName'] ?? json['reviewerFirstName']);
+      final String? l = _s(json['reviewedByLastName'] ?? json['reviewerLastName']);
+      final String name = <String>[f ?? '', l ?? ''].where((String p) => p.isNotEmpty).join(' ');
+      return name.isEmpty ? null : name;
+    }
+
     return UnlockRequest(
       id: _s(json['id']) ?? '',
       reason: _s(json['reason']),
@@ -285,6 +321,16 @@ class UnlockRequest {
       className: _s(cls['name'] ?? json['className']),
       evaluationTitle: _s(ev['title'] ?? json['evaluationTitle']),
       createdAt: _s(json['createdAt'] ?? json['requestedAt']) ?? '',
+      requestedByName: requesterName(),
+      subjectName: _s(json['subjectName']),
+      evaluationTypeName: _s(json['evaluationTypeName']),
+      periodName: _s(json['periodName']),
+      studentNames: _s(json['studentNames']),
+      subjectNames: _s(json['subjectNames']),
+      reviewComment: _s(json['reviewComment']),
+      reviewedByName: reviewerName(),
+      reviewedAt: _s(json['reviewedAt']),
+      evaluationStatus: _s(json['evaluationStatus']),
     );
   }
 }
@@ -534,6 +580,15 @@ class ExamsRepository {
       _action(() => _dio.post<dynamic>('/institutional-exams/evaluations', data: body));
 
   // ── Déverrouillage ──
+  // ⭐ FIX 2026-12-10 — trois corrections du flux « demande de déverrouillage » :
+  //   1. approve/reject : le backend déclare @Patch(':id/approve') et
+  //      @Patch(':id/reject') — l'ancien POST recevait un 404 → le directeur
+  //      ne pouvait JAMAIS traiter une demande depuis le mobile.
+  //   2. reject exige un motif (reviewComment, min 5 caractères) — on le
+  //      transmet dans le corps.
+  //   3. requestUnlock : côté ENSEIGNANT, envoi de la demande
+  //      (POST /institutional-exams/evaluations/:id/unlock-request — même
+  //      endpoint que le modal web UnlockRequestModal).
   Future<List<UnlockRequest>> unlockRequests(String year) async {
     final List<Map<String, dynamic>> rows = _asMapList(await _getRaw(
         '/institutional-exams/unlock-requests',
@@ -541,10 +596,54 @@ class ExamsRepository {
     return rows.map(UnlockRequest.fromJson).toList();
   }
 
+  /// Demande de déverrouillage envoyée par l'ENSEIGNANT (notes verrouillées
+  /// après soumission/validation). Retourne un message d'erreur éventuel
+  /// (null = succès).
+  Future<String?> requestUnlock(
+    String evaluationId,
+    String reason, {
+    List<String> studentIds = const <String>[],
+    List<String> subjectIds = const <String>[],
+    String? studentNames,
+    String? subjectNames,
+  }) async {
+    try {
+      final Response<dynamic> res = await _dio.post<dynamic>(
+        '/institutional-exams/evaluations/$evaluationId/unlock-request',
+        data: <String, dynamic>{
+          'reason': reason,
+          'studentIds': studentIds,
+          'subjectIds': subjectIds,
+          if (studentNames != null) 'studentNames': studentNames,
+          if (subjectNames != null) 'subjectNames': subjectNames,
+        },
+      ).timeout(const Duration(seconds: 30));
+      final dynamic d = res.data;
+      // Le backend répond { success: false, message: ... } si déjà PENDING.
+      if (d is Map<String, dynamic> && d['success'] == false) {
+        return _s(d['message']) ?? 'Une demande est déjà en attente pour cette évaluation.';
+      }
+      return null;
+    } on DioException catch (e) {
+      final dynamic data = e.response?.data;
+      if (data is Map<String, dynamic>) {
+        final dynamic msg = data['message'];
+        if (msg is String && msg.isNotEmpty) return msg;
+        if (msg is List && msg.isNotEmpty) return msg.join(' — ');
+      }
+      return 'Envoi impossible — vérifiez la connexion puis réessayez.';
+    } catch (_) {
+      return 'Envoi impossible — vérifiez la connexion puis réessayez.';
+    }
+  }
+
   Future<bool> approveUnlock(String id) => _action(() =>
-      _dio.post<dynamic>('/institutional-exams/unlock-requests/$id/approve'));
-  Future<bool> rejectUnlock(String id) => _action(() =>
-      _dio.post<dynamic>('/institutional-exams/unlock-requests/$id/reject'));
+      _dio.patch<dynamic>('/institutional-exams/unlock-requests/$id/approve'));
+
+  /// Rejet AVEC motif obligatoire (le backend exige reviewComment ≥ 5).
+  Future<bool> rejectUnlock(String id, {String? comment}) => _action(() =>
+      _dio.patch<dynamic>('/institutional-exams/unlock-requests/$id/reject',
+          data: <String, dynamic>{'reviewComment': comment ?? ''}));
 
   // ── Bulletins ──
   Future<Map<String, dynamic>?> workflowStatus(String classId, String periodId) =>

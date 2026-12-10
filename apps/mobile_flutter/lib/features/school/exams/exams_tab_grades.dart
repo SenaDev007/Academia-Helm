@@ -19,6 +19,12 @@ import 'exams_shared.dart';
 //   4. « Soumettre » — PATCH /institutional-exams/evaluations/:id/submit :
 //      la saisie ouverte (OPEN_FOR_GRADING) part à la direction pour
 //      validation (dialog de confirmation, traçé dans l'audit du module).
+//   5. ⭐ 2026-12-10 — Évaluations VERROUILLÉES (SUBMITTED / VALIDATED /
+//      LOCKED) : bandeau amber « Notes verrouillées » + bouton
+//      « Demander un déverrouillage » (POST …/evaluations/:id/unlock-request,
+//      même endpoint que le modal web UnlockRequestModal) — la demande
+//      apparaît ensuite dans l'onglet Déverrouillage du directeur (web +
+//      mobile). Saisie désactivée tant que la direction n'a pas approuvé.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class ExamsGradesTab extends ConsumerStatefulWidget {
@@ -46,6 +52,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   bool _gradesLoading = false;
   bool _saving = false;
   bool _submitting = false;
+  bool _requestingUnlock = false;
   /// Modifications locales : studentId → (score, absent, absenceType)
   /// ⭐ 2026-12-10 — Cas de maladie : absenceType 'ABSENT'/'SICK' (miroir web).
   final Map<String, ({num? score, bool absent, String? absenceType})> _edits =
@@ -84,7 +91,10 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
         _repo!.classes(year),
         _repo!.periods(year),
-        _repo!.evaluations(year, status: 'OPEN_FOR_GRADING,SUBMITTED,PLANNED,DRAFT'),
+        // ⭐ 2026-12-10 — VALIDATED/LOCKED inclus : l'enseignant doit voir ses
+        // évaluations verrouillées pour pouvoir y demander un déverrouillage.
+        _repo!.evaluations(year,
+            status: 'OPEN_FOR_GRADING,SUBMITTED,PLANNED,DRAFT,VALIDATED,LOCKED'),
       ]);
       final List<ExamEvaluation> freshEvals = res[2] as List<ExamEvaluation>;
       // Rafraîchit l'évaluation sélectionnée (statut à jour après soumission).
@@ -126,8 +136,21 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
       .where((ExamEvaluation e) =>
           e.classId == _classId &&
           (_periodId == null || e.periodId == _periodId) &&
-          (e.status == 'OPEN_FOR_GRADING' || e.status == 'SUBMITTED'))
+          // ⭐ 2026-12-10 — les évaluations verrouillées restent sélectionnables
+          // (lecture seule + demande de déverrouillage), comme le web.
+          <String>[
+            'OPEN_FOR_GRADING',
+            'SUBMITTED',
+            'VALIDATED',
+            'LOCKED',
+          ].contains(e.status))
       .toList();
+
+  /// Évaluation verrouillée : notes soumises/validées — l'enseignant ne peut
+  /// plus les modifier sans demande de déverrouillage (miroir isLocked web).
+  bool get _lockedEval => _selectedEval != null &&
+      <String>['SUBMITTED', 'VALIDATED', 'LOCKED']
+          .contains(_selectedEval!.status);
 
   void _disposeScoreCtrls() {
     _scoreCtrls.forEach((_, TextEditingController c) => c.dispose());
@@ -232,6 +255,116 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
       behavior: SnackBarBehavior.floating,
     ));
     if (ok) await _load();
+  }
+
+  /// ⭐ 2026-12-10 — Demande de déverrouillage (miroir du modal web
+  /// UnlockRequestModal) : motif obligatoire (≥ 10 caractères, règle backend),
+  /// puis POST …/evaluations/:id/unlock-request. La demande apparaît ensuite
+  /// dans l'onglet « Déverrouillage » du directeur (web + mobile) ; après
+  /// approbation, l'évaluation repasse OPEN_FOR_GRADING et la saisie se
+  /// réouvre ici automatiquement.
+  Future<void> _requestUnlock() async {
+    final ExamEvaluation? ev = _selectedEval;
+    if (ev == null || _repo == null || _requestingUnlock) return;
+    final String? reason = await showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) {
+        final TextEditingController ctrl = TextEditingController();
+        return StatefulBuilder(
+          builder: (BuildContext ctx, void Function(VoidCallback) setDialog) {
+            final bool valid = ctrl.text.trim().length >= 10;
+            return AlertDialog(
+              backgroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16)),
+              title: const Text(
+                'Demande de déverrouillage',
+                style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: HelmPalette.navy900),
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    'Les notes de « ${ev.displayTitle} » sont verrouillées. '
+                    'Expliquez à la direction pourquoi vous devez les '
+                    'corriger (minimum 10 caractères). La demande sera '
+                    'visible dans l\'onglet Déverrouillage du directeur.',
+                    style: const TextStyle(
+                        fontSize: 12,
+                        color: HelmPalette.graphite700,
+                        height: 1.45),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: ctrl,
+                    maxLines: 4,
+                    autofocus: true,
+                    onChanged: (_) => setDialog(() {}),
+                    decoration: InputDecoration(
+                      hintText: 'Ex : Erreur de saisie sur la note de '
+                          'mathématiques de l\'élève X…',
+                      hintStyle: const TextStyle(
+                          fontSize: 11, color: HelmPalette.graphite500),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10)),
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '${ctrl.text.trim().length}/10 caractères minimum',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: valid
+                          ? HelmPalette.emeraldDeep
+                          : HelmPalette.amber,
+                    ),
+                  ),
+                ],
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Annuler',
+                      style: TextStyle(color: HelmPalette.graphite700)),
+                ),
+                TextButton(
+                  onPressed: valid
+                      ? () => Navigator.of(ctx).pop(ctrl.text.trim())
+                      : null,
+                  child: Text('Envoyer la demande',
+                      style: TextStyle(
+                          color: valid
+                              ? HelmPalette.navySite
+                              : HelmPalette.borderInput,
+                          fontWeight: FontWeight.w800)),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    if (reason == null) return;
+    setState(() => _requestingUnlock = true);
+    final String? error = await _repo!.requestUnlock(ev.id, reason);
+    if (!mounted) return;
+    setState(() => _requestingUnlock = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(error ??
+          'Demande envoyée à la direction — vous pourrez corriger dès '
+          'approbation.'),
+      backgroundColor:
+          error != null ? HelmPalette.crimson500 : HelmPalette.emeraldDeep,
+      behavior: SnackBarBehavior.floating,
+      duration: const Duration(seconds: 4),
+    ));
   }
 
   void _editScore(GradeRow row, String raw, num max) {
@@ -374,7 +507,9 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: FilterRow(
-              label: 'Évaluation (en saisie)',
+              // ⭐ 2026-12-10 — la liste contient aussi les évaluations
+              // verrouillées (demande de déverrouillage possible).
+              label: 'Évaluation (saisie / verrouillée)',
               options: selectable,
               selectedId: _selectedEval?.id,
               idOf: (dynamic e) => (e as ExamEvaluation).id,
@@ -409,13 +544,73 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
           ),
           const SizedBox(height: 6),
         ],
+
+        // ── ⭐ 2026-12-10 — Bandeau verrouillage + demande de déverrouillage
+        // (miroir de la bannière isLocked de la GradingSheet web) ──
+        if (_lockedEval) ...<Widget>[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    evalStatusBadge(_selectedEval!.status),
+                    const Spacer(),
+                    MiniActionButton(
+                      label: _requestingUnlock
+                          ? 'Envoi…'
+                          : 'Demander un déverrouillage',
+                      icon: Icons.lock_open_outlined,
+                      color: HelmPalette.amber,
+                      filled: true,
+                      onPressed: _requestingUnlock ? null : _requestUnlock,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFBEB), // amber-50
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFFDE68A)),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      const Icon(Icons.lock_outline,
+                          size: 14, color: Color(0xFFB45309)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Notes verrouillées — pour les corriger, demandez un '
+                          'déverrouillage à la direction. Dès l\'approbation, '
+                          'la saisie se rouvre ici automatiquement.',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            color: Color(0xFF92400E),
+                            height: 1.4,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+        ],
         const SizedBox(height: 8),
 
         // ── Grille de saisie ──
         Expanded(child: _buildGradesGrid(maxScore)),
 
-        // ── Barre d'enregistrement + soumission ──
+        // ── Barre d'enregistrement + soumission (masquée si verrouillé) ──
         if (_selectedEval != null &&
+            !_lockedEval &&
             (_edits.isNotEmpty || _selectedEval!.status == 'OPEN_FOR_GRADING'))
           Container(
             padding: EdgeInsets.fromLTRB(
@@ -523,6 +718,9 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
             status: status,
             maxScore: maxScore,
             changed: edit != null,
+            // ⭐ 2026-12-10 — saisie désactivée quand l'évaluation est
+            // verrouillée (le backend refuse l'écriture de toute façon).
+            locked: _lockedEval,
             onScore: (String raw) => _editScore(row, raw, maxScore),
             onToggleAbsent: () => _toggleStatus(row, 'ABSENT'),
             onToggleSick: () => _toggleStatus(row, 'SICK'),
@@ -552,6 +750,7 @@ class _GradeInputRow extends StatelessWidget {
     required this.onScore,
     required this.onToggleAbsent,
     required this.onToggleSick,
+    this.locked = false,
   });
 
   final String name;
@@ -565,6 +764,10 @@ class _GradeInputRow extends StatelessWidget {
   final ValueChanged<String> onScore;
   final VoidCallback onToggleAbsent;
   final VoidCallback onToggleSick;
+
+  /// ⭐ 2026-12-10 — évaluation verrouillée (SUBMITTED/VALIDATED/LOCKED) :
+  /// lecture seule jusqu'à l'approbation de la demande de déverrouillage.
+  final bool locked;
 
   bool get _isAbsent => status == 'ABSENT';
   bool get _isSick => status == 'SICK';
@@ -633,7 +836,7 @@ class _GradeInputRow extends StatelessWidget {
                   width: 76,
                   child: TextField(
                     controller: controller,
-                    enabled: true,
+                    enabled: !locked,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: false),
                     inputFormatters: <TextInputFormatter>[
                       FilteringTextInputFormatter.allow(RegExp(r'^\d{0,3}[.,]?\d{0,2}')),
@@ -659,7 +862,7 @@ class _GradeInputRow extends StatelessWidget {
               ],
               // ── Bascule Absent (A) ──
               InkWell(
-                onTap: onToggleAbsent,
+                onTap: locked ? null : onToggleAbsent,
                 borderRadius: BorderRadius.circular(9),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
@@ -689,7 +892,7 @@ class _GradeInputRow extends StatelessWidget {
               const SizedBox(width: 6),
               // ── ⭐ 2026-12-10 — Bascule Malade (M) — cas de maladie ──
               InkWell(
-                onTap: onToggleSick,
+                onTap: locked ? null : onToggleSick,
                 borderRadius: BorderRadius.circular(9),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),

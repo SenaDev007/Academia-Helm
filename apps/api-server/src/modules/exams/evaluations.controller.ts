@@ -39,6 +39,33 @@ export class EvaluationsController {
     private readonly prisma: PrismaService,
   ) {}
 
+  /**
+   * ⭐ 2026-12-10 — Colonnes « granulaires » de evaluation_unlock_requests
+   * (studentIds/subjectIds/studentNames/subjectNames) ajoutées par le script
+   * idempotent `scripts/migrate-unlock-requests-granular.mjs`. Test de
+   * présence mis en cache pour dégrader proprement si la migration n'a pas
+   * encore été exécutée en production.
+   */
+  private granularColumnsChecked = false;
+  private granularColumnsPresent = false;
+
+  private async ensureGranularColumns(): Promise<boolean> {
+    if (this.granularColumnsChecked) return this.granularColumnsPresent;
+    this.granularColumnsChecked = true;
+    try {
+      const cols = await this.prisma.$queryRawUnsafe<{ column_name: string }[]>(
+        `SELECT column_name FROM information_schema.columns
+         WHERE table_name = 'evaluation_unlock_requests'
+           AND column_name IN ('studentIds','subjectIds','studentNames','subjectNames')`,
+      );
+      this.granularColumnsPresent =
+        Array.isArray(cols) && (cols as any[]).length >= 4;
+    } catch {
+      this.granularColumnsPresent = false;
+    }
+    return this.granularColumnsPresent;
+  }
+
   @Get()
   @Permissions('exams.read')
   async findAll(
@@ -222,7 +249,13 @@ export class EvaluationsController {
     @Param('id') id: string,
     @TenantId() tenantId: string,
     @UserId() userId: string,
-    @Body() body: { reason: string },
+    @Body() body: {
+      reason: string;
+      studentIds?: string[];
+      subjectIds?: string[];
+      studentNames?: string;
+      subjectNames?: string;
+    },
   ) {
     if (!body.reason || body.reason.trim().length < 10) {
       throw new NotFoundException('reason requis (min 10 caractères)');
@@ -246,24 +279,68 @@ export class EvaluationsController {
       };
     }
 
-    // Persister la demande
-    const created = await this.prisma.$queryRawUnsafe(`
-      INSERT INTO evaluation_unlock_requests (
-        id, "tenantId", "evaluationId", "requestedById",
-        "classId", "subjectId", "periodId", "schoolLevelId",
-        reason, status, "createdAt", "updatedAt"
-      ) VALUES (
-        gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7,
-        $8, 'PENDING', NOW(), NOW()
-      ) RETURNING id
-    `,
+    // ⭐ FIX 2026-12-10 — Résoudre le niveau scolaire depuis la CLASSE :
+    // la table evaluations n'a PAS de colonne schoolLevelId, l'ancien
+    // insert écrivait donc toujours NULL et la demande restait invisible
+    // dans l'onglet « Demande de déverrouillage » du directeur (le filtre
+    // par niveau excluait les lignes NULL). Avec le niveau porté par la
+    // demande, la liste du directeur est correcte.
+    let schoolLevelId: string | null = null;
+    const evalClassId = (evaluation as any).classId as string | undefined;
+    if (evalClassId) {
+      try {
+        const cls = await this.prisma.$queryRawUnsafe(
+          `SELECT "schoolLevelId" FROM classes WHERE id = $1 LIMIT 1`,
+          evalClassId,
+        );
+        if (Array.isArray(cls) && cls.length > 0) {
+          schoolLevelId = (cls[0] as any).schoolLevelId || null;
+        }
+      } catch {
+        schoolLevelId = null;
+      }
+    }
+
+    // Persister la demande (avec ou sans colonnes granulaires selon l'état
+    // de la migration — dégradation propre garantie).
+    const granular = await this.ensureGranularColumns();
+    const insertSql = granular
+      ? `INSERT INTO evaluation_unlock_requests (
+          id, "tenantId", "evaluationId", "requestedById",
+          "classId", "subjectId", "periodId", "schoolLevelId",
+          "studentIds", "subjectIds", "studentNames", "subjectNames",
+          reason, status, "createdAt", "updatedAt"
+        ) VALUES (
+          gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7,
+          $8::jsonb, $9::jsonb, $10, $11,
+          $12, 'PENDING', NOW(), NOW()
+        ) RETURNING id`
+      : `INSERT INTO evaluation_unlock_requests (
+          id, "tenantId", "evaluationId", "requestedById",
+          "classId", "subjectId", "periodId", "schoolLevelId",
+          reason, status, "createdAt", "updatedAt"
+        ) VALUES (
+          gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7,
+          $8, 'PENDING', NOW(), NOW()
+        ) RETURNING id`;
+
+    const created = await this.prisma.$queryRawUnsafe(
+      insertSql,
       tenantId,
       id,
       userId,
-      (evaluation as any).classId,
+      evalClassId,
       (evaluation as any).subjectId,
       (evaluation as any).periodId,
-      (evaluation as any).schoolLevelId || null,
+      schoolLevelId,
+      ...(granular
+        ? [
+            JSON.stringify(Array.isArray(body.studentIds) ? body.studentIds : []),
+            JSON.stringify(Array.isArray(body.subjectIds) ? body.subjectIds : []),
+            body.studentNames || null,
+            body.subjectNames || null,
+          ]
+        : []),
       body.reason.trim(),
     );
 

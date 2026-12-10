@@ -16269,3 +16269,93 @@ absent — sur le web ET le mobile Flutter.
   préexistantes ailleurs inchangées). Flutter indisponible dans le sandbox
   (analyse manuelle : types records, équilibre accolades, refs obsolètes purgées).
 - Migration absenceType rendue idempotente (ADD COLUMN IF NOT EXISTS — pattern projet).
+
+## 2026-12-10 — 233-demandes-deverrouillage-visibles-directeur (web + mobile + backend)
+
+Demande promoteur : un enseignant qui a validé sa saisie envoie une demande de
+déverrouillage, mais côté directeur l'onglet « Déverrouillage » reste VIDE —
+rien n'apparaît, impossible d'approuver. Corriger web + mobile pour que les
+demandes apparaissent dans l'onglet du directeur et que l'approbation rende la
+saisie modifiable par l'enseignant.
+
+### Diagnostic (causes racines)
+1. **Filtre schoolLevelId** : les demandes étaient créées avec
+   schoolLevelId = NULL (la table `evaluations` n'a PAS de colonne
+   schoolLevelId — insert évaluations.controller → NULL systématique). La page
+   web du directeur envoie `schoolLevelId` et le contrôleur filtrait
+   `ur."schoolLevelId" = $i` → NULL ne matche JAMAIS → liste vide garantie.
+2. **Mobile approve/reject** : POST alors que le backend déclare
+   `@Patch(':id/approve')` / `@Patch(':id/reject')` → 404 systématique.
+3. **Mobile reject sans motif** : le backend exige `reviewComment` ≥ 5
+   caractères — le mobile n'envoyait rien et n'avait aucune saisie de motif.
+4. **Mobile enseignant** : aucun moyen d'envoyer une demande (VALIDATED/LOCKED
+   même pas chargées dans la saisie des notes).
+5. **Champs granulaires perdus** : le modal web envoie studentIds/subjectIds/
+   studentNames/subjectNames — le backend ne persistait que `reason`.
+
+### Backend (api-server)
+- `unlock-requests.controller.ts` :
+  - findAll : filtre par niveau élargi — `(ur."schoolLevelId" = $i OR
+    (ur."schoolLevelId" IS NULL AND c."schoolLevelId" = $i))` → les anciennes
+    demandes NULL redeviennent visibles via leur classe ;
+  - findAll : colonnes granulaires sélectionnées si présentes (détection
+    information_schema mise en cache — dégradation propre si migration pas
+    encore passée) ;
+  - create : schoolLevelId résolu depuis la CLASSE si absent ;
+  - create : persistance des champs granulaires (jsonb) si colonnes présentes ;
+  - approve : repasse l'évaluation OPEN_FOR_GRADING (existant) + trace d'audit
+    `UNLOCK_REQUEST_APPROVED` dans academic_audit_logs + notification in-app à
+    l'enseignant (in_app_notifications, remplace l'ancien TODO) ;
+  - reject : trace d'audit `UNLOCK_REQUEST_REJECTED` + notification in-app avec
+    motif (remplace l'ancien TODO).
+- `evaluations.controller.ts` (POST :id/unlock-request — endpoint réellement
+  appelé par le modal web) : schoolLevelId résolu depuis la classe + champs
+  granulaires persistés (dégradation propre si colonnes absentes).
+
+### Migration idempotente
+- `scripts/migrate-unlock-requests-granular.mjs` : ADD COLUMN IF NOT EXISTS
+  studentIds/subjectIds (jsonb) + studentNames/subjectNames (text) ;
+  backfill schoolLevelId depuis classes ; relançable sans risque ; affiche un
+  contrôle final (demandes par statut, avec/sans niveau).
+
+### Web
+- `unlock-requests/page.tsx` : **auto-refresh 30 s** (visible + aucune action en
+  cours) — les nouvelles demandes apparaissent sans manipulation ; état d'erreur
+  affiché avec bouton Réessayer (au lieu de liste vide silencieuse).
+- `UnlockRequestModal.tsx` : détection correcte de « déjà en attente »
+  (backend répond `success:false` 200) → plus de faux « demande envoyée ».
+
+### Mobile Flutter
+- `exams_repository.dart` : approve/reject → **PATCH** ; reject transmet
+  reviewComment ; **requestUnlock()** (POST …/evaluations/:id/unlock-request,
+  même endpoint que le web) ; modèle UnlockRequest enrichi (demandeur, matière,
+  type, période, élèves/matières concernés, réponse direction, statut éval).
+- `exams_tab_unlock.dart` : rejet avec **dialog de motif obligatoire** (≥ 5
+  car., garde-fou backend) ; cartes enrichies (demandeur, matière, période,
+  élèves, motif) ; historique avec réponse de la direction ; **auto-refresh
+  30 s** ; en-tête doc mis à jour (PATCH).
+- `exams_tab_grades.dart` : VALIDATED/LOCKED chargées et sélectionnables ;
+  bandeau amber « Notes verrouillées » + bouton **« Demander un déverrouillage »**
+  (dialog motif ≥ 10 car.) ; saisie désactivée quand verrouillé (champ note +
+  bascules A/M) ; barre d'enregistrement masquée ; libellé sélecteur « Évaluation
+  (saisie / verrouillée) » ; après approbation (OPEN_FOR_GRADING) la saisie se
+  rouvre automatiquement.
+
+### Boucle complète
+Enseignant (web OU mobile) envoie la demande → apparaît dans l'onglet
+Déverrouillage du directeur (web OU mobile, auto-refresh) → approbation →
+évaluation repasse OPEN_FOR_GRADING + notification + audit → l'enseignant
+corrige ses notes → resoumet. Rejet → notification avec motif.
+
+### Vérifications
+- esbuild transpile OK sur les 4 fichiers TS/TSX modifiés ; tsc : aucune erreur
+  nouvelle (seules les erreurs environnementales préexistantes $queryRawUnsafe
+  — client Prisma non généré dans le sandbox — sur tout le repo).
+- Flutter indisponible dans le sandbox : check structurel des 3 fichiers Dart
+  (délimiteurs équilibrés, aucune ligne top-level orpheline) + refs palette
+  vérifiées (graphite400/graphite300 inexistants → remplacés).
+- Migration à exécuter en production : `node scripts/migrate-unlock-requests-
+  granular.mjs` (idempotent — sans elle, les nouvelles demandes restent
+  fonctionnelles via le fallback c."schoolLevelId", mais les anciennes lignes
+  NULL ne sont visibles que via ce même fallback et les champs granulaires ne
+  sont pas persistés).

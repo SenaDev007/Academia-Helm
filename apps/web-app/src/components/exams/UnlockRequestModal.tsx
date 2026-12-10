@@ -136,14 +136,15 @@ export function UnlockRequestModal({
               studentNames: studentNamesStr,
               subjectNames: subjectNamesStr,
             });
-            // ✅ Si déjà en attente, ne pas compter comme erreur
-            if (res.data?.alreadyPending) {
+            // ✅ Le backend répond { success: false, message: 'déjà en attente' }
+            //    (200) quand une demande PENDING existe déjà pour l'évaluation.
+            if (res.data?.success === false || res.data?.alreadyPending) {
               alreadyPending.push(evId);
             }
           } catch (err: any) {
             // ✅ Si le backend dit "déjà en cours", c'est un succès (pas une erreur)
             const msg = err.response?.data?.message || '';
-            if (msg.includes('déjà en cours') || msg.includes('already pending') || err.response?.status === 409) {
+            if (msg.includes('déjà en cours') || msg.includes('déjà en attente') || msg.includes('already pending') || err.response?.status === 409) {
               alreadyPending.push(evId);
             } else {
               console.error(`Failed for evaluation ${evId}:`, err.response?.data || err.message);

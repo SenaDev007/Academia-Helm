@@ -33,6 +33,65 @@ export class UnlockRequestsController {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
+   * Trace d'audit académique fire-and-forget (onglet Audit du module) —
+   * même principe que EvaluationsService.traceAudit : ne JAMAIS bloquer
+   * l'opération métier.
+   */
+  private traceAudit(
+    tenantId: string,
+    action: string,
+    requestId: string,
+    evaluationId: string | null,
+    details: Record<string, any>,
+    performedById?: string,
+  ) {
+    this.prisma
+      .$queryRawUnsafe(
+        `INSERT INTO academic_audit_logs (
+           id, "tenantId", "entityType", "entityId", action,
+           "newValue", "performedById", "createdAt"
+         ) VALUES (
+           gen_random_uuid(), $1, 'EVALUATION_UNLOCK_REQUEST', $2, $3,
+           $4::jsonb, $5, NOW()
+         )`,
+        tenantId,
+        requestId,
+        action,
+        JSON.stringify({ evaluationId, ...details }),
+        performedById ?? null,
+      )
+      .catch((e: any) =>
+        console.warn(`[AcademicAudit] échec log ${action} req=${requestId}: ${e?.message}`));
+  }
+
+  /**
+   * ⭐ 2026-12-10 — Colonnes « granulaires » (studentIds/subjectIds/
+   * studentNames/subjectNames). Elles sont ajoutées par le script de
+   * migration idempotent `scripts/migrate-unlock-requests-granular.mjs`.
+   * Pour rester robuste même si la migration n'a pas encore été exécutée
+   * en production, on teste leur présence UNE fois puis on met en cache.
+   */
+  private granularColumnsChecked = false;
+  private granularColumnsPresent = false;
+
+  private async ensureGranularColumns(): Promise<boolean> {
+    if (this.granularColumnsChecked) return this.granularColumnsPresent;
+    this.granularColumnsChecked = true;
+    try {
+      const cols = await this.prisma.$queryRawUnsafe<{ column_name: string }[]>(
+        `SELECT column_name FROM information_schema.columns
+         WHERE table_name = 'evaluation_unlock_requests'
+           AND column_name IN ('studentIds','subjectIds','studentNames','subjectNames')`,
+      );
+      this.granularColumnsPresent =
+        Array.isArray(cols) && (cols as any[]).length >= 4;
+    } catch {
+      this.granularColumnsPresent = false;
+    }
+    return this.granularColumnsPresent;
+  }
+
+  /**
    * Liste des demandes de déverrouillage.
    * Filtres supportés : status, classId, schoolLevelId, academicYearId, language.
    */
@@ -43,11 +102,23 @@ export class UnlockRequestsController {
     @AcademicYearId() academicYearId: string,
     @Query() filters: any,
   ) {
+    // Colonnes granulaires présentes ? (cache interne, dégradation propre)
+    const granular = await this.ensureGranularColumns();
+
     // ⭐ V10b — Construction paramétrée propre (plus de positions calculées) :
     // isole par niveau (schoolLevelId) ET piste linguistique (language) —
     // les sections EN partagent le schoolLevelId de leur miroir FR.
     // Règle linguistique : FR = classes FR + classes non marquées (historique),
     // EN = classes EN marquées uniquement.
+    //
+    // ⭐ FIX 2026-12-10 — « Rien n'apparaît dans l'onglet déverrouillage » :
+    //   les demandes créées AVANT la résolution du niveau portent
+    //   schoolLevelId = NULL (la table evaluations n'a PAS de colonne
+    //   schoolLevelId — le contrôleur evaluations.controller.ts insérait
+    //   donc toujours NULL). Avec le filtre strict ur."schoolLevelId" = $i,
+    //   ces lignes étaient invisibles pour le directeur. On accepte désormais
+    //   : niveau explicite sur la demande OU (NULL sur la demande ET niveau
+    //   de la classe rattachée) — les vieilles demandes redeviennent visibles.
     const params: any[] = [tenantId];
     let whereSql = `WHERE ur."tenantId" = $1`;
     const push = (value: any, fragment: (idx: number) => string) => {
@@ -57,7 +128,12 @@ export class UnlockRequestsController {
 
     if (filters.status) push(filters.status, (i) => `ur.status = $${i}`);
     if (filters.classId) push(filters.classId, (i) => `ur."classId" = $${i}`);
-    if (filters.schoolLevelId) push(filters.schoolLevelId, (i) => `ur."schoolLevelId" = $${i}`);
+    if (filters.schoolLevelId) {
+      push(
+        filters.schoolLevelId,
+        (i) => `(ur."schoolLevelId" = $${i} OR (ur."schoolLevelId" IS NULL AND c."schoolLevelId" = $${i}))`,
+      );
+    }
     if (academicYearId) push(academicYearId, (i) => `e."academicYearId" = $${i}`);
     if (filters.language) {
       const lang = String(filters.language).toUpperCase();
@@ -74,7 +150,9 @@ export class UnlockRequestsController {
         ur.id, ur."tenantId", ur."evaluationId", ur."requestedById", ur."classId",
         ur."subjectId", ur."periodId", ur."schoolLevelId", ur.reason, ur.status,
         ur."reviewedById", ur."reviewedAt", ur."reviewComment",
-        ur."createdAt", ur."updatedAt",
+        ur."createdAt", ur."updatedAt"
+        ${granular ? `,
+        ur."studentIds", ur."subjectIds", ur."studentNames", ur."subjectNames"` : ''},
         e.title AS "evaluationTitle",
         e.status AS "evaluationStatus",
         e."evaluationDate",
@@ -160,6 +238,25 @@ export class UnlockRequestsController {
     }
     const ev = evals[0] as any;
 
+    // ⭐ FIX 2026-12-10 — Résoudre le niveau scolaire depuis la CLASSE
+    // (la table evaluations n'a pas de colonne schoolLevelId ; sans cela,
+    // la demande était créée avec schoolLevelId = NULL et disparaissait
+    // du filtrage par niveau côté direction).
+    let schoolLevelId: string | null = body.schoolLevelId || null;
+    if (!schoolLevelId && ev.classId) {
+      try {
+        const cls = await this.prisma.$queryRawUnsafe(
+          `SELECT "schoolLevelId" FROM classes WHERE id = $1 LIMIT 1`,
+          ev.classId,
+        );
+        if (Array.isArray(cls) && cls.length > 0) {
+          schoolLevelId = (cls[0] as any).schoolLevelId || null;
+        }
+      } catch {
+        schoolLevelId = null;
+      }
+    }
+
     // Vérifier qu'il n'y a pas déjà une demande PENDING pour cette évaluation
     const existing = await this.prisma.$queryRawUnsafe(`
       SELECT id, status FROM evaluation_unlock_requests
@@ -176,23 +273,44 @@ export class UnlockRequestsController {
     }
 
     // Créer la demande
-    const created = await this.prisma.$queryRawUnsafe(`
-      INSERT INTO evaluation_unlock_requests (
-        id, "tenantId", "evaluationId", "requestedById",
-        "classId", "subjectId", "periodId", "schoolLevelId",
-        reason, status, "createdAt", "updatedAt"
-      ) VALUES (
-        gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7,
-        $8, 'PENDING', NOW(), NOW()
-      ) RETURNING id
-    `,
+    const granular = await this.ensureGranularColumns();
+    const insertSql = granular
+      ? `INSERT INTO evaluation_unlock_requests (
+          id, "tenantId", "evaluationId", "requestedById",
+          "classId", "subjectId", "periodId", "schoolLevelId",
+          "studentIds", "subjectIds", "studentNames", "subjectNames",
+          reason, status, "createdAt", "updatedAt"
+        ) VALUES (
+          gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7,
+          $8::jsonb, $9::jsonb, $10, $11,
+          $12, 'PENDING', NOW(), NOW()
+        ) RETURNING id`
+      : `INSERT INTO evaluation_unlock_requests (
+          id, "tenantId", "evaluationId", "requestedById",
+          "classId", "subjectId", "periodId", "schoolLevelId",
+          reason, status, "createdAt", "updatedAt"
+        ) VALUES (
+          gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7,
+          $8, 'PENDING', NOW(), NOW()
+        ) RETURNING id`;
+
+    const created = await this.prisma.$queryRawUnsafe(
+      insertSql,
       tenantId,
       body.evaluationId,
       userId,
       body.classId || ev.classId,
       body.subjectId || ev.subjectId,
       body.periodId || ev.periodId,
-      body.schoolLevelId || null,
+      schoolLevelId,
+      ...(granular
+        ? [
+            JSON.stringify(Array.isArray(body.studentIds) ? body.studentIds : []),
+            JSON.stringify(Array.isArray(body.subjectIds) ? body.subjectIds : []),
+            body.studentNames || null,
+            body.subjectNames || null,
+          ]
+        : []),
       body.reason.trim(),
     );
 
@@ -202,7 +320,6 @@ export class UnlockRequestsController {
       requestId: Array.isArray(created) && created.length > 0 ? created[0].id : null,
     };
   }
-
   /**
    * Approuver une demande — repasse l'évaluation en OPEN_FOR_GRADING.
    */
@@ -243,7 +360,40 @@ export class UnlockRequestsController {
       WHERE id = $1
     `, req.evaluationId);
 
-    // TODO: Notifier l'enseignant que la demande a été approuvée
+    // Audit — l'onglet Audit du module garde la trace du déverrouillage.
+    this.traceAudit(tenantId, 'UNLOCK_REQUEST_APPROVED', id, req.evaluationId, {
+      reviewComment: body.reviewComment || null,
+      reopenedStatus: 'OPEN_FOR_GRADING',
+    }, userId);
+
+    // ⭐ Notification à l'enseignant (remplace l'ancien TODO) : la cloche
+    //    NotificationService est alimentée fire-and-forget — si elle échoue,
+    //    l'approbation reste valide.
+    const notif = await this.prisma.$queryRawUnsafe(`
+      SELECT "requestedById", "classId" FROM evaluation_unlock_requests
+      WHERE id = $1
+    `, id).catch(() => null);
+    const requestedById =
+      Array.isArray(notif) && notif.length > 0 ? (notif[0] as any).requestedById : null;
+    if (requestedById) {
+      // Cloche in-app (table in_app_notifications — modèle InAppNotification).
+      this.prisma
+        .$queryRawUnsafe(
+          `INSERT INTO in_app_notifications (
+             id, "tenantId", "recipientId", type, title, body,
+             priority, "relatedEntityType", "relatedEntityId", "isRead", "createdAt"
+           ) VALUES (
+             gen_random_uuid(), $1, $2, 'EXAM_UNLOCK_APPROVED', $3, $4,
+             'HIGH', 'Evaluation', $5, false, NOW()
+           )`,
+          tenantId,
+          requestedById,
+          'Demande de déverrouillage approuvée',
+          'Votre demande de déverrouillage a été approuvée — vous pouvez maintenant corriger les notes de cette évaluation.',
+          req.evaluationId ?? null,
+        )
+        .catch(() => { /* silencieux */ });
+    }
 
     return {
       success: true,
@@ -268,7 +418,7 @@ export class UnlockRequestsController {
     }
 
     const requests = await this.prisma.$queryRawUnsafe(`
-      SELECT id, status FROM evaluation_unlock_requests
+      SELECT id, status, "requestedById", "evaluationId" FROM evaluation_unlock_requests
       WHERE id = $1 AND "tenantId" = $2
     `, id, tenantId);
 
@@ -287,7 +437,30 @@ export class UnlockRequestsController {
       WHERE id = $3
     `, userId, body.reviewComment.trim(), id);
 
-    // TODO: Notifier l'enseignant que la demande a été rejetée
+    // Audit — motif de rejet tracé pour l'onglet Audit.
+    this.traceAudit(tenantId, 'UNLOCK_REQUEST_REJECTED', id, req.evaluationId ?? null, {
+      reviewComment: body.reviewComment.trim(),
+    }, userId);
+
+    // ⭐ Notification à l'enseignant (remplace l'ancien TODO) — fire-and-forget.
+    if (req.requestedById) {
+      this.prisma
+        .$queryRawUnsafe(
+          `INSERT INTO in_app_notifications (
+             id, "tenantId", "recipientId", type, title, body,
+             priority, "relatedEntityType", "relatedEntityId", "isRead", "createdAt"
+           ) VALUES (
+             gen_random_uuid(), $1, $2, 'EXAM_UNLOCK_REJECTED', $3, $4,
+             'HIGH', 'Evaluation', $5, false, NOW()
+           )`,
+          tenantId,
+          req.requestedById,
+          'Demande de déverrouillage rejetée',
+          `Votre demande de déverrouillage a été rejetée. Motif : ${body.reviewComment.trim()}`,
+          req.evaluationId ?? null,
+        )
+        .catch(() => { /* silencieux */ });
+    }
 
     return {
       success: true,

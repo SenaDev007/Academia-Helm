@@ -2,24 +2,36 @@
 
 /**
  * ============================================================================
- * MODULE EXAMENS — Demandes de déverrouillage
+ * MODULE EXAMENS — Demandes de déverrouillage (présentation en TABLEAU)
  * ============================================================================
  *
- * Affiche les demandes de déverrouillage de notes faites par les enseignants.
- * Le directeur/promoteur peut approuver ou rejeter chaque demande.
+ * ⭐ 2026-12-10 — Refonte demandée par la direction : l'onglet déverrouillage
+ * se présente désormais SOUS FORME DE TABLEAU, exactement comme la fiche
+ * « Saisie des notes » (bandeau titre navy, en-têtes de colonnes bordés,
+ * lignes alternées, cellules bordées).
+ *
+ * Le déverrouillage se fait :
+ *   • PAR MATIÈRE — bouton « Déverrouiller » sur la ligne de la demande
+ *     (chaque évaluation couvre une matière : approuver la ligne réouvre
+ *     cette matière uniquement) ;
+ *   • DE FAÇON GLOBALE — bandeaux « Déverrouillage global » au-dessus du
+ *     tableau : toutes les matières en attente d'une même évaluation
+ *     (même classe · type · période) sont déverrouillées en une action,
+ *     de façon SÉQUENTIELLE (une demande après l'autre, comme le flux
+ *     existant) ;
+ *   • Rejet avec motif obligatoire (≥ 5 caractères, exigé par le backend).
  *
  * S'intègre dans le ModuleContainer (même pattern que validation/page.tsx).
  * ============================================================================
  */
 
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Fragment, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
-  Lock, Unlock, Check, X, Clock, User, Users, BookOpen, RefreshCw,
-  AlertCircle, Loader2, MessageSquare, ShieldCheck,
+  Lock, Unlock, Check, X, Clock, RefreshCw, User,
+  AlertCircle, Loader2, MessageSquare, ShieldCheck, Zap, ChevronUp,
 } from 'lucide-react';
 import { ModuleContainer } from '@/components/modules/blueprint';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { EXAMS_SUB_MODULES } from '../sub-modules';
 import { useExamSubModules, useExamScope } from '../layout';
 import { useSchoolLevel } from '@/hooks/useSchoolLevel';
@@ -53,6 +65,7 @@ interface UnlockRequest {
   evaluationTypeName?: string;
   className?: string;
   subjectName?: string;
+  periodName?: string;
   studentIds?: string[];
   subjectIds?: string[];
   studentNames?: string;
@@ -75,6 +88,11 @@ export default function UnlockRequestsPage() {
   const [filter, setFilter] = useState<'PENDING' | 'ALL' | 'APPROVED' | 'REJECTED'>('PENDING');
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [reviewComment, setReviewComment] = useState<Record<string, string>>({});
+  // Lignes dont le champ commentaire est déplié (mode tableau : une ligne
+  // extensible sous la demande, comme les lignes MARKS du tableau de saisie).
+  const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
+  // Déverrouillage global en cours (clé du groupe classe·type·période).
+  const [globalBusy, setGlobalBusy] = useState<string | null>(null);
 
   const loadRequests = useCallback(async () => {
     setLoading(true);
@@ -128,17 +146,43 @@ export default function UnlockRequestsPage() {
   //    demandes des enseignants apparaissent SANS manipulation manuelle.
   const loadRef = useRef(loadRequests);
   const actionLoadingRef = useRef(actionLoading);
+  const globalBusyRef = useRef(globalBusy);
   useEffect(() => { loadRef.current = loadRequests; }, [loadRequests]);
   useEffect(() => { actionLoadingRef.current = actionLoading; }, [actionLoading]);
+  useEffect(() => { globalBusyRef.current = globalBusy; }, [globalBusy]);
   useEffect(() => {
     const id = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible'
-        && !actionLoadingRef.current) {
+        && !actionLoadingRef.current && !globalBusyRef.current) {
         loadRef.current();
       }
     }, 30_000);
     return () => clearInterval(id);
   }, []);
+
+  const requesterName = (req: UnlockRequest) => {
+    const f = req.requesterFirstName || req.requestedByFirstName || '';
+    const l = req.requesterLastName || req.requestedByLastName || '';
+    const n = `${f} ${l}`.trim();
+    return n || 'Enseignant';
+  };
+
+  const reviewerName = (req: UnlockRequest) => {
+    const f = req.reviewerFirstName || req.reviewedByFirstName || '';
+    const l = req.reviewerLastName || req.reviewedByLastName || '';
+    const n = `${f} ${l}`.trim();
+    return n || 'Administration';
+  };
+
+  const subjectLabel = (req: UnlockRequest) =>
+    req.subjectName || req.subjectNames || 'Toutes les matières';
+
+  const studentsLabel = (req: UnlockRequest) => {
+    if (req.studentNames && req.studentNames.trim()) {
+      return req.studentNames;
+    }
+    return 'Tous les élèves';
+  };
 
   const handleApprove = async (requestId: string) => {
     setActionLoading(requestId);
@@ -148,8 +192,11 @@ export default function UnlockRequestsPage() {
         `/institutional-exams/unlock-requests/${requestId}/approve`,
         { reviewComment: comment || undefined },
       );
-      toastSuccess('Demande approuvée', 'L\'enseignant peut maintenant modifier les notes.');
+      toastSuccess('Demande approuvée', {
+        description: 'L\'enseignant peut maintenant modifier les notes de cette matière.',
+      });
       setReviewComment({ ...reviewComment, [requestId]: '' });
+      setExpandedRows((prev) => { const n = new Set(prev); n.delete(requestId); return n; });
       loadRequests();
     } catch (err: any) {
       toastError('Erreur', err.response?.data?.message || err.message);
@@ -161,7 +208,11 @@ export default function UnlockRequestsPage() {
   const handleReject = async (requestId: string) => {
     const comment = reviewComment[requestId];
     if (!comment || comment.trim().length < 5) {
-      toastError('Motif requis', 'Veuillez saisir un motif de rejet');
+      // Déplier la ligne pour saisir le motif (obligatoire pour un rejet).
+      setExpandedRows((prev) => new Set(prev).add(requestId));
+      toastError('Motif requis', {
+        description: 'Saisissez le motif du rejet dans la ligne dépliée (5 caractères minimum).',
+      });
       return;
     }
     setActionLoading(requestId);
@@ -170,28 +221,92 @@ export default function UnlockRequestsPage() {
         `/institutional-exams/unlock-requests/${requestId}/reject`,
         { reviewComment: comment },
       );
-      toastSuccess('Demande rejetée', '');
+      toastSuccess('Demande rejetée', {
+        description: 'L\'enseignant sera notifié avec votre motif.',
+      });
       setReviewComment({ ...reviewComment, [requestId]: '' });
+      setExpandedRows((prev) => { const n = new Set(prev); n.delete(requestId); return n; });
       loadRequests();
     } catch (err: any) {
-      toastError('Erreur', err.response?.data?.message || err.message);
+      toastError('Erreur', {
+        description: err.response?.data?.message || err.message,
+      });
     } finally {
       setActionLoading(null);
     }
   };
 
+  // ── Déverrouillage GLOBAL (séquentiel, comme le flux existant) ──────────────
+  // Toutes les matières en attente d'une même évaluation (classe·type·période)
+  // sont approuvées l'une après l'autre — chaque PATCH attend le précédent.
+  const handleApproveGroup = async (groupKey: string, groupReqs: UnlockRequest[]) => {
+    setGlobalBusy(groupKey);
+    let ok = 0;
+    let fail = 0;
+    for (const req of groupReqs) {
+      try {
+        await apiClient.patch(
+          `/institutional-exams/unlock-requests/${req.id}/approve`,
+          { reviewComment: reviewComment[req.id] || undefined },
+        );
+        ok++;
+      } catch {
+        fail++;
+      }
+    }
+    setGlobalBusy(null);
+    if (fail === 0) {
+      toastSuccess('Déverrouillage global effectué', {
+        description: `${ok} matière(s) déverrouillée(s) — l'enseignant peut corriger toutes ses notes.`,
+      });
+    } else if (ok > 0) {
+      toastError('Déverrouillage partiel', {
+        description: `${ok} matière(s) déverrouillée(s), ${fail} échec(s) — réessayez pour le reste.`,
+      });
+    } else {
+      toastError('Erreur', {
+        description: 'Aucune matière déverrouillée — vérifiez votre connexion.',
+      });
+    }
+    loadRequests();
+  };
+
   const pendingCount = requests.filter(r => r.status === 'PENDING').length;
 
-  // ✅ Group requests by className for better organization
-  const groupedByClass = useMemo(() => {
+  // ── Groupes « Déverrouillage global » (classe · type · période) ─────────────
+  // Une même évaluation multi-matières génère UNE demande PAR matière ;
+  // le directeur peut soit traiter matière par matière (tableau), soit tout
+  // déverrouiller d'un coup via ces groupes.
+  const globalGroups = useMemo(() => {
+    if (filter !== 'PENDING' && filter !== 'ALL') return [];
     const groups: Record<string, UnlockRequest[]> = {};
     for (const req of requests) {
-      const cn = req.className || 'Sans classe';
-      if (!groups[cn]) groups[cn] = [];
-      groups[cn].push(req);
+      if (req.status !== 'PENDING') continue;
+      const key = [
+        req.className || 'Sans classe',
+        req.evaluationTypeName || 'Évaluation',
+        req.periodName || '—',
+      ].join('|');
+      if (!groups[key]) groups[key] = [];
+      groups[key].push(req);
     }
-    return Object.entries(groups).sort(([a], [b]) => a.localeCompare(b));
-  }, [requests]);
+    return Object.entries(groups)
+      .filter(([, reqs]) => reqs.length >= 2)
+      .sort(([a], [b]) => a.localeCompare(b));
+  }, [requests, filter]);
+
+  const toggleExpanded = (id: string) => {
+    setExpandedRows((prev) => {
+      const n = new Set(prev);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  };
+
+  const filterLabel = filter === 'PENDING' ? 'En attente'
+    : filter === 'ALL' ? 'Toutes'
+    : filter === 'APPROVED' ? 'Approuvées' : 'Rejetées';
 
   return (
     <ModuleContainer
@@ -206,8 +321,9 @@ export default function UnlockRequestsPage() {
               <div className="flex-1">
                 <h4 className="text-sm font-bold text-blue-900">Demandes de déverrouillage</h4>
                 <p className="text-xs text-blue-700">
-                  Lorsqu'un enseignant demande à modifier des notes déjà soumises, la demande apparaît ici.
-                  Approuvez pour déverrouiller l'évaluation et permettre la correction.
+                  Tableau des demandes envoyées par les enseignants — même présentation que la fiche de saisie des notes.
+                  Déverrouillez <span className="font-semibold">par matière</span> (bouton sur la ligne) ou{' '}
+                  <span className="font-semibold">de façon globale</span> (bandeau de groupe, traitement séquentiel).
                 </p>
               </div>
               <Button variant="ghost" size="sm" onClick={loadRequests} disabled={loading}>
@@ -236,7 +352,58 @@ export default function UnlockRequestsPage() {
               ))}
             </div>
 
-            {/* Liste */}
+            {/* Bandeaux « Déverrouillage global » — groupes ≥ 2 matières en attente */}
+            {globalGroups.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-[10px] font-black uppercase tracking-widest text-slate-500 flex items-center gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-amber-500" />
+                  Déverrouillage global — toutes les matières d'une même évaluation (traitement séquentiel)
+                </p>
+                {globalGroups.map(([key, groupReqs]) => {
+                  const [cls, evType, period] = key.split('|');
+                  const busy = globalBusy === key;
+                  return (
+                    <div
+                      key={key}
+                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-xl"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center flex-shrink-0">
+                          <Unlock className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-amber-900 truncate">
+                            {cls} · {evType} · {period}
+                          </p>
+                          <p className="text-[10px] text-amber-700">
+                            {groupReqs.length} matières en attente — {groupReqs.map(subjectLabel).join(', ')}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => handleApproveGroup(key, groupReqs)}
+                        disabled={busy || actionLoading !== null}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-50 flex-shrink-0"
+                      >
+                        {busy ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            Déverrouillage séquentiel…
+                          </>
+                        ) : (
+                          <>
+                            <Zap className="w-3.5 h-3.5" />
+                            Déverrouiller tout ({groupReqs.length} matières)
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* ── TABLEAU (style Saisie des notes) ── */}
             {loading ? (
               <div className="flex items-center justify-center py-16">
                 <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
@@ -266,147 +433,165 @@ export default function UnlockRequestsPage() {
                 </p>
               </div>
             ) : (
-              <div className="space-y-4">
-                {groupedByClass.map(([className, classRequests]) => (
-                  <div key={className} className="space-y-2">
-                    {/* Class header */}
-                    <div className="flex items-center gap-2 px-4 py-2 bg-blue-50 rounded-lg border border-blue-100">
-                      <BookOpen className="w-4 h-4 text-blue-600" />
-                      <span className="font-semibold text-sm text-blue-900">{className}</span>
-                      <Badge variant="outline" className="text-xs border-blue-200 text-blue-600">
-                        {classRequests.length} demande{classRequests.length > 1 ? 's' : ''}
-                      </Badge>
-                    </div>
-                    {/* Requests for this class */}
-                    {classRequests.map((req) => {
-                  const statusCfg = STATUS_CONFIG[req.status];
-                  const StatusIcon = statusCfg.icon;
-                  return (
-                    <div
-                      key={req.id}
-                      className="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm"
-                    >
-                      {/* En-tête carte */}
-                      <div className="px-4 py-3 flex items-start justify-between gap-3 border-b border-gray-100">
-                        <div className="flex items-start gap-3 flex-1 min-w-0">
-                          <div className={cn('w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0', statusCfg.color)}>
-                            <StatusIcon className="w-5 h-5" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-semibold text-sm text-gray-900">
-                                {req.evaluationTypeName || 'Évaluation'}
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-xs">
+                  <thead>
+                    {/* Bandeau titre — identique au bandeau « Examination Results » de la saisie */}
+                    <tr className="bg-slate-800 text-white">
+                      <th
+                        colSpan={11}
+                        className="border border-slate-700 px-3 py-2 text-center font-black uppercase tracking-wider text-sm"
+                      >
+                        {'Demandes de Déverrouillage — ' + filterLabel}
+                        <span className="ml-2 px-2 py-0.5 rounded-full bg-white/15 text-[10px] font-bold normal-case tracking-normal">
+                          {requests.length} demande{requests.length > 1 ? 's' : ''}
+                          {filter === 'PENDING' && pendingCount > 0 ? ` · ${pendingCount} en attente` : ''}
+                        </span>
+                      </th>
+                    </tr>
+                    {/* En-têtes de colonnes — bordés, uppercase, comme la saisie */}
+                    <tr className="bg-slate-100">
+                      <th className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase w-10 text-center">No</th>
+                      <th className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase min-w-[140px]">Enseignant</th>
+                      <th className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase min-w-[90px]">Classe</th>
+                      <th className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase min-w-[100px]">Période</th>
+                      <th className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase min-w-[110px]">Évaluation</th>
+                      <th className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase min-w-[110px] bg-purple-50">Matière</th>
+                      <th className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase min-w-[140px]">Élèves</th>
+                      <th className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase min-w-[160px]">Motif</th>
+                      <th className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase w-24 text-center">Statut</th>
+                      <th className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase w-28 text-center">Reçue le</th>
+                      <th className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase w-40 text-center bg-blue-50">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {requests.map((req, idx) => {
+                      const statusCfg = STATUS_CONFIG[req.status];
+                      const StatusIcon = statusCfg.icon;
+                      const expanded = expandedRows.has(req.id);
+                      const busy = actionLoading === req.id || globalBusy !== null;
+                      return (
+                        <Fragment
+                          key={req.id}
+                        >
+                          <tr
+                            className={cn(
+                              'hover:bg-slate-50 transition-colors',
+                              idx % 2 === 1 && 'bg-slate-50/50',
+                            )}
+                          >
+                            <td className="border border-slate-300 px-2 py-1 text-center font-semibold text-slate-600">{idx + 1}</td>
+                            <td className="border border-slate-300 px-2 py-1 font-medium text-slate-900 whitespace-nowrap">
+                              <span className="inline-flex items-center gap-1.5">
+                                <User className="w-3 h-3 text-slate-400" />
+                                {requesterName(req)}
                               </span>
-                              {req.className && (
-                                <span className="text-xs px-2 py-0.5 rounded bg-blue-50 text-blue-700">
-                                  {req.className}
-                                </span>
-                              )}
-                              {req.subjectName && (
-                                <span className="text-xs px-2 py-0.5 rounded bg-purple-50 text-purple-700">
-                                  {req.subjectName}
-                                </span>
-                              )}
-                              <span className={cn('text-xs px-2 py-0.5 rounded border', statusCfg.color)}>
+                            </td>
+                            <td className="border border-slate-300 px-2 py-1 text-slate-700">{req.className || '—'}</td>
+                            <td className="border border-slate-300 px-2 py-1 text-slate-700">{req.periodName || '—'}</td>
+                            <td className="border border-slate-300 px-2 py-1 text-slate-700">{req.evaluationTypeName || 'Évaluation'}</td>
+                            <td className="border border-slate-300 px-2 py-1 text-purple-700 font-semibold">
+                              {subjectLabel(req)}
+                            </td>
+                            <td className="border border-slate-300 px-2 py-1 text-slate-700">
+                              <span className="line-clamp-2">
+                                {studentsLabel(req)}
+                                {req.studentIds && req.studentIds.length > 0 && (
+                                  <span className="text-slate-400"> ({req.studentIds.length})</span>
+                                )}
+                              </span>
+                            </td>
+                            <td className="border border-slate-300 px-2 py-1 text-slate-600 italic">
+                              <span className="line-clamp-2">{req.reason}</span>
+                            </td>
+                            <td className="border border-slate-300 px-2 py-1 text-center">
+                              <span className={cn('inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded border font-semibold', statusCfg.color)}>
+                                <StatusIcon className="w-3 h-3" />
                                 {statusCfg.label}
                               </span>
-                            </div>
-                            <p className="text-xs text-gray-400 mt-1 flex items-center gap-2">
-                              <User className="w-3 h-3" />
-                              Demandé par {req.requesterFirstName || req.requestedByFirstName || ''} {req.requesterLastName || req.requestedByLastName || 'Enseignant'}
-                              {' · '}
-                              {format(new Date(req.createdAt), 'dd MMM yyyy à HH:mm', { locale: fr })}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Contenu de la demande */}
-                      <div className="px-4 py-3">
-                        {/* Élèves concernés */}
-                        <div className="flex items-start gap-2 mb-2">
-                          <Users className="w-4 h-4 text-gray-400 mt-0.5 flex-shrink-0" />
-                          <div className="flex-1">
-                            <p className="text-xs font-medium text-gray-500 mb-0.5">Élèves concernés</p>
-                            <p className="text-sm text-gray-700">
-                              {req.studentNames || 'Tous les élèves'}
-                              {req.studentIds && req.studentIds.length > 0 && (
-                                <span className="text-xs text-gray-400 ml-1">({req.studentIds.length})</span>
+                            </td>
+                            <td className="border border-slate-300 px-2 py-1 text-center text-slate-600 whitespace-nowrap">
+                              {format(new Date(req.createdAt), 'dd/MM/yyyy HH:mm', { locale: fr })}
+                            </td>
+                            <td className="border border-slate-300 px-2 py-1 text-center">
+                              {req.status === 'PENDING' ? (
+                                <div className="flex items-center justify-center gap-1">
+                                  <button
+                                    onClick={() => handleApprove(req.id)}
+                                    disabled={busy}
+                                    title="Déverrouiller cette matière"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50"
+                                  >
+                                    {actionLoading === req.id ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Unlock className="w-3 h-3" />
+                                    )}
+                                    Déverrouiller
+                                  </button>
+                                  <button
+                                    onClick={() => handleReject(req.id)}
+                                    disabled={busy}
+                                    title="Rejeter (motif obligatoire)"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-white bg-red-600 hover:bg-red-700 disabled:opacity-50"
+                                  >
+                                    <X className="w-3 h-3" />
+                                    Rejeter
+                                  </button>
+                                  <button
+                                    onClick={() => toggleExpanded(req.id)}
+                                    title="Commentaire / détails"
+                                    className={cn(
+                                      'inline-flex items-center justify-center w-6 h-6 rounded-lg border',
+                                      expanded
+                                        ? 'bg-blue-600 text-white border-blue-600'
+                                        : 'bg-white text-slate-500 border-slate-300 hover:bg-slate-50',
+                                    )}
+                                  >
+                                    {expanded ? <ChevronUp className="w-3 h-3" /> : <MessageSquare className="w-3 h-3" />}
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="text-[10px] text-slate-500 leading-tight">
+                                  <p className="font-semibold text-slate-600">{reviewerName(req)}</p>
+                                  {req.reviewedAt && (
+                                    <p>{format(new Date(req.reviewedAt), 'dd/MM/yyyy HH:mm', { locale: fr })}</p>
+                                  )}
+                                  {req.reviewComment && (
+                                    <p className="italic line-clamp-2 mt-0.5">« {req.reviewComment} »</p>
+                                  )}
+                                </div>
                               )}
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Matières concernées */}
-                        <div className="flex items-start gap-2 mb-3">
-                          <BookOpen className="w-4 h-4 text-gray-400 mt-0.5 flex-shrink-0" />
-                          <div className="flex-1">
-                            <p className="text-xs font-medium text-gray-500 mb-0.5">Matières concernées</p>
-                            <p className="text-sm text-gray-700">
-                              {req.subjectNames || req.subjectName || 'Toutes les matières'}
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Motif de la demande */}
-                        <div className="flex items-start gap-2 mb-3">
-                          <MessageSquare className="w-4 h-4 text-gray-400 mt-0.5 flex-shrink-0" />
-                          <div className="flex-1">
-                            <p className="text-xs font-medium text-gray-500 mb-1">Motif de la demande</p>
-                            <p className="text-sm text-gray-700">{req.reason}</p>
-                          </div>
-                        </div>
-
-                        {/* Commentaire de review (si déjà traité) */}
-                        {req.reviewComment && req.status !== 'PENDING' && (
-                          <div className="mt-2 p-2 rounded-lg bg-gray-50">
-                            <p className="text-xs font-medium text-gray-500 mb-1">
-                              Réponse de {req.reviewerFirstName || req.reviewedByFirstName || ''} {req.reviewerLastName || req.reviewedByLastName || 'Administration'} :
-                            </p>
-                            <p className="text-sm text-gray-600">{req.reviewComment}</p>
-                          </div>
-                        )}
-
-                        {/* Actions (si PENDING) */}
-                        {req.status === 'PENDING' && (
-                          <div className="mt-3 space-y-2">
-                            <input
-                              type="text"
-                              value={reviewComment[req.id] || ''}
-                              onChange={(e) => setReviewComment({ ...reviewComment, [req.id]: e.target.value })}
-                              placeholder="Commentaire (optionnel pour approbation, obligatoire pour rejet)"
-                              className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                            />
-                            <div className="flex gap-2">
-                              <button
-                                onClick={() => handleApprove(req.id)}
-                                disabled={actionLoading === req.id}
-                                className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50"
-                              >
-                                {actionLoading === req.id ? (
-                                  <Loader2 className="w-4 h-4 animate-spin" />
-                                ) : (
-                                  <Unlock className="w-4 h-4" />
-                                )}
-                                Approuver & Déverrouiller
-                              </button>
-                              <button
-                                onClick={() => handleReject(req.id)}
-                                disabled={actionLoading === req.id}
-                                className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-50"
-                              >
-                                <X className="w-4 h-4" />
-                                Rejeter
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-                </div>
-                ))}
+                            </td>
+                          </tr>
+                          {/* Ligne dépliée — commentaire (obligatoire au rejet) + rappel de la portée */}
+                          {expanded && req.status === 'PENDING' && (
+                            <tr className="bg-blue-50/60">
+                              <td colSpan={11} className="border border-slate-300 px-3 py-2">
+                                <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2">
+                                  <span className="text-[10px] font-black uppercase tracking-widest text-blue-700 flex items-center gap-1 flex-shrink-0">
+                                    <MessageSquare className="w-3 h-3" />
+                                    Commentaire à l'enseignant
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={reviewComment[req.id] || ''}
+                                    onChange={(e) => setReviewComment({ ...reviewComment, [req.id]: e.target.value })}
+                                    placeholder="Optionnel pour l'approbation · obligatoire pour le rejet (min. 5 caractères)"
+                                    className="flex-1 w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300 bg-white"
+                                  />
+                                  <span className="text-[10px] text-slate-500 flex-shrink-0">
+                                    Déverrouillage : {subjectLabel(req)} · {req.className || '—'}
+                                  </span>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>

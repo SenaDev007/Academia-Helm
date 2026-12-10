@@ -16,7 +16,7 @@
 
 'use client';
 
-import { toast, type ToastOptions } from 'sonner';
+import { toast, type ExternalToast } from 'sonner';
 import {
   CheckCircle2,
   XCircle,
@@ -26,10 +26,13 @@ import {
 } from 'lucide-react';
 import { createElement } from 'react';
 
-interface IconToastOptions extends ToastOptions {
+// ⭐ Intersection (et non « extends ») : sonner expose déjà `icon?: ReactNode`
+//    dans ExternalToast — l'intersection autorise la spécialisation Lucide
+//    sans conflit de compatibilité.
+type IconToastOptions = ExternalToast & {
   /** Permet de surcharger l'icône par défaut */
   icon?: LucideIcon;
-}
+};
 
 const SUCCESS_ICON = CheckCircle2;
 const ERROR_ICON = XCircle;

@@ -637,8 +637,14 @@ class ExamsRepository {
     }
   }
 
-  Future<bool> approveUnlock(String id) => _action(() =>
-      _dio.patch<dynamic>('/institutional-exams/unlock-requests/$id/approve'));
+  /// Approbation — commentaire optionnel transmis à l'enseignant
+  /// (miroir web : reviewComment optionnel à l'approbation).
+  Future<bool> approveUnlock(String id, {String? comment}) => _action(() =>
+      _dio.patch<dynamic>('/institutional-exams/unlock-requests/$id/approve',
+          data: <String, dynamic>{
+            if (comment != null && comment.isNotEmpty)
+              'reviewComment': comment,
+          }));
 
   /// Rejet AVEC motif obligatoire (le backend exige reviewComment ≥ 5).
   Future<bool> rejectUnlock(String id, {String? comment}) => _action(() =>

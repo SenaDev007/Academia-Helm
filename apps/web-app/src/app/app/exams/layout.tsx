@@ -39,7 +39,7 @@
  * ============================================================================
  */
 
-import { Suspense, useState, useEffect, useRef } from 'react';
+import { Suspense, useState, useEffect, useRef, useMemo } from 'react';
 import { useSearchParams, useRouter, usePathname } from 'next/navigation';
 import {
   Baby, GraduationCap, School, Loader2, ChevronRight,
@@ -470,8 +470,19 @@ function ExamLayoutInner({ children }: { children: React.ReactNode }) {
     (l.code || '').toUpperCase() === levelCode
   )?.label || levelCode;
 
+  // ⭐ FIX CLIGNOTEMENT (2026-12-10) — la valeur du contexte DOIT être mémoïsée.
+  //    Avant : un nouvel objet littéral à chaque rendu du layout → tous les
+  //    consommateurs de useExamScope() (pages du module examen) se re-rendaient
+  //    à chaque re-rendu du layout (ex. mise à jour de availableLevels par
+  //    React Query / refresh du token) → re-création des callbacks → re-fetch
+  //    → tableau remplacé par le loader → CLIGNOTEMENT à fréquence régulière.
+  const examScopeValue = useMemo<ExamScope>(
+    () => ({ levelCode, language: derivedLang, levelLabel }),
+    [levelCode, derivedLang, levelLabel],
+  );
+
   return (
-    <ExamScopeContext.Provider value={{ levelCode, language: derivedLang, levelLabel }}>
+    <ExamScopeContext.Provider value={examScopeValue}>
       <ScopeBar
         levelLabel={levelLabel}
         language={derivedLang}

@@ -31,8 +31,17 @@ import 'exams_shared.dart';
 //      (une demande après l'autre, comme le flux existant), avec
 //      progression affichée (2/3…).
 //   4. Détail d'une demande : appui sur la ligne → feuille inférieure
-//      (élèves concernés, période, motif, commentaire optionnel à
-//      l'approbation, motif OBLIGATOIRE au rejet ≥ 5 caractères).
+// ⭐ 2026-12-10 (ter) — RETOURS DIRECTION :
+//   1. Tableau AVEC BORDER RADIUS (cadre arrondi) et BANDE DÉROULABLE
+//      (défilement vertical de la ListView — plusieurs demandes sans
+//      complexité : les bandeaux de groupe ambre sont SUPPRIMÉS).
+//   2. Colonne « Enseignant » = enseignant À QUI LA CLASSE A ÉTÉ AFFECTÉE
+//      (assignedTeacherName du backend) et NON le user connecté.
+//   3. BOUTONS GLOBAUX « Tout déverrouiller » et « Tout rejeter » au-dessus
+//      du tableau — traitement SÉQUENTIEL côté backend (bulk-approve /
+//      bulk-reject : une demande après l'autre, dans l'ordre).
+//   4. FIN DU CLIGNOTEMENT : les rechargements après action et l'auto-refresh
+//      30 s sont SILENCIEUX (le tableau reste monté, plus de shimmer flash).
 //   5. Historique également en tableau (No · Matière · Classe · Enseignant ·
 //      Statut · Traitée le).
 //   6. Rafraîchissement automatique toutes les 30 s conservé.
@@ -48,11 +57,6 @@ const Color _kSlate300 = Color(0xFFCBD5E1); // bordures (HelmPalette.borderInput
 const Color _kSlate50 = Color(0xFFF8FAFC); // lignes alternées
 const Color _kPurple700 = Color(0xFF6D28D9); // colonne matière
 const Color _kPurple50 = Color(0xFFF5F3FF);
-const Color _kAmber50 = Color(0xFFFFFBEB);
-const Color _kAmber200 = Color(0xFFFDE68A);
-const Color _kAmber700 = Color(0xFFB45309);
-const Color _kAmber900 = Color(0xFF78350F);
-const Color _kAmber600 = Color(0xFFD97706);
 
 /// Largeurs de colonnes du tableau « Demandes en attente ».
 const double _kColNo = 26;
@@ -77,18 +81,18 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
   List<UnlockRequest> _requests = const <UnlockRequest>[];
   final Set<String> _busy = <String>{};
   Timer? _autoRefresh;
-  /// Déverrouillage global en cours : clé du groupe classe|type|période.
-  String? _globalBusy;
-  int _globalDone = 0;
-  int _globalTotal = 0;
+  /// ⭐ Action GLOBALE en cours : 'approve' | 'reject' | null.
+  String? _bulkBusy;
 
   @override
   void initState() {
     super.initState();
     _load();
-    // ⭐ Auto-refresh 30 s — la demande d'un enseignant arrive ici « en direct ».
+    // ⭐ Auto-refresh 30 s SILENCIEUX — la demande d'un enseignant arrive ici
+    //    « en direct » sans jamais remplacer le tableau par un shimmer
+    //    (fin du clignotement).
     _autoRefresh = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted && !_loading && _busy.isEmpty && _globalBusy == null) {
+      if (mounted && !_loading && _busy.isEmpty && _bulkBusy == null) {
         _load(silent: true);
       }
     });
@@ -144,7 +148,8 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
             'maintenant corriger ses notes.'
         : 'Action impossible — vérifiez la connexion puis réessayez.',
         ok: ok);
-    if (ok) await _load();
+    // ⭐ Anti-clignotement : rechargement SILENCIEUX (tableau monté).
+    if (ok) await _load(silent: true);
   }
 
   /// Rejet — motif OBLIGATOIRE (backend : reviewComment ≥ 5 caractères).
@@ -160,49 +165,134 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
         ? 'Demande rejetée — l\u2019enseignant verra votre motif.'
         : 'Action impossible — vérifiez la connexion puis réessayez.',
         ok: ok);
-    if (ok) await _load();
+    // ⭐ Anti-clignotement : rechargement SILENCIEUX (tableau monté).
+    if (ok) await _load(silent: true);
   }
 
-  /// ⭐ Déverrouillage GLOBAL — SÉQUENTIEL : chaque matière du groupe
-  /// (classe · type · période) est approuvée l'une après l'autre, chaque
-  /// appel attend le précédent ; la progression s'affiche sur le bandeau.
-  Future<void> _approveGroup(
-      String key, List<UnlockRequest> groupReqs) async {
+  /// ⭐ 2026-12-10 (ter) — BOUTON « TOUT DÉVERROUILLER » : toutes les demandes
+  /// en attente sont traitées UNE PAR UNE, DANS L'ORDRE (séquentiel) par le
+  /// backend (bulk-approve). Chaque évaluation repasse en OPEN_FOR_GRADING :
+  /// les enseignants retrouvent l'accès et corrigent leurs notes.
+  Future<void> _approveAll(List<UnlockRequest> pending) async {
+    if (pending.isEmpty || _bulkBusy != null) return;
     final ExamsRepository repo = _orCreateRepo;
-    setState(() {
-      _globalBusy = key;
-      _globalDone = 0;
-      _globalTotal = groupReqs.length;
-    });
-    int ok = 0;
-    int fail = 0;
-    for (final UnlockRequest r in groupReqs) {
-      final bool done = await repo.approveUnlock(r.id);
-      if (done) {
-        ok++;
-      } else {
-        fail++;
-      }
-      if (!mounted) return;
-      setState(() => _globalDone = ok + fail);
-    }
+    setState(() => _bulkBusy = 'approve');
+    final (int ok, int fail) = await repo.bulkApproveUnlocks(
+      pending.map((UnlockRequest r) => r.id).toList(),
+    );
     if (!mounted) return;
-    setState(() {
-      _globalBusy = null;
-      _globalTotal = 0;
-    });
+    setState(() => _bulkBusy = null);
     if (fail == 0) {
-      _snack('Déverrouillage global effectué — $ok matière(s) '
-          'déverrouillée(s), l\u2019enseignant peut corriger toutes ses notes.',
-          ok: true);
+      _snack('Tout déverrouillé — $ok demande(s) traitée(s) en série, '
+          'les enseignants peuvent corriger toutes leurs notes.', ok: true);
     } else if (ok > 0) {
       _snack('Déverrouillage partiel — $ok approuvée(s), $fail échec(s) '
           '— réessayez pour le reste.', ok: false);
     } else {
-      _snack('Aucune matière déverrouillée — vérifiez la connexion puis '
+      _snack('Aucune demande déverrouillée — vérifiez la connexion puis '
           'réessayez.', ok: false);
     }
-    await _load();
+    await _load(silent: true);
+  }
+
+  /// ⭐ 2026-12-10 (ter) — BOUTON « TOUT REJETER » : motif obligatoire
+  /// (≥ 5 caractères) appliqué à toutes les demandes en attente ; traitement
+  /// séquentiel côté backend (bulk-reject). Aucune évaluation n'est rouverte.
+  Future<void> _rejectAll(List<UnlockRequest> pending) async {
+    if (pending.isEmpty || _bulkBusy != null) return;
+    final String? comment = await _askBulkRejectReason(pending.length);
+    if (comment == null) return; // annulé
+    final ExamsRepository repo = _orCreateRepo;
+    setState(() => _bulkBusy = 'reject');
+    final (int ok, int fail) =
+        await repo.bulkRejectUnlocks(pending.map((UnlockRequest r) => r.id).toList(), comment);
+    if (!mounted) return;
+    setState(() => _bulkBusy = null);
+    if (fail == 0) {
+      _snack('Toutes les demandes rejetées ($ok) — les enseignants verront '
+          'votre motif.', ok: true);
+    } else if (ok > 0) {
+      _snack('Rejet partiel — $ok rejetée(s), $fail échec(s) '
+          '— réessayez pour le reste.', ok: false);
+    } else {
+      _snack('Aucune demande rejetée — vérifiez la connexion puis '
+          'réessayez.', ok: false);
+    }
+    await _load(silent: true);
+  }
+
+  /// Motif de rejet GLOBAL (appliqué à toutes les demandes).
+  Future<String?> _askBulkRejectReason(int count) {
+    final TextEditingController ctrl = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape:
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text(
+          'Motif du rejet global',
+          style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: HelmPalette.navy900),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              'Ce motif sera appliqué aux $count demandes en attente '
+              '(minimum 5 caractères).',
+              style: const TextStyle(
+                  fontSize: 12,
+                  color: HelmPalette.graphite700,
+                  height: 1.45),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              maxLines: 3,
+              autofocus: true,
+              decoration: InputDecoration(
+                hintText: 'Ex : Les notes sont cohérentes, aucune '
+                    'correction nécessaire…',
+                hintStyle: const TextStyle(
+                    fontSize: 11, color: HelmPalette.graphite500),
+                border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10)),
+                contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12, vertical: 10),
+              ),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Annuler',
+                style: TextStyle(color: HelmPalette.graphite700)),
+          ),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: ctrl,
+            builder: (BuildContext _, TextEditingValue v, Widget? __) {
+              final bool valid = v.text.trim().length >= 5;
+              return TextButton(
+                onPressed: valid
+                    ? () => Navigator.of(ctx).pop(v.text.trim())
+                    : null,
+                child: Text('Tout rejeter',
+                    style: TextStyle(
+                        color: valid
+                            ? HelmPalette.crimson500
+                            : HelmPalette.borderInput,
+                        fontWeight: FontWeight.w800)),
+              );
+            },
+          ),
+        ],
+      ),
+    );
   }
 
   /// Feuille de détail d'une demande (épuisette : élèves, période, motif,
@@ -330,9 +420,19 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: <Widget>[
-          // ── Bandeaux « Déverrouillage global » (≥ 2 matières en attente
-          //    d'une même évaluation classe · type · période) ──
-          ..._globalGroupBands(pending),
+          // ⭐ 2026-12-10 (ter) — Barre d'actions GLOBALES : « Tout déverrouiller »
+          //    et « Tout rejeter » (traitement séquentiel côté backend). Les
+          //    anciens bandeaux de groupe ambre sont supprimés : avec plusieurs
+          //    demandes, la présentation reste simple — un tableau déroulable.
+          if (pending.isNotEmpty)
+            _GlobalActionBar(
+              count: pending.length,
+              busy: _bulkBusy,
+              anyRowBusy: _busy.isNotEmpty,
+              onApproveAll: () => _approveAll(pending),
+              onRejectAll: () => _rejectAll(pending),
+            ),
+          const SizedBox(height: 8),
           const SectionHeader(title: 'Demandes en attente — tableau'),
           if (pending.isEmpty)
             const EmptyState(
@@ -352,68 +452,11 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
   }
 
   // ─────────────────────────────────────────────────────────────────────────
-  // Groupes « Déverrouillage global »
+  // ⭐ 2026-12-10 (ter) — Les bandeaux de groupe « Déverrouillage global »
+  // sont SUPPRIMÉS (trop compliqués avec plusieurs demandes, retour
+  // direction). Remplacés par la barre d'actions globales _GlobalActionBar
+  // (Tout déverrouiller / Tout rejeter) au-dessus du tableau.
   // ─────────────────────────────────────────────────────────────────────────
-
-  Map<String, List<UnlockRequest>> _groupPending(List<UnlockRequest> pending) {
-    final Map<String, List<UnlockRequest>> groups =
-        <String, List<UnlockRequest>>{};
-    for (final UnlockRequest r in pending) {
-      final String key = <String>[
-        r.className ?? 'Sans classe',
-        r.evaluationTypeName ?? 'Évaluation',
-        r.periodName ?? '—',
-      ].join('|');
-      (groups[key] ??= <UnlockRequest>[]).add(r);
-    }
-    return groups;
-  }
-
-  List<Widget> _globalGroupBands(List<UnlockRequest> pending) {
-    final Map<String, List<UnlockRequest>> groups = _groupPending(pending);
-    final List<MapEntry<String, List<UnlockRequest>>> multi = groups.entries
-        .where((MapEntry<String, List<UnlockRequest>> e) => e.value.length >= 2)
-        .toList()
-      ..sort((MapEntry<String, List<UnlockRequest>> a,
-              MapEntry<String, List<UnlockRequest>> b) =>
-          a.key.compareTo(b.key));
-    if (multi.isEmpty) return const <Widget>[];
-    return <Widget>[
-      Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Row(
-          children: const <Widget>[
-            Icon(Icons.bolt_outlined, size: 13, color: _kAmber600),
-            SizedBox(width: 5),
-            Expanded(
-              child: Text(
-                'DÉVERROUILLAGE GLOBAL — TOUTES LES MATIÈRES D\u2019UNE '
-                'MÊME ÉVALUATION (SÉQUENTIEL)',
-                style: TextStyle(
-                  fontSize: 9,
-                  fontWeight: FontWeight.w900,
-                  color: HelmPalette.graphite500,
-                  letterSpacing: 1.2,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-      for (final MapEntry<String, List<UnlockRequest>> e in multi)
-        _GlobalUnlockCard(
-          key: ValueKey<String>('global-${e.key}'),
-          groupKey: e.key,
-          requests: e.value,
-          busy: _globalBusy == e.key,
-          done: _globalDone,
-          total: _globalTotal,
-          subjectLabel: _subjectLabel,
-          onApproveAll: () => _approveGroup(e.key, e.value),
-        ),
-      const SizedBox(height: 14),
-    ];
-  }
 
   // ─────────────────────────────────────────────────────────────────────────
   // Tableau « Demandes en attente » — style Saisie des notes
@@ -426,7 +469,13 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
     return s.isEmpty ? 'Toutes les matières' : s;
   }
 
+  /// ⭐ 2026-12-10 (ter) — Colonne « Enseignant » : le nom de l'ENSEIGNANT
+  /// À QUI LA CLASSE A ÉTÉ AFFECTÉE (assignedTeacherName — backend
+  /// teacher_class_assignments) et NON le user connecté / demandeur.
+  /// Retombée sur le demandeur si aucune affectation n'est trouvée.
   String _teacherLabel(UnlockRequest r) {
+    final String assigned = r.assignedTeacherName ?? '';
+    if (assigned.isNotEmpty) return assigned;
     final String n = r.requestedByName ?? '';
     return n.isEmpty ? 'Enseignant' : n;
   }
@@ -469,7 +518,7 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
 
   TableRow _pendingRow(UnlockRequest r, int idx) {
     final bool busy =
-        _busy.contains(r.id) || (_globalBusy != null && _globalBusy != '');
+        _busy.contains(r.id) || _bulkBusy != null;
     return TableRow(
       decoration:
           BoxDecoration(color: idx % 2 == 1 ? _kSlate50 : Colors.white),
@@ -839,130 +888,132 @@ class _TableFrame extends StatelessWidget {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Bandeau « Déverrouillage global » — toutes les matières d'une même
-// évaluation en attente, traitées séquentiellement (une après l'autre).
+// ⭐ 2026-12-10 (ter) — Barre d'actions GLOBALES au-dessus du tableau :
+// « Tout déverrouiller » et « Tout rejeter » (retour direction). Le backend
+// traite les demandes UNE PAR UNE, DANS L'ORDRE (séquentiel).
 // ═══════════════════════════════════════════════════════════════════════════
-class _GlobalUnlockCard extends StatelessWidget {
-  const _GlobalUnlockCard({
-    super.key,
-    required this.groupKey,
-    required this.requests,
+class _GlobalActionBar extends StatelessWidget {
+  const _GlobalActionBar({
+    required this.count,
     required this.busy,
-    required this.done,
-    required this.total,
-    required this.subjectLabel,
+    required this.anyRowBusy,
     required this.onApproveAll,
+    required this.onRejectAll,
   });
 
-  final String groupKey;
-  final List<UnlockRequest> requests;
-  final bool busy;
-  final int done;
-  final int total;
-  final String Function(UnlockRequest) subjectLabel;
+  final int count;
+  final String? busy; // 'approve' | 'reject' | null
+  final bool anyRowBusy;
   final VoidCallback onApproveAll;
+  final VoidCallback onRejectAll;
 
   @override
   Widget build(BuildContext context) {
-    final List<String> parts = groupKey.split('|');
-    final String subjects =
-        requests.map(subjectLabel).join(', ');
+    final bool locked = busy != null || anyRowBusy;
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: _kAmber50,
+        color: Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _kAmber200),
+        border: Border.all(color: HelmPalette.borderInput),
+        boxShadow: HelmPalette.cardShadow,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: <Widget>[
-          Row(
+          Expanded(
+            child: _GlobalButton(
+              label: busy == 'approve'
+                  ? 'Déverrouillage séquentiel…'
+                  : 'Tout déverrouiller ($count)',
+              icon: Icons.lock_open_outlined,
+              color: HelmPalette.emeraldDeep,
+              loading: busy == 'approve',
+              disabled: locked,
+              onPressed: onApproveAll,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _GlobalButton(
+              label: busy == 'reject'
+                  ? 'Rejet séquentiel…'
+                  : 'Tout rejeter ($count)',
+              icon: Icons.close,
+              color: HelmPalette.crimson500,
+              loading: busy == 'reject',
+              disabled: locked,
+              onPressed: onRejectAll,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GlobalButton extends StatelessWidget {
+  const _GlobalButton({
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.loading,
+    required this.disabled,
+    required this.onPressed,
+  });
+
+  final String label;
+  final IconData icon;
+  final Color color;
+  final bool loading;
+  final bool disabled;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color bg = disabled && !loading ? HelmPalette.mist : color;
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: disabled ? null : onPressed,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: <Widget>[
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(9),
-                  border: Border.all(color: _kAmber200),
-                ),
-                child: const Icon(Icons.lock_open_outlined,
-                    size: 16, color: _kAmber700),
-              ),
-              const SizedBox(width: 9),
+              if (loading)
+                const SizedBox(
+                  width: 13,
+                  height: 13,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: Colors.white),
+                )
+              else
+                Icon(icon,
+                    size: 14,
+                    color: disabled && !loading
+                        ? HelmPalette.graphite500
+                        : Colors.white),
+              const SizedBox(width: 6),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      '${parts[0]} · ${parts.length > 1 ? parts[1] : ''} · '
-                      '${parts.length > 2 ? parts[2] : ''}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        color: _kAmber900,
-                      ),
-                    ),
-                    Text(
-                      '${requests.length} matières en attente — $subjects',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 9.5, color: _kAmber700),
-                    ),
-                  ],
+                child: Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    color: disabled && !loading
+                        ? HelmPalette.graphite500
+                        : Colors.white,
+                  ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 9),
-          SizedBox(
-            width: double.infinity,
-            child: Material(
-              color: busy ? _kAmber600.withValues(alpha: 0.85) : _kAmber600,
-              borderRadius: BorderRadius.circular(10),
-              child: InkWell(
-                onTap: busy ? null : onApproveAll,
-                borderRadius: BorderRadius.circular(10),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 9),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: <Widget>[
-                      if (busy)
-                        const SizedBox(
-                          width: 13,
-                          height: 13,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: Colors.white),
-                        )
-                      else
-                        const Icon(Icons.bolt_outlined,
-                            size: 15, color: Colors.white),
-                      const SizedBox(width: 6),
-                      Text(
-                        busy
-                            ? 'Déverrouillage séquentiel… ($done/$total)'
-                            : 'Déverrouiller tout '
-                                '(${requests.length} '
-                                'matière${requests.length > 1 ? 's' : ''})',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -1078,7 +1129,7 @@ class _RequestDetailSheetState extends State<_RequestDetailSheet> {
               _detailLine('Classe', r.className ?? '—'),
               _detailLine('Période', r.periodName ?? '—'),
               _detailLine('Évaluation', r.evaluationTypeName ?? 'Évaluation'),
-              _detailLine('Enseignant', r.requestedByName ?? 'Enseignant'),
+              _detailLine('Enseignant (classe affectée)', _teacherLabel(r)),
               if (created != null)
                 _detailLine('Demande envoyée le', _kDate.format(created)),
               _detailLine(

@@ -16,12 +16,19 @@ import { PrismaService } from '../../database/prisma.service';
  * Gestion des demandes de déverrouillage d'évaluations :
  *   - Un enseignant soumet une demande quand il veut modifier des notes
  *     déjà soumises/validées.
- *   - La direction (DIRECTOR/PROMOTER/ADMIN) voit les demandes et peut les
- *     approuver (l'évaluation repasse en OPEN_FOR_GRADING) ou les rejeter.
+ *   - La direction (DIRECTOR/PROMOTER/ADMIN) voit les demandes dans un TABLEAU
+ *     (même présentation que « Saisie des notes » — bande déroulable) et peut
+ *     approuver (l'évaluation repasse en OPEN_FOR_GRADING) ou les rejeter,
+ *     individuellement OU EN MASSE (« Déverrouiller tout » / « Rejeter tout »),
+ *     toujours de façon SÉQUENTIELLE.
+ *   - La colonne « Enseignant » affiche le nom de l'enseignant à qui la classe
+ *     a été AFFECTÉE (teacher_class_assignments), pas le user connecté.
  *
  * Endpoints :
  *   GET    /                                   — liste filtrée (par statut, classe, niveau)
  *   POST   /                                   — créer une demande (ouvert aux enseignants)
+ *   POST   /bulk-approve                       — TOUT déverrouiller (séquentiel)
+ *   POST   /bulk-reject                        — TOUT rejeter (séquentiel, motif requis)
  *   GET    /:id                                — détail d'une demande
  *   PATCH  /:id/approve                        — approuver (réouvre l'évaluation)
  *   PATCH  /:id/reject                         — rejeter (avec motif)
@@ -167,7 +174,9 @@ export class UnlockRequestsController {
         u_req."lastName" AS "requestedByLastName",
         u_req.email AS "requestedByEmail",
         u_rev."firstName" AS "reviewedByFirstName",
-        u_rev."lastName" AS "reviewedByLastName"
+        u_rev."lastName" AS "reviewedByLastName",
+        atch."assignedTeacherFirstName",
+        atch."assignedTeacherLastName"
       FROM evaluation_unlock_requests ur
       LEFT JOIN evaluations e ON e.id = ur."evaluationId"
       LEFT JOIN classes c ON c.id = ur."classId"
@@ -178,12 +187,189 @@ export class UnlockRequestsController {
       LEFT JOIN academic_periods ap ON ap.id = ur."periodId"
       LEFT JOIN users u_req ON u_req.id = ur."requestedById"
       LEFT JOIN users u_rev ON u_rev.id = ur."reviewedById"
+      LEFT JOIN LATERAL (
+        -- ⭐ 2026-12-10 — Colonne « Enseignant » : le nom de l'enseignant À QUI
+        -- LA CLASSE A ÉTÉ AFFECTÉE (teacher_class_assignments) et non le user
+        -- connecté ni le simple demandeur. Priorité : (1) l'affectation de la
+        -- matière de la demande, (2) l'affectation de l'année scolaire de
+        -- l'évaluation, (3) l'affectation la plus récente.
+        SELECT t."firstName" AS "assignedTeacherFirstName",
+               t."lastName" AS "assignedTeacherLastName"
+        FROM teacher_class_assignments tca
+        JOIN teachers t ON t.id = tca."teacherId"
+        LEFT JOIN class_subjects cs ON cs.id = tca."classSubjectId"
+        WHERE tca."classId" = ur."classId"
+          AND tca."tenantId" = ur."tenantId"
+        ORDER BY
+          (cs."subjectId" = ur."subjectId") DESC NULLS LAST,
+          (tca."academicYearId" = e."academicYearId") DESC NULLS LAST,
+          tca."createdAt" DESC
+        LIMIT 1
+      ) atch ON true
       ${whereSql}
       ORDER BY ur."createdAt" DESC
       LIMIT 200
     `, ...params);
 
     return requests;
+  }
+
+  /**
+   * ⭐ 2026-12-10 — TOUT DÉVERROUILLER (bouton « Déverrouiller tout »).
+   * Traite les demandes UNE PAR UNE, DANS L'ORDRE (traitement séquentiel —
+   * jamais Promise.all) : pour chaque demande PENDING → statut APPROVED +
+   * réouverture de l'évaluation (OPEN_FOR_GRADING) pour permettre à
+   * l'enseignant de corriger ses notes.
+   * Body : { ids: string[], reviewComment? }
+   */
+  @Post('bulk-approve')
+  @Permissions('exams.validate')
+  async bulkApprove(
+    @TenantId() tenantId: string,
+    @UserId() userId: string,
+    @Body() body: { ids?: string[]; reviewComment?: string },
+  ) {
+    const ids = Array.isArray(body?.ids)
+      ? body.ids.filter((x) => typeof x === 'string' && x.length > 0)
+      : [];
+    if (ids.length === 0) {
+      throw new BadRequestException('ids requis (au moins une demande)');
+    }
+
+    const approved: string[] = [];
+    const skipped: Array<{ id: string; reason: string }> = [];
+    const failed: Array<{ id: string; error: string }> = [];
+
+    for (const id of ids) {
+      try {
+        const requests = await this.prisma.$queryRawUnsafe(
+          `SELECT id, "evaluationId", status FROM evaluation_unlock_requests
+           WHERE id = $1 AND "tenantId" = $2`,
+          id,
+          tenantId,
+        );
+        if (!Array.isArray(requests) || requests.length === 0) {
+          skipped.push({ id, reason: 'NOT_FOUND' });
+          continue;
+        }
+        const req = requests[0] as any;
+        if (req.status !== 'PENDING') {
+          skipped.push({ id, reason: `STATUS_${req.status}` });
+          continue;
+        }
+
+        await this.prisma.$queryRawUnsafe(
+          `UPDATE evaluation_unlock_requests
+           SET status = 'APPROVED', "reviewedById" = $1, "reviewedAt" = NOW(),
+               "reviewComment" = $2, "updatedAt" = NOW()
+           WHERE id = $3`,
+          userId,
+          body.reviewComment?.trim() || null,
+          id,
+        );
+        await this.prisma.$queryRawUnsafe(
+          `UPDATE evaluations
+           SET status = 'OPEN_FOR_GRADING', "updatedAt" = NOW()
+           WHERE id = $1`,
+          req.evaluationId,
+        );
+        // Audit — trace du déverrouillage groupé (même principe que l'unitaire).
+        this.traceAudit(tenantId, 'UNLOCK_REQUEST_BULK_APPROVED', id, req.evaluationId, {
+          reviewComment: body.reviewComment?.trim() || null,
+          reopenedStatus: 'OPEN_FOR_GRADING',
+          bulk: true,
+        }, userId);
+        approved.push(id);
+      } catch (e: any) {
+        failed.push({ id, error: e?.message || 'ERREUR_INCONNUE' });
+      }
+    }
+
+    return {
+      success: failed.length === 0,
+      approvedCount: approved.length,
+      skippedCount: skipped.length,
+      failedCount: failed.length,
+      approved,
+      skipped,
+      failed,
+    };
+  }
+
+  /**
+   * ⭐ 2026-12-10 — TOUT REJETER (bouton « Rejeter tout »).
+   * Traitement séquentiel, dans l'ordre ; motif obligatoire (min 5 caractères),
+   * appliqué à chaque demande rejetée. Aucune évaluation n'est réouverte.
+   * Body : { ids: string[], reviewComment }
+   */
+  @Post('bulk-reject')
+  @Permissions('exams.validate')
+  async bulkReject(
+    @TenantId() tenantId: string,
+    @UserId() userId: string,
+    @Body() body: { ids?: string[]; reviewComment?: string },
+  ) {
+    if (!body?.reviewComment || body.reviewComment.trim().length < 5) {
+      throw new BadRequestException('reviewComment requis (min 5 caractères)');
+    }
+    const ids = Array.isArray(body?.ids)
+      ? body.ids.filter((x) => typeof x === 'string' && x.length > 0)
+      : [];
+    if (ids.length === 0) {
+      throw new BadRequestException('ids requis (au moins une demande)');
+    }
+
+    const rejected: string[] = [];
+    const skipped: Array<{ id: string; reason: string }> = [];
+    const failed: Array<{ id: string; error: string }> = [];
+
+    for (const id of ids) {
+      try {
+        const requests = await this.prisma.$queryRawUnsafe(
+          `SELECT id, status FROM evaluation_unlock_requests
+           WHERE id = $1 AND "tenantId" = $2`,
+          id,
+          tenantId,
+        );
+        if (!Array.isArray(requests) || requests.length === 0) {
+          skipped.push({ id, reason: 'NOT_FOUND' });
+          continue;
+        }
+        const req = requests[0] as any;
+        if (req.status !== 'PENDING') {
+          skipped.push({ id, reason: `STATUS_${req.status}` });
+          continue;
+        }
+
+        await this.prisma.$queryRawUnsafe(
+          `UPDATE evaluation_unlock_requests
+           SET status = 'REJECTED', "reviewedById" = $1, "reviewedAt" = NOW(),
+               "reviewComment" = $2, "updatedAt" = NOW()
+           WHERE id = $3`,
+          userId,
+          body.reviewComment.trim(),
+          id,
+        );
+        // Audit — trace du rejet groupé (même principe que l'unitaire).
+        this.traceAudit(tenantId, 'UNLOCK_REQUEST_BULK_REJECTED', id, null, {
+          reviewComment: body.reviewComment.trim(),
+          bulk: true,
+        }, userId);
+        rejected.push(id);
+      } catch (e: any) {
+        failed.push({ id, error: e?.message || 'ERREUR_INCONNUE' });
+      }
+    }
+
+    return {
+      success: failed.length === 0,
+      rejectedCount: rejected.length,
+      skippedCount: skipped.length,
+      failedCount: failed.length,
+      rejected,
+      skipped,
+      failed,
+    };
   }
 
   /**

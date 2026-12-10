@@ -1,6 +1,122 @@
 apply plugin: 'com.android.application'
 
 // ═══════════════════════════════════════════════════════════════════════════
+// VERSION AUTOMATIQUE & DYNAMIQUE (2026-12-10) — PLUS AUCUN NUMÉRO EN DUR
+//
+//   ❌ Avant : versionCode 1 / versionName "1.0.0" codés en dur → il fallait
+//      penser à les bumpER manuellement à chaque publication.
+//
+//   ✅ Maintenant : les deux valeurs sont CALCULÉES AUTOMATIQUEMENT à chaque
+//      build — le bump est automatique, dynamique et toujours croissant :
+//
+//   versionCode = nombre de commits git (git rev-list --count HEAD)
+//                 → strictement croissant à chaque commit (Play Store OK).
+//                 2026-12-10 : 215 (vs 1 avant) → gros bump automatique.
+//
+//   versionName = CALVER « ANNÉE.MOIS.COMMITS » (ex. 2026.12.215)
+//                 → l'année/mois montent TOUT SEULS au fil du temps et le
+//                   dernier segment compte les commits : chaque build a une
+//                   version lisible, unique et récente.
+//
+//   Ordre de priorité (le premier disponible gagne) :
+//     1. propriété Gradle : ./gradlew assembleRelease -PversionCode=42 -PversionName=2.0.0
+//     2. variables d'environnement CI : VERSION_CODE / VERSION_NAME
+//     3. git (schéma automatique décrit ci-dessus)
+//     4. fallback : compteur persistant android/version.properties
+//        (auto-incrémenté à chaque build assemble*/bundle* — utilisé UNIQUEMENT
+//         si git est indisponible, ex. dossier copié hors du dépôt).
+// ═══════════════════════════════════════════════════════════════════════════
+
+static boolean isInteger(String s) {
+    return s != null && s.matches('^\\d+$')
+}
+
+def gitCommitCount() {
+    try {
+        def stdout = new ByteArrayOutputStream()
+        def result = exec {
+            commandLine 'git', 'rev-list', '--count', 'HEAD'
+            standardOutput = stdout
+            ignoreExitValue true
+        }
+        if (result.exitValue != 0) return 0
+        def out = stdout.toString().trim()
+        return isInteger(out) ? out.toInteger() : 0
+    } catch (Exception ignored) {
+        // git absent ou hors dépôt → fallback compteur persistant
+        return 0
+    }
+}
+
+/** Compteur de secours persisté (UNIQUEMENT si git est indisponible). */
+def readPersistedVersionCode() {
+    def propsFile = rootProject.file('version.properties')
+    if (!propsFile.exists()) return 0
+    try {
+        def props = new Properties()
+        props.load(new FileInputStream(propsFile))
+        def v = props['VERSION_CODE']
+        return isInteger(v) ? v.toInteger() : 0
+    } catch (Exception ignored) {
+        return 0
+    }
+}
+
+def bumpPersistedVersionCode() {
+    def propsFile = rootProject.file('version.properties')
+    def props = new Properties()
+    int code = readPersistedVersionCode() + 1
+    props['VERSION_CODE'] = String.valueOf(code)
+    try {
+        FileOutputStream fos = new FileOutputStream(propsFile)
+        try { props.store(fos, 'Auto-incremented fallback versionCode (used only when git is unavailable)') } finally { fos.close() }
+    } catch (Exception ignored) {
+        // fichier en lecture seule : on continue avec la valeur calculée
+    }
+    return code
+}
+
+/** true pendant un vrai build APK/AAB (pas un simple sync Android Studio). */
+def isRealBuild() {
+    def tasks = gradle.startParameter?.taskNames ?: []
+    return tasks.any { it.toLowerCase().contains('assemble') || it.toLowerCase().contains('bundle') }
+}
+
+def autoVersionCode() {
+    // 1) Override explicite (CI / urgence) : -PversionCode=… puis env VERSION_CODE
+    def propCode = project.findProperty('versionCode')
+    if (propCode != null && isInteger(propCode.toString())) return propCode.toString().toInteger()
+    def envCode = System.getenv('VERSION_CODE')
+    if (envCode != null && isInteger(envCode)) return envCode.toInteger()
+    // 2) Source d'or automatique : nombre de commits git (toujours croissant)
+    def commits = gitCommitCount()
+    if (commits > 0) return commits
+    // 3) Fallback : compteur persistant — incrémenté UNIQUEMENT lors d'un vrai
+    //    build (assemble/bundle), jamais pendant les sync IDE.
+    if (isRealBuild()) return bumpPersistedVersionCode()
+    def persisted = readPersistedVersionCode()
+    return persisted > 0 ? persisted : 1
+}
+
+def autoVersionName(int code) {
+    // 1) Override explicite : -PversionName=… puis env VERSION_NAME
+    def propName = project.findProperty('versionName')
+    if (propName != null && propName.toString().trim()) return propName.toString().trim()
+    def envName = System.getenv('VERSION_NAME')
+    if (envName != null && envName.trim()) return envName.trim()
+    // 2) Schéma automatique CALVER : ANNÉE.MOIS.code (ex. 2026.12.215)
+    def cal = Calendar.getInstance()
+    int year = cal.get(Calendar.YEAR)
+    int month = cal.get(Calendar.MONTH) + 1
+    return "${year}.${month}.${code}"
+}
+
+def computedVersionCode = autoVersionCode()
+def computedVersionName = autoVersionName(computedVersionCode)
+
+logger.lifecycle("Academia Helm — version dynamique : versionCode=${computedVersionCode} versionName=${computedVersionName}")
+
+// ═══════════════════════════════════════════════════════════════════════════
 // SIGNATURE RELEASE (Play Store) — Task ID: playstore-1
 //
 // Les secrets de signature sont lus depuis android/keystore.properties
@@ -31,8 +147,13 @@ android {
         applicationId "com.yehiortech.academiahelm"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 13
-        versionName "1.0.6"
+        // ⭐ VERSION AUTOMATIQUE (voir bloc en tête de fichier) — plus aucun
+        //    numéro codé en dur : versionCode = commits git (215 à ce jour,
+        //    toujours croissant, > 13 de la version 1.0.6 publiée), versionName
+        //    = CALVER ANNÉE.MOIS.COMMITS (ex. 2026.12.215). Overridable via
+        //    -PversionCode=/-PversionName= ou env VERSION_CODE/VERSION_NAME.
+        versionCode computedVersionCode
+        versionName computedVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

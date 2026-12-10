@@ -67,7 +67,13 @@ aapt dump badging app-release.apk | grep package:
 
 ## 3. Publier une nouvelle version
 
-1. **Bump** : `apps/mobile/android/app/build.gradle` → `versionCode` + `versionName`.
+1. **Bump** : ⭐ AUTOMATIQUE depuis le 2026-12-10 — plus rien à bumpER à la main.
+   `apps/mobile/android/app/build.gradle` calcule `versionCode` (nombre de
+   commits git) et `versionName` (CALVER `ANNÉE.MOIS.COMMITS`, ex. `2026.12.215`)
+   à CHAQUE build. La version affichée par `aapt dump badging` est donc toujours
+   fraîche et croissante. Overrides ponctuels possibles :
+   `./gradlew assembleRelease -PversionCode=… -PversionName=…`
+   (ou env `VERSION_CODE` / `VERSION_NAME` en CI).
 2. **Construire** (§2) puis copier :
    ```bash
    cp android/app/build/outputs/apk/release/app-release.apk \

@@ -258,6 +258,9 @@ class BulletinWorkflow {
 /// Demande de déverrouillage de saisie.
 /// ⭐ 2026-12-10 — champs enrichis (parité avec la page web) : demandeur,
 /// matière, type d'évaluation, élèves/matières concernés, réponse direction.
+/// ⭐ 2026-12-10 (bis) — colonne « Enseignant » : le nom de l'enseignant À QUI
+/// LA CLASSE A ÉTÉ AFFECTÉE (teacher_class_assignments, renvoyé par le backend
+/// via assignedTeacherFirstName/LastName) et NON le user connecté.
 class UnlockRequest {
   final String id;
   final String? reason;
@@ -266,6 +269,8 @@ class UnlockRequest {
   final String? evaluationTitle;
   final String createdAt;
   final String? requestedByName;
+  /// ⭐ Enseignant affecté à la classe (colonne du tableau, miroir web).
+  final String? assignedTeacherName;
   final String? subjectName;
   final String? evaluationTypeName;
   final String? periodName;
@@ -284,6 +289,7 @@ class UnlockRequest {
     this.evaluationTitle,
     required this.createdAt,
     this.requestedByName,
+    this.assignedTeacherName,
     this.subjectName,
     this.evaluationTypeName,
     this.periodName,
@@ -314,6 +320,13 @@ class UnlockRequest {
       return name.isEmpty ? null : name;
     }
 
+    String? assignedTeacher() {
+      final String? f = _s(json['assignedTeacherFirstName']);
+      final String? l = _s(json['assignedTeacherLastName']);
+      final String name = <String>[f ?? '', l ?? ''].where((String p) => p.isNotEmpty).join(' ');
+      return name.isEmpty ? null : name;
+    }
+
     return UnlockRequest(
       id: _s(json['id']) ?? '',
       reason: _s(json['reason']),
@@ -322,6 +335,7 @@ class UnlockRequest {
       evaluationTitle: _s(ev['title'] ?? json['evaluationTitle']),
       createdAt: _s(json['createdAt'] ?? json['requestedAt']) ?? '',
       requestedByName: requesterName(),
+      assignedTeacherName: assignedTeacher(),
       subjectName: _s(json['subjectName']),
       evaluationTypeName: _s(json['evaluationTypeName']),
       periodName: _s(json['periodName']),
@@ -650,6 +664,52 @@ class ExamsRepository {
   Future<bool> rejectUnlock(String id, {String? comment}) => _action(() =>
       _dio.patch<dynamic>('/institutional-exams/unlock-requests/$id/reject',
           data: <String, dynamic>{'reviewComment': comment ?? ''}));
+
+  /// ⭐ 2026-12-10 — TOUT DÉVERROUILLER (endpoint bulk-approve). Le backend
+  /// traite les demandes UNE PAR UNE, DANS L'ORDRE (séquentiel) : chaque
+  /// évaluation concernée repasse en OPEN_FOR_GRADING. Retourne le nombre
+  /// de demandes traitées et d'échecs.
+  Future<(int, int)> bulkApproveUnlocks(List<String> ids, {String? comment}) async {
+    try {
+      final Response<dynamic> res = await _dio
+          .post<dynamic>('/institutional-exams/unlock-requests/bulk-approve',
+              data: <String, dynamic>{
+                'ids': ids,
+                if (comment != null && comment.isNotEmpty) 'reviewComment': comment,
+              })
+          .timeout(const Duration(seconds: 60));
+      final dynamic d = res.data;
+      if (d is Map<String, dynamic>) {
+        final int ok = (d['approvedCount'] as num?)?.toInt() ?? 0;
+        final int fail = (d['failedCount'] as num?)?.toInt() ?? 0;
+        return (ok, fail);
+      }
+      return (0, ids.length);
+    } catch (_) {
+      return (0, ids.length);
+    }
+  }
+
+  /// ⭐ 2026-12-10 — TOUT REJETER (endpoint bulk-reject) — motif obligatoire
+  /// (≥ 5 caractères), appliqué à chaque demande. Traitement séquentiel
+  /// côté backend. Retourne (traitées, échecs).
+  Future<(int, int)> bulkRejectUnlocks(List<String> ids, String comment) async {
+    try {
+      final Response<dynamic> res = await _dio
+          .post<dynamic>('/institutional-exams/unlock-requests/bulk-reject',
+              data: <String, dynamic>{'ids': ids, 'reviewComment': comment})
+          .timeout(const Duration(seconds: 60));
+      final dynamic d = res.data;
+      if (d is Map<String, dynamic>) {
+        final int ok = (d['rejectedCount'] as num?)?.toInt() ?? 0;
+        final int fail = (d['failedCount'] as num?)?.toInt() ?? 0;
+        return (ok, fail);
+      }
+      return (0, ids.length);
+    } catch (_) {
+      return (0, ids.length);
+    }
+  }
 
   // ── Bulletins ──
   Future<Map<String, dynamic>?> workflowStatus(String classId, String periodId) =>

@@ -1205,6 +1205,20 @@ class _RequestDetailSheetState extends State<_RequestDetailSheet> {
     return s.isEmpty ? 'Toutes les matières' : s;
   }
 
+  /// ⭐ FIX 2026-12-10 — la fiche détaillée appelait `_teacherLabel(r)` défini
+  ///    uniquement dans la classe de l'onglet (l.476) → compile error
+  ///    « The method '_teacherLabel' isn't defined for
+  ///    _RequestDetailSheetState » → APK cassé. Copie locale (même logique) :
+  ///    nom de l'ENSEIGNANT À QUI LA CLASSE A ÉTÉ AFFECTÉE
+  ///    (assignedTeacherName — backend teacher_class_assignments), retombée
+  ///    sur le demandeur si aucune affectation n'est trouvée.
+  String _teacherLabel(UnlockRequest r) {
+    final String assigned = r.assignedTeacherName ?? '';
+    if (assigned.isNotEmpty) return assigned;
+    final String n = r.requestedByName ?? '';
+    return n.isEmpty ? 'Enseignant' : n;
+  }
+
   Widget _detailLine(String label, String value,
       {bool italic = false, bool purple = false}) {
     return Padding(

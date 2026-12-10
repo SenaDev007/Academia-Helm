@@ -16656,3 +16656,42 @@ Commit 0f0bff494 → a36a83566. Mobile 1.0.20+27 / web 1.0.98 / API 1.0.100.
 ### Versions
 - API 1.0.101 (web 1.0.99 / mobile 1.0.20+27 inchangés — zéro code client
   touché, le correctif est côté API).
+
+## 239 — 2026-12-10 — FIX build APK : 2 erreurs Dart des lots 234/236 (mobile)
+
+### Symptôme (build local Windows, assembleRelease)
+- exams_tab_recap.dart:123/130/131 — « The getter 'all' isn't defined for
+  _ExamsRecapTabState » (3 erreurs) ;
+- exams_tab_unlock.dart:1132 — « The method '_teacherLabel' isn't defined for
+  _RequestDetailSheetState » ;
+- Target kernel_snapshot_program failed → BUILD FAILED 5m58s.
+- NB : les warnings Gradle 8.14.3 / AGP 8.11.1 / Kotlin 2.2.20 sont NON
+  bloquants (« will soon be dropped ») — montée de version majeure à faire
+  dans un lot dédié avec build de test (risque de casser les plugins).
+
+### Causes racines (régressions de compilation introduites hier/aujourd'hui)
+1. bbb81ce4b (grades()==null) : la réécriture du Future.wait dans
+   _computeRows a SUPPRIMÉ la déclaration
+   `final List<ExamEvaluation> all = [...fca, ...sca, ...exam]`
+   alors que ses 3 usages restaient → compile error.
+2. b1bea2278 (tableau déverrouillage) : la fiche détaillée
+   (_RequestDetailSheetState) appelait `_teacherLabel(r)` défini uniquement
+   dans la classe de l'onglet (l.476) → pas de méthode dans la classe du sheet.
+
+### Correctifs
+1. exams_tab_recap.dart : déclaration `all` réintroduite avant le Future.wait
+   (ordre Future.wait préservé → grades[i] reste aligné sur all[i]).
+2. exams_tab_unlock.dart : copie locale `_teacherLabel` dans
+   _RequestDetailSheetState (même logique : assignedTeacherName →
+   requestedByName → 'Enseignant').
+
+### Vérifications
+- Équilibre accolades/parenthèses OK sur les 2 fichiers ;
+- `all` déclaré et utilisé uniquement dans _computeRows ;
+- UnlockRequest.assignedTeacherName / requestedByName existent (déjà utilisés
+  par la méthode compilante de l'onglet l.476-481).
+
+### Leçons
+- Les builds APK ne peuvent PAS être vérifiés depuis la sandbox (pas de SDK
+  Flutter) → après chaque commit touchant le Dart, lancer flutter analyze /
+  build APK localement AVANT de tester sur device.

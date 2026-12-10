@@ -117,6 +117,11 @@ class _ExamsRecapTabState extends ConsumerState<ExamsRecapTab> {
     final ExamsRepository repo = _repo ?? ExamsRepository(ref.read(apiClientProvider).dio);
 
     // Chargement des notes par évaluation (parallel).
+    // ⭐ FIX 2026-12-10 — la déclaration de `all` avait été supprimée par le
+    //    lot grades()==null (bbb81ce4b) alors que ses 3 usages restaient :
+    //    compile error « The getter 'all' isn't defined » → APK cassé.
+    //    Réintroduite : toutes les évaluations du récap (FCA + SCA + EXAM).
+    final List<ExamEvaluation> all = <ExamEvaluation>[...fca, ...sca, ...exam];
     // ⭐ 2026-12-10 — grades() renvoie null si l'API a échoué : filtrer les
     // null (l'évaluation est simplement ignorée dans le récapitulatif).
     final List<List<GradeRow>?> results = await Future.wait(

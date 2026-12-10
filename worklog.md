@@ -16893,3 +16893,69 @@ rejeter fonctionnent ».
   bypassent PROMOTEUR/DIRECTEUR — l'affichage des erreurs exactes servant
   de filet de diagnostic si un 403 de périmètre subsiste.
 - Versions : web 1.0.102, mobile 1.0.23+30 (APK à reconstruire).
+
+## 242 — 2026-12-11 — Modal fiche élève : Sexe + Téléphone parent (Saisie des notes) + BFF MOBILE dédié dans l'API — fin de la dépendance à Vercel (web 1.0.103, API 1.0.103, mobile 1.0.24+31)
+
+### A. Modal de correction fiche élève étendu (web — module examen › Saisie des notes)
+Demande : « lorsque le modal de modification de nom s'affiche, pouvoir également modifier le sexe
+de l'élève et le numéro de téléphone de son parent. »
+
+1. **StudentNameEditModal (GradingSheet.tsx)** : champ SEXE (select M/F + « Non renseigné »,
+   normalisation tolérante MALE/MASCULIN/FEMALE/FEMININ/GARÇON/FILLE…) + section « Téléphone du
+   parent » avec UN champ par responsable (primaire d'abord, relation et badge « principal »
+   affichés) — chargé depuis GET /students/:id (include studentGuardians.guardian déjà présent).
+2. **Sauvegarde** : PUT /students/:id { firstName, lastName, gender? } (sexe envoyé seulement si
+   M/F — DTO @IsIn(['M','F']) inchangé) + PUT /students/:id/guardians/:guardianId { phone }
+   UNIQUEMENT pour les numéros réellement modifiés (zéro appel sinon). TEACHER est inclus dans
+   MANAGEMENT_ROLES du GuardiansPrismaController → l'enseignant qui saisit les notes peut corriger.
+3. **Échec partiel honnête** : si la fiche est enregistrée mais qu'un téléphone échoue, l'erreur
+   est affichée avec le détail par responsable (jamais de faux succès).
+4. Titre/tooltip : « Corriger la fiche élève (nom, sexe, téléphone parent) » — disponible quel
+   que soit le mode et même sur fiche verrouillée (comme avant).
+
+### B. BFF MOBILE dédié — l'application mobile ne dépend PLUS de Vercel
+Demande : « si le mobile utilise le BFF Vercel, quand Vercel bloque la version web le mobile est
+planté. On ne doit pas dépendre de Vercel dans le chargement des données, la connexion au backend
+et à la base de données — dans TOUS les modules. »
+
+1. **NOUVEAU module NestJS `mobile-bff`** (déployé avec l'API Railway — aucune infra nouvelle) :
+   - GET /api/mobile-bff/dashboard/overview — effectifs par sexe/niveau (StudentEnrollment
+     direct) + abandons via StudentsPrismaService.getAbandonedStudents (MÊME service que
+     /students/abandons → chiffres identiques au web) + scolarités des abandons ;
+   - GET /api/mobile-bff/dashboard/hr-overview — total/admin/enseignants + enseignants par
+     niveau (requête staff légère, filtre ONBOARDING_DRAFT identique à findAllStaff) ;
+   - GET /api/mobile-bff/dashboard/age-distribution — tranches 0-2…18+ globales et par niveau ;
+   - GET /api/mobile-bff/dashboard/grade-analytics — moyennes générales calculées EN DIRECT
+     depuis grades (trimestre courant, sinon celui qui a le plus de notes) : plus forte/plus
+     faible moyenne + top 3 par niveau. ⭐ La route Vercel dépendait de /students/period-averages
+     qui N'EXISTAIT PAS côté NestJS (repli /exams/averages sans classId → vide) → la carte est
+     enfin alimentée sur mobile ;
+   - GET /api/mobile-bff/dashboard/tuition-personalizations — frais personnalisés par niveau
+     (original/custom/réduction + %) ;
+   - réponses STRUCTUREMENT IDENTIQUES aux routes Vercel d'origine → dashboard_models.dart
+     INCHANGÉ ; guards JwtAuthGuard+TenantGuard ; scope utilisateur transmis (anti-IDOR) ;
+     échecs dégradés proprement (_source: 'error' + zéros, jamais 500 brut).
+2. **Mobile (Flutter)** :
+   - dashboard_repository : les 5 vues composées passent par mobileBffPrefix (/mobile-bff/…) via
+     le Dio authentifié du ApiClient (Bearer + refresh single-flight + cache SQLite) — le Dio
+     dédié à Vercel et _getBff SUPPRIMÉS ;
+   - public_schools_repository : PRIORITÉ INVERSÉE — API directe Railway (~0,5 s mesuré) → BFF
+     web en repli de RÉSILIENCE uniquement (cache CDN si cold start Railway) → API directe ;
+   - api_constants : mobileBffPrefix ajouté ; webAppBase conservé UNIQUEMENT pour les PDF
+     ouverts dans un navigateur connecté (session web : pedaWebUrl, PDF abandons, fiches de
+     paie, réception examens) et le broker Google OAuth portail École (redirect URI enregistré
+     chez Google = domaine web). Login email/mot de passe, refresh, TOUTES les données :
+     API directe.
+3. **Web inchangé** : le navigateur continue d'utiliser ses routes BFF Vercel — zéro régression.
+
+### Vérifications
+- TSX : transpilation esbuild OK (GradingSheet.tsx) ; API : esbuild OK sur mobile-bff.{service,
+  controller,module}.ts + app.module.ts.
+- Dart : équilibre délimiteurs OK sur les 4 fichiers modifiés (pas de SDK Flutter → APK à
+  reconstruire et tester sur device).
+- Prisma : relations vérifiées (StudentEnrollment.schoolLevel/student, Staff.roleType+schoolLevel,
+  Grade.score/qualitativeCode/periodId, FeeOverride.feeStructure.level, Quarter.isCurrent) ;
+  PAS de champ isTeacher sur Staff (select corrigé).
+- Endpoints sondés : /students/abandons, /students/statistics (sources des chiffres overview) ;
+  MANAGER_ROLES guardians inclut TEACHER.
+- Versions : web 1.0.103, API 1.0.103, mobile 1.0.24+31 (APK à reconstruire).

@@ -9,8 +9,11 @@ import '../../core/theme/helm_palette.dart';
 // dégradés 135° navy→blue, accents or rares, radius doux, motion fluide.
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// Logo de marque — cercle dégradé + halo doré pulsant (comme le
-/// `LogoCircle` web : halo or 2 s + anneau conique rotatif 3 s).
+/// Logo de marque — LOGO OFFICIEL Academia Helm (écusson : intérieur blanc,
+/// motif navy, point doré central — le même fichier que le site web/PWA)
+/// + halo doré pulsant et anneau conique rotatif (comme le `LoadingScreen`
+/// web : halo or pulsé + anneau conique rotatif). Remplace l'ancien
+/// monogramme « AH ».
 class HelmLogo extends StatefulWidget {
   const HelmLogo({super.key, this.size = 38, this.animated = true});
 
@@ -60,7 +63,7 @@ class _HelmLogoState extends State<HelmLogo> with TickerProviderStateMixin {
             shape: BoxShape.circle,
             boxShadow: <BoxShadow>[
               BoxShadow(
-                color: HelmPalette.goldSite.withValues(alpha: 0.35 + 0.25 * _halo.value),
+                color: HelmPalette.goldSite.withValues(alpha: 0.30 + 0.22 * _halo.value),
                 blurRadius: 10 + 6 * _halo.value,
                 spreadRadius: 1,
               ),
@@ -92,37 +95,16 @@ class _HelmLogoState extends State<HelmLogo> with TickerProviderStateMixin {
                   ),
                 ),
               ),
+              // ⭐ LOGO OFFICIEL — écusson Academia Helm (asset web identique),
+              //    posé directement comme le LoadingScreen web (« logo only »).
               Padding(
-                padding: EdgeInsets.all(s * 0.07),
-                child: Container(
-                  decoration: const BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: HelmPalette.brandGradient,
-                  ),
-                  alignment: Alignment.center,
-                  child: RichText(
-                    textScaler: TextScaler.linear(s / 38),
-                    text: const TextSpan(
-                      children: <InlineSpan>[
-                        TextSpan(
-                          text: 'A',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 15,
-                          ),
-                        ),
-                        TextSpan(
-                          text: 'H',
-                          style: TextStyle(
-                            color: HelmPalette.goldSite,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 15,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                padding: EdgeInsets.all(s * 0.10),
+                child: Image.asset(
+                  'assets/brand/logo_academia_helm.png',
+                  width: s,
+                  height: s,
+                  fit: BoxFit.contain,
+                  filterQuality: FilterQuality.medium,
                 ),
               ),
             ],

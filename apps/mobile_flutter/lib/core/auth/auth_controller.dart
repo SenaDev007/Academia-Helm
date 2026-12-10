@@ -81,7 +81,16 @@ class AuthController extends StateNotifier<AuthState> {
     // `valid` → refresh réussi ; `offline-kept` → réseau absent, session
     // locale CONSERVÉE (mode hors ligne : lecture cache + écritures en
     // outbox) ; `invalid` → session définitivement expirée.
-    final String resumed = await _api.resumeSession();
+    //
+    // ⭐ FIX « spinner infini » : garde-fou anti-blocage — si le refresh
+    //    dépasse 12 s (DNS black hole, réseau pathologique au-delà des
+    //    timeouts Dio), on considère le mode hors ligne : la session locale
+    //    est conservée si elle existe, sinon on part sur le portail public.
+    //    Le splash ne peut PLUS rester bloqué indéfiniment.
+    final String resumed = await _api.resumeSession().timeout(
+      const Duration(seconds: 12),
+      onTimeout: () => 'offline-kept',
+    );
     if (resumed == 'invalid') {
       state = const AuthState.unauthenticated();
       return;

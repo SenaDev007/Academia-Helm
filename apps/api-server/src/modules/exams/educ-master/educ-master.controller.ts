@@ -216,8 +216,18 @@ export class EducMasterController {
 
   /**
    * POST /api/exams/educ-master/fill
-   *    Body: { fileBase64, fileName, classId, academicYearId, periodId, level, studentMapping }
+   *    Body: { fileBase64, fileName, classId, academicYearId, periodId, level,
+   *            studentMapping,                       // correspondances VALIDÉES uniquement
+   *            nameCorrections?: [{ studentId, nom, prenoms }] } // noms EduMaster validés → corriger notre base
    *    Response: Excel binaire rempli (application/vnd.openxmlformats-officedocument.spreadsheetml.sheet)
+   *              + en-tête X-Educ-Master-Summary (JSON du résumé du remplissage)
+   *
+   * ⭐ 2026-12-10 — Le fichier uploadé est utilisé EXACTEMENT tel quel (même
+   *    ordre que EduMaster). Les élèves « ignorés » restent dans le fichier
+   *    (ligne présente, notes vides). Après validation des correspondances :
+   *      – les noms EduMaster validés « bien écrits » corrigent NOTRE base ;
+   *      – les matricules EduMaster du template sont enregistrés dans notre
+   *        base (champ educMasterMatricule de chaque élève validé).
    */
   @Post('fill')
   @Permissions('exams.read')
@@ -229,7 +239,7 @@ export class EducMasterController {
     @Res() res: Response,
   ) {
     const resolvedTenantId = tenantId || user?.tenantId || user?.tenant_id || headers?.['x-tenant-id'] || headers?.['X-Tenant-Id'];
-    const { fileBase64, fileName, classId, academicYearId, periodId, level, studentMapping } = body;
+    const { fileBase64, fileName, classId, academicYearId, periodId, level, studentMapping, rowMapping, nameCorrections } = body;
 
     if (!fileBase64 || !classId || !academicYearId || !periodId || !level) {
       return res.status(400).json({ error: 'fileBase64, classId, academicYearId, periodId et level sont requis' });
@@ -239,6 +249,12 @@ export class EducMasterController {
     }
     if (!studentMapping || typeof studentMapping !== 'object') {
       return res.status(400).json({ error: 'studentMapping (object { excelMatricule: ourStudentId }) est requis' });
+    }
+    if (nameCorrections !== undefined && !Array.isArray(nameCorrections)) {
+      return res.status(400).json({ error: 'nameCorrections doit être un tableau [{ studentId, nom, prenoms }]' });
+    }
+    if (rowMapping !== undefined && !Array.isArray(rowMapping)) {
+      return res.status(400).json({ error: 'rowMapping doit être un tableau [{ sheetName, row, matricule, studentId }]' });
     }
 
     try {
@@ -253,9 +269,13 @@ export class EducMasterController {
         periodId,
         level: level === 'SECONDAIRE' ? 'SECONDAIRE' : 'PRIMAIRE',
         studentMapping,
+        rowMapping: Array.isArray(rowMapping) ? rowMapping : undefined,
+        nameCorrections: Array.isArray(nameCorrections)
+          ? (nameCorrections as Array<{ studentId: string; nom: string; prenoms: string }>)
+          : undefined,
       };
 
-      const filledBuffer = await this.educMasterService.fillExcel(buffer, options);
+      const { buffer: filledBuffer, summary } = await this.educMasterService.fillExcel(buffer, options);
 
       // Generate download filename
       const safeName = (fileName || 'educ_master_rempli').replace(/\.xlsx$/i, '').replace(/[^\w\-]/g, '_');
@@ -263,6 +283,9 @@ export class EducMasterController {
         'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         'Content-Disposition': `attachment; filename="${safeName}_rempli.xlsx"`,
         'Content-Length': filledBuffer.length,
+        // Résumé du remplissage (validés / ignorés / corrections / matricules)
+        // — URI-encodé car les valeurs peuvent contenir des accents.
+        'X-Educ-Master-Summary': encodeURIComponent(JSON.stringify(summary)),
       });
       res.end(filledBuffer);
     } catch (err: any) {

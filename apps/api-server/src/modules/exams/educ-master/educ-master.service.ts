@@ -73,11 +73,15 @@ export interface SheetInfo {
 }
 
 export interface ExcelStudent {
-  row: number;
+  row: number;   // first occurrence row (legacy display)
   sheetName: string;  // For secondaire, all sheets have the same students; for primaire, the sheet is the class sheet
   matricule: string;
   nom: string;
   prenoms: string;
+  /** ⭐ 2026-12-10 — TOUTES les lignes où l'élève apparaît (une par feuille
+   *  matière en secondaire). Permet d'écrire les notes sur EXACTEMENT les
+   *  bonnes lignes du template uploadé (même ordre que EduMaster). */
+  occurrences?: Array<{ sheetName: string; row: number }>;
 }
 
 export interface OurStudent {
@@ -108,8 +112,35 @@ export interface FillOptions {
   classId: string;
   periodId: string;
   level: 'PRIMAIRE' | 'SECONDAIRE';
-  /** Mapping { excelMatricule: ourStudentId } — for validated manual matches */
+  /** Mapping { excelMatricule: ourStudentId } — validated matches ONLY.
+   *  Les lignes du template SANS correspondance validée (« Ignorer ce nom »)
+   *  ne sont PAS incluses : elles restent dans le fichier (noms EduMaster
+   *  conservés, ordre EduMaster intact) mais les notes restent VIDES. */
   studentMapping: Record<string, string>;
+  /** ⭐ 2026-12-10 — Mapping PAR LIGNE (identité exacte feuille+ligne) :
+   *  garantit que les notes sont écrites sur la BONNE ligne du template
+   *  uploadé (même ordre que EduMaster), y compris quand un matricule est
+   *  vide ou dupliqué dans le fichier. Prioritaire sur studentMapping. */
+  rowMapping?: Array<{ sheetName: string; row: number; matricule: string; studentId: string }>;
+  /** ⭐ 2026-12-10 — Noms validés « bien écrits côté Educmaster » → corriger
+   *  NOTRE base de données (Student.lastName = nom, Student.firstName =
+   *  prénoms) avec l'orthographe exacte du template EduMaster. Le fichier
+   *  EduMaster n'est JAMAIS modifié (EduMaster rejetterait l'élève sinon). */
+  nameCorrections?: Array<{ studentId: string; nom: string; prenoms: string }>;
+}
+
+/** Résumé du remplissage — renvoyé au front via l'en-tête X-Educ-Master-Summary. */
+export interface FillSummary {
+  /** Lignes remplies avec les notes (correspondances validées). */
+  filledStudents: number;
+  /** Lignes laissées VIDES (élèves ignorés — nom conservé dans le fichier). */
+  ignoredStudents: number;
+  /** Noms corrigés dans notre base (orthographe EduMaster validée). */
+  nameCorrectionsApplied: number;
+  /** Matricules EduMaster enregistrés/mis à jour dans notre base. */
+  educmasterMatriculesUpdated: number;
+  /** Détail des corrections de noms appliquées (pour le toast final). */
+  correctionsDetail: Array<{ studentId: string; ancienNom: string; nouveauNom: string }>;
 }
 
 // ─── Subject mapping (Educ Master sheet/column name → our subject codes) ─
@@ -290,8 +321,16 @@ export class EducMasterService {
         const prenoms = String(prenomsCell.value || '').trim();
         if (!matricule && !nom) continue;  // skip empty rows
         const key = matricule || `${nom}|${prenoms}`;
-        if (!studentsMap.has(key)) {
-          studentsMap.set(key, { row, sheetName, matricule, nom, prenoms });
+        const existing = studentsMap.get(key);
+        if (existing) {
+          // Même élève sur une autre feuille (secondaire : 1 ligne par matière)
+          existing.occurrences = existing.occurrences || [{ sheetName: existing.sheetName, row: existing.row }];
+          existing.occurrences.push({ sheetName, row });
+        } else {
+          studentsMap.set(key, {
+            row, sheetName, matricule, nom, prenoms,
+            occurrences: [{ sheetName, row }],
+          });
         }
       }
     }
@@ -416,16 +455,111 @@ export class EducMasterService {
   async fillExcel(
     buffer: Buffer,
     options: FillOptions,
-  ): Promise<Buffer> {
+  ): Promise<{ buffer: Buffer; summary: FillSummary }> {
     const { tenantId, academicYearId, classId, periodId, level, studentMapping } = options;
+
+    const summary: FillSummary = {
+      filledStudents: 0,
+      ignoredStudents: 0,
+      nameCorrectionsApplied: 0,
+      educmasterMatriculesUpdated: 0,
+      correctionsDetail: [],
+    };
 
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer);
 
-    // Resolve student mapping: { excelMatricule → ourStudentId }
-    const matriculeToStudentId = new Map<string, string>();
-    for (const [exMat, ourId] of Object.entries(studentMapping)) {
-      matriculeToStudentId.set(exMat.replace(/^'+/, '').trim(), ourId);
+    // ─────────────────────────────────────────────────────────────────────
+    // ⭐ 2026-12-10 — ÉTAPE 0 : corrections de noms dans NOTRE base.
+    //    L'utilisateur a validé que le nom EduMaster est le BIEN écrit →
+    //    notre plateforme est alignée sur l'orthographe EduMaster (le nom
+    //    EduMaster est conservé dans le fichier, jamais modifié).
+    // ─────────────────────────────────────────────────────────────────────
+    if (Array.isArray(options.nameCorrections) && options.nameCorrections.length > 0) {
+      for (const correction of options.nameCorrections) {
+        if (!correction?.studentId) continue;
+        const nom = String(correction.nom || '').trim();
+        const prenoms = String(correction.prenoms || '').trim();
+        if (!nom && !prenoms) continue;
+        try {
+          const existing = await this.prisma.student.findUnique({
+            where: { id: correction.studentId },
+            select: { id: true, firstName: true, lastName: true },
+          });
+          if (!existing) continue;
+          await this.prisma.student.update({
+            where: { id: correction.studentId },
+            data: {
+              ...(nom ? { lastName: nom } : {}),
+              ...(prenoms ? { firstName: prenoms } : {}),
+            },
+          });
+          summary.nameCorrectionsApplied++;
+          summary.correctionsDetail.push({
+            studentId: correction.studentId,
+            ancienNom: `${existing.firstName || ''} ${existing.lastName || ''}`.trim(),
+            nouveauNom: `${prenoms} ${nom}`.trim(),
+          });
+        } catch (err: any) {
+          this.logger.warn(`[EducMaster] Correction nom échouée pour ${correction.studentId}: ${err?.message}`);
+        }
+      }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // ⭐ 2026-12-10 — ÉTAPE 0 bis : récupération des matricules EduMaster.
+    //    Le matricule inscrit dans le template (colonne A) EST le numéro
+    //    EduMaster officiel. Après validation de la correspondance, notre
+    //    base enregistre/met à jour le champ educMasterMatricule de chaque
+    //    élève validé.
+    // ─────────────────────────────────────────────────────────────────────
+    const matriculeUpdates: Array<{ id: string; educMasterMatricule: string }> = [];
+    if (Array.isArray(options.rowMapping)) {
+      for (const entry of options.rowMapping) {
+        const clean = String(entry?.matricule || '').replace(/^'+/, '').trim();
+        if (!clean || !entry.studentId) continue;
+        matriculeUpdates.push({ id: entry.studentId, educMasterMatricule: clean });
+      }
+    } else {
+      for (const [exMat, ourId] of Object.entries(studentMapping)) {
+        const clean = String(exMat || '').replace(/^'+/, '').trim();
+        if (!clean || !ourId) continue;
+        matriculeUpdates.push({ id: ourId, educMasterMatricule: clean });
+      }
+    }
+    // Dédoublon : un élève apparaît sur plusieurs feuilles en secondaire —
+    // une seule mise à jour de son matricule EduMaster suffit.
+    const uniqueMatriculeUpdates = new Map<string, string>();
+    for (const upd of matriculeUpdates) uniqueMatriculeUpdates.set(upd.id, upd.educMasterMatricule);
+    for (const [studentId, educMasterMatricule] of uniqueMatriculeUpdates) {
+      try {
+        await this.prisma.student.update({
+          where: { id: studentId },
+          data: { educMasterMatricule },
+        });
+        summary.educmasterMatriculesUpdated++;
+      } catch (err: any) {
+        this.logger.warn(`[EducMaster] Matricule EduMaster non enregistré pour ${studentId}: ${err?.message}`);
+      }
+    }
+
+    // Resolve student mapping:
+    //   1. rowMapping (préféré) → identité EXACTE feuille+ligne (ordre
+    //      EduMaster rigoureusement respecté, tolère matricules vides/doublons) ;
+    //   2. sinon studentMapping → fallback par matricule.
+    const rowToStudentId = new Map<string, string>();      // `${sheetName}|${row}` → studentId
+    const matriculeToStudentId = new Map<string, string>(); // matricule → studentId (fallback)
+    if (Array.isArray(options.rowMapping) && options.rowMapping.length > 0) {
+      for (const entry of options.rowMapping) {
+        if (!entry?.studentId) continue;
+        rowToStudentId.set(`${entry.sheetName}|${entry.row}`, entry.studentId);
+        const cleanMat = String(entry.matricule || '').replace(/^'+/, '').trim();
+        if (cleanMat) matriculeToStudentId.set(cleanMat, entry.studentId);
+      }
+    } else {
+      for (const [exMat, ourId] of Object.entries(studentMapping)) {
+        matriculeToStudentId.set(exMat.replace(/^'+/, '').trim(), ourId);
+      }
     }
 
     // Get our students (enrolled in class)
@@ -494,7 +628,10 @@ export class EducMasterService {
     const subjectIdToName = new Map<string, string>();
     for (const s of subjects) subjectIdToName.set(s.id, s.name);
 
-    // ⭐ FILL EACH SHEET
+    // ⭐ FILL EACH SHEET — le fichier uploadé est utilisé EXACTEMENT tel
+    //    quel : mêmes feuilles, mêmes lignes, MÊME ORDRE que EduMaster. Les
+    //    lignes sans correspondance validée (élèves ignorés) restent dans le
+    //    fichier avec leur nom EduMaster mais les notes restent VIDES.
     for (const ws of workbook.worksheets) {
       const sheetName = ws.name;
       this.logger.log(`[EducMaster] Filling sheet "${sheetName}"`);
@@ -503,9 +640,13 @@ export class EducMasterService {
       for (let row = 2; row <= ws.rowCount; row++) {
         const matriculeCell = ws.getCell(row, 1);
         const exMat = String(matriculeCell.value || '').replace(/^'+/, '').trim();
-        const ourId = matriculeToStudentId.get(exMat);
+        const ourId = rowToStudentId.get(`${sheetName}|${row}`) || matriculeToStudentId.get(exMat);
         if (!ourId) {
-          this.logger.warn(`[EducMaster] No mapping for Excel matricule "${exMat}" (row ${row})`);
+          // « Ignorer ce nom » → la ligne reste intacte (nom EduMaster
+          // conservé), notes non remplies — PAS une suppression.
+          if (exMat || String(ws.getCell(row, 2).value || '').trim()) {
+            summary.ignoredStudents++;
+          }
           continue;
         }
 
@@ -517,9 +658,26 @@ export class EducMasterService {
       }
     }
 
-    // Return the modified workbook as buffer
+    // Les élèves ignorés ne doivent compter qu'une fois (le même élève
+    // apparaît sur plusieurs feuilles en secondaire) → recompte dédoublonné.
+    const ignoredOnce = new Set<string>();
+    for (const ws of workbook.worksheets) {
+      for (let row = 2; row <= ws.rowCount; row++) {
+        const exMat = String(ws.getCell(row, 1).value || '').replace(/^'+/, '').trim();
+        const nomCell = String(ws.getCell(row, 2).value || '').trim();
+        if (!exMat && !nomCell) continue;
+        const mapped = rowToStudentId.has(`${ws.name}|${row}`) || matriculeToStudentId.has(exMat);
+        if (!mapped) {
+          ignoredOnce.add(exMat || `${nomCell}|${String(ws.getCell(row, 3).value || '').trim()}`);
+        }
+      }
+    }
+    summary.ignoredStudents = ignoredOnce.size;
+    summary.filledStudents = new Set(rowToStudentId.values()).size || matriculeToStudentId.size;
+
+    // Return the modified workbook as buffer + summary
     const outBuffer = await workbook.xlsx.writeBuffer();
-    return Buffer.from(outBuffer);
+    return { buffer: Buffer.from(outBuffer), summary };
   }
 
   // ─── Fill a row in secondaire format (one sheet per subject) ───────────

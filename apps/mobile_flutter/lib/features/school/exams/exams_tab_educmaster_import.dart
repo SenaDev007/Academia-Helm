@@ -167,7 +167,7 @@ class _ExamsEducmasterImportTabState
 
   String get _nowStamp {
     final DateTime now = DateTime.now();
-    final String two(int v) => v.toString().padLeft(2, '0');
+    String two(int v) => v.toString().padLeft(2, '0');
     return '${two(now.day)}/${two(now.month)}/${now.year} ${two(now.hour)}:${two(now.minute)}';
   }
 

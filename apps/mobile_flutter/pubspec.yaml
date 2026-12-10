@@ -66,3 +66,10 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
+  # ─ Marque ─
+  # Logo officiel Academia Helm (écusson : intérieur blanc, motif navy,
+  # point doré central — identique au site web / PWA). Utilisé par HelmLogo
+  # (splash, portail, login, shells) à la place du monogramme « AH ».
+  assets:
+    - assets/brand/logo_academia_helm.png

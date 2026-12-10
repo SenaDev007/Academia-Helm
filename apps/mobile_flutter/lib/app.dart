@@ -48,6 +48,13 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
         return loc == '/' ? null : '/';
       }
       if (auth.status == AuthStatus.unauthenticated) {
+        // ⭐ FIX « spinner infini » : le splash (/) n'est qu'un écran
+        //    transitoire. Dès que la session est résolue (absente ou expirée),
+        //    on laisse la place à la page d'accueil publique : sélection de
+        //    l'école → portail → page de login. Avant, « / » étant public,
+        //    la redirection laissait l'utilisateur BLOQUÉ sur le splash avec
+        //    le spinner qui tournait sans fin.
+        if (loc == '/') return '/portal';
         return publicRoutes.contains(loc) ? null : '/portal';
       }
       // Authentifié : les routes de session publique renvoient au shell du rôle.

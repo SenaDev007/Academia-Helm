@@ -172,6 +172,11 @@ async function bootstrap() {
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     credentials: true,
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Tenant-ID', 'x-tenant-id', 'Cookie', 'x-school-level-id', 'x-academic-year-id', 'x-module-type'],
+    // ⭐ 2026-12-10 — Importation Educmaster : le résumé du remplissage
+    //    (validés / ignorés / corrections de noms / matricules EduMaster
+    //    enregistrés) est renvoyé dans cet en-tête personnalisé ; il doit
+    //    être exposé pour être lisible par le navigateur (CORS).
+    exposedHeaders: ['X-Educ-Master-Summary', 'Content-Disposition'],
   });
 
   app.useGlobalFilters(new PrismaExceptionFilter());

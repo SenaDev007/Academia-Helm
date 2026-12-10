@@ -1,4 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    Écran de lancement NATIF — même style que la page de chargement Flutter
+    (splash « Portail officiel sécurisé ») :
+      · dégradé navy 135° (navyLegacy #0D1F6E → navySite #0B2F73 → navyDeep #071D4A) ;
+      · blobs décoratifs or / bleu très discrets (comme la splash) ;
+      · logo officiel Academia Helm + wordmark + « Plateforme de pilotage
+        éducatif » centrés (launch_branding.png — même asset que le web/PWA,
+        à la place de l'ancien fond uni sans logo).
+-->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@color/launch_navy"/>
+    <!-- Fond : dégradé navy diagonal (identique à la SplashScreen Flutter) -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="linear"
+                android:angle="315"
+                android:startColor="#0D1F6E"
+                android:centerColor="#0B2F73"
+                android:endColor="#071D4A" />
+        </shape>
+    </item>
+
+    <!-- Blob décoratif or — haut droit (HelmPalette.goldSite @ 10 %) -->
+    <item android:gravity="top|end" android:top="-150dp" android:end="-110dp">
+        <shape android:shape="oval">
+            <size android:width="220dp" android:height="220dp" />
+            <solid android:color="#1AF5B335" />
+        </shape>
+    </item>
+
+    <!-- Blob décoratif bleu — bas gauche (HelmPalette.blueSite @ 14 %) -->
+    <item android:gravity="bottom|start" android:bottom="-160dp" android:start="-130dp">
+        <shape android:shape="oval">
+            <size android:width="260dp" android:height="260dp" />
+            <solid android:color="#241D4FA5" />
+        </shape>
+    </item>
+
+    <!-- Logo officiel + wordmark + tagline centrés (bitmap de marque) -->
+    <item
+        android:gravity="center"
+        android:drawable="@drawable/launch_branding" />
 </layer-list>

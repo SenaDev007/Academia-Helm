@@ -2717,6 +2717,12 @@ model Grade {
   coefficient        Float                    @default(1.0)
   qualitativeCode    String?
   isAbsent           Boolean                  @default(false)
+  // ⭐ 2026-12-10 — Cas de maladie (demande promoteur) : distingue l'absence
+  //    simple d'une absence pour raison de santé. Valeurs : null = présent,
+  //    'ABSENT' = absent, 'SICK' = malade (marqué M dans la saisie des notes,
+  //    ligne de l'élève affichant « MALADE »). isAbsent reste true pour les
+  //    deux cas → l'élève reste exclu des moyennes/comptages d'absence.
+  absenceType        String?
   comment            String?
   status             String                   @default("DRAFT")
   createdAt          DateTime                 @default(now())

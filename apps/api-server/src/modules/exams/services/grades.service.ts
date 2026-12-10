@@ -82,6 +82,13 @@ export class GradesService {
             commentToStore = JSON.stringify(metadata);
           }
 
+          // ⭐ 2026-12-10 — Cas de maladie : absenceType distingue ABSENT / SICK.
+          //    Rétrocompatible : un ancien client qui n'envoie que isAbsent
+          //    conserve le comportement historique (isAbsent=true → ABSENT).
+          const absenceType = g.absenceType === 'SICK' || g.absenceType === 'ABSENT'
+            ? g.absenceType
+            : (g.isAbsent ? 'ABSENT' : null);
+
           return this.prisma.grade.upsert({
             where: {
               tenantId_evaluationId_studentId: {
@@ -94,6 +101,7 @@ export class GradesService {
               score: g.score,
               qualitativeCode: g.qualitativeCode,
               isAbsent: g.isAbsent || false,
+              absenceType,
               comment: commentToStore,
               status: g.status || 'DRAFT',
               updatedAt: new Date(),
@@ -106,13 +114,14 @@ export class GradesService {
               classId: evaluation.classId,
               subjectId: evaluation.subjectId,
               // ⭐ periodId du Grade référence Quarter, pas AcademicPeriod.
-              // Ne pas copier evaluation.periodId car ils ne référencent
+              // Ne pas copier evaluation.periodId car ils ne référent
               // pas la même table — laisser null pour éviter P2003.
               periodId: null,
               schoolLevelId: evaluation.class?.schoolLevelId || null,
               score: g.score,
               qualitativeCode: g.qualitativeCode,
               isAbsent: g.isAbsent || false,
+              absenceType,
               comment: commentToStore,
               status: g.status || 'DRAFT',
             }
@@ -227,6 +236,9 @@ export class GradesService {
         cp,
         qualitativeCode: grade?.qualitativeCode ?? null,
         isAbsent: grade?.isAbsent ?? false,
+        // ⭐ 2026-12-10 — Cas de maladie : absenceType ABSENT/SICK (rétro-
+        //    compatible : ancienne ligne isAbsent=true sans absenceType → ABSENT).
+        absenceType: grade?.absenceType ?? (grade?.isAbsent ? 'ABSENT' : null),
         comment,
         status: grade?.status ?? 'NEW',
       };
@@ -329,6 +341,7 @@ export class GradesService {
         score: true,
         qualitativeCode: true,
         isAbsent: true,
+        absenceType: true,
         comment: true,
         status: true,
       },
@@ -380,6 +393,9 @@ export class GradesService {
           cp,
           qualitativeCode: grade?.qualitativeCode ?? null,
           isAbsent: grade?.isAbsent ?? false,
+          // ⭐ 2026-12-10 — Cas de maladie : absenceType ABSENT/SICK (rétro-
+          //    compatible : ancienne ligne isAbsent=true sans absenceType → ABSENT).
+          absenceType: grade?.absenceType ?? (grade?.isAbsent ? 'ABSENT' : null),
           comment,
           status: grade?.status ?? 'NEW',
         };

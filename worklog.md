@@ -16231,3 +16231,40 @@ Stage Summary:
 - ✅ Les 3 écrans d'authentification mobile (sélection d'écoles → portail → login) affichent désormais des illustrations professionnelles du domaine éducatif, palette officielle respectée, motion design (flottement, fondu-glissé, spring au tap) et border radius généreux.
 - ✅ Bug bloquant préexistant corrigé : l'écran de sélection d'écoles ne compilait pas depuis le commit c2134a7.
 - ⏳ Reconstruction APK (1.0.19+26) recommandée puis test humain : parcours splash → école → portail → login avec avatars et animations.
+
+## 2026-12-10 — 232-cas-maladie-saisie-notes (web + mobile + backend)
+
+Demande promoteur : dans le module Examen › Onglet « Saisie des notes », ajouter
+le cas de MALADIE à la colonne Présence (P/A existants), afficher « MALADE » sur
+toute la ligne de l'élève malade et « ABSENT » sur toute la ligne de l'élève
+absent — sur le web ET le mobile Flutter.
+
+### Backend (api-server)
+- Prisma `Grade.absenceType String?` (NULL = présent · 'ABSENT' · 'SICK' = malade)
+  + migration `20261210080000_grade_absence_type` (backfill ABSENT sur isAbsent=true).
+- `grades.service.ts` : bulkSave persiste absenceType (rétrocompatible : isAbsent
+  sans absenceType → 'ABSENT') ; getGradingSheet + getGradingSheetsBatch le renvoient.
+- isAbsent reste true pour malade et absent → exclus des moyennes/comptages.
+
+### Web
+- GradingSheet.tsx : bouton **M** (violet) dans la colonne Présence des 3 tableaux
+  (broadsheet EN, secondaire, maternelle/primaire) ; cellules des matières des
+  élèves absents/malades remplacées par « MALADE »/« ABSENT » (teinte violette/rouge
+  sur toute la ligne) ; modale Présence P/A/M par matière + « Tout malade » +
+  compteur malades ; carte stats « Malades (élèves) » ; légende mise à jour ;
+  frappe d'une note réinitialise absenceType ; payload bulk inclut absenceType.
+- RegistreTable.tsx : « MALADE » (violet) / « ABSENT » (rouge) au lieu d'« ABS ».
+
+### Mobile Flutter
+- exams_repository.dart : GradeRow.absenceType (parse + fallback ABSENT) ;
+  **fix saveGrades** : corps = tableau brut (l'ancien wrapper {grades:[...]}
+  cassait le POST bulk — 500).
+- exams_tab_grades.dart : bascules Absent **et** Malade par élève ; bandeau
+  pleine largeur « MALADE » (violet) / « ABSENT » (rouge) sur la ligne ;
+  payload isAbsent + absenceType ; champ note masqué/vidé quand absent/malade,
+  restauré au retour ; _statusOf/_toggleStatus synchronisent le contrôleur.
+
+### Vérifications
+- tsc web : zéro erreur nouvelle (GradingSheet / RegistreTable propres ; erreurs
+  préexistantes ailleurs inchangées). Flutter indisponible dans le sandbox
+  (analyse manuelle : types records, équilibre accolades, refs obsolètes purgées).

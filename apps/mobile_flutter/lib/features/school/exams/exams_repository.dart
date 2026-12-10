@@ -162,6 +162,10 @@ class GradeRow {
   final String? matricule;
   final num? score;
   final bool isAbsent;
+  /// ⭐ 2026-12-10 — Cas de maladie (miroir web) : null = présent ·
+  /// 'ABSENT' = absent · 'SICK' = malade (marqué M — l'élève malade est
+  /// absent pour raison de santé, donc isAbsent reste true).
+  final String? absenceType;
 
   const GradeRow({
     required this.studentId,
@@ -169,18 +173,23 @@ class GradeRow {
     this.matricule,
     this.score,
     this.isAbsent = false,
+    this.absenceType,
   });
 
   factory GradeRow.fromJson(Map<String, dynamic> json) {
     final Map<String, dynamic> student =
         json['student'] is Map<String, dynamic> ? json['student'] as Map<String, dynamic> : const {};
+    final bool absent = json['isAbsent'] == true;
     return GradeRow(
       studentId: _s(student['id'] ?? json['studentId'] ?? json['id']) ?? '',
       studentName:
           _s(student['fullName'] ?? student['name'] ?? json['studentName'] ?? json['fullName']) ?? 'Élève',
       matricule: _s(student['matricule'] ?? json['matricule']),
       score: json['score'] == null ? null : _n(json['score']),
-      isAbsent: json['isAbsent'] == true,
+      isAbsent: absent,
+      // ⭐ Cas de maladie : ABSENT/SICK (rétrocompatible — ancienne ligne
+      // isAbsent=true sans absenceType → ABSENT).
+      absenceType: _s(json['absenceType']) ?? (absent ? 'ABSENT' : null),
     );
   }
 }
@@ -490,6 +499,10 @@ class ExamsRepository {
 
   /// Enregistrement en masse des notes — mêmes règles que le web
   /// (POST /institutional-exams/grades/evaluation/:id/bulk).
+  /// ⭐ 2026-12-10 — le corps DOIT être le tableau brut (le contrôleur
+  /// NestJS attend @Body() grades: any[], exactement comme le web) —
+  /// l'ancien wrapper {grades: [...]} provoquait une erreur 500.
+  /// Le payload inclut isAbsent + absenceType (ABSENT / SICK = malade).
   Future<bool> saveGrades(
     String evaluationId,
     List<Map<String, dynamic>> grades,
@@ -497,7 +510,7 @@ class ExamsRepository {
     try {
       await _dio.post<dynamic>(
         '/institutional-exams/grades/evaluation/$evaluationId/bulk',
-        data: <String, dynamic>{'grades': grades},
+        data: grades,
       ).timeout(const Duration(seconds: 30));
       return true;
     } catch (_) {

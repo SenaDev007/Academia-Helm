@@ -107,6 +107,8 @@ export function RegistreTable({
               cp: student.cp ?? null,
               qualitativeCode: student.qualitativeCode ?? null,
               isAbsent: student.isAbsent ?? false,
+              // ⭐ 2026-12-10 — Cas de maladie : ABSENT/SICK (rétrocompatible)
+              absenceType: student.absenceType ?? (student.isAbsent ? 'ABSENT' : null),
               comment: student.comment ?? '',
             };
             const existing = row.scores[subjectId];
@@ -128,7 +130,7 @@ export function RegistreTable({
         rowsArray.forEach((row) => {
           group.subjects.forEach((subject) => {
             if (!row.scores[subject.id]) {
-              row.scores[subject.id] = { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, comment: '' };
+              row.scores[subject.id] = { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
             }
           });
         });
@@ -327,12 +329,22 @@ export function RegistreTable({
               }, 0);
               const rang = getRang(row);
               const isAllAbsent = sortedSubjects.every((subj) => row.scores[subj.id]?.isAbsent);
+              // ⭐ 2026-12-10 — Cas de maladie : l'élève malade partout est marqué M
+              const isAllSick = sortedSubjects.length > 0 && sortedSubjects.every((subj) => row.scores[subj.id]?.isAbsent && row.scores[subj.id]?.absenceType === 'SICK');
               const seuilAtteint = isMaternelle ? null : (
                 !isAllAbsent && totalGeneral !== null && totalGeneral >= (10 * sortedSubjects.length)
               );
 
               return (
-                <tr key={row.studentId} className={cn('hover:bg-slate-50', idx % 2 === 1 && 'bg-slate-50/50')}>
+                <tr
+                  key={row.studentId}
+                  className={cn(
+                    'hover:bg-slate-50',
+                    idx % 2 === 1 && 'bg-slate-50/50',
+                    // ⭐ 2026-12-10 — Cas de maladie : teinte violette sur la ligne
+                    isAllSick && 'bg-violet-50/40'
+                  )}
+                >
                   <td className="border border-slate-300 px-2 py-1 text-center font-semibold text-slate-600">{idx + 1}</td>
                   <td className="border border-slate-300 px-2 py-1 font-medium text-slate-900">{row.studentName}</td>
                   <td className="border border-slate-300 px-2 py-1 text-center">
@@ -344,8 +356,24 @@ export function RegistreTable({
                   </td>
                   {/* Notes en lecture seule */}
                   {sortedSubjects.map((subject) => {
-                    const score = row.scores[subject.id] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, comment: '' };
+                    const score = row.scores[subject.id] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
+                    // ⭐ 2026-12-10 — Cas de maladie : « MALADE » affiché pour un élève
+                    //    malade (au lieu d'« ABS »), « ABSENT » sinon.
+                    const isSickCell = score.isAbsent && score.absenceType === 'SICK';
+                    const absenceLabel = isSickCell ? 'MALADE' : 'ABSENT';
                     if (isMaternelle) {
+                      if (score.isAbsent) {
+                        return (
+                          <td key={subject.id} className="border border-slate-300 px-2 py-1 text-center">
+                            <span className={cn(
+                              'inline-flex px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wide',
+                              isSickCell ? 'bg-violet-100 text-violet-700' : 'bg-red-100 text-red-700'
+                            )}>
+                              {absenceLabel}
+                            </span>
+                          </td>
+                        );
+                      }
                       return (
                         <td key={subject.id} className="border border-slate-300 px-2 py-1 text-center">
                           <span className={cn(
@@ -353,10 +381,9 @@ export function RegistreTable({
                             score.qualitativeCode === 'TS' ? 'bg-emerald-100 text-emerald-700' :
                             score.qualitativeCode === 'S' ? 'bg-blue-100 text-blue-700' :
                             score.qualitativeCode === 'PS' ? 'bg-amber-100 text-amber-700' :
-                            'text-slate-300',
-                            score.isAbsent && 'line-through opacity-50'
+                            'text-slate-300'
                           )}>
-                            {score.isAbsent ? 'ABS' : (score.qualitativeCode || '—')}
+                            {score.qualitativeCode || '—'}
                           </span>
                         </td>
                       );
@@ -364,7 +391,11 @@ export function RegistreTable({
                     if (isSecondaire) {
                       return (
                         <td key={subject.id} className="border border-slate-300 px-2 py-1 text-center font-bold">
-                          {score.isAbsent ? <span className="text-red-500 text-[10px]">ABS</span> :
+                          {score.isAbsent ? (
+                            <span className={cn('text-[10px] font-black uppercase tracking-wide', isSickCell ? 'text-violet-600' : 'text-red-500')}>
+                              {absenceLabel}
+                            </span>
+                          ) :
                             (score.score !== null ? Number(score.score).toFixed(2) : '—')}
                         </td>
                       );
@@ -372,16 +403,28 @@ export function RegistreTable({
                     const cmValue = score.cm ?? null;
                     const cpValue = score.cp ?? null;
                     const totalValue = (cmValue !== null ? cmValue : 0) + (cpValue !== null ? cpValue : 0);
+                    if (score.isAbsent) {
+                      // ⭐ 2026-12-10 — Cas de maladie : « MALADE »/« ABSENT » sur la ligne
+                      return (
+                        <Fragment key={`abs-${subject.id}`}>
+                          <td className={cn('border border-slate-300 px-2 py-1 text-center text-[10px] font-black uppercase tracking-wide', isSickCell ? 'text-violet-600 bg-violet-50/50' : 'text-red-500 bg-red-50/50')}>
+                            {absenceLabel}
+                          </td>
+                          <td className="border border-slate-300 px-2 py-1 text-center text-slate-300">—</td>
+                          <td className="border border-slate-300 px-2 py-1 text-center text-slate-300">—</td>
+                        </Fragment>
+                      );
+                    }
                     return (
                       <>
                         <td key={`cm-${subject.id}`} className="border border-slate-300 px-2 py-1 text-center font-semibold">
-                          {score.isAbsent ? '—' : (cmValue !== null ? cmValue : '—')}
+                          {cmValue !== null ? cmValue : '—'}
                         </td>
                         <td key={`cp-${subject.id}`} className="border border-slate-300 px-2 py-1 text-center font-semibold">
-                          {score.isAbsent ? '—' : (cpValue !== null ? cpValue : '—')}
+                          {cpValue !== null ? cpValue : '—'}
                         </td>
                         <td key={`tot-${subject.id}`} className="border border-slate-300 px-2 py-1 text-center font-bold bg-slate-50">
-                          {score.isAbsent ? '—' : (cmValue !== null || cpValue !== null ? Number(totalValue).toFixed(2) : '—')}
+                          {(cmValue !== null || cpValue !== null) ? Number(totalValue).toFixed(2) : '—'}
                         </td>
                       </>
                     );

@@ -105,9 +105,39 @@ export interface GradeRow {
     cp: number | null;
     qualitativeCode: string | null;
     isAbsent: boolean;
+    /** ⭐ 2026-12-10 — Cas de maladie (demande promoteur) : null = présent ·
+     *  'ABSENT' = absent · 'SICK' = malade (marqué M — l'élève malade est
+     *  absent pour raison de santé, donc isAbsent reste true). Optionnel pour
+     *  compatibilité avec les autres fichiers qui construisent des scores. */
+    absenceType?: string | null;
     comment: string;
   }>;
   status: string;
+}
+
+/** Valeur par défaut d'une cellule score (avec absenceType, cas maladie). */
+export const EMPTY_SCORE = { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' } as const;
+
+// ⭐ 2026-12-10 — Cas de maladie : état de présence d'une ligne élève.
+// 'PRESENT' partout · 'ABSENT' partout · 'SICK' = malade partout (M) · 'MIXED'.
+export function rowPresenceState(row: GradeRow, subjectIds: string[]): 'PRESENT' | 'ABSENT' | 'SICK' | 'MIXED' {
+  if (subjectIds.length === 0) return 'PRESENT';
+  let present = 0, sick = 0, absent = 0;
+  for (const subjId of subjectIds) {
+    const s = row.scores[subjId];
+    if (!s || !s.isAbsent) present++;
+    else if (s.absenceType === 'SICK') sick++;
+    else absent++;
+  }
+  if (present === subjectIds.length) return 'PRESENT';
+  if (sick === subjectIds.length) return 'SICK';
+  if (absent === subjectIds.length) return 'ABSENT';
+  return 'MIXED';
+}
+
+/** Texte affiché sur toute la ligne d'un élève absent / malade. */
+export function absenceRowLabel(absenceType: string | null | undefined, isEN: boolean): string {
+  return absenceType === 'SICK' ? (isEN ? 'SICK' : 'MALADE') : 'ABSENT';
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -401,6 +431,9 @@ export function GradingSheet({
               cp: student.cp ?? null,
               qualitativeCode: student.qualitativeCode ?? null,
               isAbsent: student.isAbsent ?? false,
+              // ⭐ 2026-12-10 — Cas de maladie : ABSENT/SICK (rétrocompatible —
+              //    ancienne ligne isAbsent=true sans absenceType → ABSENT).
+              absenceType: student.absenceType ?? (student.isAbsent ? 'ABSENT' : null),
               comment: student.comment ?? '',
             };
             const existing = row.scores[subjectId];
@@ -423,7 +456,7 @@ export function GradingSheet({
         rowsArray.forEach((row) => {
           group.subjects.forEach((subject) => {
             if (!row.scores[subject.id]) {
-              row.scores[subject.id] = { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, comment: '' };
+              row.scores[subject.id] = { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
             }
           });
         });
@@ -481,7 +514,7 @@ export function GradingSheet({
     setRows((prev) =>
       prev.map((row) => {
         if (row.studentId !== studentId) return row;
-        const existing = row.scores[subjectId] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, comment: '' };
+        const existing = row.scores[subjectId] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
         let updated: any;
         if (isMaternelle) {
           updated = { ...existing, qualitativeCode: value === '' ? null : value };
@@ -493,11 +526,11 @@ export function GradingSheet({
           const numValue = value === '' ? null : parseFloat(value);
           if (numValue !== null && numValue > maxScore) {
             // Clamp au maxScore — la note ne peut pas dépasser le maximum
-            updated = { ...existing, score: maxScore, isAbsent: false };
+            updated = { ...existing, score: maxScore, isAbsent: false, absenceType: null };
           } else if (numValue !== null && numValue < 0) {
-            updated = { ...existing, score: 0, isAbsent: false };
+            updated = { ...existing, score: 0, isAbsent: false, absenceType: null };
           } else {
-            updated = { ...existing, score: numValue, isAbsent: false };
+            updated = { ...existing, score: numValue, isAbsent: false, absenceType: null };
           }
         }
         return { ...row, scores: { ...row.scores, [subjectId]: updated } };
@@ -509,7 +542,7 @@ export function GradingSheet({
     setRows((prev) =>
       prev.map((row) => {
         if (row.studentId !== studentId) return row;
-        const existing = row.scores[subjectId] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, comment: '' };
+        const existing = row.scores[subjectId] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
         const cm = value === '' ? null : Math.min(18, Math.max(0, parseFloat(value) || 0));
         const cp = (cm !== null && cm >= 10) ? existing.cp : 0;
         const total = (cm !== null ? cm : 0) + (cp !== null ? cp : 0);
@@ -517,7 +550,7 @@ export function GradingSheet({
           ...row,
           scores: {
             ...row.scores,
-            [subjectId]: { ...existing, cm, cp, score: total, isAbsent: false },
+            [subjectId]: { ...existing, cm, cp, score: total, isAbsent: false, absenceType: null },
           },
         };
       })
@@ -528,7 +561,7 @@ export function GradingSheet({
     setRows((prev) =>
       prev.map((row) => {
         if (row.studentId !== studentId) return row;
-        const existing = row.scores[subjectId] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, comment: '' };
+        const existing = row.scores[subjectId] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
         if (existing.cm === null || existing.cm < 10) return row;
         const cp = value === '' ? null : Math.min(2, Math.max(0, parseFloat(value) || 0));
         const total = (existing.cm || 0) + (cp !== null ? cp : 0);
@@ -613,6 +646,8 @@ export function GradingSheet({
               cp: row.scores[subjectId].cp,
               qualitativeCode: row.scores[subjectId].qualitativeCode,
               isAbsent: row.scores[subjectId].isAbsent,
+              // ⭐ 2026-12-10 — Cas de maladie : ABSENT/SICK persisté côté back-office
+              absenceType: row.scores[subjectId].absenceType ?? (row.scores[subjectId].isAbsent ? 'ABSENT' : null),
               comment: row.scores[subjectId].comment,
               status: submit ? 'SUBMITTED' : 'DRAFT',
             }));
@@ -733,11 +768,13 @@ export function GradingSheet({
   }, [filteredRows, currentPage]);
 
   const stats = useMemo(() => {
-    if (rows.length === 0) return { filled: 0, total: 0, absent: 0, studentsAbsent: 0 };
+    if (rows.length === 0) return { filled: 0, total: 0, absent: 0, studentsAbsent: 0, sick: 0, studentsSick: 0 };
     let filled = 0;
     let absent = 0;
+    let sick = 0;
     let total = 0;
     const absentStudentIds = new Set<string>();
+    const sickStudentIds = new Set<string>();
     rows.forEach((row) => {
       group.subjects.forEach((subject) => {
         const score = row.scores[subject.id];
@@ -746,12 +783,17 @@ export function GradingSheet({
         if (score.isAbsent) {
           absent++;
           absentStudentIds.add(row.studentId);
+          // ⭐ 2026-12-10 — Cas de maladie : comptage séparé des malades (M)
+          if (score.absenceType === 'SICK') {
+            sick++;
+            sickStudentIds.add(row.studentId);
+          }
         } else if (isMaternelle ? score.qualitativeCode : (score.score !== null || score.cm !== null)) {
           filled++;
         }
       });
     });
-    return { filled, total, absent, studentsAbsent: absentStudentIds.size };
+    return { filled, total, absent, sick, studentsAbsent: absentStudentIds.size, studentsSick: sickStudentIds.size };
   }, [rows, group.subjects, isMaternelle]);
 
   // ═══ V10e — BROADSHEET EN : calculs par élève / par matière ══════════════
@@ -1147,11 +1189,21 @@ export function GradingSheet({
                 </Card>
                 <Card className="border-none shadow-sm bg-rose-50">
                   <CardContent className="p-4">
-                    <p className="text-[10px] font-black uppercase tracking-wider text-gray-500">Absents (élèves)</p>
+                    <p className="text-[10px] font-black uppercase tracking-wider text-gray-500">{isEN ? 'Absent (students)' : 'Absents (élèves)'}</p>
                     <p className="text-2xl font-black mt-1 text-rose-700">{stats.studentsAbsent}</p>
-                    <p className="text-[10px] text-gray-400 mt-0.5">{stats.absent} absence(s) par matière</p>
+                    <p className="text-[10px] text-gray-400 mt-0.5">{stats.absent} {isEN ? 'absence(s) per subject' : 'absence(s) par matière'}</p>
                   </CardContent>
                 </Card>
+                {/* ⭐ 2026-12-10 — Cas de maladie : carte dédiée aux élèves malades (M) */}
+                {stats.studentsSick > 0 && (
+                  <Card className="border-none shadow-sm bg-violet-50">
+                    <CardContent className="p-4">
+                      <p className="text-[10px] font-black uppercase tracking-wider text-gray-500">{isEN ? 'Sick (students)' : 'Malades (élèves)'}</p>
+                      <p className="text-2xl font-black mt-1 text-violet-700">{stats.studentsSick}</p>
+                      <p className="text-[10px] text-gray-400 mt-0.5">{stats.sick} {isEN ? 'sick case(s) per subject' : 'cas de maladie par matière'}</p>
+                    </CardContent>
+                  </Card>
+                )}
                 <Card className="border-none shadow-sm bg-violet-50">
                   <CardContent className="p-4">
                     <p className="text-[10px] font-black uppercase tracking-wider text-gray-500">Matières</p>
@@ -1434,11 +1486,14 @@ export function GradingSheet({
                               <td className="border border-slate-300 px-2 py-1 font-medium text-slate-900 whitespace-nowrap">
                                 <StudentNameCell row={row} isEN={isEN} onEdit={setNameEditStudent} />
                               </td>
-                              {/* ⭐ 2026-10-01 — Attendance column (moved after Names of Scholars) */}
+                              {/* ⭐ 2026-10-01 — Attendance column (moved after Names of Scholars)
+                                  ⭐ 2026-12-10 — Cas de maladie : M = Sick (violet) */}
                               <td className="border border-slate-300 px-2 py-1 text-center bg-amber-50">
                                 {(() => {
                                   const absentSubjects = sortedSubjects.filter((subj) => row.scores[subj.id]?.isAbsent);
+                                  const sickSubjects = sortedSubjects.filter((subj) => row.scores[subj.id]?.isAbsent && row.scores[subj.id]?.absenceType === 'SICK');
                                   const allAbsent = absentSubjects.length === sortedSubjects.length && sortedSubjects.length > 0;
+                                  const allSick = sickSubjects.length === sortedSubjects.length && sortedSubjects.length > 0;
                                   const allPresent = absentSubjects.length === 0;
                                   return (
                                     <div className="flex items-center justify-center gap-1">
@@ -1447,13 +1502,14 @@ export function GradingSheet({
                                           'inline-flex items-center justify-center w-6 h-6 rounded-full text-[10px] font-bold',
                                           canEdit ? 'cursor-pointer' : 'cursor-not-allowed opacity-50',
                                           allPresent ? 'bg-emerald-100 text-emerald-700 border border-emerald-300'
+                                            : allSick ? 'bg-violet-100 text-violet-700 border border-violet-300'
                                             : allAbsent ? 'bg-red-100 text-red-700 border border-red-300'
                                             : 'bg-amber-100 text-amber-700 border border-amber-300'
                                         )}
                                         onClick={() => canEdit && setPresenceModalStudent(row)}
-                                        title={isEN ? (allPresent ? 'Present' : allAbsent ? 'Absent' : absentSubjects.length + '/' + sortedSubjects.length + ' absent') : (allPresent ? 'Présent' : allAbsent ? 'Absent' : absentSubjects.length + '/' + sortedSubjects.length + ' absent')}
+                                        title={allPresent ? 'Present' : allSick ? 'Sick (all subjects)' : allAbsent ? 'Absent' : absentSubjects.length + '/' + sortedSubjects.length + ' absent'}
                                       >
-                                        {allPresent ? 'P' : allAbsent ? 'A' : (sortedSubjects.length - absentSubjects.length) + '/' + sortedSubjects.length}
+                                        {allPresent ? 'P' : allSick ? 'M' : allAbsent ? 'A' : (sortedSubjects.length - absentSubjects.length) + '/' + sortedSubjects.length}
                                       </span>
                                       <button
                                         onClick={() => setPresenceModalStudent(row)}
@@ -1468,13 +1524,31 @@ export function GradingSheet({
                                 })()}
                               </td>
                               {sortedSubjects.map((subject) => {
-                                const score = row.scores[subject.id] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, comment: '' };
+                                const score = row.scores[subject.id] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
                                 // ⭐ FIX 2026-11-17 — verrou basé sur le snapshot des notes
                                 //    ENREGISTRÉES (pas la valeur live) + correction du mode :
                                 //    'edit' (l'ancien 'modify' ne matchait JAMAIS → en mode
                                 //    Modifier TOUTES les cellules restaient disabled).
                                 const hasNote = savedCells.has(`${row.studentId}|${subject.id}`);
                                 const isEditable = editMode === 'edit' || (editMode === 'add' && !hasNote);
+                                // ⭐ 2026-12-10 — Cas de maladie : « SICK »/« ABSENT » écrit
+                                //    sur la ligne de l'élève (cellules verrouillées).
+                                const isSickCell = score.isAbsent && score.absenceType === 'SICK';
+                                if (score.isAbsent) {
+                                  return (
+                                    <td key={subject.id} className="border border-slate-300 p-0">
+                                      <span
+                                        className={cn(
+                                          'block w-full px-1 py-1.5 text-center text-[10px] font-black uppercase tracking-wide',
+                                          isSickCell ? 'bg-violet-50 text-violet-700' : 'bg-red-50 text-red-600'
+                                        )}
+                                        title={isSickCell ? 'Sick — managed via the Attendance column' : 'Absent — managed via the Attendance column'}
+                                      >
+                                        {isSickCell ? 'SICK' : 'ABSENT'}
+                                      </span>
+                                    </td>
+                                  );
+                                }
                                 return (
                                   <td key={subject.id} className={cn("border border-slate-300 p-0", canAdd && hasNote && "bg-gray-100")}>
                                     <input
@@ -1569,6 +1643,10 @@ export function GradingSheet({
                           return s && !s.isAbsent && typeof s.score === 'number';
                         });
                         const appreciation = computeAppreciationSecondaire(avg);
+                        // ⭐ 2026-12-10 — Cas de maladie : teinte violette si l'élève est
+                        //    malade partout (M), rouge si absent — et « MALADE »/« ABSENT »
+                        //    écrit sur toute la ligne (cellules des matières).
+                        const presenceState = rowPresenceState(row, sortedSubjects.map((s) => s.id));
                         return (
                           <tr
                             key={row.studentId}
@@ -1576,7 +1654,7 @@ export function GradingSheet({
                               'hover:bg-slate-50 transition-colors',
                               idx % 2 === 1 && 'bg-slate-50/50',
                               !hasAnyScore && 'bg-amber-50/30',
-                              Object.values(row.scores).some(s => s?.isAbsent) && 'bg-red-50/30'
+                              presenceState === 'SICK' ? 'bg-violet-50/40' : presenceState !== 'PRESENT' && 'bg-red-50/30'
                             )}
                           >
                             <td className="border border-slate-300 px-2 py-1 text-center font-semibold text-slate-600">{rowNo}</td>
@@ -1584,12 +1662,14 @@ export function GradingSheet({
                               <StudentNameCell row={row} isEN={isEN} onEdit={setNameEditStudent} />
                             </td>
                             {/* Colonne Présence — identique maternelle/primaire :
-                                P (présent partout) · A (absent partout) · ⚙ détail par matière */}
+                                P (présent partout) · A (absent partout) · M (malade partout)
+                                · ⚙ détail par matière */}
                             <td className="border border-slate-300 px-1 py-1 text-center">
                               {(() => {
                                 const allPresent = !Object.values(row.scores).some((s) => s?.isAbsent);
                                 const allAbsent = sortedSubjects.every((subj) => row.scores[subj.id]?.isAbsent);
-                                const isMixed = !allPresent && !allAbsent;
+                                const allSick = sortedSubjects.every((subj) => row.scores[subj.id]?.isAbsent && row.scores[subj.id]?.absenceType === 'SICK');
+                                const isMixed = !allPresent && !allAbsent && !allSick;
                                 return (
                                   <div className="flex gap-0.5 justify-center items-center">
                                     <button
@@ -1600,12 +1680,12 @@ export function GradingSheet({
                                           if (r.studentId !== row.studentId) return r;
                                           const newScores = { ...r.scores };
                                           sortedSubjects.forEach((subj) => {
-                                            newScores[subj.id] = { ...newScores[subj.id], isAbsent: false };
+                                            newScores[subj.id] = { ...newScores[subj.id], isAbsent: false, absenceType: null };
                                           });
                                           return { ...r, scores: newScores };
                                         }));
                                       }}
-                                      title="Présent (toutes matières)"
+                                      title={isEN ? 'Present (all subjects)' : 'Présent (toutes matières)'}
                                       className={cn(
                                         'px-2 py-1 rounded text-xs font-bold transition',
                                         allPresent ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-emerald-100',
@@ -1620,23 +1700,46 @@ export function GradingSheet({
                                           if (r.studentId !== row.studentId) return r;
                                           const newScores = { ...r.scores };
                                           sortedSubjects.forEach((subj) => {
-                                            newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, score: null, qualitativeCode: null };
+                                            newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, absenceType: 'ABSENT', score: null, qualitativeCode: null };
                                           });
                                           return { ...r, scores: newScores };
                                         }));
                                       }}
-                                      title="Absent (toutes matières)"
+                                      title={isEN ? 'Absent (all subjects)' : 'Absent (toutes matières)'}
                                       className={cn(
                                         'px-2 py-1 rounded text-xs font-bold transition',
                                         allAbsent ? 'bg-red-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-red-100',
                                         !canEdit && 'opacity-40 cursor-not-allowed'
                                       )}
                                     >A</button>
+                                    {/* ⭐ 2026-12-10 — Cas de maladie : M = malade. L'élève malade
+                                        est absent pour raison de santé (isAbsent=true) mais la
+                                        ligne affiche « MALADE » — teinte violette. */}
+                                    <button
+                                      type="button"
+                                      disabled={!canEdit}
+                                      onClick={() => {
+                                        setRows((prev) => prev.map((r) => {
+                                          if (r.studentId !== row.studentId) return r;
+                                          const newScores = { ...r.scores };
+                                          sortedSubjects.forEach((subj) => {
+                                            newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, absenceType: 'SICK', score: null, qualitativeCode: null };
+                                          });
+                                          return { ...r, scores: newScores };
+                                        }));
+                                      }}
+                                      title={isEN ? 'Sick (all subjects)' : 'Malade (toutes matières)'}
+                                      className={cn(
+                                        'px-2 py-1 rounded text-xs font-bold transition',
+                                        allSick ? 'bg-violet-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-violet-100',
+                                        !canEdit && 'opacity-40 cursor-not-allowed'
+                                      )}
+                                    >M</button>
                                     <button
                                       type="button"
                                       disabled={!canEdit}
                                       onClick={() => setPresenceModalStudent(row)}
-                                      title="Détailler la présence par matière"
+                                      title={isEN ? 'Detail attendance by subject' : 'Détailler la présence par matière'}
                                       className={cn(
                                         'px-1.5 py-1 rounded text-xs transition',
                                         isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-gray-500 hover:bg-amber-100',
@@ -1646,7 +1749,7 @@ export function GradingSheet({
                                       <Settings2 className="w-3 h-3" />
                                     </button>
                                     {isMixed && (
-                                      <span className="text-[9px] font-bold text-amber-600 ml-0.5" title="Présence mixte">⚠</span>
+                                      <span className="text-[9px] font-bold text-amber-600 ml-0.5" title={isEN ? 'Mixed attendance' : 'Présence mixte'}>⚠</span>
                                     )}
                                   </div>
                                 );
@@ -1654,7 +1757,7 @@ export function GradingSheet({
                             </td>
                             {/* Notes obtenues — une cellule par matière */}
                             {sortedSubjects.map((subject) => {
-                              const score = row.scores[subject.id] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, comment: '' };
+                              const score = row.scores[subject.id] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
                               // ⭐ FIX 2026-11-17 — verrou du mode 'add' basé sur le snapshot des
                               //    notes ENREGISTRÉES : avant, hasNote = score.score !== null
                               //    (valeur live) → dès le premier chiffre saisi la cellule se
@@ -1663,6 +1766,27 @@ export function GradingSheet({
                               //    n'est pas sauvegardée ; en mode 'edit' tout reste éditable.
                               const hasNote = savedCells.has(`${row.studentId}|${subject.id}`);
                               const cellLocked = isLocked || editMode === 'readonly' || (canAdd && hasNote);
+                              // ⭐ 2026-12-10 — Cas de maladie : « MALADE »/« ABSENT » écrit sur
+                              //    toute la ligne de l'élève (demande promoteur) — cellules
+                              //    verrouillées avec teinte violette (malade) ou rouge (absent).
+                              const isSickCell = score.isAbsent && score.absenceType === 'SICK';
+                              if (score.isAbsent) {
+                                return (
+                                  <td key={subject.id} className="border border-slate-300 p-0">
+                                    <span
+                                      className={cn(
+                                        'block w-full px-1 py-1.5 text-center text-[10px] font-black uppercase tracking-wide',
+                                        isSickCell ? 'bg-violet-50 text-violet-700' : 'bg-red-50 text-red-600'
+                                      )}
+                                      title={isEN
+                                        ? (isSickCell ? 'Sick — managed via the Presence column' : 'Absent — managed via the Presence column')
+                                        : (isSickCell ? 'Malade — géré via la colonne Présence' : 'Absent — géré via la colonne Présence')}
+                                    >
+                                      {isSickCell ? (isEN ? 'SICK' : 'MALADE') : 'ABSENT'}
+                                    </span>
+                                  </td>
+                                );
+                              }
                               return (
                                 <td key={subject.id} className={cn("border border-slate-300 p-0", canAdd && hasNote && "bg-gray-100")}>
                                   <input
@@ -1673,13 +1797,11 @@ export function GradingSheet({
                                     value={score.isAbsent ? '' : (score.score ?? '')}
                                     onChange={(e) => handleScoreChange(row.studentId, subject.id, e.target.value)}
                                     disabled={score.isAbsent || cellLocked}
-                                    placeholder={score.isAbsent ? 'ABS' : '—'}
-                                    title={score.isAbsent ? 'Absent — géré via la colonne Présence' : undefined}
+                                    placeholder="—"
                                     className={cn(
                                       'w-full px-1 py-1 text-center text-xs font-bold border-0 bg-transparent',
                                       'focus:outline-none focus:ring-1 focus:ring-blue-400',
-                                      score.isAbsent && 'opacity-40 cursor-not-allowed bg-red-50 text-red-600',
-                                      !score.isAbsent && !cellLocked && score.score !== null && typeof score.score === 'number' &&
+                                      !cellLocked && score.score !== null && typeof score.score === 'number' &&
                                         (Number(score.score) < 10 ? 'text-rose-600' : Number(score.score) >= 14 ? 'text-emerald-600' : 'text-slate-900'),
                                     )}
                                   />
@@ -1816,7 +1938,11 @@ export function GradingSheet({
                             className={cn(
                               'hover:bg-slate-50 transition-colors',
                               idx % 2 === 1 && 'bg-slate-50/50',
-                              Object.values(row.scores).some(s => s?.isAbsent) && 'bg-red-50/30'
+                              // ⭐ 2026-12-10 — Cas de maladie : teinte violette si malade
+                              //    partout (M), rouge sinon — « MALADE »/« ABSENT » sur la ligne.
+                              rowPresenceState(row, sortedSubjects.map((s) => s.id)) === 'SICK'
+                                ? 'bg-violet-50/40'
+                                : Object.values(row.scores).some(s => s?.isAbsent) && 'bg-red-50/30'
                             )}
                           >
                             <td className="border border-slate-300 px-2 py-1 text-center font-semibold text-slate-600">{idx + 1}</td>
@@ -1830,12 +1956,14 @@ export function GradingSheet({
                                 <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-pink-100 text-pink-700">F</span>
                               ) : '—'}
                             </td>
-                            {/* Colonne Présence */}
+                            {/* Colonne Présence — P (présent partout) · A (absent partout) ·
+                                M (malade partout) · ⚙ détail par matière */}
                             <td className="border border-slate-300 px-1 py-1 text-center">
                               {(() => {
                                 const allPresent = !Object.values(row.scores).some((s) => s?.isAbsent);
                                 const allAbsent = sortedSubjects.every((subj) => row.scores[subj.id]?.isAbsent);
-                                const isMixed = !allPresent && !allAbsent;
+                                const allSick = sortedSubjects.every((subj) => row.scores[subj.id]?.isAbsent && row.scores[subj.id]?.absenceType === 'SICK');
+                                const isMixed = !allPresent && !allAbsent && !allSick;
                                 return (
                                   <div className="flex gap-0.5 justify-center items-center">
                                     <button
@@ -1846,12 +1974,12 @@ export function GradingSheet({
                                           if (r.studentId !== row.studentId) return r;
                                           const newScores = { ...r.scores };
                                           sortedSubjects.forEach((subj) => {
-                                            newScores[subj.id] = { ...newScores[subj.id], isAbsent: false };
+                                            newScores[subj.id] = { ...newScores[subj.id], isAbsent: false, absenceType: null };
                                           });
                                           return { ...r, scores: newScores };
                                         }));
                                       }}
-                                      title="Présent (toutes matières)"
+                                      title={isEN ? 'Present (all subjects)' : 'Présent (toutes matières)'}
                                       className={cn(
                                         'px-2 py-1 rounded text-xs font-bold transition',
                                         allPresent ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-emerald-100',
@@ -1866,23 +1994,45 @@ export function GradingSheet({
                                           if (r.studentId !== row.studentId) return r;
                                           const newScores = { ...r.scores };
                                           sortedSubjects.forEach((subj) => {
-                                            newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, score: null, qualitativeCode: null };
+                                            newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, absenceType: 'ABSENT', score: null, cm: null, cp: null, qualitativeCode: null };
                                           });
                                           return { ...r, scores: newScores };
                                         }));
                                       }}
-                                      title="Absent (toutes matières)"
+                                      title={isEN ? 'Absent (all subjects)' : 'Absent (toutes matières)'}
                                       className={cn(
                                         'px-2 py-1 rounded text-xs font-bold transition',
                                         allAbsent ? 'bg-red-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-red-100',
                                         !canEdit && 'opacity-40 cursor-not-allowed'
                                       )}
                                     >A</button>
+                                    {/* ⭐ 2026-12-10 — Cas de maladie : M = malade — « MALADE » sur
+                                        toute la ligne de l'élève, teinte violette. */}
+                                    <button
+                                      type="button"
+                                      disabled={!canEdit}
+                                      onClick={() => {
+                                        setRows((prev) => prev.map((r) => {
+                                          if (r.studentId !== row.studentId) return r;
+                                          const newScores = { ...r.scores };
+                                          sortedSubjects.forEach((subj) => {
+                                            newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, absenceType: 'SICK', score: null, cm: null, cp: null, qualitativeCode: null };
+                                          });
+                                          return { ...r, scores: newScores };
+                                        }));
+                                      }}
+                                      title={isEN ? 'Sick (all subjects)' : 'Malade (toutes matières)'}
+                                      className={cn(
+                                        'px-2 py-1 rounded text-xs font-bold transition',
+                                        allSick ? 'bg-violet-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-violet-100',
+                                        !canEdit && 'opacity-40 cursor-not-allowed'
+                                      )}
+                                    >M</button>
                                     <button
                                       type="button"
                                       disabled={!canEdit}
                                       onClick={() => setPresenceModalStudent(row)}
-                                      title="Détailler la présence par matière"
+                                      title={isEN ? 'Detail attendance by subject' : 'Détailler la présence par matière'}
                                       className={cn(
                                         'px-1.5 py-1 rounded text-xs transition',
                                         isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-gray-500 hover:bg-amber-100',
@@ -1900,12 +2050,33 @@ export function GradingSheet({
                             </td>
                             {/* Matières */}
                             {sortedSubjects.map((subject) => {
-                              const score = row.scores[subject.id] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, comment: '' };
+                              const score = row.scores[subject.id] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
                               // ⭐ FIX 2026-11-17 — hasNote basé sur le snapshot des notes
                               //    ENREGISTRÉES (pas la valeur live) : corrige le verrouillage
                               //    au premier chiffre (primaire) et au premier clic (maternelle).
                               const hasNote = savedCells.has(`${row.studentId}|${subject.id}`);
+                              // ⭐ 2026-12-10 — Cas de maladie : « MALADE »/« ABSENT » écrit sur
+                              //    toute la ligne de l'élève (maternelle ET primaire).
+                              const isSickCell = score.isAbsent && score.absenceType === 'SICK';
+                              const absenceText = isSickCell ? (isEN ? 'SICK' : 'MALADE') : 'ABSENT';
                               if (isMaternelle) {
+                                if (score.isAbsent) {
+                                  return (
+                                    <td key={subject.id} className={cn('border border-slate-300 px-1 py-1 text-center', isSickCell ? 'bg-violet-50' : 'bg-red-50')}>
+                                      <span
+                                        className={cn(
+                                          'text-[10px] font-black uppercase tracking-wide',
+                                          isSickCell ? 'text-violet-700' : 'text-red-600'
+                                        )}
+                                        title={isEN
+                                          ? (isSickCell ? 'Sick — managed via the Presence column' : 'Absent — managed via the Presence column')
+                                          : (isSickCell ? 'Malade — géré via la colonne Présence' : 'Absent — géré via la colonne Présence')}
+                                      >
+                                        {absenceText}
+                                      </span>
+                                    </td>
+                                  );
+                                }
                                 return (
                                   <td key={subject.id} className={cn("border border-slate-300 px-1 py-1 text-center", canAdd && hasNote && "bg-gray-100")}>
                                     <div className="flex gap-1 justify-center">
@@ -1931,6 +2102,29 @@ export function GradingSheet({
                               }
                               // Primaire : CM/CP/Total (maternelle traité ci-dessus,
                               // secondaire et piste EN gérés par leurs tables dédiées)
+                              // ⭐ 2026-12-10 — Cas de maladie : « MALADE »/« ABSENT » sur la
+                              //    ligne (cellule CM) ; CP et Total laissés vides.
+                              if (score.isAbsent) {
+                                return (
+                                  <Fragment key={`abs-${subject.id}`}>
+                                    <td className={cn('border border-slate-300 p-0 text-center py-1.5', isSickCell ? 'bg-violet-50' : 'bg-red-50')}>
+                                      <span
+                                        className={cn(
+                                          'text-[10px] font-black uppercase tracking-wide',
+                                          isSickCell ? 'text-violet-700' : 'text-red-600'
+                                        )}
+                                        title={isEN
+                                          ? (isSickCell ? 'Sick — managed via the Presence column' : 'Absent — managed via the Presence column')
+                                          : (isSickCell ? 'Malade — géré via la colonne Présence' : 'Absent — géré via la colonne Présence')}
+                                      >
+                                        {absenceText}
+                                      </span>
+                                    </td>
+                                    <td className={cn('border border-slate-300 px-2 py-1 text-center text-slate-300', isSickCell ? 'bg-violet-50/50' : 'bg-red-50/50')}>—</td>
+                                    <td className={cn('border border-slate-300 px-2 py-1 text-center text-slate-300', isSickCell ? 'bg-violet-50/50' : 'bg-red-50/50')}>—</td>
+                                  </Fragment>
+                                );
+                              }
                               const cmValue = score.cm ?? null;
                               const cpValue = score.cp ?? null;
                               const totalValue = (cmValue !== null ? cmValue : 0) + (cpValue !== null ? cpValue : 0);
@@ -1952,7 +2146,6 @@ export function GradingSheet({
                                         'focus:outline-none focus:ring-1 focus:ring-blue-400',
                                         (score.isAbsent || !canEdit || (canAdd && hasNote)) && 'cursor-not-allowed',
                                         !score.isAbsent && !canEdit && 'bg-slate-50 text-slate-400',
-                                        score.isAbsent && 'opacity-30 bg-red-50',
                                         !score.isAbsent && cmValue !== null && typeof cmValue === 'number' &&
                                           (Number(cmValue) < 10 ? 'text-rose-600' : Number(cmValue) >= 14 ? 'text-emerald-600' : 'text-slate-900')
                                       )}
@@ -2134,7 +2327,7 @@ export function GradingSheet({
                       <li><strong className="text-emerald-700">TS</strong> = Très Satisfaisant</li>
                       <li><strong className="text-blue-700">S</strong> = Satisfaisant</li>
                       <li><strong className="text-amber-700">PS</strong> = Peu Satisfaisant</li>
-                      <li><strong className="text-emerald-600">P</strong> = Présent · <strong className="text-red-600">A</strong> = Absent</li>
+                      <li><strong className="text-emerald-600">P</strong> = Présent · <strong className="text-red-600">A</strong> = Absent · <strong className="text-violet-600">M</strong> = Malade — « MALADE »/« ABSENT » écrit sur toute la ligne de l'élève.</li>
                       <li className="mt-1 text-gray-500">Réussite : (TS + S) ≥ seuil fixé par l'établissement.</li>
                     </ul>
                   ) : isSecondaire ? (
@@ -2142,7 +2335,7 @@ export function GradingSheet({
                       <li>Saisissez la <strong>note obtenue</strong> sur /20 (ex : 15.5, 12, 8.25) — une colonne par matière programmée.</li>
                       <li><strong className="text-emerald-600">Seuil atteint</strong> = moyenne des notes saisies ≥ 10/20 · <strong className="text-violet-700">Rang</strong> = classement par moyenne (ex æquo gérés).</li>
                       <li><strong>Appréciation</strong> (automatique) : ≥16 Très Bien · 14-16 Bien · 12-14 Assez Bien · 10-12 Passable · 8-10 Insuffisant · &lt;8 Faible.</li>
-                      <li><strong className="text-emerald-600">P</strong> = Présent · <strong className="text-red-600">A</strong> = Absent — colonne <strong>Présence</strong> (détail par matière via ⚙) · cellule « ABS » = matière manquée.</li>
+                      <li><strong className="text-emerald-600">P</strong> = Présent · <strong className="text-red-600">A</strong> = Absent · <strong className="text-violet-600">M</strong> = Malade — colonne <strong>Présence</strong> (détail par matière via ⚙) · « MALADE »/« ABSENT » écrit sur toute la ligne de l'élève.</li>
                       <li className="text-emerald-700">Notes ≥ 10 : admis (en vert).</li>
                       <li className="text-rose-700">Notes &lt; 10 : échec (en rouge).</li>
                     </ul>
@@ -2152,7 +2345,7 @@ export function GradingSheet({
                       <li><strong>CP</strong> = Critère de Perfectionnement, noté sur /2</li>
                       <li className="text-amber-700">⭐ CP disponible uniquement si CM ≥ 10/18</li>
                       <li><strong>Total</strong> = CM + CP (max /20)</li>
-                      <li><strong className="text-emerald-600">P</strong> = Présent · <strong className="text-red-600">A</strong> = Absent</li>
+                      <li><strong className="text-emerald-600">P</strong> = Présent · <strong className="text-red-600">A</strong> = Absent · <strong className="text-violet-600">M</strong> = Malade — « MALADE »/« ABSENT » écrit sur toute la ligne de l'élève.</li>
                       <li className="text-emerald-700">CM ≥ 10 : admis (en vert).</li>
                       <li className="text-rose-700">CM &lt; 10 : échec (en rouge).</li>
                     </ul>
@@ -2172,10 +2365,11 @@ export function GradingSheet({
         language={language}
         readOnly={!canEdit}
         onClose={() => setPresenceModalStudent(null)}
-        onUpdate={(studentId, subjectId, isAbsent) => {
+        onUpdate={(studentId, subjectId, isAbsent, absenceType) => {
+          // ⭐ 2026-12-10 — Cas de maladie : la modale pose ABSENT/SICK par matière
           setRows((prev) => prev.map((r) => {
             if (r.studentId !== studentId) return r;
-            const existing = r.scores[subjectId] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, comment: '' };
+            const existing = r.scores[subjectId] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
             return {
               ...r,
               scores: {
@@ -2183,14 +2377,15 @@ export function GradingSheet({
                 [subjectId]: {
                   ...existing,
                   isAbsent,
-                  ...(isAbsent ? { score: null, cm: null, cp: null, qualitativeCode: null } : {}),
+                  absenceType,
+                  ...(isAbsent ? { score: null, cm: null, cp: null, qualitativeCode: null } : { absenceType: null }),
                 },
               },
             };
           }));
           setPresenceModalStudent((prev) => {
             if (!prev || prev.studentId !== studentId) return prev;
-            const existing = prev.scores[subjectId] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, comment: '' };
+            const existing = prev.scores[subjectId] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
             return {
               ...prev,
               scores: {
@@ -2198,7 +2393,8 @@ export function GradingSheet({
                 [subjectId]: {
                   ...existing,
                   isAbsent,
-                  ...(isAbsent ? { score: null, cm: null, cp: null, qualitativeCode: null } : {}),
+                  absenceType,
+                  ...(isAbsent ? { score: null, cm: null, cp: null, qualitativeCode: null } : { absenceType: null }),
                 },
               },
             };
@@ -2209,7 +2405,7 @@ export function GradingSheet({
             if (r.studentId !== studentId) return r;
             const newScores = { ...r.scores };
             sortedSubjects.forEach((subj) => {
-              newScores[subj.id] = { ...newScores[subj.id], isAbsent: false };
+              newScores[subj.id] = { ...newScores[subj.id], isAbsent: false, absenceType: null };
             });
             return { ...r, scores: newScores };
           }));
@@ -2217,7 +2413,7 @@ export function GradingSheet({
             if (!prev || prev.studentId !== studentId) return prev;
             const newScores = { ...prev.scores };
             sortedSubjects.forEach((subj) => {
-              newScores[subj.id] = { ...newScores[subj.id], isAbsent: false };
+              newScores[subj.id] = { ...newScores[subj.id], isAbsent: false, absenceType: null };
             });
             return { ...prev, scores: newScores };
           });
@@ -2227,7 +2423,7 @@ export function GradingSheet({
             if (r.studentId !== studentId) return r;
             const newScores = { ...r.scores };
             sortedSubjects.forEach((subj) => {
-              newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, score: null, cm: null, cp: null, qualitativeCode: null };
+              newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, absenceType: 'ABSENT', score: null, cm: null, cp: null, qualitativeCode: null };
             });
             return { ...r, scores: newScores };
           }));
@@ -2235,7 +2431,26 @@ export function GradingSheet({
             if (!prev || prev.studentId !== studentId) return prev;
             const newScores = { ...prev.scores };
             sortedSubjects.forEach((subj) => {
-              newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, score: null, cm: null, cp: null, qualitativeCode: null };
+              newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, absenceType: 'ABSENT', score: null, cm: null, cp: null, qualitativeCode: null };
+            });
+            return { ...prev, scores: newScores };
+          });
+        }}
+        onAllSick={(studentId) => {
+          // ⭐ 2026-12-10 — Cas de maladie : tout l'élève malade (M partout)
+          setRows((prev) => prev.map((r) => {
+            if (r.studentId !== studentId) return r;
+            const newScores = { ...r.scores };
+            sortedSubjects.forEach((subj) => {
+              newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, absenceType: 'SICK', score: null, cm: null, cp: null, qualitativeCode: null };
+            });
+            return { ...r, scores: newScores };
+          }));
+          setPresenceModalStudent((prev) => {
+            if (!prev || prev.studentId !== studentId) return prev;
+            const newScores = { ...prev.scores };
+            sortedSubjects.forEach((subj) => {
+              newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, absenceType: 'SICK', score: null, cm: null, cp: null, qualitativeCode: null };
             });
             return { ...prev, scores: newScores };
           });
@@ -2296,13 +2511,17 @@ function PresenceModal({
   /** ⭐ 2026-11-20 — lecture seule : aucune modification de présence sans mode édition */
   readOnly?: boolean;
   onClose: () => void;
-  onUpdate: (studentId: string, subjectId: string, isAbsent: boolean) => void;
+  onUpdate: (studentId: string, subjectId: string, isAbsent: boolean, absenceType: string | null) => void;
   onAllPresent: (studentId: string) => void;
   onAllAbsent: (studentId: string) => void;
+  /** ⭐ 2026-12-10 — Cas de maladie : tout malade (M sur toutes les matières) */
+  onAllSick: (studentId: string) => void;
 }) {
   const isEN = language === 'EN';
-  const absentCount = subjects.filter((s) => student.scores[s.id]?.isAbsent).length;
-  const presentCount = subjects.length - absentCount;
+  // ⭐ 2026-12-10 — Cas de maladie : comptage séparé absent / malade / présent
+  const sickCount = subjects.filter((s) => student.scores[s.id]?.isAbsent && student.scores[s.id]?.absenceType === 'SICK').length;
+  const absentCount = subjects.filter((s) => student.scores[s.id]?.isAbsent && student.scores[s.id]?.absenceType !== 'SICK').length;
+  const presentCount = subjects.length - sickCount - absentCount;
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" onClick={onClose}>
@@ -2332,6 +2551,11 @@ function PresenceModal({
               <span className="w-3 h-3 rounded-full bg-red-500"></span>
               {absentCount} {isEN ? 'absent' : 'absent' + (absentCount > 1 ? 's' : '')}
             </span>
+            {/* ⭐ 2026-12-10 — Cas de maladie : compteur malade (M) */}
+            <span className="flex items-center gap-1">
+              <span className="w-3 h-3 rounded-full bg-violet-500"></span>
+              {sickCount} {isEN ? 'sick' : 'malade' + (sickCount > 1 ? 's' : '')}
+            </span>
             <span className="text-gray-400">/ {subjects.length} {isEN ? 'subjects' : 'matière' + (subjects.length > 1 ? 's' : '')}</span>
           </div>
           <div className="flex gap-2">
@@ -2349,27 +2573,46 @@ function PresenceModal({
             >
               {isEN ? 'All Absent' : 'Tout absent'}
             </button>
+            {/* ⭐ 2026-12-10 — Cas de maladie : tout malade */}
+            <button
+              onClick={() => onAllSick(student.studentId)}
+              disabled={readOnly}
+              className="px-3 py-1.5 text-xs font-semibold text-violet-700 bg-violet-50 hover:bg-violet-100 border border-violet-200 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {isEN ? 'All Sick' : 'Tout malade'}
+            </button>
           </div>
         </div>
         <div className="flex-1 overflow-y-auto p-4 space-y-2">
           {subjects.map((subject) => {
             const score = student.scores[subject.id];
             const isAbsent = score?.isAbsent ?? false;
+            // ⭐ 2026-12-10 — Cas de maladie : M par matière (violet) —
+            //    la ligne de l'élève affiche « MALADE » pour ces matières.
+            const isSick = isAbsent && score?.absenceType === 'SICK';
             return (
               <div
                 key={subject.id}
                 className={cn(
                   'flex items-center justify-between p-3 rounded-xl border transition-colors',
-                  isAbsent ? 'bg-red-50 border-red-200' : 'bg-emerald-50 border-emerald-200'
+                  isSick ? 'bg-violet-50 border-violet-200' : isAbsent ? 'bg-red-50 border-red-200' : 'bg-emerald-50 border-emerald-200'
                 )}
               >
                 <div className="flex items-center gap-3">
-                  <BookOpen className={cn('w-4 h-4', isAbsent ? 'text-red-400' : 'text-emerald-500')} />
-                  <span className="text-sm font-medium text-gray-900">{subject.name}</span>
+                  <BookOpen className={cn('w-4 h-4', isSick ? 'text-violet-400' : isAbsent ? 'text-red-400' : 'text-emerald-500')} />
+                  <div>
+                    <span className="text-sm font-medium text-gray-900">{subject.name}</span>
+                    {isSick && (
+                      <span className="ml-2 text-[10px] font-black uppercase tracking-wide text-violet-600">{isEN ? 'SICK' : 'MALADE'}</span>
+                    )}
+                    {isAbsent && !isSick && (
+                      <span className="ml-2 text-[10px] font-black uppercase tracking-wide text-red-500">{isEN ? 'ABSENT' : 'ABSENT'}</span>
+                    )}
+                  </div>
                 </div>
                 <div className="flex gap-1">
                   <button
-                    onClick={() => onUpdate(student.studentId, subject.id, false)}
+                    onClick={() => onUpdate(student.studentId, subject.id, false, null)}
                     disabled={readOnly}
                     className={cn(
                       'px-3 py-1.5 rounded-lg text-xs font-bold transition',
@@ -2379,15 +2622,26 @@ function PresenceModal({
                   title={isEN ? 'Present' : 'Présent'}
                   >P</button>
                   <button
-                    onClick={() => onUpdate(student.studentId, subject.id, true)}
+                    onClick={() => onUpdate(student.studentId, subject.id, true, 'ABSENT')}
                     disabled={readOnly}
                     className={cn(
                       'px-3 py-1.5 rounded-lg text-xs font-bold transition',
-                      isAbsent ? 'bg-red-600 text-white shadow-sm' : 'bg-gray-100 text-gray-500 hover:bg-red-100',
+                      isAbsent && !isSick ? 'bg-red-600 text-white shadow-sm' : 'bg-gray-100 text-gray-500 hover:bg-red-100',
                       readOnly && 'opacity-40 cursor-not-allowed'
                     )}
                   title={isEN ? 'Absent' : 'Absent'}
                   >A</button>
+                  {/* ⭐ 2026-12-10 — Cas de maladie : M = malade (absence pour raison de santé) */}
+                  <button
+                    onClick={() => onUpdate(student.studentId, subject.id, true, 'SICK')}
+                    disabled={readOnly}
+                    className={cn(
+                      'px-3 py-1.5 rounded-lg text-xs font-bold transition',
+                      isSick ? 'bg-violet-600 text-white shadow-sm' : 'bg-gray-100 text-gray-500 hover:bg-violet-100',
+                      readOnly && 'opacity-40 cursor-not-allowed'
+                    )}
+                  title={isEN ? 'Sick' : 'Malade'}
+                  >M</button>
                 </div>
               </div>
             );

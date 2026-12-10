@@ -46,8 +46,10 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   bool _gradesLoading = false;
   bool _saving = false;
   bool _submitting = false;
-  /// Modifications locales : studentId → (score, absent)
-  final Map<String, ({num? score, bool absent})> _edits = <String, ({num? score, bool absent})>{};
+  /// Modifications locales : studentId → (score, absent, absenceType)
+  /// ⭐ 2026-12-10 — Cas de maladie : absenceType 'ABSENT'/'SICK' (miroir web).
+  final Map<String, ({num? score, bool absent, String? absenceType})> _edits =
+      <String, ({num? score, bool absent, String? absenceType})>{};
   /// Contrôleurs de saisie par élève (créés au chargement, disposés au reset —
   /// évite la recréation à chaque rebuild qui ferait perdre la saisie en cours).
   final Map<String, TextEditingController> _scoreCtrls = <String, TextEditingController>{};
@@ -157,11 +159,15 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
     final ExamEvaluation? ev = _selectedEval;
     if (ev == null || _edits.isEmpty || _repo == null) return;
     setState(() => _saving = true);
+    // ⭐ 2026-12-10 — Cas de maladie : isAbsent=true pour ABSENT et SICK,
+    // absenceType distingue les deux (mêmes règles que le web / backend).
     final List<Map<String, dynamic>> payload = _edits.entries
-        .map((MapEntry<String, ({num? score, bool absent})> e) => <String, dynamic>{
+        .map((MapEntry<String, ({num? score, bool absent, String? absenceType})> e) =>
+            <String, dynamic>{
               'studentId': e.key,
               'score': e.value.absent ? null : e.value.score,
               'isAbsent': e.value.absent,
+              'absenceType': e.value.absent ? (e.value.absenceType ?? 'ABSENT') : null,
             })
         .toList();
     final bool ok = await _repo!.saveGrades(ev.id, payload);
@@ -232,7 +238,11 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
     final String cleaned = raw.trim().replaceAll(',', '.');
     if (cleaned.isEmpty) {
       setState(() {
-        _edits[row.studentId] = (score: null, absent: _edits[row.studentId]?.absent ?? row.isAbsent);
+        _edits[row.studentId] = (
+          score: null,
+          absent: _edits[row.studentId]?.absent ?? row.isAbsent,
+          absenceType: _edits[row.studentId]?.absenceType ?? row.absenceType,
+        );
       });
       return;
     }
@@ -241,15 +251,49 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
     // Clamp au barème — comme la validation web.
     final num clamped = v > max ? max : (v < 0 ? 0 : v);
     setState(() {
-      _edits[row.studentId] = (score: clamped, absent: false);
+      _edits[row.studentId] = (score: clamped, absent: false, absenceType: null);
     });
   }
 
-  void _toggleAbsent(GradeRow row) {
-    final bool absent = !(_edits[row.studentId]?.absent ?? row.isAbsent);
+  /// Statut de présence courant d'un élève (édition locale sinon données
+  /// chargées) — 'PRESENT' · 'ABSENT' · 'SICK' (malade).
+  String _statusOf(GradeRow row) {
+    final edit = _edits[row.studentId];
+    if (edit != null) {
+      if (edit.absent && edit.absenceType == 'SICK') return 'SICK';
+      if (edit.absent) return 'ABSENT';
+      return 'PRESENT';
+    }
+    if (row.isAbsent) return row.absenceType == 'SICK' ? 'SICK' : 'ABSENT';
+    return 'PRESENT';
+  }
+
+  /// ⭐ 2026-12-10 — Cas de maladie : bascule du statut d'un élève.
+  /// Re-cliquer le même statut remet à Présent ; 'SICK' = malade (M).
+  void _toggleStatus(GradeRow row, String target) {
+    final String current = _statusOf(row);
+    final bool backToPresent = current == target;
+    final num? restoredScore =
+        backToPresent ? (_edits[row.studentId]?.score ?? row.score) : null;
     setState(() {
-      _edits[row.studentId] = (score: absent ? null : (_edits[row.studentId]?.score ?? row.score), absent: absent);
+      _edits[row.studentId] = (
+        score: restoredScore,
+        absent: !backToPresent,
+        absenceType: backToPresent ? null : target,
+      );
     });
+    // Synchronise le champ de saisie (démonté quand absent/malade, remonté
+    // sinon) : vidage à l'absence/maladie, réaffichage de la note restaurée
+    // au retour — évite d'afficher une ancienne frappe non persistée.
+    final TextEditingController? ctrl = _scoreCtrls[row.studentId];
+    if (ctrl != null) {
+      final String text = (backToPresent && restoredScore != null)
+          ? (restoredScore % 1 == 0
+              ? restoredScore.toInt().toString()
+              : restoredScore.toString())
+          : '';
+      if (ctrl.text != text) ctrl.text = text;
+    }
   }
 
   @override
@@ -466,9 +510,9 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
         itemCount: _grades.length,
         itemBuilder: (BuildContext context, int i) {
           final GradeRow row = _grades[i];
-          final ({num? score, bool absent})? edit = _edits[row.studentId];
+          final ({num? score, bool absent, String? absenceType})? edit = _edits[row.studentId];
           final num? score = edit?.score ?? row.score;
-          final bool absent = edit?.absent ?? row.isAbsent;
+          final String status = _statusOf(row);
           final TextEditingController ctrl = _scoreCtrls[row.studentId] ??
               (_scoreCtrls[row.studentId] = TextEditingController());
           return _GradeInputRow(
@@ -476,11 +520,12 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
             matricule: row.matricule,
             controller: ctrl,
             score: score,
-            absent: absent,
+            status: status,
             maxScore: maxScore,
             changed: edit != null,
             onScore: (String raw) => _editScore(row, raw, maxScore),
-            onAbsent: () => _toggleAbsent(row),
+            onToggleAbsent: () => _toggleStatus(row, 'ABSENT'),
+            onToggleSick: () => _toggleStatus(row, 'SICK'),
           );
         },
       ),
@@ -489,7 +534,11 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Rangée de saisie — élève + champ note + bascule Absent.
+// Rangée de saisie — élève + champ note + bascules Absent / Malade.
+// ⭐ 2026-12-10 — Cas de maladie (miroir web) :
+//   · M = malade (absence pour raison de santé) — bandeau « MALADE » écrit
+//     sur toute la ligne de l'élève, teinte violette.
+//   · A = absent — bandeau « ABSENT » sur toute la ligne, teinte rouge.
 // ─────────────────────────────────────────────────────────────────────────────
 class _GradeInputRow extends StatelessWidget {
   const _GradeInputRow({
@@ -497,29 +546,36 @@ class _GradeInputRow extends StatelessWidget {
     required this.matricule,
     required this.controller,
     required this.score,
-    required this.absent,
+    required this.status,
     required this.maxScore,
     required this.changed,
     required this.onScore,
-    required this.onAbsent,
+    required this.onToggleAbsent,
+    required this.onToggleSick,
   });
 
   final String name;
   final String? matricule;
   final TextEditingController controller;
   final num? score;
-  final bool absent;
+  /// 'PRESENT' · 'ABSENT' · 'SICK' (malade)
+  final String status;
   final num maxScore;
   final bool changed;
   final ValueChanged<String> onScore;
-  final VoidCallback onAbsent;
+  final VoidCallback onToggleAbsent;
+  final VoidCallback onToggleSick;
+
+  bool get _isAbsent => status == 'ABSENT';
+  bool get _isSick => status == 'SICK';
+  bool get _isAway => _isAbsent || _isSick;
 
   @override
   Widget build(BuildContext context) {
     // Valeur affichée initialisée UNE FOIS (contrôleur vivant dans l'état
     // parent) — jamais réécrite pendant la saisie pour ne pas écraser ce que
     // l'utilisateur tape ; la valeur clampée est fixée à l'enregistrement.
-    final String expected = absent
+    final String expected = _isAway
         ? ''
         : (score == null ? '' : (score! % 1 == 0 ? score!.toInt().toString() : score!.toString()));
     if (controller.text.isEmpty) controller.text = expected;
@@ -527,93 +583,163 @@ class _GradeInputRow extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: changed ? const Color(0xFFEFF6FF) : Colors.white,
+        color: changed
+            ? const Color(0xFFEFF6FF)
+            : _isSick
+                ? const Color(0xFFF5F3FF) // violet-50 — malade
+                : _isAbsent
+                    ? const Color(0xFFFFF1F2) // rose-50 — absent
+                    : Colors.white,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: changed ? HelmPalette.blue500.withValues(alpha: 0.5) : HelmPalette.borderLight,
+          color: changed
+              ? HelmPalette.blue500.withValues(alpha: 0.5)
+              : _isSick
+                  ? const Color(0xFFDDD6FE)
+                  : _isAbsent
+                      ? const Color(0xFFFECDD3)
+                      : HelmPalette.borderLight,
         ),
       ),
-      child: Row(
+      child: Column(
         children: <Widget>[
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  name,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: absent ? HelmPalette.graphite500 : HelmPalette.graphite900,
-                    decoration: absent ? TextDecoration.lineThrough : null,
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      name,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: _isAway ? HelmPalette.graphite500 : HelmPalette.graphite900,
+                        decoration: _isAway ? TextDecoration.lineThrough : null,
+                      ),
+                    ),
+                    if (matricule != null && matricule!.isNotEmpty)
+                      Text(
+                        matricule!,
+                        style: const TextStyle(fontSize: 9.5, color: HelmPalette.graphite500),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (!_isAway) ...<Widget>[
+                SizedBox(
+                  width: 76,
+                  child: TextField(
+                    controller: controller,
+                    enabled: true,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: false),
+                    inputFormatters: <TextInputFormatter>[
+                      FilteringTextInputFormatter.allow(RegExp(r'^\d{0,3}[.,]?\d{0,2}')),
+                    ],
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: HelmPalette.navy900,
+                    ),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: '--',
+                      suffixText: '/${maxScore % 1 == 0 ? maxScore.toInt() : maxScore}',
+                      suffixStyle: const TextStyle(fontSize: 9, color: HelmPalette.graphite500),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+                    ),
+                    onChanged: onScore,
                   ),
                 ),
-                if (matricule != null && matricule!.isNotEmpty)
-                  Text(
-                    matricule!,
-                    style: const TextStyle(fontSize: 9.5, color: HelmPalette.graphite500),
-                  ),
+                const SizedBox(width: 8),
               ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          SizedBox(
-            width: 76,
-            child: TextField(
-              controller: controller,
-              enabled: !absent,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true, signed: false),
-              inputFormatters: <TextInputFormatter>[
-                FilteringTextInputFormatter.allow(RegExp(r'^\d{0,3}[.,]?\d{0,2}')),
-              ],
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w800,
-                color: absent ? HelmPalette.graphite500 : HelmPalette.navy900,
-              ),
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: '--',
-                suffixText: '/${maxScore % 1 == 0 ? maxScore.toInt() : maxScore}',
-                suffixStyle: const TextStyle(fontSize: 9, color: HelmPalette.graphite500),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-              ),
-              onChanged: onScore,
-            ),
-          ),
-          const SizedBox(width: 8),
-          InkWell(
-            onTap: onAbsent,
-            borderRadius: BorderRadius.circular(9),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
-              decoration: BoxDecoration(
-                color: absent ? const Color(0xFFFFE4E6) : Colors.transparent,
+              // ── Bascule Absent (A) ──
+              InkWell(
+                onTap: onToggleAbsent,
                 borderRadius: BorderRadius.circular(9),
-                border: Border.all(
-                  color: absent ? const Color(0xFFFECDD3) : HelmPalette.borderInput,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: _isAbsent ? const Color(0xFFFFE4E6) : Colors.transparent,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                      color: _isAbsent ? const Color(0xFFFECDD3) : HelmPalette.borderInput,
+                    ),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(
+                        _isAbsent ? Icons.check_box : Icons.check_box_outline_blank,
+                        size: 14,
+                        color: _isAbsent ? const Color(0xFF9F1239) : HelmPalette.graphite500,
+                      ),
+                      const SizedBox(width: 4),
+                      const Text(
+                        'Absent',
+                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              child: Row(
-                children: <Widget>[
-                  Icon(
-                    absent ? Icons.check_box : Icons.check_box_outline_blank,
-                    size: 14,
-                    color: absent ? const Color(0xFF9F1239) : HelmPalette.graphite500,
+              const SizedBox(width: 6),
+              // ── ⭐ 2026-12-10 — Bascule Malade (M) — cas de maladie ──
+              InkWell(
+                onTap: onToggleSick,
+                borderRadius: BorderRadius.circular(9),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: _isSick ? const Color(0xFFEDE9FE) : Colors.transparent,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                      color: _isSick ? const Color(0xFFC4B5FD) : HelmPalette.borderInput,
+                    ),
                   ),
-                  const SizedBox(width: 4),
-                  const Text(
-                    'Absent',
-                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(
+                        _isSick ? Icons.check_box : Icons.check_box_outline_blank,
+                        size: 14,
+                        color: _isSick ? const Color(0xFF6D28D9) : HelmPalette.graphite500,
+                      ),
+                      const SizedBox(width: 4),
+                      const Text(
+                        'Malade',
+                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
+                      ),
+                    ],
                   ),
-                ],
+                ),
+              ),
+            ],
+          ),
+          // ⭐ Bandeau sur TOUTE la ligne de l'élève : « MALADE » / « ABSENT »
+          if (_isAway) ...<Widget>[
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 7),
+              decoration: BoxDecoration(
+                color: _isSick ? const Color(0xFF7C3AED) : const Color(0xFFB91C1C),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                _isSick ? 'MALADE' : 'ABSENT',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 2.2,
+                  color: Colors.white.withValues(alpha: 0.96),
+                ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );

@@ -182,33 +182,49 @@ class ApiClient {
     }
 
     // 2) 401 → refresh single-flight puis relance.
+    //    ⭐ 2026-12-10 — SESSION TOUJOURS OUVERTE (consigne direction : la
+    //    déconnexion doit être un geste VOLONTAIRE, jamais automatique) :
+    //    – garde anti-boucle : chaque requête ne peut être relancée après
+    //      refresh qu'UNE seule fois (extra.ahRetried) — avant, un 401
+    //      persistant déclenchait refresh → relance → 401 → refresh… sans fin ;
+    //    – purge locale UNIQUEMENT sur un refus d'authentification explicite
+    //      du serveur (401/403 du refresh, ou absence de refresh token). Une
+    //      erreur 5xx/429 (déploiement Railway en cours, rate limit) ou une
+    //      panne réseau PENDANT le refresh conserve la session locale : le
+    //      prochain appel re-tentera le refresh et l'utilisateur reste
+    //      connecté — comme WhatsApp.
     final int? status = err.response?.statusCode;
     final String path = opts.path;
     final bool isAuthCall =
         path.contains(ApiConstants.refresh) || path.contains(ApiConstants.login);
+    final bool alreadyRetried = opts.extra['ahRetried'] == true;
 
-    if (status == 401 && !isAuthCall) {
+    if (status == 401 && !isAuthCall && !alreadyRetried) {
       try {
         final String? newAccess = await _ensureRefreshed();
         if (newAccess != null && newAccess.isNotEmpty) {
           opts.headers['Authorization'] = 'Bearer $newAccess';
+          opts.extra['ahRetried'] = true;
           final Response<dynamic> response = await _dio.fetch<dynamic>(opts);
           return handler.resolve(response);
         }
-        // Refresh appliqué mais refus serveur → session expirée.
+        // Aucun refresh token stocké → il n'y a plus de session du tout.
         await _store.clearSession();
         onSessionExpired?.call();
       } on DioException catch (refreshErr) {
-        if (refreshErr.response != null) {
-          // Vrai refus du serveur (refresh invalide) → session expirée.
+        final int? refreshStatus = refreshErr.response?.statusCode;
+        if (refreshStatus == 401 || refreshStatus == 403) {
+          // Refus explicite du serveur (refresh expiré/révoqué) → session
+          // réellement terminée.
           await _store.clearSession();
           onSessionExpired?.call();
         }
-        // Sinon : panne réseau pendant le refresh → la session locale est
-        // CONSERVÉE (pas de déconnexion intempestive en mode hors ligne).
+        // Sinon (réseau, 5xx, 429…) : la session locale est CONSERVÉE —
+        // aucune déconnexion automatique. L'erreur d'origine continue
+        // (l'écran affiche son message, le mode hors ligne prend le relais).
       } catch (_) {
-        await _store.clearSession();
-        onSessionExpired?.call();
+        // Incident local inattendu pendant le refresh : on ne purge PAS —
+        // la déconnexion reste un geste volontaire.
       }
     }
     handler.next(err);
@@ -332,9 +348,17 @@ class ApiClient {
 
   /// Reprise de session à froid : tente un refresh immédiat.
   ///  • `valid`        → session rafraîchie avec succès ;
-  ///  • `offline-kept` → réseau indisponible : la session locale est
-  ///    CONSERVÉE (lecture depuis le cache, écritures en outbox) ;
-  ///  • `invalid`      → session définitivement expirée / purgée.
+  ///  • `offline-kept` → réseau indisponible OU panne serveur temporaire :
+  ///    la session locale est CONSERVÉE (lecture depuis le cache, écritures
+  ///    en outbox, refresh re-tenté au prochain appel) ;
+  ///  • `invalid`      → refus explicite du serveur (401/403) : session
+  ///    définitivement terminée — déconnexion volontaire ou révocation.
+  ///
+  /// ⭐ 2026-12-10 — JAMAIS de déconnexion automatique (consigne direction :
+  /// « comme WhatsApp, l'utilisateur retrouve son espace à chaque retour »).
+  /// Avant, TOUTE erreur du refresh (502/503 pendant un déploiement, 429 rate
+  /// limit, timeout DNS…) purgeait la session → l'utilisateur devait
+  /// repasser par sélection école → portail → login à chaque démarrage.
   Future<String> resumeSession() async {
     final String? refresh = await _store.readRefreshToken();
     if (refresh == null || refresh.isEmpty) return 'invalid';
@@ -342,16 +366,18 @@ class ApiClient {
       final String? access = await _ensureRefreshed();
       return (access != null && access.isNotEmpty) ? 'valid' : 'invalid';
     } on DioException catch (e) {
-      if (e.response != null) {
-        // Refus réel du serveur → purge.
+      final int? status = e.response?.statusCode;
+      if (status == 401 || status == 403) {
+        // Refus explicite du serveur → purge définitive.
         await _store.clearSession();
         return 'invalid';
       }
-      // Panne réseau → on garde la session locale (mode hors ligne).
+      // Réseau absent, 5xx (déploiement en cours), 429… → session gardée.
       return 'offline-kept';
     } catch (_) {
-      await _store.clearSession();
-      return 'invalid';
+      // Incident local (parse, storage…) : on ne purge PAS — le prochain
+      // appel re-tentera le refresh.
+      return 'offline-kept';
     }
   }
 }

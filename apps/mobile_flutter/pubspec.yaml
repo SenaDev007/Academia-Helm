@@ -4,7 +4,8 @@ publish_to: "none"
 version: 1.0.17+24
 
 environment:
-  sdk: ">=3.4.0 <4.0.0"
+  # pdf 3.13.x exige Dart ≥ 3.12 (chaîne image 4.13 / archive 4.7).
+  sdk: ">=3.12.0 <4.0.0"
 
 dependencies:
   flutter:
@@ -41,13 +42,19 @@ dependencies:
   # ─ Génération de documents côté client (exports sans endpoint backend :
   #    certificat de scolarité, fiche de transfert, Excel finance, liste du
   #    personnel RH — miroir des exports jsPDF / ExcelJS du web) ─
-  pdf: ^3.11.1
+  #    ⚠️ pdf ≥ 3.13 et xlsio ≥ 35 sont requis pour déverrouiller
+  #    archive ≥ 4.4 / image ≥ 4.11.1 (image 4.11.0 + archive 4.0.x =
+  #    « decodeLazy isn't defined for ZLibDecoder » à la compilation).
+  pdf: ^3.13.1
   printing: ^5.13.3
-  syncfusion_flutter_xlsio: ^28.1.33
+  syncfusion_flutter_xlsio: ^35.2.17
 
   # ─ UI ─
-  google_fonts: ^6.2.1
-  intl: ^0.19.0
+  # ⚠️ ≥ 6.3.2 obligatoire : les versions ≤ 6.3.1 cassent la compilation sur
+  # Dart ≥ 3.9 (« Constant evaluation error … FontWeight does not have a
+  # primitive operator '==' » dans google_fonts_variant.dart).
+  google_fonts: ^6.3.3
+  intl: ^0.20.3
   shimmer: ^3.0.0
 
   cupertino_icons: ^1.0.8

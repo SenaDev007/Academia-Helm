@@ -5,11 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/auth/auth_controller.dart';
+import 'core/auth/deep_link_service.dart';
 import 'core/auth/role_portal_map.dart';
 import 'core/offline/offline_controller.dart';
 import 'core/theme/helm_motion.dart';
 import 'core/theme/helm_theme.dart';
 import 'features/auth/forgot_password_screen.dart';
+import 'features/auth/google_otp_screen.dart';
 import 'features/auth/login_screen.dart';
 import 'features/auth/two_factor_screen.dart';
 import 'features/parent/parent_shell.dart';
@@ -50,7 +52,7 @@ const Duration kMinSplashDuration = Duration(milliseconds: 3500);
 
 final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
   final _AuthListenable listenable = _AuthListenable(ref);
-  return GoRouter(
+  final GoRouter router = GoRouter(
     initialLocation: '/',
     refreshListenable: listenable,
     redirect: (BuildContext context, GoRouterState state) {
@@ -64,6 +66,7 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
         '/login',
         '/two-factor',
         '/forgot-password',
+        '/google-otp',
         '/pre-inscription',
       };
 
@@ -76,6 +79,16 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
         return loc == '/' ? null : '/';
       }
       if (auth.status == AuthStatus.unauthenticated) {
+        // ⭐ Flow « Continuer avec Google » : le deep link
+        //    academiahelm://google-callback a alimenté l'état (pending token
+        //    OU erreur du callback) → l'écran OTP Google est PRIORITAIRE,
+        //    quelle que soit la route demandée (y compris cold start où le
+        //    deep link a lancé l'app pendant le splash).
+        final bool googlePending = auth.googlePendingToken != null ||
+            ((auth.googlePendingError ?? '').isNotEmpty);
+        if (googlePending) {
+          return loc == '/google-otp' ? null : '/google-otp';
+        }
         // ⭐ FIX « spinner infini » : le splash (/) n'est qu'un écran
         //    transitoire. Dès que la session est résolue (absente ou expirée),
         //    on laisse la place à la SÉLECTION DE L'ÉCOLE (étape 1 du flux
@@ -132,6 +145,12 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
             HelmMotion.fadeSlidePage(const ForgotPasswordScreen()),
       ),
       GoRoute(
+        path: '/google-otp',
+        name: 'google-otp',
+        pageBuilder: (_, GoRouterState state) =>
+            HelmMotion.fadeSlidePage(const GoogleOtpScreen()),
+      ),
+      GoRoute(
         path: '/pre-inscription',
         name: 'pre-inscription',
         pageBuilder: (_, GoRouterState state) =>
@@ -169,6 +188,20 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
       ),
     ],
   );
+
+  // ⭐ 2026-12-10 — DEEP LINK « Continuer avec Google » (portail École) :
+  //    le navigateur système rend la main à l'app via
+  //    academiahelm://google-callback?otp_pending=1&email&token&tenant&cv.
+  //    On parse l'URL dans l'état d'authentification ; la NAVIGATION vers
+  //    /google-otp est assurée par la redirection du routeur (branche
+  //    googlePending) — elle fonctionne donc aussi en cold start, quand le
+  //    deep link a lancé l'app pendant le splash.
+  DeepLinkService.instance.start();
+  DeepLinkService.instance.stream.listen((String url) {
+    ref.read(authControllerProvider.notifier).handleGoogleDeepLink(url);
+  });
+
+  return router;
 });
 
 /// Racine de l'application — Material 3, thème adapté au tenant.

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/auth/auth_controller.dart';
 import '../../core/constants/api_constants.dart';
@@ -8,6 +9,7 @@ import '../../core/models/models.dart';
 import '../../core/storage/session_store.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
+import '../../shared/widgets/otp_boxes.dart';
 import '../portal/portal_screen.dart';
 
 /// Écran de connexion — transposé de `LoginPage.tsx` (web) :
@@ -26,9 +28,11 @@ class LoginScreen extends ConsumerStatefulWidget {
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   PortalType _tab = PortalType.school;
   bool _loading = false;
+  bool _googleLoading = false;
   bool _obscure = true;
   bool _remember = true;
   String? _error;
+  String? _googleInfo;
 
   PublicSchool? _school;
   final TextEditingController _identifier = TextEditingController();
@@ -113,6 +117,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _googleInfo = null;
     });
 
     final SessionStore store = ref.read(sessionStoreProvider);
@@ -142,6 +147,63 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         setState(() => _error =
             ref.read(authControllerProvider).lastError ?? 'Une erreur est survenue.');
         break;
+    }
+  }
+
+  /// Connexion Google (portail ÉCOLE — même workflow que le web) :
+  /// 1. init (web BFF, state signé mobile) → 2. navigateur système
+  /// (consentement Google) → 3. deep link academiahelm://google-callback
+  /// (géré par AcademiaHelmApp) → 4. écran OTP Google → session SCHOOL.
+  Future<void> _startGoogleFlow() async {
+    final PublicSchool? school = _school;
+    if (school == null ||
+        (school.effectiveSlug.isEmpty && school.id.isEmpty)) {
+      setState(() =>
+          _error = 'Sélectionnez d\'abord votre établissement pour utiliser Google.');
+      return;
+    }
+    setState(() {
+      _googleLoading = true;
+      _error = null;
+      _googleInfo = null;
+    });
+    final String? authUrl = await ref
+        .read(authControllerProvider.notifier)
+        .startGoogleLogin(
+          tenantSlug: school.effectiveSlug.isNotEmpty
+              ? school.effectiveSlug
+              : school.id,
+          schoolName: school.name,
+        );
+    if (!mounted) return;
+    if (authUrl == null) {
+      setState(() {
+        _googleLoading = false;
+        _error = ref.read(authControllerProvider).lastError ??
+            'Connexion Google indisponible. Réessayez.';
+      });
+      return;
+    }
+    try {
+      final bool ok = await launchUrl(
+        Uri.parse(authUrl),
+        mode: LaunchMode.externalApplication,
+      );
+      if (!ok) throw Exception('launch refused');
+      if (!mounted) return;
+      setState(() {
+        _googleLoading = false;
+        _googleInfo =
+            'Terminez la connexion Google dans le navigateur — un code vous '
+            'sera envoyé par email et l\'application reviendra '
+            'automatiquement à l\'étape de vérification.';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _googleLoading = false;
+        _error = 'Impossible d\'ouvrir le navigateur pour la connexion Google.';
+      });
     }
   }
 
@@ -508,6 +570,109 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           loading: _loading,
                           height: 50,
                         ),
+
+                        // ── Connexion Google — portail École uniquement
+                        //    (même règle que le web : bouton visible sur
+                        //    l'onglet École) ──
+                        if (_tab == PortalType.school) ...<Widget>[
+                          const SizedBox(height: 16),
+                          Row(
+                            children: <Widget>[
+                              const Expanded(
+                                child: Divider(
+                                  color: HelmPalette.borderLight,
+                                  thickness: 1,
+                                ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10),
+                                child: Text(
+                                  'ou',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: HelmPalette.graphite500
+                                        .withValues(alpha: 0.8),
+                                  ),
+                                ),
+                              ),
+                              const Expanded(
+                                child: Divider(
+                                  color: HelmPalette.borderLight,
+                                  thickness: 1,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          // Bouton « Continuer avec Google » — identique au
+                          // web : fond blanc, bordure, glyphe G multicolore.
+                          SizedBox(
+                            width: double.infinity,
+                            height: 50,
+                            child: OutlinedButton.icon(
+                              onPressed: _googleLoading ? null : _startGoogleFlow,
+                              icon: _googleLoading
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                          strokeWidth: 2),
+                                    )
+                                  : const GoogleGlyph(size: 19),
+                              label: const Text(
+                                'Continuer avec Google',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: HelmPalette.graphite700,
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                backgroundColor: Colors.white,
+                                side: BorderSide(
+                                  color: HelmPalette.borderInput,
+                                  width: 1.2,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (_googleInfo != null) ...<Widget>[
+                            const SizedBox(height: 12),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(11),
+                              decoration: BoxDecoration(
+                                color: HelmPalette.emerald.withValues(alpha: 0.08),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color:
+                                      HelmPalette.emerald.withValues(alpha: 0.3),
+                                ),
+                              ),
+                              child: Row(
+                                children: <Widget>[
+                                  const Icon(Icons.open_in_browser,
+                                      color: HelmPalette.emeraldDeep, size: 17),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      _googleInfo!,
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: HelmPalette.emeraldDeep,
+                                        height: 1.35,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
                       ],
                     ),
                   ),

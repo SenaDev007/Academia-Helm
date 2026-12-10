@@ -21,6 +21,15 @@ class AuthState {
   final String? twoFactorTempToken;
   final String? lastError;
 
+  // ── Flow « Continuer avec Google » (portail École — même workflow que le
+  //    web : consentement Google dans le navigateur + code OTP par email).
+  //    Ces champs transitent par le deep link academiahelm://google-callback
+  //    posé par le callback web après consentement + envoi de l'OTP.
+  final String? googlePendingToken;
+  final String? googlePendingEmail;
+  final String? googlePendingCv;
+  final String? googlePendingError;
+
   const AuthState({
     required this.status,
     this.user,
@@ -29,6 +38,10 @@ class AuthState {
     this.availableTenants = const <TenantModel>[],
     this.twoFactorTempToken,
     this.lastError,
+    this.googlePendingToken,
+    this.googlePendingEmail,
+    this.googlePendingCv,
+    this.googlePendingError,
   });
 
   const AuthState.unknown() : this(status: AuthStatus.unknown);
@@ -44,6 +57,11 @@ class AuthState {
     String? twoFactorTempToken,
     String? lastError,
     bool clearError = false,
+    String? googlePendingToken,
+    String? googlePendingEmail,
+    String? googlePendingCv,
+    String? googlePendingError,
+    bool clearGooglePending = false,
   }) {
     return AuthState(
       status: status ?? this.status,
@@ -53,6 +71,14 @@ class AuthState {
       availableTenants: availableTenants ?? this.availableTenants,
       twoFactorTempToken: twoFactorTempToken ?? this.twoFactorTempToken,
       lastError: clearError ? null : (lastError ?? this.lastError),
+      googlePendingToken:
+          clearGooglePending ? null : (googlePendingToken ?? this.googlePendingToken),
+      googlePendingEmail:
+          clearGooglePending ? null : (googlePendingEmail ?? this.googlePendingEmail),
+      googlePendingCv:
+          clearGooglePending ? null : (googlePendingCv ?? this.googlePendingCv),
+      googlePendingError:
+          clearGooglePending ? null : (googlePendingError ?? this.googlePendingError),
     );
   }
 }
@@ -179,6 +205,131 @@ class AuthController extends StateNotifier<AuthState> {
   }
 
   // ─────────────────────────────────────────────────────────────────────────
+  // ─── Connexion Google (portail ÉCOLE — exactement le workflow web) ────
+  //   1. startGoogleLogin → POST /api/school-auth/google/init (web BFF,
+  //      state signé pour le flow mobile) → ouverture du navigateur système
+  //      sur l'URL Google OAuth ;
+  //   2. l'utilisateur consent ; le callback web envoie le code OTP par
+  //      email puis redirige (302) vers academiahelm://google-callback
+  //      (deep link intercepté par MainActivity → DeepLinkService) ;
+  //   3. handleGoogleDeepLink parse l'URL et alimente l'état (token + email
+  //      + pending session complète) → écran de saisie OTP ;
+  //   4. verifyGoogleOtp → POST /api/school-auth/verify-otp (pending session
+  //      dans le BODY — pas de cookie navigateur côté app) → le BFF appelle
+  //      /auth/google-login (NestJS) → session SCHOOL complète.
+
+  /// Étape 1 : initialise le flow Google et renvoie l'URL OAuth à ouvrir
+  /// dans le navigateur système (null + lastError en cas d'échec).
+  Future<String?> startGoogleLogin({
+    required String tenantSlug,
+    required String schoolName,
+  }) async {
+    state = state.copyWith(clearError: true, clearGooglePending: true);
+    try {
+      final Response<dynamic> res = await _api.dio.post<dynamic>(
+        '${ApiConstants.webAppBase}${ApiConstants.webApiPrefix}'
+        '/school-auth/google/init',
+        data: <String, dynamic>{
+          'tenantSlug': tenantSlug,
+          'schoolName': schoolName,
+          'platform': 'mobile',
+        },
+      );
+      final Map<String, dynamic> data =
+          res.data is Map<String, dynamic> ? res.data as Map<String, dynamic> : const {};
+      final String? authUrl = data['authUrl']?.toString();
+      if (authUrl == null || authUrl.isEmpty) {
+        state = state.copyWith(
+          lastError:
+              "Impossible d'initialiser la connexion Google. Veuillez réessayer.",
+        );
+        return null;
+      }
+      return authUrl;
+    } on ApiException catch (e) {
+      state = state.copyWith(lastError: e.message);
+      return null;
+    } catch (_) {
+      state = state.copyWith(
+        lastError:
+            'Connexion Google indisponible. Vérifiez votre réseau et réessayez.',
+      );
+      return null;
+    }
+  }
+
+  /// Étape 3 : traite le deep link `academiahelm://google-callback?...`
+  /// renvoyé par le callback web après consentement + envoi de l'OTP.
+  /// Renvoie true si l'écran OTP Google doit être affiché (otp_pending=1
+  /// ou google_error à montrer).
+  bool handleGoogleDeepLink(String url) {
+    final Uri? uri = Uri.tryParse(url);
+    if (uri == null || uri.host != 'google-callback') return false;
+
+    final String? token = uri.queryParameters['token'];
+    final String? email = uri.queryParameters['email'];
+    final String? cv = uri.queryParameters['cv'];
+    final String? error = uri.queryParameters['google_error'];
+
+    if (error != null && error.isNotEmpty) {
+      state = state.copyWith(googlePendingError: error);
+      return true;
+    }
+    if (uri.queryParameters['otp_pending'] == '1' &&
+        token != null &&
+        token.isNotEmpty &&
+        email != null &&
+        email.isNotEmpty) {
+      state = state.copyWith(
+        googlePendingToken: token,
+        googlePendingEmail: email,
+        googlePendingCv: cv,
+        googlePendingError: null,
+        clearError: true,
+      );
+      return true;
+    }
+    return false;
+  }
+
+  /// Étape 4 : vérifie le code OTP Google et ouvre la session SCHOOL.
+  Future<LoginOutcome> verifyGoogleOtp(String code) async {
+    final String? pendingToken = state.googlePendingToken;
+    final String? cv = state.googlePendingCv;
+    if (pendingToken == null || pendingToken.isEmpty) {
+      return LoginOutcome.failure;
+    }
+    try {
+      final Response<dynamic> res = await _api.dio.post<dynamic>(
+        '${ApiConstants.webAppBase}${ApiConstants.webApiPrefix}'
+        '/school-auth/verify-otp',
+        data: <String, dynamic>{
+          'pendingToken': pendingToken,
+          'otp': code.trim(),
+          if (cv != null && cv.isNotEmpty) 'cookieValue': cv,
+        },
+      );
+      final Map<String, dynamic> data =
+          res.data is Map<String, dynamic> ? res.data as Map<String, dynamic> : const {};
+      await _applyLoginResponse(data, portalType: 'SCHOOL');
+      state = state.copyWith(clearGooglePending: true);
+      return LoginOutcome.success;
+    } on ApiException catch (e) {
+      state = state.copyWith(lastError: e.message);
+      return LoginOutcome.failure;
+    } catch (_) {
+      state = state.copyWith(
+        lastError: 'Connexion au serveur impossible. Réessayez.',
+      );
+      return LoginOutcome.failure;
+    }
+  }
+
+  /// Annule le flow Google en cours (retour au formulaire classique).
+  void cancelGoogleFlow() {
+    state = state.copyWith(clearGooglePending: true, clearError: true);
+  }
+
   // Multi-écoles (promoteur)
   // ─────────────────────────────────────────────────────────────────────────
   Future<void> loadAvailableTenants() async {

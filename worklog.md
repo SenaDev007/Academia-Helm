@@ -17140,3 +17140,31 @@ Stage Summary:
 - Leçon : la page « attendait » un réseau parfait ET un reset d'état qui
   n'existait pas — d'où « en boucle sans cesse » quelle que soit la qualité
   du réseau ou du backend.
+
+---
+Task ID: 246-fix-compile-record-absencetype (mobile)
+Agent: main
+Date: 2026-12-12
+Task: Le promoteur reconstruit l'APK 1.0.27+34 (après le fix racine école,
+session 245) — échec de compilation : teacher_exams_screen.dart:743 assigne
+un record à 4 champs (String? absenceType, bool absent, String? qualitative,
+num? score) à une variable locale annotée avec le record à 3 champs (sans
+absenceType) ; ligne 756, cell.absenceType résout donc pas.
+
+Work Log:
+1. Cause : annotation locale `final ({num? score, String? qualitative,
+   bool absent})? cell` en retard d'un champ sur la refonte absenceType
+   (ABSENT/SICK, parité web) — la carte de classe _GradeRow.scores (L975) et
+   tous les littéraux (L671, 1073, 1085, 1179-1191) étaient déjà à 4 champs.
+2. Fix : annotation locale alignée sur 4 champs (+ String? absenceType) —
+   cell.absenceType (L756) résout de nouveau.
+3. Vérifications : grep `String? qualitative, bool absent})` sur tout lib/ =
+   0 occurrence restante ; tous les autres records annotés de l'app sont des
+   formes sans rapport (compilaient déjà dans le build réussi 84668d10f) ;
+   la compilation kernel Flutter est globale et n'avait signalé QUE ces 2
+   erreurs → aucun autre point de cassure attendu.
+
+Stage Summary:
+- teacher_exams_screen.dart : 1 annotation corrigée — l'envoi de notes
+  (bulk save, isAbsent + absenceType ABSENT/SICK) compile de nouveau.
+- APK 1.0.27+34 à reconstruire (le fix école de la session 245 est inclus).

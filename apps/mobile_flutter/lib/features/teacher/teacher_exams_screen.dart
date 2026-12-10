@@ -739,7 +739,8 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
         if (subjectId == null) continue;
         final List<Map<String, dynamic>> grades = <Map<String, dynamic>>[];
         for (final _GradeRow row in _rows) {
-          final ({num? score, String? qualitative, bool absent})? cell =
+          final ({num? score, String? qualitative, bool absent,
+                  String? absenceType})? cell =
               row.scores[subjectId];
           if (cell == null) continue;
           if (cell.score == null && cell.qualitative == null && !cell.absent) {

@@ -460,11 +460,6 @@ function ExamLayoutInner({ children }: { children: React.ReactNode }) {
     setStep('level');
   };
 
-  // === Étape 1 : Sélection du niveau (langue déduite) ===
-  if (step === 'level') {
-    return <LevelSelector onSelect={handleLevelSelect} />;
-  }
-
   // === Contenu du module avec scope bar (langue dérivée du niveau) ===
   const levelLabel = (availableLevels || []).find((l: any) =>
     (l.code || '').toUpperCase() === levelCode
@@ -476,10 +471,24 @@ function ExamLayoutInner({ children }: { children: React.ReactNode }) {
   //    à chaque re-rendu du layout (ex. mise à jour de availableLevels par
   //    React Query / refresh du token) → re-création des callbacks → re-fetch
   //    → tableau remplacé par le loader → CLIGNOTEMENT à fréquence régulière.
+  //
+  // ⭐ FIX ERREUR REACT #310 (2026-12-10) — le useMemo DOIT être appelé AVANT
+  //    le return anticipé `if (step === 'level')`. Avant : au rendu initial
+  //    (sélecteur de niveau) le composant appelait 10 hooks puis retournait
+  //    tôt — le useMemo (11e hook) n'était JAMAIS exécuté ; à la sélection
+  //    d'un niveau (step → 'content') le même composant appelait soudain un
+  //    hook de plus → « Rendered more hooks than during the previous render
+  //    (error #310) » → crash « Erreur du module » au module Examens.
+  //    Règle : TOUS les hooks précèdent tout return anticipé.
   const examScopeValue = useMemo<ExamScope>(
     () => ({ levelCode, language: derivedLang, levelLabel }),
     [levelCode, derivedLang, levelLabel],
   );
+
+  // === Étape 1 : Sélection du niveau (langue déduite) ===
+  if (step === 'level') {
+    return <LevelSelector onSelect={handleLevelSelect} />;
+  }
 
   return (
     <ExamScopeContext.Provider value={examScopeValue}>

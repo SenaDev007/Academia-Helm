@@ -16579,3 +16579,32 @@ Commit 0f0bff494 → a36a83566. Mobile 1.0.20+27 / web 1.0.98 / API 1.0.100.
   state falsifié → rejet HMAC ; callback code invalide → 302 deep link
   google_error ; (le test OTP réel exige un consentement Google sur device).
 - Cible APK : versionCode auto (git rev-list), versionName CALVER 2026.12.N.
+
+## 237 — 2026-12-10 — FIX ERREUR REACT #310 module examen (web 1.0.99)
+
+### Symptôme (rapporté en production, minified)
+- Module examen → « Erreur du module. Une erreur s'est produite dans ce module.
+  Les autres modules restent accessibles. » Détail : Minified React error #310
+  (= « Rendered more hooks than during the previous render »).
+
+### Cause racine (layout.tsx du module examen — apps/web-app/src/app/app/exams/layout.tsx)
+- Le commit b1bea2278 (fix clignotement 2026-12-10) a ajouté un `useMemo`
+  pour mémoïser `examScopeValue` (contexte useExamScope) APRÈS le return
+  anticipé `if (step === 'level') return <LevelSelector/>` dans ExamLayoutInner.
+- Rendu initial (sélecteur de niveau) : 10 hooks appelés puis return tôt →
+  le useMemo (11e hook) n'était JAMAIS exécuté. À la sélection d'un niveau
+  (step → 'content'), le MÊME composant appelait soudain un hook de plus →
+  erreur #310 → crash de tout le module examen (error boundary).
+- Le crash se produisait exactement au passage « sélection de niveau » →
+  « contenu du module », pour tous les rôles (promoteur/directeur/enseignant).
+
+### Correctif
+- `levelLabel` + `useMemo(examScopeValue)` déplacés AVANT le return anticipé ;
+  règle : TOUS les hooks précèdent tout return (commentaire explicatif dans le
+  fichier pour éviter la régression).
+- Scanner maison scripts/scan_hooks_310.py (hooks après return/garde if-return,
+  y compris génériques `useMemo<T>(`) : détecte le bogue sur la version pre-fix
+  et confirme ZÉRO autre occurrence dans tout le src web-app.
+
+### Versions
+- web 1.0.99 (API 1.0.100 / mobile 1.0.20+27 inchangées).

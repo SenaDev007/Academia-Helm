@@ -104,7 +104,7 @@ function periodSortIndex(name: string): number {
 }
 
 /** Badge de statut d'une session (même logique que l'ancien renderStatusBadge). */
-function SessionStatusBadge({ statuses }: { statuses: string[] }) {
+function SessionStatusBadge({ statuses, gradesCount = 0 }: { statuses: string[]; gradesCount?: number }) {
   // ⭐ FIX 2026-11-19 (CP B « Planifiée » au lieu de « Validée ») — une session
   //    peut contenir des évaluations CANCELLED (soft-cancel d'une
   //    reprogrammation portant des notes) À CÔTÉ du jeu courant : les DEUX
@@ -117,18 +117,23 @@ function SessionStatusBadge({ statuses }: { statuses: string[] }) {
   const active = statuses.filter((s) => s !== 'CANCELLED');
   const allCancelled = active.length === 0 && statuses.length > 0;
   const isPlanned = active.length > 0 && active.every((s) => s === 'PLANNED' || s === 'DRAFT');
-  const isValidatedByTeacher = active.some((s) => s === 'OPEN_FOR_GRADING') && !isPlanned;
+  const isOpenForGrading = active.some((s) => s === 'OPEN_FOR_GRADING') && !isPlanned;
   const isSubmitted = active.some((s) => s === 'SUBMITTED');
   const isValidated = active.length > 0 && active.every((s) => s === 'VALIDATED' || s === 'LOCKED');
+  // ⭐ 2026-12-10 — OPEN_FOR_GRADING = saisie OUVERTE (flux normal ou réouverture
+  //    après déverrouillage). « Validée par enseignant » était lu comme « toujours
+  //    verrouillé » : notes présentes → « Saisie ouverte » (ambre), aucune note →
+  //    « En saisie » (bleu).
   const status = allCancelled ? 'Annulée'
     : isValidated ? 'Validée'
     : isSubmitted ? 'Soumise au directeur'
-    : isValidatedByTeacher ? 'Validée par enseignant'
-    : 'Planifiée';
+    : isOpenForGrading ? (gradesCount > 0 ? 'Saisie ouverte' : 'En saisie')
+    : isPlanned ? 'Planifiée'
+    : 'Saisie ouverte';
   const color = allCancelled ? 'bg-red-100 text-red-700'
     : isValidated ? 'bg-emerald-100 text-emerald-700'
     : isSubmitted ? 'bg-purple-100 text-purple-700'
-    : isValidatedByTeacher ? 'bg-amber-100 text-amber-700'
+    : isOpenForGrading ? 'bg-amber-100 text-amber-700'
     : 'bg-blue-100 text-blue-700';
   return (
     <span className={cn('text-[10px] font-semibold uppercase tracking-wide px-2 py-1 rounded-full whitespace-nowrap', color)}>
@@ -324,6 +329,7 @@ export default function GradesPage() {
       if (ev.subject) g.subjectByEvalId![ev.id] = ev.subject.id;
       g.evaluationIds.push(ev.id);
       g.statuses.push(ev.status);
+      g.gradesCount = (g.gradesCount ?? 0) + (ev._count?.grades ?? 0);
     }
     return Array.from(map.values()).sort((a, b) => {
       const classCmp = getClassOrderIndex(a.className) - getClassOrderIndex(b.className);
@@ -554,7 +560,7 @@ export default function GradesPage() {
                                   </p>
                                 </div>
                                 <div className="flex items-center gap-2 flex-shrink-0">
-                                  <SessionStatusBadge statuses={session.statuses} />
+                                  <SessionStatusBadge statuses={session.statuses} gradesCount={session.gradesCount} />
                                   <span className="text-xs font-semibold text-blue-600 opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">
                                     {isEN ? 'Enter' : 'Saisir'} <ChevronRight className="w-3 h-3 inline" />
                                   </span>

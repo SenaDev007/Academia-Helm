@@ -117,10 +117,14 @@ class _ExamsRecapTabState extends ConsumerState<ExamsRecapTab> {
     final ExamsRepository repo = _repo ?? ExamsRepository(ref.read(apiClientProvider).dio);
 
     // Chargement des notes par évaluation (parallel).
-    final List<ExamEvaluation> all = <ExamEvaluation>[...fca, ...sca, ...exam];
-    final List<List<GradeRow>> grades = await Future.wait(
+    // ⭐ 2026-12-10 — grades() renvoie null si l'API a échoué : filtrer les
+    // null (l'évaluation est simplement ignorée dans le récapitulatif).
+    final List<List<GradeRow>?> results = await Future.wait(
       all.map((ExamEvaluation e) => repo.grades(e.id)),
     );
+    final List<List<GradeRow>> grades = results
+        .map((List<GradeRow>? r) => r ?? const <GradeRow>[])
+        .toList();
 
     final Map<String, _RecapRow> rows = <String, _RecapRow>{};
     for (int i = 0; i < all.length; i++) {

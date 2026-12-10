@@ -548,9 +548,15 @@ class ExamsRepository {
   }
 
   // ── Notes ──
-  Future<List<GradeRow>> grades(String evaluationId) async {
+  /// ⭐ 2026-12-10 — renvoie `null` si l'API a ÉCHOUÉ (réseau / auth / 500) :
+  /// l'onglet Saisie des notes doit afficher une erreur + Réessayer au lieu
+  /// d'un faux « Aucun élève trouvé » (l'ancien comportement avalait toute
+  /// erreur via _getRaw → liste vide → l'enseignant post-déverrouillage
+  /// croyait sa classe vide). Liste vide réelle = résultat [] non null.
+  Future<List<GradeRow>?> grades(String evaluationId) async {
     final dynamic data =
         await _getRaw('/institutional-exams/grades/evaluation/$evaluationId');
+    if (data == null) return null;
     // Réponse { grades: [...] } ou liste brute.
     final List<Map<String, dynamic>> rows = _asMapList(
         data is Map<String, dynamic> ? data['grades'] ?? data : data);

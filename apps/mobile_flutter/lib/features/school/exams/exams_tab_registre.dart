@@ -98,11 +98,13 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
       _gradesLoading = true;
       _openGrades = const <GradeRow>[];
     });
-    final List<GradeRow> rows =
+    // ⭐ 2026-12-10 — grades() renvoie null si l'API a échoué : on traite ce
+    // cas comme une liste vide (lecture seule ici), sans planter le tab.
+    final List<GradeRow>? rows =
         await (_repo ?? ExamsRepository(ref.read(apiClientProvider).dio)).grades(ev.id);
     if (!mounted) return;
     setState(() {
-      _openGrades = rows;
+      _openGrades = rows ?? const <GradeRow>[];
       _gradesLoading = false;
     });
   }

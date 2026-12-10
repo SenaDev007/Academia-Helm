@@ -53,6 +53,11 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   bool _saving = false;
   bool _submitting = false;
   bool _requestingUnlock = false;
+  /// ⭐ 2026-12-10 — échec du chargement des élèves (réseau / auth / 500) :
+  /// distinct d'une liste réellement vide → bandeau d'erreur + Réessayer au
+  /// lieu du faux « Aucun élève trouvé » qui faisait croire à une classe vide
+  /// après un déverrouillage.
+  String? _gradesError;
   /// Modifications locales : studentId → (score, absent, absenceType)
   /// ⭐ 2026-12-10 — Cas de maladie : absenceType 'ABSENT'/'SICK' (miroir web).
   final Map<String, ({num? score, bool absent, String? absenceType})> _edits =
@@ -165,14 +170,25 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
       return;
     }
     setState(() => _gradesLoading = true);
-    final List<GradeRow> rows = await _repo!.grades(ev.id);
+    // ⭐ 2026-12-10 — null = échec API (distinction repository) → erreur
+    // explicite + Réessayer, jamais de faux « aucun élève ».
+    final List<GradeRow>? rows = await _repo!.grades(ev.id);
     if (!mounted) return;
+    if (rows == null) {
+      setState(() {
+        _gradesError = 'Impossible de charger les élèves — vérifiez la connexion puis réessayez.';
+        _grades = const <GradeRow>[];
+        _gradesLoading = false;
+      });
+      return;
+    }
     _disposeScoreCtrls();
     for (final GradeRow r in rows) {
       _scoreCtrls[r.studentId] = TextEditingController();
     }
     setState(() {
       _grades = rows;
+      _gradesError = null;
       _gradesLoading = false;
       _edits.clear();
     });
@@ -470,6 +486,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
                     _classId = id;
                     _selectedEval = null;
                     _grades = const <GradeRow>[];
+                    _gradesError = null;
                   });
                 },
               ),
@@ -485,6 +502,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
                     _periodId = id;
                     _selectedEval = null;
                     _grades = const <GradeRow>[];
+                    _gradesError = null;
                   });
                 },
               ),
@@ -518,6 +536,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
                 setState(() {
                   _selectedEval =
                       selectable.firstWhere((ExamEvaluation e) => e.id == id);
+                  _gradesError = null;
                 });
                 _loadGrades();
               },
@@ -542,6 +561,46 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
               ],
             ),
           ),
+          // ⭐ 2026-12-10 — OPEN_FOR_GRADING avec notes déjà saisies = flux
+          // normal post-« Valider » OU réouverture après DÉVERROUILLAGE par la
+          // direction (statut réécrit par l'approbation). Le bandeau informe
+          // que la saisie est OUVERTE — c'est la réponse au retour « le badge
+          // validé persiste, je ne peux plus rien saisir ».
+          if (_selectedEval!.gradesCount > 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEFF6FF), // blue-50
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFBFDBFE)),
+                ),
+                child: const Row(
+                  children: <Widget>[
+                    Icon(Icons.lock_open_outlined,
+                        size: 14, color: Color(0xFF1D4ED8)),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Saisie ouverte — vous pouvez corriger les notes, '
+                        'puis les soumettre à la direction. Si cette '
+                        'évaluation était verrouillée, la direction vient '
+                        'de la déverrouiller.',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: Color(0xFF1E40AF),
+                          height: 1.4,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           const SizedBox(height: 6),
         ],
 
@@ -684,6 +743,16 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
             const ShimmerBox(width: double.infinity, height: 56, radius: 12),
             const SizedBox(height: 8),
           ],
+        ],
+      );
+    }
+    // ⭐ 2026-12-10 — échec API : bandeau d'erreur + Réessayer (le faux
+    // « Aucun élève trouvé » est réservé à une liste VRAIMENT vide).
+    if (_gradesError != null) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: <Widget>[
+          ErrorPanel(message: _gradesError!, onRetry: _loadGrades),
         ],
       );
     }

@@ -42,6 +42,7 @@ import { Badge } from '@/components/ui/badge';
 import { toastSuccess, toastError } from '@/lib/toast/toast-helpers';
 import apiClient from '@/lib/api/client';
 import { institutionalExamsService } from '@/services/institutional-exams.service';
+import { UnlockRequestModal } from '@/components/exams/UnlockRequestModal';
 import { GradingSheet } from '@/components/exams/GradingSheet';
 import { HierarchicalEvaluationList } from '@/components/exams/HierarchicalEvaluationList';
 import { SignatureCanvas } from '@/components/ui/SignatureCanvas';
@@ -79,6 +80,11 @@ interface GroupedEvaluation {
   evaluationIds: string[];
   statuses: string[];
   firstEvaluation: Evaluation;
+  // ⭐ 2026-12-10 — mapping explicite évaluation → matière (fiche de saisie
+  //    robuste : plus de « Aucun élève » quand le re-fetch échoue) + nombre
+  //    de notes déjà saisies (badge « Saisie ouverte » après déverrouillage).
+  subjectByEvalId: Record<string, string>;
+  gradesCount: number;
 }
 
 interface GradeRow {
@@ -265,6 +271,7 @@ export default function TeacherExamsPage() {
           statuses: [],
           firstEvaluation: ev,
           subjectByEvalId: {},
+          gradesCount: 0,
         });
       }
       const g = map.get(key)!;
@@ -272,9 +279,10 @@ export default function TeacherExamsPage() {
         g.subjects.push({ id: ev.subject.id, name: ev.subject.name });
       }
       // ⭐ V10d — mapping explicite evaluationId → subjectId (robuste aux doublons)
-      if (ev.subject) (g as any).subjectByEvalId![ev.id] = ev.subject.id;
+      if (ev.subject) g.subjectByEvalId[ev.id] = ev.subject.id;
       g.evaluationIds.push(ev.id);
       g.statuses.push(ev.status);
+      g.gradesCount += ev._count?.grades ?? 0;
     }
     return Array.from(map.values());
   }, [evaluations]);
@@ -598,11 +606,19 @@ export default function TeacherExamsPage() {
             const isValidatedByTeacher = active.some(s => s === 'OPEN_FOR_GRADING') && !isPlanned;
             const isSubmitted = active.some(s => s === 'SUBMITTED');
             const isValidated = active.length > 0 && active.every(s => s === 'VALIDATED' || s === 'LOCKED');
+            // ⭐ 2026-12-10 — OPEN_FOR_GRADING = saisie OUVERTE (flux normal ou
+            //    réouverture après déverrouillage par la direction). Le libellé
+            //    « Validée par enseignant » prêtait à confusion : l'utilisateur
+            //    le lisait comme « toujours verrouillé ». Notes déjà présentes
+            //    (gradesCount > 0) → « Saisie ouverte » : actionnable et vrai
+            //    dans les deux cas. Aucune note → « En saisie ».
+            const isOpenForGrading = active.some(s => s === 'OPEN_FOR_GRADING');
             const status = allCancelled ? 'Annulée' :
                           isValidated ? 'Validée' :
                           isSubmitted ? 'Soumise au directeur' :
-                          isValidatedByTeacher ? 'Validée par enseignant' :
-                          'Planifiée';
+                          isOpenForGrading ? (g.gradesCount > 0 ? 'Saisie ouverte' : 'En saisie') :
+                          isPlanned ? 'Planifiée' :
+                          'Saisie ouverte';
             // ⭐ Couleurs distinctes (cf. admin grades page)
             const color = allCancelled ? 'bg-red-100 text-red-700' :
                         isValidated ? 'bg-emerald-100 text-emerald-700' :
@@ -636,19 +652,39 @@ function TeacherGradingSheet({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  // ⭐ 2026-12-10 — robustesse du chargement : les erreurs API (token expiré,
+  //    réseau, 500) étaient AVALÉES silencieusement (catch → students: []) et
+  //    le mapping matière raté ignorait les élèves → la fiche affichait
+  //    « Aucun élève dans cette classe » alors que l'API n'a jamais répondu.
+  //    Désormais : loadError explicite + bouton Réessayer ; « Aucun élève »
+  //    réservé au cas où l'API a répondu avec une liste réellement vide.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
+  // ⭐ 2026-12-10 — modal de demande de déverrouillage (l'enseignant web n'avait
+  //    AUCUN moyen de demander depuis sa fiche ; le mobile l'avait).
+  const [unlockModalOpen, setUnlockModalOpen] = useState(false);
 
-  // ⭐ Lecture seule si l'évaluation n'est plus en PLANNED (déjà validée, soumise,
-  //    ou validée par l'admin). L'enseignant ne peut plus modifier les notes.
-  //    Il peut juste consulter la fiche.
-  // ⭐ FIX 2026-11-19 — IGNORER les CANCELLED : une session reprogrammée
-  //    [CANCELLED + PLANNED] doit rester SAISISSABLE (l'ancienne formule
-  //    every(PLANNED|DRAFT) la passait en lecture seule à cause des zombies
-  //    annulés de la reprogrammation).
+  // ⭐ FIX 2026-12-10 — lecture seule UNIQUEMENT si verrouillée (SUBMITTED /
+  //    VALIDATED / LOCKED), MÊME LOGIQUE QUE LA GradingSheet ADMIN ET LE
+  //    MOBILE. Avant : isReadOnly = !isPlanned → après un DÉVERROUILLAGE par
+  //    la direction (statut réécrit OPEN_FOR_GRADING), la fiche enseignant
+  //    restait en lecture seule — le déverrouillage était INUTILE : l'enseignant
+  //    ne pouvait jamais corriger ses notes. OPEN_FOR_GRADING = saisie ouverte
+  //    (flux normal après « Valider » ET réouverture post-déverrouillage).
+  // ⭐ FIX 2026-11-19 conservé — IGNORER les CANCELLED : une session
+  //    reprogrammée [CANCELLED + PLANNED] doit rester SAISISSABLE.
   const active = group.statuses.filter(s => s !== 'CANCELLED');
-  const isPlanned = active.length > 0 && active.every(s => s === 'PLANNED' || s === 'DRAFT');
-  const isReadOnly = !isPlanned || active.length === 0;
+  const isLocked = active.some(s => s === 'SUBMITTED' || s === 'VALIDATED' || s === 'LOCKED');
+  const isReadOnly = isLocked || active.length === 0;
 
   // ── Charger les élèves + notes existantes ─────────────────────────────────
+  // ⭐ 2026-12-10 — refonte robuste :
+  //   a) mapping matière PRIORITAIRE depuis group.subjectByEvalId (rempli par
+  //      la liste principale — le re-fetch ci-dessous ne reste qu'un filet) ;
+  //   b) échecs API comptés (plus de catch silencieux → students: []) ;
+  //   c) mapping incomplet = échec partiel traqué → bandeau d'erreur + Réessayer
+  //      au lieu d'un faux « Aucun élève dans cette classe » ;
+  //   d) retryCount dans les deps → le bouton Réessayer relance le chargement.
   useEffect(() => {
     const loadSheet = async () => {
       if (!group.evaluationIds.length) {
@@ -656,14 +692,19 @@ function TeacherGradingSheet({
         return;
       }
       setLoading(true);
+      setLoadError(null);
       try {
-        // Fetch la grading sheet pour chaque évaluation du groupe
+        // Fetch la grading sheet pour chaque évaluation du groupe — les
+        // échecs sont COMPTEés (token expiré, réseau, 500) au lieu d'être
+        // avalés silencieusement.
+        let failedSheetFetches = 0;
         const sheets = await Promise.all(
           group.evaluationIds.map(async (evId) => {
             try {
               const response = await apiClient.get(`/institutional-exams/grades/evaluation/${evId}`);
               return { evaluationId: evId, students: Array.isArray(response.data) ? response.data : [] };
             } catch {
+              failedSheetFetches += 1;
               return { evaluationId: evId, students: [] };
             }
           })
@@ -671,24 +712,33 @@ function TeacherGradingSheet({
 
         // Construire la map evaluationId → subjectId
         const evalToSubject = new Map<string, string>();
-        try {
-          // ⭐ lot 222 — filtrer par CLASSID (et non schoolLevelId : un classId
-          //    dans le slot schoolLevelId ne matche AUCUN niveau → liste vide
-          //    → résolution des matières dégradée au fallback par ordre).
-          const evalsRes = await institutionalExamsService.getEvaluations({
-            academicYearId,
-            classId: group.classId,
-          });
-          const evalsWithSubject = (Array.isArray(evalsRes) ? evalsRes : []).filter(
-            (ev: Evaluation) => group.evaluationIds.includes(ev.id)
-          );
-          evalsWithSubject.forEach((ev: Evaluation) => {
-            if (ev.subject?.id) {
-              evalToSubject.set(ev.id, ev.subject.id);
-            }
-          });
-        } catch (err) {
-          console.warn('Failed to fetch evaluations for subject mapping', err);
+        // ⭐ 2026-12-10 — PRIORITÉ au mapping explicite du groupe (subjectByEvalId
+        //    rempli par la liste principale) : le re-fetch réseau ci-dessous n'est
+        //    plus la source primaire — un 401/500 dessus ne vide plus la fiche.
+        group.evaluationIds.forEach((evId) => {
+          const mapped = (group as unknown as { subjectByEvalId?: Record<string, string> }).subjectByEvalId?.[evId];
+          if (mapped) evalToSubject.set(evId, mapped);
+        });
+        if (evalToSubject.size < group.evaluationIds.length) {
+          try {
+            // ⭐ lot 222 — filtrer par CLASSID (et non schoolLevelId : un classId
+            //    dans le slot schoolLevelId ne matche AUCUN niveau → liste vide
+            //    → résolution des matières dégradée au fallback par ordre).
+            const evalsRes = await institutionalExamsService.getEvaluations({
+              academicYearId,
+              classId: group.classId,
+            });
+            const evalsWithSubject = (Array.isArray(evalsRes) ? evalsRes : []).filter(
+              (ev: Evaluation) => group.evaluationIds.includes(ev.id) && !evalToSubject.has(ev.id)
+            );
+            evalsWithSubject.forEach((ev: Evaluation) => {
+              if (ev.subject?.id) {
+                evalToSubject.set(ev.id, ev.subject.id);
+              }
+            });
+          } catch (err) {
+            console.warn('Failed to fetch evaluations for subject mapping', err);
+          }
         }
 
         // Fallback : associer par ordre
@@ -696,6 +746,18 @@ function TeacherGradingSheet({
           group.evaluationIds.forEach((evId, i) => {
             evalToSubject.set(evId, group.subjects[i].id);
           });
+        }
+
+        // ⭐ 2026-12-10 — un évaluation SANS mapping matière = élèves ignorés :
+        //    on traque les mappings manquants pour afficher une erreur HONNÊTE
+        //    (au lieu d'une fiche vide présentée comme « classe sans élèves »).
+        const unmapped = group.evaluationIds.filter((evId) => !evalToSubject.has(evId)).length;
+        if (failedSheetFetches > 0 || unmapped > 0) {
+          setLoadError(
+            unmapped > 0 && failedSheetFetches === 0
+              ? "La correspondance matière de certaines évaluations n'a pas pu être résolue."
+              : 'Erreur de connexion au serveur pendant le chargement de la fiche.'
+          );
         }
 
         // Construire la map studentId → GradeRow
@@ -740,7 +802,7 @@ function TeacherGradingSheet({
         setRows(rowsArray);
       } catch (err) {
         console.error('Error loading grading sheet', err);
-        toastError('Erreur lors du chargement de la fiche de saisie');
+        setLoadError('Erreur lors du chargement de la fiche de saisie.');
         setRows([]);
       } finally {
         setLoading(false);
@@ -748,7 +810,7 @@ function TeacherGradingSheet({
     };
 
     loadSheet();
-  }, [group, academicYearId]);
+  }, [group, academicYearId, retryCount]);
 
   // ── Handlers ────────────────────────────────────────────────────────────────
 
@@ -986,17 +1048,50 @@ function TeacherGradingSheet({
         </div>
       </div>
 
-      {/* ⭐ Bannière lecture seule si l'évaluation a déjà été validée/soumise */}
+      {/* ⭐ 2026-12-10 — Bannières de statut + demande de déverrouillage */}
       {isReadOnly && (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-center gap-2 text-sm text-amber-800">
+        <div className={cn(
+          'rounded-xl p-3 border flex items-center gap-2 text-sm',
+          active.every(s => s === 'VALIDATED' || s === 'LOCKED')
+            ? 'bg-amber-50 border-amber-200 text-amber-800'
+            : 'bg-purple-50 border-purple-200 text-purple-800'
+        )}>
           <AlertCircle className="w-4 h-4 flex-shrink-0" />
-          <span className="font-semibold">
+          <span className="font-semibold flex-1">
             {active.every(s => s === 'VALIDATED' || s === 'LOCKED')
-              ? "Cette évaluation a été validée par l'administration. Les notes sont verrouillées."
-              : active.some(s => s === 'SUBMITTED')
-              ? "Cette évaluation a été soumise au directeur. Elle est en attente de validation."
-              : "Vous avez déjà validé cette saisie. Pour modifier les notes, l'administration doit la réinitialiser."}
+              ? "Cette évaluation a été validée par l'administration. Les notes sont verrouillées — demandez un déverrouillage pour les corriger."
+              : "Cette évaluation a été soumise au directeur. Elle est en attente de validation — demandez un déverrouillage pour la corriger."}
           </span>
+          {/* ⭐ L'enseignant web pouvait demander le déverrouillage UNIQUEMENT
+              depuis le mobile — bouton + modal maintenant sur la fiche web. */}
+          <button
+            onClick={() => setUnlockModalOpen(true)}
+            className="px-3 py-1.5 text-xs font-semibold text-amber-700 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-lg transition-colors flex-shrink-0"
+          >
+            Demander un déverrouillage
+          </button>
+        </div>
+      )}
+      {!isReadOnly && active.some(s => s === 'OPEN_FOR_GRADING') && group.gradesCount > 0 && (
+        <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 flex items-center gap-2 text-sm text-blue-800">
+          <CheckCircle className="w-4 h-4 flex-shrink-0" />
+          <span>
+            <strong>Saisie ouverte</strong> — vous pouvez corriger les notes, puis renvoyer la saisie à la validation (bouton Valider).
+          </span>
+        </div>
+      )}
+      {/* ⭐ 2026-12-10 — Erreur de chargement explicite (au lieu d'un faux
+          « Aucun élève dans cette classe ») + bouton Réessayer. */}
+      {loadError && !loading && (
+        <div className="bg-red-50 border border-red-200 rounded-xl p-3 flex items-center gap-2 text-sm text-red-800">
+          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+          <span className="font-semibold flex-1">{loadError}</span>
+          <button
+            onClick={() => setRetryCount(c => c + 1)}
+            className="px-3 py-1.5 text-xs font-semibold text-red-700 bg-red-100 hover:bg-red-200 border border-red-300 rounded-lg transition-colors flex-shrink-0"
+          >
+            Réessayer
+          </button>
         </div>
       )}
 
@@ -1006,7 +1101,7 @@ function TeacherGradingSheet({
           <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
           <p className="ml-3 text-sm text-gray-500">Chargement des élèves et notes…</p>
         </div>
-      ) : rows.length === 0 ? (
+      ) : !loadError && rows.length === 0 ? (
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-10 text-center">
           <Users className="w-12 h-12 text-gray-300 mx-auto mb-3" />
           <p className="text-gray-600 font-medium">Aucun élève dans cette classe</p>
@@ -1304,6 +1399,18 @@ function TeacherGradingSheet({
           </div>
         </>
       )}
+      {/* ⭐ 2026-12-10 — Modal de demande de déverrouillage (mêmes props que la
+          GradingSheet admin) : granulaire élèves + matières, motif ≥ 10 car.,
+          même endpoint POST /evaluations/:id/unlock-request que le mobile. */}
+      <UnlockRequestModal
+        open={unlockModalOpen}
+        onClose={() => setUnlockModalOpen(false)}
+        evaluationIds={group.evaluationIds}
+        className={group.className}
+        evaluationTypeName={group.evaluationTypeName}
+        students={rows.map(r => ({ studentId: r.studentId, studentName: r.studentName, matricule: r.matricule }))}
+        subjects={group.subjects}
+      />
     </div>
   );
 }

@@ -77,6 +77,15 @@ export interface GroupedEvaluation {
    * Ce map est rempli au moment du regroupement (1 entrée par évaluation).
    */
   subjectByEvalId?: Record<string, string>;
+  /**
+   * ⭐ 2026-12-10 — Nombre de notes déjà saisies sur le groupe (somme des
+   * _count.grades du backend). Sert au badge « Saisie ouverte » : une
+   * évaluation OPEN_FOR_GRADING avec des notes est soit le flux normal
+   * post-« Valider » enseignant, soit une réouverture après DÉVERROUILLAGE
+   * par la direction — le libellé « Validée par enseignant » prêtait à
+   * confusion (lu comme « toujours verrouillé »).
+   */
+  gradesCount?: number;
 }
 
 /**

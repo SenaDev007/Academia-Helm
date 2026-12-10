@@ -16771,3 +16771,58 @@ assigné RH → Administration ni pour le promoteur auto-assigné.
   et prévoir un repli dégradé explicite.
 - Tout champ référencé en SQL brut DOIT figurer au boot guard (prod =
   SKIP_MIGRATIONS=true).
+
+## 240 — 2026-12-10 — Chargement écoles mobile enfin instantané (parité web) + launcher particules éducatives 7 s + suppression cachets/tampons RH Administration
+
+### 1) Écoles mobile : PLUS de chargement infini (mobile 1.0.22+29)
+- **Diagnostic** : le mobile interrogeait l'API NestJS DIRECTEMENT
+  (api.academiahelm.com — Railway) avec UNE seule tentative ; le web est
+  instantané car il passe par son BFF Next.js sur Vercel (CDN,
+  s-maxage=60 + stale-while-revalidate=300, timeout 15 s, 3 retries).
+  Chemin réseau mobile→Railway lent/en cold start = spinner quasi infini.
+- **NOUVEAU** `lib/features/portal/public_schools_repository.dart` (miroir
+  de `use-public-schools.ts` web) : ordre BFF web → API directe → BFF ;
+  timeout PAR tentative 15 s (dio Options) ; DATE LIMITE GLOBALE 45 s
+  (jamais de spinner infini — au pire panneau « Réessayer ») ; cache
+  mémoire 5 min (staleTime web) ; repli cache mémoire périmé si hors
+  ligne ; erreurs normalisées en ApiException (messages FR).
+- **Écrans branchés** : school_selection_screen + school_search_sheet
+  utilisent le repository (le cache SQLite ApiClient continue de servir
+  les réponses GET en cas de panne réseau — 3 niveaux de résilience).
+- **PRÉCHAUFFAGE au splash** : `PublicSchoolsRepository.warmUp(dio)`
+  lancé au montage du launcher → pendant les 7 s d'affichage, la liste
+  est récupérée ; la page école s'affiche PRÊTE (parité web).
+- Constantes : `webPublicSchoolsList` (BFF) + `publicSchoolsListAbsolute`.
+
+### 2) Launcher : particules éducatives en dispersion fluide + durée 7 s
+- `splash_screen.dart` réécrit : 23 particules DU DOMAINE ÉDUCATIF (école,
+  livre, crayon, calculatrice, sciences, globe, idée, musique, arts,
+  sport, langues, histoire, π, ×, ÷, %, A+, B+, aA, 123, 2+2…) sur fond
+  navy : trajectoire de Lissajous par particule (amplitude/fréquence/
+  phase dédiées) = dispersion FLUIDE jamais linéaire, rotation lente,
+  opacité « respirante », palette officielle or/blanc/bleu clair.
+  Jeu de particules DÉTERMINISTE (const) : rendu stable à chaque lancement.
+  Un seul AnimationController 16 s bouclé, RepaintBoundary (perf).
+- `app.dart` : `kMinSplashDuration` 3,5 s → **7 s** (consigne direction
+  « passer à 6-8 secondes avant que la page école ne s'affiche » — 7 s =
+  milieu de fourchette).
+
+### 3) RH > Administration : section « Cachets & Tampons » SUPPRIMÉE DÉFINITIVEMENT (web 1.0.101)
+- `UnifiedAdministrationWorkspace.tsx` : section « Cachets & Tampons »
+  (aperçus institutionnels/nominatifs/promoteur), boutons « Générer le
+  cachet » (toolbar) + « Cachet » (ligne), modal « Cachets générés pour
+  un staff », composant StampPreviewCard, fonctions handleGenerateStamp /
+  handleGenerateNominativeStamp, états generatingStamp/stampVersion/
+  stampModal — TOUT supprimé (-497 lignes).
+- Fonction SIGNATURE conservée : asset route `type=signature` intacte ;
+  cache-buster renommé `signatureVersion`, bumpé après (re)génération/
+  réinitialisation de signature ( images toujours fraîches).
+
+### Vérifications
+- Dart : balance délimiteurs + imports locaux OK sur les 205 fichiers
+  (pas de SDK Flutter dans le sandbox → analyse statique + relecture).
+- TSX : transpilation esbuild OK sur UnifiedAdministrationWorkspace.tsx.
+- API testée live : `/api/public/schools/list` 200 en ~0,5 s (UA Dart,
+  X-AH-Native-App, Bearer inclus) ; BFF web `/api/public/schools/list`
+  = source prioritaire du mobile désormais.
+- Versions : web 1.0.101, mobile 1.0.22+29 (APK à reconstruire).

@@ -1,7 +1,5 @@
 import 'package:dio/dio.dart';
 
-import '../../../core/constants/api_constants.dart';
-
 // ═══════════════════════════════════════════════════════════════════════════
 // Repository « Réception des épreuves » — réplique de
 // `ExamReceptionWorkspace.tsx` (web, page /app/exam-reception, secrétariat).
@@ -117,15 +115,13 @@ class ExamReceptionRepository {
     );
   }
 
-  /// URL absolue du PDF d'un bloc (impression web via navigateur connecté).
-  String blockPdfUrl(String blockId) =>
-      '${ApiConstants.webAppBase}${ApiConstants.webApiPrefix}'
-      '/exam-preparation/blocks/$blockId/export-pdf';
-
-  /// URL absolue du PDF d'une épreuve.
-  String sheetPdfUrl(String sheetId) =>
-      '${ApiConstants.webAppBase}${ApiConstants.webApiPrefix}'
-      '/exam-preparation/sheets/$sheetId/export-pdf';
+  // ⭐ 2026-12-12 (indépendance Vercel) — les anciennes méthodes
+  //    blockPdfUrl/sheetPdfUrl construisaient des URLs Vercel ouvertes dans
+  //    un navigateur (session web requise). Le PDF est désormais téléchargé
+  //    en octets AUTHENTIFIÉS puis partagé depuis l'écran
+  //    (ExportService.downloadAndShare), via les mêmes routes NestJS :
+  //    /exam-preparation/blocks/:id/export-pdf et
+  //    /exam-preparation/sheets/:id/export-pdf.
 
   Future<dynamic> _get(String path, Map<String, dynamic> query) async {
     try {

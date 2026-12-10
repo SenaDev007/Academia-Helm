@@ -671,6 +671,8 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
             score: g.score,
             qualitative: g.qualitativeCode,
             absent: g.isAbsent,
+            // ⭐ 2026-12-12 — Cas de maladie (parité web/school) : ABSENT/SICK.
+            absenceType: g.absenceType ?? (g.isAbsent ? 'ABSENT' : null),
           );
         }
       }
@@ -748,7 +750,10 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
             'subjectId': subjectId,
             'score': cell.score,
             'qualitativeCode': cell.qualitative,
+            // ⭐ 2026-12-12 — isAbsent=true pour ABSENT et SICK, absenceType
+            //    distingue les deux (mêmes règles que le web / module école).
             'isAbsent': cell.absent,
+            'absenceType': cell.absent ? (cell.absenceType ?? 'ABSENT') : null,
             'comment': '',
             'status': 'DRAFT',
           });
@@ -967,8 +972,8 @@ class _GradeRow {
   final String studentId;
   final String studentName;
   final String? matricule;
-  final Map<String, ({num? score, String? qualitative, bool absent})> scores =
-      <String, ({num? score, String? qualitative, bool absent})>{};
+  final Map<String, ({num? score, String? qualitative, bool absent, String? absenceType})> scores =
+      <String, ({num? score, String? qualitative, bool absent, String? absenceType})>{};
 }
 
 class _StudentGradeCard extends ConsumerStatefulWidget {
@@ -1002,7 +1007,7 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
       for (final ({String? id, String name}) subject in widget.subjects) {
         final TextEditingController? c = _ctrls[subject.id ?? ''];
         if (c == null) continue;
-        final ({num? score, String? qualitative, bool absent})? cell =
+        final ({num? score, String? qualitative, bool absent, String? absenceType})? cell =
             widget.row.scores[subject.id ?? ''];
         final String text = cell == null || cell.score == null
             ? ''
@@ -1022,7 +1027,7 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
 
   TextEditingController _ctrlFor(String subjectId) {
     return _ctrls.putIfAbsent(subjectId, () {
-      final ({num? score, String? qualitative, bool absent})? cell =
+      final ({num? score, String? qualitative, bool absent, String? absenceType})? cell =
           widget.row.scores[subjectId];
       return TextEditingController(
         text: cell == null || cell.score == null ? '' : _fmt(cell.score!),
@@ -1063,13 +1068,14 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
           const SizedBox(height: 8),
           ...widget.subjects.map((({String? id, String name}) subject) {
             final String subjectId = subject.id ?? '';
-            final ({num? score, String? qualitative, bool absent}) cell =
+            final ({num? score, String? qualitative, bool absent, String? absenceType}) cell =
                 row.scores[subjectId] ??
-                    (score: null, qualitative: null, absent: false);
+                    (score: null, qualitative: null, absent: false, absenceType: null);
             void update(
                 {num? score,
                 String? qualitative,
                 bool? absent,
+                String? absenceType,
                 bool clearScore = false,
                 bool repaint = false}) {
               final void Function() apply = () {
@@ -1077,6 +1083,9 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
                   score: clearScore ? null : (score ?? cell.score),
                   qualitative: qualitative ?? cell.qualitative,
                   absent: absent ?? cell.absent,
+                  absenceType: (absent ?? cell.absent)
+                      ? (absenceType ?? cell.absenceType)
+                      : null,
                 );
               };
               // La frappe au clavier ne re-dessine PAS la carte (sinon perte
@@ -1128,8 +1137,11 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
                               contentPadding: const EdgeInsets.symmetric(
                                   horizontal: 10, vertical: 9),
                               filled: true,
+                              // Absent → gris ; Malade → violet (parité web)
                               fillColor: cell.absent
-                                  ? HelmPalette.mist
+                                  ? (cell.absenceType == 'SICK'
+                                      ? const Color(0xFFEDE9FE)
+                                      : HelmPalette.mist)
                                   : HelmPalette.cloud,
                               border: OutlineInputBorder(
                                 borderRadius:
@@ -1158,11 +1170,26 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
                           ),
                   ),
                   const SizedBox(width: 8),
-                  _AbsentToggle(
-                    absent: cell.absent,
+                  _AbsenceButtons(
+                    status: cell.absent
+                        ? (cell.absenceType == 'SICK' ? 'SICK' : 'ABSENT')
+                        : 'PRESENT',
                     readOnly: widget.isReadOnly,
-                    onChanged: (bool v) =>
-                        update(absent: v, clearScore: v, repaint: true),
+                    onToggleAbsent: () => update(
+                        absent: !cell.absent || cell.absenceType != 'ABSENT',
+                        absenceType: cell.absent && cell.absenceType == 'ABSENT'
+                            ? null
+                            : 'ABSENT',
+                        clearScore: !(cell.absent && cell.absenceType == 'ABSENT'),
+                        repaint: true),
+                    onToggleSick: () => update(
+                        absent: !(cell.absent && cell.absenceType == 'SICK'),
+                        absenceType: cell.absent && cell.absenceType == 'SICK'
+                            ? null
+                            : 'SICK',
+                        clearScore:
+                            !(cell.absent && cell.absenceType == 'SICK'),
+                        repaint: true),
                   ),
                 ],
               ),
@@ -1238,45 +1265,94 @@ class _QualitativePicker extends StatelessWidget {
   }
 }
 
-class _AbsentToggle extends StatelessWidget {
-  const _AbsentToggle({
-    required this.absent,
+/// ⭐ 2026-12-12 (audit parité web↔mobile) — Deux bascules « Absent (A) » et
+/// « Malade (M) » au lieu d'un simple toggle présent/absent : le web
+/// (GradingSheet) permet de marquer un élève MALADE (absence pour raison de
+/// santé, absenceType 'SICK', bandeau violet) — depuis le mobile enseignant
+/// c'était impossible et l'absence était persistée SANS type (dégradée en
+/// ABSENT). Miroir du module école (exams_tab_grades.dart) : re-cliquer le
+/// même statut remet l'élève à Présent.
+class _AbsenceButtons extends StatelessWidget {
+  const _AbsenceButtons({
+    required this.status,
     required this.readOnly,
-    required this.onChanged,
+    required this.onToggleAbsent,
+    required this.onToggleSick,
   });
 
-  final bool absent;
+  /// 'PRESENT' · 'ABSENT' · 'SICK' (malade)
+  final String status;
   final bool readOnly;
-  final ValueChanged<bool> onChanged;
+  final VoidCallback onToggleAbsent;
+  final VoidCallback onToggleSick;
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: absent ? 'Marquer présent' : 'Marquer absent',
-      child: InkWell(
-        onTap: readOnly ? null : () => onChanged(!absent),
-        borderRadius: BorderRadius.circular(HelmRadius.chip),
-        child: Container(
-          width: 34,
-          height: 34,
-          decoration: BoxDecoration(
-            color: absent
-                ? HelmPalette.crimson500.withValues(alpha: 0.12)
-                : Colors.transparent,
+    final bool isAbsent = status == 'ABSENT';
+    final bool isSick = status == 'SICK';
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        // ── Bascule Absent (A) ──
+        Tooltip(
+          message: isAbsent ? 'Marquer présent' : 'Marquer absent',
+          child: InkWell(
+            onTap: readOnly ? null : onToggleAbsent,
             borderRadius: BorderRadius.circular(HelmRadius.chip),
-            border: Border.all(
-              color: absent
-                  ? HelmPalette.crimson500
-                  : HelmPalette.borderInput.withValues(alpha: 0.7),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+              decoration: BoxDecoration(
+                color: isAbsent
+                    ? HelmPalette.crimson500.withValues(alpha: 0.12)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(HelmRadius.chip),
+                border: Border.all(
+                  color: isAbsent
+                      ? HelmPalette.crimson500
+                      : HelmPalette.borderInput.withValues(alpha: 0.7),
+                ),
+              ),
+              child: Icon(
+                isAbsent ? Icons.person_off_outlined : Icons.person_outline,
+                size: 15,
+                color: isAbsent
+                    ? HelmPalette.crimson500
+                    : HelmPalette.graphite500,
+              ),
             ),
           ),
-          child: Icon(
-            absent ? Icons.person_off_outlined : Icons.person_outline,
-            size: 16,
-            color: absent ? HelmPalette.crimson500 : HelmPalette.graphite500,
+        ),
+        const SizedBox(width: 6),
+        // ── Bascule Malade (M) — cas de maladie, parité web ──
+        Tooltip(
+          message: isSick ? 'Marquer présent' : 'Marquer malade',
+          child: InkWell(
+            onTap: readOnly ? null : onToggleSick,
+            borderRadius: BorderRadius.circular(HelmRadius.chip),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+              decoration: BoxDecoration(
+                color: isSick
+                    ? const Color(0xFF7C3AED).withValues(alpha: 0.14)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(HelmRadius.chip),
+                border: Border.all(
+                  color: isSick
+                      ? const Color(0xFF7C3AED)
+                      : HelmPalette.borderInput.withValues(alpha: 0.7),
+                ),
+              ),
+              child: Icon(
+                Icons.medical_services_outlined,
+                size: 15,
+                color: isSick
+                    ? const Color(0xFF7C3AED)
+                    : HelmPalette.graphite500,
+              ),
+            ),
           ),
         ),
-      ),
+      ],
     );
   }
 }

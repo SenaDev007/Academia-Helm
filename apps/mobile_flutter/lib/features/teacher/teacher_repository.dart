@@ -676,6 +676,10 @@ class GradeStudentRow {
   final num? cp;
   final String? qualitativeCode;
   final bool isAbsent;
+  /// ⭐ 2026-12-12 — Cas de maladie (parité web/school) : null = présent ·
+  /// 'ABSENT' = absent · 'SICK' = malade. Rétrocompatible : ancienne ligne
+  /// isAbsent=true sans absenceType → ABSENT.
+  final String? absenceType;
   final String? comment;
 
   const GradeStudentRow({
@@ -687,6 +691,7 @@ class GradeStudentRow {
     this.cp,
     this.qualitativeCode,
     required this.isAbsent,
+    this.absenceType,
     this.comment,
   });
 
@@ -699,6 +704,7 @@ class GradeStudentRow {
         cp: j['cp'] == null ? null : _n(j['cp']),
         qualitativeCode: _s(j['qualitativeCode']),
         isAbsent: _b(j['isAbsent']),
+        absenceType: _s(j['absenceType']) ?? (_b(j['isAbsent']) ? 'ABSENT' : null),
         comment: _s(j['comment']),
       );
 }

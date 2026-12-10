@@ -158,10 +158,17 @@ export default function DirectorSignatureSettings({
   const handleDelete = async () => {
     setDeleting(true);
     try {
-      await fetch('/api/hr/director-signature', {
+      // ⭐ fix 2026-12-12 (audit) — vérifier res.ok : avant, « Signature
+      //    supprimée » s'affichait même si le serveur renvoyait 4xx/5xx
+      //    (faux succès), puis load() rechargeait la signature toujours là.
+      const res = await fetch('/api/hr/director-signature', {
         method: 'DELETE',
         credentials: 'include',
       });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({} as any));
+        throw new Error(err?.error || err?.message || `Échec de la suppression (HTTP ${res.status})`);
+      }
       toastSuccess('Signature supprimée');
       setSigDrawing(null);
       setShowDrawing(false);

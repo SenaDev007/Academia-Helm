@@ -16959,3 +16959,76 @@ et à la base de données — dans TOUS les modules. »
 - Endpoints sondés : /students/abandons, /students/statistics (sources des chiffres overview) ;
   MANAGER_ROLES guardians inclut TEACHER.
 - Versions : web 1.0.103, API 1.0.103, mobile 1.0.24+31 (APK à reconstruire).
+
+---
+Task ID: 243-audit-global-12-modules-corrections-critiques (web + api + mobile)
+Agent: main
+Date: 2026-12-11
+Task: Audit complet demandé par le promoteur — tous les modules (pilotage,
+pédagogie, élèves, vie scolaire, finance, examen, RH, Helm Connect,
+parrainage/Federis, exam-reception, cantine, shop, paramètres), onglet par
+onglet : tables, boutons, modals, workflow, CRUD, persistance + conformité
+strict web ↔ mobile Flutter (tous les portails). Puis correction des écarts
+critiques. PLUS : champ numéro du parent TOUJOURS visible dans le modal de
+correction fiche (retour du promoteur : « le champ numéro ne figure pas »).
+
+Work Log:
+1. AUDIT (4 sous-agents parallèles, recherche seule) :
+   - Examen+pilotage, Pédagogie/Élèves/Vie scolaire/Finance,
+     RH/Connect/Federis/Cantine/Shop/Paramètres, Mobile Flutter complet.
+   - Faux positif invalidé : hooks.ts « odule » — octets réels
+     « }, [module, …]); » valides (artefact d'affichage), esbuild OK.
+2. WEB — corrections (web 1.0.105) :
+   - inbox/page.tsx : CheckCircle2 importé (crash ReferenceError vue fil) ;
+     bouton Envoyer = VRAI envoi (avant : TODO + setTimeout = faux succès) ;
+     bouton « Joindre un fichier » mort retiré ; refetch du fil après envoi.
+   - API : POST /communication/inbound-emails/:id/reply (email-log.controller)
+     — sendCategorized tracé (EmailLog, thread hérité, reply-to token).
+   - BFF : /api/communication/inbound-emails/[id]/reply (POST proxy JWT).
+   - CanteenPayments.tsx : bug de précédence ?? corrigé — totalRevenue
+     affichait la LISTE au lieu d'une somme, pending/paid comptaient tout.
+   - ShopCanteenModulePage : KPI « Produits actifs » → shop:catalog (le case
+     shop:products n'existait pas → retombait sur HomeView).
+   - Emergencies.tsx (infirmerie) : POST /infirmary/emergencies/:id (404
+     systématique) → PUT /infirmary/emergencies/:id/status (route réelle).
+   - InfirmaryModulePage : KPI header → GET /modules-complementaires/infirmary/
+     stats via apiFetch (la route BFF infirmary/dashboard n'existait pas).
+   - AdmissionForm.tsx : sélecteur « Série » branché sur /api/pedagogy/
+     academic-series (l'ancien /api/education-series n'existait nulle part).
+   - Bulletins « reçus-enseignant » : signature/renvoi PAR CLASSE (avant :
+     classId du premier bulletin appliqué à toutes les classes).
+   - Bulletins « Envoyer aux parents » : critères codés en dur retirés — le
+     backend charge les critères configurés du tenant (sous-onglet Critères).
+   - Évaluations : modal mort de CRUD des types retiré (inatteignable + mauvais
+     schéma d'ID code↔UUID) + bouton « Gérer les types » → Paramètres ;
+     label OPEN_FOR_GRADING « Validée par enseignant » → « Saisie ouverte »
+     (aligné Saisie des notes).
+   - DirectorSignatureSettings/Card : vérification res.ok à la suppression
+     (avant : toast succès même en 4xx/5xx).
+3. API — Espace Censeur débloqué web + mobile (API 1.0.104) :
+   - Nouveau module /censeur : GET visits (liste vide honnête — aucun modèle),
+     GET exams (table evaluations réelle, statuts mappés PLANNED/IN_PROGRESS/
+     COMPLETED), GET councils (table class_councils réelle + remarksCount).
+   - BFF web /api/censeur/[[...path]] créé (avant : 404 avalé par .catch).
+4. MOBILE (1.0.25+32) :
+   - teacher_exams_screen : bascule Absent + MALADE (parité web) — absenceType
+     'SICK' persisté (avant : isAbsent sans type, impossible de marquer M) ;
+     champ note fond violet si malade ; GradeStudentRow.absenceType rétro-compat.
+   - PDF SANS VERCEL (downloadAndShare authentifié + partage système) :
+     réception d'épreuves (bloc/épreuve), fiches de paie (mypaie), PDF
+     abandons (classe/global/niveau). Restent sur lien web session :
+     pedaWebUrl (7 flux pédagogie, suivi) + Google OAuth portail (broker).
+5. Modal correction fiche (retour promoteur) : la section « Téléphone du
+   parent » était masquée si l'élève n'avait AUCUN responsable lié → champ
+   numéro invisible. Section TOUJOURS affichée ; sans responsable :
+   mini-formulaire de création (prénom, nom, relation, numéro) → POST
+   /students/:id/guardians (isPrimary, createAccount: false).
+
+Stage Summary:
+- 11 bugs critiques réels corrigés (2 invalidés comme faux positifs).
+- Censeur web + mobile débloqués par UN contrôleur backend partagé.
+- Mobile : 3 flux PDF détachés de Vercel ; absenceType parité complète.
+- Versions : web 1.0.105, API 1.0.104, mobile 1.0.25+32 (APK à reconstruire).
+- Suivis documentés : RH mobile en lecture seule (embauche/perçu/cachets),
+  CRUD cantine/shop mobile, bureau Federis mobile, pièces jointes Connect,
+  WebSocket Connect — endpoints backend déjà prêts.

@@ -116,7 +116,12 @@ export default function Emergencies() {
   const handleUpdateStatus = async (id: string, status: string) => {
     try {
       setActionLoading(id);
-      await modulesApi.post(`infirmary/emergencies/${id}`, { status }, buildModulesApiOptions(academicYear?.id));
+      // ⭐ 2026-12-12 (audit global promoteur) — le frontend envoyait
+      //    POST /infirmary/emergencies/:id qui N'EXISTE PAS côté backend
+      //    (seul PUT /infirmary/emergencies/:id/status existe, commentaire
+      //    du contrôleur l.1271-1277) → 404 systématique, le workflow
+      //    « traiter / résoudre » une urgence était inopérant.
+      await modulesApi.put(`infirmary/emergencies/${id}/status`, { status }, buildModulesApiOptions(academicYear?.id));
       await refetch();
       toast({
         title: 'Statut mis à jour',

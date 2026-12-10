@@ -20,7 +20,7 @@
 import { useEffect, useState, useMemo, useCallback } from 'react';
 import {
   Plus, Search, Calendar, Eye, Send, Trash2, Pencil, Lock, XCircle,
-  Play, CheckCircle, MoreVertical, Loader2, Settings, ListChecks, X,
+  Play, CheckCircle, Loader2, ListChecks, X,
 } from 'lucide-react';
 import { ModuleContainer, FormModal } from '@/components/modules/blueprint';
 import { Button } from '@/components/ui/button';
@@ -33,8 +33,6 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
-  DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { cn } from '@/lib/utils';
@@ -138,22 +136,6 @@ interface EvaluationForm {
   coefficient: string;
 }
 
-interface EvaluationTypeForm {
-  name: string;
-  code: string;
-  schoolLevelId: string;
-  defaultMaxScore: string;
-  defaultCoefficient: string;
-}
-
-const EMPTY_TYPE_FORM: EvaluationTypeForm = {
-  name: '',
-  code: '',
-  schoolLevelId: '',
-  defaultMaxScore: '20',
-  defaultCoefficient: '1',
-};
-
 const EMPTY_FORM: EvaluationForm = {
   title: '',
   description: '',
@@ -246,7 +228,11 @@ function getLevelOrderIndex(schoolLevelId?: string, levels?: any[]): number {
 const STATUS_CONFIG_FR: Record<string, { label: string; className: string }> = {
   DRAFT: { label: 'Brouillon', className: 'bg-gray-100 text-gray-700 border-gray-200' },
   PLANNED: { label: 'Planifiée', className: 'bg-blue-100 text-blue-700 border-blue-200' },
-  OPEN_FOR_GRADING: { label: 'Validée par enseignant', className: 'bg-amber-100 text-amber-700 border-amber-200' },
+  // ⭐ fix 2026-12-12 (audit) — libellé aligné sur l'onglet Saisie des notes
+  //    (grades/page.tsx) : OPEN_FOR_GRADING signifie que la saisie des notes
+  //    est OUVERTE, pas que l'enseignant a validé (« Validée par enseignant »
+  //    était contresens — deux libellés contradictoires pour le même état).
+  OPEN_FOR_GRADING: { label: 'Saisie ouverte', className: 'bg-amber-100 text-amber-700 border-amber-200' },
   SUBMITTED: { label: 'Soumise au directeur', className: 'bg-purple-100 text-purple-700 border-purple-200' },
   VALIDATED: { label: 'Validée', className: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
   LOCKED: { label: 'Verrouillée', className: 'bg-rose-100 text-rose-700 border-rose-200' },
@@ -978,12 +964,6 @@ export default function EvaluationsPage() {
   const [editingGroup, setEditingGroup] = useState<GroupedEvaluation | null>(null);
   const [form, setForm] = useState<EvaluationForm>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
-
-  // Modal state — Type d'évaluation (CRUD)
-  const [isTypeModalOpen, setIsTypeModalOpen] = useState(false);
-  const [editingTypeId, setEditingTypeId] = useState<string | null>(null);
-  const [typeForm, setTypeForm] = useState<EvaluationTypeForm>(EMPTY_TYPE_FORM);
-  const [savingType, setSavingType] = useState(false);
 
   // Référence data
   const [classes, setClasses] = useState<ClassItem[]>([]);
@@ -2237,96 +2217,6 @@ export default function EvaluationsPage() {
     }
   };
 
-  // ─── Handlers : CRUD des types d'évaluation ──────────────────────────────
-  const handleOpenTypeModal = () => {
-    // ⭐ Pré-remplir avec le niveau scolaire ACTUEL du module examen.
-    // Le niveau scolaire est déjà choisi par l'utilisateur (URL ?level=PRIMAIRE),
-    // le modal NE DOIT PAS demander de le re-sélectionner.
-    // Utiliser schoolLevelUuid (UUID de school_levels) car les evaluation_types
-    // référencent school_levels.id.
-    setTypeForm({
-      ...EMPTY_TYPE_FORM,
-      schoolLevelId: schoolLevelUuid || '',
-    });
-    setEditingTypeId(null);
-    setIsTypeModalOpen(true);
-  };
-
-  const handleEditType = (type: EvaluationTypeItem) => {
-    setTypeForm({
-      name: type.name,
-      code: type.code || '',
-      schoolLevelId: type.schoolLevelId || '',
-      defaultMaxScore: String(type.defaultMaxScore),
-      defaultCoefficient: String(type.defaultCoefficient),
-    });
-    setEditingTypeId(type.id);
-    setIsTypeModalOpen(true);
-  };
-
-  const handleCloseTypeModal = () => {
-    setIsTypeModalOpen(false);
-    setEditingTypeId(null);
-    setTypeForm(EMPTY_TYPE_FORM);
-  };
-
-  const handleSaveType = async () => {
-    if (!typeForm.name || !typeForm.schoolLevelId) {
-      toastError('Le nom est obligatoire');
-      return;
-    }
-    setSavingType(true);
-    try {
-      const payload: any = {
-        name: typeForm.name,
-        code: typeForm.code || null,
-        schoolLevelId: typeForm.schoolLevelId,
-      };
-      // ⭐ Maternelle = qualitatif (TS/S/PS) — pas de barème ni coefficient
-      if (isMaternelle) {
-        payload.defaultMaxScore = 0;
-        payload.defaultCoefficient = 0;
-      } else {
-        payload.defaultMaxScore = parseFloat(typeForm.defaultMaxScore) || 20;
-        payload.defaultCoefficient = parseFloat(typeForm.defaultCoefficient) || 1;
-      }
-      if (editingTypeId) {
-        await institutionalExamsService.updateEvaluationType(editingTypeId, payload);
-        toastSuccess('Type modifié');
-      } else {
-        await institutionalExamsService.createEvaluationType(payload);
-        toastSuccess('Type créé');
-      }
-      handleCloseTypeModal();
-      await loadData();
-    } catch (err: any) {
-      toastError('Erreur lors de la sauvegarde du type', { description: err.message });
-    } finally {
-      setSavingType(false);
-    }
-  };
-
-  const handleDeleteType = async (type: EvaluationTypeItem) => {
-    if (type.isSystem) {
-      toastError('Les types système ne peuvent pas être supprimés');
-      return;
-    }
-    const ok = await danger(
-      `Supprimer le type "${type.name}" ?`,
-      'Supprimer le type d\'évaluation',
-      'Cette action est irréversible. Les évaluations existantes de ce type ne seront pas supprimées.'
-    );
-    if (!ok) return;
-    try {
-      await institutionalExamsService.deleteEvaluationType(type.id);
-      toastSuccess('Type supprimé');
-      await loadData();
-    } catch (err: any) {
-      toastError('Erreur lors de la suppression du type', { description: err.message });
-    }
-  };
-
-  // ─── Available actions based on status ───────────────────────────────────
   const getAvailableActions = (group: GroupedEvaluation) => {
     const actions: Array<{ label: string; icon: any; onClick: () => void; color?: string; disabled?: boolean }> = [];
     const status = group.firstEvaluation.status;
@@ -2411,6 +2301,24 @@ export default function EvaluationsPage() {
                     <SelectItem value="CANCELLED">{labels.cancelled}</SelectItem>
                   </SelectContent>
                 </Select>
+                {/* ⭐ 2026-12-12 (audit global promoteur) — bouton « Gérer les
+                    types » : l'ancien modal de CRUD des types était mort
+                    (inatteignable + mauvais schéma d'ID). Le CRUD réel vit
+                    dans Paramètres → Règles de calcul — on y redirige en
+                    conservant le niveau scolaire courant. */}
+                <button
+                  onClick={() => {
+                    const qs = scopeLevel
+                      ? `?level=${encodeURIComponent(scopeLevel)}${scopeLang ? `&lang=${scopeLang}` : ''}`
+                      : '';
+                    window.location.assign(`/app/exams/settings${qs}`);
+                  }}
+                  className="flex items-center space-x-2 px-4 py-2 bg-white text-slate-700 border border-slate-300 rounded-md hover:bg-slate-50 transition-colors text-sm font-semibold whitespace-nowrap"
+                  title="Créer / modifier les types d'évaluation (Paramètres)"
+                >
+                  <ListChecks className="w-4 h-4" />
+                  <span className="hidden sm:inline">Gérer les types</span>
+                </button>
                 <button
                   onClick={handleOpenCreate}
                   className="flex items-center space-x-2 px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors text-sm font-semibold whitespace-nowrap"
@@ -3360,181 +3268,15 @@ export default function EvaluationsPage() {
       </div>
     </FormModal>
 
-    {/* ─── Modal Gestion des Types d'Évaluation (CRUD) ──────────────────────── */}
-    <FormModal
-      title={editingTypeId ? 'Modifier le type d\'évaluation' : 'Gérer les types d\'évaluation'}
-      isOpen={isTypeModalOpen}
-      onClose={handleCloseTypeModal}
-      size="lg"
-      actions={
-        <>
-          <button
-            onClick={handleCloseTypeModal}
-            className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
-          >
-            Fermer
-          </button>
-          <button
-            onClick={handleSaveType}
-            disabled={savingType || !typeForm.name || !typeForm.schoolLevelId}
-            className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50"
-          >
-            {savingType ? 'Enregistrement...' : editingTypeId ? 'Modifier' : 'Créer'}
-          </button>
-        </>
-      }
-    >
-      <div className="space-y-4 py-2">
-        {/* Liste des types existants */}
-        {!editingTypeId && (
-          <div>
-            <Label className="text-sm font-semibold text-gray-700">
-              Types existants {evaluationTypes.length > 0 && `(${evaluationTypes.length})`}
-            </Label>
-            <div className="mt-2 space-y-2 max-h-[200px] overflow-y-auto border border-gray-200 rounded-lg p-2 bg-gray-50">
-              {evaluationTypes.length === 0 ? (
-                <p className="text-sm text-gray-500 italic text-center py-4">
-                  Aucun type d'évaluation pour ce niveau scolaire.
-                  Créez-en un ci-dessous.
-                </p>
-              ) : (
-                evaluationTypes.map(t => (
-                  <div key={t.id} className="flex items-center justify-between bg-white rounded-md p-2 border border-gray-100">
-                    <div className="flex items-center gap-2">
-                      {t.code && (
-                        <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-100 text-xs">
-                          {t.code}
-                        </Badge>
-                      )}
-                      <span className="text-sm font-medium text-gray-800">{t.name}</span>
-                      <span className="text-xs text-gray-500">
-                        /{t.defaultMaxScore} · coef {t.defaultCoefficient}
-                      </span>
-                      {t.isSystem && (
-                        <Badge variant="outline" className="bg-gray-100 text-gray-600 text-[10px]">Système</Badge>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7"
-                        onClick={() => handleEditType(t)}
-                        disabled={t.isSystem}
-                        title={t.isSystem ? 'Type système non modifiable' : 'Modifier'}
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 text-red-600"
-                        onClick={() => handleDeleteType(t)}
-                        disabled={t.isSystem}
-                        title={t.isSystem ? 'Type système non supprimable' : 'Supprimer'}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-            <div className="mt-3 pt-3 border-t border-gray-200">
-              <p className="text-xs text-gray-600 font-medium">
-                ➕ Créer un nouveau type :
-              </p>
-            </div>
-          </div>
-        )}
-
-        {/* Formulaire de création/édition */}
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <Label htmlFor="typeName">Nom <span className="text-red-500">*</span></Label>
-            <Input
-              id="typeName"
-              value={typeForm.name}
-              onChange={(e) => setTypeForm({ ...typeForm, name: e.target.value })}
-              placeholder="Ex: Devoir surveillé"
-            />
-          </div>
-          <div>
-            <Label htmlFor="typeCode">Code <span className="text-gray-400 font-normal">(optionnel)</span></Label>
-            <Input
-              id="typeCode"
-              value={typeForm.code}
-              onChange={(e) => setTypeForm({ ...typeForm, code: e.target.value.toUpperCase() })}
-              placeholder="Ex: DS"
-              maxLength={10}
-            />
-          </div>
-        </div>
-
-        {/* ⭐ Niveau scolaire — DÉJÀ SÉLECTIONNÉ dans le module examen.
-            Le modal ne demande PAS de le re-sélectionner, on l'affiche juste. */}
-        <div>
-          <Label>{isEN ? 'School Level' : 'Niveau scolaire'}</Label>
-          <div className="flex items-center gap-2 px-3 py-2 bg-blue-50 border border-blue-200 rounded-lg">
-            <Badge className="bg-blue-600 text-white">
-              {activeLevel?.label || scopeLevel || '—'}
-            </Badge>
-            <span className="text-xs text-blue-700">
-              {isEN ? 'The type will be created for this school level only.' : 'Le type sera créé pour ce niveau scolaire uniquement.'}
-            </span>
-          </div>
-        </div>
-
-        {/* Barème + Coefficient — masqués pour la maternelle (qualitatif TS/S/PS) */}
-        {isMaternelle ? (
-          <div className="bg-pink-50 border border-pink-200 rounded-lg p-3">
-            <p className="text-sm font-semibold text-pink-900 mb-1">
-              🎨 Évaluation qualitative (Maternelle)
-            </p>
-            <p className="text-xs text-pink-800">
-              Les évaluations de maternelle utilisent un système qualitatif
-              <strong> TS (Très Satisfaisant) / S (Satisfaisant) / PS (Peu Satisfaisant)</strong>.
-              Pas de barème numérique ni de coefficient.
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <Label htmlFor="typeMaxScore">Barème par défaut</Label>
-              <Input
-                id="typeMaxScore"
-                type="number"
-                step="0.5"
-                value={typeForm.defaultMaxScore}
-                onChange={(e) => setTypeForm({ ...typeForm, defaultMaxScore: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label htmlFor="typeCoef">Coefficient par défaut</Label>
-              <Input
-                id="typeCoef"
-                type="number"
-                step="0.5"
-                value={typeForm.defaultCoefficient}
-                onChange={(e) => setTypeForm({ ...typeForm, defaultCoefficient: e.target.value })}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Aide : exemples par niveau */}
-        {!editingTypeId && (
-          <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-            <p className="text-xs font-semibold text-blue-900 mb-1">Aide — Types d'évaluation par niveau :</p>
-            <ul className="text-xs text-blue-800 space-y-0.5">
-              <li>• <strong>Maternelle / Primaire</strong> : Évaluation mensuelle, Évaluation certificative, Évaluation formative, Évaluation sommative</li>
-              <li>• <strong>Secondaire</strong> : Devoir, Interrogation, Interrogation écrite, Devoir surveillé, Épreuve pratique (TP)</li>
-            </ul>
-          </div>
-        )}
-      </div>
-    </FormModal>
-    {/* ─── Modal Modification Multiple ────────────────────────────────────── */}
+    {/* ⭐ 2026-12-12 (audit global promoteur) — l'ancien modal « Gérer les
+        types d'évaluation » a été RETIRÉ : il était inatteignable (aucun
+        bouton n'appelait handleOpenTypeModal) et son CRUD pointait sur
+        PATCH/DELETE /institutional-exams/config/evaluation-types/:id en
+        passant un CODE (settings) là où le backend attend un UUID de la
+        table evaluation_types → 404 garanti. Le CRUD réel et persistant
+        des types vit dans l'onglet Paramètres (Module examen → Paramètres
+        → Règles de calcul, POST/PATCH /exams/settings) — le bouton
+        « Gérer les types » ci-dessus y redirige directement. */}
     <FormModal
       title="Modification multiple"
       subtitle={`${selectedEvalCount} évaluation(s) sur ${selectedGroups.length} classe(s) — seuls les champs cochés seront appliqués partout`}

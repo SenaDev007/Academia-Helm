@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'examreception_repository.dart';
@@ -62,70 +63,24 @@ class _ExamReceptionModuleScreenState
     });
   }
 
-  void _openPdfLink(String title, String url) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (BuildContext ctx) => Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(title,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                  color: HelmPalette.graphite900,
-                )),
-            const SizedBox(height: 8),
-            const Text(
-              'Le PDF s\'ouvre dans un navigateur connecté à la plateforme '
-              'web (impression côté web). Copiez le lien ci-dessous.',
-              style: TextStyle(
-                fontSize: 11.5,
-                height: 1.4,
-                color: HelmPalette.graphite500,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: HelmPalette.borderLight),
-              ),
-              child: Text(url,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    fontFamily: 'monospace',
-                    color: HelmPalette.graphite700,
-                  )),
-            ),
-            const SizedBox(height: 12),
-            GradientButton(
-              label: 'Copier le lien',
-              icon: Icons.copy_outlined,
-              height: 42,
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: url));
-                if (ctx.mounted) Navigator.of(ctx).pop();
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                  content: Text('Lien copié — collez-le dans un navigateur '
-                      'connecté à la plateforme web.',
-                      style: TextStyle(fontSize: 12.5)),
-                ));
-              },
-            ),
-          ],
-        ),
+  /// ⭐ 2026-12-12 (indépendance Vercel) — le PDF est TÉLÉCHARGÉ en octets
+  /// via l'ApiClient authentifié (Bearer JWT du mobile, API Railway directe)
+  /// puis partagé via la feuille de partage système. Avant : un lien Vercel
+  /// copiable, ouvert dans un navigateur — exigeait la session web ET Vercel.
+  /// Même pipeline que les reçus finance (ExportService.downloadAndShare).
+  Future<void> _downloadPdf(String title, String path, String fallbackName) async {
+    await ExportService.runWithLoader(
+      context,
+      'Génération du PDF…',
+      'Document partagé.',
+      () => ExportService.downloadAndShare(
+        context,
+        ref,
+        client: ref.read(apiClientProvider),
+        method: 'GET',
+        path: path,
+        fallbackFileName: fallbackName,
+        shareText: title,
       ),
     );
   }
@@ -255,13 +210,15 @@ class _ExamReceptionModuleScreenState
                             ...filtered.map((ReceptionBlock b) =>
                                 _BlockCard(
                                   block: b,
-                                  onPdf: () => _openPdfLink(
+                                  onPdf: () => _downloadPdf(
                                       'PDF du bloc — ${b.className ?? 'Bloc'}',
-                                      _repo!.blockPdfUrl(b.id)),
+                                      '/exam-preparation/blocks/${b.id}/export-pdf',
+                                      'Bloc_${b.className ?? b.id}.pdf'),
                                   onSheetPdf: (ReceptionSheet s) =>
-                                      _openPdfLink(
+                                      _downloadPdf(
                                           'PDF épreuve — ${s.subjectName ?? s.title ?? 'Épreuve'}',
-                                          _repo!.sheetPdfUrl(s.id)),
+                                          '/exam-preparation/sheets/${s.id}/export-pdf',
+                                          'Epreuve_${s.subjectName ?? s.id}.pdf'),
                                 )),
                           ],
                         ),

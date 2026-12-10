@@ -129,10 +129,22 @@ export default function AdmissionForm({ initialData, onSubmit }: AdmissionFormPr
 
   const loadSeries = async (levelId: string) => {
     try {
-      const res = await fetch(`/api/education-series?levelId=${levelId}`);
+      // ⭐ 2026-12-12 (audit global promoteur) — l'ancien endpoint
+      //    `/api/education-series` N'EXISTAIT NI côté BFF ni côté backend
+      //    (aucun @Controller('education-series')) → le sélecteur « Série »
+      //    restait TOUJOURS vide dans le formulaire d'admission. Les séries
+      //    réelles vivent sous `pedagogy/academic-series` (BFF :
+      //    /api/pedagogy/academic-series, GET ?academicYearId=&levelId=).
+      const yearId = academicYear?.id || formData.academicYearId;
+      if (!yearId) return;
+      const res = await fetch(
+        `/api/pedagogy/academic-series?academicYearId=${encodeURIComponent(yearId)}&levelId=${encodeURIComponent(levelId)}`,
+        { credentials: 'include' },
+      );
       if (res.ok) {
         const data = await res.json();
-        setSeries(Array.isArray(data) ? data : []);
+        const list = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
+        setSeries(list);
       }
     } catch (e) {
       // Les séries sont optionnelles (n'existent que pour le Secondaire)

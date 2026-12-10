@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/helm_palette.dart';
+import '../../../core/export/export_service.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'mypaie_repository.dart';
 import '../../../core/auth/auth_controller.dart';
@@ -62,81 +63,28 @@ class _MyPayslipsModuleScreenState
     }
   }
 
-  void _openPdfLink(MyPayslipDoc doc) {
-    final MyPayslipsRepository? repo = _repo;
-    if (repo == null) return;
-    final String url = repo.downloadUrl(doc.id);
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (BuildContext ctx) => Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(
-              'PDF — ${kPayslipTypeLabels[doc.documentType] ?? doc.documentType} '
-              '${doc.periodLabel}',
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
-                color: HelmPalette.graphite900,
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Le PDF archivé (scellé SHA-256) s\'ouvre dans un navigateur '
-              'connecté à la plateforme web. Copiez le lien ci-dessous puis '
-              'collez-le dans votre navigateur.',
-              style: TextStyle(
-                fontSize: 11.5,
-                height: 1.4,
-                color: HelmPalette.graphite500,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: HelmPalette.borderLight),
-              ),
-              child: Text(
-                url,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 10,
-                  fontFamily: 'monospace',
-                  color: HelmPalette.graphite700,
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            GradientButton(
-              label: 'Copier le lien',
-              icon: Icons.copy_outlined,
-              height: 42,
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: url));
-                if (ctx.mounted) Navigator.of(ctx).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Lien copié — collez-le dans un navigateur '
-                        'connecté à la plateforme web.',
-                        style: TextStyle(fontSize: 12.5)),
-                  ),
-                );
-              },
-            ),
-          ],
-        ),
+  /// ⭐ 2026-12-12 (indépendance Vercel) — la fiche de paie archivée
+  /// (scellée SHA-256) est TÉLÉCHARGÉE en octets via l'ApiClient
+  /// authentifié (API Railway directe) puis partagée. Avant : un lien
+  /// Vercel copiable, ouvert dans un navigateur — exigeait la session web
+  /// ET Vercel (le promoteur : « on ne doit pas dépendre de Vercel »).
+  Future<void> _downloadPayslip(MyPayslipDoc doc) async {
+    final String type =
+        kPayslipTypeLabels[doc.documentType] ?? doc.documentType;
+    await ExportService.runWithLoader(
+      context,
+      'Téléchargement du document…',
+      'Document partagé.',
+      () => ExportService.downloadAndShare(
+        context,
+        ref,
+        client: ref.read(apiClientProvider),
+        method: 'GET',
+        path: '/hr/payroll/documents/my-payslips/${doc.id}/download',
+        fallbackFileName:
+            'Fiche_${type.replaceAll(' ', '_')}_${doc.periodLabel}.pdf',
+        shareText:
+            'PDF — $type ${doc.periodLabel}',
       ),
     );
   }
@@ -211,7 +159,7 @@ class _MyPayslipsModuleScreenState
                               padding:
                                   const EdgeInsets.fromLTRB(16, 0, 16, 24),
                               children: <Widget>[
-                                ...docs.map((MyPayslipDoc d) => _PayslipCard(d, onDownload: _openPdfLink)),
+                                ...docs.map((MyPayslipDoc d) => _PayslipCard(d, onDownload: _downloadPayslip)),
                               ],
                             ),
                     ),

@@ -100,27 +100,31 @@ export default function CanteenPayments() {
     }
   };
 
-  const totalRevenue = payments
-    ?? [].filter((p) => {
-      const s = (p.status ?? '').toLowerCase();
-      return s.includes('payé') || s.includes('paid');
-    })
-    .reduce((acc, p) => acc + (p.amount ?? 0), 0);
-  const pendingCount = (payments ?? [])?? [].filter((p) => {
-    const s = (p.status ?? '').toLowerCase();
+  // ⭐ 2026-12-12 (audit global promoteur) — bug de précédence `??` : les
+  //    expressions « payments ?? [].filter(...).reduce(...) » renvoyaient le
+  //    TABLEAU lui-même dès que payments était défini (le ?? se lie plus fort
+  //    que la chaîne de méthodes) → « Recettes totales » affichait la liste
+  //    « 1,2,3 » au lieu d'une somme, et les filtres de statut étaient morts
+  //    (pending/paid comptaient TOUS les paiements → taux de recouvrement faux).
+  const paymentList: any[] = Array.isArray(payments) ? payments : [];
+  const isPaid = (p: any) => {
+    const s = (p?.status ?? '').toLowerCase();
+    return s.includes('payé') || s.includes('paid');
+  };
+  const isPending = (p: any) => {
+    const s = (p?.status ?? '').toLowerCase();
     return s.includes('attente') || s.includes('pending');
-  }).length;
-  const pendingAmount = payments
-    ?? [].filter((p) => {
-      const s = (p.status ?? '').toLowerCase();
+  };
+  const totalRevenue = paymentList.filter(isPaid).reduce((acc, p) => acc + (p.amount ?? 0), 0);
+  const pendingCount = paymentList.filter(isPending).length;
+  const pendingAmount = paymentList
+    .filter((p) => {
+      const s = (p?.status ?? '').toLowerCase();
       return s.includes('attente') || s.includes('pending') || s.includes('retard') || s.includes('late');
     })
     .reduce((acc, p) => acc + (p.amount ?? 0), 0);
-  const paidCount = (payments ?? [])?? [].filter((p) => {
-    const s = (p.status ?? '').toLowerCase();
-    return s.includes('payé') || s.includes('paid');
-  }).length;
-  const recoveryRate = (payments ?? []).length > 0 ? Math.round((paidCount / payments.length) * 100) : 0;
+  const paidCount = paymentList.filter(isPaid).length;
+  const recoveryRate = paymentList.length > 0 ? Math.round((paidCount / paymentList.length) * 100) : 0;
 
   if (loading) {
     return (

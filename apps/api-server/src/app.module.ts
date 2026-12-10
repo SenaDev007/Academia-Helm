@@ -28,6 +28,7 @@ import { ClassesModule } from './classes/classes.module';
 import { DepartmentsModule } from './departments/departments.module';
 // RoomsModule removed — replaced by RoomsPrismaController in PedagogyModule
 import { AbsencesModule } from './absences/absences.module';
+import { CenseurModule } from './censeur/censeur.module';
 import { DisciplineModule } from './discipline/discipline.module';
 import { RiskScoreModule } from './risk-score/risk-score.module';
 import { ExamFraudModule } from './exam-fraud/exam-fraud.module';
@@ -199,6 +200,11 @@ import { PerformanceLoggingInterceptor } from './common/interceptors/performance
     // Attendance & Discipline
     AbsencesModule,
     DisciplineModule,
+    // ⭐ 2026-12-12 — Espace Censeur (/censeur/visits|exams|councils) :
+    //    endpoints consommés par le web (CensorWorkspace via BFF) ET le mobile
+    //    (censeur_repository.dart) mais inexistants → 404 silencieux,
+    //    onglets vides des deux côtés (audit global promoteur).
+    CenseurModule,
     RiskScoreModule,
     ExamFraudModule,
     

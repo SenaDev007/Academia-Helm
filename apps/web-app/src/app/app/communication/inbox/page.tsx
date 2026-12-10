@@ -9,6 +9,7 @@ import {
   MailOpen,
   Clock,
   AlertCircle,
+  CheckCircle2,
   Loader2,
   ChevronLeft,
   ChevronRight,
@@ -95,7 +96,7 @@ export default function CommunicationInboxPage() {
   // Si on a sélectionné un thread, on récupère le thread complet
   const selectedEmail = inboundEmails.find((e) => e.id === selectedInboundId);
   const selectedThreadId = selectedEmail?.threadId || null;
-  const { data: threadData, isLoading: isLoadingThread } = useEmailThread(selectedThreadId);
+  const { data: threadData, isLoading: isLoadingThread, refetch: refetchThread } = useEmailThread(selectedThreadId);
 
   return (
     <ModuleContentArea>
@@ -257,6 +258,8 @@ export default function CommunicationInboxPage() {
             ) : threadData ? (
               <ThreadView
                 threadData={threadData}
+                inboundEmailId={selectedInboundId}
+                onSent={() => refetchThread()}
                 onClose={() => {
                   setSelectedInboundId(null);
                 }}
@@ -274,24 +277,51 @@ export default function CommunicationInboxPage() {
 function ThreadView({
   threadData,
   onClose,
+  inboundEmailId,
+  onSent,
 }: {
   threadData: { outbound: any[]; inbound: any[]; chronological: any[] };
   onClose: () => void;
+  /** ID de l'email entrant sélectionné — cible de la réponse. */
+  inboundEmailId: string | null;
+  /** Callback après un envoi réussi (refetch du thread). */
+  onSent?: () => void;
 }) {
   const [showReplyBox, setShowReplyBox] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
 
   const handleSendReply = async () => {
     if (!replyText.trim()) return;
     setIsSending(true);
+    setReplyError(null);
     try {
-      // TODO: endpoint pour envoyer une réponse manuelle depuis l'UI
-      // Pour l'instant, on simule juste
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      // ⭐ 2026-12-12 (audit global promoteur) — VRAI envoi désormais :
+      // avant, ce handler SIMULAIT l'envoi (TODO + setTimeout 800 ms) et
+      // l'UI confirmait une réponse qui n'existait pas. La réponse part via
+      // le backend (POST /communication/inbound-emails/:id/reply) — EmailLog
+      // tracé, thread hérité, reply-to token pour les échanges suivants.
+      const res = await fetch(
+        `/api/communication/inbound-emails/${inboundEmailId}/reply`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: replyText.trim() }),
+          credentials: 'include',
+        },
+      );
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({} as any));
+        throw new Error(
+          err?.error || err?.detail || `Échec de l'envoi (HTTP ${res.status})`,
+        );
+      }
       setReplyText('');
       setShowReplyBox(false);
-      // TODO: refetch thread
+      onSent?.(); // refetch du thread → la réponse apparaît immédiatement
+    } catch (e: any) {
+      setReplyError(e?.message || "Échec de l'envoi de la réponse");
     } finally {
       setIsSending(false);
     }
@@ -327,6 +357,12 @@ function ThreadView({
 
       {/* Box de réponse */}
       <div className="p-4 border-t border-slate-100 bg-white">
+        {replyError && (
+          <div className="mb-2 flex items-start gap-2 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+            <AlertCircle size={14} className="shrink-0 mt-0.5" />
+            <span>{replyError}</span>
+          </div>
+        )}
         {showReplyBox ? (
           <div className="space-y-3">
             <textarea
@@ -337,10 +373,7 @@ function ThreadView({
               rows={4}
               autoFocus
             />
-            <div className="flex items-center justify-between">
-              <button className="text-xs text-slate-400 hover:text-slate-600 flex items-center gap-1">
-                <Paperclip size={14} /> Joindre un fichier
-              </button>
+            <div className="flex items-center justify-end">
               <div className="flex gap-2">
                 <button
                   onClick={() => {

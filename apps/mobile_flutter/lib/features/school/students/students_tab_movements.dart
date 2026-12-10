@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/constants/api_constants.dart';
+import '../../../core/auth/auth_controller.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'students_controller.dart';
@@ -103,13 +104,41 @@ class _StudentsMovementsTabState extends ConsumerState<StudentsMovementsTab> {
 
   // ── PDF Abandons (classe / global) — même protocole que le web ──
 
-  void _exportClassPdf(String classId, String yearId) {
-    openWebLinkSheet(
+  /// ⭐ 2026-12-12 (indépendance Vercel) — téléchargement AUTHENTIFIÉ via
+  /// l'ApiClient (API Railway directe) + partage système, au lieu d'un lien
+  /// Vercel copiable exigeant la session web.
+  Future<void> _downloadAbandonsPdf(
+      String title, String path, String fallbackName, String yearId,
+      {String? code}) async {
+    await ExportService.runWithLoader(
       context,
-      title: 'PDF Abandons — classe sélectionnée',
-      url: '${ApiConstants.webAppBase}${ApiConstants.webApiPrefix}'
-          '/students/class-list/$classId/pdf?academicYearId=$yearId'
-          '&mode=physical&status=WITHDRAWN',
+      'Génération du PDF…',
+      'Document partagé.',
+      () => ExportService.downloadAndShare(
+        context,
+        ref,
+        client: ref.read(apiClientProvider),
+        method: 'GET',
+        path: path,
+        query: <String, dynamic>{
+          'academicYearId': yearId,
+          'status': 'WITHDRAWN',
+          // PDF de liste de classe (abandons) : comptage physique.
+          if (path.contains('/class-list/')) 'mode': 'physical',
+          if (code != null && code.isNotEmpty) 'code': code,
+        },
+        fallbackFileName: fallbackName,
+        shareText: title,
+      ),
+    );
+  }
+
+  void _exportClassPdf(String classId, String yearId) {
+    _downloadAbandonsPdf(
+      'PDF Abandons — classe sélectionnée',
+      '/students/class-list/$classId/pdf',
+      'Abandons_Classe_$classId.pdf',
+      yearId,
     );
   }
 
@@ -121,13 +150,12 @@ class _StudentsMovementsTabState extends ConsumerState<StudentsMovementsTab> {
         ? null
         : levels.where((SchoolLevelOption l) => l.id == selectedLevelId).firstOrNull;
     if (selected != null) {
-      openWebLinkSheet(
-        context,
-        title: 'PDF Abandons — ${selected.label}',
-        url: '${ApiConstants.webAppBase}${ApiConstants.webApiPrefix}'
-            '/students/export/all-classes-pdf?academicYearId=$yearId'
-            '&code=${selected.code ?? selected.label.toUpperCase()}'
-            '&status=WITHDRAWN',
+      _downloadAbandonsPdf(
+        'PDF Abandons — ${selected.label}',
+        '/students/export/all-classes-pdf',
+        'Abandons_${selected.code ?? selected.label}.pdf',
+        yearId,
+        code: selected.code ?? selected.label.toUpperCase(),
       );
       return;
     }
@@ -168,14 +196,12 @@ class _StudentsMovementsTabState extends ConsumerState<StudentsMovementsTab> {
                         horizontal: 13, vertical: 11),
                     onTap: () {
                       Navigator.of(ctx).pop();
-                      openWebLinkSheet(
-                        context,
-                        title: 'PDF Abandons — ${l.label}',
-                        url: '${ApiConstants.webAppBase}${ApiConstants.webApiPrefix}'
-                            '/students/export/all-classes-pdf'
-                            '?academicYearId=$yearId'
-                            '&code=${l.code ?? l.label.toUpperCase()}'
-                            '&status=WITHDRAWN',
+                      _downloadAbandonsPdf(
+                        'PDF Abandons — ${l.label}',
+                        '/students/export/all-classes-pdf',
+                        'Abandons_${l.code ?? l.label}.pdf',
+                        yearId,
+                        code: l.code ?? l.label.toUpperCase(),
                       );
                     },
                     child: Row(

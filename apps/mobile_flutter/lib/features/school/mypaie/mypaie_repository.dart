@@ -1,7 +1,5 @@
 import 'package:dio/dio.dart';
 
-import '../../../core/constants/api_constants.dart';
-
 // ═══════════════════════════════════════════════════════════════════════════
 // Repository « Ma Paie » — réplique de `MyPayslipsWorkspace.tsx` (web,
 // self-service personnel). Endpoints identiques :
@@ -118,11 +116,12 @@ class MyPayslipsRepository {
     return null;
   }
 
-  /// URL absolue du PDF archivé (scellé SHA-256) — ouverte depuis un
-  /// navigateur connecté (session cookie du web), comme les reçus finance.
-  String downloadUrl(String documentId) =>
-      '${ApiConstants.webAppBase}${ApiConstants.webApiPrefix}'
-      '/hr/payroll/documents/my-payslips/$documentId/download';
+  // ⭐ 2026-12-12 (indépendance Vercel) — l'ancienne méthode downloadUrl
+  //    construisait une URL Vercel ouverte dans un navigateur (session web
+  //    requise). Le PDF archivé est désormais téléchargé en octets
+  //    AUTHENTIFIÉS puis partagé depuis l'écran
+  //    (ExportService.downloadAndShare) via la même route NestJS :
+  //    GET /hr/payroll/documents/my-payslips/:id/download.
 
   Future<Map<String, dynamic>?> _get(String path) async {
     try {

@@ -36,6 +36,7 @@ import { Request, Response } from 'express';
 import { ConfigService } from '@nestjs/config';
 import { Public } from '../auth/decorators/public.decorator';
 import { EmailLogService } from './services/email-log.service';
+import { EmailService } from './services/email.service';
 import { InboundEmailService } from './services/inbound-email.service';
 import { EmailTrackingService } from './services/email-tracking.service';
 
@@ -45,6 +46,7 @@ export class EmailLogController {
 
   constructor(
     private readonly emailLogService: EmailLogService,
+    private readonly emailService: EmailService,
     private readonly inboundEmailService: InboundEmailService,
     private readonly emailTrackingService: EmailTrackingService,
     private readonly configService: ConfigService,
@@ -329,6 +331,74 @@ export class EmailLogController {
       throw new BadRequestException('tenantId is required');
     }
     return this.inboundEmailService.getInboundEmail(id, tid);
+  }
+
+  /**
+   * ⭐ 2026-12-12 (audit global promoteur) — RÉPONDRE à un email entrant
+   * depuis l'Inbox Helm Connect. Avant : le bouton « Envoyer » de la boîte
+   * de réception SIMULAIT l'envoi (TODO + setTimeout, 800 ms) — l'UI
+   * confirmait une réponse qui n'existait pas.
+   *
+   * POST /communication/inbound-emails/:id/reply
+   * Body: { message: string } (texte brut ; html optionnel)
+   *
+   * Envoi via sendCategorized → EmailLog tracé (thread hérité de l'email
+   * original, reply-to token → la prochaine réponse du destinataire revient
+   * dans le MÊME fil de l'Inbox). JWT requis (pas @Public).
+   */
+  @Post('inbound-emails/:id/reply')
+  async replyToInboundEmail(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Body() body: { message?: string; html?: string; tenantId?: string },
+  ) {
+    const tid = (req as any).user?.tenantId || body?.tenantId;
+    if (!tid) {
+      throw new BadRequestException('tenantId is required');
+    }
+    const message = String(body?.message ?? '').trim();
+    if (!message && !body?.html) {
+      throw new BadRequestException('Le message de réponse est obligatoire');
+    }
+
+    const inbound: any = await this.inboundEmailService.getInboundEmail(id, tid);
+    if (!inbound?.fromEmail) {
+      throw new NotFoundException('Email entrant introuvable');
+    }
+
+    const subject =
+      inbound.subject && String(inbound.subject).toLowerCase().startsWith('re:')
+        ? inbound.subject
+        : `Re: ${inbound.subject || 'Votre message'}`;
+
+    const html =
+      body?.html ||
+      `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.6;">${message
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\n/g, '<br />')}</div>`;
+
+    const result = await this.emailService.sendCategorized({
+      tenantId: tid,
+      category: 'ADMINISTRATIF',
+      module: 'communication',
+      to: inbound.fromEmail,
+      toName: inbound.fromName || undefined,
+      subject,
+      html,
+      text: message || undefined,
+      // Threading : même fil que l'email original (sortant + entrant).
+      threadId: inbound.threadId || undefined,
+      inReplyToEmailLogId: inbound.originalEmailId || undefined,
+      triggeredBy: 'STAFF',
+      triggeredByUserId: (req as any).user?.id,
+    });
+
+    if (!result?.success) {
+      throw new BadRequestException(result?.error || "Échec de l'envoi de la réponse");
+    }
+    return { success: true, logId: result.logId, providerId: result.providerId };
   }
 
   // ─── WEBHOOKS RESEND ───────────────────────────────────────────────────────

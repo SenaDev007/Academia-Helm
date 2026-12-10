@@ -7296,7 +7296,12 @@ function WorkflowBar({
     try {
       const res = await apiClient.post(`/institutional-exams/bulletins/class/${classId}/send-to-parents`, {
         periodId,
-        criteria: { blockIfArrears: true, minPaymentPercentage: 100 },
+        // ⭐ fix 2026-12-12 (audit global promoteur) — PLUS de critères codés
+        //    en dur ({ blockIfArrears: true, minPaymentPercentage: 100 }) qui
+        //    écrasaient la configuration du sous-onglet « Critères d'envoi ».
+        //    Le backend (bulletins.controller.ts sendToParents) charge
+        //    LUI-MÊME les critères configurés du tenant quand le body n'en
+        //    fournit pas — la configuration enregistrée est donc respectée.
       }, {
         timeout: 60000, // ⭐ 1 minute — peut itérer sur de nombreux élèves
       });
@@ -7886,22 +7891,34 @@ function ReceivedBulletinsTab({ tenantId, academicYearId, user }: { tenantId?: s
     if (!signature || bulletins.length === 0) return;
     setActionLoading(true);
     try {
-      // Sign all bulletins — use the first student's class
-      const firstBulletin = bulletins[0];
-      // ⭐ fix v3.6.0 : chaque bulletin porte DÉJÀ classId (cf. bulletins.controller
-      //    Nest : « bulletins : liste complète (avec classId pour chacun) »).
-      //    L'ancien code fetchait /students/:id/enrollment avec l'URL DOUBLÉE
-      //    (/api/api/…) → 404 permanent → « Impossible de déterminer la classe ».
-      const classId = firstBulletin.classId || firstBulletin.class?.id;
-      if (!classId) {
+      // ⭐ fix 2026-12-12 (audit global promoteur) — l'ancien code signait
+      //    TOUS les bulletins avec le classId du PREMIER bulletin : si un
+      //    enseignant reçoit des bulletins de plusieurs classes, seuls ceux
+      //    de la classe n°1 étaient réellement signés côté serveur (les
+      //    autres restaient en l'état, sans erreur visible). On itère
+      //    désormais sur CHAQUE classe distincte reçue.
+      const classIds = Array.from(
+        new Set(
+          bulletins
+            .map((b: any) => b.classId || b.class?.id)
+            .filter(Boolean) as string[],
+        ),
+      );
+      if (classIds.length === 0) {
         toastError('Erreur', { description: 'Impossible de déterminer la classe' });
         return;
       }
-      await apiClient.post(`/institutional-exams/bulletins/class/${classId}/teacher-sign`, {
-        periodId: selectedPeriodId,
-        signature,
-      });
-      toastSuccess('Bulletins signés', { description: `${bulletins.length} bulletin(s) signé(s) par l'enseignant.` });
+      let signedCount = 0;
+      for (const classId of classIds) {
+        await apiClient.post(`/institutional-exams/bulletins/class/${classId}/teacher-sign`, {
+          periodId: selectedPeriodId,
+          signature,
+        });
+        signedCount += bulletins.filter(
+          (b: any) => (b.classId || b.class?.id) === classId,
+        ).length;
+      }
+      toastSuccess('Bulletins signés', { description: `${signedCount} bulletin(s) signé(s) par l'enseignant (${classIds.length} classe(s)).` });
       setShowSignModal(false);
       setSignature(null);
       loadBulletins();
@@ -7914,16 +7931,25 @@ function ReceivedBulletinsTab({ tenantId, academicYearId, user }: { tenantId?: s
     if (bulletins.length === 0) return;
     setActionLoading(true);
     try {
-      const firstBulletin = bulletins[0];
-      // ⭐ fix v3.6.0 — idem handleSignAll : classId est déjà sur le bulletin
-      const classId = firstBulletin.classId || firstBulletin.class?.id;
-      if (!classId) {
+      // ⭐ fix 2026-12-12 — idem handleSignAll : renvoi PAR CLASSE (le
+      //    premier bulletin ne représente pas nécessairement toutes les
+      //    classes reçues).
+      const classIds = Array.from(
+        new Set(
+          bulletins
+            .map((b: any) => b.classId || b.class?.id)
+            .filter(Boolean) as string[],
+        ),
+      );
+      if (classIds.length === 0) {
         toastError('Erreur', { description: 'Impossible de déterminer la classe' });
         return;
       }
-      await apiClient.post(`/institutional-exams/bulletins/class/${classId}/teacher-return`, {
-        periodId: selectedPeriodId,
-      });
+      for (const classId of classIds) {
+        await apiClient.post(`/institutional-exams/bulletins/class/${classId}/teacher-return`, {
+          periodId: selectedPeriodId,
+        });
+      }
       toastSuccess('Bulletins renvoyés', { description: 'Les bulletins sont de retour chez le directeur.' });
       loadBulletins();
     } catch (err: any) {

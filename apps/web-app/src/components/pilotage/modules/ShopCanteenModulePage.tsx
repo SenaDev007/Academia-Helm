@@ -633,7 +633,10 @@ function HomeView({
       value: String(stats?.totalProducts ?? 0),
       icon: Package,
       trend: null as 'up' | null,
-      navigate: 'shop:products',
+      // ⭐ 2026-12-12 (audit) — 'shop:products' n'existait dans aucun case du
+      //    switch renderMainContent → le clic retombait sur HomeView.
+      //    Le catalogue réel s'appelle 'shop:catalog'.
+      navigate: 'shop:catalog',
     },
     {
       label: 'Recette (30j)',

@@ -46,6 +46,7 @@ import {
 } from 'lucide-react';
 import { ModuleContainer } from '@/components/modules/blueprint';
 import { useModuleContext } from '@/hooks/useModuleContext';
+import { apiFetch } from '@/lib/api/client';
 
 // Sous-composants (aucun ne contient SubModuleNavigation — pattern FinanceModulePage)
 import InfirmaryDashboard from './infirmary/InfirmaryDashboard';
@@ -73,14 +74,17 @@ export default function InfirmaryModulePage() {
 
   const loadInfirmaryStats = async () => {
     try {
-      const res = await fetch(
-        `/api/modules-complementaires/infirmary/dashboard?academicYearId=${academicYear?.id}`,
-        { credentials: 'include' },
+      // ⭐ fix 2026-12-12 (audit global promoteur) — la route BFF
+      //    /api/modules-complementaires/infirmary/dashboard N'EXISTE PAS
+      //    (aucun dossier infirmary dans app/api/, aucun GET infirmary/dashboard
+      //    côté Nest non plus) → les 4 KPI du header étaient PERMANEMMENT vides.
+      //    Le backend expose GET /infirmary/stats (l.1314) — c'est aussi le
+      //    fallback utilisé par le sous-onglet Dashboard (hooks.ts). apiFetch
+      //    appelle le backend direct (axios, baseURL API Railway) avec le JWT.
+      const data = await apiFetch(
+        `/modules-complementaires/infirmary/stats?academicYearId=${academicYear?.id}`,
       );
-      if (res.ok) {
-        const data = await res.json();
-        setStats(data);
-      }
+      setStats(data);
     } catch (e) {
       console.error('Erreur chargement stats infirmerie:', e);
     }

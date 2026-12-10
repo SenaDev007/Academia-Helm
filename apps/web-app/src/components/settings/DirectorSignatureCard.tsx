@@ -113,10 +113,15 @@ export default function DirectorSignatureCard() {
     setSaving(true);
     setFeedback(null);
     try {
-      await fetch('/api/hr/director-signature', {
+      // ⭐ fix 2026-12-12 (audit) — vérifier res.ok (faux succès si 4xx/5xx).
+      const res = await fetch('/api/hr/director-signature', {
         method: 'DELETE',
         credentials: 'include',
       });
+      if (!res.ok) {
+        setFeedback({ ok: false, msg: `Échec de la suppression (HTTP ${res.status}).` });
+        return;
+      }
       setSavedSignature(null);
       setDrawing(null);
       setFeedback({ ok: true, msg: "Signature supprimée — redessinez-la pour réactiver l'apposition automatique." });

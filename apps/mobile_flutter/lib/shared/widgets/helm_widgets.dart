@@ -596,3 +596,181 @@ class _HelmLoaderScreenState extends State<HelmLoaderScreen>
     );
   }
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ILLUSTRATIONS PROFESSIONNELLES (2026-12-10) — flat vector dédié au domaine
+// éducatif, palette officielle navy #0B2F73 / bleu #1D4FA5 / or #F5B335.
+// Motion design : flottement vertical doux en boucle + entrée fondu-glissé
+// (FadeSlideIn) + coins arrondis généreux (effet border radius).
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Illustration de marque animée — image asset posée dans un conteneur à
+/// coins très arrondis, ombre douce navy + liseré or discret ; léger
+/// flottement vertical en boucle (comme les blobs animés du web).
+/// Utilisée en bandeau héro des écrans « Sélectionnez votre école » et
+/// « Connexion ».
+class HelmIllustration extends StatefulWidget {
+  const HelmIllustration({
+    super.key,
+    required this.asset,
+    this.height = 120,
+    this.radius = 18,
+    this.float = true,
+    this.fit = BoxFit.cover,
+    this.semanticLabel,
+  });
+
+  final String asset;
+  final double height;
+  final double radius;
+  final bool float;
+  final BoxFit fit;
+  final String? semanticLabel;
+
+  @override
+  State<HelmIllustration> createState() => _HelmIllustrationState();
+}
+
+class _HelmIllustrationState extends State<HelmIllustration>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2600),
+  )..repeat(reverse: true);
+
+  late final Animation<double> _float = Tween<double>(begin: -4, end: 4)
+      .animate(CurvedAnimation(parent: _c, curve: Curves.easeInOut));
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget card = Container(
+      height: widget.height,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(widget.radius),
+        border: Border.all(color: HelmPalette.navySite.withValues(alpha: 0.10)),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: HelmPalette.navySite.withValues(alpha: 0.10),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+          BoxShadow(
+            color: HelmPalette.goldSite.withValues(alpha: 0.08),
+            blurRadius: 24,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Image.asset(
+        widget.asset,
+        fit: widget.fit,
+        semanticLabel: widget.semanticLabel,
+        filterQuality: FilterQuality.medium,
+      ),
+    );
+    if (!widget.float) return card;
+    return AnimatedBuilder(
+      animation: _float,
+      builder: (BuildContext context, _) => Transform.translate(
+        offset: Offset(0, _float.value),
+        child: card,
+      ),
+    );
+  }
+}
+
+/// Avatar portail — illustration professionnelle (personnage du domaine
+/// éducatif : direction, enseignant, parent, public) dans un conteneur
+/// arrondi (border radius 14), ombre navy douce + liseré or au survol de
+/// l'activité. Remplace les pastilles d'icônes plates des cartes portail.
+class PortalAvatar extends StatelessWidget {
+  const PortalAvatar({
+    super.key,
+    required this.asset,
+    this.size = 52,
+    this.radius = 14,
+    this.highlight = false,
+  });
+
+  final String asset;
+  final double size;
+  final double radius;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(
+          color: highlight
+              ? HelmPalette.goldSite.withValues(alpha: 0.55)
+              : HelmPalette.navySite.withValues(alpha: 0.12),
+          width: highlight ? 1.6 : 1,
+        ),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: HelmPalette.navySite.withValues(alpha: 0.10),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Image.asset(
+        asset,
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.medium,
+      ),
+    );
+  }
+}
+
+/// Effet d'appui « spring » — compresse légèrement (scale 0.97) l'élément
+/// touché puis le relâche avec un retour élastique (équivalent des
+/// micro-interactions framer-motion du site web).
+class PressableSpring extends StatefulWidget {
+  const PressableSpring({super.key, required this.child, required this.onTap});
+
+  final Widget child;
+  final VoidCallback onTap;
+
+  @override
+  State<PressableSpring> createState() => _PressableSpringState();
+}
+
+class _PressableSpringState extends State<PressableSpring> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTap: widget.onTap,
+      child: AnimatedScale(
+        scale: _pressed ? 0.97 : 1.0,
+        duration: HelmMotion.fast,
+        curve: _pressed ? Curves.easeOut : HelmMotion.springOut,
+        child: AnimatedOpacity(
+          opacity: _pressed ? 0.92 : 1.0,
+          duration: HelmMotion.fast,
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}

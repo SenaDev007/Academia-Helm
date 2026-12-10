@@ -16213,3 +16213,21 @@ Stage Summary:
 - ✅ Retirer une matière d'une session (avec ou sans notes saisies) supprime désormais TOUT proprement : notes, lot de validation, demandes de déblocage et ligne d'évaluation — plus aucun résidu CANCELLED dans le back-office, plus de badge « Partiellement annulée » après reprogrammation ; les zombies historiques sont purgés à la prochaine édition de la session concernée.
 - ✅ L'icône de l'app mobile (mobile + tablette) est le logo officiel Academia Helm sur fond blanc — carré, rond et adaptatif cohérents sur les 5 densités.
 - ⏳ Déploiements Railway (API 1.0.100) + Vercel (web 1.0.97) + APK (1.0.18+25) ; tests humains recommandés : modifier une session en décochant une matière avec notes → la carte repasse au statut des matières restantes sans « Partiellement annulée », aucune ligne annulée dans l'onglet Validation ni en base ; installer l'APK → icône blanche sur l'écran d'accueil.
+
+---
+Task ID: 231-illustrations-professionnelles-auth-mobile
+Task: Intégrer des illustrations professionnelles (avatars adaptés au domaine éducatif + scènes hero) dans les écrans d'authentification de l'app mobile Flutter — page de sélection d'écoles, page portail, page login — application stylée, palette officielle respectée, motion design + effet border radius.
+
+Work Log:
+- ASSETS : 6 illustrations flat vector générées et validées visuellement (contrôle VLM en 2 passes) dans assets/illustrations/ — avatar_portail_ecole.png (directrice d'école), avatar_portail_enseignant.png (enseignant au tableau), avatar_portail_parent.png (mère + enfant), avatar_portail_public.png (globe + toque dorée), hero_login.png (élèves en formation), hero_schools.png (campus + pin de localisation). Palette STRICTE navy #0B2F73 / bleu #1D4FA5 / or #F5B335, fond blanc, peaux brunes naturelles, aucun rouge/vert décoratif. Une 1ʳᵉ génération avait produit des couleurs hors palette (globe vert, toits rouges, cercle doré dominant) → régénérations ciblées avec contraintes strictes ; un post-traitement de recoloration « rouge→bleu » a été abandonné (détruisait les tons chair) au profit de prompts contraignants.
+- WIDGETS (helm_widgets.dart) : HelmIllustration (bandeau hero : coins très arrondis 18-20 px, ombre navy douce + halo or discret, flottement vertical ±4 px en boucle 2,6 s) ; PortalAvatar (avatar portail arrondi 14 px, liseré or/ombre navy) ; PressableSpring (compresse 0,97 au tap puis relâche avec courbe easeOutBack — équivalent micro-interactions framer-motion web).
+- PAGE PORTAIL : cartes école/enseignant/parent/public remplacées icônes plates → avatars illustrés professionnels (52 px, radius 14) + enfoncement spring + minHeight 72 + radius carte 16.
+- PAGE SÉLECTION D'ÉCOLES : bandeau hero animé (hero_schools.png, 118 px, radius 20) inséré entre le titre et la recherche, entrée fondu-glissé const.
+- PAGE LOGIN : carte héro navy enrichie de la scène éducative (hero_login.png) en carte blanche arrondie (radius 14, liseré or 45 %) sous les infos de l'établissement, entrée FadeSlideIn.
+- BUG FIX préexistante découvert à l'analyse : school_selection_screen.dart créée au commit c2134a7 ne compilait PAS (`return Padding(...),` au lieu de `);` — ligne 511) → corrigé ; `flutter analyze` (SDK projet 3.50.2 / Dart 3.14.2 depuis tools/flutter) passe désormais sur TOUT le projet : 0 erreur, seuls lints info/warning préexistants (1359, dont deprecated_member_use material.dart).
+- ASSETS enregistrés dans pubspec.yaml (6 fichiers illustrés). VERSIONS : mobile 1.0.19+26 (API 1.0.100 / web 1.0.97 inchangées — aucun code API/web touché).
+
+Stage Summary:
+- ✅ Les 3 écrans d'authentification mobile (sélection d'écoles → portail → login) affichent désormais des illustrations professionnelles du domaine éducatif, palette officielle respectée, motion design (flottement, fondu-glissé, spring au tap) et border radius généreux.
+- ✅ Bug bloquant préexistant corrigé : l'écran de sélection d'écoles ne compilait pas depuis le commit c2134a7.
+- ⏳ Reconstruction APK (1.0.19+26) recommandée puis test humain : parcours splash → école → portail → login avec avatars et animations.

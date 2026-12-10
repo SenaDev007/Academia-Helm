@@ -195,54 +195,87 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 const SizedBox(height: 14),
 
                 // ── Carte héro école (dégradé 155° navy→blue) ──
-                Container(
-                  padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(
-                    gradient: HelmPalette.heroCardGradient,
-                    borderRadius: BorderRadius.circular(18),
-                    boxShadow: <BoxShadow>[
-                      BoxShadow(
-                        color: HelmPalette.navySite.withValues(alpha: 0.30),
-                        blurRadius: 22,
-                        offset: const Offset(0, 10),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      SchoolLogoAvatar(
-                        logoUrl: _school?.logoUrl,
-                        size: 52,
-                        radius: 14,
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                // ⭐ Illustration professionnelle intégrée (2026-12-10) :
+                //    scène éducative flat vector en carte blanche arrondie
+                //    posée sur le dégradé navy — contraste de marque +
+                //    entrée animée fondu-glissé.
+                FadeSlideIn(
+                  delay: const Duration(milliseconds: 40),
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      gradient: HelmPalette.heroCardGradient,
+                      borderRadius: BorderRadius.circular(18),
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: HelmPalette.navySite.withValues(alpha: 0.30),
+                          blurRadius: 22,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
                           children: <Widget>[
-                            Text(
-                              _school?.name ?? 'Academia Helm',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 16.5,
-                                fontWeight: FontWeight.w800,
-                                height: 1.2,
-                              ),
+                            SchoolLogoAvatar(
+                              logoUrl: _school?.logoUrl,
+                              size: 52,
+                              radius: 14,
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              (_school?.city != null && _school!.city!.isNotEmpty)
-                                  ? '${_school!.city!}${_school!.typeLabel.isNotEmpty ? ' · ${_school!.typeLabel}' : ''}'
-                                  : 'Plateforme de pilotage éducatif',
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.72),
-                                fontSize: 11.5,
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    _school?.name ?? 'Academia Helm',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 16.5,
+                                      fontWeight: FontWeight.w800,
+                                      height: 1.2,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    (_school?.city != null && _school!.city!.isNotEmpty)
+                                        ? '${_school!.city!}${_school!.typeLabel.isNotEmpty ? ' · ${_school!.typeLabel}' : ''}'
+                                        : 'Plateforme de pilotage éducatif',
+                                    style: TextStyle(
+                                      color: Colors.white.withValues(alpha: 0.72),
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 12),
+                        // Illustration éducative (carte blanche arrondie).
+                        Container(
+                          height: 104,
+                          clipBehavior: Clip.antiAlias,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: HelmPalette.goldSite.withValues(alpha: 0.45),
+                              width: 1.2,
+                            ),
+                          ),
+                          child: Image.asset(
+                            'assets/illustrations/hero_login.png',
+                            fit: BoxFit.cover,
+                            filterQuality: FilterQuality.medium,
+                            semanticLabel:
+                                'Illustration d\'élèves en formation sur Academia Helm',
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: 18),

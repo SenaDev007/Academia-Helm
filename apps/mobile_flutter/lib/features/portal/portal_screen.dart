@@ -75,6 +75,23 @@ extension PortalTypeX on PortalType {
         return Icons.public;
     }
   }
+
+  /// ⭐ Illustration professionnelle dédiée (2026-12-10) — avatar flat
+  /// vector du domaine éducatif (direction, enseignant, parent & élève,
+  /// admissions publiques), palette officielle navy/or. Affichée dans les
+  /// cartes du portail à la place des icônes plates.
+  String get avatarAsset {
+    switch (this) {
+      case PortalType.school:
+        return 'assets/illustrations/avatar_portail_ecole.png';
+      case PortalType.teacher:
+        return 'assets/illustrations/avatar_portail_enseignant.png';
+      case PortalType.parent:
+        return 'assets/illustrations/avatar_portail_parent.png';
+      case PortalType.publicPortal:
+        return 'assets/illustrations/avatar_portail_public.png';
+    }
+  }
 }
 
 /// Page « Accéder à votre portail » — DEUXIÈME étape du flux public (après
@@ -471,8 +488,9 @@ class _NoSchoolHint extends StatelessWidget {
   }
 }
 
-/// Carte portail — pastille dégradée + titre navy + flèche, léger
-/// enfoncement au tap (équivalent des micro-interactions web).
+/// Carte portail — avatar illustré professionnel (flat vector du domaine
+/// éducatif) + titre navy + flèche, enfoncement « spring » au tap
+/// (motion design — équivalent des micro-interactions framer-motion web).
 class _PortalCard extends StatelessWidget {
   const _PortalCard({required this.type, required this.onTap});
 
@@ -481,70 +499,55 @@ class _PortalCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Ink(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: HelmPalette.navySite.withValues(alpha: 0.12)),
-            boxShadow: <BoxShadow>[
-              BoxShadow(
-                color: HelmPalette.navySite.withValues(alpha: 0.05),
-                blurRadius: 8,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          ),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 68),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Row(
-              children: <Widget>[
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(11),
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: <Color>[Color(0x140B2F73), Color(0x0C1D4FA5)],
-                    ),
-                  ),
-                  child: Icon(type.icon, color: HelmPalette.navySite, size: 20),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        type.title,
-                        style: const TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w700,
-                          color: HelmPalette.navySite,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        type.description,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: HelmPalette.graphite500.withValues(alpha: 0.95),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Icon(Icons.arrow_forward_ios,
-                    size: 15, color: HelmPalette.borderInput),
-              ],
+    return PressableSpring(
+      onTap: onTap,
+      child: Ink(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: HelmPalette.navySite.withValues(alpha: 0.12)),
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: HelmPalette.navySite.withValues(alpha: 0.05),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
             ),
+          ],
+        ),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 72),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(
+            children: <Widget>[
+              // Avatar illustré professionnel (personnage éducatif).
+              PortalAvatar(asset: type.avatarAsset, size: 52, radius: 14),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      type.title,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: HelmPalette.navySite,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      type.description,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: HelmPalette.graphite500.withValues(alpha: 0.95),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.arrow_forward_ios,
+                  size: 15, color: HelmPalette.borderInput),
+            ],
           ),
         ),
       ),

@@ -252,6 +252,21 @@ class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
                               ],
                             ),
                           ),
+                          const SizedBox(height: 14),
+                          // ── Illustration héro professionnelle ──
+                          // Campus éducatif flat vector (palette navy/or),
+                          // coins arrondis généreux + flottement doux
+                          // (motion design de marque).
+                          const FadeSlideIn(
+                            delay: Duration(milliseconds: 30),
+                            child: HelmIllustration(
+                              asset: 'assets/illustrations/hero_schools.png',
+                              height: 118,
+                              radius: 20,
+                              semanticLabel:
+                                  'Illustration d\'un campus scolaire Academia Helm',
+                            ),
+                          ),
                           const SizedBox(height: 16),
                           // ── Champ de recherche ──
                           FadeSlideIn(
@@ -508,7 +523,7 @@ class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
                 ),
               ),
             ),
-          ),
+          );
         }),
         if (_selected != null)
           Padding(

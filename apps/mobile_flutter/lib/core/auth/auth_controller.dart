@@ -165,6 +165,10 @@ class AuthController extends StateNotifier<AuthState> {
       if (data['requires2fa'] == true) {
         state = state.copyWith(
           twoFactorTempToken: data['twoFactorTempToken']?.toString(),
+          // ⭐ L'écran 2FA affiche lastError — on nettoie une éventuelle
+          //    erreur d'une tentative de login précédente pour ne pas
+          //    l'afficher au-dessus du formulaire de code.
+          clearError: true,
         );
         return LoginOutcome.twoFactorRequired;
       }

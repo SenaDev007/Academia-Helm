@@ -366,42 +366,79 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
                                     ? const Color(0xFFFFF1F2)
                                     : Colors.white,
                             borderRadius: BorderRadius.circular(11),
-                            border: Border.all(color: HelmPalette.borderLight),
+                            border: Border.all(
+                              color: sick
+                                  ? const Color(0xFFDDD6FE)
+                                  : r.isAbsent
+                                      ? const Color(0xFFFECDD3)
+                                      : HelmPalette.borderLight,
+                            ),
                           ),
-                          child: Row(
+                          child: Column(
                             children: <Widget>[
-                              Expanded(
-                                child: Text(
-                                  r.studentName,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: r.isAbsent
-                                        ? HelmPalette.graphite500
-                                        : HelmPalette.graphite900,
-                                    decoration:
-                                        r.isAbsent ? TextDecoration.lineThrough : null,
+                              Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: Text(
+                                      r.studentName,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: r.isAbsent
+                                            ? HelmPalette.graphite500
+                                            : HelmPalette.graphite900,
+                                        decoration:
+                                            r.isAbsent ? TextDecoration.lineThrough : null,
+                                      ),
+                                    ),
+                                  ),
+                                  StatusBadge(
+                                    label: r.isAbsent
+                                        ? (sick ? 'MALADE' : 'ABSENT')
+                                        : (r.score == null
+                                            ? '—'
+                                            : '/${ev.maxScore % 1 == 0 ? ev.maxScore.toInt() : ev.maxScore} · ${r.score! % 1 == 0 ? r.score!.toInt() : r.score!}'),
+                                    bg: sick
+                                        ? const Color(0xFFEDE9FE)
+                                        : r.isAbsent
+                                            ? const Color(0xFFFFE4E6)
+                                            : const Color(0xFFDCFCE7),
+                                    fg: sick
+                                        ? const Color(0xFF6D28D9)
+                                        : r.isAbsent
+                                            ? const Color(0xFF9F1239)
+                                            : const Color(0xFF166534),
+                                  ),
+                                ],
+                              ),
+                              // ⭐ 2026-12-11 — Parité Saisie des notes : bandeau
+                              //    « MALADE » (violet) / « ABSENT » (rouge) sur TOUTE
+                              //    la ligne de l'élève — exactement comme l'onglet
+                              //    Saisie des notes (_GradeInputRow).
+                              if (r.isAbsent) ...<Widget>[
+                                const SizedBox(height: 6),
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(vertical: 7),
+                                  decoration: BoxDecoration(
+                                    color: sick
+                                        ? const Color(0xFF7C3AED)
+                                        : const Color(0xFFB91C1C),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    sick ? 'MALADE' : 'ABSENT',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w900,
+                                      letterSpacing: 2.2,
+                                      color: Colors.white.withValues(alpha: 0.96),
+                                    ),
                                   ),
                                 ),
-                              ),
-                              StatusBadge(
-                                label: r.isAbsent
-                                    ? (sick ? 'MALADE' : 'ABSENT')
-                                    : (r.score == null
-                                        ? '—'
-                                        : '/${ev.maxScore % 1 == 0 ? ev.maxScore.toInt() : ev.maxScore} · ${r.score! % 1 == 0 ? r.score!.toInt() : r.score!}'),
-                                bg: sick
-                                    ? const Color(0xFFEDE9FE)
-                                    : r.isAbsent
-                                        ? const Color(0xFFFFE4E6)
-                                        : const Color(0xFFDCFCE7),
-                                fg: sick
-                                    ? const Color(0xFF6D28D9)
-                                    : r.isAbsent
-                                        ? const Color(0xFF9F1239)
-                                        : const Color(0xFF166534),
-                              ),
+                              ],
                             ],
                           ),
                         );

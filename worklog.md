@@ -16826,3 +16826,70 @@ assigné RH → Administration ni pour le promoteur auto-assigné.
   X-AH-Native-App, Bearer inclus) ; BFF web `/api/public/schools/list`
   = source prioritaire du mobile désormais.
 - Versions : web 1.0.101, mobile 1.0.22+29 (APK à reconstruire).
+
+## 241 — 2026-12-11 — Registre des notes : absent/malade SUR LA LIGNE (parité saisie/validation, web+mobile) + Déverrouillage regroupé PAR CLASSE + boutons diagnostiqués (web 1.0.102, mobile 1.0.23+30)
+
+### A. Registre des notes — absent/malade affiché sur la ligne de l'élève
+Demande : « lorsque l'élève est absent ou malade, il n'a pas composé selon le
+motif, ça devait s'afficher sur sa ligne aussi, exactement comme l'onglet
+Saisie des notes et l'onglet Validation ».
+
+1. **Web maternelle/primaire** (RegistreTable.tsx) : teinte de ligne —
+   violet si malade partout, ROUGE si absent partout (avant : seul le cas
+   malade était teinté) via rowPresenceState ; récapitulatif enrichi avec
+   les DEUX lignes de la Validation : « Élèves absents (toutes matières) »
+   et « Élèves malades (toutes matières) » (garçons/filles/total).
+2. **Web secondaire** (registre/page.tsx) : nouveau helper
+   secondaryRowPresence (miroir de rowPresenceState sur les 4 notes
+   INT1/INT2/DS1/DS2) — vue par MATIÈRE : teinte ligne violet/rouge + badge
+   MALADE/ABSENT après le nom de l'élève ; vue par ÉLÈVE : teinte ligne
+   violet/rouge + badge MALADE/ABSENT après le nom de la matière.
+3. **Mobile** (exams_tab_registre.dart) : bandeau plein largeur
+   « MALADE » (violet #7C3AED) / « ABSENT » (rouge #B91C1C) sur TOUTE la
+   ligne de l'élève — même traitement que _GradeInputRow de la Saisie des
+   notes ; bordure de ligne colorée assortie (violet/rose).
+
+### B. Onglet Déverrouillage — regroupement PAR CLASSE + boutons réparés
+Demande : « le bouton tout déverrouiller ne fonctionne pas ; au lieu d'une
+colonne classe répétée sur chaque ligne, la classe doit être en en-tête du
+tableau et c'est lorsqu'on déplie la classe qu'on voit le tableau des
+demandes de cette classe ; vérifier que TOUS les boutons déverrouiller et
+rejeter fonctionnent ».
+
+1. **Web** (unlock-requests/page.tsx) :
+   - SECTIONS PAR CLASSE : classGroups (tri locale FR) ; en-tête de classe
+     (chevron + BookOpen + nom + compteurs) cliquable = déplier/replier ;
+     le tableau déplié n'a PLUS de colonne « Classe » (No · Évaluation ·
+     Matière · Enseignant · Élèves · Motif · Statut · Demandée le · Action) ;
+   - boutons par classe dans l'en-tête : « Déverrouiller (n) » / « Rejeter
+     (n) » → runBulk(ids de la classe) même endpoint bulk séquentiel ;
+   - « Tout déplier / Tout replier » dans le bandeau titre (défaut : tout
+     déplié) ; actions globales Tout déverrouiller/Tout rejeter conservées ;
+   - BOUTONS DIAGNOSTIQUÉS : apiErrorMessage() — message serveur EXACT +
+     statut HTTP affiché (ex. « [403] Accès refusé… ») au lieu du générique
+     « Erreur » ; échec partiel/total du bulk = toastError avec le détail
+     par demande (3 premiers) au lieu d'un faux succès ;
+   - stopPropagation sur les boutons d'en-tête (pas de toggle parasite).
+2. **Mobile** (exams_tab_unlock.dart + exams_repository.dart) :
+   - même groupement par classe : _ClassSection (en-tête slate-100 :
+     chevron rotatif + nom classe + « n en attente » + puces Déverrouiller/
+     Rejeter de la classe) ; tableau de classe SANS colonne Classe
+     (_kColClass retiré des largeurs) ;
+   - repository : approveUnlock/rejectUnlock retournent le message d'erreur
+     EXACT du backend (null = succès, _unlockErrorMessage : message string
+     ou liste de validations NestJS + [HTTP status] en repli) ; bulk
+     retournent (ok, fail, erreur) — plus d'échec muet « Action impossible » ;
+   - le snackbar affiche désormais la vraie cause (403 périmètre, statut,
+     réseau) — base de diagnostic pour la direction.
+
+### Vérifications
+- TSX : transpilation esbuild OK (unlock-requests 33,4 kb, registre 95,6 kb,
+  RegistreTable 29,2 kb).
+- Dart : équilibre délimiteurs OK sur les 3 fichiers (pas de SDK Flutter →
+  APK à reconstruire et tester sur device).
+- Scanner hooks #310 : aucune violation candidate (registre/page.tsx).
+- Endpoints prod sondés sans auth : GET/POST/PATCH unlock-requests = 401
+  (routes bien enregistrées — non 404) ; AccessScopeGuard/PermissionsGuard
+  bypassent PROMOTEUR/DIRECTEUR — l'affichage des erreurs exactes servant
+  de filet de diagnostic si un 403 de périmètre subsiste.
+- Versions : web 1.0.102, mobile 1.0.23+30 (APK à reconstruire).

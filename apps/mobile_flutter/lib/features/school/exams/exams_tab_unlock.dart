@@ -59,14 +59,15 @@ const Color _kPurple700 = Color(0xFF6D28D9); // colonne matière
 const Color _kPurple50 = Color(0xFFF5F3FF);
 
 /// Largeurs de colonnes du tableau « Demandes en attente ».
+/// ⭐ 2026-12-11 — la colonne « Classe » est supprimée du tableau : la classe
+/// est l'en-tête de section (groupement par classe).
 const double _kColNo = 26;
 const double _kColSubject = 100;
-const double _kColClass = 60;
 const double _kColTeacher = 88;
 const double _kColStatus = 66;
 const double _kColAction = 84;
 const double _kTableWidth =
-    _kColNo + _kColSubject + _kColClass + _kColTeacher + _kColStatus + _kColAction;
+    _kColNo + _kColSubject + _kColTeacher + _kColStatus + _kColAction;
 
 class ExamsUnlockTab extends ConsumerStatefulWidget {
   const ExamsUnlockTab({super.key});
@@ -83,6 +84,9 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
   Timer? _autoRefresh;
   /// ⭐ Action GLOBALE en cours : 'approve' | 'reject' | null.
   String? _bulkBusy;
+  /// ⭐ 2026-12-11 — Classes REPLIER (la classe est l'en-tête du tableau ;
+  /// par défaut toutes les classes sont DÉPLIÉES).
+  final Set<String> _collapsedClasses = <String>{};
 
   @override
   void initState() {
@@ -137,60 +141,66 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
 
   /// Approbation PAR MATIÈRE — réouvre la saisie de cette matière
   /// (commentaire optionnel transmis à l'enseignant, miroir web).
+  /// ⭐ 2026-12-11 — message d'erreur EXACT du backend affiché en cas d'échec.
   Future<void> _approve(UnlockRequest r, {String? comment}) async {
     final ExamsRepository repo = _orCreateRepo;
     setState(() => _busy.add(r.id));
-    final bool ok = await repo.approveUnlock(r.id, comment: comment);
+    final String? error = await repo.approveUnlock(r.id, comment: comment);
     if (!mounted) return;
     setState(() => _busy.remove(r.id));
-    _snack(ok
+    _snack(error == null
         ? 'Déverrouillage par matière effectué — l\u2019enseignant peut '
             'maintenant corriger ses notes.'
-        : 'Action impossible — vérifiez la connexion puis réessayez.',
-        ok: ok);
+        : error,
+        ok: error == null);
     // ⭐ Anti-clignotement : rechargement SILENCIEUX (tableau monté).
-    if (ok) await _load(silent: true);
+    if (error == null) await _load(silent: true);
   }
 
   /// Rejet — motif OBLIGATOIRE (backend : reviewComment ≥ 5 caractères).
+  /// ⭐ 2026-12-11 — message d'erreur EXACT du backend affiché en cas d'échec.
   Future<void> _reject(UnlockRequest r, {String? prefilled}) async {
     final String? comment = await _askRejectReason(r, prefilled: prefilled);
     if (comment == null) return; // annulé
     final ExamsRepository repo = _orCreateRepo;
     setState(() => _busy.add(r.id));
-    final bool ok = await repo.rejectUnlock(r.id, comment: comment);
+    final String? error = await repo.rejectUnlock(r.id, comment: comment);
     if (!mounted) return;
     setState(() => _busy.remove(r.id));
-    _snack(ok
+    _snack(error == null
         ? 'Demande rejetée — l\u2019enseignant verra votre motif.'
-        : 'Action impossible — vérifiez la connexion puis réessayez.',
-        ok: ok);
+        : error,
+        ok: error == null);
     // ⭐ Anti-clignotement : rechargement SILENCIEUX (tableau monté).
-    if (ok) await _load(silent: true);
+    if (error == null) await _load(silent: true);
   }
 
   /// ⭐ 2026-12-10 (ter) — BOUTON « TOUT DÉVERROUILLER » : toutes les demandes
   /// en attente sont traitées UNE PAR UNE, DANS L'ORDRE (séquentiel) par le
   /// backend (bulk-approve). Chaque évaluation repasse en OPEN_FOR_GRADING :
   /// les enseignants retrouvent l'accès et corrigent leurs notes.
+  /// ⭐ 2026-12-11 — traite les demandes d'UNE classe (ids fournis) : le bouton
+  /// de l'en-tête de classe passe uniquement les demandes de cette classe.
   Future<void> _approveAll(List<UnlockRequest> pending) async {
     if (pending.isEmpty || _bulkBusy != null) return;
     final ExamsRepository repo = _orCreateRepo;
     setState(() => _bulkBusy = 'approve');
-    final (int ok, int fail) = await repo.bulkApproveUnlocks(
+    final (int ok, int fail, String? error) = await repo.bulkApproveUnlocks(
       pending.map((UnlockRequest r) => r.id).toList(),
     );
     if (!mounted) return;
     setState(() => _bulkBusy = null);
-    if (fail == 0) {
+    if (error != null) {
+      // ⭐ Échec HTTP (403/404/réseau) — message EXACT du serveur affiché.
+      _snack(error, ok: false);
+    } else if (fail == 0) {
       _snack('Tout déverrouillé — $ok demande(s) traitée(s) en série, '
           'les enseignants peuvent corriger toutes leurs notes.', ok: true);
     } else if (ok > 0) {
       _snack('Déverrouillage partiel — $ok approuvée(s), $fail échec(s) '
           '— réessayez pour le reste.', ok: false);
     } else {
-      _snack('Aucune demande déverrouillée — vérifiez la connexion puis '
-          'réessayez.', ok: false);
+      _snack('Aucune demande déverrouillée — réessayez.', ok: false);
     }
     await _load(silent: true);
   }
@@ -198,25 +208,27 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
   /// ⭐ 2026-12-10 (ter) — BOUTON « TOUT REJETER » : motif obligatoire
   /// (≥ 5 caractères) appliqué à toutes les demandes en attente ; traitement
   /// séquentiel côté backend (bulk-reject). Aucune évaluation n'est rouverte.
+  /// ⭐ 2026-12-11 — traite les demandes d'UNE classe (ids fournis).
   Future<void> _rejectAll(List<UnlockRequest> pending) async {
     if (pending.isEmpty || _bulkBusy != null) return;
     final String? comment = await _askBulkRejectReason(pending.length);
     if (comment == null) return; // annulé
     final ExamsRepository repo = _orCreateRepo;
     setState(() => _bulkBusy = 'reject');
-    final (int ok, int fail) =
+    final (int ok, int fail, String? error) =
         await repo.bulkRejectUnlocks(pending.map((UnlockRequest r) => r.id).toList(), comment);
     if (!mounted) return;
     setState(() => _bulkBusy = null);
-    if (fail == 0) {
+    if (error != null) {
+      _snack(error, ok: false);
+    } else if (fail == 0) {
       _snack('Toutes les demandes rejetées ($ok) — les enseignants verront '
           'votre motif.', ok: true);
     } else if (ok > 0) {
       _snack('Rejet partiel — $ok rejetée(s), $fail échec(s) '
           '— réessayez pour le reste.', ok: false);
     } else {
-      _snack('Aucune demande rejetée — vérifiez la connexion puis '
-          'réessayez.', ok: false);
+      _snack('Aucune demande rejetée — réessayez.', ok: false);
     }
     await _load(silent: true);
   }
@@ -421,9 +433,7 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: <Widget>[
           // ⭐ 2026-12-10 (ter) — Barre d'actions GLOBALES : « Tout déverrouiller »
-          //    et « Tout rejeter » (traitement séquentiel côté backend). Les
-          //    anciens bandeaux de groupe ambre sont supprimés : avec plusieurs
-          //    demandes, la présentation reste simple — un tableau déroulable.
+          //    et « Tout rejeter » (traitement séquentiel côté backend).
           if (pending.isNotEmpty)
             _GlobalActionBar(
               count: pending.length,
@@ -433,14 +443,14 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
               onRejectAll: () => _rejectAll(pending),
             ),
           const SizedBox(height: 8),
-          const SectionHeader(title: 'Demandes en attente — tableau'),
+          const SectionHeader(title: 'Demandes en attente — regroupées par classe'),
           if (pending.isEmpty)
             const EmptyState(
               message: 'Aucune demande de déverrouillage en attente.',
               icon: Icons.lock_open_outlined,
             )
           else
-            _buildPendingTable(pending),
+            ..._buildClassSections(pending),
           if (done.isNotEmpty) ...<Widget>[
             const SizedBox(height: 14),
             const SectionHeader(title: 'Historique — tableau'),
@@ -449,6 +459,45 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
         ],
       ),
     );
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // ⭐ 2026-12-11 — SECTIONS PAR CLASSE : la classe est l'EN-TÊTE du tableau
+  // (plus de colonne « Classe » répétée sur chaque ligne). En dépliant une
+  // classe on voit le tableau des demandes de cette classe seule, avec les
+  // actions rapides « Déverrouiller (n) » / « Rejeter (n) » limitées à la
+  // classe dans son en-tête.
+  // ─────────────────────────────────────────────────────────────────────────
+
+  List<Widget> _buildClassSections(List<UnlockRequest> pending) {
+    final Map<String, List<UnlockRequest>> byClass = <String, List<UnlockRequest>>{};
+    for (final UnlockRequest r in pending) {
+      final String key = (r.className != null && r.className!.isNotEmpty)
+          ? r.className!
+          : 'Sans classe';
+      byClass.putIfAbsent(key, () => <UnlockRequest>[]).add(r);
+    }
+    final List<String> names = byClass.keys.toList()..sort((a, b) => a.compareTo(b));
+    return <Widget>[
+      for (final String className in names)
+        _ClassSection(
+          className: className,
+          requests: byClass[className]!,
+          collapsed: _collapsedClasses.contains(className),
+          bulkBusy: _bulkBusy,
+          busyRows: _busy,
+          onToggle: () => setState(() {
+            if (_collapsedClasses.contains(className)) {
+              _collapsedClasses.remove(className);
+            } else {
+              _collapsedClasses.add(className);
+            }
+          }),
+          onApproveAll: () => _approveAll(byClass[className]!),
+          onRejectAll: () => _rejectAll(byClass[className]!),
+          buildTable: _buildPendingTable,
+        ),
+    ];
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -481,6 +530,8 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
   }
 
   Widget _buildPendingTable(List<UnlockRequest> pending) {
+    // ⭐ 2026-12-11 — la COLONNE « Classe » est SUPPRIMÉE du tableau : la
+    // classe est l'en-tête de section (plus de répétition sur chaque ligne).
     return _TableFrame(
       width: _kTableWidth,
       title: 'Demandes de Déverrouillage — En attente',
@@ -491,10 +542,9 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
         columnWidths: const <int, TableColumnWidth>{
           0: FixedColumnWidth(_kColNo),
           1: FixedColumnWidth(_kColSubject),
-          2: FixedColumnWidth(_kColClass),
-          3: FixedColumnWidth(_kColTeacher),
-          4: FixedColumnWidth(_kColStatus),
-          5: FixedColumnWidth(_kColAction),
+          2: FixedColumnWidth(_kColTeacher),
+          3: FixedColumnWidth(_kColStatus),
+          4: FixedColumnWidth(_kColAction),
         },
         children: <TableRow>[
           // En-têtes de colonnes (fond slate-100, uppercase — miroir web)
@@ -503,7 +553,6 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
             children: <Widget>[
               _headCell('No', _kColNo),
               _headCell('Matière', _kColSubject, bg: _kPurple50, fg: _kPurple700),
-              _headCell('Classe', _kColClass),
               _headCell('Enseignant', _kColTeacher),
               _headCell('Statut', _kColStatus),
               _headCell('Action', _kColAction),
@@ -547,17 +596,6 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
                 color: _kPurple700),
           ),
           _kColSubject,
-          onTap: () => _openDetail(r),
-        ),
-        _cell(
-          Text(
-            r.className ?? '—',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-                fontSize: 9.5, color: HelmPalette.graphite700),
-          ),
-          _kColClass,
           onTap: () => _openDetail(r),
         ),
         _cell(
@@ -879,6 +917,204 @@ class _TableFrame extends StatelessWidget {
                 ),
               ),
               table,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⭐ 2026-12-11 — SECTION PAR CLASSE : la classe est l'EN-TÊTE du tableau.
+// Bandeau de classe (nom + nombre + actions rapides « Déverrouiller (n) » /
+// « Rejeter (n) » limitées à la classe) puis, DÉPLIÉ, le tableau des demandes
+// de cette classe seule (sans colonne « Classe » répétée).
+// ═══════════════════════════════════════════════════════════════════════════
+class _ClassSection extends StatelessWidget {
+  const _ClassSection({
+    required this.className,
+    required this.requests,
+    required this.collapsed,
+    required this.bulkBusy,
+    required this.busyRows,
+    required this.onToggle,
+    required this.onApproveAll,
+    required this.onRejectAll,
+    required this.buildTable,
+  });
+
+  final String className;
+  final List<UnlockRequest> requests;
+  final bool collapsed;
+  final String? bulkBusy; // 'approve' | 'reject' | null
+  final Set<String> busyRows;
+  final VoidCallback onToggle;
+  final VoidCallback onApproveAll;
+  final VoidCallback onRejectAll;
+  final Widget Function(List<UnlockRequest>) buildTable;
+
+  int get _pendingCount => requests.length;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool busy = bulkBusy != null ||
+        requests.any((UnlockRequest r) => busyRows.contains(r.id));
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: HelmPalette.borderLight),
+        boxShadow: HelmPalette.cardShadow,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          // ─── En-tête de classe (tap = déplier / replier) ───
+          InkWell(
+            onTap: onToggle,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              color: _kSlate100,
+              child: Row(
+                children: <Widget>[
+                  AnimatedRotation(
+                    turns: collapsed ? -0.25 : 0,
+                    duration: const Duration(milliseconds: 160),
+                    child: Icon(
+                      Icons.expand_more,
+                      size: 18,
+                      color: HelmPalette.graphite700,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(Icons.school_outlined,
+                      size: 15, color: HelmPalette.navySite),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      className.toUpperCase(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.8,
+                        color: HelmPalette.navy900,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: HelmPalette.borderInput),
+                    ),
+                    child: Text(
+                      '$_pendingCount en attente',
+                      style: const TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.graphite700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  // Actions rapides limitées à CETTE classe
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      _ClassActionChip(
+                        label: bulkBusy == 'approve' ? '…' : 'Déverrouiller',
+                        icon: Icons.lock_open_outlined,
+                        color: HelmPalette.emeraldDeep,
+                        loading: bulkBusy == 'approve',
+                        disabled: busy,
+                        onTap: onApproveAll,
+                      ),
+                      const SizedBox(width: 5),
+                      _ClassActionChip(
+                        label: bulkBusy == 'reject' ? '…' : 'Rejeter',
+                        icon: Icons.close,
+                        color: HelmPalette.crimson500,
+                        loading: bulkBusy == 'reject',
+                        disabled: busy,
+                        onTap: onRejectAll,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          // ─── Tableau des demandes de CETTE classe (déplié) ───
+          if (!collapsed) buildTable(requests),
+        ],
+      ),
+    );
+  }
+}
+
+/// Puce d'action rapide d'un en-tête de classe (compact, tap cible).
+class _ClassActionChip extends StatelessWidget {
+  const _ClassActionChip({
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.loading,
+    required this.disabled,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final Color color;
+  final bool loading;
+  final bool disabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color bg = disabled && !loading ? HelmPalette.mist : color;
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: disabled ? null : onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (loading)
+                const SizedBox(
+                  width: 11,
+                  height: 11,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 1.8, color: Colors.white),
+                )
+              else
+                Icon(icon,
+                    size: 12,
+                    color: disabled && !loading
+                        ? HelmPalette.graphite500
+                        : Colors.white),
+              const SizedBox(width: 3),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w800,
+                  color: disabled && !loading
+                      ? HelmPalette.graphite500
+                      : Colors.white,
+                ),
+              ),
             ],
           ),
         ),

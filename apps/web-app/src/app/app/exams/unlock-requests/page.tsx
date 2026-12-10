@@ -5,24 +5,30 @@
  * MODULE EXAMENS — Demandes de déverrouillage (TABLEAU)
  * ============================================================================
  *
- * ⭐ REFAONTE 2026-12-10 (retours promoteur) :
+ * ⭐ REFAONTE 2026-12-11 (retours promoteur) — REGROUPEMENT PAR CLASSE :
  *
- *   1. PRÉSENTATION EN TABLEAU — exactement comme « Saisie des notes »
- *      (GradingSheet) : conteneur blanc bordé slate-800 avec BORDER RADIUS
- *      (rounded-xl), en-tête slate-800 blanc, lignes alternées.
+ *   1. LA CLASSE EST L'EN-TÊTE DU TABLEAU — plus de colonne « Classe »
+ *      répétée sur chaque ligne. Chaque classe est une section : un bandeau
+ *      d'en-tête (nom de la classe + nombre de demandes + actions rapides
+ *      « Déverrouiller (n) » / « Rejeter (n) » limitées à cette classe) ;
+ *      en DÉPLIANT la classe on voit le tableau des demandes de cette
+ *      classe seule (No · Évaluation · Matière · Enseignant · Élèves ·
+ *      Motif · Statut · Demandée le · Action). Boutons « Tout déplier » /
+ *      « Tout replier ».
  *
- *   2. BANDE DÉROULABLE — avec plusieurs demandes, le tableau défile
- *      verticalement (max-h + overflow-y-auto), en-tête de colonnes collant
- *      (sticky) + défilement horizontal sur écran étroit (mobile).
+ *   2. ACTIONS GLOBALES — « Tout déverrouiller » et « Tout rejeter »
+ *      (toutes classes) restent disponibles dans la barre au-dessus des
+ *      sections, avec le champ commentaire (optionnel à l'approbation,
+ *      obligatoire au rejet ≥ 5 caractères).
  *
- *   3. COLONNE « ENSEIGNANT » — le nom de l'enseignant À QUI LA CLASSE A ÉTÉ
+ *   3. TOUS LES BOUTONS DIAGNOSTIQUÉS — chaque action affiche le message
+ *      d'erreur EXACT renvoyé par le serveur (statut HTTP inclus) au lieu
+ *      d'un générique « Erreur » ; un traitement de masse qui échoue
+ *      partiellement est signalé en erreur avec le détail par demande.
+ *
+ *   4. COLONNE « ENSEIGNANT » — le nom de l'enseignant À QUI LA CLASSE A ÉTÉ
  *      AFFECTÉE (teacher_class_assignments, renvoyé par le backend via
  *      assignedTeacherFirstName/LastName) et NON le user connecté.
- *
- *   4. ACTIONS GLOBALES — boutons « Déverrouiller tout » et « Rejeter tout »
- *      qui traitent toutes les demandes PENDING de la vue courante. Le
- *      traitement est SÉQUENTIEL (une demande après l'autre, dans l'ordre) :
- *      endpoint bulk-approve / bulk-reject côté backend.
  *
  *   5. FIN DU CLIGNOTEMENT — le tableau ne « clignote » plus :
  *      - le loader plein écran n'apparaît QU'au premier chargement ; les
@@ -39,6 +45,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Lock, Unlock, Check, X, Clock, RefreshCw,
   Loader2, ShieldCheck, Users, BookOpen, ListChecks,
+  ChevronDown, ChevronUp,
 } from 'lucide-react';
 import { ModuleContainer } from '@/components/modules/blueprint';
 import { EXAMS_SUB_MODULES } from '../sub-modules';
@@ -215,6 +222,17 @@ export default function UnlockRequestsPage() {
 
   // ─── Actions unitaires ────────────────────────────────────────────────────
 
+  // ⭐ 2026-12-11 — Message d'erreur EXACT du serveur (statut HTTP inclus) :
+  //    chaque bouton (déverrouiller / rejeter / traitements de masse) affiche
+  //    désormais la vraie cause (403 périmètre, 400 statut, 404 demande déjà
+  //    traitée…) au lieu d'un générique « Erreur ».
+  const apiErrorMessage = (err: any): string => {
+    const raw = err?.response?.data?.message || err?.response?.data?.error;
+    const msg = Array.isArray(raw) ? raw.join(' · ') : (typeof raw === 'string' && raw) || err?.message || 'Erreur inconnue';
+    const status = err?.response?.status;
+    return status ? `[${status}] ${msg}` : msg;
+  };
+
   const handleApprove = async (requestId: string) => {
     setActionLoading(requestId);
     try {
@@ -228,7 +246,8 @@ export default function UnlockRequestsPage() {
       );
       loadRequests({ silent: true });
     } catch (err: any) {
-      toastError('Erreur', { description: err.response?.data?.message || err.message });
+      console.error('[unlock-requests] approve failed:', err?.response?.data || err);
+      toastError('Déverrouillage impossible', { description: apiErrorMessage(err) });
     } finally {
       setActionLoading(null);
     }
@@ -254,7 +273,8 @@ export default function UnlockRequestsPage() {
       toastSuccess('Demande rejetée', { description: '' });
       loadRequests({ silent: true });
     } catch (err: any) {
-      toastError('Erreur', { description: err.response?.data?.message || err.message });
+      console.error('[unlock-requests] reject failed:', err?.response?.data || err);
+      toastError('Rejet impossible', { description: apiErrorMessage(err) });
     } finally {
       setActionLoading(null);
     }
@@ -268,39 +288,16 @@ export default function UnlockRequestsPage() {
   );
   const pendingCount = pendingRequests.length;
 
-  const handleBulkApprove = async () => {
-    if (pendingCount === 0 || bulkLoading) return;
-    const ok = await confirm.warning(
-      `Déverrouiller les ${pendingCount} demande${pendingCount > 1 ? 's' : ''} en attente ? ` +
-        'Chaque évaluation concernée sera rouverte : les enseignants pourront corriger leurs notes.',
-      'Tout déverrouiller',
-    );
-    if (!ok) return;
-    setBulkLoading('approve');
-    try {
-      const res = await apiClient.post(
-        '/institutional-exams/unlock-requests/bulk-approve',
-        {
-          ids: pendingRequests.map((r) => r.id),
-          reviewComment: comment.trim() || undefined,
-        },
-      );
-      const d = res.data || {};
-      const parts = [`${d.approvedCount ?? 0} demande(s) approuvée(s)`];
-      if (d.skippedCount > 0) parts.push(`${d.skippedCount} ignorée(s)`);
-      if (d.failedCount > 0) parts.push(`${d.failedCount} échec(s)`);
-      toastSuccess('Déverrouillage global terminé', { description: parts.join(' · ') });
-      loadRequests({ silent: true });
-    } catch (err: any) {
-      toastError('Erreur', { description: err.response?.data?.message || err.message });
-    } finally {
-      setBulkLoading(null);
-    }
-  };
-
-  const handleBulkReject = async () => {
-    if (pendingCount === 0 || bulkLoading) return;
-    if (!comment || comment.trim().length < 5) {
+  // ⭐ 2026-12-11 — Traitement de masse GÉNÉRALISÉ : toutes les demandes
+  //    (bouton global) OU uniquement celles d'UNE classe (bouton de l'en-tête
+  //    de classe). Même endpoint bulk-approve/bulk-reject séquentiel.
+  const runBulk = async (
+    ids: string[],
+    kind: 'approve' | 'reject',
+    label: string,
+  ): Promise<boolean> => {
+    if (ids.length === 0 || bulkLoading) return false;
+    if (kind === 'reject' && (!comment || comment.trim().length < 5)) {
       toastError(
         'Motif requis',
         {
@@ -308,37 +305,101 @@ export default function UnlockRequestsPage() {
             "Saisissez un motif de rejet dans le champ commentaire (min. 5 caractères) — il sera appliqué à toutes les demandes.",
         },
       );
-      return;
+      return false;
     }
-    const ok = await confirm.danger(
-      `Rejeter les ${pendingCount} demande${pendingCount > 1 ? 's' : ''} en attente ? ` +
-        'Les évaluations resteront verrouillées et les enseignants seront informés du motif.',
-      'Tout rejeter',
-    );
-    if (!ok) return;
-    setBulkLoading('reject');
+    const ok = await (kind === 'approve'
+      ? confirm.warning(
+          `Déverrouiller ${label} (${ids.length} demande${ids.length > 1 ? 's' : ''} en attente) ? ` +
+            'Chaque évaluation concernée sera rouverte : les enseignants pourront corriger leurs notes.',
+          'Tout déverrouiller',
+        )
+      : confirm.danger(
+          `Rejeter ${label} (${ids.length} demande${ids.length > 1 ? 's' : ''} en attente) ? ` +
+            'Les évaluations resteront verrouillées et les enseignants seront informés du motif.',
+          'Tout rejeter',
+        ));
+    if (!ok) return false;
+    setBulkLoading(kind);
     try {
       const res = await apiClient.post(
-        '/institutional-exams/unlock-requests/bulk-reject',
+        `/institutional-exams/unlock-requests/${kind === 'approve' ? 'bulk-approve' : 'bulk-reject'}`,
         {
-          ids: pendingRequests.map((r) => r.id),
-          reviewComment: comment.trim(),
+          ids,
+          reviewComment: kind === 'reject' ? comment.trim() : (comment.trim() || undefined),
         },
       );
       const d = res.data || {};
-      const parts = [`${d.rejectedCount ?? 0} demande(s) rejetée(s)`];
-      if (d.skippedCount > 0) parts.push(`${d.skippedCount} ignorée(s)`);
-      if (d.failedCount > 0) parts.push(`${d.failedCount} échec(s)`);
-      toastSuccess('Rejet global terminé', { description: parts.join(' · ') });
+      const doneCount = kind === 'approve' ? (d.approvedCount ?? 0) : (d.rejectedCount ?? 0);
+      const failedCount = d.failedCount ?? 0;
+      const skippedCount = d.skippedCount ?? 0;
+      if (failedCount > 0) {
+        // ⭐ Échec partiel/total — détail EXACT par demande au lieu d'un
+        //    faux succès.
+        const details: string[] = Array.isArray(d.failed)
+          ? d.failed.slice(0, 3).map((f: any) => `${(f.id || '').slice(0, 8)}… : ${f.error || '?'}`)
+          : [];
+        toastError(`${label} — échec partiel`, {
+          description:
+            `${doneCount} traitée(s) · ${failedCount} échec(s)` +
+            (skippedCount > 0 ? ` · ${skippedCount} ignorée(s)` : '') +
+            (details.length ? ` — ${details.join(' | ')}` : ''),
+        });
+      } else {
+        const parts = [`${doneCount} demande(s) ${kind === 'approve' ? 'approuvée(s)' : 'rejetée(s)'}`];
+        if (skippedCount > 0) parts.push(`${skippedCount} ignorée(s)`);
+        toastSuccess(
+          kind === 'approve' ? 'Déverrouillage terminé' : 'Rejet terminé',
+          { description: parts.join(' · ') },
+        );
+      }
       loadRequests({ silent: true });
+      return failedCount === 0;
     } catch (err: any) {
-      toastError('Erreur', { description: err.response?.data?.message || err.message });
+      console.error(`[unlock-requests] bulk-${kind} failed:`, err?.response?.data || err);
+      toastError('Action impossible', { description: apiErrorMessage(err) });
+      return false;
     } finally {
       setBulkLoading(null);
     }
   };
 
+  const handleBulkApprove = () => runBulk(pendingRequests.map((r) => r.id), 'approve', 'toutes les demandes');
+  const handleBulkReject = () => runBulk(pendingRequests.map((r) => r.id), 'reject', 'toutes les demandes');
+
   const displayed = requests;
+
+  // ─── REGROUPEMENT PAR CLASSE (2026-12-11) ─────────────────────────────────
+  //    La classe est l'EN-TÊTE du tableau (plus de colonne répétée sur chaque
+  //    ligne). Déplier une classe révèle le tableau des demandes de cette
+  //    classe seule. Sections triées par nom de classe (locale FR).
+  const classGroups = useMemo(() => {
+    const map = new Map<string, UnlockRequest[]>();
+    displayed.forEach((r) => {
+      const key = r.className || 'Sans classe';
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(r);
+    });
+    return Array.from(map.entries()).sort((a, b) =>
+      a[0].localeCompare(b[0], 'fr'),
+    );
+  }, [displayed]);
+
+  // Sections dépliées : une classe dépliée révèle son tableau.
+  // Par défaut TOUTES les classes sont dépliées (l'information est visible
+  // d'emblée) — « Tout replier » permet un aperçu compact par classe.
+  const [collapsedClasses, setCollapsedClasses] = useState<Set<string>>(new Set());
+  const toggleClass = (className: string) => {
+    setCollapsedClasses((prev) => {
+      const next = new Set(prev);
+      if (next.has(className)) next.delete(className);
+      else next.add(className);
+      return next;
+    });
+  };
+  const allCollapsed =
+    classGroups.length > 0 && classGroups.every(([name]) => collapsedClasses.has(name));
+  const expandAll = () => setCollapsedClasses(new Set());
+  const collapseAll = () => setCollapsedClasses(new Set(classGroups.map(([name]) => name)));
 
   const teacherName = (req: UnlockRequest) => {
     const first = req.assignedTeacherFirstName || '';
@@ -456,9 +517,20 @@ export default function UnlockRequestsPage() {
                     <ListChecks className="w-4 h-4" />
                     Demandes de déverrouillage
                   </span>
-                  <span className="text-xs font-semibold text-slate-300">
-                    {displayed.length} demande{displayed.length > 1 ? 's' : ''}
-                    {pendingCount > 0 && ` · ${pendingCount} en attente`}
+                  <span className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-300">
+                      {displayed.length} demande{displayed.length > 1 ? 's' : ''}
+                      {pendingCount > 0 && ` · ${pendingCount} en attente`}
+                    </span>
+                    {/* ⭐ 2026-12-11 — Tout déplier / Tout replier les classes */}
+                    <button
+                      onClick={allCollapsed ? expandAll : collapseAll}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-800 bg-slate-100 hover:bg-white transition-colors"
+                      title={allCollapsed ? 'Déplier toutes les classes' : 'Replier toutes les classes'}
+                    >
+                      {allCollapsed ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+                      {allCollapsed ? 'Tout déplier' : 'Tout replier'}
+                    </button>
                   </span>
                 </div>
 
@@ -499,196 +571,272 @@ export default function UnlockRequestsPage() {
                   </div>
                 </div>
 
-                {/* Bande déroulable : défilement vertical + horizontal, en-tête sticky */}
-                <div className="max-h-[62vh] overflow-y-auto overflow-x-auto">
-                  <table className="w-full border-collapse text-xs min-w-[1080px]">
-                    <thead>
-                      <tr className="bg-slate-100 text-slate-700">
-                        <th className="border border-slate-300 px-2 py-2 font-bold uppercase w-12 text-center sticky top-0 bg-slate-100 z-10">
-                          No
-                        </th>
-                        <th className="border border-slate-300 px-2 py-2 font-bold uppercase min-w-[90px] sticky top-0 bg-slate-100 z-10">
-                          Classe
-                        </th>
-                        <th className="border border-slate-300 px-2 py-2 font-bold uppercase min-w-[130px] sticky top-0 bg-slate-100 z-10">
-                          Évaluation
-                        </th>
-                        <th className="border border-slate-300 px-2 py-2 font-bold uppercase min-w-[110px] sticky top-0 bg-slate-100 z-10">
-                          Matière
-                        </th>
-                        <th className="border border-slate-300 px-2 py-2 font-bold uppercase min-w-[150px] sticky top-0 bg-blue-50 z-10">
-                          Enseignant
-                        </th>
-                        <th className="border border-slate-300 px-2 py-2 font-bold uppercase min-w-[150px] sticky top-0 bg-slate-100 z-10">
-                          Élèves concernés
-                        </th>
-                        <th className="border border-slate-300 px-2 py-2 font-bold uppercase min-w-[200px] sticky top-0 bg-slate-100 z-10">
-                          Motif
-                        </th>
-                        <th className="border border-slate-300 px-2 py-2 font-bold uppercase w-24 text-center sticky top-0 bg-slate-100 z-10">
-                          Statut
-                        </th>
-                        <th className="border border-slate-300 px-2 py-2 font-bold uppercase min-w-[120px] sticky top-0 bg-slate-100 z-10">
-                          Demandée le
-                        </th>
-                        <th className="border border-slate-300 px-2 py-2 font-bold uppercase min-w-[110px] text-center sticky top-0 bg-slate-100 z-10">
-                          Action
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {displayed.map((req, idx) => {
-                        const statusCfg = STATUS_CONFIG[req.status];
-                        const isPending = req.status === 'PENDING';
-                        return (
-                          <tr
-                            key={req.id}
-                            className={cn(
-                              'hover:bg-blue-50/40 transition-colors',
-                              idx % 2 === 1 && 'bg-slate-50/60',
-                            )}
+                {/* ⭐ 2026-12-11 — SECTIONS PAR CLASSE : la classe est l'en-tête du
+                    tableau ; en la dépliant on voit les demandes de cette classe
+                    seule (plus de colonne « Classe » répétée sur chaque ligne). */}
+                {classGroups.map(([className, reqs]) => {
+                  const pendingInClass = reqs.filter((r) => r.status === 'PENDING');
+                  const isCollapsed = collapsedClasses.has(className);
+                  return (
+                    <div key={className} className="border-b border-slate-200 last:border-b-0">
+                      {/* ─── En-tête de classe (déplier/replier) ─── */}
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => toggleClass(className)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') toggleClass(className);
+                        }}
+                        className="w-full flex flex-wrap items-center gap-2 px-3 py-2.5 bg-slate-100 hover:bg-slate-200/60 transition-colors cursor-pointer select-none text-left"
+                      >
+                        {isCollapsed ? (
+                          <ChevronDown className="w-4 h-4 text-slate-500 flex-shrink-0" />
+                        ) : (
+                          <ChevronUp className="w-4 h-4 text-slate-500 flex-shrink-0" />
+                        )}
+                        <BookOpen className="w-4 h-4 text-blue-500 flex-shrink-0" />
+                        <span className="font-black text-sm text-slate-800 uppercase tracking-wide">
+                          {className}
+                        </span>
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          {reqs.length} demande{reqs.length > 1 ? 's' : ''}
+                          {pendingInClass.length > 0 &&
+                            ` · ${pendingInClass.length} en attente`}
+                        </span>
+                        {/* Actions rapides limitées à CETTE classe (traitement
+                            séquentiel bulk côté backend) */}
+                        {pendingInClass.length > 0 && (
+                          <span
+                            className="ml-auto flex items-center gap-1.5"
+                            onClick={(e) => e.stopPropagation()}
                           >
-                            {/* No */}
-                            <td className="border border-slate-200 px-2 py-2 text-center font-bold text-slate-500">
-                              {idx + 1}
-                            </td>
-                            {/* Classe */}
-                            <td className="border border-slate-200 px-2 py-2">
-                              <span className="inline-flex items-center gap-1 font-semibold text-slate-800">
-                                <BookOpen className="w-3 h-3 text-blue-500 flex-shrink-0" />
-                                {req.className || '—'}
-                              </span>
-                            </td>
-                            {/* Évaluation (+ période) */}
-                            <td className="border border-slate-200 px-2 py-2 text-slate-700">
-                              {req.evaluationTypeName || 'Évaluation'}
-                              {req.periodName && (
-                                <span className="block text-[10px] text-slate-400 mt-0.5">
-                                  {req.periodName}
-                                </span>
-                              )}
-                            </td>
-                            {/* Matière */}
-                            <td className="border border-slate-200 px-2 py-2">
-                              {req.subjectName ? (
-                                <span className="inline-flex px-2 py-0.5 rounded bg-purple-50 text-purple-700 font-medium">
-                                  {req.subjectName}
-                                </span>
+                            <button
+                              onClick={() =>
+                                runBulk(
+                                  pendingInClass.map((r) => r.id),
+                                  'approve',
+                                  `la classe ${className}`,
+                                )
+                              }
+                              disabled={bulkLoading !== null}
+                              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                              {bulkLoading === 'approve' ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
                               ) : (
-                                <span className="text-slate-400">Toutes les matières</span>
+                                <Unlock className="w-3 h-3" />
                               )}
-                            </td>
-                            {/* ⭐ ENSEIGNANT — affecté à la classe (pas le user connecté) */}
-                            <td className="border border-slate-200 px-2 py-2">
-                              <span className="inline-flex items-center gap-1 font-semibold text-slate-900">
-                                <Users className="w-3 h-3 text-blue-500 flex-shrink-0" />
-                                {teacherName(req)}
-                              </span>
-                            </td>
-                            {/* Élèves concernés */}
-                            <td className="border border-slate-200 px-2 py-2 text-slate-700">
-                              <span className="line-clamp-2" title={req.studentNames || undefined}>
-                                {req.studentNames || 'Tous les élèves'}
-                              </span>
-                            </td>
-                            {/* Motif (+ réponse de l'administration si traitée) */}
-                            <td className="border border-slate-200 px-2 py-2 text-slate-700">
-                              <span
-                                className="line-clamp-3"
-                                title={req.reason}
-                              >
-                                {req.reason}
-                              </span>
-                              {req.reviewComment && !isPending && (
-                                <span
-                                  className="mt-1 block text-[10px] italic text-slate-500 line-clamp-2"
-                                  title={req.reviewComment}
-                                >
-                                  Réponse : {req.reviewComment}
-                                </span>
+                              Déverrouiller ({pendingInClass.length})
+                            </button>
+                            <button
+                              onClick={() =>
+                                runBulk(
+                                  pendingInClass.map((r) => r.id),
+                                  'reject',
+                                  `la classe ${className}`,
+                                )
+                              }
+                              disabled={bulkLoading !== null}
+                              title="Motif requis dans le champ commentaire (min. 5 caractères)"
+                              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-white bg-red-600 hover:bg-red-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                              {bulkLoading === 'reject' ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <X className="w-3 h-3" />
                               )}
-                            </td>
-                            {/* Statut */}
-                            <td className="border border-slate-200 px-2 py-2 text-center">
-                              <span
-                                className={cn(
-                                  'inline-flex items-center gap-1 px-2 py-0.5 rounded border font-bold',
-                                  statusCfg.badge,
-                                )}
-                              >
-                                <span
-                                  className={cn('w-1.5 h-1.5 rounded-full', statusCfg.dot)}
-                                />
-                                {statusCfg.label}
-                              </span>
-                            </td>
-                            {/* Date */}
-                            <td className="border border-slate-200 px-2 py-2 text-slate-600 whitespace-nowrap">
-                              {format(new Date(req.createdAt), 'dd/MM/yyyy', { locale: fr })}
-                              <span className="text-slate-400 ml-1">
-                                {format(new Date(req.createdAt), 'HH:mm')}
-                              </span>
-                            </td>
-                            {/* Action */}
-                            <td className="border border-slate-200 px-2 py-2">
-                              {isPending ? (
-                                <div className="flex items-center justify-center gap-1.5">
-                                  <button
-                                    onClick={() => handleApprove(req.id)}
-                                    disabled={actionLoading === req.id || bulkLoading !== null}
-                                    title="Approuver & déverrouiller cette demande"
-                                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 transition-colors disabled:opacity-50"
-                                  >
-                                    {actionLoading === req.id ? (
-                                      <Loader2 className="w-3 h-3 animate-spin" />
-                                    ) : (
-                                      <Unlock className="w-3 h-3" />
+                              Rejeter ({pendingInClass.length})
+                            </button>
+                          </span>
+                        )}
+                      </div>
+
+                      {/* ─── Tableau des demandes de CETTE classe (déplié) ─── */}
+                      {!isCollapsed && (
+                        <div className="overflow-x-auto">
+                          <table className="w-full border-collapse text-xs min-w-[980px]">
+                            <thead>
+                              <tr className="bg-slate-50 text-slate-700">
+                                <th className="border border-slate-300 px-2 py-2 font-bold uppercase w-12 text-center">
+                                  No
+                                </th>
+                                <th className="border border-slate-300 px-2 py-2 font-bold uppercase min-w-[130px]">
+                                  Évaluation
+                                </th>
+                                <th className="border border-slate-300 px-2 py-2 font-bold uppercase min-w-[110px]">
+                                  Matière
+                                </th>
+                                <th className="border border-slate-300 px-2 py-2 font-bold uppercase min-w-[150px] bg-blue-50">
+                                  Enseignant
+                                </th>
+                                <th className="border border-slate-300 px-2 py-2 font-bold uppercase min-w-[150px]">
+                                  Élèves concernés
+                                </th>
+                                <th className="border border-slate-300 px-2 py-2 font-bold uppercase min-w-[200px]">
+                                  Motif
+                                </th>
+                                <th className="border border-slate-300 px-2 py-2 font-bold uppercase w-24 text-center">
+                                  Statut
+                                </th>
+                                <th className="border border-slate-300 px-2 py-2 font-bold uppercase min-w-[120px]">
+                                  Demandée le
+                                </th>
+                                <th className="border border-slate-300 px-2 py-2 font-bold uppercase min-w-[110px] text-center">
+                                  Action
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {reqs.map((req, idx) => {
+                                const statusCfg = STATUS_CONFIG[req.status];
+                                const isPending = req.status === 'PENDING';
+                                return (
+                                  <tr
+                                    key={req.id}
+                                    className={cn(
+                                      'hover:bg-blue-50/40 transition-colors',
+                                      idx % 2 === 1 && 'bg-slate-50/60',
                                     )}
-                                    Déverrouiller
-                                  </button>
-                                  <button
-                                    onClick={() => handleReject(req.id)}
-                                    disabled={actionLoading === req.id || bulkLoading !== null}
-                                    title="Rejeter cette demande (motif requis dans le champ commentaire)"
-                                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-white bg-red-600 hover:bg-red-700 transition-colors disabled:opacity-50"
                                   >
-                                    <X className="w-3 h-3" />
-                                    Rejeter
-                                  </button>
-                                </div>
-                              ) : (
-                                <span className="block text-center text-[10px] text-slate-400">
-                                  {req.status === 'APPROVED' ? (
-                                    <>
-                                      <Check className="w-3 h-3 inline mr-1 text-emerald-500" />
-                                      Traitée
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Clock className="w-3 h-3 inline mr-1 text-red-400" />
-                                      Traitée
-                                    </>
-                                  )}
-                                  {req.reviewedAt && (
-                                    <span className="block mt-0.5">
-                                      {format(new Date(req.reviewedAt), 'dd/MM HH:mm')}
-                                    </span>
-                                  )}
-                                </span>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                                    {/* No */}
+                                    <td className="border border-slate-200 px-2 py-2 text-center font-bold text-slate-500">
+                                      {idx + 1}
+                                    </td>
+                                    {/* Évaluation (+ période) */}
+                                    <td className="border border-slate-200 px-2 py-2 text-slate-700">
+                                      {req.evaluationTypeName || 'Évaluation'}
+                                      {req.periodName && (
+                                        <span className="block text-[10px] text-slate-400 mt-0.5">
+                                          {req.periodName}
+                                        </span>
+                                      )}
+                                    </td>
+                                    {/* Matière */}
+                                    <td className="border border-slate-200 px-2 py-2">
+                                      {req.subjectName ? (
+                                        <span className="inline-flex px-2 py-0.5 rounded bg-purple-50 text-purple-700 font-medium">
+                                          {req.subjectName}
+                                        </span>
+                                      ) : (
+                                        <span className="text-slate-400">Toutes les matières</span>
+                                      )}
+                                    </td>
+                                    {/* ⭐ ENSEIGNANT — affecté à la classe (pas le user connecté) */}
+                                    <td className="border border-slate-200 px-2 py-2">
+                                      <span className="inline-flex items-center gap-1 font-semibold text-slate-900">
+                                        <Users className="w-3 h-3 text-blue-500 flex-shrink-0" />
+                                        {teacherName(req)}
+                                      </span>
+                                    </td>
+                                    {/* Élèves concernés */}
+                                    <td className="border border-slate-200 px-2 py-2 text-slate-700">
+                                      <span className="line-clamp-2" title={req.studentNames || undefined}>
+                                        {req.studentNames || 'Tous les élèves'}
+                                      </span>
+                                    </td>
+                                    {/* Motif (+ réponse de l'administration si traitée) */}
+                                    <td className="border border-slate-200 px-2 py-2 text-slate-700">
+                                      <span
+                                        className="line-clamp-3"
+                                        title={req.reason}
+                                      >
+                                        {req.reason}
+                                      </span>
+                                      {req.reviewComment && !isPending && (
+                                        <span
+                                          className="mt-1 block text-[10px] italic text-slate-500 line-clamp-2"
+                                          title={req.reviewComment}
+                                        >
+                                          Réponse : {req.reviewComment}
+                                        </span>
+                                      )}
+                                    </td>
+                                    {/* Statut */}
+                                    <td className="border border-slate-200 px-2 py-2 text-center">
+                                      <span
+                                        className={cn(
+                                          'inline-flex items-center gap-1 px-2 py-0.5 rounded border font-bold',
+                                          statusCfg.badge,
+                                        )}
+                                      >
+                                        <span
+                                          className={cn('w-1.5 h-1.5 rounded-full', statusCfg.dot)}
+                                        />
+                                        {statusCfg.label}
+                                      </span>
+                                    </td>
+                                    {/* Date */}
+                                    <td className="border border-slate-200 px-2 py-2 text-slate-600 whitespace-nowrap">
+                                      {format(new Date(req.createdAt), 'dd/MM/yyyy', { locale: fr })}
+                                      <span className="text-slate-400 ml-1">
+                                        {format(new Date(req.createdAt), 'HH:mm')}
+                                      </span>
+                                    </td>
+                                    {/* Action */}
+                                    <td className="border border-slate-200 px-2 py-2">
+                                      {isPending ? (
+                                        <div className="flex items-center justify-center gap-1.5">
+                                          <button
+                                            onClick={() => handleApprove(req.id)}
+                                            disabled={actionLoading === req.id || bulkLoading !== null}
+                                            title="Approuver & déverrouiller cette demande"
+                                            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 transition-colors disabled:opacity-50"
+                                          >
+                                            {actionLoading === req.id ? (
+                                              <Loader2 className="w-3 h-3 animate-spin" />
+                                            ) : (
+                                              <Unlock className="w-3 h-3" />
+                                            )}
+                                            Déverrouiller
+                                          </button>
+                                          <button
+                                            onClick={() => handleReject(req.id)}
+                                            disabled={actionLoading === req.id || bulkLoading !== null}
+                                            title="Rejeter cette demande (motif requis dans le champ commentaire)"
+                                            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-white bg-red-600 hover:bg-red-700 transition-colors disabled:opacity-50"
+                                          >
+                                            <X className="w-3 h-3" />
+                                            Rejeter
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <span className="block text-center text-[10px] text-slate-400">
+                                          {req.status === 'APPROVED' ? (
+                                            <>
+                                              <Check className="w-3 h-3 inline mr-1 text-emerald-500" />
+                                              Traitée
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Clock className="w-3 h-3 inline mr-1 text-red-400" />
+                                              Traitée
+                                            </>
+                                          )}
+                                          {req.reviewedAt && (
+                                            <span className="block mt-0.5">
+                                              {format(new Date(req.reviewedAt), 'dd/MM HH:mm')}
+                                            </span>
+                                          )}
+                                        </span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
 
                 {/* Pied du tableau */}
                 <div className="bg-slate-50 border-t border-slate-200 px-4 py-2 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[10px] text-slate-400">
-                    Traitement séquentiel : chaque demande est traitée une par une, dans
-                    l'ordre du tableau.
+                    Demandes regroupées par classe — dépliez une classe pour voir ses
+                    demandes. Traitement séquentiel : chaque demande est traitée une par
+                    une, dans l'ordre.
                   </span>
                   <span className="text-[10px] text-slate-400 font-semibold uppercase tracking-wide">
                     {pendingCount} en attente ·{' '}

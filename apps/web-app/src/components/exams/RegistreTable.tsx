@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import apiClient from '@/lib/api/client';
 import type { GroupedEvaluation, GradeRow } from '@/components/exams/GradingSheet';
-import { formatRang, computeAppreciationGlobale, getSubjectOrderIndex, getSubjectIdForEvaluation } from '@/components/exams/GradingSheet';
+import { formatRang, computeAppreciationGlobale, getSubjectOrderIndex, getSubjectIdForEvaluation, rowPresenceState } from '@/components/exams/GradingSheet';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { cn } from '@/lib/utils';
@@ -152,12 +152,26 @@ export function RegistreTable({
     let composedBoys = 0, composedGirls = 0;
     let reachedBoys = 0, reachedGirls = 0;
     let notReachedBoys = 0, notReachedGirls = 0;
+    // ⭐ 2026-12-11 — Parité absent/malade (mêmes lignes que la Validation) :
+    //    effectifs des élèves absents / malades sur TOUTES les matières.
+    let absentBoys = 0, absentGirls = 0;
+    let sickBoys = 0, sickGirls = 0;
 
     rows.forEach((row) => {
       const isBoy = row.gender === 'M';
       const isGirl = row.gender === 'F';
       if (isBoy) totalBoys++;
       if (isGirl) totalGirls++;
+
+      // ⭐ 2026-12-11 — Comptage absent / malade (même helper que la saisie).
+      const presence = rowPresenceState(row, sortedSubjects.map((s) => s.id));
+      if (presence === 'ABSENT') {
+        if (isBoy) absentBoys++;
+        if (isGirl) absentGirls++;
+      } else if (presence === 'SICK') {
+        if (isBoy) sickBoys++;
+        if (isGirl) sickGirls++;
+      }
 
       const hasScore = sortedSubjects.some((subj) => {
         const s = row.scores[subj.id];
@@ -210,6 +224,9 @@ export function RegistreTable({
       reachedBoys, reachedGirls, reached,
       notReachedBoys, notReachedGirls, notReached,
       pctReussite,
+      // ⭐ 2026-12-11 — Parité absent/malade : effectifs récapitulés
+      absentBoys, absentGirls, absent: absentBoys + absentGirls,
+      sickBoys, sickGirls, sick: sickBoys + sickGirls,
     };
   }, [rows, sortedSubjects, isMaternelle]);
 
@@ -334,6 +351,10 @@ export function RegistreTable({
               const seuilAtteint = isMaternelle ? null : (
                 !isAllAbsent && totalGeneral !== null && totalGeneral >= (10 * sortedSubjects.length)
               );
+              // ⭐ 2026-12-11 — Parité saisie/validation : teinte SUR LA LIGNE —
+              //    violet si malade partout, ROUGE si absent partout (avant : seul
+              //    le cas malade était teinté).
+              const presence = rowPresenceState(row, sortedSubjects.map((s) => s.id));
 
               return (
                 <tr
@@ -341,8 +362,7 @@ export function RegistreTable({
                   className={cn(
                     'hover:bg-slate-50',
                     idx % 2 === 1 && 'bg-slate-50/50',
-                    // ⭐ 2026-12-10 — Cas de maladie : teinte violette sur la ligne
-                    isAllSick && 'bg-violet-50/40'
+                    presence === 'SICK' ? 'bg-violet-50/40' : presence === 'ABSENT' && 'bg-red-50/30',
                   )}
                 >
                   <td className="border border-slate-300 px-2 py-1 text-center font-semibold text-slate-600">{idx + 1}</td>
@@ -570,6 +590,20 @@ export function RegistreTable({
                   <td className="border border-slate-300 px-3 py-2 text-center font-bold text-blue-800">
                     {stats.pctReussite.toFixed(2)}%
                   </td>
+                </tr>
+                {/* ⭐ 2026-12-11 — Parité absent/malade (mêmes lignes que la Validation) :
+                    effectifs des élèves absents / malades — rouge = absent, violet = malade. */}
+                <tr className="bg-red-50/30">
+                  <td className="border border-slate-300 px-3 py-2 font-semibold">Élèves absents (toutes matières)</td>
+                  <td className="border border-slate-300 px-3 py-2 text-center text-red-700">{stats.absentBoys}</td>
+                  <td className="border border-slate-300 px-3 py-2 text-center text-red-700">{stats.absentGirls}</td>
+                  <td className="border border-slate-300 px-3 py-2 text-center font-bold text-red-700">{stats.absent}</td>
+                </tr>
+                <tr className="bg-violet-50/30">
+                  <td className="border border-slate-300 px-3 py-2 font-semibold">Élèves malades (toutes matières)</td>
+                  <td className="border border-slate-300 px-3 py-2 text-center text-violet-700">{stats.sickBoys}</td>
+                  <td className="border border-slate-300 px-3 py-2 text-center text-violet-700">{stats.sickGirls}</td>
+                  <td className="border border-slate-300 px-3 py-2 text-center font-bold text-violet-700">{stats.sick}</td>
                 </tr>
               </tbody>
             </table>

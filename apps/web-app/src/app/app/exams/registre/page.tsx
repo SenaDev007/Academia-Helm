@@ -497,6 +497,30 @@ function computeSubjectModel(
   return { perStudent, rankMap };
 }
 
+/**
+ * ⭐ 2026-12-11 — État de présence d'une ligne du registre secondaire (miroir
+ * de rowPresenceState de la saisie, adapté aux 4 notes INT1/INT2/DS1/DS2) :
+ *   'PRESENT' · 'ABSENT' (aucune note composée — absent/malade partout) ·
+ *   'SICK' (malade partout) · 'MIXED' (absent à certaines notes seulement).
+ */
+function secondaryRowPresence(
+  notes: Partial<Record<SecondaryNoteKey, { isAbsent: boolean; absenceType?: string | null }>>,
+  keys: SecondaryNoteKey[],
+): 'PRESENT' | 'ABSENT' | 'SICK' | 'MIXED' {
+  if (keys.length === 0) return 'PRESENT';
+  let present = 0, sick = 0, away = 0;
+  keys.forEach((k) => {
+    const n = notes[k];
+    if (!n || !n.isAbsent) present++;
+    else if (n.absenceType === 'SICK') sick++;
+    else away++;
+  });
+  if (present === keys.length) return 'PRESENT';
+  if (sick === keys.length) return 'SICK';
+  if (sick + away === keys.length) return 'ABSENT';
+  return 'MIXED';
+}
+
 function RegistreSecondaireView({
   classes,
   selectedClassId,
@@ -1016,10 +1040,30 @@ function RegistreSecondaireView({
                         const rang = model.rankMap.get(row.studentId);
                         const appreciation = computeAppreciationSecondaire(moyenne);
                         const noteCoef = moyenne !== null ? moyenne * coefficient : null;
+                        // ⭐ 2026-12-11 — Parité absent/malade sur la ligne (miroir
+                        //    saisie/validation) : teinte violet (malade partout) ou
+                        //    rouge (absent partout) + badge après le nom.
+                        const presence = secondaryRowPresence(row.notes, ['INT1', 'INT2', 'DS1', 'DS2']);
                         return (
-                          <tr key={row.studentId} className={cn('hover:bg-slate-50', idx % 2 === 1 && 'bg-slate-50/50')}>
+                          <tr key={row.studentId} className={cn(
+                            'hover:bg-slate-50',
+                            idx % 2 === 1 && 'bg-slate-50/50',
+                            presence === 'SICK' ? 'bg-violet-50/40' : presence === 'ABSENT' && 'bg-red-50/30',
+                          )}>
                             <td className="border border-slate-300 px-2 py-1 text-center font-semibold text-slate-600">{idx + 1}</td>
-                            <td className="border border-slate-300 px-2 py-1 font-medium text-slate-900 whitespace-nowrap">{row.studentName}</td>
+                            <td className="border border-slate-300 px-2 py-1 font-medium text-slate-900 whitespace-nowrap">
+                              <span className="inline-flex items-center gap-1.5">
+                                {row.studentName}
+                                {presence !== 'PRESENT' && presence !== 'MIXED' && (
+                                  <span className={cn(
+                                    'inline-flex px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wide',
+                                    presence === 'SICK' ? 'bg-violet-100 text-violet-700' : 'bg-red-100 text-red-700',
+                                  )}>
+                                    {presence === 'SICK' ? 'MALADE' : 'ABSENT'}
+                                  </span>
+                                )}
+                              </span>
+                            </td>
                             {/* Notes : INT1, INT2 */}
                             {(['INT1', 'INT2'] as SecondaryNoteKey[]).map((key) => {
                               const n = row.notes[key];
@@ -1101,11 +1145,30 @@ function RegistreSecondaireView({
                       /* ═══ VUE PAR ÉLÈVE — une ligne par matière ═══ */
                       studentRows.map((r, idx) => {
                         const appreciation = computeAppreciationSecondaire(r.moyenne);
+                        // ⭐ 2026-12-11 — Parité absent/malade : teinte de ligne
+                        //    (malade partout = violet, absent partout = rouge).
+                        const presence = secondaryRowPresence(r.notes, ['INT1', 'INT2', 'DS1', 'DS2']);
                         return (
-                          <tr key={r.subject.id} className={cn('hover:bg-slate-50', idx % 2 === 1 && 'bg-slate-50/50')}>
+                          <tr key={r.subject.id} className={cn(
+                            'hover:bg-slate-50',
+                            idx % 2 === 1 && 'bg-slate-50/50',
+                            presence === 'SICK' ? 'bg-violet-50/40' : presence === 'ABSENT' && 'bg-red-50/30',
+                          )}>
                             <td className="border border-slate-300 px-2 py-1 text-center font-semibold text-slate-600">{idx + 1}</td>
                             {/* La colonne « Nom » devient la liste des matières */}
-                            <td className="border border-slate-300 px-2 py-1 font-medium text-slate-900 whitespace-nowrap">{r.subject.name}</td>
+                            <td className="border border-slate-300 px-2 py-1 font-medium text-slate-900 whitespace-nowrap">
+                              <span className="inline-flex items-center gap-1.5">
+                                {r.subject.name}
+                                {presence !== 'PRESENT' && presence !== 'MIXED' && (
+                                  <span className={cn(
+                                    'inline-flex px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wide',
+                                    presence === 'SICK' ? 'bg-violet-100 text-violet-700' : 'bg-red-100 text-red-700',
+                                  )}>
+                                    {presence === 'SICK' ? 'MALADE' : 'ABSENT'}
+                                  </span>
+                                )}
+                              </span>
+                            </td>
                             {/* Notes : INT1, INT2 */}
                             {(['INT1', 'INT2'] as SecondaryNoteKey[]).map((key) => {
                               const n = r.notes[key];

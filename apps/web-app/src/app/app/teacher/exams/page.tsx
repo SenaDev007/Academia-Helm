@@ -43,7 +43,7 @@ import { toastSuccess, toastError } from '@/lib/toast/toast-helpers';
 import apiClient from '@/lib/api/client';
 import { institutionalExamsService } from '@/services/institutional-exams.service';
 import { UnlockRequestModal } from '@/components/exams/UnlockRequestModal';
-import { GradingSheet } from '@/components/exams/GradingSheet';
+import { GradingSheet, rowPresenceState } from '@/components/exams/GradingSheet';
 import { HierarchicalEvaluationList } from '@/components/exams/HierarchicalEvaluationList';
 import { SignatureCanvas } from '@/components/ui/SignatureCanvas';
 import { format } from 'date-fns';
@@ -1408,7 +1408,13 @@ function TeacherGradingSheet({
         evaluationIds={group.evaluationIds}
         className={group.className}
         evaluationTypeName={group.evaluationTypeName}
-        students={rows.map(r => ({ studentId: r.studentId, studentName: r.studentName, matricule: r.matricule }))}
+        // ⭐ 2026-12-10 — Parité absent/malade : badge Présence dans la liste
+        students={rows.map(r => ({
+          studentId: r.studentId,
+          studentName: r.studentName,
+          matricule: r.matricule,
+          presence: rowPresenceState(r, group.subjects.map((s) => s.id)),
+        }))}
         subjects={group.subjects}
       />
     </div>

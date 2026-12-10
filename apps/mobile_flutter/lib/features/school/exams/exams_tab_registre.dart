@@ -353,11 +353,18 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
                       itemCount: _openGrades.length,
                       itemBuilder: (BuildContext context, int i) {
                         final GradeRow r = _openGrades[i];
+                        // ⭐ 2026-12-10 — Parité absent/malade (miroir web/saisie) :
+                        //    MALADE (violet) pour un élève malade, ABSENT (rouge) sinon.
+                        final bool sick = r.isAbsent && r.absenceType == 'SICK';
                         return Container(
                           margin: const EdgeInsets.only(bottom: 6),
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                           decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: sick
+                                ? const Color(0xFFF5F3FF)
+                                : r.isAbsent
+                                    ? const Color(0xFFFFF1F2)
+                                    : Colors.white,
                             borderRadius: BorderRadius.circular(11),
                             border: Border.all(color: HelmPalette.borderLight),
                           ),
@@ -380,16 +387,20 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
                               ),
                               StatusBadge(
                                 label: r.isAbsent
-                                    ? 'Absent'
+                                    ? (sick ? 'MALADE' : 'ABSENT')
                                     : (r.score == null
                                         ? '—'
                                         : '/${ev.maxScore % 1 == 0 ? ev.maxScore.toInt() : ev.maxScore} · ${r.score! % 1 == 0 ? r.score!.toInt() : r.score!}'),
-                                bg: r.isAbsent
-                                    ? const Color(0xFFFFE4E6)
-                                    : const Color(0xFFDCFCE7),
-                                fg: r.isAbsent
-                                    ? const Color(0xFF9F1239)
-                                    : const Color(0xFF166534),
+                                bg: sick
+                                    ? const Color(0xFFEDE9FE)
+                                    : r.isAbsent
+                                        ? const Color(0xFFFFE4E6)
+                                        : const Color(0xFFDCFCE7),
+                                fg: sick
+                                    ? const Color(0xFF6D28D9)
+                                    : r.isAbsent
+                                        ? const Color(0xFF9F1239)
+                                        : const Color(0xFF166534),
                               ),
                             ],
                           ),

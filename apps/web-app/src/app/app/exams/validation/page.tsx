@@ -16,7 +16,7 @@
 
 'use client';
 
-import { useEffect, useState, useMemo, useCallback } from 'react';
+import { useEffect, useState, useMemo, useCallback, Fragment } from 'react';
 import {
   ShieldCheck, CheckCircle, XCircle, Loader2, RefreshCw,
   Users, BookOpen, ChevronLeft, AlertCircle, Lock,
@@ -33,6 +33,9 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { HierarchicalEvaluationList } from '@/components/exams/HierarchicalEvaluationList';
 import type { GroupedEvaluation, GradeRow } from '@/components/exams/GradingSheet';
 import { formatRang, computeAppreciationGlobale, getSubjectOrderIndex } from '@/components/exams/GradingSheet';
+// ⭐ 2026-12-10 — Parité absent/malade : mêmes helpers que la fiche de saisie —
+//    « MALADE » (teinte violette) pour un élève malade, « ABSENT » (rouge) sinon.
+import { rowPresenceState, absenceRowLabel } from '@/components/exams/GradingSheet';
 import { EXAMS_SUB_MODULES } from '../sub-modules';
 import { useExamSubModules, useExamScope } from '../layout';
 import { format } from 'date-fns';
@@ -152,6 +155,7 @@ export default function ValidationPage() {
         isMaternelle={isMaternelle}
         isPrimaire={isPrimaire}
         isSecondaire={isSecondaire}
+        isEN={scopeLang === 'EN'}
         scopedSubModules={scopedSubModules}
         onBack={() => {
           setSelectedGroup(null);
@@ -225,6 +229,7 @@ function ValidationDetailSheet({
   isMaternelle,
   isPrimaire,
   isSecondaire,
+  isEN,
   scopedSubModules,
   onBack,
 }: {
@@ -232,6 +237,8 @@ function ValidationDetailSheet({
   isMaternelle: boolean;
   isPrimaire: boolean;
   isSecondaire: boolean;
+  /** ⭐ 2026-12-10 — Parité absent/malade : piste anglophone → SICK/ABSENT */
+  isEN: boolean;
   scopedSubModules: any;
   onBack: () => void;
 }) {
@@ -290,12 +297,16 @@ function ValidationDetailSheet({
               });
             }
             const row = studentMap.get(student.studentId)!;
+            // ⭐ 2026-12-10 — Parité absent/malade : absenceType est renvoyé par
+            //    l'API (getGradingSheetsBatch) — rétro-compatible : ancienne ligne
+            //    isAbsent=true sans absenceType → ABSENT (mêmes règles que la saisie).
             row.scores[subjectId] = {
               score: student.score ?? null,
               cm: student.cm ?? null,
               cp: student.cp ?? null,
               qualitativeCode: student.qualitativeCode ?? null,
               isAbsent: student.isAbsent ?? false,
+              absenceType: student.absenceType ?? (student.isAbsent ? 'ABSENT' : null),
               comment: student.comment ?? '',
             };
           });
@@ -305,7 +316,7 @@ function ValidationDetailSheet({
         rowsArray.forEach((row) => {
           group.subjects.forEach((subject) => {
             if (!row.scores[subject.id]) {
-              row.scores[subject.id] = { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, comment: '' };
+              row.scores[subject.id] = { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
             }
           });
         });
@@ -326,12 +337,24 @@ function ValidationDetailSheet({
     let totalBoys = 0, totalGirls = 0;
     let composedBoys = 0, composedGirls = 0;
     let reachedBoys = 0, reachedGirls = 0;
+    // ⭐ 2026-12-10 — Parité absent/malade : effectifs absents / malades
+    let absentBoys = 0, absentGirls = 0;
+    let sickBoys = 0, sickGirls = 0;
 
     rows.forEach((row) => {
       const isBoy = row.gender === 'M';
       const isGirl = row.gender === 'F';
       if (isBoy) totalBoys++;
       if (isGirl) totalGirls++;
+
+      const presence = rowPresenceState(row, sortedSubjects.map((s) => s.id));
+      if (presence === 'ABSENT') {
+        if (isBoy) absentBoys++;
+        if (isGirl) absentGirls++;
+      } else if (presence === 'SICK') {
+        if (isBoy) sickBoys++;
+        if (isGirl) sickGirls++;
+      }
 
       // Composé = au moins une note saisie (pas absent)
       const hasScore = sortedSubjects.some((subj) => {
@@ -377,6 +400,9 @@ function ValidationDetailSheet({
       notReachedGirls: composedGirls - reachedGirls,
       notReached,
       pctReussite,
+      // ⭐ 2026-12-10 — Parité absent/malade : effectifs récapitulés
+      absentBoys, absentGirls, absent: absentBoys + absentGirls,
+      sickBoys, sickGirls, sick: sickBoys + sickGirls,
     };
   }, [rows, sortedSubjects, isMaternelle]);
 
@@ -630,9 +656,16 @@ function ValidationDetailSheet({
                           return sum + (s && typeof s.score === 'number' && !s.isAbsent ? s.score : 0);
                         }, 0);
                         const rang = getRang(row);
+                        // ⭐ 2026-12-10 — Parité absent/malade : mêmes teintes que la
+                        //    saisie/registre — violet si malade partout, rouge si absent.
+                        const presenceState = rowPresenceState(row, sortedSubjects.map((s) => s.id));
 
                         return (
-                          <tr key={row.studentId} className={cn('hover:bg-slate-50', idx % 2 === 1 && 'bg-slate-50/50')}>
+                          <tr key={row.studentId} className={cn(
+                            'hover:bg-slate-50',
+                            idx % 2 === 1 && 'bg-slate-50/50',
+                            presenceState === 'SICK' ? 'bg-violet-50/40' : presenceState === 'ABSENT' && 'bg-red-50/30',
+                          )}>
                             <td className="border border-slate-300 px-2 py-1 text-center font-semibold text-slate-600">{idx + 1}</td>
                             <td className="border border-slate-300 px-2 py-1 font-medium text-slate-900">{row.studentName}</td>
                             <td className="border border-slate-300 px-2 py-1 text-center">
@@ -644,8 +677,24 @@ function ValidationDetailSheet({
                             </td>
                             {/* Notes en lecture seule */}
                             {sortedSubjects.map((subject) => {
-                              const score = row.scores[subject.id] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, comment: '' };
+                              const score = row.scores[subject.id] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
+                              // ⭐ 2026-12-10 — Parité absent/malade : « MALADE » pour un élève
+                              //    malade (au lieu d'« ABS »), « ABSENT » sinon — comme la saisie.
+                              const isSickCell = score.isAbsent && score.absenceType === 'SICK';
+                              const cellAbsenceLabel = absenceRowLabel(isSickCell ? 'SICK' : null, isEN);
                               if (isMaternelle) {
+                                if (score.isAbsent) {
+                                  return (
+                                    <td key={subject.id} className="border border-slate-300 px-2 py-1 text-center">
+                                      <span className={cn(
+                                        'inline-flex px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wide',
+                                        isSickCell ? 'bg-violet-100 text-violet-700' : 'bg-red-100 text-red-700',
+                                      )}>
+                                        {cellAbsenceLabel}
+                                      </span>
+                                    </td>
+                                  );
+                                }
                                 return (
                                   <td key={subject.id} className="border border-slate-300 px-2 py-1 text-center">
                                     <span className={cn(
@@ -654,9 +703,8 @@ function ValidationDetailSheet({
                                       score.qualitativeCode === 'S' ? 'bg-blue-100 text-blue-700' :
                                       score.qualitativeCode === 'PS' ? 'bg-amber-100 text-amber-700' :
                                       'text-slate-300',
-                                      score.isAbsent && 'line-through opacity-50'
                                     )}>
-                                      {score.isAbsent ? 'ABS' : (score.qualitativeCode || '—')}
+                                      {score.qualitativeCode || '—'}
                                     </span>
                                   </td>
                                 );
@@ -664,7 +712,11 @@ function ValidationDetailSheet({
                               if (isSecondaire) {
                                 return (
                                   <td key={subject.id} className="border border-slate-300 px-2 py-1 text-center font-bold">
-                                    {score.isAbsent ? <span className="text-red-500 text-[10px]">ABS</span> :
+                                    {score.isAbsent ? (
+                                      <span className={cn('text-[10px] font-black uppercase tracking-wide', isSickCell ? 'text-violet-600' : 'text-red-500')}>
+                                        {cellAbsenceLabel}
+                                      </span>
+                                    ) :
                                       (score.score !== null ? Number(score.score).toFixed(2) : '—')}
                                   </td>
                                 );
@@ -672,16 +724,29 @@ function ValidationDetailSheet({
                               const cmValue = score.cm ?? null;
                               const cpValue = score.cp ?? null;
                               const totalValue = (cmValue !== null ? cmValue : 0) + (cpValue !== null ? cpValue : 0);
+                              if (score.isAbsent) {
+                                // ⭐ 2026-12-10 — Parité absent/malade : libellé sur la ligne
+                                //    (CM), « — » sur les autres colonnes — comme le registre.
+                                return (
+                                  <Fragment key={`abs-${subject.id}`}>
+                                    <td className={cn('border border-slate-300 px-2 py-1 text-center text-[10px] font-black uppercase tracking-wide', isSickCell ? 'text-violet-600 bg-violet-50/50' : 'text-red-500 bg-red-50/50')}>
+                                      {cellAbsenceLabel}
+                                    </td>
+                                    <td className="border border-slate-300 px-2 py-1 text-center text-slate-300">—</td>
+                                    <td className="border border-slate-300 px-2 py-1 text-center text-slate-300">—</td>
+                                  </Fragment>
+                                );
+                              }
                               return (
                                 <>
                                   <td key={`cm-${subject.id}`} className="border border-slate-300 px-2 py-1 text-center font-semibold">
-                                    {score.isAbsent ? '—' : (cmValue !== null ? cmValue : '—')}
+                                    {cmValue !== null ? cmValue : '—'}
                                   </td>
                                   <td key={`cp-${subject.id}`} className="border border-slate-300 px-2 py-1 text-center font-semibold">
-                                    {score.isAbsent ? '—' : (cpValue !== null ? cpValue : '—')}
+                                    {cpValue !== null ? cpValue : '—'}
                                   </td>
                                   <td key={`tot-${subject.id}`} className="border border-slate-300 px-2 py-1 text-center font-bold bg-slate-50">
-                                    {score.isAbsent ? '—' : (cmValue !== null || cpValue !== null ? Number(totalValue).toFixed(2) : '—')}
+                                    {cmValue !== null || cpValue !== null ? Number(totalValue).toFixed(2) : '—'}
                                   </td>
                                 </>
                               );
@@ -781,6 +846,21 @@ function ValidationDetailSheet({
                           <td className="border border-slate-300 px-3 py-2 text-center font-bold text-blue-800">
                             {stats.pctReussite.toFixed(2)}%
                           </td>
+                        </tr>
+                        {/* ⭐ 2026-12-10 — Parité absent/malade : effectifs absents / malades
+                            (élèves absents/malades sur TOUTES les matières), mêmes codes
+                            couleur que la saisie : rouge = absent, violet = malade. */}
+                        <tr className="bg-red-50/30">
+                          <td className="border border-slate-300 px-3 py-2 font-semibold">Élèves absents (toutes matières)</td>
+                          <td className="border border-slate-300 px-3 py-2 text-center text-red-700">{stats.absentBoys}</td>
+                          <td className="border border-slate-300 px-3 py-2 text-center text-red-700">{stats.absentGirls}</td>
+                          <td className="border border-slate-300 px-3 py-2 text-center font-bold text-red-700">{stats.absent}</td>
+                        </tr>
+                        <tr className="bg-violet-50/30">
+                          <td className="border border-slate-300 px-3 py-2 font-semibold">Élèves malades (toutes matières)</td>
+                          <td className="border border-slate-300 px-3 py-2 text-center text-violet-700">{stats.sickBoys}</td>
+                          <td className="border border-slate-300 px-3 py-2 text-center text-violet-700">{stats.sickGirls}</td>
+                          <td className="border border-slate-300 px-3 py-2 text-center font-bold text-violet-700">{stats.sick}</td>
                         </tr>
                       </tbody>
                     </table>

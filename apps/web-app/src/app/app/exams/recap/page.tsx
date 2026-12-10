@@ -80,6 +80,8 @@ interface TermScore {
   hasAny: boolean;
   /** Composantes attendues mais encore sans aucune évaluation/note */
   isAbsent: boolean;
+  /** ⭐ 2026-12-10 — Parité absent/malade : 'ABSENT' | 'SICK' (mêmes règles que la saisie) */
+  absenceType: string | null;
 }
 
 interface TermRow {
@@ -423,7 +425,7 @@ function TermRecapSheet({
               }
               const row = studentMap.get(student.studentId)!;
               if (!row.scores[subjectId]) {
-                row.scores[subjectId] = { CA1: null, CA2: null, EXAM: null, hasAny: false, isAbsent: false };
+                row.scores[subjectId] = { CA1: null, CA2: null, EXAM: null, hasAny: false, isAbsent: false, absenceType: null };
               }
               const cell = row.scores[subjectId];
               const incomingAbsent = !!student.isAbsent;
@@ -431,7 +433,11 @@ function TermRecapSheet({
               // Première valeur non vide gagne (doublons de session)
               if (cell[compKey] === null && (incomingScore !== null || incomingAbsent)) {
                 cell[compKey] = incomingScore;
-                if (incomingAbsent && incomingScore === null) cell.isAbsent = true;
+                if (incomingAbsent && incomingScore === null) {
+                  cell.isAbsent = true;
+                  // ⭐ 2026-12-10 — Parité absent/malade : rétro-compatible isAbsent seul → ABSENT
+                  cell.absenceType = student.absenceType ?? 'ABSENT';
+                }
               }
             });
           });
@@ -443,7 +449,7 @@ function TermRecapSheet({
           subjectList.forEach((subj) => {
             const cell = row.scores[subj.id];
             if (!cell) {
-              row.scores[subj.id] = { CA1: null, CA2: null, EXAM: null, hasAny: false, isAbsent: false };
+              row.scores[subj.id] = { CA1: null, CA2: null, EXAM: null, hasAny: false, isAbsent: false, absenceType: null };
               return;
             }
             cell.hasAny = cell.CA1 !== null || cell.CA2 !== null || cell.EXAM !== null;
@@ -647,6 +653,10 @@ function TermRecapSheet({
               const average = rowAverage(row);
               const position = rankMap[row.studentId] || 0;
               const hasAnyScore = subjects.some((subj) => row.scores[subj.id]?.hasAny);
+              // ⭐ 2026-12-10 — Parité absent/malade : ligne violette si l'élève est
+              //    malade partout (SICK), rouge si absent partout — comme la saisie.
+              const allCellsAbsent = subjects.length > 0 && subjects.every((subj) => row.scores[subj.id]?.isAbsent);
+              const allCellsSick = subjects.length > 0 && subjects.every((subj) => row.scores[subj.id]?.isAbsent && row.scores[subj.id]?.absenceType === 'SICK');
               return (
                 <tr
                   key={row.studentId}
@@ -654,12 +664,13 @@ function TermRecapSheet({
                     'hover:bg-slate-50 transition-colors',
                     idx % 2 === 1 && 'bg-slate-50/50',
                     !hasAnyScore && 'bg-amber-50/30',
+                    allCellsSick ? 'bg-violet-50/40' : allCellsAbsent && 'bg-red-50/30',
                   )}
                 >
                   <td className="border border-slate-300 px-2 py-1 text-center font-semibold text-slate-600">{idx + 1}</td>
                   <td className="border border-slate-300 px-2 py-1 font-medium text-slate-900 whitespace-nowrap">{row.studentName}</td>
                   {subjects.map((subject) => {
-                    const cell = row.scores[subject.id] || { CA1: null, CA2: null, EXAM: null, hasAny: false, isAbsent: false };
+                    const cell = row.scores[subject.id] || { CA1: null, CA2: null, EXAM: null, hasAny: false, isAbsent: false, absenceType: null };
                     const t = cellTotal(cell);
                     // Infobulle : détail des 3 composantes (CA1 / CA2 / Exam)
                     const tooltip = cell.hasAny
@@ -675,7 +686,13 @@ function TermRecapSheet({
                           t !== null && t < 50 ? 'text-rose-600' : t !== null && t >= 70 ? 'text-emerald-600' : 'text-slate-900',
                         )}
                       >
-                        {t !== null ? t.toFixed(2).replace(/\.00$/, '') : '—'}
+                        {/* ⭐ 2026-12-10 — Parité absent/malade : SICK (violet) si malade,
+                            ABSENT (rouge) sinon — piste anglophone (libellés EN) */}
+                        {cell.isAbsent ? (
+                          <span className={cn('text-[10px] font-black uppercase tracking-wide', cell.absenceType === 'SICK' ? 'text-violet-600' : 'text-red-500')}>
+                            {cell.absenceType === 'SICK' ? 'SICK' : 'ABSENT'}
+                          </span>
+                        ) : t !== null ? t.toFixed(2).replace(/\.00$/, '') : '—'}
                       </td>
                     );
                   })}

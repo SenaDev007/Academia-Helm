@@ -421,7 +421,8 @@ interface SecondaryRegRow {
   studentId: string;
   studentName: string;
   gender?: string | null;
-  notes: Partial<Record<SecondaryNoteKey, { score: number | null; isAbsent: boolean }>>;
+  // ⭐ 2026-12-10 — Parité absent/malade : absenceType ('ABSENT' | 'SICK')
+  notes: Partial<Record<SecondaryNoteKey, { score: number | null; isAbsent: boolean; absenceType?: string | null }>>;
 }
 
 /** Modèle complet d'une matière : notes + moyennes + rangs de tous les élèves. */
@@ -458,6 +459,8 @@ function computeSubjectModel(
       studentMap.get(student.studentId)!.notes[key] = {
         score: student.score ?? null,
         isAbsent: student.isAbsent ?? false,
+        // ⭐ 2026-12-10 — Parité absent/malade : rétro-compatible isAbsent seul → ABSENT
+        absenceType: student.absenceType ?? (student.isAbsent ? 'ABSENT' : null),
       };
     });
   });
@@ -1026,7 +1029,7 @@ function RegistreSecondaireView({
                                   n && !n.isAbsent && typeof n.score === 'number' && n.score < 10 && 'text-rose-600',
                                 )}>
                                   {!n ? '—' : n.isAbsent
-                                    ? <span className="text-red-500 text-[10px] font-bold">ABS</span>
+                                    ? <span className={cn('text-[10px] font-black uppercase tracking-wide', n.absenceType === 'SICK' ? 'text-violet-600' : 'text-red-500')}>{n.absenceType === 'SICK' ? 'MALADE' : 'ABSENT'}</span>
                                     : fmtNote(n.score)}
                                 </td>
                               );
@@ -1044,7 +1047,7 @@ function RegistreSecondaireView({
                                   n && !n.isAbsent && typeof n.score === 'number' && n.score < 10 && 'text-rose-600',
                                 )}>
                                   {!n ? '—' : n.isAbsent
-                                    ? <span className="text-red-500 text-[10px] font-bold">ABS</span>
+                                    ? <span className={cn('text-[10px] font-black uppercase tracking-wide', n.absenceType === 'SICK' ? 'text-violet-600' : 'text-red-500')}>{n.absenceType === 'SICK' ? 'MALADE' : 'ABSENT'}</span>
                                     : fmtNote(n.score)}
                                 </td>
                               );
@@ -1112,7 +1115,7 @@ function RegistreSecondaireView({
                                   n && !n.isAbsent && typeof n.score === 'number' && n.score < 10 && 'text-rose-600',
                                 )}>
                                   {!n ? '—' : n.isAbsent
-                                    ? <span className="text-red-500 text-[10px] font-bold">ABS</span>
+                                    ? <span className={cn('text-[10px] font-black uppercase tracking-wide', n.absenceType === 'SICK' ? 'text-violet-600' : 'text-red-500')}>{n.absenceType === 'SICK' ? 'MALADE' : 'ABSENT'}</span>
                                     : fmtNote(n.score)}
                                 </td>
                               );
@@ -1130,7 +1133,7 @@ function RegistreSecondaireView({
                                   n && !n.isAbsent && typeof n.score === 'number' && n.score < 10 && 'text-rose-600',
                                 )}>
                                   {!n ? '—' : n.isAbsent
-                                    ? <span className="text-red-500 text-[10px] font-bold">ABS</span>
+                                    ? <span className={cn('text-[10px] font-black uppercase tracking-wide', n.absenceType === 'SICK' ? 'text-violet-600' : 'text-red-500')}>{n.absenceType === 'SICK' ? 'MALADE' : 'ABSENT'}</span>
                                     : fmtNote(n.score)}
                                 </td>
                               );
@@ -1387,12 +1390,15 @@ function RegistreDetailSheet({
               });
             }
             const row = studentMap.get(student.studentId)!;
+            // ⭐ 2026-12-10 — Parité absent/malade : absenceType transmis à RegistreTable
+            //    (rétablit « MALADE » violet — l'affichage existait mais la donnée manquait)
             row.scores[subjectId] = {
               score: student.score ?? null,
               cm: student.cm ?? null,
               cp: student.cp ?? null,
               qualitativeCode: student.qualitativeCode ?? null,
               isAbsent: student.isAbsent ?? false,
+              absenceType: student.absenceType ?? (student.isAbsent ? 'ABSENT' : null),
               comment: student.comment ?? '',
             };
           });
@@ -1737,7 +1743,7 @@ function RegistreDetailSheet({
                             <td className="border border-slate-300 px-2 py-1 text-center font-semibold text-slate-600">{idx + 1}</td>
                             <td className="border border-slate-300 px-2 py-1 font-medium text-slate-900 whitespace-nowrap">{row.studentName}</td>
                             {sortedSubjects.map((subject) => {
-                              const score = row.scores[subject.id] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, comment: '' };
+                              const score = row.scores[subject.id] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
                               const t = typeof score.score === 'number' && !score.isAbsent ? score.score : null;
                               return (
                                 <td key={subject.id} className={cn(
@@ -1745,7 +1751,9 @@ function RegistreDetailSheet({
                                   t === null && 'text-slate-300 font-normal',
                                   t !== null && t < maxScore * 0.5 ? 'text-rose-600' : t !== null && t >= maxScore * 0.7 ? 'text-emerald-600' : 'text-slate-900',
                                 )}>
-                                  {score.isAbsent ? <span className="text-red-500 text-[10px] font-bold">ABS</span>
+                                  {/* ⭐ 2026-12-10 — Parité absent/malade : MALADE (violet) pour un
+                                      élève malade, ABSENT (rouge) sinon — comme la saisie */}
+                                  {score.isAbsent ? <span className={cn('text-[10px] font-black uppercase tracking-wide', score.absenceType === 'SICK' ? 'text-violet-600' : 'text-red-500')}>{score.absenceType === 'SICK' ? 'MALADE' : 'ABSENT'}</span>
                                     : t !== null ? t.toFixed(2).replace(/\.00$/, '') : '—'}
                                 </td>
                               );

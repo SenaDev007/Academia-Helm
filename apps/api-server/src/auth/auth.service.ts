@@ -744,6 +744,10 @@ export class AuthService {
       sub: user.id,
       email: user.email,
       role: this.jwtRole(user),
+      // ⭐ 2026-12-10 — noms du compte dans le payload (filets par nom côté API ;
+      //    la source primaire reste la lecture DB du jwt.strategy)
+      ...(user.firstName ? { firstName: user.firstName } : {}),
+      ...(user.lastName ? { lastName: user.lastName } : {}),
       // ✅ Inclure le tenantId si l'utilisateur en a un (évite le select-tenant obligatoire)
       ...(user.tenantId ? { tenantId: user.tenantId } : {}),
     };
@@ -764,6 +768,9 @@ export class AuthService {
       sub: user.id,
       email: user.email,
       role: this.jwtRole(user),
+      // ⭐ 2026-12-10 — noms du compte (parité avec generateTokens)
+      ...(user.firstName ? { firstName: user.firstName } : {}),
+      ...(user.lastName ? { lastName: user.lastName } : {}),
       tenantId: tenantId,
       academicYearId: academicYearId || null,
       contextLocked: true, // Indique que le contexte est verrouillé

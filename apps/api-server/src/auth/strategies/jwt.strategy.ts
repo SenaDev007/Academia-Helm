@@ -101,6 +101,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     return {
       id: user.id,
       email: user.email,
+      // ⭐ 2026-12-10 — Nom complet du compte : les contrôleurs de signature
+      //    (director-signature, settings) construisent identityName depuis
+      //    user.firstName/lastName — TOUJOURS null avant (payload JWT sans
+      //    noms) → tous les filets par NOM étaient morts. Chargé depuis la DB
+      //    (usersService.findOneWithRoles) donc actif pour les sessions existantes.
+      firstName: user.firstName ?? null,
+      lastName: user.lastName ?? null,
       tenantId: tenantIdFromToken ?? null,
       role: payload.role ?? (user as { role?: string }).role,
       isSuperAdmin: user.isSuperAdmin,

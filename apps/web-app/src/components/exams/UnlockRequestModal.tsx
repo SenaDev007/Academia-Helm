@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import apiClient from "@/lib/api/client";
 import { toastSuccess, toastError } from "@/lib/toast/toast-helpers";
+import { cn } from "@/lib/utils";
 
 interface UnlockRequestModalProps {
   open: boolean;
@@ -39,7 +40,14 @@ interface UnlockRequestModalProps {
   className: string;
   evaluationTypeName: string;
   /** Liste des élèves affichés dans le tableau de notes */
-  students?: Array<{ studentId: string; studentName: string; matricule?: string }>;
+  students?: Array<{
+    studentId: string;
+    studentName: string;
+    matricule?: string;
+    /** ⭐ 2026-12-10 — Parité absent/malade : état de présence de l'élève sur la
+     *    fiche (PRESENT · ABSENT · SICK=malade · MIXED) — badge à côté du nom. */
+    presence?: 'PRESENT' | 'ABSENT' | 'SICK' | 'MIXED';
+  }>;
   /** Liste des matières affichées dans le tableau */
   subjects?: Array<{ id: string; name: string }>;
 }
@@ -242,6 +250,18 @@ export function UnlockRequestModal({
                       <Square className="w-4 h-4 text-slate-300 flex-shrink-0" />
                     )}
                     <span className="text-sm text-slate-700 flex-1 truncate">{student.studentName}</span>
+                    {/* ⭐ 2026-12-10 — Parité absent/malade : badge Présence identique à
+                        la saisie (rouge = absent · violet = malade · ambre = mixte) */}
+                    {student.presence && student.presence !== 'PRESENT' && (
+                      <span className={cn(
+                        'inline-flex px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wide flex-shrink-0',
+                        student.presence === 'SICK' ? 'bg-violet-100 text-violet-700' :
+                        student.presence === 'ABSENT' ? 'bg-red-100 text-red-700' :
+                        'bg-amber-100 text-amber-700',
+                      )}>
+                        {student.presence === 'SICK' ? 'Malade' : student.presence === 'ABSENT' ? 'Absent' : 'Partiel'}
+                      </span>
+                    )}
                     {student.matricule && (
                       <span className="text-xs text-slate-400">{student.matricule}</span>
                     )}

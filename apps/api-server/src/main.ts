@@ -954,6 +954,17 @@ async function bootstrap() {
       `ALTER TABLE "staff" ADD COLUMN IF NOT EXISTS "nationalId" TEXT`,
       `ALTER TABLE "staff" ADD COLUMN IF NOT EXISTS "cnssNumber" TEXT`,
       `ALTER TABLE "staff" ADD COLUMN IF NOT EXISTS "ifuNumber" TEXT`,
+      // ⭐⭐ 2026-12-10 — staff."userId" (drift schéma/DB : colonne physique SANS modèle
+      //    Prisma) — lien durable user ↔ dossier staff. CRITIQUE pour :
+      //    · GET/POST /hr/director-signature (zone de signature du directeur + promoteur
+      //      auto-assigné — la requête getStaffForUser référence s."userId" : sans cette
+      //      colonne en prod, PostgreSQL levait 42703 SILENCIEUSEMENT (catch → []) →
+      //      staff TOUJOURS null → aucune affectation RH lue → « Aucun niveau scolaire
+      //      dirigé » pour des directeurs pourtant assignés (RH → Administration) ;
+      //    · access-scope.service (rapprochement staff par userId/email) ;
+      //    · school-directors.service (staffUserId pour la BFF signature validation
+      //      pédagogique). Idempotent — même pattern que grades."absenceType".
+      `ALTER TABLE "staff" ADD COLUMN IF NOT EXISTS "userId" TEXT`,
       // Schools: city and department columns (referenced by contract generation P2022)
       `ALTER TABLE "schools" ADD COLUMN IF NOT EXISTS "city" TEXT`,
       `ALTER TABLE "schools" ADD COLUMN IF NOT EXISTS "department" TEXT`,
@@ -964,6 +975,8 @@ async function bootstrap() {
       `CREATE INDEX IF NOT EXISTS "staff_status_idx" ON "staff"("status")`,
       `CREATE INDEX IF NOT EXISTS "staff_roleType_idx" ON "staff"("roleType")`,
       `CREATE INDEX IF NOT EXISTS "staff_nationalId_idx" ON "staff"("nationalId")`,
+      // ⭐ 2026-12-10 — index du lien user ↔ staff (rapprochements signature/scope)
+      `CREATE INDEX IF NOT EXISTS "staff_userId_idx" ON "staff"("userId")`,
       `CREATE INDEX IF NOT EXISTS "staff_cnssNumber_idx" ON "staff"("cnssNumber")`,
 
       // ─── staff_documents columns (migration 20260606120000) ───

@@ -2495,7 +2495,15 @@ export function GradingSheet({
       evaluationIds={group.evaluationIds}
       className={group.className}
       evaluationTypeName={group.evaluationTypeName}
-      students={rows.map(r => ({ studentId: r.studentId, studentName: r.studentName, matricule: r.matricule }))}
+      // ⭐ 2026-12-10 — Parité absent/malade : badge Présence (Absent/Malade/Partiel)
+      //    à côté de chaque élève dans la liste de la demande de déverrouillage —
+      //    mêmes codes couleur que la saisie.
+      students={rows.map(r => ({
+        studentId: r.studentId,
+        studentName: r.studentName,
+        matricule: r.matricule,
+        presence: rowPresenceState(r, sortedSubjects.map((s) => s.id)),
+      }))}
       subjects={sortedSubjects}
     />
     </>

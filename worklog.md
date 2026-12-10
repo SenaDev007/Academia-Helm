@@ -16695,3 +16695,79 @@ Commit 0f0bff494 → a36a83566. Mobile 1.0.20+27 / web 1.0.98 / API 1.0.100.
 - Les builds APK ne peuvent PAS être vérifiés depuis la sandbox (pas de SDK
   Flutter) → après chaque commit touchant le Dart, lancer flutter analyze /
   build APK localement AVANT de tester sur device.
+
+## 239 — 2026-12-10 — Parité absent/malade partout + zone de signature directeur/promoteur débloquée (API 1.0.102, web 1.0.100, mobile 1.0.21+28)
+
+### A. Parité absent/malade (demande promoteur)
+L'enseignant marque absent/malade dans Saisie des notes (GradingSheet, M =
+violet « MALADE »), mais les AUTRES vues affichaient « ABS » rouge ou rien :
+
+1. **Validation** (web validation/page.tsx) : absenceType lu depuis
+   getGradingSheetsBatch (rétro-compatible isAbsent seul → ABSENT) ;
+   teintes ligne violet/rouge + badges MALADE/ABSENT (maternelle badge
+   bordé, secondaire texte, primaire libellé sur CM + « — » CP/Total) ;
+   récapitulatif enrichi : lignes « Élèves absents / Élèves malades »
+   (garçons/filles/total) via rowPresenceState. isEN prop → SICK/ABSENT.
+2. **Registre des notes** (web registre/page.tsx) : l'affichage MALADE
+   existait dans RegistreTable MAIS la page ne transmettait JAMAIS
+   absenceType (2 builders sans le champ) → toujours « ABSENT » pour les
+   malades. Corrigé : absenceType capté dans les 2 builders (maternelle/
+   primaire → RegistreTable ; secondaire → vue par matière + vue par
+   élève) ; les 5 sites « ABS » de la vue secondaire deviennent
+   MALADE (violet) / ABSENT (rouge).
+3. **Bulletins** (web bulletins/page.tsx) : absenceType ajouté à
+   SubjectScore + propagé depuis les grades (3 chemins) ; affichage :
+   maternelle grille MALADE/ABS ; primaire CM/CP/note MALADE/ABS ;
+   bulletin d'évaluation secondaire MALADE/ABS ; Report Book EN
+   SICK/ABSENT (violet si malade) ; appréciation « Malade/Sick » au lieu
+   de « Absent » pour un malade ; bulletin TRIMESTRIEL secondaire :
+   absenceType PAR SLOT (secSlotAbsence int1/int2/ds1/ds2) → MALADE sur le
+   slot où l'élève était malade ; export PDF HTML : MALADE violet.
+4. **Récapitulatif trimestriel EN** (web recap/page.tsx) : TermScore
+   .absenceType + cellules SICK/ABSENT + teinte ligne violet/rouge.
+5. **Déverrouillage** : liste élèves de la demande (UnlockRequestModal)
+   → badge Présence (Absent rouge / Malade violet / Partiel ambre)
+   alimenté par rowPresenceState depuis GradingSheet + fiche enseignant.
+6. **Mobile** (exams_tab_registre.dart) : badge « MALADE » violet /
+   « ABSENT » rouge + fond de ligne (GradeRow.absenceType déjà parsé).
+
+### B. Zone de signature (Paramètres) — « le directeur n'a pas été assigné »
+RÉSIDU du lot 229 : la zone n'apparaissait toujours pas pour le directeur
+assigné RH → Administration ni pour le promoteur auto-assigné.
+
+### Causes racines
+1. **staff."userId" n'existe pas en prod** : référencé en SQL brut par
+   getStaffForUser (director-signature) et access-scope — AUCUNE migration
+   ne la crée, absente du boot guard → PostgreSQL 42703 AVANT l'évaluation
+   du OR → catch(() => []) silencieux → staff TOUJOURS null → aucune
+   affectation RH lisible → « Aucun niveau scolaire dirigé » pour TOUT LE
+   MONDE dont le dossier staff n'est pas joignable par email exact.
+2. **Filets par NOM morts** : le JWT ne porte pas firstName/lastName et la
+   condition `if (!identity.email && !identity.fullName)` ne chargeait
+   l'identité DB que si l'email manquait (toujours présent) → fullName
+   null → rattachement par nom (staff, affectations 1-bis, fiches 2b) inopérant.
+3. **PROMOTEUR** absent des codes de direction reconnus par la signature.
+
+### Correctifs (API)
+- main.ts boot guard : `ALTER TABLE staff ADD COLUMN IF NOT EXISTS "userId"`
+  + index staff_userId_idx (pattern idempotent absenceType).
+- getStaffForUser : repli email-only si la requête combinée échoue (bases
+  antérieures au boot guard) ; log warn explicite.
+- resolveDirectedLevelIds : identité chargée depuis users DÈS QUE le nom
+  manque (plus bloquée par l'email présent) ; lien durable user↔staff :
+  UPDATE staff SET userId (une fois, best-effort) dès qu'un dossier est
+  résolu par email/nom.
+- DIRECTOR_ROLE_CODES += PROMOTEUR/PROMOTER/SCHOOL_OWNER : le promoteur
+  affecté (ou auto-affecté) sur un niveau obtient la zone de signature
+  STRICTEMENT sur les niveaux de son affectation (MAT_PRI → mat+pri, SEC →
+  secondaire) — jamais « tous les niveaux » implicites.
+- jwt.strategy.validate() : renvoie firstName/lastName (lu depuis DB →
+  actif pour les sessions existantes) ; payload JWT enrichi (generateTokens
+  + generateEnrichedToken) → les contrôleurs passent enfin le nom complet.
+
+### Leçons
+- Un .catch(() => []) sur du SQL brut transforme une erreur de schéma
+  (colonne manquante) en « pas de données » — toujours logguer l'erreur
+  et prévoir un repli dégradé explicite.
+- Tout champ référencé en SQL brut DOIT figurer au boot guard (prod =
+  SKIP_MIGRATIONS=true).

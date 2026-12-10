@@ -46,6 +46,11 @@ const DIRECTOR_ROLE_CODES = [
   'DIRECTEUR_DES_ETUDES', 'DIRECTEUR_ETABLISSEMENT', 'DIRECTOR',
   'DIRECTEUR_MATERNELLE', 'DIRECTEUR_PRIMAIRE', 'DIRECTEUR_SECONDAIRE',
   'DIRECTEUR_MAT_PRI', 'SUPER_DIRECTOR',
+  // ⭐ 2026-12-10 (retour promoteur) — le promoteur qui s'assigne (ou se voit
+  //    assigner) un poste dans RH → Administration obtient la zone de signature
+  //    sur LES NIVEAUX de cette affectation (strictement limitée au périmètre
+  //    assigné — jamais « tous les niveaux » implicites) :
+  'PROMOTEUR', 'PROMOTER', 'SCHOOL_OWNER',
 ];
 
 /** Normalisation floue de noms (accents, casse, espaces/tirets) */
@@ -88,9 +93,17 @@ export class DirectorSignatureService {
 
   private async getStaffForUser(tenantId: string, userId: string, email?: string | null) {
     const normalizedEmail = String(email || '').trim().toLowerCase();
-    const rows = await this.prisma.$queryRawUnsafe<any[]>(
+    // ⭐⭐ 2026-12-10 — DÉGEL DU BUG « aucun niveau dirigé » : la requête
+    //    combinée (userId OU email) référence s."userId" — une base où la
+    //    colonne physique n'existe pas encore (drift schéma/DB) levait 42703
+    //    AVANT même l'évaluation du OR → catch → staff TOUJOURS null → toutes
+    //    les affectations RH illisibles → zone de signature jamais affichée
+    //    (directeurs ET promoteur auto-assigné). Le boot guard (main.ts) ajoute
+    //    désormais la colonne ; ici on garde un repli email-only pour les
+    //    démarrages antérieurs à la création de la colonne.
+    const withUserId = await this.prisma.$queryRawUnsafe<any[]>(
       `SELECT s.id, s."firstName", s."lastName", s.position, s.email, s.phone,
-              s."schoolLevelId", s."roleType",
+              s."schoolLevelId", s."roleType", s."userId",
               EXISTS (
                 SELECT 1 FROM staff_admin_assignments a
                  WHERE a."staffId" = s.id AND a."tenantId" = s."tenantId"
@@ -111,8 +124,38 @@ export class DirectorSignatureService {
                 s."createdAt" ASC
        LIMIT 1`,
       tenantId, userId, normalizedEmail, DIRECTOR_ROLE_CODES,
+    ).catch((e) => {
+      this.logger.warn(
+        `[DirectorSignature] getStaffForUser (avec userId) indisponible — repli email-only : ${e?.message}`,
+      );
+      return [];
+    });
+    if (withUserId?.[0]) return withUserId[0];
+
+    if (!normalizedEmail) return null;
+    const emailOnly = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT s.id, s."firstName", s."lastName", s.position, s.email, s.phone,
+              s."schoolLevelId", s."roleType", NULL::text AS "userId",
+              EXISTS (
+                SELECT 1 FROM staff_admin_assignments a
+                 WHERE a."staffId" = s.id AND a."tenantId" = s."tenantId"
+                   AND a."isActive" = true
+                   AND UPPER(a."adminRole") = ANY($3::text[])
+              ) AS "hasDirAssignment"
+       FROM staff s
+       WHERE s."tenantId" = $1
+         AND s."email" IS NOT NULL AND LOWER(s."email") = $2
+       ORDER BY CASE WHEN EXISTS (
+         SELECT 1 FROM staff_admin_assignments a
+          WHERE a."staffId" = s.id AND a."tenantId" = s."tenantId"
+            AND a."isActive" = true
+            AND UPPER(a."adminRole") = ANY($3::text[])
+       ) THEN 0 ELSE 1 END,
+                s."createdAt" ASC
+       LIMIT 1`,
+      tenantId, normalizedEmail, DIRECTOR_ROLE_CODES,
     ).catch(() => []);
-    return rows?.[0] ?? null;
+    return emailOnly?.[0] ?? null;
   }
 
   /** Identité de l'utilisateur connecté (fallback promoteur-directeur sans dossier staff). */
@@ -205,10 +248,36 @@ export class DirectorSignatureService {
     userFullName?: string | null,
   ): Promise<{ staff: any | null; user: { email: string | null; fullName: string | null }; ficheLevelIds: string[]; nameMatchedLevelIds: string[]; assignmentLevelIds: string[]; isPromoter: boolean; hasRhAssignment: boolean }> {
     let staff = await this.getStaffForUser(tenantId, userId, userEmail);
-    // Identité utilisateur (email + nom) : depuis le JWT si fourni, sinon DB
+    // ⭐⭐ 2026-12-10 — Identité utilisateur : le JWT ne porte PAS firstName/
+    //    lastName (payload = sub/email/role/tenantId). L'ANCIENNE condition
+    //    `if (!identity.email && !identity.fullName)` ne déclenchait donc JAMAIS
+    //    la lecture DB (l'email JWT est toujours présent) → fullName restait
+    //    null → TOUS les filets par NOM étaient morts (staff par nom, affectations
+    //    par identité, fiches par nom) → « aucun niveau dirigé » pour tout
+    //    dossier staff dont l'email ≠ email de connexion. Désormais on charge
+    //    l'identité COMPLÈTE depuis la table users dès que le nom manque —
+    //    le jwt.strategy renvoie aussi désormais firstName/lastName.
     let identity = { email: userEmail ?? null, fullName: userFullName ?? null };
-    if (!identity.email && !identity.fullName) {
-      identity = await this.getUserIdentity(tenantId, userId);
+    if (!identity.fullName) {
+      const dbIdentity = await this.getUserIdentity(tenantId, userId);
+      identity = {
+        email: identity.email || dbIdentity.email,
+        fullName: identity.fullName || dbIdentity.fullName,
+      };
+    }
+
+    // ⭐ 2026-12-10 — LIEN DURABLE user ↔ staff : dès qu'un dossier est retrouvé
+    //    (par email ou par nom) sans userId, on l'attache UNE FOIS pour toutes —
+    //    les résolutions suivantes passent par userId (instantané, immune aux
+    //    changements d'email). Best-effort : échec silencieux si la colonne
+    //    n'existe pas encore (boot guard antérieur).
+    if (staff && staff.id && identity.fullName) {
+      await this.prisma.$executeRawUnsafe(
+        `UPDATE staff SET "userId" = $1, "updatedAt" = NOW()
+         WHERE id = $2 AND "tenantId" = $3
+           AND ("userId" IS NULL OR "userId" = '')`,
+        userId, staff.id, tenantId,
+      ).catch(() => undefined);
     }
 
     // ⭐ 2026-12-09 (retour promoteur — « aucun niveau dirigé » alors que

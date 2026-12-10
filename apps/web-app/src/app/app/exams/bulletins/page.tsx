@@ -107,6 +107,9 @@ interface SubjectScore {
   score: number | null;
   qualitativeCode: string | null;
   isAbsent: boolean;
+  // ⭐ 2026-12-10 — Parité absent/malade : 'ABSENT' = absent · 'SICK' = malade
+  //    (le malade est absent pour raison de santé — même règle que la saisie).
+  absenceType?: string | null;
   appreciation: string;
   directorVisa?: string | null;
   // ⭐ Primaire FR — CM (Composé /18) et CP (Contrôle Permanent /2)
@@ -132,6 +135,10 @@ interface SubjectScore {
   noteCoef?: number | null;
   subjectRank?: number | null;
   secHasSlot?: boolean;      // l'élève apparaît dans au moins une fiche de la matière
+  // ⭐ 2026-12-10 — Parité absent/malade : absenceType PAR SLOT du bulletin
+  //    trimestriel secondaire (INT1/INT2/DS1/DS2) — « MALADE » sur le slot
+  //    où l'élève était malade, « ABS » sur un slot simplement vide/absent.
+  secSlotAbsence?: { int1?: string | null; int2?: string | null; ds1?: string | null; ds2?: string | null };
 }
 
 /**
@@ -833,21 +840,28 @@ function BulletinsContent() {
           //    Moyenne = (MoyInt + DS1 + DS2)/3, calculées au post-pass
           if (secondaryConsolidated) {
             const existing: SubjectScore = student.subjectScores[subjectId] || {
-              score: null, qualitativeCode: null, isAbsent: false, appreciation: '—',
+              score: null, qualitativeCode: null, isAbsent: false, absenceType: null, appreciation: '—',
             };
             const val = grade.isAbsent
               ? null
               : (grade.score !== null ? Number(grade.score) : null);
-            if (evalCode === 'INT1' || evalCode === 'IE1') existing.int1 = val;
-            else if (evalCode === 'INT2' || evalCode === 'IE2') existing.int2 = val;
-            else if (evalCode === 'DS1') existing.ds1 = val;
-            else if (evalCode === 'DS2') existing.ds2 = val;
+            // ⭐ 2026-12-10 — Parité absent/malade : slot exact (INT1/INT2/DS1/DS2)
+            //    + absenceType par slot pour afficher « MALADE » au bon endroit.
+            let absSlot: 'int1' | 'int2' | 'ds1' | 'ds2' | null = null;
+            if (evalCode === 'INT1' || evalCode === 'IE1') { existing.int1 = val; absSlot = 'int1'; }
+            else if (evalCode === 'INT2' || evalCode === 'IE2') { existing.int2 = val; absSlot = 'int2'; }
+            else if (evalCode === 'DS1') { existing.ds1 = val; absSlot = 'ds1'; }
+            else if (evalCode === 'DS2') { existing.ds2 = val; absSlot = 'ds2'; }
             else {
               const secKey = secondaryNoteKey2(evalCode, ev.evaluationType?.name);
-              if (secKey === 'INT1') existing.int1 = val;
-              else if (secKey === 'INT2') existing.int2 = val;
-              else if (secKey === 'DS1') existing.ds1 = val;
-              else if (secKey === 'DS2') existing.ds2 = val;
+              if (secKey === 'INT1') { existing.int1 = val; absSlot = 'int1'; }
+              else if (secKey === 'INT2') { existing.int2 = val; absSlot = 'int2'; }
+              else if (secKey === 'DS1') { existing.ds1 = val; absSlot = 'ds1'; }
+              else if (secKey === 'DS2') { existing.ds2 = val; absSlot = 'ds2'; }
+            }
+            if (grade.isAbsent && absSlot) {
+              existing.secSlotAbsence = existing.secSlotAbsence || {};
+              existing.secSlotAbsence[absSlot] = grade.absenceType === 'SICK' ? 'SICK' : 'ABSENT';
             }
             existing.secHasSlot = true;
             student.subjectScores[subjectId] = existing;
@@ -859,7 +873,7 @@ function BulletinsContent() {
           //    The Total (/100) is recomputed after each insertion.
           if (scopeLang === 'EN' && !isMaternelle) {
             const existing: SubjectScore = student.subjectScores[subjectId] || {
-              score: null, qualitativeCode: null, isAbsent: false, appreciation: '—',
+              score: null, qualitativeCode: null, isAbsent: false, absenceType: null, appreciation: '—',
               firstCA: null, secondCA: null, exam: null, total: null,
             };
             const scoreVal = grade.isAbsent
@@ -872,6 +886,13 @@ function BulletinsContent() {
             else if (comp?.key === 'CA2') existing.secondCA = scoreVal;
             else if (comp?.key === 'EXAM') existing.exam = scoreVal;
             existing.isAbsent = existing.isAbsent || grade.isAbsent;
+            // ⭐ 2026-12-10 — Parité absent/malade : première absence mémorisée
+            //    (SICK prioritaire à l'affichage via le merge ci-dessous)
+            if (grade.isAbsent) {
+              existing.absenceType = existing.absenceType === 'SICK'
+                ? 'SICK'
+                : (grade.absenceType === 'SICK' ? 'SICK' : (existing.absenceType ?? 'ABSENT'));
+            }
             // ⭐ V10g — Recompute total /100 : 20 + 20 + 60 = 100 (somme brute,
             // plus aucune conversion par /140)
             const fca = existing.firstCA ?? 0;
@@ -896,7 +917,14 @@ function BulletinsContent() {
           }
 
           if (grade.isAbsent) {
-            student.subjectScores[subjectId] = { score: null, qualitativeCode: null, isAbsent: true, appreciation: 'Absent' };
+            // ⭐ 2026-12-10 — Parité absent/malade : « Malade » (ou « Sick » en
+            //    anglophone) au lieu de « Absent » pour un élève malade.
+            const sick = grade.absenceType === 'SICK';
+            student.subjectScores[subjectId] = {
+              score: null, qualitativeCode: null, isAbsent: true,
+              absenceType: sick ? 'SICK' : 'ABSENT',
+              appreciation: sick ? (scopeLang === 'EN' ? 'Sick' : 'Malade') : 'Absent',
+            };
           } else if (isMaternelle) {
             const code = grade.qualitativeCode;
             student.subjectScores[subjectId] = {
@@ -1386,6 +1414,8 @@ function BulletinsContent() {
           score: sc?.score ?? null,
           qualitativeCode: sc?.qualitativeCode ?? null,
           isAbsent: sc?.isAbsent ?? false,
+          // ⭐ 2026-12-10 — Parité absent/malade : absenceType propagé au PDF/composants
+          absenceType: sc?.absenceType ?? null,
           appreciation: sc?.appreciation ?? '—',
           // ⭐ Primaire — CM/CP envoyés par le frontend (valeurs réelles depuis le grade)
           cm: !isEn && !secondaryConsolidated && !isMaternelle ? (sc?.cm ?? null) : undefined,
@@ -2571,7 +2601,12 @@ function BulletinMaternellePage1({
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 font-medium text-slate-900 whitespace-nowrap`}>{subject.name}</td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center`}>
                   {code === 'TS' && <span className="font-black text-emerald-700">✓</span>}
-                  {score?.isAbsent && <span className="text-red-600 text-[8px] font-bold">ABS</span>}
+                  {/* ⭐ 2026-12-10 — Parité absent/malade : MALADE (violet) si malade */}
+                  {score?.isAbsent && (
+                    <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-600 text-[8px] font-bold'}>
+                      {score.absenceType === 'SICK' ? 'MALADE' : 'ABS'}
+                    </span>
+                  )}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center`}>
                   {code === 'S' && <span className="font-black text-slate-900">✓</span>}
@@ -2773,15 +2808,16 @@ function BulletinPrimairePage1({
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center text-slate-400 text-[8px]`}>10</td>
                 {/* CM /18 — depuis le champ cm du SubjectScore (parsé depuis comment JSON) */}
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center text-slate-700`}>
-                  {score?.isAbsent ? <span className="text-red-600 text-[8px] font-bold">ABS</span> : cmVal !== null ? cmVal : '—'}
+                  {/* ⭐ 2026-12-10 — Parité absent/malade : MALADE (violet) si malade */}
+                  {score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-600 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'MALADE' : 'ABS'}</span> : cmVal !== null ? cmVal : '—'}
                 </td>
                 {/* CP /2 — depuis le champ cp du SubjectScore (parsé depuis comment JSON) */}
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center text-slate-700`}>
-                  {score?.isAbsent ? <span className="text-red-600 text-[8px] font-bold">ABS</span> : cpVal !== null ? cpVal : '—'}
+                  {score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-600 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'MALADE' : 'ABS'}</span> : cpVal !== null ? cpVal : '—'}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center font-bold`}>
                   {/* ⭐ Afficher la note sans décimales (entier) si la note est entière */}
-                  {score?.isAbsent ? <span className="text-red-600 text-[8px] font-bold">ABS</span> :
+                  {score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-600 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'MALADE' : 'ABS'}</span> :
                     note !== null ? <span className={note >= 10 ? 'text-emerald-700' : 'text-red-600'}>{Number.isInteger(note) ? note : note.toFixed(2)}</span> : '—'}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center`}>{reached ? '✓' : ''}</td>
@@ -2904,9 +2940,13 @@ function BulletinSecondairePage1({
   const fmtS = (n: number | null | undefined): string =>
     (typeof n === 'number' && !isNaN(n)) ? n.toFixed(2) : '—';
 
-  /** Cellule de note : undefined → « — », null → ABS, number → note colorée. */
-  const noteCell = (n: number | null | undefined, isAbsent: boolean | undefined) => {
-    if (isAbsent) return <span className="text-red-600 text-[8px] font-bold">ABS</span>;
+  /** Cellule de note : undefined → « — », null → ABS / MALADE (malade), number → note colorée. */
+  const noteCell = (n: number | null | undefined, absentOrType: boolean | string | null | undefined) => {
+    // ⭐ 2026-12-10 — Parité absent/malade : 'SICK' → « MALADE » violet, sinon « ABS » rouge
+    if (absentOrType) {
+      const sick = absentOrType === 'SICK';
+      return <span className={sick ? 'text-violet-600 text-[8px] font-bold' : 'text-red-600 text-[8px] font-bold'}>{sick ? 'MALADE' : 'ABS'}</span>;
+    }
     if (typeof n !== 'number') return <span className="text-slate-400">—</span>;
     return <span className={n >= 10 ? 'text-emerald-700' : 'text-red-600'}>{n.toFixed(2)}</span>;
   };
@@ -3017,18 +3057,18 @@ function BulletinSecondairePage1({
                 return (
                   <tr key={subject.id}>
                     <td className="border-r border-b border-black px-1 py-0.5 font-medium text-slate-900 whitespace-nowrap">{subject.name}</td>
-                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? noteCell(s.int1, s.int1 === null && s.secHasSlot) : '—'}</td>
-                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? noteCell(s.int2, s.int2 === null && s.secHasSlot) : '—'}</td>
-                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? noteCell(s.moyInter, s.isAbsent) : '—'}</td>
-                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? noteCell(s.ds1, s.ds1 === null && s.secHasSlot) : '—'}</td>
+                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? noteCell(s.int1, s.secSlotAbsence?.int1 ?? (s.int1 === null && s.secHasSlot ? 'ABSENT' : null)) : '—'}</td>
+                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? noteCell(s.int2, s.secSlotAbsence?.int2 ?? (s.int2 === null && s.secHasSlot ? 'ABSENT' : null)) : '—'}</td>
+                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? noteCell(s.moyInter, s.isAbsent ? (s.absenceType ?? 'ABSENT') : null) : '—'}</td>
+                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? noteCell(s.ds1, s.secSlotAbsence?.ds1 ?? (s.ds1 === null && s.secHasSlot ? 'ABSENT' : null)) : '—'}</td>
                     {/* ⭐ T30 — FIX CRITIQUE : la cellule DS2 manquait entièrement
                         dans les lignes de matières → toutes les colonnes suivantes
                         étaient décalées d'un cran vers la gauche (Moyenne affichait
                         le rang, Rang affichait l'appréciation, Appréciation était
                         vide, la colonne Signature n'avait plus de cellule du tout
                         → filets horizontaux absents). */}
-                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? noteCell(s.ds2, s.ds2 === null && s.secHasSlot) : '—'}</td>
-                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-bold">{s ? noteCell(s.moyenne, s.isAbsent) : '—'}</td>
+                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? noteCell(s.ds2, s.secSlotAbsence?.ds2 ?? (s.ds2 === null && s.secHasSlot ? 'ABSENT' : null)) : '—'}</td>
+                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-bold">{s ? noteCell(s.moyenne, s.isAbsent ? (s.absenceType ?? 'ABSENT') : null) : '—'}</td>
                     {!isJunior && (<><td className="border-r border-b border-black px-1 py-0.5 text-center font-bold">{s?.coefficient ?? subject.coefficient ?? 1}</td><td className="border-r border-b border-black px-1 py-0.5 text-center font-bold">{fmtS(s?.noteCoef)}</td></>)}
                     <td className="border-r border-b border-black px-1 py-0.5 text-center font-bold text-slate-700">{s?.subjectRank ? formatRank(s.subjectRank, student.gender === 'FEMALE' || student.gender === 'F') : '—'}</td>
                     <td className="border-r border-b border-black px-1 py-0.5 text-center text-slate-600 text-[9px]"><span className={appreciationSecondaireClassName(s?.appreciation || '—')}>{s?.appreciation || '—'}</span></td>
@@ -3221,7 +3261,8 @@ function BulletinSecondaireEvalPage1({
                   <tr key={subject.id}>
                     <td className="border-r border-b border-black px-2 py-0.5 font-medium text-slate-900 whitespace-nowrap">{subject.name}</td>
                     <td className="border-r border-b border-black px-2 py-0.5 text-center font-bold">
-                      {s && s.isAbsent ? <span className="text-red-600 text-[8px] font-bold">ABS</span>
+                      {/* ⭐ 2026-12-10 — Parité absent/malade : MALADE (violet) si malade */}
+                      {s && s.isAbsent ? <span className={s.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-600 text-[8px] font-bold'}>{s.absenceType === 'SICK' ? 'MALADE' : 'ABS'}</span>
                         : s && typeof s.score === 'number'
                           ? <span className={s.score >= 10 ? 'text-emerald-700' : 'text-red-600'}>{s.score.toFixed(2)}</span>
                           : <span className="text-slate-400">—</span>}
@@ -3368,19 +3409,20 @@ function BulletinAnglophonePage1({
               <tr key={subject.id} className={cn(idx % 2 === 1 && 'bg-slate-50/50')}>
                 <td className={`border-r ${rowB} border-black px-2 py-1 font-medium text-slate-900 whitespace-nowrap`}>{subject.name}</td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center`}>
-                  {score?.isAbsent ? <span className="text-red-500 text-[8px] font-bold">ABS</span> :
+                  {/* ⭐ 2026-12-10 — Parité absent/malade : SICK (violet) si malade — Report Book EN */}
+                  {score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-500 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'SICK' : 'ABSENT'}</span> :
                     score?.firstCA !== null && score?.firstCA !== undefined ? score.firstCA : <span className="text-slate-400">—</span>}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center`}>
-                  {score?.isAbsent ? <span className="text-red-500 text-[8px] font-bold">ABS</span> :
+                  {score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-500 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'SICK' : 'ABSENT'}</span> :
                     score?.secondCA !== null && score?.secondCA !== undefined ? score.secondCA : <span className="text-slate-400">—</span>}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center`}>
-                  {score?.isAbsent ? <span className="text-red-500 text-[8px] font-bold">ABS</span> :
+                  {score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-500 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'SICK' : 'ABSENT'}</span> :
                     score?.exam !== null && score?.exam !== undefined ? score.exam : <span className="text-slate-400">—</span>}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center font-bold bg-slate-50`}>
-                  {score?.isAbsent ? <span className="text-red-500 text-[8px] font-bold">ABS</span> :
+                  {score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-500 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'SICK' : 'ABSENT'}</span> :
                     total !== null ? <span className="text-blue-700">{total.toFixed(1)}</span> : <span className="text-slate-400">—</span>}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center text-slate-600`}>
@@ -7013,7 +7055,10 @@ function generateBulletinHtml(
     const score = student.subjectScores[subject.id];
     let scoreCell = '—';
     if (score?.isAbsent) {
-      scoreCell = '<span style="color:red;font-weight:bold">ABS</span>';
+      // ⭐ 2026-12-10 — Parité absent/malade : MALADE (violet) si malade, ABS (rouge) sinon
+      scoreCell = score.absenceType === 'SICK'
+        ? '<span style="color:#7c3aed;font-weight:bold">MALADE</span>'
+        : '<span style="color:red;font-weight:bold">ABS</span>';
     } else if (isMaternelle) {
       const color = score?.qualitativeCode === 'TS' ? '#059669' : score?.qualitativeCode === 'S' ? '#2563eb' : score?.qualitativeCode === 'PS' ? '#d97706' : '#666';
       scoreCell = `<span style="background:${color}20;color:${color};padding:2px 8px;border-radius:4px;font-weight:bold">${score?.qualitativeCode || '—'}</span>`;

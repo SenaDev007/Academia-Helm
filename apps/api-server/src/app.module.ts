@@ -76,6 +76,7 @@ import { HRModule } from './hr/hr.module';
 import { CommunicationModule } from './communication/communication.module';
 import { PortalModule } from './portal/portal.module';
 import { DashboardModule } from './dashboard/dashboard.module';
+import { MobileBffModule } from './mobile-bff/mobile-bff.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { BillingModule } from './billing/billing.module';
 import { OnboardingModule } from './onboarding/onboarding.module';
@@ -326,6 +327,11 @@ import { PerformanceLoggingInterceptor } from './common/interceptors/performance
     
     // Dashboard module
     DashboardModule,
+
+    // ⭐ BFF MOBILE (2026-12-11) — agrégations du Tableau de pilotage servies
+    //    DEPUIS L'API (Railway) : le mobile ne dépend plus du BFF Vercel du web
+    //    (academiahelm.com/api/dashboard/*) pour son chargement de données.
+    MobileBffModule,
 
     // Analytics module (vue stratégique consolidée multi-écoles — promoteur)
     AnalyticsModule,

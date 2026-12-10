@@ -26,11 +26,18 @@ class ApiConstants {
   static const String schoolBySubdomain = '/public/schools/by-subdomain';
   static const String govData = '/public/gov-data';
 
-  /// ⭐ BFF web (Next.js sur Vercel) — MÊME SOURCE QUE LE WEB pour la liste
-  ///    publique des écoles : la route est servie par le CDN Vercel avec
-  ///    Cache-Control s-maxage=60 + stale-while-revalidate=300 → c'est ce
-  ///    chemin qui rend le web « instantané ». Le mobile l'utilise en
-  ///    priorité, avec repli sur l'API directe (Railway).
+  /// ⭐ BFF MOBILE (module NestJS `mobile-bff`, servi par la MÊME API Railway) —
+  ///    agrégations du Tableau de pilotage calculées en accès base direct.
+  ///    Le mobile appelle ces routes avec son Bearer habituel : AUCUNE
+  ///    dépendance à Vercel — si la version web/Vercel tombe, le mobile
+  ///    continue de fonctionner intégralement.
+  static const String mobileBffPrefix = '/mobile-bff';
+
+  /// ⭐ BFF web (Next.js sur Vercel) — repli de RESILIENCE uniquement pour la
+  ///    liste publique des écoles : si l'API directe (Railway) est en cold
+  ///    start, le CDN Vercel peut encore servir sa copie cache (s-maxage=60).
+  ///    PRIORITÉ INVERSÉE 2026-12-11 : l'API directe est PRIMARY, ce chemin
+  ///    n'est qu'un filet de sécurité — le mobile ne DÉPEND plus de Vercel.
   static const String webPublicSchoolsList =
       '$webAppBase$webApiPrefix/public/schools/list';
 
@@ -47,9 +54,13 @@ class ApiConstants {
   static const String academicYears = '/academic-years';
   static const String academicYearsCurrent = '/academic-years/current';
 
-  /// Application web LIVE (Vercel) — héberge les routes BFF d'agrégation
-  /// `/api/dashboard/*` que le Flutter appelle avec le même Bearer token
-  /// (le BFF donne la priorité au header `Authorization`, cf. proxy-auth.ts).
+  /// Application web LIVE (Vercel) — RESTE utilisé UNIQUEMENT pour :
+  ///    1. les PDF/exports ouverts dans un navigateur connecté à la session web
+  ///       (pedaWebUrl, PDF abandons, fiches de paie, réception examens) ;
+  ///    2. le flux Google OAuth portail École (redirect URI enregistré chez
+  ///       Google = domaine web — broker d'authentification, pas du chargement
+  ///       de données ; le login email/mot de passe, lui, va direct à l'API).
+  ///    AUCUN chargement de données applicative ne passe plus par Vercel.
   static const String webAppBase = 'https://academiahelm.com';
   static const String webApiPrefix = '/api';
 

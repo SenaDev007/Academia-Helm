@@ -6,40 +6,27 @@ import '../../../core/storage/session_store.dart';
 import 'dashboard_models.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Repository du Tableau de pilotage — reproduit exactement les appels du
-// web (`PilotageDashboardV2.tsx` + BFF Next.js) :
-//  • Endpoints NestJS directs (api.academiahelm.com/api/…) pour les données
-//    brutes : rapport consolidé, statistiques élèves, KPIs finance,
-//    recette du jour, alertes ORION.
-//  • Routes BFF d'agrégation (academiahelm.com/api/dashboard/…) pour les
-//    vues composées : overview, hr-overview, age-distribution,
-//    grade-analytics, tuition-personalizations. Le BFF accepte le même
-//    Bearer token (priorité au header `Authorization` dans proxy-auth.ts)
-//    et renvoie des réponses déjà agrégées — une seule source de vérité
-//    d'agrégation partagée avec le web.
+// Repository du Tableau de pilotage — TOUT passe par l'API NestJS DIRECTE.
+//
+// ⭐ 2026-12-11 (consigne promoteur : « On ne doit pas dépendre de Vercel ») :
+//  • Données brutes (rapport consolidé, statistiques élèves, KPIs finance,
+//    recette du jour, alertes ORION) — endpoints NestJS existants.
+//  • Vues composées (overview, hr-overview, age-distribution, grade-analytics,
+//    tuition-personalizations) — AVANT via le BFF Next.js du web sur Vercel
+//    (academiahelm.com/api/dashboard/*) → si Vercel tombait, le mobile perdait
+//    ces sections. MAINTENANT servies par le module MobileBff DE L'API
+//    (/mobile-bff/dashboard/*) avec le Bearer/refresh du ApiClient : mêmes
+//    formes JSON, modèles Dart inchangés, zéro intermédiaire Vercel.
 // Chaque appel est indépendant : un échec renvoie null et la section
 // correspondante s'affiche vide (stratégie du web).
 // ═══════════════════════════════════════════════════════════════════════════
 class DashboardRepository {
-  DashboardRepository(this._authed, this._store) {
-    _bff = Dio(BaseOptions(
-      connectTimeout: const Duration(seconds: 25),
-      receiveTimeout: const Duration(seconds: 25),
-      sendTimeout: const Duration(seconds: 25),
-      headers: <String, dynamic>{
-        ApiConstants.nativeHeader: ApiConstants.nativeHeaderValue,
-      },
-      validateStatus: (int? status) => status != null && status >= 200 && status < 300,
-    ));
-  }
+  DashboardRepository(this._authed, this._store);
 
-  /// Dio du client authentifié (Bearer + refresh single-flight) — utilisé
-  /// pour les deux bases : NestJS direct et BFF web.
+  /// Dio du client authentifié (Bearer + refresh single-flight) — TOUTES les
+  /// données du dashboard passent par l'API NestJS DIRECTE (mobile-bff).
   final Dio _authed;
   final SessionStore _store;
-  late final Dio _bff;
-
-  Future<String?> get _token async => _store.readAccessToken();
 
   // ── NestJS direct ─────────────────────────────────────────────────────────
 
@@ -105,19 +92,19 @@ class DashboardRepository {
     return ActiveYear(id: id, name: (node['name'] ?? data['name'])?.toString());
   }
 
-  // ── BFF web (agrégations identiques au navigateur) ────────────────────────
+  // ── Vues composées — BFF MOBILE servi par l'API NestJS (mobile-bff) ─────
 
   Future<OverviewData?> overview(String academicYearId) async {
-    final Map<String, dynamic>? data = await _getBff(
-      '/dashboard/overview',
+    final Map<String, dynamic>? data = await _getNest(
+      '${ApiConstants.mobileBffPrefix}/dashboard/overview',
       query: <String, dynamic>{'academicYearId': academicYearId},
     );
     return data == null ? null : OverviewData.fromJson(data);
   }
 
   Future<HROverviewData?> hrOverview(String tenantId, String academicYearId) async {
-    final Map<String, dynamic>? data = await _getBff(
-      '/dashboard/hr-overview',
+    final Map<String, dynamic>? data = await _getNest(
+      '${ApiConstants.mobileBffPrefix}/dashboard/hr-overview',
       query: <String, dynamic>{
         'tenantId': tenantId,
         'academicYearId': academicYearId,
@@ -127,8 +114,8 @@ class DashboardRepository {
   }
 
   Future<AgeDistributionData?> ageDistribution(String tenantId, String academicYearId) async {
-    final Map<String, dynamic>? data = await _getBff(
-      '/dashboard/age-distribution',
+    final Map<String, dynamic>? data = await _getNest(
+      '${ApiConstants.mobileBffPrefix}/dashboard/age-distribution',
       query: <String, dynamic>{
         'tenantId': tenantId,
         'academicYearId': academicYearId,
@@ -138,8 +125,8 @@ class DashboardRepository {
   }
 
   Future<GradeAnalyticsData?> gradeAnalytics(String tenantId, String academicYearId) async {
-    final Map<String, dynamic>? data = await _getBff(
-      '/dashboard/grade-analytics',
+    final Map<String, dynamic>? data = await _getNest(
+      '${ApiConstants.mobileBffPrefix}/dashboard/grade-analytics',
       query: <String, dynamic>{
         'tenantId': tenantId,
         'academicYearId': academicYearId,
@@ -149,8 +136,8 @@ class DashboardRepository {
   }
 
   Future<TuitionPersonalizationsData?> tuitionPersonalizations(String academicYearId) async {
-    final Map<String, dynamic>? data = await _getBff(
-      '/dashboard/tuition-personalizations',
+    final Map<String, dynamic>? data = await _getNest(
+      '${ApiConstants.mobileBffPrefix}/dashboard/tuition-personalizations',
       query: <String, dynamic>{'academicYearId': academicYearId},
     );
     return data == null ? null : TuitionPersonalizationsData.fromJson(data);
@@ -176,25 +163,6 @@ class DashboardRepository {
         queryParameters: _clean(query),
       );
       return res.data;
-    } catch (e) {
-      return _quietFailure(e);
-    }
-  }
-
-  Future<Map<String, dynamic>?> _getBff(
-    String path, {
-    Map<String, dynamic> query = const <String, dynamic>{},
-  }) async {
-    try {
-      final String? token = await _token;
-      final Response<dynamic> res = await _bff.get<dynamic>(
-        '${ApiConstants.webAppBase}${ApiConstants.webApiPrefix}$path',
-        queryParameters: _clean(query),
-        options: token != null && token.isNotEmpty
-            ? Options(headers: <String, dynamic>{'Authorization': 'Bearer $token'})
-            : null,
-      );
-      return res.data is Map<String, dynamic> ? res.data as Map<String, dynamic> : null;
     } catch (e) {
       return _quietFailure(e);
     }

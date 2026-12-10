@@ -7,8 +7,8 @@ import '../../core/constants/api_constants.dart';
 import '../../core/models/models.dart';
 
 /// ============================================================================
-/// PUBLIC SCHOOLS REPOSITORY — liste publique des écoles, MÊME STRATÉGIE QUE
-/// LE WEB (miroir de `lib/query/use-public-schools.ts` côté web-app).
+/// PUBLIC SCHOOLS REPOSITORY — liste publique des écoles, API DIRECTE
+/// D'ABORD (indépendance Vercel, consigne promoteur 2026-12-11).
 /// ============================================================================
 ///
 /// PROBLÈME RÉSOLU :
@@ -20,11 +20,14 @@ import '../../core/models/models.dart';
 ///     Cache-Control: s-maxage=60, stale-while-revalidate=300 ;
 ///   • timeout 15 s par appel + 3 retries exponentiels côté React Query.
 ///
-/// SOLUTION (parité web) :
-///   1. BFF web (academiahelm.com → CDN Vercel) : chemin prioritaire,
-///      quasi instantané comme sur le navigateur ;
-///   2. API directe (api.academiahelm.com) : repli si le BFF échoue ;
-///   3. nouvelle tentative BFF : dernier essai avant l'écran d'erreur.
+/// SOLUTION (indépendance Vercel, consigne promoteur 2026-12-11) :
+///   1. API DIRECTE (api.academiahelm.com — Railway) : chemin PRIORITAIRE —
+///      le mobile ne dépend JAMAIS de Vercel (testé live : ~0,5 s de réponse) ;
+///   2. BFF web (academiahelm.com) : repli de RÉSILIENCE si l'API est en cold
+///      start (le CDN Vercel peut encore servir sa copie cache s-maxage=60) —
+///      un simple filet, PAS une dépendance : si Vercel est mort, la tentative
+///      échoue silencieusement et l'API directe est re-testée ;
+///   3. nouvelle tentative API directe : dernier essai avant l'écran d'erreur.
 /// Chaque tentative est bornée (timeout 15 s) et l'ENSEMBLE respecte une
 /// DATE LIMITE GLOBALE (45 s) : le spinner ne peut JAMAIS tourner à l'infini —
 /// au pire l'écran affiche le panneau « Réessayer ».
@@ -76,8 +79,8 @@ class PublicSchoolsRepository {
     }
   }
 
-  /// Récupère la liste des écoles (BFF web → API directe → BFF, avec date
-  /// limite globale). Lève [ApiException] avec un message français prêt à
+  /// Récupère la liste des écoles (API directe → BFF web → API directe, avec
+  /// date limite globale). Lève [ApiException] avec un message français prêt à
   /// afficher si tout échoue.
   Future<List<PublicSchool>> fetch() async {
     // 1. Cache mémoire frais → retour immédiat (0 réseau), comme le cache
@@ -85,13 +88,13 @@ class PublicSchoolsRepository {
     if (hasFreshCache) return _memoryCache!;
 
     final DateTime deadline = DateTime.now().add(_hardDeadline);
-    // Ordre des tentatives : BFF web (CDN, instantané) → API directe
-    // (Railway) → BFF web à nouveau. Même philosophie que les 3 retries
-    // exponentiels de React Query côté web.
+    // Ordre des tentatives : API DIRECTE (Railway — source de vérité, le
+    // mobile ne doit pas dépendre de Vercel) → BFF web en repli de résilience
+    // (cache CDN utile si cold start Railway) → API directe à nouveau.
     final List<String> urls = <String>[
-      ApiConstants.webPublicSchoolsList,
       ApiConstants.publicSchoolsListAbsolute,
       ApiConstants.webPublicSchoolsList,
+      ApiConstants.publicSchoolsListAbsolute,
     ];
 
     Object? lastError;

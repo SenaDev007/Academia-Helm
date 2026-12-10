@@ -22,8 +22,17 @@ class ApiConstants {
 
   // ── Public (sans authentification) ──
   static const String publicSchoolsList = '/public/schools/list';
+  static const String publicSchoolsListAbsolute = '$prodApiBase$apiPrefix$publicSchoolsList';
   static const String schoolBySubdomain = '/public/schools/by-subdomain';
   static const String govData = '/public/gov-data';
+
+  /// ⭐ BFF web (Next.js sur Vercel) — MÊME SOURCE QUE LE WEB pour la liste
+  ///    publique des écoles : la route est servie par le CDN Vercel avec
+  ///    Cache-Control s-maxage=60 + stale-while-revalidate=300 → c'est ce
+  ///    chemin qui rend le web « instantané ». Le mobile l'utilise en
+  ///    priorité, avec repli sur l'API directe (Railway).
+  static const String webPublicSchoolsList =
+      '$webAppBase$webApiPrefix/public/schools/list';
 
   // ── Analytique ──
   static const String consolidatedKpi = '/analytics/consolidated';

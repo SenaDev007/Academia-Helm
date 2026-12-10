@@ -7,11 +7,11 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_exception.dart';
 import '../../core/auth/auth_controller.dart';
-import '../../core/constants/api_constants.dart';
 import '../../core/models/models.dart';
 import '../../core/storage/session_store.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
+import 'public_schools_repository.dart';
 
 /// Écran « Sélectionnez votre école » — PREMIÈRE étape du flux public
 /// (miroir du web : chargement → sélection de l'école → choix du portail →
@@ -69,12 +69,13 @@ class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
       _loading = true;
       _failed = false;
     });
+    // ⭐ MÊME STRATÉGIE QUE LE WEB (use-public-schools.ts) : BFF Vercel → API
+    //    directe → BFF, cache mémoire 5 min + date limite globale. Le splash
+    //    a déjà PRÉCHAUFFÉ la liste pendant ses 7 s → cas nominal : retour
+    //    immédiat depuis le cache mémoire, la page école s'affiche prête.
     try {
-      final dynamic res = await ref
-          .read(apiClientProvider)
-          .dio
-          .get<dynamic>(ApiConstants.publicSchoolsList);
-      final List<PublicSchool> all = PublicSchool.listFromResponse(res.data);
+      final List<PublicSchool> all =
+          await ref.read(publicSchoolsRepositoryProvider).fetch();
       if (!mounted) return;
       setState(() => _schools = all);
     } on ApiException catch (e) {

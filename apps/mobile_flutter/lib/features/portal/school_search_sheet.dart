@@ -6,12 +6,12 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_exception.dart';
 import '../../core/auth/auth_controller.dart';
-import '../../core/constants/api_constants.dart';
 import '../../core/models/models.dart';
 import '../../core/storage/session_store.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import 'portal_screen.dart';
+import 'public_schools_repository.dart';
 
 /// Feuille « Recherche d'établissement » — transposée 1:1 de la modal web :
 /// champ de recherche (debounce 300 ms), compteur « N établissement(s) »,
@@ -56,12 +56,11 @@ class _SchoolSearchSheetState extends ConsumerState<SchoolSearchSheet> {
       _loading = true;
       _failed = false;
     });
+    // ⭐ MÊME STRATÉGIE QUE LE WEB : BFF Vercel → API directe → BFF, cache
+    //    mémoire 5 min, date limite globale 45 s (jamais de spinner infini).
     try {
-      final dynamic res = await ref
-          .read(apiClientProvider)
-          .dio
-          .get<dynamic>(ApiConstants.publicSchoolsList);
-      final List<PublicSchool> all = PublicSchool.listFromResponse(res.data);
+      final List<PublicSchool> all =
+          await ref.read(publicSchoolsRepositoryProvider).fetch();
       if (!mounted) return;
       setState(() => _schools = all);
     } on ApiException catch (e) {

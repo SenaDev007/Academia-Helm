@@ -16506,3 +16506,76 @@ enseignant reste « Validée par enseignant » avec AUCUN élève en saisie.
 - esbuild OK sur les 3 fichiers TS/TSX web modifiés ; scan équilibre accolades/parenthèses OK
   sur les 8 fichiers Dart modifiés (Flutter indisponible dans le sandbox).
 - Cible prochaine build APK : versionCode auto (git rev-list), versionName CALVER 2026.12.N.
+
+## 236 — 2026-12-10 : session jamais déconnectée + Google/OTP mobile + design auth
+Commit 0f0bff494 → a36a83566. Mobile 1.0.20+27 / web 1.0.98 / API 1.0.100.
+
+### Lot 1 — SESSION TOUJOURS OUVERTE (0f0bff494) — consigne « comme WhatsApp »
+- DIAGNOSTIC : la déconnexion automatique venait du CLIENT — resumeSession et
+  l'intercepteur 401 purgeaient la session sur TOUTE erreur du refresh :
+  502/503 pendant un déploiement Railway, 429 rate limit, timeout DNS… →
+  l'utilisateur repassait par sélection école → portail → login à chaque
+  démarrage, sans raison réelle (le refresh token natif vaut 90 JOURS glissants,
+  le serveur ne vérifie pas les sessions sur les requêtes).
+- api_client.dart : purge UNIQUEMENT sur refus d'authentification explicite
+  (401/403 du refresh, ou absence de refresh token) ; toute autre réponse
+  (5xx/429) ou panne réseau → session locale CONSERVÉE (offline-kept), le
+  prochain appel re-tente le refresh ;
+- garde anti-boucle extra.ahRetried : une requête n'est relancée après refresh
+  qu'UNE fois (avant : 401 persistant → refresh → relance → 401 → … sans fin) ;
+- resumeSession ne purge plus non plus sur incident local (catch(_) → kept) ;
+- déconnexion = bouton « Déconnecter » uniquement (ou révocation serveur).
+
+### Lot 2 — Flow Google MOBILE côté web BFF (58d4232ef) — zéro réinvention
+- Même workflow que le web : consentement Google OAuth + code OTP par email +
+  /auth/google-login (NestJS). Le web reste inchangé (cookie CSRF + /login?otp_pending).
+- init : body.platform='mobile' → state SIGNÉ `<payload>.<sig>` (HMAC-SHA256,
+  signMobileState) — le navigateur du flow mobile ne possède pas le cookie
+  school_oauth_state (posé au client HTTP natif de l'app) ;
+- callback GET : decodeState vérifie la signature du state mobile (timingSafeEqual),
+  saute la vérification cookie, et redirige 302 vers academiahelm://google-callback
+  avec otp_pending=1&email&token&tenant&cv (pending session complète — même JSON
+  que le cookie web) ; erreurs → deep link google_error ; state falsifié rejeté
+  (TESTÉ LIVE : 302 deep link OK / sig invalide → « State Google corrompu ») ;
+- verify-otp : pending session acceptée depuis le BODY (cookieValue), fallback
+  cookie web inchangé.
+
+### Lot 3 — Google mobile natif (7683bf309)
+- AndroidManifest : intent-filter VIEW/BROWSABLE scheme academiahelm host
+  google-callback + launchMode singleTask (la MÊME instance reçoit onNewIntent) ;
+- MainActivity.kt : EventChannel app/deeplink — cold start bufferisé puis
+  transmis à l'écoute Flutter, onNewIntent émission immédiate ;
+- DeepLinkService (Dart) : stream academiahelm:// ; canStart dans routerProvider ;
+- AuthController : AuthState +4 champs googlePending* ; startGoogleLogin
+  (POST /api/school-auth/google/init {tenantSlug, schoolName, platform:'mobile'}),
+  handleGoogleDeepLink (parse otp_pending/token/email/cv + google_error),
+  verifyGoogleOtp (POST verify-otp avec pendingToken+otp+cookieValue dans le
+  BODY) → _applyLoginResponse → session SCHOOL complète, cancelGoogleFlow ;
+- GoogleOtpScreen : email masqué, héro avatar école + hero_login.png, 6 cases
+  OTP, erreurs serveur + écran d'erreur du callback avec « Revenir » ;
+- LoginScreen : bouton « Continuer avec Google » (glyphe G CustomPaint),
+  onglet École UNIQUEMENT (même règle que le web), bandeau « terminez dans le
+  navigateur », garde « sélectionnez d'abord votre établissement » ;
+- app.dart : route /google-otp (public) + redirection PRIORITAIRE vers
+  /google-otp quand googlePending (cold start inclus : le deep link qui lance
+  l'app pendant le splash est traité à l'expiration du splash).
+
+### Lot 4 — Design professionnel auth (a36a83566)
+- otp_boxes.dart : OtpCodeBoxes (6 cases : navigation auto, backspace recule,
+  collage, validation auto à la 6e, sync inverse du contrôleur) + GoogleGlyph ;
+- Mot de passe oublié : héro navy (avatar école + hero_login.png pleine
+  longueur), OTP 6 cases, RENVOI du code + compte à rebours 60 s, jauge de
+  force 4 critères (Faible→Excellent), masquer/afficher, contrôle confirmation,
+  « modifier mon email », erreurs illustrées ;
+- 2FA : même charte héro + 6 cases + validation auto ;
+- Profil — changement de mot de passe connecté (existant, endpoints
+  request-password-change → verify-reset-otp → reset-password) : OTP 6 cases +
+  jauge de force + masquer/afficher.
+
+### Vérifications
+- esbuild OK (init/callback/verify-otp + school-google-auth-server) ;
+- équilibre accolades/parenthèses OK sur les 9 fichiers Dart + Kotlin + manifest ;
+- TESTS LIVE prod : init mobile → authUrl avec state signé m:1 ; callback
+  state falsifié → rejet HMAC ; callback code invalide → 302 deep link
+  google_error ; (le test OTP réel exige un consentement Google sur device).
+- Cible APK : versionCode auto (git rev-list), versionName CALVER 2026.12.N.

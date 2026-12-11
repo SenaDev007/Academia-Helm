@@ -856,6 +856,27 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
             PedaInfoRow(label: 'Validé le', value: pedaDate(d.validatedAt)),
           if (d.rejectionReason != null && d.rejectionReason!.isNotEmpty)
             PedaInfoRow(label: 'Motif', value: d.rejectionReason!),
+          // ⭐ 2026-12-11 (parité web DirectorPedagogyControl) — « Tout
+          //    exporter en PDF » : PDF de TOUTES les fiches du cahier journal
+          //    (GET /pedagogy-space/cahier-journal/:id/fiches/export-pdf,
+          //    route backend = même rendu que le web, API directe).
+          if (kind == 'cahier-journals') ...<Widget>[
+            const SizedBox(height: 10),
+            Center(
+              child: PedaButton(
+                label: 'Tout exporter en PDF',
+                icon: Icons.download_outlined,
+                small: true,
+                bg: const Color(0xFF2563EB),
+                onPressed: () => pedaPdfShare(
+                  context,
+                  'Fiches cahier journal ${d.className ?? ''}',
+                  '/pedagogy-space/cahier-journal/${d.id}/fiches/export-pdf',
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           const SizedBox(height: 12),
           if (detail == null)
             Text(

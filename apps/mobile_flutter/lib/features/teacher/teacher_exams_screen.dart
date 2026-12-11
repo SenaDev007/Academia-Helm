@@ -6,6 +6,7 @@ import '../../core/auth/user_scope.dart';
 import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
+import '../../shared/widgets/presence_by_subject_dialog.dart';
 import '../../shared/widgets/student_record_edit_dialog.dart';
 import 'teacher_repository.dart';
 
@@ -1075,6 +1076,54 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
     });
   }
 
+  /// ⭐ 2026-12-11 — ⚙ « Détailler la présence par matière » (parité web
+  /// PresenceModal) : dialogue paysage listant TOUTES les matières de
+  /// l'élève avec leur statut courant, compteurs présents/absents/malades
+  /// et actions « Tout présent / Tout absent / Tout malade ». Chaque
+  /// changement est appliqué à la cellule réelle (même mutation que les
+  /// bascules A / M de la ligne).
+  Future<void> _openPresenceBySubject() async {
+    final List<PresenceSubject> subjects = widget.subjects.map((({String? id, String name}) s) {
+      final String subjectId = s.id ?? '';
+      final ({num? score, String? qualitative, bool absent, String? absenceType})? cell =
+          widget.row.scores[subjectId];
+      final String status = (cell != null && cell.absent)
+          ? (cell.absenceType == 'SICK' ? 'SICK' : 'ABSENT')
+          : 'PRESENT';
+      return PresenceSubject(id: subjectId, name: s.name, status: status);
+    }).toList();
+    await showPresenceBySubjectDialog(
+      context,
+      studentName: widget.row.studentName,
+      readOnly: widget.isReadOnly,
+      subjects: subjects,
+      onSet: _setSubjectStatus,
+    );
+  }
+
+  /// Applique un statut de présence ('PRESENT' | 'ABSENT' | 'SICK') à une
+  /// matière — cellule réinitialisée (note + appréciation qualitative) dès
+  /// que l'élève n'est plus présent, parité web onUpdate du PresenceModal.
+  void _setSubjectStatus(String subjectId, String status) {
+    if (widget.isReadOnly) return;
+    final ({num? score, String? qualitative, bool absent, String? absenceType})? cell =
+        widget.row.scores[subjectId];
+    final bool present = status == 'PRESENT';
+    setState(() {
+      widget.row.scores[subjectId] = (
+        score: present ? cell?.score : null,
+        qualitative: present ? cell?.qualitative : null,
+        absent: !present,
+        absenceType: present ? null : status,
+      );
+      if (!present) {
+        final TextEditingController? c = _ctrls[subjectId];
+        if (c != null && c.text.isNotEmpty) c.text = '';
+      }
+    });
+  }
+
+
   @override
   Widget build(BuildContext context) {
     final _GradeRow row = widget.row;
@@ -1108,6 +1157,22 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
                   child: const Padding(
                     padding: EdgeInsets.all(4),
                     child: Icon(Icons.edit_outlined,
+                        size: 15, color: HelmPalette.graphite500),
+                  ),
+                ),
+              ),
+              // ⭐ 2026-12-11 — ⚙ « Détailler la présence par matière »
+              //    (parité web PresenceModal) : statut par matière, compteurs
+              //    et actions globales dans un dialogue paysage — le même
+              //    bouton que la colonne Présence du web.
+              Tooltip(
+                message: 'Détailler la présence par matière',
+                child: InkWell(
+                  onTap: _openPresenceBySubject,
+                  borderRadius: BorderRadius.circular(HelmRadius.chip),
+                  child: const Padding(
+                    padding: EdgeInsets.all(4),
+                    child: Icon(Icons.tune,
                         size: 15, color: HelmPalette.graphite500),
                   ),
                 ),

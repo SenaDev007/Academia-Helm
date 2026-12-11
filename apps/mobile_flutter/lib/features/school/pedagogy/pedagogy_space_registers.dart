@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
 import 'pedagogy_models2.dart';
+import 'pedagogy_pdf_exports.dart';
 import 'pedagogy_repository.dart';
 import 'pedagogy_repository2.dart';
 import 'pedagogy_shared.dart';
@@ -799,6 +801,21 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
           // ── Notes des élèves (grades) ──
           _evaluationGrades(eval),
           const SizedBox(height: 10),
+          // ⭐ 2026-12-11 (parité 100 % web MonthlyEvaluationTab) — bouton
+          //    « Export PDF » : génération NATIVE du PDF (en-tête officiel,
+          //    tableau des notes, récapitulatif G/F/Total, signatures) — le
+          //    web le génère côté client (jsPDF) et AUCUNE route backend
+          //    n'existe → le mobile le rend lui-même (indépendance totale).
+          Center(
+            child: PedaButton(
+              label: 'Export PDF',
+              icon: Icons.picture_as_pdf_outlined,
+              small: true,
+              bg: const Color(0xFFBE123C),
+              onPressed: () => _exportEvaluationPdf(context, eval),
+            ),
+          ),
+          const SizedBox(height: 6),
           Center(
             child: PedaButton(
               label: status == 'OPEN_FOR_GRADING'
@@ -817,6 +834,83 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
           ),
         ],
       ),
+    );
+  }
+
+  /// ⭐ 2026-12-11 (parité 100 % web MonthlyEvaluationTab.handleExportPDF) —
+  /// export PDF natif de l'évaluation mensuelle : notes brutes rechargées
+  /// depuis /institutional-exams/grades/evaluation/:id, totaux / rangs /
+  /// seuils calculés comme le web, PDF A4 paysage à en-tête officiel partagé
+  /// via la feuille système. 100 % indépendant (aucun domaine web).
+  Future<void> _exportEvaluationPdf(
+      BuildContext context, Map<String, dynamic> eval) async {
+    final String evalId = eval['id']?.toString() ?? '';
+    if (evalId.isEmpty) return;
+    final PedaMyClass? cls = _classes
+        .where((PedaMyClass c) => (c.classId ?? c.id) == _classId)
+        .firstOrNull;
+    final String className = cls?.className ?? '—';
+    final String levelName =
+        '${cls?.schoolLevelName ?? ''}'.toUpperCase();
+    final bool isMaternelle = levelName.contains('MATERN');
+    final bool isSecondaire = !isMaternelle &&
+        (levelName.contains('SECONDAIRE') ||
+            levelName.contains('COLLÈGE') ||
+            levelName.contains('COLLEGE') ||
+            levelName.contains('LYCÉE') ||
+            levelName.contains('LYCEE'));
+    final String subjectName =
+        (eval['subjectName'] ??
+                (eval['subject'] is Map<String, dynamic>
+                    ? (eval['subject'] as Map<String, dynamic>)['name']
+                    : null) ??
+                eval['type'] ??
+                'Évaluation')
+            .toString();
+    final String typeName = (eval['type'] ??
+            eval['evaluationTypeName'] ??
+            'Évaluation mensuelle')
+        .toString();
+    final String monthLabel =
+        '${_monthNames[_month - 1]} $_year';
+    await ExportService.runWithLoader(
+      context,
+      'Génération du PDF de l\u2019évaluation…',
+      'PDF de l\u2019évaluation partagé.',
+      () async {
+        final Map<String, dynamic>? grades =
+            await widget.api.evaluationGrades(evalId);
+        final List<Map<String, dynamic>> raw = <Map<String, dynamic>>[
+          if (grades?['grades'] is List)
+            ...(grades!['grades'] as List)
+                .whereType<Map<String, dynamic>>()
+          else if (grades?['results'] is List)
+            ...(grades!['results'] as List)
+                .whereType<Map<String, dynamic>>(),
+        ];
+        if (raw.isEmpty) return false;
+        final ({List<PedEvalRow> rows, PedEvalRecap recap}) built =
+            PedagogyPdfExports.buildRows(
+          isMaternelle: isMaternelle,
+          subjectNames: <String>[subjectName],
+          grades: raw,
+        );
+        final String safeClass = className.replaceAll(RegExp(r'\s+'), '_');
+        return PedagogyPdfExports.shareMonthlyEvaluation(
+          fileName:
+              'Evaluation_Mensuelle_${safeClass}_${monthLabel.replaceAll(RegExp(r'\s+'), '_')}.pdf',
+          className: className,
+          periodName: monthLabel,
+          dateRange:
+              'Le ${pedaDate(eval['examDate']?.toString() ?? eval['date']?.toString() ?? '')}',
+          evaluationTypeName: typeName,
+          isMaternelle: isMaternelle,
+          isSecondaire: isSecondaire,
+          subjectNames: <String>[subjectName],
+          rows: built.rows,
+          recap: built.recap,
+        );
+      },
     );
   }
 
@@ -1222,10 +1316,14 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
     final String? registerId = _register?['id']?.toString();
     if (registerId == null) return;
     // ⭐ 2026-12-11 — PDF via l'API directe (découplage Vercel).
+    // ⭐ FIX 2026-12-11 (parité web exportAttendanceRegister) : la route
+    //    NestJS est GET /pedagogy-space/attendance-registers/:id/export
+    //    avec ?format=pdf (voir pedagogy-space.service.ts web) — l'ancien
+    //    chemin /export-pdf renvoyait 404 → repli lien web intempestif.
     pedaPdfShare(
       context,
       'Registre d\u2019appel ${_monthNames[_month - 1]} $_year',
-      '/pedagogy-space/attendance-registers/$registerId/export-pdf',
+      '/pedagogy-space/attendance-registers/$registerId/export?format=pdf',
     );
   }
 }

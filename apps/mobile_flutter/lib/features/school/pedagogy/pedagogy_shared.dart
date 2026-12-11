@@ -5,7 +5,6 @@ import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -486,18 +485,14 @@ class PedaInfoRow extends StatelessWidget {
 // Briques UI pour les onglets à CRUD complet (parité web 1:1).
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// URL absolue du proxy BFF (ouvrable dans un navigateur connecté) —
-/// exports PDF / Excel : `ApiConstants.webAppBase + /api + path`.
-String pedaWebUrl(String path) =>
-    'https://academiahelm.com/api${path.startsWith('/') ? path : '/$path'}';
-
-/// ⭐ 2026-12-11 — DÉCOUPLAGE VERCEL (BFF mobile 100 % Railway) : télécharge
-/// le PDF via l'API NESTJS DIRECTE (api.academiahelm.com, Bearer du compte)
+/// ⭐ 2026-12-11 v2 — INDÉPENDANCE TOTALE (demande promoteur) : télécharge le
+/// PDF via l'API NESTJS DIRECTE (api.academiahelm.com, Bearer du compte)
 /// puis ouvre la feuille de partage système — même pattern que le module
-/// Examens (exams_pdf_repository.sharePdf), SANS passer par le domaine web.
-/// En cas d'échec réseau (API injoignable), repli sur la feuille « lien
-/// copiable » historique (pedaPdfSheet + pedaWebUrl) pour ne jamais bloquer
-/// l'utilisateur.
+/// Examens (exams_pdf_repository.sharePdf). AUCUN repli sur le domaine web
+/// (academiahelm.com) : si l'API est injoignable ou si la route renvoie une
+/// erreur, message clair avec bouton « Réessayer » — le mobile reste 100 %
+/// autonome et rend le PDF identique au web (même route, même générateur
+/// backend PDFKit).
 Future<void> pedaPdfShare(BuildContext context, String title, String path) async {
   final Dio dio =
       ProviderScope.containerOf(context).read(apiClientProvider).dio;
@@ -532,13 +527,31 @@ Future<void> pedaPdfShare(BuildContext context, String title, String path) async
       await Share.shareXFiles(<XFile>[XFile(file.path)], text: title);
       return;
     } catch (_) {
-      // Le partage a échoué → repli lien copiable ci-dessous.
+      // Feuille de partage système indisponible → message d'erreur ci-dessous.
     }
   }
-  // Repli historique (API injoignable) — feuille lien copiable.
-  if (context.mounted) {
-    await pedaPdfSheet(context, title, pedaWebUrl(path));
-  }
+  // ⭐ PLUS AUCUN repli sur le domaine web (academiahelm.com supprimé) —
+  // le mobile est indépendant : erreur claire + bouton Réessayer.
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).hideCurrentSnackBar();
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: const Text(
+        'PDF indisponible — connexion à l\'API impossible. '
+        'Vérifiez le réseau puis réessayez.',
+        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+      ),
+      backgroundColor: const Color(0xFF9F1239),
+      behavior: SnackBarBehavior.floating,
+      duration: const Duration(seconds: 6),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      action: SnackBarAction(
+        label: 'Réessayer',
+        textColor: Colors.white,
+        onPressed: () => pedaPdfShare(context, title, path),
+      ),
+    ),
+  );
 }
 
 /// Toast (SnackBar) — remplace `sonner` du web.
@@ -1003,72 +1016,6 @@ Future<T?> pedaSheet<T>(
             Flexible(child: builder(ctx)),
           ],
         ),
-      ),
-    ),
-  );
-}
-
-/// Feuille « PDF » — lien copiable (impression côté web), même principe que
-/// les autres modules mobiles (exam-reception, finance).
-Future<void> pedaPdfSheet(BuildContext context, String title, String url) {
-  return showModalBottomSheet<void>(
-    context: context,
-    backgroundColor: Colors.white,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-    ),
-    builder: (BuildContext ctx) => Padding(
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(title,
-              style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                  color: HelmPalette.graphite900)),
-          const SizedBox(height: 8),
-          const Text(
-            'Le PDF est généré par le backend. Copiez le lien ci-dessous et '
-            'ouvrez-le (navigateur connecté à la plateforme).',
-            style: TextStyle(
-                fontSize: 11.5, height: 1.4, color: HelmPalette.graphite500),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: HelmPalette.borderLight),
-            ),
-            child: Text(url,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                    fontSize: 10,
-                    fontFamily: 'monospace',
-                    color: HelmPalette.graphite700)),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: <Widget>[
-              PedaButton(
-                label: 'Copier le lien',
-                icon: Icons.copy_rounded,
-                small: true,
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: url));
-                  Navigator.of(ctx).pop();
-                  pedaToast(ctx, 'Lien PDF copié');
-                },
-              ),
-            ],
-          ),
-        ],
       ),
     ),
   );

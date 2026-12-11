@@ -67,7 +67,9 @@ class ApiConstants {
 
   /// Application web LIVE (Vercel) — RESTE utilisé UNIQUEMENT pour :
   ///    1. les PDF/exports ouverts dans un navigateur connecté à la session web
-  ///       (pedaWebUrl, PDF abandons, fiches de paie, réception examens) ;
+  ///       (PDF abandons, fiches de paie, réception examens — les ~12 exports
+  ///       PDF pédagogiques, eux, passent par l'API DIRECTE via pedaPdfShare,
+  ///       ZÉRO repli sur ce domaine) ;
   ///    2. le flux Google OAuth portail École (redirect URI enregistré chez
   ///       Google = domaine web — broker d'authentification, pas du chargement
   ///       de données ; le login email/mot de passe, lui, va direct à l'API).

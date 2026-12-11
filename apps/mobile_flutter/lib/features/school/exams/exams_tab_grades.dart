@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/presence_by_subject_dialog.dart';
 import '../../../shared/widgets/student_record_edit_dialog.dart';
 import 'exams_repository.dart';
 import 'exams_shared.dart';
@@ -475,6 +476,43 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
     }
   }
 
+  /// ⭐ 2026-12-11 — bouton P du groupe [P][A][M][⚙] (miroir web « Present
+  /// (all subjects) ») : remet l'élève à Présent, restaure la note saisie.
+  void _markPresent(GradeRow row) {
+    final String current = _statusOf(row);
+    if (current == 'PRESENT') return;
+    _toggleStatus(row, current); // re-cliquer le statut courant → Présent
+  }
+
+  /// ⭐ 2026-12-11 — bouton ⚙ « Détailler la présence par matière » (miroir
+  /// web PresenceModal, colonne Présence) : dialogue PAYSAGE avec le statut
+  /// par matière, compteurs présents/absents/malades et actions globales —
+  /// même rendu que le web. La matière ici = celle de l'évaluation en cours.
+  Future<void> _openPresenceBySubject(GradeRow row) async {
+    final String status = _statusOf(row);
+    final String subjectId = _selectedEval?.id ?? row.studentId;
+    final String subjectName =
+        (_selectedEval?.subjectName?.trim().isNotEmpty ?? false)
+            ? _selectedEval!.subjectName!
+            : 'Évaluation';
+    await showPresenceBySubjectDialog(
+      context,
+      studentName: row.studentName,
+      readOnly: _lockedEval,
+      subjects: <PresenceSubject>[
+        PresenceSubject(id: subjectId, name: subjectName, status: status),
+      ],
+      onSet: (String _, String newStatus) {
+        final String current = _statusOf(row);
+        if (newStatus == 'PRESENT') {
+          if (current != 'PRESENT') _toggleStatus(row, current);
+        } else if (current != newStatus) {
+          _toggleStatus(row, newStatus);
+        }
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -822,8 +860,12 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
             // verrouillée (le backend refuse l'écriture de toute façon).
             locked: _lockedEval,
             onScore: (String raw) => _editScore(row, raw, maxScore),
+            onPresent: () => _markPresent(row),
             onToggleAbsent: () => _toggleStatus(row, 'ABSENT'),
             onToggleSick: () => _toggleStatus(row, 'SICK'),
+            // ⭐ 2026-12-11 — ⚙ « Détailler la présence par matière » (miroir
+            //    web) : bouton uniforme, ouvre le dialogue Présence par matière.
+            onOpenPresence: () => _openPresenceBySubject(row),
             // ⭐ 2026-12-11 — crayon « Corriger la fiche élève » (parité web
             //    StudentNameCell) : correction nom/sexe/téléphone parent depuis
             //    la saisie, disponible même sur fiche verrouillée.
@@ -853,8 +895,10 @@ class _GradeInputRow extends StatelessWidget {
     required this.maxScore,
     required this.changed,
     required this.onScore,
+    required this.onPresent,
     required this.onToggleAbsent,
     required this.onToggleSick,
+    required this.onOpenPresence,
     required this.onEditRecord,
     this.locked = false,
   });
@@ -869,8 +913,15 @@ class _GradeInputRow extends StatelessWidget {
   final num maxScore;
   final bool changed;
   final ValueChanged<String> onScore;
+
+  /// ⭐ 2026-12-11 — bouton P (Présent) du groupe présence (miroir web).
+  final VoidCallback onPresent;
   final VoidCallback onToggleAbsent;
   final VoidCallback onToggleSick;
+
+  /// ⭐ 2026-12-11 — bouton ⚙ « Détailler la présence par matière » (miroir
+  /// web PresenceModal) : ouvre le dialogue paysage par matière.
+  final VoidCallback onOpenPresence;
 
   /// ⭐ 2026-12-11 — crayon « Corriger la fiche élève » (parité web).
   final VoidCallback onEditRecord;
@@ -993,64 +1044,18 @@ class _GradeInputRow extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
               ],
-              // ── Bascule Absent (A) ──
-              InkWell(
-                onTap: locked ? null : onToggleAbsent,
-                borderRadius: BorderRadius.circular(9),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: _isAbsent ? const Color(0xFFFFE4E6) : Colors.transparent,
-                    borderRadius: BorderRadius.circular(9),
-                    border: Border.all(
-                      color: _isAbsent ? const Color(0xFFFECDD3) : HelmPalette.borderInput,
-                    ),
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      Icon(
-                        _isAbsent ? Icons.check_box : Icons.check_box_outline_blank,
-                        size: 14,
-                        color: _isAbsent ? const Color(0xFF9F1239) : HelmPalette.graphite500,
-                      ),
-                      const SizedBox(width: 4),
-                      const Text(
-                        'Absent',
-                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              // ── ⭐ 2026-12-10 — Bascule Malade (M) — cas de maladie ──
-              InkWell(
-                onTap: locked ? null : onToggleSick,
-                borderRadius: BorderRadius.circular(9),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: _isSick ? const Color(0xFFEDE9FE) : Colors.transparent,
-                    borderRadius: BorderRadius.circular(9),
-                    border: Border.all(
-                      color: _isSick ? const Color(0xFFC4B5FD) : HelmPalette.borderInput,
-                    ),
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      Icon(
-                        _isSick ? Icons.check_box : Icons.check_box_outline_blank,
-                        size: 14,
-                        color: _isSick ? const Color(0xFF6D28D9) : HelmPalette.graphite500,
-                      ),
-                      const SizedBox(width: 4),
-                      const Text(
-                        'Malade',
-                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
-                      ),
-                    ],
-                  ),
-                ),
+              // ── ⭐ 2026-12-11 — Colonne Présence : groupe UNIFORME [P][A][M][⚙]
+              //    (miroir web GradingSheet) — 4 boutons de la MÊME taille
+              //    (34 px), le ⚙ « Détailler la présence par matière » est
+              //    toujours visible sans troncature et ouvre le dialogue
+              //    paysage « Présence par matière » (PresenceModal web).
+              _PresenceButtonGroup(
+                status: status,
+                locked: locked,
+                onPresent: onPresent,
+                onAbsent: onToggleAbsent,
+                onSick: onToggleSick,
+                onOpenPresence: onOpenPresence,
               ),
             ],
           ),
@@ -1081,3 +1086,131 @@ class _GradeInputRow extends StatelessWidget {
     );
   }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ⭐ 2026-12-11 — Groupe de présence UNIFORME [P][A][M][⚙] — miroir exact de
+// la colonne « Présence » web (GradingSheet) :
+//   · P = tout présent (émeraude) ; A = tout absent (rouge) ;
+//     M = tout malade (violet) ; ⚙ = « Détailler la présence par matière ».
+// Les 4 boutons ont la MÊME taille (34 px) et le même style — plus aucun
+// bouton tronqué / divisé en deux, le ⚙ est aussi visible que les autres.
+// ─────────────────────────────────────────────────────────────────────────────
+class _PresenceButtonGroup extends StatelessWidget {
+  const _PresenceButtonGroup({
+    required this.status,
+    required this.locked,
+    required this.onPresent,
+    required this.onAbsent,
+    required this.onSick,
+    required this.onOpenPresence,
+  });
+
+  /// 'PRESENT' · 'ABSENT' · 'SICK' (malade)
+  final String status;
+  final bool locked;
+  final VoidCallback onPresent;
+  final VoidCallback onAbsent;
+  final VoidCallback onSick;
+  final VoidCallback onOpenPresence;
+
+  static const Color _emerald = Color(0xFF059669);
+  static const Color _red = Color(0xFFDC2626);
+  static const Color _violet = Color(0xFF7C3AED);
+
+  Widget _letterButton({
+    required String label,
+    required bool active,
+    required Color activeColor,
+    required String tooltip,
+    required VoidCallback? onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          width: 34,
+          height: 32,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? activeColor : const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: active ? activeColor : const Color(0xFFE2E8F0),
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: active ? Colors.white : HelmPalette.graphite500,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isAbsent = status == 'ABSENT';
+    final bool isSick = status == 'SICK';
+    final bool isPresent = status == 'PRESENT';
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        _letterButton(
+          label: 'P',
+          active: isPresent,
+          activeColor: _emerald,
+          tooltip: 'Présent (toutes matières)',
+          onTap: locked ? null : onPresent,
+        ),
+        const SizedBox(width: 4),
+        _letterButton(
+          label: 'A',
+          active: isAbsent,
+          activeColor: _red,
+          tooltip: 'Absent (toutes matières)',
+          onTap: locked ? null : onAbsent,
+        ),
+        const SizedBox(width: 4),
+        _letterButton(
+          label: 'M',
+          active: isSick,
+          activeColor: _violet,
+          tooltip: 'Malade (toutes matières)',
+          onTap: locked ? null : onSick,
+        ),
+        const SizedBox(width: 4),
+        // ⚙ « Détailler la présence par matière » — MÊME taille que P/A/M,
+        // toujours visible (miroir du bouton Settings2 web).
+        Tooltip(
+          message: 'Détailler la présence par matière',
+          child: InkWell(
+            onTap: onOpenPresence,
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              width: 34,
+              height: 32,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: const Icon(
+                Icons.tune,
+                size: 15,
+                color: HelmPalette.graphite700,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+

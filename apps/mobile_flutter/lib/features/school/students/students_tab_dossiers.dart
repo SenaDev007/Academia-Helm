@@ -13,6 +13,7 @@
 
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -20,6 +21,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'students_models.dart';
@@ -1960,6 +1962,59 @@ class _StudentsDossiersDetailViewState
     }
   }
 
+  /// ⭐ 2026-12-11 (parité 100 % web StudentDossierContent) — « Télécharger le
+  /// dossier complet (PDF + documents joints) » : GET /students/:id/
+  /// academic-dossier?academicYearId=… — le backend renvoie un PDF, ou une
+  /// ARCHIVE ZIP (dossier + documents joints) quand l'élève en a (parité web
+  /// 1.0.18). Téléchargement binaire authentifié via l'API NestJS DIRECTE
+  /// (aucune dépendance au domaine web) + partage système.
+  Future<void> _downloadDossierPdf() async {
+    final String? yearId =
+        ref.read(authControllerProvider).tenant?.academicYearId;
+    final Dio dio = ref.read(apiClientProvider).dio;
+    await ExportService.runWithLoader(
+      context,
+      'Génération du dossier complet…',
+      'Dossier complet partagé.',
+      () async {
+        final Response<List<int>> res = await dio.get<List<int>>(
+          '/students/${widget.student.id}/academic-dossier',
+          queryParameters: <String, dynamic>{
+            if (yearId != null && yearId.isNotEmpty) 'academicYearId': yearId,
+          },
+          options: Options(
+            responseType: ResponseType.bytes,
+            sendTimeout: const Duration(seconds: 30),
+            receiveTimeout: const Duration(seconds: 120),
+          ),
+        );
+        final dynamic d = res.data;
+        final Uint8List bytes = d is Uint8List
+            ? d
+            : Uint8List.fromList((d as List<int>?) ?? const <int>[]);
+        if (bytes.isEmpty) return false;
+        // PDF ou ZIP selon le Content-Type (archive quand documents joints).
+        final String ct =
+            (res.headers.value('content-type') ?? '').toLowerCase();
+        final bool isZip = ct.contains('zip');
+        String slug(String raw) => raw
+            .trim()
+            .replaceAll(RegExp(r'\s+'), '-')
+            .replaceAll(RegExp(r'[^\w\-]'), '');
+        final String base = 'dossier-'
+            '${slug(widget.student.lastName.isEmpty ? 'eleve' : widget.student.lastName)}-'
+            '${slug(widget.student.firstName)}-'
+            '${slug(widget.student.matricule ?? 'eleve')}';
+        return ExportService.shareBytes(
+          bytes: bytes,
+          fileName: isZip ? '$base.zip' : '$base.pdf',
+          text: 'Dossier complet de ${widget.student.firstName} '
+              '${widget.student.lastName}',
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final StudentsDossiersStudent student = widget.student;
@@ -2002,6 +2057,14 @@ class _StudentsDossiersDetailViewState
                       icon: Icons.arrow_back,
                       label: 'Retour',
                       onTap: widget.onBack,
+                    ),
+                    // ⭐ 2026-12-11 (parité web StudentDossierContent) —
+                    //    « Télécharger le dossier complet (PDF + documents
+                    //    joints) » — PDF backend ou archive ZIP.
+                    _HeaderGhostButton(
+                      icon: Icons.picture_as_pdf_outlined,
+                      label: 'Dossier complet',
+                      onTap: _downloadDossierPdf,
                     ),
                     if (widget.total > 1) ...<Widget>[
                       const SizedBox(width: 8),

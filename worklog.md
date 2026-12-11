@@ -17348,3 +17348,54 @@ Stage Summary:
   a resserré les derniers écarts (wizard d'import Excel, libellé niveau, validation
   EN 4 onglets avec documentType, filtrage secondaire-only, coque censeur) et les
   exports PDF pédagogiques mobiles ne dépendent plus du domaine web.
+---
+Task ID: 249-fix-build-publicschool-presence-parite-pdf (mobile 1.0.31+38, web 1.0.107)
+Agent: main
+Task: Build APK 1.0.30 bloqué + bouton présence tronqué + parité PDF 100 % (élève/scolarité & pédagogie)
+
+Work Log:
+- FIX BUILD (erreur remontée par le promoteur, assembleRelease échoué) :
+  lib/features/home/home_screen.dart:53 « 'PublicSchool' isn't a type » —
+  import manquant de core/models/models.dart ajouté (aucun des 3 imports
+  existants n'exportait le modèle) ; balance vérifiée sur les 209 fichiers Dart.
+- FIX PRÉSENCE (module examen, onglet Saisie des notes) — bouton ⚙ « Détailler
+  la présence par matière » :
+  • web GradingSheet.tsx : les 2 boutons Settings2 (2 variantes de tableau)
+    passent à px-2 py-1 + w-3.5 h-3.5 font-bold inline-flex — MÊME taille que
+    P/A/M, plus jamais tronqué/divisé ;
+  • mobile : groupe UNIFORME [P][A][M][⚙] (4 boutons 34 px, mêmes couleurs
+    émeraude/rouge/violet que le web) dans les 2 fiches de saisie (module
+    école exams_tab_grades.dart + enseignant teacher_exams_screen.dart) ;
+  • NOUVEAU dialogue paysage shared/widgets/presence_by_subject_dialog.dart —
+    miroir PresenceModal web : compteurs présents/absents/malades, actions
+    Tout présent/Tout absent/Tout malade, cartes matières 2 colonnes dès
+    480 px, P/A/M par matière, readOnly si verrouillé ; mutations réelles.
+- PARITÉ PDF/EXCEL 100 % (modules élève+scolarité & pédagogie) :
+  • FIX PATH : registre d'appel mobile appelait /attendance-registers/:id/
+    export-pdf (404 API → repli lien web intempestif) → /export?format=pdf
+    (route NestJS réelle, parité pedagogy-space.service.ts web) ;
+  • INDÉPENDANCE TOTALE : pedaPdfShare — repli academiahelm.com SUPPRIMÉ
+    (pedaWebUrl + pedaPdfSheet supprimés) ; échec API = message « PDF
+    indisponible » + bouton Réessayer — le mobile ne dépend plus du domaine
+    web pour AUCUN export pédagogique (~12 routes vérifiées 1:1 côté
+    api-server, y compris seminar-config/:id/export et teacher-notifications/pdf) ;
+  • NOUVEAU : PDF « ÉVALUATION MENSUELLE » généré NATIVEMENT (package:pdf,
+    pedagogy_pdf_exports.dart) — miroir exportMonthlyEvaluationToPdf web qui
+    n'a AUCUNE route backend : A4 paysage, en-tête officiel drapeau, tableau
+    notes CM/CP/Total · TS/S/PS · Note/20, rangs 1ère/er/ème, seuil 10,
+    récapitulatif G/F/Total avec % réussite, signatures — bouton « Export PDF »
+    sur chaque carte d'évaluation (Évaluation mensuelle, registre) ;
+  • NOUVEAU : bouton « Tout exporter en PDF » (fiches du cahier journal) dans
+    le détail Validation Direction — miroir handleExportAllFiches web ;
+  • NOUVEAU : « Dossier complet (PDF + documents joints ZIP) » dans le détail
+    Dossiers élèves — miroir StudentDossierContent web
+    (GET /students/:id/academic-dossier, ZIP auto-détecté) ;
+  • Libellés EN exacts des sous-onglets Espace Pédagogie (Scheme of Work ·
+    Weekly Record of Work · Weekly Log · Text Log — miroir web EN) ;
+  • onglet « Gestion de salle » web = hidden:true → correctement absent mobile.
+- Vérifications : audit 1:1 des routes exports web↔API↔mobile (9 exports
+  élèves + cartes + dossiers + certificats + wizard import : conformes) ;
+  BFF mobile /mobile-bff confirmé pour le dashboard ; shells rôles inchangés.
+- Builds : web 1.0.107, mobile 1.0.31+38 — le promoteur doit re-builder l'APK
+  (warnings Gradle 8.14.3/AGP 8.11.1/Kotlin 2.2.20 NON bloquants — upgrade
+  prévu dans une session dédiée avec build de validation).

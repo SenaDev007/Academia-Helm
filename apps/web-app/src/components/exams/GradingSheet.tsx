@@ -1750,12 +1750,12 @@ export function GradingSheet({
                                       onClick={() => setPresenceModalStudent(row)}
                                       title={isEN ? 'Detail attendance by subject' : 'Détailler la présence par matière'}
                                       className={cn(
-                                        'px-1.5 py-1 rounded text-xs transition',
-                                        isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-gray-500 hover:bg-amber-100',
+                                        'px-2 py-1 rounded text-xs font-bold transition inline-flex items-center justify-center',
+                                        isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-amber-100',
                                         !canEdit && 'opacity-40 cursor-not-allowed'
                                       )}
                                     >
-                                      <Settings2 className="w-3 h-3" />
+                                      <Settings2 className="w-3.5 h-3.5" />
                                     </button>
                                     {isMixed && (
                                       <span className="text-[9px] font-bold text-amber-600 ml-0.5" title={isEN ? 'Mixed attendance' : 'Présence mixte'}>⚠</span>
@@ -2043,12 +2043,12 @@ export function GradingSheet({
                                       onClick={() => setPresenceModalStudent(row)}
                                       title={isEN ? 'Detail attendance by subject' : 'Détailler la présence par matière'}
                                       className={cn(
-                                        'px-1.5 py-1 rounded text-xs transition',
-                                        isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-gray-500 hover:bg-amber-100',
+                                        'px-2 py-1 rounded text-xs font-bold transition inline-flex items-center justify-center',
+                                        isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-amber-100',
                                         !canEdit && 'opacity-40 cursor-not-allowed'
                                       )}
                                     >
-                                      <Settings2 className="w-3 h-3" />
+                                      <Settings2 className="w-3.5 h-3.5" />
                                     </button>
                                     {isMixed && (
                                       <span className="text-[9px] font-bold text-amber-600 ml-0.5" title="Présence mixte">⚠</span>

@@ -50,14 +50,18 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
     final bool en = widget.isEnglishTrack;
     // Conditions exactes du web : onglets mat/primaire masqués si secondaire
     // uniquement ; les rôles globaux (promoteur…) voient tout.
+    // ⭐ 2026-12-11 — libellés EXACTS du web (PedagogicalSpaceWorkspace.tsx
+    //    FR + PedagogicalSpaceWorkspaceEN.tsx EN) : parité 100 % des onglets.
     return <(String, String)>[
       ('classes', en ? 'My Classes' : 'Mes Classes'),
       ('attendance', en ? 'Attendance' : 'Appel'),
       if (!_secondaryOnly) ('registre', en ? 'Attendance Register' : 'Registre d\u2019Appel'),
-      if (!_secondaryOnly) ('planning', en ? 'Monthly Planning' : 'Planification mensuelle'),
-      if (!_secondaryOnly) ('journal', en ? 'Class Journal & Sheets' : 'Cahier Journal & Fiches'),
-      if (!_secondaryOnly) ('weekly', en ? 'Weekly Journal' : 'Cahier de Semaine'),
-      if (_secondaryOnly) ('cahier-texte', en ? 'Course Diary' : 'Cahier de Texte'),
+      if (!_secondaryOnly) ('planning', en ? 'Scheme of Work' : 'Planification mensuelle'),
+      if (!_secondaryOnly)
+        ('journal',
+            en ? 'Weekly Record of Work' : 'Cahier Journal & Fiches Pédagogiques'),
+      if (!_secondaryOnly) ('weekly', en ? 'Weekly Log' : 'Cahier de Semaine'),
+      if (_secondaryOnly) ('cahier-texte', en ? 'Text Log' : 'Cahier de Texte'),
       ('materiel', en ? 'Materials' : 'Matériel'),
     ];
   }

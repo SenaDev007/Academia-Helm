@@ -368,6 +368,10 @@ export default function RetakesPage() {
   }, [classes, searchQuery]);
 
   // ── ÉTAPE 3 : Fiche de rattrapage ──────────────────────────────────────────
+  // ⭐ 2026-12-11 — scopedSubModules transmis à la fiche : les onglets du
+  //    module Examens restent VISIBLES dans la fiche de rattrapage (comme
+  //    dans la fiche de saisie des notes) — plus besoin de « Retour aux
+  //    classes » pour les retrouver (demande promoteur).
   if (selectedGroup) {
     return (
       <RetakeSheet
@@ -375,6 +379,7 @@ export default function RetakesPage() {
         isMaternelle={isMaternelle}
         isPrimaire={isPrimaire}
         isSecondaire={isSecondaire}
+        scopedSubModules={scopedSubModules}
         onBack={() => setSelectedGroup(null)}
         language={scopeLang as 'FR' | 'EN' | undefined}
       />

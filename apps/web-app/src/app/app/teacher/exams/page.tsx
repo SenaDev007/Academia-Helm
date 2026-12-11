@@ -336,20 +336,35 @@ export default function TeacherExamsPage() {
     : null;
 
   // ─── Si un groupe est sélectionné, afficher la fiche de saisie ──────────────
+  // ⭐ 2026-12-11 — les onglets « Mes évaluations | Bulletins à signer »
+  //    RESTENT VISIBLES au-dessus de la fiche (avant : toute la page était
+  //    remplacée et il fallait « Retour à la liste » pour les retrouver —
+  //    comportement différent des autres onglets, demande promoteur).
+  //    Cliquer un onglet quitte la fiche et bascule directement.
   if (selectedGroup) {
     return (
-      <GradingSheet
-        group={selectedGroup}
-        isMaternelle={isMaternelle}
-        isPrimaire={isPrimaire}
-        isSecondaire={isSecondaire}
-        scopedSubModules={null}
-        onBack={() => {
-          setSelectedGroup(null);
-          loadEvaluations();
-        }}
-        language={currentTrack as 'FR' | 'EN' | undefined}
-      />
+      <div className="space-y-4">
+        <TeacherTabsHeader
+          tab={tab}
+          setTab={(t) => {
+            setSelectedGroup(null);
+            setTab(t);
+          }}
+          bulletinsCount={0}
+        />
+        <GradingSheet
+          group={selectedGroup}
+          isMaternelle={isMaternelle}
+          isPrimaire={isPrimaire}
+          isSecondaire={isSecondaire}
+          scopedSubModules={null}
+          onBack={() => {
+            setSelectedGroup(null);
+            loadEvaluations();
+          }}
+          language={currentTrack as 'FR' | 'EN' | undefined}
+        />
+      </div>
     );
   }
 

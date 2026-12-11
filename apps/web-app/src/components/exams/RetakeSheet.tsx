@@ -49,9 +49,10 @@ import {
   Lock, Save, ShieldCheck, ClipboardCheck, RotateCcw, Settings2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ModuleContainer } from '@/components/modules/blueprint';
 import { institutionalExamsService } from '@/services/institutional-exams.service';
 import {
-  PresenceModal, StudentNameCell, StudentNameEditModal,
+  PresenceModal, StudentNameCell, StudentNameEditModal, getSubjectOrderIndex,
 } from './GradingSheet';
 import type { GroupedEvaluation, GradeRow } from './GradingSheet';
 import { cn } from '@/lib/utils';
@@ -93,6 +94,10 @@ export default function RetakeSheet({
   isMaternelle,
   isPrimaire,
   isSecondaire,
+  // ⭐ 2026-12-11 — onglets du module Examens VISIBLES dans la fiche de
+  //    rattrapage (miroir de la GradingSheet, qui reçoit la même prop) :
+  //    plus besoin de « Retour aux classes » pour retrouver les onglets.
+  scopedSubModules,
   onBack,
   language,
 }: {
@@ -100,6 +105,9 @@ export default function RetakeSheet({
   isMaternelle: boolean;
   isPrimaire: boolean;
   isSecondaire: boolean;
+  /** Onglets du module Examens (liste filtrée par niveau) — affichés en tête
+   *  de fiche via ModuleContainer, exactement comme la GradingSheet. */
+  scopedSubModules?: any;
   onBack: () => void;
   language?: 'FR' | 'EN';
 }) {
@@ -221,14 +229,20 @@ export default function RetakeSheet({
 
   // ── Dérivés ────────────────────────────────────────────────────────────────
 
-  /** Colonnes matières du groupe (une colonne par évaluation du groupe). */
+  /** Colonnes matières du groupe (une colonne par évaluation du groupe) —
+   *  ⭐ TRI IDENTIQUE à la Saisie des notes (getSubjectOrderIndex) : au
+   *  primaire la Dictée vient d'abord, puis Production d'écrits, Lecture,
+   *  Mathématiques… (même gabarit pédagogique demandé par le promoteur). */
   const subjectColumns = useMemo(() => {
     return evalIds.map((evalId) => {
       const subjectId = group.subjectByEvalId?.[evalId];
       const subject = group.subjects.find((s) => s.id === subjectId);
       return { evalId, subjectId, subjectName: subject?.name || group.evaluationTypeName || '—' };
-    });
-  }, [evalIds, group]);
+    }).sort((a, b) =>
+      getSubjectOrderIndex(a.subjectName, isMaternelle, isPrimaire) -
+      getSubjectOrderIndex(b.subjectName, isMaternelle, isPrimaire),
+    );
+  }, [evalIds, group, isMaternelle, isPrimaire]);
 
   /** Élèves éligibles de la session (union des fiches par évaluation). */
   const students = useMemo(() => {
@@ -470,22 +484,39 @@ export default function RetakeSheet({
 
   // ── Rendu ──────────────────────────────────────────────────────────────────
 
+  // ⭐ Onglets du module Examens au-dessus de la fiche (miroir exact de la
+  //    GradingSheet et de ses étapes 1/2) : visibles pendant le chargement ET
+  //    dans la fiche — plus besoin de « Retour aux classes » pour les retrouver.
+  const tabBar = scopedSubModules && scopedSubModules.length > 0
+    ? { modules: scopedSubModules, activeModuleId: 'retakes' }
+    : undefined;
+
   if (loading) {
     return (
-      <div className="space-y-4">
-        <Button variant="ghost" size="sm" onClick={onBack}><ChevronLeft className="w-4 h-4 mr-1" />{T.back}</Button>
-        <div className="flex items-center justify-center py-16">
-          <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
-          <span className="ml-3 text-sm text-gray-500">{T.loading}</span>
-        </div>
-      </div>
+      <ModuleContainer
+        subModules={tabBar}
+        content={{
+          layout: 'full',
+          children: (
+            <div className="flex items-center justify-center py-16">
+              <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
+              <span className="ml-3 text-sm text-gray-500">{T.loading}</span>
+            </div>
+          ),
+        }}
+      />
     );
   }
 
   const maxScoreDefault = sheets[evalIds[0]]?.maxScore ?? 20;
 
   return (
-    <div className="space-y-4">
+    <ModuleContainer
+      subModules={tabBar}
+      content={{
+        layout: 'full',
+        children: (
+          <div className="space-y-4">
       {/* Barre d'en-tête */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-xl shadow-sm border border-gray-100">
         <div className="flex items-center gap-3 min-w-0">
@@ -1043,7 +1074,10 @@ export default function RetakeSheet({
           />
         );
       })()}
-    </div>
+          </div>
+        ),
+      }}
+    />
   );
 }
 

@@ -24,6 +24,59 @@ import 'teacher_repository.dart';
 //   • Maternelle : saisie qualitative TS/S/PS.
 // ═══════════════════════════════════════════════════════════════════════════
 
+// ═══════════════════════════════════════════════════════════════════════════
+// ⭐ 2026-12-11 — ORDRE D'AFFICHAGE DES MATIÈRES (parité web, demande
+// promoteur : « au primaire ça commence par la dictée ») — port Dart exact de
+// `getSubjectOrderIndex` (apps/web-app/src/components/exams/GradingSheet.tsx) :
+//   · Primaire FR : Communication orale → Dictée → Production d'écrits →
+//     Lecture → Mathématiques → Éducation scientifique → Éducation sociale →
+//     Arts plastiques → Arts vivants → EPS ;
+//   · Maternelle : Santé → Langage/Poésie/Chant… → Corporel → Plastique →
+//     Éveil scientifique → Pré-lecture → Pré-math → Pré-écriture ;
+//   · Secondaire / hors gabarit : ordre d'origine conservé (index = longueur).
+// Correspondance comme le web : égalité stricte OU contient (en majuscules).
+// ═══════════════════════════════════════════════════════════════════════════
+
+const List<String> kPrimaireSubjectOrder = <String>[
+  'COMMUNICATION ORALE',
+  'DICTEE', 'DICTÉE',
+  "PRODUCTION D'ECRITS", "PRODUCTION D'ÉCRITS", 'EXPRESSION ECRITE', 'EXPRESSION ÉCRITE',
+  'LECTURE', "COMPREHENSION DE L'ECRIT", "COMPRÉHENSION DE L'ÉCRIT",
+  'MATHEMATIQUES', 'MATHÉMATIQUES', 'MATH',
+  'EDUCATION SCIENTIFIQUE ET TECHNOLOGIQUE', 'ÉDUCATION SCIENTIFIQUE ET TECHNOLOGIQUE',
+  'EDUCATION SOCIALE', 'ÉDUCATION SOCIALE',
+  'EDUCATION ARTISTIQUE ARTS PLASTIQUES', 'ÉDUCATION ARTISTIQUE ARTS PLASTIQUES', 'EA PLASTIQUE',
+  'EDUCATION ARTISTIQUE ARTS VIVANTS', 'ÉDUCATION ARTISTIQUE ARTS VIVANTS', 'EA VIVANT',
+  'EDUCATION PHYSIQUE ET SPORTIVE', 'ÉDUCATION PHYSIQUE ET SPORTIVE', 'EPS',
+];
+
+const List<String> kMaternelleSubjectOrder = <String>[
+  "EDUCATION POUR LA SANTE", 'ÉDUCATION POUR LA SANTÉ', "EDUCATION POUR LA SANTE ET L'ENVIRONNEMENT",
+  'EDUCATION A DES REFLEXES DE SANTE', 'ÉDUCATION À DES RÉFLEXES DE SANTÉ',
+  'EXPRESSION ORALE', 'LANGAGE', 'POESIE', 'CHANT', 'COMPTINE', 'CONTE',
+  'EXPRESSION CORPORELLE',
+  'EXPRESSION PLASTIQUE', 'DESSIN', 'PEINTURE', 'COLORIAGE',
+  'EVEIL SCIENTIFIQUE', 'ÉVEIL SCIENTIFIQUE', 'EVEIL SCIENTIFIQUE ET TECHNOLOGIQUE',
+  'PRE-LECTURE', 'PRÉ-LECTURE', 'PRELECTURE', 'PRÉLECTURE',
+  'PRE-MATHEMATIQUE', 'PRÉ-MATHÉMATIQUE', 'PREMATHEMATIQUE', 'PRÉMATHÉMATIQUE',
+  'PRE-ECRITURE', 'PRÉ-ÉCRITURE', 'PREECRITURE', 'PRÉÉCRITURE',
+];
+
+/// Index de gabarit d'une matière (port du web) — longueur du gabarit si
+/// hors liste (= en fin de tableau, ordre d'origine conservé).
+int subjectOrderIndex(String name, {required bool maternelle, required bool primaire}) {
+  final String upper = (name).toUpperCase().trim();
+  final List<String> order = maternelle
+      ? kMaternelleSubjectOrder
+      : primaire
+          ? kPrimaireSubjectOrder
+          : const <String>[];
+  for (int i = 0; i < order.length; i++) {
+    if (upper == order[i] || upper.contains(order[i])) return i;
+  }
+  return order.length;
+}
+
 class TeacherExamsScreen extends ConsumerStatefulWidget {
   const TeacherExamsScreen({super.key});
 
@@ -139,7 +192,42 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
       g.subjectByEvalId[ev.id] = ev.subjectId;
       g.statuses.add(ev.status);
     }
-    return map.values.toList();
+    final List<_SessionGroup> groups = map.values.toList();
+    // ⭐ 2026-12-11 — colonnes matières dans l'ordre du GABARIT WEB (Dictée
+    //    d'abord au primaire, etc.), fiche normale ET mode Rattrapage : le
+    //    tri est fait à la source (g.subjects) pour que les colonnes de la
+    //    fiche et le dialogue « Présence par matière » héritent du même ordre.
+    for (final _SessionGroup g in groups) {
+      _sortSubjectsWebOrder(g);
+    }
+    return groups;
+  }
+
+  /// ⭐ 2026-12-11 — tri STABLE des matières d'un groupe selon le gabarit web
+  ///    (index gabarit, puis position d'origine) — même résultat que le sort
+  ///    JS de la GradingSheet (stable) : les matières hors gabarit gardent
+  ///    leur ordre d'arrivée en fin de tableau.
+  void _sortSubjectsWebOrder(_SessionGroup g) {
+    final bool mat = _isMaternelle(g);
+    final bool pri = _isPrimaireFr(g);
+    final int n = g.subjects.length;
+    if (n < 2) return;
+    final List<({String? id, String name})> original =
+        List<({String? id, String name})>.from(g.subjects);
+    final List<int> order = List<int>.generate(n, (int i) => i);
+    order.sort((int a, int b) {
+      final int oa = subjectOrderIndex(original[a].name,
+          maternelle: mat, primaire: pri);
+      final int ob = subjectOrderIndex(original[b].name,
+          maternelle: mat, primaire: pri);
+      if (oa != ob) return oa.compareTo(ob);
+      return a.compareTo(b);
+    });
+    g.subjects
+      ..clear()
+      ..addAll(<({String? id, String name})>[
+        for (final int i in order) original[i],
+      ]);
   }
 
   List<_ClassCard> get _classCards {

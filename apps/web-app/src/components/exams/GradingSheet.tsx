@@ -1019,8 +1019,13 @@ export function GradingSheet({
 
   return (
     <>
+    {/* ⭐ 2026-12-11 — onglets du module rendus SEULEMENT si la liste est
+        fournie et non vide : avant, `scopedSubModules={null}` (flux
+        enseignant) produisait une barre blanche VIDE à la place des onglets. */}
     <ModuleContainer
-      subModules={{ modules: scopedSubModules, activeModuleId: 'grades' }}
+      subModules={scopedSubModules && scopedSubModules.length > 0
+        ? { modules: scopedSubModules, activeModuleId: 'grades' }
+        : undefined}
       content={{
         layout: 'full',
         children: (

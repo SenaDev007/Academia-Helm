@@ -16,12 +16,20 @@
 import { Module } from '@nestjs/common';
 import { MobileBffController } from './mobile-bff.controller';
 import { MobileBffService } from './mobile-bff.service';
+import { ConnectBffController } from './connect-bff.controller';
 import { StudentsModule } from '../students/students.module';
+import { CommunicationModule } from '../communication/communication.module';
 // PrismaService fourni globalement par DatabaseModule (@Global)
 
 @Module({
-  imports: [StudentsModule], // StudentsPrismaService (abandons — parité web)
-  controllers: [MobileBffController],
+  imports: [
+    StudentsModule, // StudentsPrismaService (abandons — parité web)
+    // ⭐ 2026-12-11 — Helm Connect : ChatService exporté par CommunicationModule
+    //    pour l'agrégat bootstrap du mobile (conversations + non-lus +
+    //    invitations en UN appel — parité de données avec le web).
+    CommunicationModule,
+  ],
+  controllers: [MobileBffController, ConnectBffController],
   providers: [MobileBffService],
   exports: [MobileBffService],
 })

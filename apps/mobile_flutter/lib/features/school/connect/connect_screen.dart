@@ -2,22 +2,48 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import 'connect_chat_view.dart';
+import 'connect_dialogs.dart';
 import 'connect_repository.dart';
-import '../../../core/models/models.dart';
+import 'connect_sections.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Module Helm Connect — réplique du cœur de `WhatsAppChat.tsx` (web).
-//   • Liste des conversations (DIRECT/GROUP) : avatar initiales, aperçu du
-//     dernier message, heure, badge de messages non lus
-//   • Vue conversation : bulles envoyées/reçues, noms en groupe, envoi texte
-//     avec affichage optimiste, polling 5 s (le temps réel WebSocket du web
-//     est remplacé par un polling léger)
-// Le chat EST le module (« Communiquez. Collaborez. Restez connectés. »).
+// MODULE HELM CONNECT — réplique complète du panneau `WhatsAppChat.tsx` (web).
+//
+// Rail de 13 sections (web : rail vertical desktop / barre horizontale mobile) :
+//   Discussions · Communautés · Annonces · Canaux · Fichiers · Vocaux ·
+//   Appels · Facturation · Notifs · Recherche · Modération · Analytics · Profil
+//
+// Liste Discussions : filtres Tout/Privées/Groupes/Scolaires/Enseignants/
+//   Parents/Administration, invitations en attente, sélection multiple,
+//   « + Nouvelle conversation / Nouveau groupe / Nouveau canal ».
+// Bootstrap BFF mobile (GET /mobile-bff/connect/bootstrap) puis polling 5 s.
 // ═══════════════════════════════════════════════════════════════════════════
+
+enum _ConnectSection {
+  discussions('Discussions', Icons.chat_bubble_outline),
+  communautes('Communautés', Icons.groups_outlined),
+  annonces('Annonces', Icons.campaign_outlined),
+  canaux('Canaux', Icons.campaign),
+  fichiers('Fichiers', Icons.folder_outlined),
+  vocaux('Vocaux', Icons.graphic_eq),
+  appels('Appels', Icons.call_outlined),
+  facturation('Facturation', Icons.credit_card),
+  notifs('Notifs', Icons.notifications_outlined),
+  recherche('Recherche', Icons.search),
+  moderation('Modération', Icons.shield_outlined),
+  analytics('Analytics', Icons.bar_chart_outlined),
+  profil('Profil', Icons.person_outline);
+
+  const _ConnectSection(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
 
 class ConnectModuleScreen extends ConsumerStatefulWidget {
   const ConnectModuleScreen({super.key});
@@ -29,17 +55,31 @@ class ConnectModuleScreen extends ConsumerStatefulWidget {
 class _ConnectModuleScreenState extends ConsumerState<ConnectModuleScreen> {
   ConnectRepository? _repo;
   String? _myId;
+  _ConnectSection _section = _ConnectSection.discussions;
+
+  // Liste Discussions
   List<ConnectConversation> _conversations = const <ConnectConversation>[];
+  List<ConnectInvitation> _invitations = const <ConnectInvitation>[];
+  Set<String> _hiddenConvIds = const <String>{};
   bool _loading = true;
   String _search = '';
-  // Conversation ouverte (null = liste)
+  String _filter = 'ALL';
+  final Set<String> _selected = <String>{};
+  Timer? _listPoll;
+  Timer? _presenceHeartbeat;
+
+  // Conversation ouverte (null = liste/section)
   ConnectConversation? _openConv;
-  List<ConnectMessage> _messages = const <ConnectMessage>[];
-  bool _loadingMsgs = false;
-  Timer? _poll;
-  final TextEditingController _input = TextEditingController();
-  final ScrollController _scroll = ScrollController();
-  bool _sending = false;
+
+  static const Map<String, String> _filters = <String, String>{
+    'ALL': 'Tout',
+    'DIRECT': 'Privées',
+    'GROUP': 'Groupes',
+    'SCHOOL': 'Scolaires',
+    'TEACHERS': 'Enseignants',
+    'PARENTS': 'Parents',
+    'ADMIN': 'Administration',
+  };
 
   @override
   void initState() {
@@ -47,13 +87,20 @@ class _ConnectModuleScreenState extends ConsumerState<ConnectModuleScreen> {
     final UserModel? user = ref.read(authControllerProvider).user;
     _myId = user?.id;
     _loadConversations();
+    // ⭐ Parité web : la LISTE est aussi rafraîchie en continu (badges non-lus
+    //    vivants), pas seulement les messages — polling 15 s + heartbeat
+    //    présence 30 s (comme le web).
+    _listPoll = Timer.periodic(const Duration(seconds: 15),
+        (Timer _) => _loadConversations(silent: true));
+    _presenceHeartbeat = Timer.periodic(const Duration(seconds: 30), (Timer _) {
+      if (_myId != null && _repo != null) _repo!.updatePresence(_myId!);
+    });
   }
 
   @override
   void dispose() {
-    _poll?.cancel();
-    _input.dispose();
-    _scroll.dispose();
+    _listPoll?.cancel();
+    _presenceHeartbeat?.cancel();
     super.dispose();
   }
 
@@ -62,601 +109,652 @@ class _ConnectModuleScreenState extends ConsumerState<ConnectModuleScreen> {
       if (mounted) setState(() => _loading = false);
       return;
     }
-    if (!silent) setState(() => _loading = true);
     _repo ??= ConnectRepository(ref.read(apiClientProvider).dio);
-    final List<ConnectConversation> list =
-        await _repo!.conversations(_myId!);
-    if (!mounted) return;
-    setState(() {
-      _conversations = list;
-      _loading = false;
-    });
-    // Rafraîchir la conversation ouverte en même temps.
+    if (!silent && mounted) setState(() => _loading = true);
+    // Conversations cachées localement (parité web : helm_connect_hidden_conv_).
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    _hiddenConvIds =
+        (prefs.getStringList('helm_connect_hidden_conv_$_myId') ?? <String>[])
+            .toSet();
+
+    // ⭐ BFF MOBILE : agrégat bootstrap (conversations + non-lus + invitations)
+    //    en UN appel — indépendance totale du BFF Vercel du web.
+    final Map<String, dynamic>? boot = await _repo!.bootstrap(_myId!);
+    if (boot != null) {
+      final List<Map<String, dynamic>> convRows = boot['conversations'] is List
+          ? (boot['conversations'] as List)
+              .whereType<Map<String, dynamic>>()
+              .toList()
+          : const <Map<String, dynamic>>[];
+      final List<Map<String, dynamic>> invRows = boot['pendingInvitations'] is List
+          ? (boot['pendingInvitations'] as List)
+              .whereType<Map<String, dynamic>>()
+              .toList()
+          : const <Map<String, dynamic>>[];
+      if (!mounted) return;
+      setState(() {
+        _conversations = convRows.map(ConnectConversation.fromJson).toList();
+        _invitations = invRows.map(ConnectInvitation.fromJson).toList();
+        _loading = false;
+      });
+    } else {
+      // Repli : endpoints directs (même surface API que le web).
+      final List<ConnectConversation> list = await _repo!.conversations(_myId!);
+      final List<ConnectInvitation> invs = await _repo!.pendingInvitations(_myId!);
+      if (!mounted) return;
+      setState(() {
+        _conversations = list;
+        _invitations = invs;
+        _loading = false;
+      });
+    }
+    // Actualiser la conversation ouverte en même temps.
     if (_openConv != null) {
-      final ConnectConversation? fresh = list
+      final ConnectConversation? fresh = _conversations
           .where((ConnectConversation c) => c.id == _openConv!.id)
           .firstOrNull;
-      if (fresh != null) _openConv = fresh;
+      if (fresh != null && mounted) _openConv = fresh;
     }
   }
 
-  Future<void> _openConversation(ConnectConversation conv) async {
-    _poll?.cancel();
+  void _openConversation(ConnectConversation conv) {
     setState(() {
       _openConv = conv;
-      _loadingMsgs = true;
-      _messages = const <ConnectMessage>[];
+      _selected.clear();
     });
-    await _loadMessages();
-    // ⭐ FIX 2026-12-11 — remise à zéro des non-lus : même comportement que
-    //    le web (POST mark-read à l'ouverture du fil), sinon les badges de
-    //    la liste ne se remettent jamais à zéro.
     if (_myId != null) {
-      await _repo!.markRead(conv.id, _myId!);
-      _loadConversations(silent: true);
-    }
-    // Polling 5 s — équivalent mobile du polling de secours du web.
-    _poll = Timer.periodic(const Duration(seconds: 5),
-        (Timer _) => _loadMessages(silent: true));
-  }
-
-  Future<void> _loadMessages({bool silent = false}) async {
-    final ConnectConversation? conv = _openConv;
-    if (conv == null || _myId == null) return;
-    if (!silent && mounted) setState(() => _loadingMsgs = true);
-    final List<ConnectMessage> list = await _repo!.messages(conv.id, _myId!);
-    if (!mounted || _openConv?.id != conv.id) return;
-    setState(() {
-      _messages = list;
-      _loadingMsgs = false;
-    });
-  }
-
-  Future<void> _send() async {
-    final String text = _input.text.trim();
-    final ConnectConversation? conv = _openConv;
-    if (text.isEmpty || conv == null || _myId == null || _sending) return;
-    setState(() {
-      _sending = true;
-      // Affichage optimiste (comme le web : message local « pending »).
-      _messages = <ConnectMessage>[
-        ..._messages,
-        ConnectMessage(
-          id: 'local-${DateTime.now().millisecondsSinceEpoch}',
-          senderId: _myId!,
-          type: 'TEXT',
-          content: text,
-          createdAt: DateTime.now().toIso8601String(),
-          senderFirstName:
-              ref.read(authControllerProvider).user?.firstName,
-          senderLastName: ref.read(authControllerProvider).user?.lastName,
-        ),
-      ];
-    });
-    _input.clear();
-    _scrollToBottom();
-    final ConnectMessage? sent =
-        await _repo!.sendText(conv.id, _myId!, text);
-    if (!mounted) return;
-    setState(() => _sending = false);
-    await _loadMessages(silent: true);
-    _loadConversations(silent: true);
-    _scrollToBottom();
-    if (sent == null) {
-      // Échec réseau : le message optimiste reste affiché jusqu'au prochain
-      // refresh (le web garde aussi le pending en file d'attente).
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('Envoi en attente — vérifiez la connexion')),
-        );
-      }
+      _repo!.markRead(conv.id, _myId!).then((_) => _loadConversations(silent: true));
     }
   }
-
-  void _scrollToBottom() {
-    if (!_scroll.hasClients) return;
-    Future<void>.delayed(const Duration(milliseconds: 120), () {
-      if (_scroll.hasClients) {
-        _scroll.animateTo(
-          0,
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOut,
-        );
-      }
-    });
-  }
-
-  void _backToList() {
-    _poll?.cancel();
-    setState(() => _openConv = null);
-    _loadConversations(silent: true);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_openConv != null) return _ConversationView(this);
-    return _ConversationList(this);
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Liste des conversations.
-// ─────────────────────────────────────────────────────────────────────────────
-class _ConversationList extends StatelessWidget {
-  const _ConversationList(this.parent);
-
-  final _ConnectModuleScreenState parent;
 
   List<ConnectConversation> get _filtered {
-    final String q = parent._search.trim().toLowerCase();
-    if (q.isEmpty) return parent._conversations;
-    return parent._conversations
-        .where((ConnectConversation c) =>
-            c.titleFor(parent._myId ?? '').toLowerCase().contains(q) ||
-            (c.lastMessagePreview ?? '').toLowerCase().contains(q))
-        .toList();
+    Iterable<ConnectConversation> out =
+        _conversations.where((ConnectConversation c) =>
+            !_hiddenConvIds.contains(c.id));
+    // Filtres (miroir des puces web) : rôle de l'école quand disponible.
+    switch (_filter) {
+      case 'DIRECT':
+        out = out.where((ConnectConversation c) => !c.isGroup);
+        break;
+      case 'GROUP':
+        out = out.where((ConnectConversation c) => c.isGroup);
+        break;
+      case 'TEACHERS':
+        out = out.where((ConnectConversation c) => c.participants.any(
+            (ConnectParticipant p) =>
+                p.roleLabel?.toLowerCase().contains('enseign') == true ||
+                (c.category ?? '').toUpperCase() == 'TEACHERS'));
+        break;
+      case 'PARENTS':
+        out = out.where((ConnectConversation c) => c.participants.any(
+            (ConnectParticipant p) =>
+                p.roleLabel?.toLowerCase().contains('parent') == true ||
+                (c.category ?? '').toUpperCase() == 'PARENTS'));
+        break;
+      case 'ADMIN':
+        out = out.where((ConnectConversation c) => c.participants.any(
+            (ConnectParticipant p) =>
+                p.roleLabel?.toLowerCase().contains('admin') == true ||
+                p.roleLabel?.toLowerCase().contains('directeur') == true ||
+                (c.category ?? '').toUpperCase() == 'ADMIN'));
+        break;
+      case 'SCHOOL':
+        out = out.where((ConnectConversation c) =>
+            (c.category ?? '').toUpperCase() == 'CLASS' ||
+            (c.category ?? '').toUpperCase() == 'SUBJECT');
+        break;
+      default:
+        break;
+    }
+    if (_search.isNotEmpty) {
+      out = out.where((ConnectConversation c) =>
+          c.titleFor(_myId ?? '').toLowerCase().contains(_search.toLowerCase()));
+    }
+    return out.toList();
+  }
+
+  int get _totalUnread =>
+      _conversations.fold<int>(0, (int s, ConnectConversation c) => s + c.unreadCount);
+
+  /// « Supprimer pour moi » — parité web : les conversations sont cachées
+  /// localement (web : localStorage `helm_connect_hidden_conv_<userId>`,
+  /// mobile : SharedPreferences avec la MÊME clé).
+  Future<void> _deleteSelected() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String key = 'helm_connect_hidden_conv_$_myId';
+    final List<String> hidden =
+        prefs.getStringList(key) ?? <String>[];
+    hidden.addAll(_selected);
+    await prefs.setStringList(key, hidden.toSet().toList());
+    if (!mounted) return;
+    setState(() => _selected.clear());
+    _loadConversations(silent: true);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Supprimé pour moi'),
+          behavior: SnackBarBehavior.floating));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final int totalUnread = parent._conversations
-        .fold(0, (int n, ConnectConversation c) => n + c.unreadCount);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              const Text(
-                'Helm Connect',
-                style: TextStyle(
-                  fontSize: 18.5,
-                  fontWeight: FontWeight.w800,
-                  color: HelmPalette.navy900,
-                  letterSpacing: -0.3,
-                ),
+    return Scaffold(
+      backgroundColor: HelmPalette.cloud,
+      floatingActionButton: _buildFab(),
+      body: SafeArea(
+        child: _openConv != null
+            ? ConnectChatView(
+                repo: _repo!,
+                myId: _myId ?? '',
+                conversation: _openConv!,
+                onBack: () => setState(() {
+                  _openConv = null;
+                  _loadConversations(silent: true);
+                }),
+                onConversationsChanged: () => _loadConversations(silent: true),
+              )
+            : Column(
+                children: <Widget>[
+                  _buildHeader(),
+                  _buildRail(),
+                  Expanded(child: _buildBody()),
+                ],
               ),
-              const SizedBox(height: 3),
-              Text(
-                'Communiquez. Collaborez. Restez connectés. — '
-                '${parent._conversations.length} conversation(s)'
-                '${totalUnread > 0 ? ' · $totalUnread non lu(s)' : ''}',
-                style: const TextStyle(
-                    fontSize: 11.5, color: HelmPalette.graphite500),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: TextField(
-            onChanged: (String v) => parent.setState(() => parent._search = v),
-            decoration: InputDecoration(
-              hintText: 'Rechercher une conversation…',
-              prefixIcon: const Icon(Icons.search, size: 19),
-              isDense: true,
-              filled: true,
-              fillColor: Colors.white,
-              contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 14, vertical: 11),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: HelmPalette.borderLight),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: HelmPalette.borderLight),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Expanded(
-          child: parent._loading
-              ? ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                  children: <Widget>[
-                    for (int i = 0; i < 7; i++) ...<Widget>[
-                      const ShimmerBox(
-                          width: double.infinity, height: 64, radius: 12),
-                      const SizedBox(height: 8),
-                    ],
-                  ],
-                )
-              : RefreshIndicator(
-                  onRefresh: () => parent._loadConversations(),
-                  child: _filtered.isEmpty
-                      ? ListView(
-                          padding:
-                              const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                          children: const <Widget>[
-                            ConnectEmptyState(
-                              message:
-                                  'Aucune conversation. Ouvrez une conversation '
-                                  'depuis la version web — elle apparaîtra ici.',
-                            ),
-                          ],
-                        )
-                      : ListView.builder(
-                          padding:
-                              const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                          itemCount: _filtered.length,
-                          itemBuilder: (BuildContext context, int i) =>
-                              _ConversationTile(
-                            parent: parent,
-                            conv: _filtered[i],
-                          ),
-                        ),
-                ),
-        ),
-      ],
+      ),
     );
   }
-}
 
-class _ConversationTile extends StatelessWidget {
-  const _ConversationTile({required this.parent, required this.conv});
+  // ─── En-tête (titre + compteurs, comme le sous-titre web) ──────────────────
 
-  final _ConnectModuleScreenState parent;
-  final ConnectConversation conv;
-
-  @override
-  Widget build(BuildContext context) {
-    final String title = conv.titleFor(parent._myId ?? '');
-    final bool mine =
-        conv.lastMessageSenderId == parent._myId;
-    final String preview = conv.lastMessagePreview ?? '—';
+  Widget _buildHeader() {
+    final int unread = _totalUnread;
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: conv.unreadCount > 0
-              ? HelmPalette.navy700.withValues(alpha: 0.45)
-              : HelmPalette.borderLight,
-        ),
-      ),
-      child: ListTile(
-        onTap: () => parent._openConversation(conv),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        leading: ConvAvatar(title: title, isGroup: conv.isGroup),
-        title: Row(
-          children: <Widget>[
-            Expanded(
-              child: Text(
-                title,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                  color: HelmPalette.graphite900,
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(children: <Widget>[
+                  const Text('Helm Connect',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800,
+                          color: HelmPalette.graphite900)),
+                  if (unread > 0) ...<Widget>[
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: HelmPalette.navy700,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text('$unread non lu(s)',
+                          style: const TextStyle(fontSize: 10.5,
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700)),
+                    ),
+                  ],
+                ]),
+                Text(
+                  'Communiquez. Collaborez. Restez connectés. '
+                  '— ${_conversations.length} conversation(s)',
+                  style: const TextStyle(fontSize: 11.5,
+                      color: HelmPalette.graphite500),
+                  maxLines: 1, overflow: TextOverflow.ellipsis,
                 ),
-              ),
+              ],
             ),
-            Text(
-              connectTime(conv.lastMessageAt),
-              style: const TextStyle(
-                  fontSize: 9.5, color: HelmPalette.graphite500),
-            ),
-          ],
-        ),
-        subtitle: Row(
-          children: <Widget>[
-            if (conv.isGroup && mine) ...<Widget>[
-              const Text(
-                'Vous : ',
-                style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    color: HelmPalette.graphite700),
-              ),
-            ],
-            Expanded(
-              child: Text(
-                preview,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                    fontSize: 11, color: HelmPalette.graphite500),
-              ),
-            ),
-            if (conv.unreadCount > 0) ...<Widget>[
-              const SizedBox(width: 6),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: HelmPalette.navy700,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  '${conv.unreadCount}',
-                  style: const TextStyle(
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w900,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
+          ),
+          IconButton(
+            tooltip: 'Actualiser',
+            icon: const Icon(Icons.refresh, size: 20, color: HelmPalette.navy700),
+            onPressed: () => _loadConversations(),
+          ),
+        ],
       ),
     );
   }
-}
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Vue conversation ouverte.
-// ─────────────────────────────────────────────────────────────────────────────
-class _ConversationView extends StatelessWidget {
-  const _ConversationView(this.parent);
+  // ─── Rail de sections (barre horizontale scrollable — parité mobile web) ───
 
-  final _ConnectModuleScreenState parent;
-
-  @override
-  Widget build(BuildContext context) {
-    final ConnectConversation conv = parent._openConv!;
-    final String title = conv.titleFor(parent._myId ?? '');
-    final int onlineCount = conv.participants.length;
-    return Column(
-      children: <Widget>[
-        // ── Barre supérieure de conversation ──
-        Container(
-          padding:
-              const EdgeInsets.fromLTRB(8, 10, 12, 10),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            border: Border(
-              bottom: BorderSide(color: HelmPalette.borderLight),
-            ),
-          ),
-          child: Row(
-            children: <Widget>[
-              IconButton(
-                icon: const Icon(Icons.arrow_back,
-                    size: 20, color: HelmPalette.graphite700),
-                onPressed: parent._backToList,
-              ),
-              ConvAvatar(title: title, isGroup: conv.isGroup, size: 34),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildRail() {
+    return Container(
+      color: Colors.white,
+      height: 56,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        children: _ConnectSection.values.map((_ConnectSection s) {
+          final bool active = _section == s && _openConv == null;
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 8),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => setState(() {
+                _section = s;
+                _openConv = null;
+                _selected.clear();
+              }),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: active
+                      ? HelmPalette.navy700.withValues(alpha: 0.1)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                      color: active ? HelmPalette.navy700 : Colors.transparent),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    Text(
-                      title,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                        color: HelmPalette.graphite900,
-                      ),
-                    ),
-                    Text(
-                      conv.isGroup
-                          ? '$onlineCount participant(s)'
-                          : 'Conversation directe',
-                      style: const TextStyle(
-                          fontSize: 9.5, color: HelmPalette.graphite500),
-                    ),
+                    Icon(s.icon, size: 16,
+                        color: active ? HelmPalette.navy700 : HelmPalette.graphite500),
+                    const SizedBox(width: 6),
+                    Text(s.label,
+                        style: TextStyle(fontSize: 12,
+                            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                            color: active
+                                ? HelmPalette.navy700
+                                : HelmPalette.graphite700)),
                   ],
                 ),
               ),
-              IconButton(
-                icon: const Icon(Icons.refresh, size: 18),
-                onPressed: () => parent._loadMessages(),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  // ─── Corps selon la section ────────────────────────────────────────────────
+
+  Widget _buildBody() {
+    switch (_section) {
+      case _ConnectSection.discussions:
+        return _buildDiscussions();
+      case _ConnectSection.communautes:
+        return ConnectCommunautesSection(onOpenConversation: _openConversation);
+      case _ConnectSection.annonces:
+        return const ConnectAnnoncesSection();
+      case _ConnectSection.canaux:
+        return const ConnectCanauxSection();
+      case _ConnectSection.fichiers:
+        return const ConnectFichiersSection();
+      case _ConnectSection.vocaux:
+        return const ConnectVocauxSection();
+      case _ConnectSection.appels:
+        return ConnectAppelsSection(onOpenConversation: _openConversation);
+      case _ConnectSection.facturation:
+        return const ConnectFacturationSection();
+      case _ConnectSection.notifs:
+        return const ConnectNotifsSection();
+      case _ConnectSection.recherche:
+        return const ConnectRechercheSection();
+      case _ConnectSection.moderation:
+        return const ConnectModerationSection();
+      case _ConnectSection.analytics:
+        return const ConnectAnalyticsSection();
+      case _ConnectSection.profil:
+        return const ConnectProfilSection();
+    }
+  }
+
+  // ─── Liste Discussions ─────────────────────────────────────────────────────
+
+  Widget _buildDiscussions() {
+    final bool selecting = _selected.isNotEmpty;
+    final List<ConnectConversation> visible = _filtered;
+    return Column(
+      children: <Widget>[
+        // ── Bandeau invitations en attente ──
+        if (_invitations.isNotEmpty && !selecting)
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: HelmPalette.gold500.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: HelmPalette.gold600.withValues(alpha: 0.4)),
+            ),
+            child: Column(
+              children: _invitations
+                  .map((ConnectInvitation inv) => Row(
+                        children: <Widget>[
+                          const Icon(Icons.mail_outline, size: 16,
+                              color: HelmPalette.goldText),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${inv.senderName ?? 'Un membre'} vous a invité à discuter',
+                              style: const TextStyle(fontSize: 12.5),
+                              maxLines: 1, overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () async {
+                              await _repo!.acceptInvitation(inv.id, _myId!);
+                              _loadConversations(silent: true);
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                        content: Text('Invitation acceptée'),
+                                        behavior: SnackBarBehavior.floating));
+                              }
+                            },
+                            child: const Text('Accepter',
+                                style: TextStyle(fontSize: 12,
+                                    color: HelmPalette.emeraldDeep)),
+                          ),
+                          TextButton(
+                            onPressed: () async {
+                              await _repo!.declineInvitation(inv.id, _myId!);
+                              _loadConversations(silent: true);
+                            },
+                            child: const Text('Refuser',
+                                style: TextStyle(fontSize: 12,
+                                    color: HelmPalette.crimson500)),
+                          ),
+                        ],
+                      ))
+                  .toList(),
+            ),
+          ),
+        // ── Barre sélection multiple ──
+        if (selecting)
+          Container(
+            color: HelmPalette.navy700,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Row(
+              children: <Widget>[
+                Text('${_selected.length} sélectionnée(s)',
+                    style: const TextStyle(color: Colors.white, fontSize: 13)),
+                const Spacer(),
+                TextButton.icon(
+                  onPressed: _deleteSelected,
+                  icon: const Icon(Icons.delete_outline, size: 16,
+                      color: Colors.white),
+                  label: const Text('Supprimer',
+                      style: TextStyle(color: Colors.white, fontSize: 12.5)),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _selected.clear()),
+                  child: const Text('Annuler',
+                      style: TextStyle(color: Colors.white70, fontSize: 12.5)),
+                ),
+              ],
+            ),
+          ),
+        // ── Recherche + filtres ──
+        Container(
+          color: Colors.white,
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+          child: Column(
+            children: <Widget>[
+              TextField(
+                onChanged: (String v) => setState(() => _search = v),
+                decoration: const InputDecoration(
+                  hintText: 'Rechercher une conversation…',
+                  prefixIcon: Icon(Icons.search, size: 19),
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                  contentPadding:
+                      EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 32,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: _filters.entries
+                      .map((MapEntry<String, String> e) => Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              label: Text(e.value,
+                                  style: const TextStyle(fontSize: 11.5)),
+                              selected: _filter == e.key,
+                              onSelected: (bool v) =>
+                                  setState(() => _filter = e.key),
+                            ),
+                          ))
+                      .toList(),
+                ),
               ),
             ],
           ),
         ),
-
-        // ── Messages ──
+        // ── Liste ──
         Expanded(
-          child: parent._loadingMsgs && parent._messages.isEmpty
+          child: _loading
               ? ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: <Widget>[
-                    for (int i = 0; i < 6; i++) ...<Widget>[
-                      const ShimmerBox(width: 220, height: 42, radius: 14),
-                      const SizedBox(height: 10),
-                    ],
-                  ],
+                  padding: const EdgeInsets.all(12),
+                  children: List<Widget>.generate(
+                      7, (int i) => const Padding(
+                            padding: EdgeInsets.only(bottom: 8),
+                            child: ShimmerBox(height: 62),
+                          )),
                 )
-              : parent._messages.isEmpty
-                  ? const Center(
-                      child: ConnectEmptyState(
-                        message: 'Aucun message. Écrivez le premier !',
-                        icon: Icons.chat_bubble_outline,
+              : visible.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(Icons.chat_bubble_outline, size: 42,
+                              color: HelmPalette.graphite500
+                                  .withValues(alpha: 0.4)),
+                          const SizedBox(height: 10),
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 32),
+                            child: Text(
+                              'Aucune conversation. Ouvrez une conversation '
+                              'depuis la version web — elle apparaîtra ici, '
+                              'ou créez-en une avec le bouton +.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 13,
+                                  color: HelmPalette.graphite500, height: 1.5),
+                            ),
+                          ),
+                        ],
                       ),
                     )
                   : RefreshIndicator(
-                      onRefresh: () => parent._loadMessages(),
+                      color: HelmPalette.navy700,
+                      onRefresh: () => _loadConversations(silent: true),
                       child: ListView.builder(
-                        controller: parent._scroll,
-                        reverse: true,
-                        padding: const EdgeInsets.all(14),
-                        // reverse: la liste est affichée du bas (plus récent)
-                        // vers le haut — on itère donc du dernier au premier.
-                        itemCount: parent._messages.length,
-                        itemBuilder: (BuildContext context, int i) {
-                          final ConnectMessage m =
-                              parent._messages[parent._messages.length - 1 - i];
-                          return _MessageBubble(
-                            message: m,
-                            mine: m.senderId == parent._myId,
-                            showSender: conv.isGroup,
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 90),
+                        itemCount: visible.length,
+                        itemBuilder: (BuildContext c, int i) {
+                          final ConnectConversation conv = visible[i];
+                          final bool isSelected = _selected.contains(conv.id);
+                          return _ConversationTile(
+                            conv: conv,
+                            myId: _myId ?? '',
+                            selected: isSelected,
+                            selecting: selecting,
+                            onTap: () {
+                              if (selecting) {
+                                setState(() => isSelected
+                                    ? _selected.remove(conv.id)
+                                    : _selected.add(conv.id));
+                              } else {
+                                _openConversation(conv);
+                              }
+                            },
+                            onLongPress: () =>
+                                setState(() => _selected.add(conv.id)),
                           );
                         },
                       ),
                     ),
         ),
-
-        // ── Champ de saisie ──
-        Container(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            border: Border(top: BorderSide(color: HelmPalette.borderLight)),
-          ),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: TextField(
-                  controller: parent._input,
-                  minLines: 1,
-                  maxLines: 4,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => parent._send(),
-                  decoration: InputDecoration(
-                    hintText: 'Écrire un message…',
-                    isDense: true,
-                    filled: true,
-                    fillColor: const Color(0xFFF8FAFC),
-                    contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 10),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(22),
-                      borderSide: BorderSide(color: HelmPalette.borderLight),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(22),
-                      borderSide: BorderSide(color: HelmPalette.borderLight),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              // ⭐ FIX 2026-12-11 — bouton d'envoi CLIQUABLE : avant, un
-              //    CircleAvatar sans zone tactile — l'envoi ne passait que
-              //    par la touche « envoyer » du clavier (onSubmitted), le
-              //    bouton à l'écran était mort.
-              GestureDetector(
-                onTap: parent._sending ? null : parent._send,
-                child: CircleAvatar(
-                  radius: 21,
-                  backgroundColor: HelmPalette.navySite,
-                  child: parent._sending
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Icon(Icons.send,
-                          size: 17, color: Colors.white),
-                ),
-              ),
-            ],
-          ),
-        ),
       ],
+    );
+  }
+
+  // ─── FAB « + » (Nouvelle conversation / groupe / canal) ────────────────────
+
+  Widget? _buildFab() {
+    if (_openConv != null || _section != _ConnectSection.discussions) return null;
+    return FloatingActionButton.extended(
+      backgroundColor: HelmPalette.navy700,
+      foregroundColor: Colors.white,
+      heroTag: 'connect-new',
+      icon: const Icon(Icons.add, size: 20),
+      label: const Text('Nouvelle', style: TextStyle(fontSize: 13)),
+      onPressed: () {
+        showModalBottomSheet<void>(
+          context: context,
+          shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+          builder: (BuildContext bctx) => SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text('Nouveau',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.person_add_alt_1, color: HelmPalette.navy700),
+                  title: const Text('Nouvelle conversation'),
+                  onTap: () {
+                    Navigator.pop(bctx);
+                    showNewConversationSheet(context, ref, _repo!, _myId ?? '',
+                        onCreated: () => _loadConversations(silent: true));
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.group_add, color: HelmPalette.navy700),
+                  title: const Text('Nouveau groupe'),
+                  onTap: () {
+                    Navigator.pop(bctx);
+                    showNewGroupSheet(context, ref, _repo!, _myId ?? '',
+                        onCreated: () => _loadConversations(silent: true));
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.campaign, color: HelmPalette.navy700),
+                  title: const Text('Nouveau canal'),
+                  onTap: () {
+                    Navigator.pop(bctx);
+                    showNewChannelSheet(context, ref, _repo!, _myId ?? '',
+                        onCreated: () => _loadConversations(silent: true));
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
 
-/// Bulle de message — alignée à droite pour mes messages (fond navy), à
-/// gauche pour les autres (fond gris clair), comme le web.
-class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({
-    required this.message,
-    required this.mine,
-    required this.showSender,
-  });
+// ─── Tuile de conversation (parité visuelle du web) ─────────────────────────
 
-  final ConnectMessage message;
-  final bool mine;
-  final bool showSender;
+class _ConversationTile extends StatelessWidget {
+  final ConnectConversation conv;
+  final String myId;
+  final bool selected;
+  final bool selecting;
+  final VoidCallback onTap;
+  final VoidCallback onLongPress;
+
+  const _ConversationTile({
+    required this.conv,
+    required this.myId,
+    required this.selected,
+    required this.selecting,
+    required this.onTap,
+    required this.onLongPress,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final bool isLocal = message.id.startsWith('local-');
-    if (message.isDeleted) {
-      return Align(
-        alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 3),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF1F5F9),
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: const Text(
-            'Message supprimé',
-            style: TextStyle(
-                fontSize: 11,
-                fontStyle: FontStyle.italic,
-                color: HelmPalette.graphite500),
-          ),
-        ),
-      );
-    }
-    return Align(
-      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 3),
-        padding: const EdgeInsets.fromLTRB(11, 7, 11, 6),
-        constraints: const BoxConstraints(maxWidth: 300),
-        decoration: BoxDecoration(
-          color: mine ? HelmPalette.navySite : const Color(0xFFF1F5F9),
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(14),
-            topRight: const Radius.circular(14),
-            bottomLeft: Radius.circular(mine ? 14 : 4),
-            bottomRight: Radius.circular(mine ? 4 : 14),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    final bool unread = conv.unreadCount > 0;
+    final String title = conv.titleFor(myId);
+    final String preview =
+        conv.lastMessageSenderId == myId && conv.isGroup
+            ? 'Vous : ${conv.lastMessagePreview ?? ''}'
+            : (conv.lastMessagePreview ?? '');
+    return Card(
+      elevation: 0,
+      margin: const EdgeInsets.only(bottom: 8),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+            color: selected
+                ? HelmPalette.navy700
+                : unread
+                    ? HelmPalette.navy700.withValues(alpha: 0.35)
+                    : HelmPalette.borderLight,
+            width: selected || unread ? 1.4 : 1),
+      ),
+      child: ListTile(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        leading: Stack(
           children: <Widget>[
-            if (!mine && showSender && message.senderName.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 2),
-                child: Text(
-                  message.senderName,
-                  style: const TextStyle(
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w900,
-                    color: HelmPalette.navy700,
+            ConvAvatar(conv: conv, myId: myId),
+            if (selecting)
+              Positioned(
+                right: 0, bottom: 0,
+                child: Container(
+                  width: 18, height: 18,
+                  decoration: BoxDecoration(
+                    color: selected ? HelmPalette.navy700 : Colors.white,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: HelmPalette.navy700, width: 1.5),
                   ),
+                  child: selected
+                      ? const Icon(Icons.check, size: 12, color: Colors.white)
+                      : null,
                 ),
               ),
-            Text(
-              message.content ??
-                  (message.attachmentName ?? message.type.toLowerCase()),
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.35,
-                color: mine ? Colors.white : HelmPalette.graphite900,
+          ],
+        ),
+        title: Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(title,
+                  maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 14,
+                      fontWeight: unread ? FontWeight.w800 : FontWeight.w600,
+                      color: HelmPalette.graphite900)),
+            ),
+            Text(connectListTime(conv.lastMessageAt),
+                style: TextStyle(fontSize: 10.5,
+                    color: unread
+                        ? HelmPalette.navy700
+                        : HelmPalette.graphite500)),
+          ],
+        ),
+        subtitle: Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                preview.isEmpty ? 'Aucun message' : preview,
+                maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12,
+                    color: unread
+                        ? HelmPalette.graphite900
+                        : HelmPalette.graphite500),
               ),
             ),
-            const SizedBox(height: 2),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Text(
-                  connectTime(message.createdAt),
-                  style: TextStyle(
-                    fontSize: 8.5,
-                    color: mine
-                        ? Colors.white.withValues(alpha: 0.7)
-                        : HelmPalette.graphite500,
-                  ),
+            if (unread)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: HelmPalette.navy700,
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                if (mine) ...<Widget>[
-                  const SizedBox(width: 4),
-                  Icon(
-                    isLocal ? Icons.schedule : Icons.done_all,
-                    size: 11,
-                    color: Colors.white.withValues(alpha: 0.8),
-                  ),
-                ],
-              ],
-            ),
+                child: Text('${conv.unreadCount}',
+                    style: const TextStyle(fontSize: 10.5, color: Colors.white)),
+              ),
           ],
         ),
       ),
@@ -664,98 +762,22 @@ class _MessageBubble extends StatelessWidget {
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Widgets partagés du module.
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// Initiales d'un titre (1-2 lettres, comme UserModel.initials du projet).
-String _initialsOf(String title) {
-  final String clean = title.trim();
-  if (clean.isEmpty) return 'HC';
-  final List<String> parts = clean.split(RegExp(r'\s+'));
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[1][0]).toUpperCase();
-  }
-  return clean.length >= 2
-      ? clean.substring(0, 2).toUpperCase()
-      : clean.toUpperCase();
-}
-
-/// Avatar à initiales — rond bleu nuit (groupes) ou bleu (direct).
+/// Avatar à initiales (miroir ConvAvatar du web : navy pour groupe,
+/// bleu pour direct).
 class ConvAvatar extends StatelessWidget {
-  const ConvAvatar({super.key, required this.title, required this.isGroup, this.size = 44});
-
-  final String title;
-  final bool isGroup;
-  final double size;
+  final ConnectConversation conv;
+  final String myId;
+  const ConvAvatar({super.key, required this.conv, required this.myId});
 
   @override
   Widget build(BuildContext context) {
-    final String initials = _initialsOf(title);
+    final String title = conv.titleFor(myId);
     return CircleAvatar(
-      radius: size / 2,
-      backgroundColor:
-          isGroup ? HelmPalette.navySite : HelmPalette.navy700,
-      child: Text(
-        initials,
-        style: TextStyle(
-          fontSize: size * 0.34,
-          fontWeight: FontWeight.w900,
-          color: Colors.white,
-        ),
-      ),
-    );
-  }
-}
-
-/// Heure FR courte (HH:mm) depuis un ISO — « aujourd'hui » en clair.
-String connectTime(String? iso) {
-  if (iso == null || iso.isEmpty) return '';
-  final DateTime? d = DateTime.tryParse(iso);
-  if (d == null) return '';
-  final DateTime now = DateTime.now();
-  final bool today =
-      d.year == now.year && d.month == now.month && d.day == now.day;
-  final String hhmm =
-      '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
-  if (today) return hhmm;
-  final bool yesterday = now.difference(d).inDays == 1;
-  if (yesterday) return 'hier';
-  return '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
-}
-
-/// État vide Helm Connect.
-class ConnectEmptyState extends StatelessWidget {
-  const ConnectEmptyState({super.key, required this.message, this.icon = Icons.chat_bubble_outline});
-
-  final String message;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: HelmPalette.navySite.withValues(alpha: 0.10)),
-      ),
-      child: Column(
-        children: <Widget>[
-          Icon(icon, size: 30, color: HelmPalette.borderInput),
-          const SizedBox(height: 10),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 12.5,
-              color: HelmPalette.graphite500,
-              height: 1.4,
-            ),
-          ),
-        ],
-      ),
+      radius: 22,
+      backgroundColor: conv.isGroup ? HelmPalette.navy900 : HelmPalette.navy700,
+      child: Text(title.isNotEmpty ? title[0].toUpperCase() : '?',
+          style: const TextStyle(color: Colors.white,
+              fontSize: 14, fontWeight: FontWeight.w700)),
     );
   }
 }

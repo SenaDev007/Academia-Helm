@@ -2042,7 +2042,10 @@ class _MoyTable extends StatelessWidget {
                   ],
                 if (_rowsFor(byStudent[students[i]]!, periodNames[p]).isEmpty)
                   for (int k = 0; k < (isEn ? 4 : 5); k++)
-                    _td('—', null, isMat, w: k == 0 || k == 1 || k == 2 ? 96 : _colW),
+                    _td('—', null, isMat,
+                        // Colonnes de largeur 96 : FR = EM1/EM2/EC (k=0,1,3) ·
+                        // EN = First CA/Second CA/Exam (k=0,1,2).
+                        w: k == 0 || k == 1 || k == (isEn ? 2 : 3) ? 96 : _colW),
               ],
             ]),
           ),

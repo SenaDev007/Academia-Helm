@@ -62,24 +62,33 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   /// Couleurs officielles du tenant (même mécanique que
   /// `useSchoolBranding` web) — adapte le thème de toute l'app.
+  ///
+  /// ⭐ FIX 2026-12-11 : l'ancien endpoint `/public/schools/by-subdomain/:slug`
+  ///    N'EXISTE PAS dans l'API NestJS (404 systématique → branding jamais
+  ///    chargé, nom/couleurs jamais récupérés). L'endpoint public réel est
+  ///    `/tenants/by-subdomain/:subdomain` — mêmes données que le web, avec
+  ///    les couleurs dans `schools.primaryColor` / `schools.secondaryColor`.
   Future<void> _loadTenantColors(String slug) async {
     try {
       final dynamic res = await ref
           .read(apiClientProvider)
           .dio
-          .get<dynamic>('${ApiConstants.schoolBySubdomain}/$slug');
+          .get<dynamic>('${ApiConstants.tenantLogoPath}/by-subdomain/$slug');
       if (res.data is! Map<String, dynamic>) return;
       final Map<String, dynamic> data = res.data as Map<String, dynamic>;
+      final Map<String, dynamic> school = data['schools'] is Map<String, dynamic>
+          ? data['schools'] as Map<String, dynamic>
+          : const <String, dynamic>{};
       ref.read(tenantBrandingProvider.notifier).state = TenantBranding(
         name: (data['name'] ?? data['schoolName'] ?? _school?.name ?? '').toString(),
         slug: (data['slug'] ?? slug).toString(),
-        logoUrl: data['logoUrl']?.toString(),
+        logoUrl: (data['logoUrl'] ?? school['logo'])?.toString(),
         primary: HelmPalette.parseHex(
-            data['primaryColor']?.toString(), HelmPalette.navy800),
+            school['primaryColor']?.toString(), HelmPalette.navy800),
         secondary: HelmPalette.parseHex(
-            data['secondaryColor']?.toString(), HelmPalette.gold500),
-        city: data['city']?.toString(),
-        schoolType: data['schoolType']?.toString(),
+            school['secondaryColor']?.toString(), HelmPalette.gold500),
+        city: school['city']?.toString() ?? data['city']?.toString(),
+        schoolType: school['schoolType']?.toString(),
       );
     } catch (_) {
       // Branding indisponible : on garde la palette officielle.
@@ -281,8 +290,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       children: <Widget>[
                         Row(
                           children: <Widget>[
+                            // ⭐ 2026-12-11 — VRAI LOGO DE L'ÉCOLE (retour
+                            //    direction : « à gauche du nom de l'école, il
+                            //    faut que le logo soit récupéré ») :
+                            //    SchoolLogoAvatar résout désormais l'endpoint
+                            //    public /tenants/:id/logo quand la liste
+                            //    publique ne fournit pas logoUrl.
                             SchoolLogoAvatar(
                               logoUrl: _school?.logoUrl,
+                              tenantId: _school?.id,
                               size: 52,
                               radius: 14,
                             ),
@@ -315,22 +331,51 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 12),
-                        // Illustration éducative (carte blanche arrondie).
-                        // ⭐ 2026-12-11 — IMAGE ENTIÈRE (retour direction) :
-                        //    HelmIllustration adapte la zone au ratio naturel
-                        //    de l'asset (4:3) — avant : hauteur fixe 120 dp +
-                        //    BoxFit.cover → moitié du visuel rognée. La borne
-                        //    220 dp garde le formulaire utilisable : au-delà,
-                        //    la largeur s'ajuste, JAMAIS l'image rognée.
-                        const HelmIllustration(
-                          asset: 'assets/illustrations/hero_login.png',
-                          height: 150,
-                          maxHeight: 220,
-                          radius: 14,
-                          borderColor: Color(0x73F5B335),
-                          semanticLabel:
-                              'Illustration d\'élèves en formation sur Academia Helm',
+                        const SizedBox(height: 14),
+                        // ⭐ 2026-12-11 — ILLUSTRATION DÉDIÉE AU PORTAIL ACTIF
+                        //    (retour direction : « l'image illustrative doit
+                        //    correspondre au portail école / enseignant /
+                        //    parent, exactement comme les icônes de la page
+                        //    accéder à votre portail »). Mêmes avatars flat
+                        //    vector que les cartes portail, transition fondu +
+                        //    glissement à chaque bascule d'onglet.
+                        Center(
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 240),
+                            switchInCurve: Curves.easeOut,
+                            switchOutCurve: Curves.easeIn,
+                            transitionBuilder:
+                                (Widget child, Animation<double> animation) =>
+                                    FadeTransition(
+                              opacity: animation,
+                              child: SlideTransition(
+                                position: Tween<Offset>(
+                                  begin: const Offset(0, 0.05),
+                                  end: Offset.zero,
+                                ).animate(animation),
+                                child: child,
+                              ),
+                            ),
+                            child: PortalAvatar(
+                              key: ValueKey<PortalType>(_tab),
+                              asset: _tab.avatarAsset,
+                              size: 108,
+                              radius: 20,
+                              highlight: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Center(
+                          child: Text(
+                            'Portail ${_tab.title} — ${_tab.description}',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.78),
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
                       ],
                     ),

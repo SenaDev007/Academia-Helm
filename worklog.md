@@ -17168,3 +17168,69 @@ Stage Summary:
 - teacher_exams_screen.dart : 1 annotation corrigée — l'envoi de notes
   (bulk save, isAbsent + absenceType ABSENT/SICK) compile de nouveau.
 - APK 1.0.27+34 à reconstruire (le fix école de la session 245 est inclus).
+
+---
+Task ID: 247-parite-flux-public-ecole-login (mobile)
+Agent: main
+Date: 2026-12-12
+Task: Retour direction sur le flux public mobile (retours du promoteur sur
+l'APK 1.0.27+34) : (1) la liste des écoles doit défiler EN INTERNE (page
+fixe, ~7 écoles visibles, bouton Continuer TOUJOURS visible) ; (2) le clic
+sur une école doit diriger DIRECTEMENT vers le portail + école présélectionnée
+au retour ; (3) l'image illustrative du login doit correspondre au portail
+actif (école/enseignant/parent — comme les cartes « Accéder à votre portail ») ;
+(4) erreur « Une erreur est survenue. Veuillez réessayer. » malgré un
+identifiant correct ; (5) le glyphe Google n'est pas le logo officiel ;
+(6) le logo de l'école doit apparaître à gauche de son nom sur le login.
+
+Work Log:
+1. school_selection_screen.dart — refonte SCROLL INTERNE : zone FIXE en haut
+   (titre, illustration hero_schools bornée à 110 dp, recherche, compteur),
+   SEULE la liste défile (ListView.builder dans Expanded — ~7 écoles
+   visibles), CTA « Continuer — choisir le portail » + badge sécurité FIXES
+   en bas dans un pied dédié (plus jamais sous la liste). Navigation DIRECTE
+   au tap : _openSchoolDirectly() persiste l'école (SessionStore + branding)
+   et pousse /portal immédiatement ; au retour l'école est présélectionnée
+   (_restorePrevious via readSelectedSchool — inchangé).
+2. login_screen.dart — l'illustration de la carte héro est désormais l'avatar
+   DU PORTAIL ACTIF (avatar_portail_ecole/enseignant/parent.png via
+   PortalType.avatarAsset), même identité visuelle que les cartes portail ;
+   AnimatedSwitcher fondu+glissement à chaque bascule d'onglet + libellé
+   « Portail École — Gestion de l'établissement » etc.
+3. LOGO D'ÉCOLE RÉEL (tous les écrans du flux) : la liste publique renvoie
+   logoUrl=null (logos déplacés vers tenantIdentityProfile). Nouveau param
+   tenantId sur SchoolLogoAvatar → charge l'endpoint PUBLIC
+   GET /api/tenants/:id/logo (200 image/jpeg vérifié en prod) avec repli
+   placeholder. Appliqué à : login (héro 52 dp), bandeau portail (42 dp),
+   lignes de la liste (40 dp), sheet de recherche (40/48 dp).
+   FIX BRANDING : _loadTenantColors appelait /public/schools/by-subdomain
+   qui N'EXISTE PAS (404 systématique) → basculé sur l'endpoint public réel
+   /tenants/by-subdomain/:slug (couleurs dans schools.primaryColor /
+   schools.secondaryColor vérifiées en prod).
+4. auth_controller.dart — CAUSE RACINE de l'erreur générique : l'intercepteur
+   Dio laisse passer la DioException BRUTE (handler.next) et login() ne
+   captait que `on ApiException` → tout 401/403/timeout tombait dans le
+   catch(_) générique « Une erreur est survenue » même avec des identifiants
+   corrects (ex. 403 PORTAL_MISMATCH, réseau). Ajout d'un branchement
+   `on DioException` → ApiException.fromDio → le message PRÉCIS du serveur
+   s'affiche (« Email ou mot de passe incorrect. », « Connexion impossible »,
+   portail/tenant…), comportement aligné sur le web. Même fix sur
+   verifyTwoFactor(). Endpoint /auth/login testé en prod : 401 JSON
+   « Identifiants invalides… » conforme.
+5. otp_boxes.dart — VRAI LOGO GOOGLE OFFICIEL : remplacement de
+   l'approximation par arcs-trait par les 4 segments REMPLIS du G officiel
+   (rouge #EA4335, bleu #4285F4, jaune #FBBC05, vert #34A853), coordonnées
+   exactes du SVG de marque (viewBox 48×48) générées puis validées par rendu
+   pixel (scripts/gen_google_glyph.py → PNG conforme).
+6. Vérifications : scan_dart.py 205 fichiers OK, dart_integrity_check.py OK.
+   Version mobile 1.0.28+35 (APK à reconstruire).
+
+Stage Summary:
+- Flux public mobile aligné sur les retours direction : liste scrollable en
+  interne avec CTA toujours visible, clic école → portail directement,
+  école présélectionnée au retour, login avec illustration par portail,
+  vrais logos d'école, vraies erreurs de connexion explicites, logo Google
+  officiel.
+- Endpoints prod vérifiés : /public/schools/list (liste), /tenants/:id/logo
+  (logo 200 image/jpeg), /tenants/by-subdomain/:slug (couleurs tenant),
+  /auth/login (401 JSON message français).

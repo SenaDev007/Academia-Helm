@@ -400,7 +400,15 @@ class _SelectedSchoolBanner extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          SchoolLogoAvatar(logoUrl: school.logoUrl, size: 42, radius: 11),
+          // ⭐ 2026-12-11 — LOGO RÉEL de l'école sélectionnée (endpoint
+          //    public /tenants/:id/logo quand la liste ne fournit pas
+          //    logoUrl) — même mécanique que l'écran de login.
+          SchoolLogoAvatar(
+            logoUrl: school.logoUrl,
+            tenantId: school.id,
+            size: 42,
+            radius: 11,
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(

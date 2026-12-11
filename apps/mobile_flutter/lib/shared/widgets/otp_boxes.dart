@@ -197,8 +197,15 @@ class _OtpCodeBoxesState extends State<OtpCodeBoxes> {
   }
 }
 
-/// « G » multicolore du logo Google (dessiné en CustomPaint — aucune
-/// dépendance d'asset, même rendu que le bouton Google du web).
+/// ⭐ 2026-12-11 — VRAI LOGO GOOGLE OFFICIEL (retour direction : « le logo
+///    de Google que tu as mis sur le bouton Continuer avec Google, ce n'est
+///    pas le vrai logo officiel de Google »). L'ancienne version dessinait
+///    des ARCS trait approximation du G ; désormais les 4 SEGMENTS
+///    OFFICIELS (rouge #EA4335, bleu #4285F4, jaune #FBBC05, vert #34A853)
+///    sont tracés en paths REMPLIS — coordonnées exactes du SVG de marque
+///    Google (viewBox 48×48, vérifiées par rendu pixel), mises à l'échelle
+///    sur la taille du widget. Aucune dépendance d'asset, rendu identique
+///    au bouton Google du web.
 class GoogleGlyph extends StatelessWidget {
   const GoogleGlyph({super.key, this.size = 18});
 
@@ -216,33 +223,69 @@ class GoogleGlyph extends StatelessWidget {
 class _GoogleGlyphPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
+    // Viewbox officiel 48×48 → mise à l'échelle sur la taille du widget.
     final double s = size.width;
-    final Paint paint = Paint()..style = PaintingStyle.stroke;
-    final double stroke = s * 0.155;
-    paint.strokeWidth = stroke;
-    final double r = (s - stroke) / 2;
-    final Offset c = Offset(s / 2, s / 2);
-    final Rect arcRect = Rect.fromCircle(center: c, radius: r);
+    if (s <= 0) return;
+    final double scale = s / 48;
+    canvas.save();
+    canvas.scale(scale);
 
-    // Bleu (barre droite du G)
-    paint.color = const Color(0xFF4285F4);
-    canvas.drawArc(arcRect, -0.45, 1.35, false, paint);
-    // Vert (bas)
-    paint.color = const Color(0xFF34A853);
-    canvas.drawArc(arcRect, 1.0, 1.25, false, paint);
-    // Jaune (gauche bas)
-    paint.color = const Color(0xFFFBBC05);
-    canvas.drawArc(arcRect, 2.35, 0.85, false, paint);
-    // Rouge (haut gauche)
+    final Paint paint = Paint()..style = PaintingStyle.fill;
+
+    // Rouge — arc supérieur (de 24,9.5 autour du haut jusqu'à 2.56,13.22).
+    final Path red = Path()
+      ..moveTo(24, 9.5)
+      ..cubicTo(27.54, 9.5, 30.71, 10.72, 33.21, 13.1)
+      ..lineTo(40.06, 6.25)
+      ..cubicTo(35.9, 2.38, 30.47, 0, 24, 0)
+      ..cubicTo(14.62, 0, 6.51, 5.38, 2.56, 13.22)
+      ..lineTo(10.54, 19.41)
+      ..cubicTo(12.43, 13.72, 17.74, 9.5, 24, 9.5)
+      ..close();
     paint.color = const Color(0xFFEA4335);
-    canvas.drawArc(arcRect, 3.35, 0.62, false, paint);
-    // Barre horizontale bleue du G
+    canvas.drawPath(red, paint);
+
+    // Bleu — segment droit + barre horizontale du G.
+    final Path blue = Path()
+      ..moveTo(46.98, 24.55)
+      ..cubicTo(46.98, 22.98, 46.83, 21.46, 46.6, 20)
+      ..lineTo(24, 20)
+      ..lineTo(24, 29.02)
+      ..lineTo(36.94, 29.02)
+      ..cubicTo(36.36, 31.98, 34.68, 34.5, 32.16, 36.2)
+      ..lineTo(39.89, 42.2)
+      ..cubicTo(44.4, 38.02, 46.98, 31.84, 46.98, 24.55)
+      ..close();
     paint.color = const Color(0xFF4285F4);
-    canvas.drawLine(
-      Offset(c.dx + r * 0.12, c.dy),
-      Offset(c.dx + r, c.dy),
-      paint,
-    );
+    canvas.drawPath(blue, paint);
+
+    // Jaune — segment gauche.
+    final Path yellow = Path()
+      ..moveTo(10.53, 28.59)
+      ..cubicTo(10.05, 27.14, 9.77, 25.6, 9.77, 24)
+      ..cubicTo(9.77, 22.4, 10.04, 20.86, 10.53, 19.41)
+      ..lineTo(2.55, 13.22)
+      ..cubicTo(0.92, 16.46, 0, 20.12, 0, 24)
+      ..cubicTo(0, 27.88, 0.92, 31.54, 2.56, 34.78)
+      ..lineTo(10.53, 28.59)
+      ..close();
+    paint.color = const Color(0xFFFBBC05);
+    canvas.drawPath(yellow, paint);
+
+    // Vert — segment inférieur.
+    final Path green = Path()
+      ..moveTo(24, 48)
+      ..cubicTo(30.48, 48, 35.93, 45.87, 39.89, 42.19)
+      ..lineTo(32.16, 36.19)
+      ..cubicTo(30.01, 37.64, 27.24, 38.49, 24, 38.49)
+      ..cubicTo(17.74, 38.49, 12.43, 34.27, 10.53, 28.58)
+      ..lineTo(2.55, 34.77)
+      ..cubicTo(6.51, 42.62, 14.62, 48, 24, 48)
+      ..close();
+    paint.color = const Color(0xFF34A853);
+    canvas.drawPath(green, paint);
+
+    canvas.restore();
   }
 
   @override

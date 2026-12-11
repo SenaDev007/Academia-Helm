@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/constants/api_constants.dart';
 import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
 
@@ -304,20 +305,47 @@ class _ShimmerBoxState extends State<ShimmerBox> with SingleTickerProviderStateM
 
 /// Avatar d'école — logo distant, sinon pastille dégradée + icône
 /// Building (comme la liste d'écoles du portail web).
+///
+/// ⭐ 2026-12-11 — RÉCUPÉRATION RÉELLE DU LOGO (retour direction : « à
+///    gauche du nom de l'école, il faut que le logo de l'école soit
+///    récupéré »). La liste publique des écoles renvoie `logoUrl: null`
+///    (les logos ont été déplacés vers tenantIdentityProfile) ; quand
+///    [tenantId] est fourni, l'avatar charge l'endpoint PUBLIC
+///    `GET /api/tenants/:tenantId/logo` — image binaire (base64 servi par
+///    l'API) ou redirection 302 vers l'URL externe, que HttpClient suit
+///    automatiquement. En 404 (école sans logo) → placeholder dégradé.
+///    Priorité : [logoUrl] explicite → logo tenant → placeholder.
 class SchoolLogoAvatar extends StatelessWidget {
-  const SchoolLogoAvatar({super.key, this.logoUrl, this.size = 40, this.radius = 12});
+  const SchoolLogoAvatar({
+    super.key,
+    this.logoUrl,
+    this.tenantId,
+    this.size = 40,
+    this.radius = 12,
+  });
 
   final String? logoUrl;
+  final String? tenantId;
   final double size;
   final double radius;
 
+  /// URL effectivement chargée : logo explicite de la liste, sinon
+  /// endpoint public du logo tenant (identique à la fiche école web).
+  String? get _resolvedUrl {
+    if (logoUrl != null && logoUrl!.isNotEmpty) return logoUrl;
+    final String id = tenantId ?? '';
+    if (id.isNotEmpty) return ApiConstants.tenantLogoUrl(id);
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (logoUrl != null && logoUrl!.isNotEmpty) {
+    final String? url = _resolvedUrl;
+    if (url != null) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(radius),
         child: Image.network(
-          logoUrl!,
+          url,
           width: size,
           height: size,
           fit: BoxFit.cover,

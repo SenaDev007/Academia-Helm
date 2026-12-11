@@ -23,6 +23,17 @@ class ApiConstants {
   // ── Public (sans authentification) ──
   static const String publicSchoolsList = '/public/schools/list';
   static const String publicSchoolsListAbsolute = '$prodApiBase$apiPrefix$publicSchoolsList';
+
+  /// ⭐ 2026-12-11 — LOGO D'ÉCOLE (retour direction : « à gauche du nom de
+  ///    l'école, il faut que le logo de l'école soit récupéré »). La liste
+  ///    publique renvoie logoUrl=null ; le logo réel est servi par
+  ///    GET /api/tenants/:tenantId/logo (endpoint PUBLIC — image binaire ou
+  ///    redirection 302 vers l'URL externe, source tenantIdentityProfile).
+  ///    Utilisé par l'avatar des écrans sélection/portail/login.
+  static const String tenantLogoPath = '/tenants';
+  static String tenantLogoUrl(String tenantId) =>
+      '$prodApiBase$apiPrefix$tenantLogoPath/$tenantId/logo';
+
   static const String schoolBySubdomain = '/public/schools/by-subdomain';
   static const String govData = '/public/gov-data';
 

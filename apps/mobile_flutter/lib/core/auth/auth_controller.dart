@@ -177,6 +177,17 @@ class AuthController extends StateNotifier<AuthState> {
     } on ApiException catch (e) {
       state = state.copyWith(lastError: e.message, clearError: false);
       return LoginOutcome.failure;
+    } on DioException catch (e) {
+      // ⭐ FIX « Une erreur est survenue. Veuillez réessayer. » malgré un
+      //    identifiant correct (2026-12-11) : l'intercepteur Dio laisse
+      //    passer la DioException BRUTE (handler.next(err)) — elle échappait
+      //    au `on ApiException` et tombait dans le catch générique qui
+      //    masquait la vraie cause (401 identifiants, 403 portail/tenant,
+      //    réseau…). Conversion en ApiException → le message PRÉCIS du
+      //    serveur s'affiche, exactement comme sur la version web.
+      final ApiException api = ApiException.fromDio(e);
+      state = state.copyWith(lastError: api.message, clearError: false);
+      return LoginOutcome.failure;
     } catch (_) {
       state = state.copyWith(
         lastError: 'Une erreur est survenue. Veuillez réessayer.',
@@ -204,6 +215,11 @@ class AuthController extends StateNotifier<AuthState> {
       return LoginOutcome.success;
     } on ApiException catch (e) {
       state = state.copyWith(lastError: e.message);
+      return LoginOutcome.failure;
+    } on DioException catch (e) {
+      // Même fix que login() : la DioException brute masquait la cause réelle.
+      final ApiException api = ApiException.fromDio(e);
+      state = state.copyWith(lastError: api.message);
       return LoginOutcome.failure;
     }
   }

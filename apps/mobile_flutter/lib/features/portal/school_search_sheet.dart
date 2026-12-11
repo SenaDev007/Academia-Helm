@@ -424,7 +424,12 @@ class _SchoolSearchSheetState extends ConsumerState<SchoolSearchSheet> {
             ),
             child: Row(
               children: <Widget>[
-                SchoolLogoAvatar(logoUrl: _selected!.logoUrl, size: 48, radius: 12),
+                SchoolLogoAvatar(
+                    logoUrl: _selected!.logoUrl,
+                    tenantId: _selected!.id,
+                    size: 48,
+                    radius: 12,
+                  ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -499,7 +504,12 @@ class _SchoolSearchSheetState extends ConsumerState<SchoolSearchSheet> {
                 ),
                 child: Row(
                   children: <Widget>[
-                    SchoolLogoAvatar(logoUrl: school.logoUrl, size: 40, radius: 10),
+                    SchoolLogoAvatar(
+                        logoUrl: school.logoUrl,
+                        tenantId: school.id,
+                        size: 40,
+                        radius: 10,
+                      ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(

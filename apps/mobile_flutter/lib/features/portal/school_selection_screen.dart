@@ -176,11 +176,34 @@ class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
     context.push('/portal');
   }
 
+  /// ⭐ 2026-12-11 — NAVIGATION DIRECTE AU CLIC (retour direction : « lorsqu'on
+  ///    clique sur une école, il faut que ça dirige directement vers la page
+  ///    du portail — ce sera mieux »). Le tap sélectionne l'école, la
+  ///    persiste (SessionStore + branding) et enchaîne vers le choix du
+  ///    portail SANS passer par le bouton « Continuer ». L'école reste
+  ///    présélectionnée au retour (restore SessionStore).
+  Future<void> _openSchoolDirectly(PublicSchool school) async {
+    if (school.effectiveSlug.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text(
+            "Erreur : cette école n'a pas de slug configuré. Veuillez contacter le support."),
+      ));
+      return;
+    }
+    setState(() => _selected = school);
+    await ref.read(sessionStoreProvider).saveSelectedSchool(school);
+    ref.read(tenantBrandingProvider.notifier).state =
+        TenantBranding.fromSchool(school);
+    if (!mounted) return;
+    // push (et non go) : le retour depuis le portail ramène à la sélection,
+    // où l'école apparaîtra présélectionnée (restore SessionStore).
+    context.push('/portal');
+  }
+
   @override
   Widget build(BuildContext context) {
     final List<PublicSchool> results = _filtered;
     final double topInset = MediaQuery.of(context).padding.top;
-    final double bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
@@ -258,153 +281,210 @@ class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
                     ),
                   ),
                   // ── Contenu ──
+                  // ⭐ 2026-12-11 — MISE EN PAGE « SCROLL INTERNE » (retour
+                  //    direction) : AVANT, toute la page défilait dans une
+                  //    SingleChildScrollView et le bouton « Continuer »
+                  //    descendait SOUS la liste (invisible sans défiler).
+                  //    DÉSORMAIS : zone FIXE en haut (titre, illustration,
+                  //    recherche, compteur — toujours visibles), SEULE la
+                  //    liste des écoles défile (ListView.builder dans un
+                  //    Expanded — ~7 écoles visibles d'un coup), et le CTA
+                  //    « Continuer » + badge de sécurité sont FIXES en bas,
+                  //    accessibles quelle que soit la longueur de l'annuaire.
                   Expanded(
-                    child: SingleChildScrollView(
-                      padding: EdgeInsets.fromLTRB(16, 18, 16, 24 + bottomInset * 0.2),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          FadeSlideIn(
-                            horizontalOffset: const Offset(-10, 0),
+                    child: Column(
+                      children: <Widget>[
+                        // ── Zone FIXE : titre, illustration, recherche ──
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              FadeSlideIn(
+                                horizontalOffset: const Offset(-10, 0),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    const Text(
+                                      'Sélectionnez votre école',
+                                      style: TextStyle(
+                                        fontSize: 22,
+                                        height: 1.15,
+                                        fontWeight: FontWeight.w800,
+                                        color: HelmPalette.navySite,
+                                        letterSpacing: -0.3,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      'Étape 1 sur 2 — puis choisissez votre portail '
+                                      '(école, enseignant, parent ou public)',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color:
+                                            HelmPalette.graphite500.withValues(alpha: 0.9),
+                                        height: 1.35,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              // ── Illustration héro compacte (image entière,
+                              //    ratio naturel borné à 110 dp pour laisser
+                              //    la place à la liste) ──
+                              const FadeSlideIn(
+                                delay: Duration(milliseconds: 30),
+                                child: HelmIllustration(
+                                  asset: 'assets/illustrations/hero_schools.png',
+                                  height: 110,
+                                  maxHeight: 110,
+                                  radius: 16,
+                                  semanticLabel:
+                                      'Illustration d\'un campus scolaire Academia Helm',
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              // ── Champ de recherche ──
+                              FadeSlideIn(
+                                delay: const Duration(milliseconds: 60),
+                                child: TextField(
+                                  controller: _controller,
+                                  focusNode: _focus,
+                                  onChanged: _onSearchChanged,
+                                  decoration: InputDecoration(
+                                    hintText: 'Rechercher un établissement...',
+                                    hintStyle: const TextStyle(
+                                        fontSize: 13.5,
+                                        color: HelmPalette.graphite500),
+                                    prefixIcon: const Icon(Icons.search,
+                                        color: HelmPalette.navySite, size: 20),
+                                    suffixIcon: _loading
+                                        ? const Padding(
+                                            padding: EdgeInsets.all(12),
+                                            child: SizedBox(
+                                              width: 16,
+                                              height: 16,
+                                              child: CircularProgressIndicator(
+                                                  strokeWidth: 2),
+                                            ),
+                                          )
+                                        : (_controller.text.isNotEmpty
+                                            ? IconButton(
+                                                icon: const Icon(Icons.clear,
+                                                    size: 17),
+                                                color: HelmPalette.graphite500,
+                                                onPressed: () {
+                                                  _controller.clear();
+                                                  setState(() {});
+                                                },
+                                              )
+                                            : null),
+                                    filled: true,
+                                    fillColor: Colors.white.withValues(alpha: 0.85),
+                                    contentPadding:
+                                        const EdgeInsets.symmetric(vertical: 12),
+                                    enabledBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                      borderSide: BorderSide(
+                                        color: HelmPalette.navySite
+                                            .withValues(alpha: 0.16),
+                                        width: 1.6,
+                                      ),
+                                    ),
+                                    focusedBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                      borderSide: const BorderSide(
+                                        color: HelmPalette.navySite,
+                                        width: 1.8,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              // ── Compteur ──
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 4),
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    _loading
+                                        ? (_statusMessage ?? 'Chargement…')
+                                        : (hasQuery
+                                            ? '${results.length} résultat${results.length > 1 ? 's' : ''}'
+                                            : '${results.length} établissement${results.length > 1 ? 's' : ''}'),
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: HelmPalette.navySite,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        // ── LISTE SCROLLABLE EN INTERNE (seule zone qui
+                        //    défile — ~7 écoles visibles d'un coup) ──
+                        Expanded(
+                          child: _buildBody(results),
+                        ),
+                        // ── Pied FIXE : école sélectionnée + CTA + badge ──
+                        if (_selected != null)
+                          Container(
+                            margin: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color:
+                                    HelmPalette.navySite.withValues(alpha: 0.14),
+                              ),
+                              boxShadow: <BoxShadow>[
+                                BoxShadow(
+                                  color:
+                                      HelmPalette.navySite.withValues(alpha: 0.07),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
+                            ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: <Widget>[
-                                const Text(
-                                  'Sélectionnez votre école',
-                                  style: TextStyle(
-                                    fontSize: 22,
-                                    height: 1.15,
-                                    fontWeight: FontWeight.w800,
-                                    color: HelmPalette.navySite,
-                                    letterSpacing: -0.3,
-                                  ),
+                                Row(
+                                  children: <Widget>[
+                                    const Icon(Icons.check_circle,
+                                        color: Color(0xFF059669), size: 16),
+                                    const SizedBox(width: 7),
+                                    Expanded(
+                                      child: Text(
+                                        'École sélectionnée : ${_selected!.name}',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF047857),
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(height: 5),
-                                Text(
-                                  'Étape 1 sur 2 — puis choisissez votre portail '
-                                  '(école, enseignant, parent ou public)',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color:
-                                        HelmPalette.graphite500.withValues(alpha: 0.9),
-                                    height: 1.35,
-                                  ),
+                                const SizedBox(height: 8),
+                                GradientButton(
+                                  label: 'Continuer — choisir le portail',
+                                  icon: Icons.arrow_forward,
+                                  onPressed: _continue,
+                                  height: 46,
                                 ),
                               ],
                             ),
                           ),
-                          const SizedBox(height: 14),
-                          // ── Illustration héro professionnelle ──
-                          // Campus éducatif flat vector (palette navy/or),
-                          // coins arrondis généreux + flottement doux
-                          // (motion design de marque).
-                          // ⭐ 2026-12-11 — IMAGE ENTIÈRE (retour direction) :
-                          //    HelmIllustration adapte la zone au ratio
-                          //    naturel de l'asset (4:3) — avant : hauteur
-                          //    fixe 150 dp + BoxFit.cover → haut et bas de
-                          //    l'illustration coupés.
-                          const FadeSlideIn(
-                            delay: Duration(milliseconds: 30),
-                            child: HelmIllustration(
-                              asset: 'assets/illustrations/hero_schools.png',
-                              height: 150,
-                              radius: 20,
-                              semanticLabel:
-                                  'Illustration d\'un campus scolaire Academia Helm',
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          // ── Champ de recherche ──
-                          FadeSlideIn(
-                            delay: const Duration(milliseconds: 60),
-                            child: TextField(
-                              controller: _controller,
-                              focusNode: _focus,
-                              onChanged: _onSearchChanged,
-                              decoration: InputDecoration(
-                                hintText: 'Rechercher un établissement...',
-                                hintStyle: const TextStyle(
-                                    fontSize: 13.5,
-                                    color: HelmPalette.graphite500),
-                                prefixIcon: const Icon(Icons.search,
-                                    color: HelmPalette.navySite, size: 20),
-                                suffixIcon: _loading
-                                    ? const Padding(
-                                        padding: EdgeInsets.all(12),
-                                        child: SizedBox(
-                                          width: 16,
-                                          height: 16,
-                                          child: CircularProgressIndicator(
-                                              strokeWidth: 2),
-                                        ),
-                                      )
-                                    : (_controller.text.isNotEmpty
-                                        ? IconButton(
-                                            icon: const Icon(Icons.clear,
-                                                size: 17),
-                                            color: HelmPalette.graphite500,
-                                            onPressed: () {
-                                              _controller.clear();
-                                              setState(() {});
-                                            },
-                                          )
-                                        : null),
-                                filled: true,
-                                fillColor: Colors.white.withValues(alpha: 0.85),
-                                contentPadding:
-                                    const EdgeInsets.symmetric(vertical: 12),
-                                enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  borderSide: BorderSide(
-                                    color: HelmPalette.navySite
-                                        .withValues(alpha: 0.16),
-                                    width: 1.6,
-                                  ),
-                                ),
-                                focusedBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  borderSide: const BorderSide(
-                                    color: HelmPalette.navySite,
-                                    width: 1.8,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          // ── Compteur ──
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                _loading
-                                    ? (_statusMessage ?? 'Chargement…')
-                                    : (hasQuery
-                                        ? '${results.length} résultat${results.length > 1 ? 's' : ''}'
-                                        : '${results.length} établissement${results.length > 1 ? 's' : ''}'),
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: HelmPalette.navySite,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          // ── Liste / états / sélection ──
-                          _buildBody(results),
-                          // ── CTA de confirmation ──
-                          if (_selected != null) ...<Widget>[
-                            const SizedBox(height: 6),
-                            GradientButton(
-                              label: 'Continuer — choisir le portail',
-                              icon: Icons.arrow_forward,
-                              onPressed: _continue,
-                            ),
-                          ],
-                          const SizedBox(height: 18),
-                          Center(
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                          child: Center(
                             child: Container(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 12, vertical: 8),
@@ -433,8 +513,8 @@ class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
                               ),
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -485,115 +565,104 @@ class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
         ),
       );
     }
-    return Column(
-      children: <Widget>[
-        ...results.map((PublicSchool school) {
-          final bool isSelected = _selected?.id == school.id && school.id.isNotEmpty;
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: FadeSlideIn(
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () => setState(() => _selected = school),
-                  child: Ink(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
+    // ⭐ 2026-12-11 — LISTE INTERNEMENT SCROLLABLE (retour direction) :
+    //    ListView.builder dans l'Expanded — la page ne défile PAS, seule
+    //    la liste défile quand l'annuaire dépasse ~7 écoles visibles.
+    //    ⭐ NAVIGATION DIRECTE : le tap sur une école ouvre immédiatement
+    //    le choix du portail (_openSchoolDirectly).
+    //    ⭐ LOGO RÉEL : SchoolLogoAvatar résout /tenants/:id/logo.
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+      itemCount: results.length,
+      itemBuilder: (BuildContext context, int index) {
+        final PublicSchool school = results[index];
+        final bool isSelected =
+            _selected?.id == school.id && school.id.isNotEmpty;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: FadeSlideIn(
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => _openSchoolDirectly(school),
+                child: Ink(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? const Color(0xFFF0F6FF)
+                        : Colors.white.withValues(alpha: 0.9),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
                       color: isSelected
-                          ? const Color(0xFFF0F6FF)
-                          : Colors.white.withValues(alpha: 0.9),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: isSelected
-                            ? HelmPalette.navySite
-                            : HelmPalette.borderLight,
-                        width: isSelected ? 1.6 : 1,
+                          ? HelmPalette.navySite
+                          : HelmPalette.borderLight,
+                      width: isSelected ? 1.6 : 1,
+                    ),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      SchoolLogoAvatar(
+                          logoUrl: school.logoUrl,
+                          tenantId: school.id,
+                          size: 40,
+                          radius: 10),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              school.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: HelmPalette.navySite,
+                                height: 1.2,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              <String>[
+                                if (school.city != null &&
+                                    school.city!.isNotEmpty) school.city!,
+                                if (school.typeLabel.isNotEmpty)
+                                  school.typeLabel,
+                                if (school.country != null &&
+                                    school.country!.isNotEmpty &&
+                                    school.country!.toLowerCase() != 'benin')
+                                  school.country!,
+                              ].join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: HelmPalette.graphite500,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    child: Row(
-                      children: <Widget>[
-                        SchoolLogoAvatar(
-                            logoUrl: school.logoUrl, size: 40, radius: 10),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                school.name,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: HelmPalette.navySite,
-                                  height: 1.2,
-                                ),
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                <String>[
-                                  if (school.city != null &&
-                                      school.city!.isNotEmpty) school.city!,
-                                  if (school.typeLabel.isNotEmpty)
-                                    school.typeLabel,
-                                  if (school.country != null &&
-                                      school.country!.isNotEmpty &&
-                                      school.country!.toLowerCase() != 'benin')
-                                    school.country!,
-                                ].join(' · '),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: HelmPalette.graphite500,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Icon(
-                          isSelected
-                              ? Icons.check_circle
-                              : Icons.radio_button_unchecked,
-                          size: 20,
-                          color: isSelected
-                              ? const Color(0xFF059669)
-                              : HelmPalette.borderInput,
-                        ),
-                      ],
-                    ),
+                      const SizedBox(width: 6),
+                      Icon(
+                        isSelected
+                            ? Icons.check_circle
+                            : Icons.radio_button_unchecked,
+                        size: 20,
+                        color: isSelected
+                            ? const Color(0xFF059669)
+                            : HelmPalette.borderInput,
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-          );
-        }),
-        if (_selected != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Row(
-              children: <Widget>[
-                const Icon(Icons.check_circle,
-                    color: Color(0xFF059669), size: 16),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text(
-                    'École sélectionnée : ${_selected!.name}',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF047857),
-                    ),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
           ),
-      ],
+        );
+      },
     );
   }
 }

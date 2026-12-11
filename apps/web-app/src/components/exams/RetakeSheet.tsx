@@ -781,11 +781,13 @@ export default function RetakeSheet({
                           title={T.detailPresence}
                           className={cn(
                             'px-2 py-1 rounded text-xs font-bold transition inline-flex items-center justify-center',
-                            isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-amber-100',
+                            isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-slate-700 hover:bg-amber-100',
                             !canEdit && 'opacity-40 cursor-not-allowed',
                           )}
                         >
-                          <Settings2 className="w-3.5 h-3.5" />
+                          {/* ⭐ 2026-12-11 — engrenage BIEN VISIBLE (retour promoteur) :
+                              trait épais + ardoise foncée, même boîte que P/A/M. */}
+                          <Settings2 className="w-4 h-4" strokeWidth={2.75} />
                         </button>
                         {isMixed && (
                           <span className="text-[9px] font-bold text-amber-600 ml-0.5" title={T.mixed}>⚠</span>

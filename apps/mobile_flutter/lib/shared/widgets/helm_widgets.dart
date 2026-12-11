@@ -186,16 +186,26 @@ class GradientButton extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
                         if (icon != null) ...<Widget>[
-                          Icon(icon, size: 18, color: foregroundColor),
-                          const SizedBox(width: 8),
+                          Icon(icon, size: 16, color: foregroundColor),
+                          const SizedBox(width: 6),
                         ],
-                        Text(
-                          label,
-                          style: TextStyle(
-                            color: foregroundColor,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 14.5,
-                            letterSpacing: 0.1,
+                        // ⭐ 2026-12-11 — libellé TOUJOURS lisible : Flexible +
+                        // maxLines 1 + ellipsis. Avant, un libellé long
+                        // (« Valider le rattrapage », « Valider la saisie »)
+                        // débordait d'un bouton demi-largeur et était rogné
+                        // des DEUX côtés (Row centré) → bouton apparemment
+                        // sans libellé (retour promoteur).
+                        Flexible(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: foregroundColor,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
+                              letterSpacing: 0.1,
+                            ),
                           ),
                         ),
                       ],

@@ -1525,13 +1525,20 @@ export function GradingSheet({
                                       >
                                         {allPresent ? 'P' : allSick ? 'M' : allAbsent ? 'A' : (sortedSubjects.length - absentSubjects.length) + '/' + sortedSubjects.length}
                                       </span>
+                                      {/* ⭐ 2026-12-11 — bouton « détail présence » RENDU
+                                          VISIBLE (retour promoteur : avant, engrenage
+                                          nu 12px gris sans boîte — impossible de
+                                          savoir qu'un bouton était là) : cercle
+                                          bordé, MÊME hauteur que le badge d'état,
+                                          engrenage foncé bien net. */}
                                       <button
                                         onClick={() => setPresenceModalStudent(row)}
                                         disabled={!canEdit}
-                                        className="p-0.5 rounded hover:bg-amber-200 disabled:opacity-40 disabled:cursor-not-allowed"
-                                        title={isEN ? 'Attendance details' : 'Détails de présence'}
+                                        className="inline-flex items-center justify-center w-6 h-6 rounded-full border border-slate-300 bg-white text-slate-600 hover:bg-amber-100 hover:border-amber-300 disabled:opacity-40 disabled:cursor-not-allowed"
+                                        title={isEN ? 'Attendance details (per subject)' : 'Détails de présence par matière'}
+                                        aria-label={isEN ? 'Attendance details' : 'Détails de présence'}
                                       >
-                                        <Settings className="w-3 h-3 text-slate-500" />
+                                        <Settings className="w-3.5 h-3.5" strokeWidth={2.5} />
                                       </button>
                                     </div>
                                   );
@@ -1756,11 +1763,14 @@ export function GradingSheet({
                                       title={isEN ? 'Detail attendance by subject' : 'Détailler la présence par matière'}
                                       className={cn(
                                         'px-2 py-1 rounded text-xs font-bold transition inline-flex items-center justify-center',
-                                        isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-amber-100',
+                                        isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-slate-700 hover:bg-amber-100',
                                         !canEdit && 'opacity-40 cursor-not-allowed'
                                       )}
                                     >
-                                      <Settings2 className="w-3.5 h-3.5" />
+                                      {/* ⭐ 2026-12-11 — engrenage BIEN VISIBLE (retour promoteur :
+                                          avant, trait fin gris-sur-gris → bouton invisible) :
+                                          plus grand, trait épais, ardoise foncée. */}
+                                      <Settings2 className="w-4 h-4" strokeWidth={2.75} />
                                     </button>
                                     {isMixed && (
                                       <span className="text-[9px] font-bold text-amber-600 ml-0.5" title={isEN ? 'Mixed attendance' : 'Présence mixte'}>⚠</span>
@@ -2049,11 +2059,14 @@ export function GradingSheet({
                                       title={isEN ? 'Detail attendance by subject' : 'Détailler la présence par matière'}
                                       className={cn(
                                         'px-2 py-1 rounded text-xs font-bold transition inline-flex items-center justify-center',
-                                        isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-amber-100',
+                                        isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-slate-700 hover:bg-amber-100',
                                         !canEdit && 'opacity-40 cursor-not-allowed'
                                       )}
                                     >
-                                      <Settings2 className="w-3.5 h-3.5" />
+                                      {/* ⭐ 2026-12-11 — engrenage BIEN VISIBLE (retour promoteur :
+                                          avant, trait fin gris-sur-gris → bouton invisible) :
+                                          plus grand, trait épais, ardoise foncée. */}
+                                      <Settings2 className="w-4 h-4" strokeWidth={2.75} />
                                     </button>
                                     {isMixed && (
                                       <span className="text-[9px] font-bold text-amber-600 ml-0.5" title="Présence mixte">⚠</span>

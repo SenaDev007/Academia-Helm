@@ -495,9 +495,14 @@ class ExamPresenceButtonGroup extends StatelessWidget {
                 border: Border.all(color: const Color(0xFFE2E8F0)),
               ),
               child: const Icon(
-                Icons.tune,
-                size: 15,
-                color: HelmPalette.graphite700,
+                // ⭐ 2026-12-11 — icône ⚙ ENGRENAGE bien visible (retour
+                // promoteur : « aucun indicatif sur le bouton, on ne sait même
+                // pas si un bouton est là ») : Icons.tune (curseurs fins,
+                // gris pâle) → Icons.settings, plus grand et plus foncé,
+                // MÊME boîte que P/A/M (34×32).
+                Icons.settings_outlined,
+                size: 17,
+                color: HelmPalette.navy900,
               ),
             ),
           ),

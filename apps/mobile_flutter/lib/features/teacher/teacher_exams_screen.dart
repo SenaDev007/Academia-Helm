@@ -1714,15 +1714,28 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
               // ⭐ 2026-12-11 — crayon « Corriger la fiche élève » (parité web
               //    StudentNameCell) : correction nom/sexe/téléphone parent
               //    depuis la fiche de saisie, même en lecture seule.
+              //    ⭐ Même style encadré que le bouton ⚙ à sa droite (lisibilité).
               Tooltip(
-                message: 'Corriger la fiche (nom, sexe, téléphone parent)',
+                message: widget.isEnglishTrack
+                    ? 'Correct pupil record (name, sex, parent phone)'
+                    : 'Corriger la fiche (nom, sexe, téléphone parent)',
                 child: InkWell(
                   onTap: widget.onEditRecord,
-                  borderRadius: BorderRadius.circular(HelmRadius.chip),
-                  child: const Padding(
-                    padding: EdgeInsets.all(4),
-                    child: Icon(Icons.edit_outlined,
-                        size: 15, color: HelmPalette.graphite500),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    width: 34,
+                    height: 32,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: const Icon(
+                      Icons.edit_outlined,
+                      size: 16,
+                      color: HelmPalette.graphite700,
+                    ),
                   ),
                 ),
               ),
@@ -1730,15 +1743,31 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
               //    (parité web PresenceModal) : statut par matière, compteurs
               //    et actions globales dans un dialogue paysage — le même
               //    bouton que la colonne Présence du web.
+              //    ⭐ Retour promoteur : avant, icône `tune` NUE (15px, gris
+              //    pâle, sans boîte) — impossible de savoir qu'un bouton était
+              //    là. Désormais MÊME style que le groupe école [P][A][M][⚙]
+              //    (ExamPresenceButtonGroup) : boîte slate + engrenage foncé.
               Tooltip(
-                message: 'Détailler la présence par matière',
+                message: widget.isEnglishTrack
+                    ? 'Detail attendance by subject'
+                    : 'Détailler la présence par matière',
                 child: InkWell(
                   onTap: _openPresenceBySubject,
-                  borderRadius: BorderRadius.circular(HelmRadius.chip),
-                  child: const Padding(
-                    padding: EdgeInsets.all(4),
-                    child: Icon(Icons.tune,
-                        size: 15, color: HelmPalette.graphite500),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    width: 34,
+                    height: 32,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: const Icon(
+                      Icons.settings_outlined,
+                      size: 17,
+                      color: HelmPalette.navy900,
+                    ),
                   ),
                 ),
               ),

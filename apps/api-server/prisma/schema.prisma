@@ -2747,6 +2747,54 @@ model Grade {
   @@map("grades")
 }
 
+// ⭐ 2026-12-12 — Rattrapage absence/maladie (demande promoteur, module
+//    Examens) : notes de rattrapage saisies dans le NOUVEL onglet
+//    « Rattrapage » (juste après Déverrouillage, web + mobile). Une ligne par
+//    (évaluation originale × élève) pour les seuls élèves marqués ABSENT/SICK
+//    en session normale. Le stockage séparé préserve la trace de l'absence
+//    initiale ; à la VALIDATION du rattrapage (action enseignant directe,
+//    sans demande de déverrouillage), la note est REPORTÉE dans le Grade
+//    ORIGINAL (score renseigné, isAbsent=false, absenceType=null) → les
+//    onglets Registre / Bulletins / Récap / Conseils / Promotion se mettent à
+//    jour automatiquement (ils relisent la table grades en direct). Après
+//    validation : fiche verrouillée — SEULE l'ADMINISTRATION peut modifier
+//    (permission exams.validate), via /retakes/evaluation/:id/admin-update.
+model EvaluationRetake {
+  id                  String    @id @default(uuid())
+  tenantId            String
+  academicYearId      String
+  evaluationId        String
+  studentId           String
+  classId             String?
+  subjectId           String?
+  score               Float?
+  maxScore            Float     @default(20.0)
+  // ⭐ Primaire : composantes CM /18 + CP /2 (mêmes champs que la saisie
+  //    normale ; cm+cp = score total stocké dans score).
+  cm                  Float?
+  cp                  Float?
+  // ⭐ Maternelle : TS / S / PS.
+  qualitativeCode     String?
+  // ⭐ L'élève peut aussi être marqué ABSENT/SICK au rattrapage lui-même →
+  //    le Grade original reste alors en absence (trace conservée).
+  isAbsent            Boolean   @default(false)
+  absenceType         String?
+  // ⭐ Absence constatée en session NORMALE (motif d'éligibilité).
+  originalAbsenceType String?
+  comment             String?
+  status              String    @default("DRAFT")
+  validatedById       String?
+  validatedAt         DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@unique([tenantId, evaluationId, studentId], name: "tenantId_evaluationId_studentId_retake")
+  @@index([tenantId, academicYearId])
+  @@index([evaluationId])
+  @@index([studentId])
+  @@map("evaluation_retakes")
+}
+
 model Quarter {
   id                     String                  @id @default(uuid())
   tenantId               String

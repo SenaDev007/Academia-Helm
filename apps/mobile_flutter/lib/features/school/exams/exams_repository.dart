@@ -194,6 +194,87 @@ class GradeRow {
   }
 }
 
+/// ⭐ 2026-12-12 — RATTRAPAGE absence/maladie (nouvel onglet après
+/// Déverrouillage) : élève éligible (marqué ABSENT/SICK en session normale)
+/// + note de rattrapage éventuelle. Adaptation niveau : score (secondaire /
+/// EN), cm+cp (primaire), qualitativeCode TS/S/PS (maternelle).
+class RetakeRow {
+  final String studentId;
+  final String studentName;
+  final String? matricule;
+  /// Absence constatée en session NORMALE (motif d'éligibilité) — 'ABSENT'|'SICK'.
+  final String absenceType;
+  final num? score;
+  final num? cm;
+  final num? cp;
+  final String? qualitativeCode;
+  /// Encore absent/malade AU rattrapage lui-même (le Grade original reste
+  /// alors en absence — trace conservée).
+  final bool retakeAbsent;
+  final String? retakeAbsenceType;
+  /// null = aucune note de rattrapage enregistrée · 'DRAFT' · 'VALIDATED'.
+  final String? status;
+
+  const RetakeRow({
+    required this.studentId,
+    required this.studentName,
+    this.matricule,
+    required this.absenceType,
+    this.score,
+    this.cm,
+    this.cp,
+    this.qualitativeCode,
+    this.retakeAbsent = false,
+    this.retakeAbsenceType,
+    this.status,
+  });
+
+  factory RetakeRow.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> retake =
+        json['retake'] is Map<String, dynamic> ? json['retake'] as Map<String, dynamic> : const {};
+    return RetakeRow(
+      studentId: _s(json['studentId']) ?? '',
+      studentName: _s(json['studentName']) ?? 'Élève',
+      matricule: _s(json['matricule']),
+      absenceType: _s(json['absenceType']) ?? 'ABSENT',
+      score: retake['score'] == null ? null : _n(retake['score']),
+      cm: retake['cm'] == null ? null : _n(retake['cm']),
+      cp: retake['cp'] == null ? null : _n(retake['cp']),
+      qualitativeCode: _s(retake['qualitativeCode']),
+      retakeAbsent: retake['isAbsent'] == true,
+      retakeAbsenceType: _s(retake['absenceType']),
+      status: _s(retake['status']),
+    );
+  }
+}
+
+/// Fiche de rattrapage d'une évaluation (retour GET …/retakes/evaluations).
+class RetakeSheetData {
+  final String evaluationId;
+  final num maxScore;
+  final List<RetakeRow> rows;
+
+  const RetakeSheetData({
+    required this.evaluationId,
+    required this.maxScore,
+    required this.rows,
+  });
+
+  factory RetakeSheetData.fromJson(String evaluationId, Map<String, dynamic> json) {
+    final List<Map<String, dynamic>> raw =
+        json['rows'] is List ? (json['rows'] as List).whereType<Map<String, dynamic>>().toList() : const [];
+    return RetakeSheetData(
+      evaluationId: _s(json['evaluationId']) ?? evaluationId,
+      maxScore: _n(json['maxScore'] ?? 20),
+      rows: raw.map(RetakeRow.fromJson).toList(),
+    );
+  }
+
+  bool get hasRetakes => rows.any((RetakeRow r) => r.status != null);
+  bool get allValidated =>
+      hasRetakes && rows.where((RetakeRow r) => r.status != null).every((RetakeRow r) => r.status == 'VALIDATED');
+}
+
 /// Workflow des bulletins d'une classe (miroir workflow-status backend).
 class BulletinWorkflow {
   final String classId;
@@ -594,6 +675,86 @@ class ExamsRepository {
   Future<bool> cancelEvaluation(String id, String reason) => _action(
       () => _dio.post<dynamic>('/institutional-exams/evaluations/$id/cancel',
           data: <String, dynamic>{'reason': reason}));
+
+  // ── ⭐ 2026-12-12 — RATTRAPAGE absence/maladie (onglet après Déverrouillage) ──
+  // Le rattrapage est une action OFFICIELLE nécessitant le serveur (à la
+  // validation, la note est REPORTÉE dans le Grade original → registre /
+  // bulletins auto) → pas de fallback offline, messages d'erreur honnêtes.
+  /// Fiches de rattrapage pour N évaluations — SEULS les élèves marqués
+  /// ABSENT/SICK en session normale. null = échec API (erreur explicite).
+  Future<Map<String, RetakeSheetData>?> retakeSheets(List<String> evaluationIds) async {
+    if (evaluationIds.isEmpty) return const <String, RetakeSheetData>{};
+    final dynamic data = await _getRaw('/institutional-exams/retakes/evaluations',
+        query: <String, dynamic>{'ids': evaluationIds.join(',')});
+    if (data == null || data is! Map<String, dynamic>) return null;
+    final Map<String, RetakeSheetData> out = <String, RetakeSheetData>{};
+    data.forEach((String key, dynamic value) {
+      if (value is Map<String, dynamic>) {
+        out[key] = RetakeSheetData.fromJson(key, value);
+      }
+    });
+    return out;
+  }
+
+  /// Comptes d'élèves éligibles (ABSENT/SICK) par évaluation — badges.
+  Future<Map<String, int>?> retakeEligibleCounts(List<String> evaluationIds) async {
+    if (evaluationIds.isEmpty) return const <String, int>{};
+    final dynamic data = await _getRaw('/institutional-exams/retakes/eligible-counts',
+        query: <String, dynamic>{'ids': evaluationIds.join(',')});
+    if (data == null || data is! Map<String, dynamic>) return null;
+    final Map<String, int> out = <String, int>{};
+    data.forEach((String key, dynamic value) {
+      if (value is num) out[key] = value.toInt();
+    });
+    return out;
+  }
+
+  /// Saisie enseignant DRAFT (corps = tableau brut, même règle que saveGrades).
+  Future<bool> saveRetakes(String evaluationId, List<Map<String, dynamic>> retakes) async {
+    try {
+      await _dio.post<dynamic>(
+        '/institutional-exams/retakes/evaluation/$evaluationId/bulk',
+        data: retakes,
+      ).timeout(const Duration(seconds: 30));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// ⭐ VALIDATION ENSEIGNANTE DIRECTE — AUCUNE demande de déverrouillage :
+  /// la séance de rattrapage est finie, on valide, la fiche se verrouille et
+  /// la note se reporte automatiquement dans le registre / les bulletins.
+  /// Retourne le message d'erreur EXACT du backend (null = succès).
+  Future<String?> validateRetakes(String evaluationId) async {
+    try {
+      await _dio.patch<dynamic>(
+        '/institutional-exams/retakes/evaluation/$evaluationId/validate',
+        data: const <String, dynamic>{},
+      ).timeout(const Duration(seconds: 30));
+      return null;
+    } on DioException catch (e) {
+      return _unlockErrorMessage(e, fallback: 'Validation impossible — vérifiez la connexion puis réessayez.');
+    } catch (_) {
+      return 'Validation impossible — vérifiez la connexion puis réessayez.';
+    }
+  }
+
+  /// Modification APRÈS validation — ADMINISTRATION SEULE (exams.validate) :
+  /// réapplique immédiatement au Grade original (registre/bulletins).
+  Future<String?> adminUpdateRetakes(String evaluationId, List<Map<String, dynamic>> retakes) async {
+    try {
+      await _dio.patch<dynamic>(
+        '/institutional-exams/retakes/evaluation/$evaluationId/admin-update',
+        data: retakes,
+      ).timeout(const Duration(seconds: 30));
+      return null;
+    } on DioException catch (e) {
+      return _unlockErrorMessage(e, fallback: 'Modification impossible — réservée à l\u2019administration.');
+    } catch (_) {
+      return 'Modification impossible — réservée à l\u2019administration.';
+    }
+  }
 
   /// Création d'évaluation (miroir du modal web).
   Future<bool> createEvaluation(Map<String, dynamic> body) =>

@@ -8,6 +8,8 @@ import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import '../../shared/widgets/presence_by_subject_dialog.dart';
 import '../../shared/widgets/student_record_edit_dialog.dart';
+// ⭐ 2026-12-12 — mode Rattrapage : modèles partagés avec le module école
+import '../school/exams/exams_repository.dart' show RetakeRow, RetakeSheetData;
 import 'teacher_repository.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -41,6 +43,21 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
   bool _loading = true;
   String? _error;
   List<TeacherExamEvaluation> _evaluations = const <TeacherExamEvaluation>[];
+
+  /// ⭐ 2026-12-12 — MODE RATTRAPAGE (absence/maladie) : bascule en tête de
+  /// l'écran (miroir de l'onglet Rattrapage web + module école). En mode
+  /// rattrapage, la fiche n'affiche QUE les élèves marqués ABSENT/SICK en
+  /// session normale, enregistre via /retakes/…/bulk et VALIDE SANS demande
+  /// de déverrouillage (verrouillage ensuite — administration seule).
+  bool _retakeMode = false;
+
+  void _toggleRetakeMode() {
+    setState(() {
+      _retakeMode = !_retakeMode;
+      _selectedClass = null;
+      _selectedSession = null;
+    });
+  }
 
   /// Navigation 3 niveaux (miroir web) : classe → session → fiche de saisie.
   _ClassCard? _selectedClass;
@@ -168,11 +185,14 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
         onChanged: _load,
         // ⭐ Piste du profil serveur — miroir `language={currentTrack}` web.
         isEnglishTrack: _isEnglishTrack,
+        // ⭐ 2026-12-12 — mode Rattrapage (élèves ABSENT/SICK uniquement).
+        retakeMode: _retakeMode,
       );
     } else if (_selectedClass != null) {
       body = _ClassGroupsView(
         card: _selectedClass!,
         isEnglishTrack: _isEnglishTrack,
+        retakeMode: _retakeMode,
         onBack: () => setState(() => _selectedClass = null),
         onOpenSession: (_SessionGroup g) =>
             setState(() => _selectedSession = g),
@@ -182,6 +202,8 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
         loading: _loading,
         error: _error,
         cards: _classCards,
+        retakeMode: _retakeMode,
+        onToggleRetakeMode: _toggleRetakeMode,
         onRetry: _load,
         onOpen: (_ClassCard c) => setState(() => _selectedClass = c),
       );
@@ -193,7 +215,7 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
       transitionBuilder: HelmMotion.switcherTransition,
       child: KeyedSubtree(
         key: ValueKey<String>(
-            'exams|${_selectedClass?.classId ?? ''}|${_selectedSession?.classId ?? ''}|${_selectedSession?.evaluationTypeId ?? ''}'),
+            'exams|${_retakeMode ? 'retake' : 'normal'}|${_selectedClass?.classId ?? ''}|${_selectedSession?.classId ?? ''}|${_selectedSession?.evaluationTypeId ?? ''}'),
         child: body,
       ),
     );
@@ -203,6 +225,55 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
 // ─────────────────────────────────────────────────────────────────────────────
 // Modèles de navigation
 // ─────────────────────────────────────────────────────────────────────────────
+
+/// ⭐ 2026-12-12 — segment de la bascule « Notes normales | Rattrapage ».
+class _ModeSegment extends StatelessWidget {
+  const _ModeSegment({
+    required this.label,
+    required this.icon,
+    required this.active,
+    this.activeColor = HelmPalette.navy700,
+    this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool active;
+  final Color activeColor;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(HelmRadius.field),
+      child: Container(
+        height: 40,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: active ? activeColor : Colors.transparent,
+          borderRadius: BorderRadius.circular(HelmRadius.field),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            Icon(icon,
+                size: 15, color: active ? Colors.white : HelmPalette.graphite500),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: active ? Colors.white : HelmPalette.graphite700,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 class _ClassCard {
   const _ClassCard({
@@ -256,6 +327,8 @@ class _ClassCardsView extends StatelessWidget {
     required this.cards,
     required this.onRetry,
     required this.onOpen,
+    this.retakeMode = false,
+    this.onToggleRetakeMode,
   });
 
   final bool loading;
@@ -263,6 +336,10 @@ class _ClassCardsView extends StatelessWidget {
   final List<_ClassCard> cards;
   final VoidCallback onRetry;
   final ValueChanged<_ClassCard> onOpen;
+
+  /// ⭐ 2026-12-12 — bascule « Notes normales | Rattrapage » (absence/maladie).
+  final bool retakeMode;
+  final VoidCallback? onToggleRetakeMode;
 
   @override
   Widget build(BuildContext context) {
@@ -288,6 +365,63 @@ class _ClassCardsView extends StatelessWidget {
                 'Mes évaluations et saisie de notes',
                 style: TextStyle(fontSize: 11.5, color: HelmPalette.graphite500),
               ),
+              const SizedBox(height: 10),
+              // ── ⭐ 2026-12-12 — Bascule Notes normales / Rattrapage ──
+              // (miroir de l'onglet Rattrapage web + module école : les
+              // élèves ABSENT/SICK de la session normale passent leur
+              // rattrapage ici, validation directe, sans déverrouillage).
+              Container(
+                decoration: BoxDecoration(
+                  color: HelmPalette.mist,
+                  borderRadius: BorderRadius.circular(HelmRadius.field),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: _ModeSegment(
+                        label: 'Notes normales',
+                        icon: Icons.edit_note_outlined,
+                        active: !retakeMode,
+                        onTap: retakeMode ? onToggleRetakeMode : null,
+                      ),
+                    ),
+                    Expanded(
+                      child: _ModeSegment(
+                        label: 'Rattrapage',
+                        icon: Icons.restart_alt_outlined,
+                        active: retakeMode,
+                        activeColor: const Color(0xFF7C3AED),
+                        onTap: !retakeMode ? onToggleRetakeMode : null,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (retakeMode) ...<Widget>[
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF5F3FF),
+                    borderRadius: BorderRadius.circular(HelmRadius.field),
+                    border: Border.all(color: const Color(0xFFDDD6FE)),
+                  ),
+                  child: const Text(
+                    'Mode RATTRAPAGE — seuls les élèves marqués ABSENT ou '
+                    'MALADE en session normale apparaissent. La validation '
+                    'reporte la note dans le registre et les bulletins '
+                    'AUTOMATIQUEMENT, sans demande de déverrouillage, puis '
+                    'verrouille la fiche (administration seule).',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: Color(0xFF6D28D9),
+                      height: 1.4,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -442,6 +576,7 @@ class _ClassGroupsView extends StatelessWidget {
     required this.onBack,
     required this.onOpenSession,
     this.isEnglishTrack = false,
+    this.retakeMode = false,
   });
 
   final _ClassCard card;
@@ -450,6 +585,9 @@ class _ClassGroupsView extends StatelessWidget {
 
   /// Piste EN (scope serveur) — libellés anglais.
   final bool isEnglishTrack;
+
+  /// ⭐ 2026-12-12 — mode Rattrapage (bandeau violet + badge session).
+  final bool retakeMode;
 
   @override
   Widget build(BuildContext context) {
@@ -493,6 +631,28 @@ class _ClassGroupsView extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
+        if (retakeMode)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF5F3FF),
+              borderRadius: BorderRadius.circular(HelmRadius.field),
+              border: Border.all(color: const Color(0xFFDDD6FE)),
+            ),
+            child: const Text(
+              'RATTRAPAGE — ouvrez une session : seuls les élèves ABSENT/MALADE '
+              'de la session normale apparaissent. « Valider le rattrapage » '
+              'reporte la note dans le registre/bulletins et verrouille la fiche.',
+              style: TextStyle(
+                fontSize: 10.5,
+                color: Color(0xFF6D28D9),
+                height: 1.4,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
         ...card.groups.asMap().entries.map((MapEntry<int, _SessionGroup> e) {
           final _SessionGroup g = e.value;
           final bool readonly =
@@ -606,6 +766,7 @@ class TeacherGradingSheetView extends ConsumerStatefulWidget {
     required this.onBack,
     required this.onChanged,
     this.isEnglishTrack = false,
+    this.retakeMode = false,
   });
 
   final TeacherRepository? repo;
@@ -618,6 +779,12 @@ class TeacherGradingSheetView extends ConsumerStatefulWidget {
   /// ⭐ Parité web (`language={currentTrack}` de GradingSheet) : enseignant
   ///    mono-piste anglophone → libellés EN (piste du périmètre serveur).
   final bool isEnglishTrack;
+
+  /// ⭐ 2026-12-12 — mode Rattrapage : la fiche charge les ÉLIGIBLES uniquement
+  ///    (ABSENT/SICK en session normale) via /retakes/evaluations, enregistre
+  ///    via /retakes/…/bulk et VALIDE SANS demande de déverrouillage
+  ///    (validation → report auto registre/bulletins + verrouillage admin).
+  final bool retakeMode;
 
   /// Helper bilingue local (fr par défaut).
   String _l(String fr, String en) => isEnglishTrack ? en : fr;
@@ -634,6 +801,13 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
   bool _saving = false;
   String? _actionError;
 
+  // ⭐ Mode rattrapage : état de verrouillage dérivé des retakes chargés.
+  bool _retakeHasRecords = false;
+  bool _retakeAllValidated = true;
+  final Set<String> _retakeEvalsWithRecords = <String>{};
+
+  bool get _retakeLocked => widget.retakeMode && _retakeHasRecords && _retakeAllValidated;
+
   @override
   void initState() {
     super.initState();
@@ -646,6 +820,58 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
       _error = null;
     });
     try {
+      if (widget.retakeMode) {
+        // ── ⭐ MODE RATTRAPAGE : UN SEUL appel batch — les élèves éligibles
+        //    (ABSENT/SICK en session normale) avec leur note de rattrapage
+        //    éventuelle. Une ligne par élève, cellules UNIQUEMENT pour les
+        //    matières où il était absent/malade.
+        final Map<String, RetakeSheetData>? batch =
+            await widget.repo!.retakeSheetsBatch(widget.group.evaluationIds);
+        if (batch == null) {
+          throw Exception('Fiches de rattrapage indisponibles (serveur injoignable)');
+        }
+        // ⭐ reset de l'état de verrouillage (recharge après save/validate).
+        _retakeEvalsWithRecords.clear();
+        _retakeAllValidated = true;
+        final Map<String, _GradeRow> byStudent = <String, _GradeRow>{};
+        for (final String evId in widget.group.evaluationIds) {
+          final String? subjectId = widget.group.subjectByEvalId[evId];
+          final RetakeSheetData? sheet = batch[evId];
+          if (subjectId == null || sheet == null) continue;
+          if (sheet.hasRetakes) {
+            _retakeEvalsWithRecords.add(evId);
+            if (!sheet.allValidated) _retakeAllValidated = false;
+          }
+          for (final RetakeRow r in sheet.rows) {
+            final _GradeRow row = byStudent.putIfAbsent(
+              r.studentId,
+              () => _GradeRow(
+                studentId: r.studentId,
+                studentName: r.studentName,
+                matricule: r.matricule,
+              ),
+            );
+            row.scores[subjectId] = (
+              score: r.score,
+              qualitative: r.qualitativeCode,
+              // ⭐ en rattrapage, « absent » = encore absent/malade AU
+              //    rattrapage (le Grade original reste alors en absence).
+              absent: r.retakeAbsent,
+              absenceType: r.retakeAbsenceType ?? (r.retakeAbsent ? 'ABSENT' : null),
+            );
+          }
+        }
+        _retakeHasRecords = _retakeEvalsWithRecords.isNotEmpty;
+        if (!_retakeHasRecords) _retakeAllValidated = true;
+        final List<_GradeRow> rows = byStudent.values.toList()
+          ..sort((a, b) => a.studentName.compareTo(b.studentName));
+        if (!mounted) return;
+        setState(() {
+          _rows = rows;
+          _loading = false;
+        });
+        return;
+      }
       // Une fiche de notes PAR évaluation du groupe (chaque évaluation = une matière).
       final Map<String, List<GradeStudentRow>> sheets = <String, List<GradeStudentRow>>{};
       for (final String evId in widget.group.evaluationIds) {
@@ -703,17 +929,32 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
           shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(HelmRadius.dialog)),
           title: Text(
-            _tEn(widget.isEnglishTrack,
-                'Valider la saisie des notes de ${widget.group.className} ?',
-                'Submit grades for ${widget.group.className} ?'),
+            widget.retakeMode
+                ? _tEn(widget.isEnglishTrack,
+                    'Valider le rattrapage de ${widget.group.className} ?',
+                    'Validate the make-up session for ${widget.group.className} ?')
+                : _tEn(widget.isEnglishTrack,
+                    'Valider la saisie des notes de ${widget.group.className} ?',
+                    'Submit grades for ${widget.group.className} ?'),
             style: const TextStyle(fontSize: 16),
           ),
           content: Text(
-            _tEn(widget.isEnglishTrack,
-                'Les notes seront transmises \u00e0 l\u2019Espace P\u00e9dagogique pour signature '
-                'et soumission au directeur. Vous ne pourrez plus les modifier.',
-                'Grades will be sent to the Pedagogical Space for signature '
-                'and submitted to the Head teacher. You will not be able to edit them anymore.'),
+            widget.retakeMode
+                ? _tEn(widget.isEnglishTrack,
+                    'Les notes de rattrapage seront reportées dans les notes '
+                    'originales — le registre des notes et les bulletins se '
+                    'mettent à jour AUTOMATIQUEMENT. Aucune demande de '
+                    'déverrouillage n\u2019est nécessaire : la fiche sera '
+                    'verrouillée et seule l\u2019administration pourra la modifier.',
+                    'Make-up marks will be written to the original grades — '
+                    'the register and report cards update AUTOMATICALLY. No '
+                    'unlock request is needed: the sheet will be locked and '
+                    'only the administration can edit it.')
+                : _tEn(widget.isEnglishTrack,
+                    'Les notes seront transmises \u00e0 l\u2019Espace P\u00e9dagogique pour signature '
+                    'et soumission au directeur. Vous ne pourrez plus les modifier.',
+                    'Grades will be sent to the Pedagogical Space for signature '
+                    'and submitted to the Head teacher. You will not be able to edit them anymore.'),
             style: TextStyle(fontSize: 13, height: 1.4),
           ),
           actions: <Widget>[
@@ -723,7 +964,10 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
             ),
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(true),
-              child: Text(_tEn(widget.isEnglishTrack, 'Valider', 'Submit'),
+              child: Text(
+                  widget.retakeMode
+                      ? _tEn(widget.isEnglishTrack, 'Valider le rattrapage', 'Validate make-up')
+                      : _tEn(widget.isEnglishTrack, 'Valider', 'Submit'),
                   style: TextStyle(color: HelmPalette.navy700)),
             ),
           ],
@@ -736,6 +980,71 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
       _actionError = null;
     });
     try {
+      if (widget.retakeMode) {
+        // ── ⭐ MODE RATTRAPAGE : enregistrement via /retakes/…/bulk puis
+        //    VALIDATION DIRECTE (aucune demande de déverrouillage) — le
+        //    backend reporte la note dans le Grade original (registre /
+        //    bulletins auto) et verrouille la fiche (administration seule).
+        for (final String evId in widget.group.evaluationIds) {
+          final String? subjectId = widget.group.subjectByEvalId[evId];
+          if (subjectId == null) continue;
+          final List<Map<String, dynamic>> retakes = <Map<String, dynamic>>[];
+          for (final _GradeRow row in _rows) {
+            final ({num? score, String? qualitative, bool absent,
+                    String? absenceType})? cell =
+                row.scores[subjectId];
+            if (cell == null) continue;
+            if (cell.score == null && cell.qualitative == null && !cell.absent) {
+              continue;
+            }
+            retakes.add(<String, dynamic>{
+              'studentId': row.studentId,
+              // ⭐ en rattrapage : absent = encore ABSENT/MALADE à la séance.
+              'score': cell.absent ? null : cell.score,
+              'qualitativeCode': cell.absent ? null : cell.qualitative,
+              'isAbsent': cell.absent,
+              'absenceType': cell.absent ? (cell.absenceType ?? 'ABSENT') : null,
+              'maxScore': widget.group.firstEvaluation.maxScore,
+              'comment': '',
+            });
+          }
+          if (retakes.isNotEmpty) {
+            await widget.repo!.saveRetakesBulk(evId, retakes);
+          }
+        }
+        if (submit) {
+          // Valider TOUTES les évaluations du groupe qui portent des notes de
+          // rattrapage (y compris celles enregistrées lors de visites
+          // précédentes — le backend convertit tous les DRAFT en VALIDATED).
+          final Set<String> targets = _retakeEvalsWithRecords.isNotEmpty
+              ? _retakeEvalsWithRecords
+              : widget.group.evaluationIds.toSet();
+          for (final String evId in targets) {
+            await widget.repo!.validateRetakes(evId);
+          }
+        }
+        if (!mounted) return;
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text(
+            submit
+                ? 'Rattrapage validé — registre et bulletins mis à jour '
+                    'automatiquement, fiche verrouillée'
+                : 'Rattrapage enregistré',
+            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+          ),
+          backgroundColor: HelmPalette.navy900,
+        ));
+        if (submit) {
+          widget.onChanged();
+          widget.onBack();
+        } else {
+          _load();
+        }
+        return;
+      }
       for (final String evId in widget.group.evaluationIds) {
         final String? subjectId = widget.group.subjectByEvalId[evId];
         if (subjectId == null) continue;
@@ -836,6 +1145,10 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
     final String dates = group.startDate != null && group.startDate!.isNotEmpty
         ? ' · ${_dateFR(group.startDate)} → ${_dateFR(group.endDate ?? group.startDate)}'
         : '';
+    // ⭐ Mode rattrapage : verrouillage dérivé des retakes (validés) ; mode
+    //    normal : verrouillage par statut d'évaluation (comportement inchangé).
+    final bool readOnly =
+        widget.retakeMode ? _retakeLocked : widget.isReadOnly;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
       children: <Widget>[
@@ -854,7 +1167,9 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Text(
-                      '${group.className} · ${group.evaluationTypeName}',
+                      widget.retakeMode
+                          ? 'Rattrapage — ${group.className} · ${group.evaluationTypeName}'
+                          : '${group.className} · ${group.evaluationTypeName}',
                       style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w800,
@@ -866,7 +1181,7 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
                     const SizedBox(height: 3),
                     Text(
                       '${group.periodName.isNotEmpty ? '${group.periodName}$dates' : dates.isNotEmpty ? dates.substring(3) : ''}'
-                      ' · ${group.subjects.length} matière(s) · ${_rows.length} élève(s)',
+                      ' · ${group.subjects.length} matière(s) · ${_rows.length} ${widget.retakeMode ? 'élève(s) concerné(s)' : 'élève(s)'}',
                       style: const TextStyle(
                           fontSize: 11, color: HelmPalette.graphite500),
                       maxLines: 2,
@@ -878,7 +1193,48 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
             ],
           ),
         ),
-        if (widget.isReadOnly) ...<Widget>[
+        if (widget.retakeMode) ...<Widget>[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: readOnly
+                  ? const Color(0xFFFEF2F2)
+                  : const Color(0xFFF5F3FF),
+              border: Border.all(
+                  color: readOnly
+                      ? const Color(0xFFFECACA)
+                      : const Color(0xFFDDD6FE)),
+              borderRadius: BorderRadius.circular(HelmRadius.field),
+            ),
+            child: Text(
+              readOnly
+                  ? _tEn(widget.isEnglishTrack,
+                      'Rattrapage validé et verrouillé — la note a été reportée '
+                      'dans le registre des notes et les bulletins '
+                      'automatiquement. Seule l\u2019administration peut modifier.',
+                      'Make-up validated & locked — marks automatically applied '
+                      'to the register and report cards. Only the administration '
+                      'can edit.')
+                  : _tEn(widget.isEnglishTrack,
+                      'Mode RATTRAPAGE — seuls les élèves marqués ABSENT/MALADE '
+                      'en session normale apparaissent. « Valider le rattrapage » '
+                      'reporte la note dans le registre/bulletins AUTOMATIQUEMENT, '
+                      'sans demande de déverrouillage.',
+                      'MAKE-UP MODE — only pupils marked ABSENT/SICK in the '
+                      'normal session appear. « Validate make-up » writes the '
+                      'mark to the register/report cards AUTOMATICALLY — no '
+                      'unlock request needed.'),
+              style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.4,
+                  color: readOnly
+                      ? const Color(0xFFB91C1C)
+                      : const Color(0xFF6D28D9)),
+            ),
+          ),
+        ]
+        else if (widget.isReadOnly) ...<Widget>[
           const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.all(10),
@@ -921,9 +1277,16 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
                     size: 38, color: HelmPalette.borderInput),
                 const SizedBox(height: 10),
                 Text(
-                  _tEn(widget.isEnglishTrack,
-                      'Aucun \u00e9l\u00e8ve inscrit dans cette classe',
-                      'No student enrolled in this class'),
+                  widget.retakeMode
+                      ? _tEn(widget.isEnglishTrack,
+                          'Aucun élève marqué ABSENT ou MALADE en session normale '
+                          'pour cette évaluation — rien à rattraper.',
+                          'No pupil marked ABSENT/SICK in the normal session for '
+                          'this assessment — nothing to make up.')
+                      : _tEn(widget.isEnglishTrack,
+                          'Aucun \u00e9l\u00e8ve inscrit dans cette classe',
+                          'No student enrolled in this class'),
+                  textAlign: TextAlign.center,
                   style:
                       TextStyle(fontSize: 13.5, color: HelmPalette.graphite700),
                 ),
@@ -939,14 +1302,14 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
                 row: row,
                 subjects: group.subjects,
                 isMaternelle: widget.isMaternelle,
-                isReadOnly: widget.isReadOnly,
+                isReadOnly: readOnly,
                 // ⭐ 2026-12-11 — crayon « Corriger la fiche élève » (parité
                 //    web StudentNameCell) — disponible même en lecture seule.
                 onEditRecord: () => _editStudentRecord(row),
               ),
             );
           }),
-          if (!widget.isReadOnly) ...<Widget>[
+          if (!readOnly) ...<Widget>[
             const SizedBox(height: 6),
             if (_actionError != null)
               Padding(
@@ -963,7 +1326,9 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
               children: <Widget>[
                 Expanded(
                   child: GradientButton(
-                    label: _tEn(widget.isEnglishTrack, 'Enregistrer', 'Save'),
+                    label: widget.retakeMode
+                        ? _tEn(widget.isEnglishTrack, 'Enregistrer le rattrapage', 'Save make-up')
+                        : _tEn(widget.isEnglishTrack, 'Enregistrer', 'Save'),
                     icon: Icons.save_outlined,
                     loading: _saving,
                     onPressed: () => _save(submit: false),
@@ -973,12 +1338,20 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
                 const SizedBox(width: 10),
                 Expanded(
                   child: GradientButton(
-                    label: _tEn(widget.isEnglishTrack, 'Valider la saisie', 'Submit grades'),
-                    icon: Icons.check_circle_outline,
+                    label: widget.retakeMode
+                        ? _tEn(widget.isEnglishTrack, 'Valider le rattrapage', 'Validate make-up')
+                        : _tEn(widget.isEnglishTrack, 'Valider la saisie', 'Submit grades'),
+                    icon: widget.retakeMode
+                        ? Icons.verified_outlined
+                        : Icons.check_circle_outline,
                     loading: _saving,
-                    gradient: const LinearGradient(
-                      colors: <Color>[HelmPalette.emerald, HelmPalette.emeraldDeep],
-                    ),
+                    gradient: widget.retakeMode
+                        ? const LinearGradient(
+                            colors: <Color>[Color(0xFF8B5CF6), Color(0xFF6D28D9)],
+                          )
+                        : const LinearGradient(
+                            colors: <Color>[HelmPalette.emerald, HelmPalette.emeraldDeep],
+                          ),
                     onPressed: () => _save(submit: true),
                     height: 44,
                   ),

@@ -17399,3 +17399,120 @@ Work Log:
 - Builds : web 1.0.107, mobile 1.0.31+38 — le promoteur doit re-builder l'APK
   (warnings Gradle 8.14.3/AGP 8.11.1/Kotlin 2.2.20 NON bloquants — upgrade
   prévu dans une session dédiée avec build de validation).
+
+---
+Task ID: 250-rattrapage-absence-maladie-fullstack (API 1.0.105, web 1.0.108, mobile 1.0.32+39)
+Agent: main
+Date: 2026-12-12
+Task: Demande promoteur — NOUVEL onglet « Rattrapage » (absence/maladie) dans
+le module Examens, JUSTE APRÈS « Déverrouillage », web + mobile, tous niveaux
+(maternelle, primaire, secondaire 1er cycle 6e→3e, 2nd cycle 2nde→Tle) et les
+DEUX pistes linguistiques. Organisation IDENTIQUE à la Saisie des notes :
+trimestres (T1-T4) → cartes classes avec évaluations programmées → fiche de
+saisie adaptée à chaque niveau/piste. Seuls les élèves marqués ABSENT/SICK en
+session normale apparaissent, dans leur classe. Validation ENSEIGNANTE
+DIRECTE (aucune demande de déverrouillage) ; à la validation : note REPORTÉE
+dans le registre des notes / bulletins / récap automatiquement, fiche
+VERROUILLÉE — administration seule. Synchronisation préalable du repo (lot
+249 : mobile 1.0.31+38, web 1.0.107).
+
+Work Log:
+1. BACKEND (apps/api-server — module exams) :
+   · prisma/schema.prisma — NOUVEAU modèle EvaluationRetake (@map
+     "evaluation_retakes") : une ligne par (évaluation originale × élève),
+     score/cm/cp (primaire), qualitativeCode (maternelle TS/S/PS),
+     isAbsent/absenceType au rattrapage, originalAbsenceType (trace du motif
+     d'éligibilité), status DRAFT|VALIDATED, validatedById/At ;
+     unique [tenantId, evaluationId, studentId]_retake. `prisma validate` OK.
+   · prisma/migrations/20261212120000_evaluation_retakes/migration.sql
+     (idempotent : CREATE TABLE IF NOT EXISTS + index + FKs CASCADE
+     evaluations/students/tenants en blocs DO $$).
+   · src/main.ts — garde de boot idempotent (même pattern que
+     grades.absenceType lot 2026-12-10) : la table est garantie à chaque
+     démarrage même sans migrate deploy.
+   · src/modules/exams/services/retakes.service.ts — eligibleCounts (badges),
+     getRetakeSheetsBatch (roster 2 sources ClassStudent ∪ StudentEnrollment,
+     SEULS les isAbsent=true, miroir getGradingSheet), bulkSave (DRAFT,
+     refusé si retake VALIDATED → « administration seule »), validate
+     (VALIDATION ENSEIGNANTE DIRECTE : retakes → VALIDATED + REPORT au Grade
+     ORIGINAL score/isAbsent=false/absenceType=null, statut grade conservé,
+     comment cm/cp JSON IDENTIQUE à bulkSave → registre/bulletins/récap/
+     conseils/promotion auto), adminUpdate (ADMINISTRATION SEULE, réapplique
+     immédiatement). Audit académique RETAKE_SAVED/VALIDATED/ADMIN_UPDATE.
+   · src/modules/exams/retakes.controller.ts — routes
+     /institutional-exams/retakes : GET eligible-counts (exams.read),
+     GET evaluations?ids (exams.read), POST evaluation/:id/bulk (exams.manage),
+     PATCH evaluation/:id/validate (exams.manage — enseignant), PATCH
+     evaluation/:id/admin-update (exams.validate — DIRECTION SEULE).
+   · exams.module.ts : RetakesController + RetakesService enregistrés.
+   · Vérif : prisma validate OK ; tsc sandbox impossible (client Prisma OOM
+     génération rc=137 — 8762 erreurs préexistantes sur TOUT le repo, même
+     signature) → parse TS de tous les fichiers OK (scripts/ts_syntax_check.js).
+2. WEB (apps/web-app) :
+   · app/app/exams/sub-modules.ts — onglet { id: 'retakes', label:
+     'Rattrapage', icon: RotateCcw } inséré JUSTE APRÈS 'unlock-requests'
+     (position 6) — tous niveaux/pistes.
+   · app/app/exams/retakes/page.tsx — NOUVELLE page miroir EXACT de
+     grades/page.tsx : Étape 1 trimestres (+ badge violet nb rattrapages par
+     trimestre via GET /retakes/eligible-counts), Étape 2 cartes classes du
+     trimestre (+ badge par classe et par session), Étape 3 fiche
+     RetakeSheet ; scope niveau/piste (useExamScope, filterClassesForLevel,
+     translateClassName/translatePeriodName) identique à la saisie.
+   · components/exams/RetakeSheet.tsx — fiche adaptée niveau/piste : matinelle
+     TS/S/PS, primaire CM /18 + CP /2 (CP éditable si CM ≥ 10), secondaire
+     /maxScore (EN : barèmes de l'évaluation), badge absence d'origine
+     (ABSENT rouge / MALADE violet), mini boutons A/M « encore absent/malade
+     au rattrapage », ENREGISTRER (DRAFT) puis « Valider le rattrapage »
+     (report auto registre/bulletins + verrouillage), après validation :
+     bannière + mode « Modifier (admin) » via admin-update (403 honnête si
+     non direction). Élève non-éligible à une matière → cellule « — ».
+   · services/institutional-exams.service.ts — getRetakeEligibleCounts,
+     getRetakeSheetsBatch (chunk 40), saveRetakes, validateRetakes,
+     adminUpdateRetakes (pas de repli offline : action officielle).
+   · Vérif : transpilation bun des 2 nouveaux TSX OK ; parse TS OK.
+3. MOBILE (apps/mobile_flutter) :
+   · school/exams/exams_screen.dart — onglet (id: 'retakes', label:
+     'Rattrapage') inséré après 'unlock-requests' + case _TabContent.
+   · school/exams/exams_tab_retakes.dart — NOUVEL onglet miroir de
+     exams_tab_grades : sélecteurs Classe/Période/Évaluation, fiche des
+     éligibles ADAPTÉE AU NIVEAU (TS/S/PS maternelle, CM/CP primaire avec CP
+     bloqué si CM < 10, note /maxScore secondaire + EN), badges absence
+     d'origine, A/M rattrapage, Enregistrer + « Valider le rattrapage »
+     (dialog de confirmation expliquant report auto + verrouillage), après
+     validation : bannière rouge + bouton « Modifier (admin) » (admin-update),
+     saisie désactivée sinon. Détection niveau via schoolLevel de la classe +
+     repli nom (miroir _isMaternelle enseignant).
+   · school/exams/exams_repository.dart — modèles RetakeRow/RetakeSheetData +
+     retakeSheets / retakeEligibleCounts / saveRetakes / validateRetakes
+     (erreur EXACTE du backend) / adminUpdateRetakes.
+   · teacher/teacher_exams_screen.dart — MODE RATTRAPAGE : bascule segmentée
+     « Notes normales | Rattrapage » en tête des cartes classes (+ bandeaux
+     violets) ; TeacherGradingSheetView.retakeMode : chargement via
+     /retakes/evaluations (UNE requête batch, élèves éligibles uniquement,
+     cellules seulement sur les matières manquées), sauvegarde
+     saveRetakesBulk, « Valider le rattrapage » (validateRetakes de toutes
+     les évaluations à records — report auto registre/bulletins + verrouille),
+     verrouillage dérivé des retakes VALIDATED (lecture seule), dialog de
+     confirmation spécifique, bannières EN/FR (piste EN du scope).
+   · teacher/teacher_repository.dart — retakeSheetsBatch / saveRetakesBulk /
+     validateRetakes (import partagé RetakeSheetData).
+   · Vérif : balance délimiteurs OK sur les 5 fichiers Dart modifiés
+     (scripts/dart_balance_check.py).
+4. LIMITES HONNÊTES (documentées) :
+   · Mobile (module école ET enseignant) : la saisie primaire envoie le TOTAL
+     (CM+CP) sans détail cm/cp — parité avec la saisie normale mobile ; le
+     détail CM/CP est saisissable via le WEB (fiche complète).
+   · Type-check API complet impossible dans la sandbox (génération client
+     Prisma tuée OOM) — compensé par prisma validate + parse TS + patterns
+     identiques aux services existants ; le build Railway fera foi.
+5. Versions : API 1.0.105, web 1.0.108, mobile 1.0.32+39 — redéploiement API
+   requis (table + garde boot), APK à reconstruire.
+
+Stage Summary:
+- L'onglet « Rattrapage » (absence/maladie) existe web + mobile, juste après
+  Déverrouillage, avec la même hiérarchie que la Saisie des notes et les
+  fiches adaptées à chaque niveau et piste. Seuls les élèves ABSENT/SICK
+  apparaissent, dans leur classe. La validation enseignante est DIRECTE :
+  la note se reporte automatiquement dans le registre, les bulletins et le
+  récapitulatif (elle est écrite dans le Grade original), et la fiche se
+  verrouille — seule l'administration peut ensuite la modifier.

@@ -264,6 +264,54 @@ export const institutionalExamsService = {
     return response.data;
   },
 
+  // ⭐ 2026-12-12 — RATTRAPAGE absence/maladie (nouvel onglet après
+  //    Déverrouillage). Le rattrapage est une action OFFICIELLE nécessitant le
+  //    serveur (report automatique au Grade original à la validation) → pas de
+  //    fallback offline : en cas de perte de réseau, message honnête + bouton
+  //    Réessayer (même philosophie que Validation).
+  async getRetakeEligibleCounts(evaluationIds: string[]): Promise<Record<string, number>> {
+    const ids = Array.from(new Set((evaluationIds || []).filter(Boolean)));
+    if (!ids.length) return {};
+    if (!networkDetectionService.isConnected()) return {};
+    const response = await apiClient.get(`/institutional-exams/retakes/eligible-counts`, {
+      params: { ids: ids.join(',') },
+    });
+    return (response.data && typeof response.data === 'object') ? response.data : {};
+  },
+
+  async getRetakeSheetsBatch(evaluationIds: string[]): Promise<Record<string, any>> {
+    const ids = Array.from(new Set((evaluationIds || []).filter(Boolean)));
+    if (!ids.length) return {};
+    if (!networkDetectionService.isConnected()) return {};
+    // ⭐ Batch limité à 40 ids par appel (même garde que getGradingSheetsBatch)
+    const chunks: string[][] = [];
+    for (let i = 0; i < ids.length; i += 40) chunks.push(ids.slice(i, i + 40));
+    const results = await Promise.all(
+      chunks.map(async (chunk) => {
+        const response = await apiClient.get(`/institutional-exams/retakes/evaluations`, {
+          params: { ids: chunk.join(',') },
+        });
+        return (response.data && typeof response.data === 'object') ? response.data : {};
+      }),
+    );
+    return Object.assign({}, ...results);
+  },
+
+  async saveRetakes(evaluationId: string, retakes: any[]) {
+    const response = await apiClient.post(`/institutional-exams/retakes/evaluation/${evaluationId}/bulk`, retakes);
+    return response.data;
+  },
+
+  async validateRetakes(evaluationId: string) {
+    const response = await apiClient.patch(`/institutional-exams/retakes/evaluation/${evaluationId}/validate`, {});
+    return response.data;
+  },
+
+  async adminUpdateRetakes(evaluationId: string, retakes: any[]) {
+    const response = await apiClient.patch(`/institutional-exams/retakes/evaluation/${evaluationId}/admin-update`, retakes);
+    return response.data;
+  },
+
   /**
    * VALIDATIONS — nécessite le serveur (actions officielles)
    */

@@ -24,6 +24,7 @@ import {
   ClipboardList,
   SlidersHorizontal,
   Lock,
+  RotateCcw,
   Landmark,
   ScrollText,
   TrendingUp,
@@ -61,6 +62,22 @@ export const EXAMS_SUB_MODULES = [
     label: 'Déverrouillage',
     href: '/app/exams/unlock-requests',
     icon: Lock
+  },
+  {
+    // ⭐ 2026-12-12 — Rattrapage absence/maladie (demande promoteur) :
+    //    NOUVEL onglet JUSTE APRÈS Déverrouillage, organisé EXACTEMENT comme
+    //    la Saisie des notes (trimestres → classes → évaluations → fiche
+    //    adaptée au niveau et à la piste linguistique). Seuls les élèves
+    //    marqués ABSENT/SICK en session normale y apparaissent, dans leur
+    //    classe. Validation enseignante DIRECTE (aucune demande de
+    //    déverrouillage) ; après validation la fiche se verrouille — seule
+    //    l'administration peut modifier — et la note se reporte AUTOMATIQUEMENT
+    //    dans Registre / Bulletins / Récap (elle lit la table grades).
+    //    Disponible pour tous les niveaux et les deux pistes.
+    id: 'retakes',
+    label: 'Rattrapage',
+    href: '/app/exams/retakes',
+    icon: RotateCcw
   },
   {
     id: 'registre',

@@ -11,6 +11,9 @@ import { EvaluationsController } from './evaluations.controller';
 import { EvaluationsService } from './services/evaluations.service';
 import { GradesController } from './grades.controller';
 import { GradesService } from './services/grades.service';
+// ⭐ 2026-12-12 — Rattrapage absence/maladie (nouvel onglet après Déverrouillage)
+import { RetakesController } from './retakes.controller';
+import { RetakesService } from './services/retakes.service';
 import { ValidationController } from './validation.controller';
 import { ValidationService } from './services/validation.service';
 import { BulletinsController } from './bulletins.controller';
@@ -54,6 +57,8 @@ import { ParentProvisioningModule } from '../../students/parent-provisioning.mod
     EvaluationsController,
     UnlockRequestsController,
     GradesController,
+    // ⭐ 2026-12-12 — Rattrapage absence/maladie (onglet après Déverrouillage)
+    RetakesController,
     ValidationController,
     BulletinsController,
     ExamsConfigController,
@@ -72,6 +77,7 @@ import { ParentProvisioningModule } from '../../students/parent-provisioning.mod
     ExamsDashboardService,
     EvaluationsService,
     GradesService,
+    RetakesService,
     ValidationService,
     BulletinsService,
     BulletinDeliveryService,

@@ -6,6 +6,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/api/api_exception.dart';
+// ⭐ 2026-12-12 — modèle RetakeSheetData partagé (rattrapage)
+import '../school/exams/exams_repository.dart' show RetakeSheetData;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Repository du PORTAIL ENSEIGNANT — endpoints NestJS DIRECTS (sans /api),
@@ -1096,6 +1098,48 @@ class TeacherRepository {
 
   Future<void> openEvaluation(String evaluationId) async {
     await _post('/institutional-exams/evaluations/$evaluationId/open',
+        const <String, dynamic>{});
+  }
+
+  // ── ⭐ 2026-12-12 — RATTRAPAGE absence/maladie (mode « Rattrapage ») ──
+  // Modèles RetakeSheetData / RetakeRow partagés avec le module école
+  // (import ../school/exams/exams_repository.dart). Le rattrapage est une
+  // action officielle nécessitant le serveur (report auto au Grade original
+  // à la validation) → erreurs levées, pas de repli silencieux.
+  /// Fiches de rattrapage pour N évaluations du groupe — SEULS les élèves
+  /// marqués ABSENT/SICK en session normale.
+  Future<Map<String, RetakeSheetData>?> retakeSheetsBatch(List<String> evaluationIds) async {
+    if (evaluationIds.isEmpty) return const <String, RetakeSheetData>{};
+    final dynamic data = await _get('/institutional-exams/retakes/evaluations',
+        <String, dynamic>{'ids': evaluationIds.join(',')});
+    if (data is! Map<String, dynamic>) return null;
+    final Map<String, RetakeSheetData> out = <String, RetakeSheetData>{};
+    data.forEach((String key, dynamic value) {
+      if (value is Map<String, dynamic>) {
+        out[key] = RetakeSheetData.fromJson(key, value);
+      }
+    });
+    return out;
+  }
+
+  Future<void> saveRetakesBulk(
+    String evaluationId,
+    List<Map<String, dynamic>> retakes,
+  ) async {
+    try {
+      await _dio.post<dynamic>(
+        '/institutional-exams/retakes/evaluation/$evaluationId/bulk',
+        data: retakes,
+      );
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  /// Validation ENSEIGNANTE DIRECTE (aucune demande de déverrouillage) :
+  /// note reportée dans le Grade original → registre/bulletins auto.
+  Future<void> validateRetakes(String evaluationId) async {
+    await _post('/institutional-exams/retakes/evaluation/$evaluationId/validate',
         const <String, dynamic>{});
   }
 }

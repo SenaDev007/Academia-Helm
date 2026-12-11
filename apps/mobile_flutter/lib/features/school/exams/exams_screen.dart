@@ -19,6 +19,8 @@ import 'exams_tab_proc_verbal.dart';
 import 'exams_tab_promotion.dart';
 import 'exams_tab_recap.dart';
 import 'exams_tab_registre.dart';
+// ⭐ 2026-12-12 — Rattrapage absence/maladie (onglet après Déverrouillage)
+import 'exams_tab_retakes.dart';
 import 'exams_tab_settings.dart';
 import 'exams_tab_unlock.dart';
 import 'exams_tab_validation.dart';
@@ -41,6 +43,12 @@ const List<({String id, String label})> kExamsTabs = <({String id, String label}
   (id: 'grades', label: 'Saisie des notes'),
   (id: 'validation', label: 'Validation'),
   (id: 'unlock-requests', label: 'Déverrouillage'),
+  // ⭐ 2026-12-12 — Rattrapage absence/maladie : JUSTE APRÈS Déverrouillage
+  // (demande promoteur) — même organisation que la Saisie des notes ; seuls
+  // les élèves ABSENT/SICK y apparaissent ; validation directe sans demande
+  // de déverrouillage, verrouillage ensuite (administration seule) ; note
+  // reportée automatiquement dans registre/bulletins.
+  (id: 'retakes', label: 'Rattrapage'),
   (id: 'registre', label: 'Registre des notes'),
   (id: 'term-recap', label: 'Récapitulatif trimestriel'),
   (id: 'bulletins', label: 'Bulletins'),
@@ -393,6 +401,8 @@ class _TabContent extends StatelessWidget {
         return const ExamsValidationTab();
       case 'unlock-requests':
         return const ExamsUnlockTab();
+      case 'retakes':
+        return const ExamsRetakesTab();
       case 'registre':
         return const ExamsRegistreTab();
       case 'term-recap':

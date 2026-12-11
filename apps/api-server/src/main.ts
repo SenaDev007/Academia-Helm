@@ -604,6 +604,55 @@ async function bootstrap() {
       logger.warn(`grades.absenceType ensure warning: ${e.message}`);
     }
 
+    // ─── Ensure evaluation_retakes table (rattrapage absence/maladie — lot 2026-12-12)
+    // ⭐ Même pattern que grades.absenceType : la migration
+    //    20261212120000_evaluation_retakes doit être garantie au boot (le
+    //    Dockerfile ne lance pas prisma migrate deploy) — le NOUVEL onglet
+    //    « Rattrapage » (web + mobile) écrit dans cette table dès sa première
+    //    ouverture. CREATE TABLE IF NOT EXISTS idempotent + FKs protégées.
+    try {
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "evaluation_retakes" (
+          "id" TEXT NOT NULL,
+          "tenantId" TEXT NOT NULL,
+          "academicYearId" TEXT NOT NULL,
+          "evaluationId" TEXT NOT NULL,
+          "studentId" TEXT NOT NULL,
+          "classId" TEXT,
+          "subjectId" TEXT,
+          "score" DOUBLE PRECISION,
+          "maxScore" DOUBLE PRECISION NOT NULL DEFAULT 20.0,
+          "cm" DOUBLE PRECISION,
+          "cp" DOUBLE PRECISION,
+          "qualitativeCode" TEXT,
+          "isAbsent" BOOLEAN NOT NULL DEFAULT false,
+          "absenceType" TEXT,
+          "originalAbsenceType" TEXT,
+          "comment" TEXT,
+          "status" TEXT NOT NULL DEFAULT 'DRAFT',
+          "validatedById" TEXT,
+          "validatedAt" TIMESTAMP(3),
+          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          CONSTRAINT "evaluation_retakes_pkey" PRIMARY KEY ("id")
+        )`);
+      await prisma.$executeRawUnsafe(
+        `CREATE UNIQUE INDEX IF NOT EXISTS "evaluation_retakes_tenantId_evaluationId_studentId_key" ON "evaluation_retakes"("tenantId", "evaluationId", "studentId")`,
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE INDEX IF NOT EXISTS "evaluation_retakes_tenantId_academicYearId_idx" ON "evaluation_retakes"("tenantId", "academicYearId")`,
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE INDEX IF NOT EXISTS "evaluation_retakes_evaluationId_idx" ON "evaluation_retakes"("evaluationId")`,
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE INDEX IF NOT EXISTS "evaluation_retakes_studentId_idx" ON "evaluation_retakes"("studentId")`,
+      );
+      logger.log('evaluation_retakes ensured (rattrapage absence/maladie — lot 2026-12-12)');
+    } catch (e: any) {
+      logger.warn(`evaluation_retakes ensure warning: ${e.message}`);
+    }
+
     // ─── Ensure pedagogy + discipline + risk-score tables exist (idempotent) ──
     // These tables may not be created by prisma migrate deploy if migrations
     // weren't applied. CREATE TABLE IF NOT EXISTS is idempotent.

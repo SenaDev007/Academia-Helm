@@ -145,6 +145,55 @@ class SettingsRepository {
   Future<bool> generateNextYear() =>
       _action(() => _dio.post<dynamic>('/settings/academic-years/generate-next'));
 
+  // ── Périodes académiques (miroir settings.service.ts web) ─────────────────
+
+  /// GET /settings/academic-years/:id/periods — périodes de l'année
+  /// (trimestres / semestres / séquences).
+  Future<List<Map<String, dynamic>>> academicPeriods(String yearId) async =>
+      _asMapList(await _getRaw('/settings/academic-years/$yearId/periods'));
+
+  /// POST /settings/academic-years/:id/periods/create-default — les 3
+  /// trimestres par défaut (route BFF web : « bootstrap »).
+  Future<bool> createDefaultAcademicPeriods(String yearId) =>
+      _action(() =>
+          _dio.post<dynamic>('/settings/academic-years/$yearId/periods/create-default'));
+
+  /// POST /settings/academic-years/:id/periods — création manuelle
+  /// { name, type, periodOrder, startDate, endDate }.
+  Future<bool> createAcademicPeriod(String yearId, Map<String, dynamic> body) =>
+      _action(() => _dio.post<dynamic>(
+          '/settings/academic-years/$yearId/periods', data: body));
+
+  /// PUT /settings/periods/:id — modification { name?, type?, periodOrder?,
+  /// startDate?, endDate? } (bloquée côté serveur si période clôturée).
+  Future<bool> updateAcademicPeriod(String id, Map<String, dynamic> body) =>
+      _action(() => _dio.put<dynamic>('/settings/periods/$id', data: body));
+
+  /// POST /settings/periods/:id/activate — une seule période active à la fois.
+  Future<bool> activateAcademicPeriod(String id) =>
+      _action(() => _dio.post<dynamic>('/settings/periods/$id/activate'));
+
+  /// POST /settings/periods/:id/close — bloque les modifications
+  /// notes/absences de la période.
+  Future<bool> closeAcademicPeriod(String id) =>
+      _action(() => _dio.post<dynamic>('/settings/periods/$id/close'));
+
+  // ── Calendrier scolaire (section fusionnée dans « Année scolaire ») ───────
+
+  /// GET /settings/school-calendar-config → { config, isCustom } — règles de
+  /// calcul automatique des dates (pré-rentrée, rentrée, fin d'année,
+  /// fins de trimestre). Calendrier type Bénin par défaut.
+  Future<Map<String, dynamic>?> schoolCalendarConfig() async =>
+      _asMap(await _getRaw('/settings/school-calendar-config'));
+
+  /// PUT /settings/school-calendar-config — Partial<SchoolCalendarConfig>.
+  Future<bool> updateSchoolCalendarConfig(Map<String, dynamic> body) =>
+      _action(() => _dio.put<dynamic>('/settings/school-calendar-config', data: body));
+
+  /// POST /settings/school-calendar-config/reset — retour au calendrier Bénin.
+  Future<bool> resetSchoolCalendarConfig() =>
+      _action(() => _dio.post<dynamic>('/settings/school-calendar-config/reset'));
+
   // ── Bilingue ──────────────────────────────────────────────────────────────
 
   Future<Map<String, dynamic>?> bilingual() async =>

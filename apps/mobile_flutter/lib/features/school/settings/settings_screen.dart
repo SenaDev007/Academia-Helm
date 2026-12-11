@@ -931,6 +931,24 @@ class _SettingsAcademicYearTabState
   List<Map<String, dynamic>> _years = const <Map<String, dynamic>>[];
   Map<String, dynamic>? _activeYear;
 
+  // ── Périodes académiques (miroir web — trimestres / semestres / séquences) ──
+  String? _periodYearId;
+  List<Map<String, dynamic>> _periods = const <Map<String, dynamic>>[];
+  bool _periodBusy = false;
+  bool _showNewPeriod = false;
+  String? _editingPeriodId;
+  final TextEditingController _pName = TextEditingController();
+  String _pType = 'TRIMESTER';
+  final TextEditingController _pOrder = TextEditingController();
+  final TextEditingController _pStart = TextEditingController();
+  final TextEditingController _pEnd = TextEditingController();
+
+  // ── Calendrier scolaire (section fusionnée — miroir SchoolCalendarConfigSection)
+  Map<String, dynamic> _cal = <String, dynamic>{};
+  bool _calCustom = false;
+  bool _calSaving = false;
+  bool _calResetting = false;
+
   final TextEditingController _label = TextEditingController();
   final TextEditingController _startDate = TextEditingController();
   final TextEditingController _endDate = TextEditingController();
@@ -946,6 +964,10 @@ class _SettingsAcademicYearTabState
     _label.dispose();
     _startDate.dispose();
     _endDate.dispose();
+    _pName.dispose();
+    _pOrder.dispose();
+    _pStart.dispose();
+    _pEnd.dispose();
     super.dispose();
   }
 
@@ -959,13 +981,20 @@ class _SettingsAcademicYearTabState
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
         _repo!.academicYears(),
         _repo!.activeAcademicYear(),
+        _repo!.schoolCalendarConfig(),
       ]);
       if (!mounted) return;
       setState(() {
         _years = res[0] as List<Map<String, dynamic>>;
         _activeYear = res[1] as Map<String, dynamic>?;
+        final Map<String, dynamic>? calRes = res[2] as Map<String, dynamic>?;
+        _cal = (calRes?['config'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+        _calCustom = calRes?['isCustom'] == true;
         _loading = false;
       });
+      // Périodes de l'année sélectionnée (défaut : année ACTIVE — miroir web).
+      _periodYearId ??= _activeYear?['id']?.toString();
+      await _reloadPeriods();
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -974,6 +1003,177 @@ class _SettingsAcademicYearTabState
         });
       }
     }
+  }
+
+  Future<void> _reloadPeriods() async {
+    final String? yearId = _periodYearId;
+    if (yearId == null || yearId.isEmpty || _repo == null) return;
+    final List<Map<String, dynamic>> periods =
+        await _repo!.academicPeriods(yearId);
+    if (!mounted) return;
+    setState(() => _periods = periods);
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // Périodes — miroir handleCreatePeriod / handleActivatePeriod /
+  // handleClosePeriod / handleCreateDefaultPeriods / handleSavePeriodEdit.
+  // ═══════════════════════════════════════════════════════════════════════
+
+  void _snackMsg(String msg, bool ok) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+  }
+
+  void _startNewPeriod() {
+    setState(() {
+      _editingPeriodId = null;
+      _showNewPeriod = true;
+      _pName.clear();
+      _pType = 'TRIMESTER';
+      _pOrder.text = '${_periods.length + 1}';
+      // Dates par défaut = bornes de l'année sélectionnée (miroir web).
+      for (final Map<String, dynamic> y in _years) {
+        if ('${y['id']}' == _periodYearId) {
+          _pStart.text = '${y['startDate'] ?? ''}'.split('T').first;
+          _pEnd.text = '${y['endDate'] ?? ''}'.split('T').first;
+          break;
+        }
+      }
+    });
+  }
+
+  void _startEditPeriod(Map<String, dynamic> p) {
+    setState(() {
+      _editingPeriodId = '${p['id']}';
+      _showNewPeriod = true;
+      _pName.text = '${p['name'] ?? ''}';
+      _pType = '${p['type'] ?? 'TRIMESTER'}';
+      _pOrder.text = '${p['periodOrder'] ?? 1}';
+      _pStart.text = '${p['startDate'] ?? ''}'.split('T').first;
+      _pEnd.text = '${p['endDate'] ?? ''}'.split('T').first;
+    });
+  }
+
+  void _cancelPeriodForm() {
+    setState(() {
+      _showNewPeriod = false;
+      _editingPeriodId = null;
+      _pName.clear();
+      _pType = 'TRIMESTER';
+      _pStart.clear();
+      _pEnd.clear();
+    });
+  }
+
+  Future<void> _submitPeriodForm() async {
+    final String name = _pName.text.trim();
+    if (name.isEmpty || _pStart.text.trim().isEmpty || _pEnd.text.trim().isEmpty) {
+      _snackMsg('Nom et dates début/fin requis.', false);
+      return;
+    }
+    setState(() => _periodBusy = true);
+    final Map<String, dynamic> body = <String, dynamic>{
+      'name': name,
+      'type': _pType,
+      'periodOrder': int.tryParse(_pOrder.text.trim()) ?? 1,
+      'startDate': _pStart.text.trim(),
+      'endDate': _pEnd.text.trim(),
+    };
+    final bool ok = _editingPeriodId != null
+        ? await _repo!.updateAcademicPeriod(_editingPeriodId!, body)
+        : await _repo!.createAcademicPeriod(_periodYearId!, body);
+    if (!mounted) return;
+    setState(() => _periodBusy = false);
+    _snackMsg(
+        _editingPeriodId != null
+            ? 'Période modifiée.'
+            : 'Période créée.',
+        ok);
+    if (ok) {
+      _cancelPeriodForm();
+      await _reloadPeriods();
+    }
+  }
+
+  Future<void> _activatePeriod(String id) async {
+    setState(() => _periodBusy = true);
+    final bool ok = await _repo!.activateAcademicPeriod(id);
+    if (!mounted) return;
+    setState(() => _periodBusy = false);
+    _snackMsg('Période activée.', ok);
+    if (ok) await _reloadPeriods();
+  }
+
+  Future<void> _closePeriod(String id) async {
+    setState(() => _periodBusy = true);
+    final bool ok = await _repo!.closeAcademicPeriod(id);
+    if (!mounted) return;
+    setState(() => _periodBusy = false);
+    _snackMsg(
+        'Période clôturée. Les notes et absences ne pourront plus être '
+        'modifiées.',
+        ok);
+    if (ok) await _reloadPeriods();
+  }
+
+  Future<void> _createDefaultPeriods() async {
+    setState(() => _periodBusy = true);
+    final bool ok = await _repo!.createDefaultAcademicPeriods(_periodYearId!);
+    if (!mounted) return;
+    setState(() => _periodBusy = false);
+    _snackMsg(
+        "Les 3 trimestres ont été créés. Vous pouvez les modifier ou en "
+        'ajouter d\u2019autres.',
+        ok);
+    if (ok) await _reloadPeriods();
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // Calendrier scolaire — miroir handleSave / handleReset.
+  // ═══════════════════════════════════════════════════════════════════════
+
+  Future<void> _saveCalendar() async {
+    setState(() => _calSaving = true);
+    final bool ok = await _repo!.updateSchoolCalendarConfig(_cal);
+    if (!mounted) return;
+    setState(() {
+      _calSaving = false;
+      _calCustom = ok ? true : _calCustom;
+    });
+    _snackMsg(
+        ok
+            ? 'Configuration du calendrier enregistrée. Les nouvelles années '
+                'scolaires utiliseront ces règles.'
+            : "Erreur lors de l'enregistrement",
+        ok);
+  }
+
+  Future<void> _resetCalendar() async {
+    setState(() => _calResetting = true);
+    final bool ok = await _repo!.resetSchoolCalendarConfig();
+    if (!mounted) return;
+    setState(() => _calResetting = false);
+    if (ok) {
+      final Map<String, dynamic>? res = await _repo!.schoolCalendarConfig();
+      if (!mounted) return;
+      setState(() {
+        _cal = (res?['config'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+        _calCustom = res?['isCustom'] == true;
+      });
+    }
+    _snackMsg(
+        ok
+            ? 'Configuration réinitialisée aux valeurs par défaut (Bénin).'
+            : "Erreur lors de la réinitialisation",
+        ok);
+  }
+
+  int _calInt(String key, int def) {
+    final dynamic v = _cal[key];
+    return v is int ? v : (v is num ? v.toInt() : def);
   }
 
   Future<void> _create() async {
@@ -1093,6 +1293,367 @@ class _SettingsAcademicYearTabState
                       style: TextStyle(
                           fontSize: 11.5, fontWeight: FontWeight.w700)),
                 ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // ── Périodes académiques (miroir web — trimestres / semestres) ──
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const SectionHeader(title: 'Périodes académiques'),
+              const Text(
+                'Définissez les trimestres, semestres ou séquences pour les '
+                'notes, bulletins et statistiques. Une seule période peut être '
+                'active à la fois.',
+                style: TextStyle(
+                    fontSize: 10.5, height: 1.4, color: HelmPalette.graphite500),
+              ),
+              const SizedBox(height: 8),
+              if (_years.isNotEmpty) ...<Widget>[
+                const Text('Année scolaire',
+                    style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: HelmPalette.graphite700)),
+                const SizedBox(height: 4),
+                DropdownButtonFormField<String>(
+                  value: _periodYearId,
+                  isDense: true,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    filled: true,
+                    fillColor: const Color(0xFFF8FAFC),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: HelmPalette.borderLight),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: HelmPalette.borderLight),
+                    ),
+                  ),
+                  items: _years
+                      .map((Map<String, dynamic> y) =>
+                          DropdownMenuItem<String>(
+                            value: '${y['id'] ?? ''}',
+                            child: Text('${y['label'] ?? 'Année'}',
+                                style: const TextStyle(fontSize: 12)),
+                          ))
+                      .toList(),
+                  onChanged: (String? v) {
+                    setState(() {
+                      _periodYearId = v;
+                      _showNewPeriod = false;
+                      _editingPeriodId = null;
+                    });
+                    _reloadPeriods();
+                  },
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (_periods.isEmpty) ...<Widget>[
+                const Text('Aucune période pour cette année.',
+                    style: TextStyle(
+                        fontSize: 11, color: HelmPalette.graphite500)),
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                      backgroundColor: HelmPalette.navySite),
+                  onPressed: _periodBusy || _periodYearId == null
+                      ? null
+                      : _createDefaultPeriods,
+                  icon: _periodBusy
+                      ? const SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.white))
+                      : const Icon(Icons.calendar_view_month, size: 15),
+                  label: const Text('Créer les 3 trimestres par défaut',
+                      style: TextStyle(
+                          fontSize: 11.5, fontWeight: FontWeight.w700)),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                    'Ou ajoutez une période manuellement avec le bouton ci-dessous.',
+                    style: TextStyle(fontSize: 9.5, color: Color(0xFF94A3B8))),
+              ] else ...<Widget>[
+                ..._periods
+                    .map((Map<String, dynamic> p) => _PeriodTile(this, p).build()),
+              ],
+              const SizedBox(height: 8),
+              if (!_showNewPeriod)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _periodBusy ? null : _startNewPeriod,
+                    icon: const Icon(Icons.calendar_range_outlined, size: 15),
+                    label: const Text('Ajouter une période',
+                        style: TextStyle(
+                            fontSize: 11.5, fontWeight: FontWeight.w700)),
+                  ),
+                )
+              else ...<Widget>[
+                Text(
+                  _editingPeriodId != null
+                      ? 'Modifier la période'
+                      : 'Nouvelle période',
+                  style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: HelmPalette.graphite900)),
+                const SizedBox(height: 6),
+                _SettingsField(
+                    label: 'Nom *', controller: _pName, hint: 'ex. Trimestre 1'),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        value: _pType,
+                        isDense: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Type',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                        items: const <DropdownMenuItem<String>>[
+                          DropdownMenuItem<String>(
+                              value: 'TRIMESTER', child: Text('Trimestre')),
+                          DropdownMenuItem<String>(
+                              value: 'SEMESTER', child: Text('Semestre')),
+                          DropdownMenuItem<String>(
+                              value: 'SEQUENCE', child: Text('Séquence')),
+                          DropdownMenuItem<String>(
+                              value: 'CUSTOM', child: Text('Personnalisé')),
+                        ],
+                        onChanged: (String? v) =>
+                            setState(() => _pType = v ?? 'TRIMESTER'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _SettingsField(
+                          label: 'Ordre',
+                          controller: _pOrder,
+                          hint: '1'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: _SettingsField(
+                          label: 'Début (AAAA-MM-JJ) *',
+                          controller: _pStart),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _SettingsField(
+                          label: 'Fin (AAAA-MM-JJ) *', controller: _pEnd),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: <Widget>[
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: HelmPalette.navySite),
+                      onPressed: _periodBusy ? null : _submitPeriodForm,
+                      icon: _periodBusy
+                          ? const SizedBox(
+                              width: 13,
+                              height: 13,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white))
+                          : const Icon(Icons.save_outlined, size: 15),
+                      label: Text(
+                          _editingPeriodId != null ? 'Enregistrer' : 'Créer',
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w700)),
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: _periodBusy ? null : _cancelPeriodForm,
+                      child: const Text('Annuler',
+                          style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // ── Configuration du calendrier scolaire (fusionnée — miroir web) ──
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const SectionHeader(title: 'Configuration du calendrier scolaire'),
+              const Text(
+                "Personnalisez les règles de calcul automatique des dates de "
+                "l'année scolaire et des trimestres. Par défaut, le système "
+                'utilise le calendrier type Bénin (sept→juin, T1 sept→déc, '
+                'T2 janv→mars, T3 avr→juin).',
+                style: TextStyle(
+                    fontSize: 10.5, height: 1.4, color: HelmPalette.graphite500),
+              ),
+              if (_calCustom) ...<Widget>[
+                const SizedBox(height: 4),
+                StatusBadge(
+                    label: 'Configuration personnalisée',
+                    bg: const Color(0xFFDBEAFE),
+                    fg: const Color(0xFF1E40AF)),
+              ],
+              const SizedBox(height: 8),
+              _CalDropdown(
+                label: 'Mois de début',
+                value: _calInt('startMonth', 8),
+                items: kMonthsFr,
+                onChanged: (int v) => setState(() => _cal['startMonth'] = v),
+              ),
+              _CalDropdown(
+                label: 'Jour pré-rentrée',
+                value: _calInt('preEntryDayOfWeek', 1),
+                items: kDaysFr,
+                onChanged: (int v) =>
+                    setState(() => _cal['preEntryDayOfWeek'] = v),
+              ),
+              _CalNumber(
+                label: 'N° semaine pré-rentrée',
+                value: _calInt('preEntryWeekNumber', 2),
+                onChanged: (int v) =>
+                    setState(() => _cal['preEntryWeekNumber'] = v),
+              ),
+              _CalNumber(
+                label: 'Décalage rentrée (semaines)',
+                value: _calInt('entryWeekOffset', 1),
+                onChanged: (int v) =>
+                    setState(() => _cal['entryWeekOffset'] = v),
+              ),
+              _CalDropdown(
+                label: 'Mois de fin',
+                value: _calInt('endMonth', 5),
+                items: kMonthsFr,
+                onChanged: (int v) => setState(() => _cal['endMonth'] = v),
+              ),
+              _CalDropdown(
+                label: 'Jour de fin (dernier du mois)',
+                value: _calInt('endDayOfWeek', 5),
+                items: kDaysFr,
+                onChanged: (int v) => setState(() => _cal['endDayOfWeek'] = v),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: _CalDropdown(
+                      label: 'Fin T1 — Mois',
+                      value: _calInt('quarter1EndMonth', 11),
+                      items: kMonthsFr,
+                      onChanged: (int v) =>
+                          setState(() => _cal['quarter1EndMonth'] = v),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _CalNumber(
+                      label: 'Fin T1 — Jour',
+                      value: _calInt('quarter1EndDay', 31),
+                      onChanged: (int v) =>
+                          setState(() => _cal['quarter1EndDay'] = v),
+                    ),
+                  ),
+                ],
+              ),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: _CalDropdown(
+                      label: 'Fin T2 — Mois',
+                      value: _calInt('quarter2EndMonth', 2),
+                      items: kMonthsFr,
+                      onChanged: (int v) =>
+                          setState(() => _cal['quarter2EndMonth'] = v),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _CalNumber(
+                      label: 'Fin T2 — Jour',
+                      value: _calInt('quarter2EndDay', 31),
+                      onChanged: (int v) =>
+                          setState(() => _cal['quarter2EndDay'] = v),
+                    ),
+                  ),
+                ],
+              ),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: _CalDropdown(
+                      label: 'Fin T3 — Mois',
+                      value: _calInt('quarter3EndMonth', 5),
+                      items: kMonthsFr,
+                      onChanged: (int v) =>
+                          setState(() => _cal['quarter3EndMonth'] = v),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _CalNumber(
+                      label: 'Fin T3 — Jour',
+                      value: _calInt('quarter3EndDay', 30),
+                      onChanged: (int v) =>
+                          setState(() => _cal['quarter3EndDay'] = v),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: <Widget>[
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                        backgroundColor: HelmPalette.navySite),
+                    onPressed: _calSaving ? null : _saveCalendar,
+                    icon: _calSaving
+                        ? const SizedBox(
+                            width: 13,
+                            height: 13,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white))
+                        : const Icon(Icons.save_outlined, size: 15),
+                    label: Text(
+                        _calSaving
+                            ? 'Enregistrement...'
+                            : 'Enregistrer la configuration',
+                        style: const TextStyle(
+                            fontSize: 11.5, fontWeight: FontWeight.w700)),
+                  ),
+                  if (_calCustom) ...<Widget>[
+                    const SizedBox(width: 8),
+                    TextButton.icon(
+                      onPressed: _calResetting ? null : _resetCalendar,
+                      icon: const Icon(Icons.restart_alt, size: 15),
+                      label: Text(
+                          _calResetting
+                              ? 'Réinitialisation...'
+                              : 'Réinitialiser aux valeurs par défaut',
+                          style: const TextStyle(
+                              fontSize: 10.5, fontWeight: FontWeight.w700)),
+                    ),
+                  ],
+                ],
               ),
             ],
           ),
@@ -1231,6 +1792,243 @@ class _YearTile {
                       'Année ${y['label'] ?? ''} clôturée'),
                 ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Tuile période (miroir de la ligne web : nom, type, dates, badges
+//    Active/Clôturée, actions Modifier / Activer / Clôturer) ──
+class _PeriodTile {
+  const _PeriodTile(this.state, this.period);
+
+  final _SettingsAcademicYearTabState state;
+  final Map<String, dynamic> period;
+
+  String get _typeLabel => switch ('${period['type'] ?? 'TRIMESTER'}') {
+        'TRIMESTER' => 'Trimestre',
+        'SEMESTER' => 'Semestre',
+        'SEQUENCE' => 'Séquence',
+        'CUSTOM' => 'Personnalisé',
+        final String other => other,
+      };
+
+  Widget build() {
+    final Map<String, dynamic> p = period;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: p['isActive'] == true
+            ? const Color(0xFFEFF6FF)
+            : (p['isClosed'] == true ? const Color(0xFFF9FAFB) : Colors.white),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: p['isActive'] == true
+              ? const Color(0xFF2563EB)
+              : HelmPalette.borderLight,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  '${p['name'] ?? 'Période'}',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: HelmPalette.graphite900,
+                  ),
+                ),
+              ),
+              StatusBadge(
+                  label: _typeLabel,
+                  bg: const Color(0xFFEFF6FF),
+                  fg: const Color(0xFF1D4ED8)),
+              if (p['isActive'] == true) ...<Widget>[
+                const SizedBox(width: 4),
+                StatusBadge(
+                    label: 'Active',
+                    bg: const Color(0xFFDCFCE7),
+                    fg: const Color(0xFF166534)),
+              ],
+              if (p['isClosed'] == true) ...<Widget>[
+                const SizedBox(width: 4),
+                StatusBadge(
+                    label: 'Clôturée',
+                    bg: const Color(0xFFF1F5F9),
+                    fg: const Color(0xFF475569)),
+              ],
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Ordre ${p['periodOrder'] ?? 1} · '
+            '${'${p['startDate'] ?? ''}'.split('T').first} → '
+            '${'${p['endDate'] ?? ''}'.split('T').first}',
+            style: const TextStyle(fontSize: 10.5, color: HelmPalette.graphite500),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: <Widget>[
+              if (p['isClosed'] != true)
+                _MiniActionBtn(
+                  label: 'Modifier',
+                  icon: Icons.edit_outlined,
+                  onTap: () => state._startEditPeriod(p),
+                ),
+              if (p['isActive'] != true && p['isClosed'] != true)
+                _MiniActionBtn(
+                  label: 'Activer',
+                  icon: Icons.check_circle_outline,
+                  onTap: () => state._activatePeriod('${p['id'] ?? ''}'),
+                ),
+              if (p['isClosed'] != true)
+                _MiniActionBtn(
+                  label: 'Clôturer',
+                  icon: Icons.lock_outline,
+                  danger: true,
+                  onTap: () => state._closePeriod('${p['id'] ?? ''}'),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Mois / jours FR (miroir MONTHS_FR + DAYS_FR web) ──
+const List<String> kMonthsFr = <String>[
+  'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
+  'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre',
+];
+const List<String> kDaysFr = <String>[
+  'Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi',
+];
+
+/// Champ calendrier : menu déroulant (mois / jour de semaine).
+class _CalDropdown extends StatelessWidget {
+  const _CalDropdown({
+    required this.label,
+    required this.value,
+    required this.items,
+    required this.onChanged,
+  });
+
+  final String label;
+  final int value;
+  final List<String> items;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: <Widget>[
+          SizedBox(
+            width: 150,
+            child: Text(label,
+                style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: HelmPalette.graphite700)),
+          ),
+          Expanded(
+            child: DropdownButtonFormField<int>(
+              value: value.clamp(0, items.length - 1),
+              isDense: true,
+              decoration: InputDecoration(
+                isDense: true,
+                filled: true,
+                fillColor: const Color(0xFFF8FAFC),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: HelmPalette.borderLight),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: HelmPalette.borderLight),
+                ),
+              ),
+              items: <int>[
+                for (int i = 0; i < items.length; i++) i,
+              ]
+                  .map((int i) => DropdownMenuItem<int>(
+                        value: i,
+                        child: Text(items[i],
+                            style: const TextStyle(fontSize: 11.5)),
+                      ))
+                  .toList(),
+              onChanged: (int? v) {
+                if (v != null) onChanged(v);
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Champ calendrier numérique (semaines / jours du mois).
+class _CalNumber extends StatelessWidget {
+  const _CalNumber({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label;
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(label,
+                style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: HelmPalette.graphite700)),
+          ),
+          SizedBox(
+            width: 80,
+            child: TextField(
+              keyboardType: TextInputType.number,
+              controller: TextEditingController(text: '$value'),
+              textAlign: TextAlign.center,
+              isDense: true,
+              decoration: InputDecoration(
+                isDense: true,
+                filled: true,
+                fillColor: const Color(0xFFF8FAFC),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: HelmPalette.borderLight),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: HelmPalette.borderLight),
+                ),
+              ),
+              onChanged: (String v) {
+                final int? n = int.tryParse(v.trim());
+                if (n != null) onChanged(n);
+              },
+            ),
           ),
         ],
       ),

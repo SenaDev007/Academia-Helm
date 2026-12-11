@@ -17719,3 +17719,77 @@ Stage Summary:
   reproduction exacte du web (tracés, couleurs, chiffres, interactions).
 - Login mobile tenant de test : identifiants de test au toucher d'un champ,
   remplissage en un tap, parité totale avec la modal web.
+
+## 244 — 2026-12-12 — Accueil/portails mobile : boutons SOLIDES + aller-retour accueil ↔ application connecté + portail public répliqué du web (wizard 3 étapes) (mobile 1.0.43+51)
+
+Contexte : retour promoteur sur la page d'accueil et les portails mobiles.
+1. BOUTONS TRANSPARENTS ÉLIMINÉS (direction artistique professionnelle) :
+   - Page d'accueil (HomeScreen) : « Pré-inscription en ligne » passe de
+     verre blanc 7 % → bouton SOLIDE blanc plein texte navy800 (lisibilité
+     maximale sur fond navy) ; les 4 cartes portails (_PortalTile) en verre
+     7 % → cartes BLANCHES pleines, ombre navyDeep 0.30, titre navy900,
+     description graphite (identique au rendu de la page portails) ;
+     compteur « N établissements inscrits EN DIRECT » → carte blanche
+     solide (badge émeraude lisible) ; les 4 _FeatureRow (Pilotage,
+     Pédagogie, Vie scolaire, Finance) → cartes blanches avec ombres ;
+     badge « Portail officiel sécurisé » → blanc plein.
+   - Page « Accéder à votre portail » (PortalEntry) : bouton « Changer »
+     (bandeau école sélectionnée) → pastille NAVY PLEINE texte blanc ;
+     « Sélectionner » (_NoSchoolHint) → pastille ambre foncée 0xFF92400E
+     pleine texte blanc ; badge sécurité → blanc plein + cardShadow.
+2. ALLER-RETOUR ACCUEIL ↔ APPLICATION (session conservée) :
+   - app.dart redirect : quand CONNECTÉ, la route /home n'est plus
+     écrasée par le shell du rôle (exception explicite) — les autres
+     routes publiques (/schools, /portal, /login…) redirigent toujours.
+   - HomeScreen connecté : bandeau blanc solide « Vous êtes connecté »
+     (initiales, nom, école) + CTA dégradé « Revenir dans mon espace » →
+     context.go(homeRouteForRole) — retour en un tap, sans re-login.
+   - Depuis l'app : entrée « Page d'accueil » ajoutée dans le tiroir des
+     shells ÉCOLE / ENSEIGNANT / PARENT (ListTile home_outlined, entre le
+     séparateur et « Mon profil ») + bouton home dans la barre PROMOTEUR —
+     context.push('/home') → le bouton système Retour ramène dans l'app.
+3. PORTAIL PUBLIC = RÉPLIQUE DU WEB (retour : « ne correspond pas du tout
+   à la version web ») : PreInscriptionScreen RECONSTRUIT en wizard 3
+   étapes transposé 1:1 de LoginPage.tsx (mode public) :
+   - GET /students/admissions-public/school-info/:tenantIdentifier
+     (niveaux school_levels triés + classes) et …/admission-status
+     (ouvert/fermé + raison + année scolaire — échec = traité ouvert
+     comme le web) ; identifiant tenant = id ou slug (résolu backend).
+   - Étape 1 « Responsable légal » : cartes niveaux dynamiques (icône par
+     nom : Maternelle/Primaire/Secondaire, compte de classes) + carte
+     « Juste info » (parent prospect) ; responsable légal OPTIONNEL
+     (prénom, nom, téléphone validation Bénin +229/8 chiffres, email,
+     lien de parenté PERE/MERE/TUTEUR/ONCLE/TANTE/GRAND_PARENT/FRERE/
+     SOEUR/AUTRE, profession, adresse) — mêmes libellés/placeholders web.
+   - Étape 2 « Identité de l'élève » : prénom/nom obligatoires, date de
+     naissance (sélecteur natif), sexe M/F, lieu/nationalité (défaut
+     « Béninoise »)/adresse, CLASSE SOUHAITÉE filtrée par niveau,
+     établissement précédent, dernière classe, motif — SAUTÉE pour
+     PROSPECT_PARENT (raccourci web 1→3).
+   - Étape 3 « Documents & message » : les 5 pièces web (acte de
+     naissance sécurisé, photo d'identité, NPI élève, bulletin précédent,
+     certificat de scolarité) via file_picker PDF/JPG/PNG/WebP ≤ 20 Mo →
+     data URLs base64 {fileName, fileDataUrl, mimeType, fileSize} +
+     message ; soumission POST /students/admissions-public/upload-apply
+     avec le MÊME payload JSON que le web (schoolLevelId, targetClass
+     UUID, mainGuardian*, wantsBilingual:false, message préfixé « Classe
+     souhaitée : … ») ; écran de succès avec numéro de dossier
+     (admissionNumber) ; bannière « admissions fermées » + bouton solide
+     « Demander des informations » (mailto) quand !isOpen.
+   - Indicateur d'étapes 3 pastilles (✓/n°), validation par étape
+     transposée, erreurs affichées en bandeau rouge — comme le web.
+4. FIX COMPILATION (commit 4e0639ca) : academic_year_controller.dart
+   utilisait apiClientProvider sans importer auth_controller.dart
+   (erreur analyze error-level) → import ajouté.
+5. Vérifications : flutter analyze (SDK 3.47.9 / Dart 3.13.7 réinstallé
+   dans la sandbox) → 0 erreur sur tout le projet (infos/warnings
+   préexistants uniquement) ; docs/endpoints vérifiés côté api-server
+   (public-admission.controller, public-school-info.controller).
+6. Version : mobile 1.0.42+50 → 1.0.43+51 (pubspec = source unique ;
+   Android versionCode/Name injectés par Flutter au build — dynamiques).
+
+Stage Summary:
+- Mobile : boutons pleins partout sur l'accueil et les portails, parcours
+  accueil ↔ application sans déconnexion, portail public complet aligné
+  sur la version web (pré-inscription 3 étapes réelle, plus un simple
+  renvoi d'URL).

@@ -294,11 +294,12 @@ class _PortalEntryState extends ConsumerState<PortalEntry> {
                               padding:
                                   const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                               decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.8),
+                                color: Colors.white,
                                 borderRadius: BorderRadius.circular(10),
                                 border: Border.all(
                                   color: HelmPalette.navySite.withValues(alpha: 0.08),
                                 ),
+                                boxShadow: HelmPalette.cardShadow,
                               ),
                               child: const Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -442,17 +443,24 @@ class _SelectedSchoolBanner extends StatelessWidget {
           ),
           TextButton(
             onPressed: onChange,
+            // ⭐ 2026-12-12 — BOUTON SOLIDE (retour direction : aucun bouton
+            //    transparent) : pastille navy pleine, texte blanc.
             style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              backgroundColor: HelmPalette.navySite,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
               minimumSize: Size.zero,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(9),
+              ),
             ),
             child: const Text(
               'Changer',
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w800,
-                color: HelmPalette.navySite,
+                color: Colors.white,
               ),
             ),
           ),
@@ -492,18 +500,25 @@ class _NoSchoolHint extends StatelessWidget {
           ),
           TextButton(
             onPressed: onSelect,
+            // ⭐ 2026-12-12 — BOUTON SOLIDE : pastille ambre foncée pleine,
+            //    texte blanc — aucun bouton fantôme.
             style: TextButton.styleFrom(
+              backgroundColor: const Color(0xFF92400E),
+              foregroundColor: Colors.white,
               padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
               minimumSize: Size.zero,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(9),
+              ),
             ),
             child: const Text(
               'Sélectionner',
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w800,
-                color: Color(0xFF92400E),
+                color: Colors.white,
               ),
             ),
           ),

@@ -612,6 +612,20 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
               ),
             ),
             const Divider(height: 1),
+            // ⭐ 2026-12-12 — PAGE D'ACCUEIL (retour direction) : depuis
+            //    l'application, l'utilisateur peut toujours revenir à la
+            //    vitrine d'accueil puis REVENIR dans son espace (session
+            //    conservée — le routeur laisse /home accessible connecté).
+            ListTile(
+              leading: const Icon(Icons.home_outlined, size: 20),
+              iconColor: HelmPalette.graphite700,
+              title: const Text("Page d'accueil",
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              onTap: () {
+                Navigator.of(context).pop();
+                context.push('/home');
+              },
+            ),
             ListTile(
               leading: const Icon(Icons.person_outline, size: 20),
               iconColor: HelmPalette.graphite700,

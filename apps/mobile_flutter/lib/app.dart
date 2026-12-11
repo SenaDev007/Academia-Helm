@@ -106,10 +106,17 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
         return publicRoutes.contains(loc) ? null : '/home';
       }
       // Authentifié : les routes de session publique renvoient au shell du rôle.
+      // ⭐ 2026-12-12 — EXCEPTION « /home » (retour direction) : un utilisateur
+      //    CONNECTÉ doit pouvoir revenir à la page d'accueil (vitrine
+      //    Academia Helm) pour la montrer / la consulter, puis REVENIR dans
+      //    l'application sans se déconnecter. Le bouton « Revenir dans mon
+      //    espace » de la page d'accueil referme la boucle (aller-retour
+      //    accueil ↔ application, session conservée).
       final String home = homeRouteForRole(
         auth.user?.role ?? '',
         tenantCount: auth.availableTenants.length > 1 ? auth.availableTenants.length : 1,
       );
+      if (loc == '/home') return null;
       if (publicRoutes.contains(loc)) return home;
       return null;
     },

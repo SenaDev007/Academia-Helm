@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+// ⭐ FIX 2026-12-12 — `apiClientProvider` est défini dans auth_controller.dart
+//    (commit 4e0639ca l'a utilisé sans l'importer → erreur de compilation).
+import 'auth_controller.dart';
 import '../api/api_client.dart';
 import '../models/models.dart';
 import '../storage/session_store.dart';

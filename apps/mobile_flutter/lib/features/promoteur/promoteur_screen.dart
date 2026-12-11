@@ -189,6 +189,11 @@ class _PromoteurScreenState extends ConsumerState<PromoteurScreen> {
                         ],
                       ),
                     ),
+                    // ⭐ 2026-12-12 — PAGE D'ACCUEIL : accès direct à la
+                    //    vitrine depuis l'espace promoteur (aller-retour
+                    //    accueil ↔ application, session conservée).
+                    _iconAction(Icons.home_outlined, "Page d'accueil",
+                        () => context.push('/home')),
                     _iconAction(Icons.person_outline, 'Mon profil',
                         () => showProfileSheet(context)),
                     const SizedBox(width: 8),

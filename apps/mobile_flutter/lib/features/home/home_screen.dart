@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/auth/auth_controller.dart';
+import '../../core/auth/role_portal_map.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
@@ -71,6 +73,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final double topInset = MediaQuery.of(context).padding.top;
+    // ⭐ 2026-12-12 — SESSION ACTIVE : un utilisateur connecté qui revient à
+    //    l'accueil voit un bandeau « Revenir dans mon espace » — l'aller-
+    //    retour accueil ↔ application se fait SANS se déconnecter.
+    final AuthState auth = ref.watch(authControllerProvider);
+    final bool isAuthed = auth.status == AuthStatus.authenticated;
+    final String roleHome = homeRouteForRole(
+      auth.user?.role ?? '',
+      tenantCount:
+          auth.availableTenants.length > 1 ? auth.availableTenants.length : 1,
+    );
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
@@ -161,7 +173,95 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                          const SizedBox(height: 18),
+                          // ⭐ 2026-12-12 — UTILISATEUR CONNECTÉ : bandeau
+                          //    « Revenir dans mon espace » en tête de vitrine.
+                          //    Fond BLANC solide (direction artistique : les
+                          //    boutons ne sont JAMAIS transparents), ombre de
+                          //    marque, CTA dégradé navy → retour au shell du
+                          //    rôle en un tap, session intacte.
+                          if (isAuthed) ...<Widget>[
+                            FadeSlideIn(
+                              child: Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(16),
+                                  boxShadow: <BoxShadow>[
+                                    BoxShadow(
+                                      color: HelmPalette.navyDeep
+                                          .withValues(alpha: 0.35),
+                                      blurRadius: 18,
+                                      offset: const Offset(0, 8),
+                                    ),
+                                  ],
+                                ),
+                                child: Column(
+                                  children: <Widget>[
+                                    Row(
+                                      children: <Widget>[
+                                        Container(
+                                          width: 40,
+                                          height: 40,
+                                          decoration: BoxDecoration(
+                                            gradient: HelmPalette.brandGradient,
+                                            shape: BoxShape.circle,
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: Text(
+                                            auth.user?.initials ?? 'AH',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: <Widget>[
+                                              const Text(
+                                                'Vous êtes connecté',
+                                                style: TextStyle(
+                                                  color: HelmPalette.navy900,
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                '${auth.user?.fullName ?? 'Utilisateur'}'
+                                                '${auth.tenant?.name != null && auth.tenant!.name.isNotEmpty ? ' · ${auth.tenant!.name}' : ''}',
+                                                maxLines: 1,
+                                                overflow:
+                                                    TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: HelmPalette.graphite500
+                                                      .withValues(alpha: 0.95),
+                                                  fontSize: 10.5,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 10),
+                                    GradientButton(
+                                      label: 'Revenir dans mon espace',
+                                      icon: Icons.arrow_forward,
+                                      onPressed: () => context.go(roleHome),
+                                      height: 48,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 18),
+                          ],
+                          const SizedBox(height: 2),
                           // ── HÉRO : titre, promesse, illustration ──
                           FadeSlideIn(
                             child: Column(
@@ -233,6 +333,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   foregroundColor: HelmPalette.navy900,
                                 ),
                                 const SizedBox(height: 10),
+                                // ⭐ 2026-12-12 — BOUTON SOLIDE (retour
+                                //    direction : « les boutons ne doivent pas
+                                //    être transparents ») : fond blanc plein,
+                                //    texte navy — lisibilité maximale sur fond
+                                //    navy, direction artistique professionnelle.
                                 SizedBox(
                                   width: double.infinity,
                                   height: 50,
@@ -240,21 +345,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                     onPressed: () =>
                                         context.push('/pre-inscription'),
                                     icon: const Icon(Icons.app_registration,
-                                        size: 19, color: Colors.white),
+                                        size: 19, color: HelmPalette.navy800),
                                     label: const Text(
                                       'Pré-inscription en ligne',
                                       style: TextStyle(
                                         fontSize: 13.5,
                                         fontWeight: FontWeight.w700,
-                                        color: Colors.white,
+                                        color: HelmPalette.navy800,
                                       ),
                                     ),
                                     style: OutlinedButton.styleFrom(
-                                      backgroundColor:
-                                          Colors.white.withValues(alpha: 0.07),
-                                      side: BorderSide(
-                                        color: Colors.white
-                                            .withValues(alpha: 0.35),
+                                      backgroundColor: Colors.white,
+                                      side: const BorderSide(
+                                        color: Colors.white,
                                         width: 1.2,
                                       ),
                                       shape: RoundedRectangleBorder(
@@ -275,18 +378,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             child: Container(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 14, vertical: 12),
+                              // ⭐ 2026-12-12 — CARTE SOLIDE (fini le verre
+                              //    transparent) : fond blanc plein, texte navy.
                               decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.07),
+                                color: Colors.white,
                                 borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                  color:
-                                      Colors.white.withValues(alpha: 0.14),
-                                ),
+                                boxShadow: <BoxShadow>[
+                                  BoxShadow(
+                                    color: HelmPalette.navyDeep
+                                        .withValues(alpha: 0.28),
+                                    blurRadius: 14,
+                                    offset: const Offset(0, 6),
+                                  ),
+                                ],
                               ),
                               child: Row(
                                 children: <Widget>[
                                   const Icon(Icons.school_outlined,
-                                      color: HelmPalette.goldSite, size: 22),
+                                      color: HelmPalette.gold600, size: 22),
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: _schoolCount == null
@@ -302,7 +411,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                             '${_schoolCount! > 1 ? 's' : ''} sur '
                                             'la plateforme',
                                             style: const TextStyle(
-                                              color: Colors.white,
+                                              color: HelmPalette.navy900,
                                               fontSize: 12.5,
                                               fontWeight: FontWeight.w700,
                                             ),
@@ -313,20 +422,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                         horizontal: 8, vertical: 4),
                                     decoration: BoxDecoration(
                                       color: HelmPalette.emerald
-                                          .withValues(alpha: 0.16),
+                                          .withValues(alpha: 0.14),
                                       borderRadius: BorderRadius.circular(20),
                                     ),
                                     child: const Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: <Widget>[
                                         Icon(Icons.circle,
-                                            color: HelmPalette.emerald,
+                                            color: HelmPalette.emeraldDeep,
                                             size: 7),
                                         SizedBox(width: 5),
                                         Text(
                                           'EN DIRECT',
                                           style: TextStyle(
-                                            color: HelmPalette.emerald,
+                                            color: HelmPalette.emeraldDeep,
                                             fontSize: 9,
                                             fontWeight: FontWeight.w800,
                                             letterSpacing: 0.6,
@@ -462,32 +571,35 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             ),
                           ),
                           const SizedBox(height: 26),
-                          // ── Pied : badge de sécurité de marque ──
+                          // ── Pied : badge de sécurité de marque (SOLIDE) ──
                           Center(
                             child: Container(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 12, vertical: 8),
                               decoration: BoxDecoration(
-                                color:
-                                    Colors.white.withValues(alpha: 0.07),
+                                color: Colors.white,
                                 borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: Colors.white
-                                      .withValues(alpha: 0.14),
-                                ),
+                                boxShadow: <BoxShadow>[
+                                  BoxShadow(
+                                    color: HelmPalette.navyDeep
+                                        .withValues(alpha: 0.22),
+                                    blurRadius: 10,
+                                    offset: const Offset(0, 4),
+                                  ),
+                                ],
                               ),
                               child: const Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: <Widget>[
                                   Icon(Icons.verified_user_outlined,
-                                      color: HelmPalette.goldSite,
+                                      color: HelmPalette.gold600,
                                       size: 15),
                                   SizedBox(width: 7),
                                   Text(
                                     'Portail officiel sécurisé Academia Helm',
                                     style: TextStyle(
                                       fontSize: 11,
-                                      color: Colors.white,
+                                      color: HelmPalette.navy900,
                                     ),
                                   ),
                                 ],
@@ -519,8 +631,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 }
 
 /// Carte portail de la vitrine — avatar illustré (personnage éducatif,
-/// mêmes assets que « Accéder à votre portail ») + titre + description,
-/// sur fond verre (white 7 %), appui « spring ».
+/// mêmes assets que « Accéder à votre portail ») + titre + description.
+/// ⭐ 2026-12-12 — CARTE SOLIDE (retour direction : « les boutons ne
+/// doivent pas être transparents ») : fond blanc plein, texte navy, ombre
+/// de marque — identique au rendu professionnel de la page portails.
 class _PortalTile extends StatelessWidget {
   const _PortalTile({required this.type, required this.onTap});
 
@@ -534,9 +648,17 @@ class _PortalTile extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.07),
+          color: Colors.white,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+          border: Border.all(
+              color: HelmPalette.navySite.withValues(alpha: 0.12)),
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: HelmPalette.navyDeep.withValues(alpha: 0.30),
+              blurRadius: 14,
+              offset: const Offset(0, 6),
+            ),
+          ],
         ),
         child: Row(
           children: <Widget>[
@@ -552,7 +674,7 @@ class _PortalTile extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      color: Colors.white,
+                      color: HelmPalette.navy900,
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
                     ),
@@ -563,7 +685,7 @@ class _PortalTile extends StatelessWidget {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.62),
+                      color: HelmPalette.graphite500.withValues(alpha: 0.95),
                       fontSize: 9.5,
                       height: 1.25,
                     ),
@@ -579,6 +701,8 @@ class _PortalTile extends StatelessWidget {
 }
 
 /// Ligne fonctionnalité — pastille dégradée + icône, titre et description.
+/// ⭐ 2026-12-12 — CARTE SOLIDE : fond blanc plein (fini le verre
+/// transparent), titre navy, description graphite.
 class _FeatureRow extends StatelessWidget {
   const _FeatureRow({
     required this.icon,
@@ -597,9 +721,17 @@ class _FeatureRow extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.06),
+          color: Colors.white,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+          border: Border.all(
+              color: HelmPalette.navySite.withValues(alpha: 0.10)),
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: HelmPalette.navyDeep.withValues(alpha: 0.24),
+              blurRadius: 12,
+              offset: const Offset(0, 5),
+            ),
+          ],
         ),
         child: Row(
           children: <Widget>[
@@ -623,7 +755,7 @@ class _FeatureRow extends StatelessWidget {
                   Text(
                     title,
                     style: const TextStyle(
-                      color: Colors.white,
+                      color: HelmPalette.navy900,
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
                     ),
@@ -632,7 +764,7 @@ class _FeatureRow extends StatelessWidget {
                   Text(
                     description,
                     style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.65),
+                      color: HelmPalette.graphite500.withValues(alpha: 0.95),
                       fontSize: 11,
                       height: 1.35,
                     ),

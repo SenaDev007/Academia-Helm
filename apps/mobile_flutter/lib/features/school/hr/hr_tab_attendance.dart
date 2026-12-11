@@ -416,6 +416,35 @@ class _HrAttendanceTabState extends ConsumerState<HrAttendanceTab> {
   Future<void> _mark(HrStaff staff, String status, HrAttendanceRow? existing) async {
     final String? tenantId = hrTenantId(ref);
     if (tenantId == null || _repo == null) return;
+    // ⭐ 2026-12-12 — FINI l'heure fictive 08:00 : pour un pointage de
+    //    présence (PRESENT/LATE/HALF_DAY), la direction renseigne l'HEURE
+    //    D'ARRIVÉE RÉELLE (sélecteur, défaut = maintenant). Un enseignant
+    //    absent ne peut plus se retrouver « présent à 08:00 » par défaut.
+    String? checkInIso;
+    if (existing == null &&
+        (status == 'PRESENT' || status == 'LATE' || status == 'HALF_DAY')) {
+      final TimeOfDay nowTime = TimeOfDay.now();
+      final TimeOfDay? picked = await showTimePicker(
+        context: context,
+        initialTime: nowTime,
+        helpText: 'Heure d\u2019arrivée de ${staff.firstName}',
+        builder: (BuildContext ctx, Widget? child) => MediaQuery(
+          data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
+          child: child!,
+        ),
+      );
+      if (picked == null || !mounted) return; // annulé → aucun pointage
+      final DateTime day = DateTime.parse(_date);
+      final DateTime marked =
+          DateTime(day.year, day.month, day.day, picked.hour, picked.minute);
+      if (marked.isAfter(DateTime.now())) {
+        hrToast(context,
+            'Heure d\u2019arrivée dans le futur — renseignez l\u2019heure réelle.',
+            error: true);
+        return;
+      }
+      checkInIso = marked.toIso8601String();
+    }
     setState(() => _busy = true);
     try {
       if (existing != null) {
@@ -426,7 +455,8 @@ class _HrAttendanceTabState extends ConsumerState<HrAttendanceTab> {
       } else {
         await _repo!.recordAttendance(<String, dynamic>{
           'staffId': staff.id,
-          'date': '${_date}T08:00:00.000Z',
+          'date': _date,
+          if (checkInIso != null) 'checkIn': checkInIso,
           'status': status,
           'academicYearId': hrAcademicYearId(ref),
         });

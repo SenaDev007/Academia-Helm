@@ -23,6 +23,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { StudentsPrismaService } from './students-prisma.service';
+import { CertificateDataService } from './services/certificate-data.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { TenantGuard } from '../common/guards/tenant.guard';
 import { TenantId } from '../common/decorators/tenant-id.decorator';
@@ -47,7 +48,29 @@ import {
 //    dans le body. Cet intercepteur casse le PUT /students/:id en
 //    injectant academicYearId qui peut changer l'année de l'élève.
 export class StudentsPrismaController {
-  constructor(private readonly studentsService: StudentsPrismaService) {}
+  constructor(
+    private readonly studentsService: StudentsPrismaService,
+    // ⭐ 2026-12-12 — certificat de scolarité : données dynamiques
+    private readonly certificateDataService: CertificateDataService,
+  ) {}
+
+  /**
+   * ⭐ 2026-12-12 — GET /students/:id/certificate-data — données DYNAMIQUES
+   *    du certificat de scolarité (demande promoteur) : date d'inscription
+   *    (première entrée), « élève du cours X depuis le … », numéro EduMaster,
+   *    directeur/directrice DU NIVEAU + cachets officiels (source bulletins).
+   *    Tout est modifiable côté client avant génération du PDF A5.
+   */
+  @Get(':id/certificate-data')
+  async getCertificateData(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @TenantId() tenantId: string,
+    @Query('academicYearId') academicYearId?: string,
+  ) {
+    return this.certificateDataService.getCertificateData(
+      tenantId, id, academicYearId || null,
+    );
+  }
 
   @Post()
   async create(

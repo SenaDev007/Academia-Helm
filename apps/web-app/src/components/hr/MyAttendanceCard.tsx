@@ -49,6 +49,10 @@ export function MyAttendanceCard({ date }: MyAttendanceCardProps) {
   const [attendance, setAttendance] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  // ⭐ 2026-12-12 — heure d'arrivée DÉCLARÉE (optionnelle — sinon maintenant) :
+  //    le promoteur exige que l'enseignant renseigne SON heure d'arrivée du
+  //    jour ; la présence n'est enregistrée QUE par ce pointage volontaire.
+  const [declaredTime, setDeclaredTime] = useState<string>("");
 
   const { position, loading: geoLoading, error: geoError, getPosition } = useGeolocation();
 
@@ -92,6 +96,8 @@ export function MyAttendanceCard({ date }: MyAttendanceCardProps) {
         body: JSON.stringify({
           date: targetDate,
           status,
+          // ⭐ heure d'arrivée déclarée (validée côté service : même jour, pas futur)
+          ...(declaredTime ? { checkIn: `${targetDate}T${declaredTime}:00` } : {}),
           latitude: pos.latitude,
           longitude: pos.longitude,
           accuracy: pos.accuracy,
@@ -214,6 +220,19 @@ export function MyAttendanceCard({ date }: MyAttendanceCardProps) {
           <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-900">
             <p className="font-semibold mb-0.5">{L("Vous n'avez pas encore pointé votre présence aujourd'hui.", "You haven't checked in yet today.")}</p>
             <p className="text-xs">{L("Cliquez sur le bouton ci-dessous en arrivant à l'école. La vérification GPS est automatique.", "Tap the button below when you arrive at school. GPS verification is automatic.")}</p>
+          </div>
+          {/* ⭐ 2026-12-12 — heure d'arrivée déclarée (optionnelle) */}
+          <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+            <Clock className="h-4 w-4 text-slate-500 flex-shrink-0" />
+            <label className="text-xs text-slate-600 flex-1">
+              {L("Heure d'arrivée (optionnel — sinon l'heure du pointage)", "Arrival time (optional — otherwise check-in time)")}
+            </label>
+            <input
+              type="time"
+              value={declaredTime}
+              onChange={(e) => setDeclaredTime(e.target.value)}
+              className="border border-slate-300 rounded-md px-2 py-1 text-sm bg-white"
+            />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-[2fr_1fr] gap-2">
             <button

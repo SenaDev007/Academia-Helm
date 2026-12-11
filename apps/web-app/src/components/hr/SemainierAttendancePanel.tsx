@@ -152,7 +152,15 @@ export function SemainierAttendancePanel({ date, onMark, attendanceData, disable
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ staffId, date: targetDate, status }),
+        // ⭐ 2026-12-12 — heure du pointage incluse (fini le pointage sans
+        //    heure) : c'est l'heure du CLIC de la direction ; l'enseignant
+        //    reste le maître de SA présence via son auto-pointage (SELF prime).
+        body: JSON.stringify({
+          staffId,
+          date: targetDate,
+          status,
+          checkIn: new Date().toISOString(),
+        }),
       });
       const data = await res.json();
       if (!res.ok) {

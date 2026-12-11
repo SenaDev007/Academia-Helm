@@ -487,11 +487,35 @@ export class SelfCheckInDto {
   @IsDateString() date: string;
   /** Statut par défaut PRESENT, mais l'enseignant peut marquer LATE */
   @IsOptional() @IsIn(['PRESENT', 'LATE']) status?: string;
+  /**
+   * ⭐ 2026-12-12 — heure d'arrivée DÉCLARÉE (optionnelle — sinon « maintenant ») :
+   *    le promoteur exige que l'enseignant renseigne SON heure d'arrivée.
+   *    Validée côté service : même journée, jamais dans le futur.
+   */
+  @IsOptional() @IsDateString() checkIn?: string;
   /** Position GPS envoyée par le navigateur */
   @IsNumber() @Type(() => Number) latitude: number;
   @IsNumber() @Type(() => Number) longitude: number;
   @IsOptional() @IsNumber() @Type(() => Number) accuracy?: number;
   /** Infos device pour audit */
+  @IsOptional() @IsString() deviceInfo?: string;
+  /** Frontend may send tenantId — ignored */
+  @IsOptional() @IsString() tenantId?: string;
+}
+
+/**
+ * ⭐ 2026-12-12 — Pointage MANUEL avec heure d'arrivée DÉCLARÉE (demande
+ *    promoteur) : l'enseignant renseigne SON heure d'arrivée du jour — le
+ *    système ne le marque présent QUE s'il le fait. Sans GPS (l'heure est
+ *    déclarée, traçable markedByRole='SELF').
+ */
+export class ManualCheckInDto {
+  @IsDateString() date: string;
+  /** Heure d'arrivée déclarée — OBLIGATOIRE (ISO datetime du jour) */
+  @IsDateString() checkIn: string;
+  /** Statut par défaut PRESENT ; l'enseignant peut déclarer LATE */
+  @IsOptional() @IsIn(['PRESENT', 'LATE']) status?: string;
+  @IsOptional() @IsString() notes?: string;
   @IsOptional() @IsString() deviceInfo?: string;
   /** Frontend may send tenantId — ignored */
   @IsOptional() @IsString() tenantId?: string;

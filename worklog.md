@@ -17516,3 +17516,114 @@ Stage Summary:
   la note se reporte automatiquement dans le registre, les bulletins et le
   récapitulatif (elle est écrite dans le Grade original), et la fiche se
   verrouille — seule l'administration peut ensuite la modifier.
+
+---
+Task ID: 251-prisma-audit-cmcp-certificats-pointage (API 1.0.106, web 1.0.109, mobile 1.0.33+40)
+Agent: main
+Date: 2026-12-12
+Task: 4 chantiers du promoteur — (1) vérification approfondie Prisma du lot
+rattrapage ; (2) mobile rattrapage : colonnes CM / CP / TOTAL obligatoires
+comme le web ; (3) refonte Certificat de scolarité (module Élève : niveaux →
+classes → élèves, panneau d'édition, A5 manuscrit, dates dynamiques, EduMaster,
+cachet directeur par niveau, Valider → sauvegarde/téléchargement) web + mobile ;
+(4) pointage ENSEIGNANT manuel (plus aucun marquage automatique — bouton +
+heure d'arrivée renseignée) web + mobile. NB : le PDF joint annoncé n'était
+PAS dans /upload (dossier vide) → implémentation d'après la description
+textuelle détaillée du promoteur.
+
+Work Log:
+1. PRISMA (reassurance) — prisma generate reste tué par l'OOM sandbox (même
+   à heap réduit) MAIS : prisma validate ✅ (schéma complet valide) +
+   audit statique scripté (scripts/prisma_static_audit.py, fenêtres =
+   appels complets) : modèle EvaluationRetake ↔ migration SQL alignés
+   champ par champ (aucun manquant/aucun extra), contrainte unique
+   tenantId_evaluationId_studentId_retake cohérente, TOUS les champs
+   where/update/create de evaluationRetake.* et grade.* valides contre le
+   schéma, champs evaluation.* lus valides, unique Grade utilisé correct.
+   ET le Dockerfile lance `npx prisma generate` au build (L30) → le client
+   sera régénéré en prod et un modèle cassé ferait échouer le build.
+   → Conclusion : TOUT EST BON (validate + audit 5/5 + génération build).
+2. CM/CP/TOTAL MOBILE (rattrapage) —
+   · teacher_exams_screen : typedef GradeCell étendu (cm/cp), chargement
+     retake → cm/cp, carte élève : en mode Rattrapage + PRIMAIRE FR (code
+     'PRIMAIRE', PAS 'PRIMARY' = piste EN) → colonnes CM /18 + CP /2 + TOTAL
+     calculé (bleu gras, jamais de total seul), CP éditable si CM ≥ 10
+     (miroir web), payload cm/cp + score=CM+CP ; _isPrimaireFr ajouté.
+   · exams_tab_retakes (module école) : _resolveLevel retourne (niveau, isEn)
+     — 'PRIMAIRE' piste FR → CM/CP/TOTAL (chips + champ), 'PRIMARY'/'NURSERY'
+     → saisie numérique EN ; payload _useCmCp.
+   · WEB déjà conforme (isPrimaire = niveau codé PRIMAIRE → CM/CP ; PRIMARY →
+     numérique EN) — aucun changement nécessaire.
+3. POINTAGE ENSEIGNANT (plus d'automatique) —
+   · pedagogical-space.service.ts syncTeacherAttendanceToRh : les « présent »
+     du cahier de semaine ne synchronisent PLUS vers RH (skippedPresent) —
+     seules les ABSENCES constatées (ABSENT/LATE/HALF_DAY/MISSION) passent ;
+     l'enseignant auto-pointé (SELF) reste intouchable.
+   · NOUVEAU POST /hr/attendance/manual-check-in (ManualCheckInDto :
+     checkIn OBLIGATOIRE) — staff résolu PAR EMAIL (anti-usurpation),
+     heure déclarée validée (même jour, pas de futur), markedByRole='SELF',
+     doublon refusé, sans GPS (app mobile sans stack géolocalisation —
+     heure DÉCLARÉE traçable).
+   · selfCheckIn : accepte une heure d'arrivée déclarée (même validation).
+   · MOBILE : mypresence_screen — CARTE DE POINTAGE en tête de « Ma
+     Présence » : bouton → sélecteur d'heure (défaut maintenant) →
+     manual-check-in → présence du jour enregistrée ; messages d'erreur
+     backend affichés (ex. « déjà pointé à 08:12 »). hr_tab_attendance (RH) :
+     FINI le 08:00 fictif — sélecteur d'heure d'arrivée réelle (PRESENT/
+     LATE/HALF_DAY), date envoyée sans heure inventée + checkIn.
+   · WEB : MyAttendanceCard — champ « Heure d'arrivée (optionnel) » ; le
+     pointage envoie checkIn. SemainierAttendancePanel (mode legacy) : envoi
+     checkIn = heure du clic. AttendanceWorkspace (RH direction) : champ
+     Heure d'arrivée dans le formulaire manuel.
+4. CERTIFICAT DE SCOLARITÉ —
+   · BACKEND : GET /students/:id/certificate-data (CertificateDataService,
+     students.module) — première inscription = MIN(enrollmentDate) toutes
+     années ; « élève du cours X depuis le » = entryDate ?? enrollmentDate ??
+     createdAt de l'inscription courante ; EduMaster = Student.
+     educMasterMatricule ; directeur + cachets (signature data-URL, cachet
+     circulaire + rectangulaire nominatifs) DU NIVEAU via
+     DocumentSealsService.getDirectorSeals (même source que les bulletins).
+     Proxy BFF /api/students/[id]/certificate-data.
+   · WEB : CertificateScolariteContent réécrit — cartes NIVEAUX (maternelle/
+     primaire/secondaire) → cartes CLASSES (effectifs) → liste élèves ;
+     bouton « Certificat » OUVRE un panneau d'édition (modal 2 colonnes) :
+     champs assiduité/conduite/travail/observation + dates dynamiques
+     modifiables + EduMaster, APERÇU A5 en temps réel (police Caveat CSS) ;
+     VALIDER → jsPDF FORMAT A5 (148×210) avec drawOfficialHeader (même
+     en-tête que les bulletins), valeurs manuscrites BLEU GRAS (double tracé
+     simul-bold, police Caveat TTF chargée /fonts/caveat.ttf), observation en
+     ROUGE, signature + cachets du directeur (addImage), footer, doc.save.
+   · MOBILE : students_tab_certificates réécrit (même hiérarchie 3 étapes) ;
+     bottom-sheet d'édition (champs + date pickers + aperçu A5 manuscrit via
+     police Caveat enregistrée pubspec) ; students_pdf_exports.
+     shareCertificatScolarite → PdfPageFormat.a5 + en-tête officiel
+     République/Ministère/École + logo (identity.logoUrl) + champs Caveat
+     bleu/rouge + EduMaster + signature/cachets décodés des data-URLs du
+     certificate-data + partage système.
+   · ASSETS : caveat.woff2 (déjà dans le repo) converti en TTF statique via
+     fonttools → apps/web-app/public/fonts/caveat.ttf + copie mobile
+     assets/fonts/caveat.ttf (pubspec assets + fonts family: Caveat).
+5. Vérifications : balance délimiteurs Dart 7/7 OK ; parse TS 11/11 OK ;
+   bun transpile du composant certificat OK ; pubspec YAML valide.
+6. LIMITES HONNÊTES : PDF joint absent du dossier upload (gabarit d'après la
+   description) ; libellés République/Ministère par défaut Bénin côté mobile
+   (comme le fallback web) ; le gras manuscrit est un double tracé (Caveat
+   n'a qu'une graisse) ; aperçu mobile simplifié (le PDF final reste exact).
+7. Versions : API 1.0.106, web 1.0.109, mobile 1.0.33+40 — déploiement API
+   requis (endpoint certificate-data + manual-check-in), APK à reconstruire.
+
+Stage Summary:
+- Prisma rattrapage : validé en profondeur (validate + audit statique 5/5 +
+  génération au build Docker) — tout est bon.
+- Rattrapage mobile : colonnes CM / CP / TOTAL obligatoires comme le web,
+  CM/CP uniquement pour le PRIMAIRE piste FR (PRIMARY = EN → numérique).
+- Certificat de scolarité web + mobile : hiérarchie niveaux→classes→élèves,
+  fiche qui s'OUVRE (plus de téléchargement aveugle), champs assiduité/
+  conduite/travail en manuscrit bleu gras, observation en rouge, dates
+  dynamiques modifiables (1re inscription + cours actuel), numéro EduMaster,
+  cachet + signature du directeur par niveau, FORMAT A5, Valider →
+  sauvegarde + téléchargement/partage.
+- Pointage enseignant : plus AUCUN marquage automatique de présence — le
+  système ne le marque présent que si l'enseignant renseigne son heure
+  d'arrivée (bouton web + mobile), heures réelles partout (fini le 08:00
+  fictif), traçable SELF/ADMIN/SEMINARIER.

@@ -163,6 +163,20 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
         (e.classLevelCode ?? '').toUpperCase().contains('MATERN'));
   }
 
+  /// ⭐ 2026-12-12 — PRIMAIRE piste FR : niveau codé 'PRIMAIRE' (les écoles
+  ///    anglophones codent 'PRIMARY' → barèmes numériques EN, pas CM/CP).
+  bool _isPrimaireFr(_SessionGroup group) {
+    final String code = (group.firstEvaluation.classLevelCode ?? '').toUpperCase();
+    if (code.contains('PRIMAIRE')) return true;
+    // Fallback nom de classe : CI/CP/CE1/CE2/CM1/CM2 (pas 'PRIMARY').
+    final String name = (group.firstEvaluation.className ?? '').toUpperCase();
+    if (name.contains('PRIMAIRE') || name.contains('PRIMARY')) {
+      return name.contains('PRIMAIRE');
+    }
+    final RegExp primaireFr = RegExp(r'^(CI|CP|CE1|CE2|CM1|CM2)\b');
+    return primaireFr.hasMatch(name.trim());
+  }
+
   /// Lecture seule si l'évaluation n'est plus PLANNED/DRAFT (hors CANCELLED).
   bool _isReadOnly(_SessionGroup group) {
     final List<String> active = group.statuses
@@ -187,6 +201,8 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
         isEnglishTrack: _isEnglishTrack,
         // ⭐ 2026-12-12 — mode Rattrapage (élèves ABSENT/SICK uniquement).
         retakeMode: _retakeMode,
+        // ⭐ 2026-12-12 — primaire piste FR → CM/CP/TOTAL en rattrapage.
+        isPrimaireFr: _isPrimaireFr(_selectedSession!),
       );
     } else if (_selectedClass != null) {
       body = _ClassGroupsView(
@@ -767,6 +783,7 @@ class TeacherGradingSheetView extends ConsumerStatefulWidget {
     required this.onChanged,
     this.isEnglishTrack = false,
     this.retakeMode = false,
+    this.isPrimaireFr = false,
   });
 
   final TeacherRepository? repo;
@@ -785,6 +802,10 @@ class TeacherGradingSheetView extends ConsumerStatefulWidget {
   ///    via /retakes/…/bulk et VALIDE SANS demande de déverrouillage
   ///    (validation → report auto registre/bulletins + verrouillage admin).
   final bool retakeMode;
+
+  /// ⭐ 2026-12-12 — PRIMAIRE piste FR (classe codée 'PRIMAIRE', pas 'PRIMARY')
+  ///    : en rattrapage, saisie CM /18 + CP /2 + total (miroir web RetakeSheet).
+  final bool isPrimaireFr;
 
   /// Helper bilingue local (fr par défaut).
   String _l(String fr, String en) => isEnglishTrack ? en : fr;
@@ -858,6 +879,9 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
               //    rattrapage (le Grade original reste alors en absence).
               absent: r.retakeAbsent,
               absenceType: r.retakeAbsenceType ?? (r.retakeAbsent ? 'ABSENT' : null),
+              // ⭐ composantes primaire FR : CM /18 + CP /2 (miroir web)
+              cm: r.cm,
+              cp: r.cp,
             );
           }
         }
@@ -901,6 +925,8 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
             absent: g.isAbsent,
             // ⭐ 2026-12-12 — Cas de maladie (parité web/school) : ABSENT/SICK.
             absenceType: g.absenceType ?? (g.isAbsent ? 'ABSENT' : null),
+            cm: null,
+            cp: null,
           );
         }
       }
@@ -985,25 +1011,37 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
         //    VALIDATION DIRECTE (aucune demande de déverrouillage) — le
         //    backend reporte la note dans le Grade original (registre /
         //    bulletins auto) et verrouille la fiche (administration seule).
+        final bool useCmCp =
+            widget.isPrimaireFr && !widget.isEnglishTrack;
         for (final String evId in widget.group.evaluationIds) {
           final String? subjectId = widget.group.subjectByEvalId[evId];
           if (subjectId == null) continue;
           final List<Map<String, dynamic>> retakes = <Map<String, dynamic>>[];
           for (final _GradeRow row in _rows) {
-            final ({num? score, String? qualitative, bool absent,
-                    String? absenceType})? cell =
-                row.scores[subjectId];
+            final GradeCell? cell = row.scores[subjectId];
             if (cell == null) continue;
-            if (cell.score == null && cell.qualitative == null && !cell.absent) {
+            if (cell.score == null && cell.qualitative == null && !cell.absent
+                && cell.cm == null && cell.cp == null) {
               continue;
             }
+            // ⭐ primaire FR : score = CM + CP (les colonnes CM/CP sont
+            //    obligatoires à la saisie — miroir web RetakeSheet).
+            final num? effectiveScore = cell.absent
+                ? null
+                : (useCmCp && (cell.cm != null || cell.cp != null)
+                    ? (cell.cm ?? 0) + (cell.cp ?? 0)
+                    : cell.score);
             retakes.add(<String, dynamic>{
               'studentId': row.studentId,
               // ⭐ en rattrapage : absent = encore ABSENT/MALADE à la séance.
-              'score': cell.absent ? null : cell.score,
+              'score': effectiveScore,
               'qualitativeCode': cell.absent ? null : cell.qualitative,
               'isAbsent': cell.absent,
               'absenceType': cell.absent ? (cell.absenceType ?? 'ABSENT') : null,
+              if (useCmCp) ...<String, dynamic>{
+                'cm': cell.absent ? null : cell.cm,
+                'cp': cell.absent ? null : cell.cp,
+              },
               'maxScore': widget.group.firstEvaluation.maxScore,
               'comment': '',
             });
@@ -1050,9 +1088,7 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
         if (subjectId == null) continue;
         final List<Map<String, dynamic>> grades = <Map<String, dynamic>>[];
         for (final _GradeRow row in _rows) {
-          final ({num? score, String? qualitative, bool absent,
-                  String? absenceType})? cell =
-              row.scores[subjectId];
+          final GradeCell? cell = row.scores[subjectId];
           if (cell == null) continue;
           if (cell.score == null && cell.qualitative == null && !cell.absent) {
             continue;
@@ -1303,6 +1339,9 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
                 subjects: group.subjects,
                 isMaternelle: widget.isMaternelle,
                 isReadOnly: readOnly,
+                // ⭐ 2026-12-12 — Rattrapage PRIMAIRE FR : colonnes CM/CP/TOTAL
+                retakeCmCp:
+                    widget.retakeMode && widget.isPrimaireFr && !widget.isEnglishTrack,
                 // ⭐ 2026-12-11 — crayon « Corriger la fiche élève » (parité
                 //    web StudentNameCell) — disponible même en lecture seule.
                 onEditRecord: () => _editStudentRecord(row),
@@ -1372,6 +1411,18 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
   }
 }
 
+/// Cellule de note d'une matière — ⭐ 2026-12-12 : cm/cp ajoutés pour la
+/// saisie PRIMAIRE FR du RATTRAPAGE (CM /18 + CP /2 + total, miroir web
+/// RetakeSheet ; piste EN → saisie numérique simple).
+typedef GradeCell = ({
+  num? score,
+  String? qualitative,
+  bool absent,
+  String? absenceType,
+  num? cm,
+  num? cp,
+});
+
 class _GradeRow {
   _GradeRow({
     required this.studentId,
@@ -1382,8 +1433,7 @@ class _GradeRow {
   final String studentId;
   final String studentName;
   final String? matricule;
-  final Map<String, ({num? score, String? qualitative, bool absent, String? absenceType})> scores =
-      <String, ({num? score, String? qualitative, bool absent, String? absenceType})>{};
+  final Map<String, GradeCell> scores = <String, GradeCell>{};
 }
 
 class _StudentGradeCard extends ConsumerStatefulWidget {
@@ -1393,12 +1443,17 @@ class _StudentGradeCard extends ConsumerStatefulWidget {
     required this.isMaternelle,
     required this.isReadOnly,
     required this.onEditRecord,
+    this.retakeCmCp = false,
   });
 
   final _GradeRow row;
   final List<({String? id, String name})> subjects;
   final bool isMaternelle;
   final bool isReadOnly;
+
+  /// ⭐ 2026-12-12 — Rattrapage PRIMAIRE FR : colonnes CM /18 + CP /2 +
+  /// TOTAL calculé (obligatoires, miroir web RetakeSheet — pas de total seul).
+  final bool retakeCmCp;
 
   /// ⭐ 2026-12-11 — crayon « Corriger la fiche élève » (parité web).
   final VoidCallback onEditRecord;
@@ -1413,20 +1468,37 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
   final Map<String, TextEditingController> _ctrls =
       <String, TextEditingController>{};
 
+  /// ⭐ 2026-12-12 — composantes CM / CP du rattrapage primaire FR.
+  final Map<String, TextEditingController> _cmCtrls =
+      <String, TextEditingController>{};
+  final Map<String, TextEditingController> _cpCtrls =
+      <String, TextEditingController>{};
+
   @override
   void didUpdateWidget(covariant _StudentGradeCard old) {
     super.didUpdateWidget(old);
     if (!identical(old.row, widget.row)) {
       // Rechargement après enregistrement : on resynchronise les champs.
       for (final ({String? id, String name}) subject in widget.subjects) {
-        final TextEditingController? c = _ctrls[subject.id ?? ''];
+        final String subjectId = subject.id ?? '';
+        final TextEditingController? c = _ctrls[subjectId];
         if (c == null) continue;
-        final ({num? score, String? qualitative, bool absent, String? absenceType})? cell =
-            widget.row.scores[subject.id ?? ''];
+        final GradeCell? cell =
+            widget.row.scores[subjectId];
         final String text = cell == null || cell.score == null
             ? ''
             : _fmt(cell.score!);
         if (c.text != text) c.text = text;
+        final TextEditingController? cmC = _cmCtrls[subjectId];
+        if (cmC != null) {
+          final String cmText = cell == null || cell.cm == null ? '' : _fmt(cell.cm!);
+          if (cmC.text != cmText) cmC.text = cmText;
+        }
+        final TextEditingController? cpC = _cpCtrls[subjectId];
+        if (cpC != null) {
+          final String cpText = cell == null || cell.cp == null ? '' : _fmt(cell.cp!);
+          if (cpC.text != cpText) cpC.text = cpText;
+        }
       }
     }
   }
@@ -1436,15 +1508,41 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
     for (final TextEditingController c in _ctrls.values) {
       c.dispose();
     }
+    for (final TextEditingController c in _cmCtrls.values) {
+      c.dispose();
+    }
+    for (final TextEditingController c in _cpCtrls.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
   TextEditingController _ctrlFor(String subjectId) {
     return _ctrls.putIfAbsent(subjectId, () {
-      final ({num? score, String? qualitative, bool absent, String? absenceType})? cell =
+      final GradeCell? cell =
           widget.row.scores[subjectId];
       return TextEditingController(
         text: cell == null || cell.score == null ? '' : _fmt(cell.score!),
+      );
+    });
+  }
+
+  TextEditingController _cmCtrlFor(String subjectId) {
+    return _cmCtrls.putIfAbsent(subjectId, () {
+      final GradeCell? cell =
+          widget.row.scores[subjectId];
+      return TextEditingController(
+        text: cell == null || cell.cm == null ? '' : _fmt(cell.cm!),
+      );
+    });
+  }
+
+  TextEditingController _cpCtrlFor(String subjectId) {
+    return _cpCtrls.putIfAbsent(subjectId, () {
+      final GradeCell? cell =
+          widget.row.scores[subjectId];
+      return TextEditingController(
+        text: cell == null || cell.cp == null ? '' : _fmt(cell.cp!),
       );
     });
   }
@@ -1458,7 +1556,7 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
   Future<void> _openPresenceBySubject() async {
     final List<PresenceSubject> subjects = widget.subjects.map((({String? id, String name}) s) {
       final String subjectId = s.id ?? '';
-      final ({num? score, String? qualitative, bool absent, String? absenceType})? cell =
+      final GradeCell? cell =
           widget.row.scores[subjectId];
       final String status = (cell != null && cell.absent)
           ? (cell.absenceType == 'SICK' ? 'SICK' : 'ABSENT')
@@ -1479,7 +1577,7 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
   /// que l'élève n'est plus présent, parité web onUpdate du PresenceModal.
   void _setSubjectStatus(String subjectId, String status) {
     if (widget.isReadOnly) return;
-    final ({num? score, String? qualitative, bool absent, String? absenceType})? cell =
+    final GradeCell? cell =
         widget.row.scores[subjectId];
     final bool present = status == 'PRESENT';
     setState(() {
@@ -1488,10 +1586,16 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
         qualitative: present ? cell?.qualitative : null,
         absent: !present,
         absenceType: present ? null : status,
+        cm: present ? cell?.cm : null,
+        cp: present ? cell?.cp : null,
       );
       if (!present) {
         final TextEditingController? c = _ctrls[subjectId];
         if (c != null && c.text.isNotEmpty) c.text = '';
+        final TextEditingController? cmC = _cmCtrls[subjectId];
+        if (cmC != null && cmC.text.isNotEmpty) cmC.text = '';
+        final TextEditingController? cpC = _cpCtrls[subjectId];
+        if (cpC != null && cpC.text.isNotEmpty) cpC.text = '';
       }
     });
   }
@@ -1561,15 +1665,18 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
           const SizedBox(height: 8),
           ...widget.subjects.map((({String? id, String name}) subject) {
             final String subjectId = subject.id ?? '';
-            final ({num? score, String? qualitative, bool absent, String? absenceType}) cell =
+            final GradeCell cell =
                 row.scores[subjectId] ??
-                    (score: null, qualitative: null, absent: false, absenceType: null);
+                    (score: null, qualitative: null, absent: false, absenceType: null, cm: null, cp: null);
             void update(
                 {num? score,
                 String? qualitative,
                 bool? absent,
                 String? absenceType,
+                num? cm,
+                num? cp,
                 bool clearScore = false,
+                bool clearCmCp = false,
                 bool repaint = false}) {
               final void Function() apply = () {
                 row.scores[subjectId] = (
@@ -1579,6 +1686,8 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
                   absenceType: (absent ?? cell.absent)
                       ? (absenceType ?? cell.absenceType)
                       : null,
+                  cm: clearCmCp ? null : (cm ?? cell.cm),
+                  cp: clearCmCp ? null : (cp ?? cell.cp),
                 );
               };
               // La frappe au clavier ne re-dessine PAS la carte (sinon perte
@@ -1616,7 +1725,146 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
                             onChanged: (String? v) =>
                                 update(qualitative: v, clearScore: true, repaint: true),
                           )
-                        : TextField(
+                        : widget.retakeCmCp
+                            // ⭐ 2026-12-12 — Rattrapage PRIMAIRE FR : colonnes
+                            //    CM /18 + CP /2 + TOTAL (obligatoires, miroir
+                            //    web RetakeSheet) — jamais le total seul.
+                            ? Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    flex: 2,
+                                    child: TextField(
+                                      enabled: !widget.isReadOnly && !cell.absent,
+                                      keyboardType: const TextInputType
+                                          .numberWithOptions(decimal: true),
+                                      controller: _cmCtrlFor(subjectId),
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700),
+                                      decoration: InputDecoration(
+                                        isDense: true,
+                                        hintText: 'CM',
+                                        suffixText: '/18',
+                                        suffixStyle: const TextStyle(
+                                            fontSize: 9,
+                                            fontWeight: FontWeight.w700,
+                                            color: HelmPalette.graphite500),
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                                horizontal: 8, vertical: 9),
+                                        filled: true,
+                                        fillColor: cell.absent
+                                            ? (cell.absenceType == 'SICK'
+                                                ? const Color(0xFFEDE9FE)
+                                                : HelmPalette.mist)
+                                            : HelmPalette.cloud,
+                                        border: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(
+                                              HelmRadius.field),
+                                          borderSide: const BorderSide(
+                                              color: HelmPalette.borderInput),
+                                        ),
+                                      ),
+                                      onChanged: (String v) {
+                                        final num? parsed =
+                                            num.tryParse(v.replaceAll(',', '.'));
+                                        final num cm = parsed == null
+                                            ? 0
+                                            : (parsed > 18 ? 18 : (parsed < 0 ? 0 : parsed));
+                                        // ⭐ parité web : CP éditable si CM ≥ 10
+                                        if (cm < 10) {
+                                          final TextEditingController? cpC =
+                                              _cpCtrls[subjectId];
+                                          if (cpC != null && cpC.text.isNotEmpty) {
+                                            cpC.clear();
+                                          }
+                                          update(cm: cm, cp: null);
+                                        } else {
+                                          update(cm: cm);
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    flex: 2,
+                                    child: TextField(
+                                      enabled: !widget.isReadOnly &&
+                                          !cell.absent &&
+                                          (cell.cm ?? 0) >= 10,
+                                      keyboardType: const TextInputType
+                                          .numberWithOptions(decimal: true),
+                                      controller: _cpCtrlFor(subjectId),
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700),
+                                      decoration: InputDecoration(
+                                        isDense: true,
+                                        hintText: 'CP',
+                                        suffixText: '/2',
+                                        suffixStyle: const TextStyle(
+                                            fontSize: 9,
+                                            fontWeight: FontWeight.w700,
+                                            color: HelmPalette.graphite500),
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                                horizontal: 8, vertical: 9),
+                                        filled: true,
+                                        fillColor: cell.absent
+                                            ? (cell.absenceType == 'SICK'
+                                                ? const Color(0xFFEDE9FE)
+                                                : HelmPalette.mist)
+                                            : HelmPalette.cloud,
+                                        border: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(
+                                              HelmRadius.field),
+                                          borderSide: const BorderSide(
+                                              color: HelmPalette.borderInput),
+                                        ),
+                                      ),
+                                      onChanged: (String v) {
+                                        final num? parsed =
+                                            num.tryParse(v.replaceAll(',', '.'));
+                                        final num cp = parsed == null
+                                            ? 0
+                                            : (parsed > 2 ? 2 : (parsed < 0 ? 0 : parsed));
+                                        update(cp: cp);
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  // ⭐ TOTAL calculé (CM + CP) — bleu gras
+                                  Container(
+                                    width: 46,
+                                    height: 36,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: (cell.cm != null || cell.cp != null)
+                                          ? const Color(0xFF1D4ED8)
+                                          : HelmPalette.cloud,
+                                      borderRadius: BorderRadius.circular(
+                                          HelmRadius.field),
+                                      border: Border.all(
+                                          color: HelmPalette.borderInput),
+                                    ),
+                                    child: Text(
+                                      (cell.cm != null || cell.cp != null)
+                                          ? _fmt((cell.cm ?? 0) + (cell.cp ?? 0))
+                                          : '—',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: (cell.cm != null || cell.cp != null)
+                                            ? Colors.white
+                                            : HelmPalette.graphite500,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : TextField(
                             enabled: !widget.isReadOnly && !cell.absent,
                             keyboardType:
                                 const TextInputType.numberWithOptions(decimal: true),

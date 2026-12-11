@@ -226,6 +226,34 @@ class MyPresenceRepository {
     });
   }
 
+  /// ⭐ 2026-12-12 — POINTAGE MANUEL de l'enseignant avec SON heure d'arrivée
+  /// (demande promoteur) : c'est si et seulement si l'enseignant le fait que
+  /// le système le marque présent ce jour-là. POST /hr/attendance/manual-check-in
+  /// — staff résolu par email côté serveur (anti-usurpation), doublon refusé.
+  Future<void> manualCheckIn({
+    required String date,
+    required String checkIn,
+    String status = 'PRESENT',
+  }) async {
+    try {
+      await _dio.post<dynamic>('/hr/attendance/manual-check-in', data: <String, dynamic>{
+        'date': date,
+        'checkIn': checkIn,
+        'status': status,
+      });
+    } on DioException catch (e) {
+      // Remonter le message EXACT du backend (ex. « déjà pointé à 08:12 »).
+      final dynamic body = e.response?.data;
+      String msg = 'Pointage impossible — vérifiez la connexion puis réessayez.';
+      if (body is Map<String, dynamic>) {
+        msg = '${body['message'] ?? body['details'] ?? msg}';
+      } else if (body is String && body.isNotEmpty) {
+        msg = body;
+      }
+      throw Exception(msg);
+    }
+  }
+
   /// Créer une demande de congé/absence (POST).
   Future<void> createLeaveRequest({
     required String type,

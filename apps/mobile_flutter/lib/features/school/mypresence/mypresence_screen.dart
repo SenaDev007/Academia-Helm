@@ -196,6 +196,52 @@ class _MyPresenceModuleScreenState extends ConsumerState<MyPresenceModuleScreen>
     }
   }
 
+  /// ⭐ 2026-12-12 — POINTAGE PERSONNEL de l'enseignant (demande promoteur) :
+  ///    l'enseignant renseigne SON heure d'arrivée du jour — c'est si et
+  ///    seulement si il le fait que le système le marque présent ce jour-là
+  ///    (plus aucun marquage automatique). Sélecteur d'heure (défaut :
+  ///    maintenant), refus honnête des heures futures, doublon refusé serveur.
+  Future<void> _selfCheckIn() async {
+    final MyPresenceRepository? repo = _repo;
+    if (repo == null || _saving) return;
+    final TimeOfDay? picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.now(),
+      helpText: 'Heure d\u2019arrivée',
+      builder: (BuildContext ctx, Widget? child) => MediaQuery(
+        data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
+        child: child!,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final DateTime now = DateTime.now();
+    final DateTime declared =
+        DateTime(now.year, now.month, now.day, picked.hour, picked.minute);
+    if (declared.isAfter(now)) {
+      _snack('Heure d\u2019arrivée dans le futur — renseignez l\u2019heure réelle de votre arrivée.',
+          error: true);
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await repo.manualCheckIn(
+        date: now.toIso8601String().substring(0, 10),
+        checkIn: declared.toIso8601String(),
+      );
+      _snack('✅ Présence enregistrée — arrivée '
+          '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}. '
+          'Votre présence du jour est désormais marquée.');
+      await _load();
+    } catch (e) {
+      // Message EXACT du backend (déjà pointé à HH:MM, …)
+      String msg = e.toString();
+      if (msg.startsWith('Exception: ')) msg = msg.substring(11);
+      _snack(msg, error: true);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   Future<void> _createLeave() async {
     final MyPresenceRepository? repo = _repo;
     if (repo == null || _saving) return;
@@ -513,6 +559,64 @@ class _PresenceTab extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       children: <Widget>[
+        // ⭐ 2026-12-12 — CARTE DE POINTAGE : votre présence n'est JAMAIS
+        //    marquée automatiquement — elle est enregistrée uniquement quand
+        //    VOUS renseignez votre heure d'arrivée du jour (bouton ci-dessous).
+        Container(
+          margin: const EdgeInsets.only(bottom: 14),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: <Color>[Color(0xFF0F766E), Color(0xFF115E59)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Row(
+                children: <Widget>[
+                  Icon(Icons.touch_app_outlined, size: 18, color: Colors.white),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Pointer mon arrivée du jour',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w900,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Votre présence n\u2019est marquée que par VOTRE pointage : '
+                'renseignez votre heure d\u2019arrivée à chaque jour. Sans '
+                'pointage, la journée figure « non pointée ».',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  height: 1.4,
+                  color: Colors.white.withValues(alpha: 0.85),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: GradientButton(
+                  label: state._saving ? 'Enregistrement…' : 'Renseigner mon heure d\u2019arrivée',
+                  icon: Icons.access_time_filled_outlined,
+                  loading: state._saving,
+                  height: 44,
+                  onPressed: state._selfCheckIn,
+                ),
+              ),
+            ],
+          ),
+        ),
         Row(
           children: <Widget>[
             _KpiChip(label: 'Présent', value: present, color: const Color(0xFF059669)),

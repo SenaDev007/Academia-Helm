@@ -84,8 +84,10 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
   }
 
   // ── Niveau de la classe sélectionnée (adaptation de la fiche) ──
-  /// 'MATERNELLE' | 'PRIMAIRE' | 'SECONDAIRE' — miroir web useExamScope.
-  String get _selectedLevel {
+  /// ('MATERNELLE'|'PRIMAIRE'|'SECONDAIRE', isEn) — miroir web useExamScope.
+  /// ⭐ 2026-12-12 : le CODE du niveau révèle la PISTE — 'PRIMAIRE' = piste
+  /// FR (CM/CP obligatoires), 'PRIMARY'/'NURSERY' = piste EN (numérique EN).
+  (String, bool) _resolveLevel() {
     final Map<String, dynamic>? cls = _classes
         .cast<Map<String, dynamic>?>()
         .firstWhere((Map<String, dynamic>? c) => c != null && '${c['id']}' == _classId,
@@ -98,9 +100,15 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
         code = '${cls['schoolLevelCode']}'.toUpperCase();
       }
       if (code.isNotEmpty) {
-        if (code.contains('MATERN') || code == 'NURSERY') return 'MATERNELLE';
-        if (code.contains('PRIMAIRE') || code == 'PRIMARY') return 'PRIMAIRE';
-        if (code.contains('SECONDAIRE') || code == 'SECONDARY') return 'SECONDAIRE';
+        if (code.contains('MATERN') || code == 'NURSERY') {
+          return ('MATERNELLE', code == 'NURSERY');
+        }
+        if (code.contains('PRIMAIRE') || code == 'PRIMARY') {
+          return ('PRIMAIRE', code == 'PRIMARY');
+        }
+        if (code.contains('SECONDAIRE') || code == 'SECONDARY') {
+          return ('SECONDAIRE', false);
+        }
       }
     }
     // Repli : heuristique sur le nom de l'évaluation/classe (miroir
@@ -108,16 +116,25 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
     final String n =
         '${_selectedEval?.className ?? ''} ${_classes.where((Map<String, dynamic> c) => '${c['id']}' == _classId).map((Map<String, dynamic> c) => '${c['name'] ?? ''}').join(' ')}'
             .toUpperCase();
-    if (n.contains('MATERN') || n.contains('NURSERY') || n.contains('SECTION')) return 'MATERNELLE';
+    if (n.contains('MATERN') || n.contains('NURSERY') || n.contains('SECTION')) {
+      return ('MATERNELLE', n.contains('NURSERY'));
+    }
     const List<String> primaire = <String>['CI', 'CP ', 'CP1', 'CE1', 'CE2', 'CM1', 'CM2', 'PRIMARY', 'PRIMAIRE'];
     for (final String p in primaire) {
-      if (n.contains(' $p') || n.startsWith('$p ') || n.startsWith(p)) return 'PRIMAIRE';
+      if (n.contains(' $p') || n.startsWith('$p ') || n.startsWith(p)) {
+        return ('PRIMAIRE', !n.contains('PRIMAIRE'));
+      }
     }
-    return 'SECONDAIRE';
+    return ('SECONDAIRE', false);
   }
 
+  String get _selectedLevel => _resolveLevel().$1;
   bool get _isMaternelle => _selectedLevel == 'MATERNELLE';
   bool get _isPrimaire => _selectedLevel == 'PRIMAIRE';
+  /// ⭐ Piste EN (niveau codé NURSERY/PRIMARY) → saisie numérique EN.
+  bool get _selectedIsEn => _resolveLevel().$2;
+  /// ⭐ CM /18 + CP /2 + TOTAL : PRIMAIRE piste FR uniquement (miroir web).
+  bool get _useCmCp => _isPrimaire && !_selectedIsEn;
 
   /// Rattrapage VALIDÉ (fiche verrouillée — administration seule).
   bool get _validated => _sheet?.allValidated ?? false;
@@ -302,7 +319,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
       final bool hasValue = e.absent != null ||
           e.score != null ||
           e.qualitative != null ||
-          (_isPrimaire && (e.cm != null || e.cp != null));
+          (_useCmCp && (e.cm != null || e.cp != null));
       if (!hasValue) return;
       payload.add(<String, dynamic>{
         'studentId': studentId,
@@ -312,7 +329,9 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
         if (_isMaternelle)
           'qualitativeCode': e.absent != null ? null : e.qualitative
         else ...<String, dynamic>{
-          if (_isPrimaire) ...<String, dynamic>{
+          // ⭐ 2026-12-12 — CM/CP obligatoires pour le PRIMAIRE piste FR
+          //    (miroir web RetakeSheet) ; piste EN → saisie numérique.
+          if (_useCmCp) ...<String, dynamic>{
             'cm': e.absent != null ? null : e.cm,
             'cp': e.absent != null ? null : e.cp,
             // Primaire : score = CM + CP (miroir web GradingSheet).
@@ -740,7 +759,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
         return _RetakeInputRow(
           row: row,
           isMaternelle: _isMaternelle,
-          isPrimaire: _isPrimaire,
+          useCmCp: _useCmCp,
           maxScore: maxScore,
           readOnly: !_canEdit,
           edit: _edits[row.studentId] ??
@@ -784,7 +803,9 @@ class RetakeEdit {
 class _RetakeInputRow extends StatelessWidget {
   final RetakeRow row;
   final bool isMaternelle;
-  final bool isPrimaire;
+  /// ⭐ 2026-12-12 — CM /18 + CP /2 + TOTAL : PRIMAIRE piste FR uniquement
+  /// (niveau codé 'PRIMAIRE' — 'PRIMARY' = piste EN → saisie numérique).
+  final bool useCmCp;
   final num maxScore;
   final bool readOnly;
   final RetakeEdit edit;
@@ -800,7 +821,7 @@ class _RetakeInputRow extends StatelessWidget {
   const _RetakeInputRow({
     required this.row,
     required this.isMaternelle,
-    required this.isPrimaire,
+    required this.useCmCp,
     required this.maxScore,
     required this.readOnly,
     required this.edit,
@@ -913,8 +934,10 @@ class _RetakeInputRow extends StatelessWidget {
                   ),
                   const SizedBox(width: 6),
                 ],
-              ] else if (isPrimaire) ...<Widget>[
-                // ⭐ Primaire : CM /18 + CP /2 (CP éditable si CM ≥ 10 — miroir web)
+              ] else if (useCmCp) ...<Widget>[
+                // ⭐ 2026-12-12 — Primaire piste FR : colonnes CM /18 + CP /2
+                //    + TOTAL calculé (obligatoires, miroir web RetakeSheet).
+                //    CP éditable si CM ≥ 10 (miroir web).
                 _scoreField(
                   controller: cmCtrl,
                   enabled: !disabled,
@@ -930,8 +953,37 @@ class _RetakeInputRow extends StatelessWidget {
                   label: 'CP',
                   onChanged: onCp,
                 ),
+                const SizedBox(width: 6),
+                // ⭐ TOTAL = CM + CP — bleu gras (jamais de total seul).
+                Container(
+                  width: 52,
+                  height: 32,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: (edit.cm != null || edit.cp != null ||
+                            row.cm != null || row.cp != null)
+                        ? const Color(0xFF1D4ED8)
+                        : const Color(0xFFF3F4F6),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: HelmPalette.borderLight),
+                  ),
+                  child: Text(
+                    (edit.cm != null || edit.cp != null ||
+                            row.cm != null || row.cp != null)
+                        ? 'Total ${(edit.cm ?? row.cm ?? 0) + (edit.cp ?? row.cp ?? 0)}'
+                        : 'Total —',
+                    style: TextStyle(
+                      fontSize: 8.5,
+                      fontWeight: FontWeight.w800,
+                      color: (edit.cm != null || edit.cp != null ||
+                              row.cm != null || row.cp != null)
+                          ? Colors.white
+                          : HelmPalette.graphite500,
+                    ),
+                  ),
+                ),
               ] else ...<Widget>[
-                // ⭐ Secondaire (1er/2nd cycle) + piste EN : note /maxScore
+                // ⭐ Secondaire (1er/2nd cycle) + primaire piste EN : note /max
                 _scoreField(
                   controller: scoreCtrl,
                   enabled: !disabled,

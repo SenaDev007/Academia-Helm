@@ -10,6 +10,8 @@ import { ModulesModule } from '../modules/modules.module'; // ✅ Import pour Mo
 import { OrionModule } from '../orion/orion.module';
 import { BillingModule } from '../billing/billing.module'; // ✅ Pour StudentCountVerifierService
 import { StudentsPrismaService } from './students-prisma.service';
+// ⭐ 2026-12-12 — Certificat de scolarité (fiche dynamique web+mobile)
+import { CertificateDataService } from './services/certificate-data.service';
 import { StudentsPrismaController } from './students-prisma.controller';
 import { GuardiansPrismaService } from './guardians-prisma.service';
 import { GuardiansPrismaController, ParentAccountsBulkController } from './guardians-prisma.controller';
@@ -116,6 +118,8 @@ import { SettingsModule } from '../settings/settings.module';
     StudentsService,
     StudentsRepository,
     StudentsPrismaService,
+    // ⭐ 2026-12-12 — Certificat de scolarité : données dynamiques de la fiche
+    CertificateDataService,
     GuardiansPrismaService,
     AttendancePrismaService,
     DisciplinePrismaService,

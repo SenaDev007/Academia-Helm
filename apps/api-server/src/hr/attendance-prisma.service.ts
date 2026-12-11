@@ -590,6 +590,11 @@ export class AttendancePrismaService {
     data: {
       date: string | Date;
       status?: string;
+      // ⭐ 2026-12-12 — heure d'arrivée déclarée (bouton pointage) : si
+      //    fournie, elle est utilisée à la place de « maintenant » (le
+      //    promoteur exige que l'enseignant renseigne SON heure d'arrivée).
+      //    Validation : même journée que `date`, jamais dans le futur.
+      checkIn?: string | Date;
       latitude: number;
       longitude: number;
       accuracy?: number;
@@ -676,7 +681,25 @@ export class AttendancePrismaService {
 
     // 6. Créer l'enregistrement avec coords + audit
     const id = crypto.randomUUID();
-    const checkIn = new Date(); // maintenant
+    // ⭐ 2026-12-12 — heure d'arrivée : celle RENSEIGNÉE par l'enseignant si
+    //    fournie (validée : même journée, jamais dans le futur), sinon now.
+    const dayStart = new Date(date);
+    dayStart.setHours(0, 0, 0, 0);
+    const dayEnd = new Date(dayStart);
+    dayEnd.setDate(dayEnd.getDate() + 1);
+    let checkIn = new Date();
+    if (data.checkIn) {
+      const declared = data.checkIn instanceof Date ? data.checkIn : new Date(data.checkIn);
+      if (!Number.isNaN(declared.getTime())
+          && declared >= dayStart && declared <= dayEnd
+          && declared.getTime() <= Date.now()) {
+        checkIn = declared;
+      } else {
+        throw new BadRequestException(
+          'Heure d\u2019arrivée invalide — elle doit être de CE jour et ne pas être dans le futur.',
+        );
+      }
+    }
     const status = data.status || 'PRESENT';
 
     await this.prisma.$executeRawUnsafe(
@@ -707,6 +730,128 @@ export class AttendancePrismaService {
       geoVerified: true,
       geoDistance: geoResult.distance,
       allowedRadius: geoResult.allowedRadius,
+    };
+  }
+
+  /**
+   * ⭐ 2026-12-12 — Pointage manuel AVEC HEURE D'ARRIVÉE (demande promoteur) :
+   *    l'enseignant renseigne SON heure d'arrivée du jour — c'est si et
+   *    seulement si il le fait que le système le marque présent. Résolution
+   *    du staff PAR EMAIL (anti-usurpation, miroir selfCheckIn), sans GPS
+   *    (l'app mobile n'embarque pas de stack géolocalisation — l'heure est
+   *    DÉCLARÉE, traçable via markedByRole='SELF' + notes). Doublon SELF
+   *    refusé ; SEMINARIER refusé (le cahier ne pose plus de PRESENT depuis
+   *    cette version) ; ADMIN écrasé par l'auto-pointage (override existant).
+   */
+  async manualCheckIn(
+    tenantId: string,
+    userEmail: string,
+    userId: string,
+    data: {
+      date: string | Date;
+      // Heure d'arrivée DÉCLARÉE — OBLIGATOIRE (c'est le cœur du dispositif).
+      checkIn: string | Date;
+      status?: string;
+      notes?: string;
+      deviceInfo?: string;
+      ipAddress?: string;
+    },
+  ) {
+    const staff = await this.resolveStaffByUserEmail(userEmail, tenantId);
+    if (!staff) {
+      throw new BadRequestException(
+        `Aucun staff actif trouvé pour l'email ${userEmail}. ` +
+        `Contactez l'administrateur RH pour vérifier votre rattachement.`
+      );
+    }
+
+    const date = data.date instanceof Date ? data.date : new Date(data.date);
+
+    if (!data.checkIn) {
+      throw new BadRequestException(
+        'Heure d\u2019arrivée obligatoire — renseignez l\u2019heure à laquelle vous êtes arrivé.',
+      );
+    }
+    const declared = data.checkIn instanceof Date ? data.checkIn : new Date(data.checkIn);
+    const dayStart = new Date(date);
+    dayStart.setHours(0, 0, 0, 0);
+    const dayEnd = new Date(dayStart);
+    dayEnd.setDate(dayEnd.getDate() + 1);
+    if (Number.isNaN(declared.getTime())) {
+      throw new BadRequestException('Heure d\u2019arrivée illisible.');
+    }
+    // L'heure déclarée doit être de CE jour (le jour du pointage) et pas dans le futur.
+    const isToday = new Date().toDateString() === date.toDateString();
+    if (isToday && declared.getTime() > Date.now()) {
+      throw new BadRequestException(
+        'Heure d\u2019arrivée dans le futur — renseignez l\u2019heure réelle de votre arrivée.',
+      );
+    }
+    if (declared < dayStart || declared >= dayEnd) {
+      throw new BadRequestException(
+        'Heure d\u2019arrivée hors du jour pointé.',
+      );
+    }
+
+    // Statut : LATE si l'enseignant le déclare, sinon PRESENT (choix explicite).
+    const status = data.status || 'PRESENT';
+
+    const existing = await this.prisma.$queryRawUnsafe(
+      `SELECT id, "markedByRole", status, "checkIn" FROM "staff_attendances"
+       WHERE "staffId" = $1 AND date = $2 AND "tenantId" = $3
+       LIMIT 1`,
+      staff.id, date, tenantId,
+    ) as any[];
+
+    if (existing && existing.length > 0) {
+      const ex = existing[0];
+      if (ex.markedByRole === 'SELF') {
+        throw new BadRequestException(
+          `Vous avez déjà pointé votre présence aujourd'hui à ` +
+          `${ex.checkIn ? new Date(ex.checkIn).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : 'heure inconnue'} ` +
+          `(statut: ${ex.status}). Vous ne pouvez pas pointer deux fois.`
+        );
+      }
+      if (ex.markedByRole === 'SEMINARIER') {
+        throw new BadRequestException(
+          `Votre présence a déjà été renseignée par le semainier (statut: ${ex.status}). ` +
+          `Contactez la direction pour toute correction.`
+        );
+      }
+      // ADMIN (legacy) → override par le pointage personnel
+      await this.prisma.$executeRawUnsafe(
+        `DELETE FROM "staff_attendances" WHERE id = $1`,
+        ex.id,
+      );
+    }
+
+    const academicYearId = await this.resolveAcademicYear(tenantId);
+    const id = crypto.randomUUID();
+    const notes = data.notes || 'Pointage personnel — heure d\u2019arrivée déclarée';
+
+    await this.prisma.$executeRawUnsafe(
+      `INSERT INTO "staff_attendances"
+         ("id", "tenantId", "academicYearId", "schoolLevelId", "staffId", "date",
+          "checkIn", "status", "notes", "markedBy", "markedByRole",
+          "deviceInfo", "ipAddress", "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'SELF', $11, $12, NOW(), NOW())`,
+      id, tenantId, academicYearId, staff.schoolLevelId, staff.id, date,
+      declared, status, notes, userId, data.deviceInfo || null, data.ipAddress || null,
+    );
+
+    this.logger.log(
+      `✅ Pointage manuel (heure déclarée) — ${staff.firstName} ${staff.lastName} ` +
+      `arrivée=${declared.toLocaleTimeString('fr-FR')} statut=${status}`
+    );
+
+    return {
+      id,
+      staffId: staff.id,
+      staffName: `${staff.firstName} ${staff.lastName}`,
+      date,
+      checkIn: declared,
+      status,
+      markedByRole: 'SELF',
     };
   }
 

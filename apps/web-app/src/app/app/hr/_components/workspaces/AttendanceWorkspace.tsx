@@ -29,6 +29,9 @@ export function AttendanceWorkspace() {
   // States for forms
   const [attendanceDate, setAttendanceDate] = useState(new Date().toISOString().split('T')[0]);
   const [attendanceStatus, setAttendanceStatus] = useState('PRESENT');
+  // ⭐ 2026-12-12 — heure d'arrivée RÉELLE au pointage direction (fini les
+  //    pointages sans heure / à 08:00 fictif) — vide = heure actuelle.
+  const [arrivalTime, setArrivalTime] = useState('');
   const [notes, setNotes] = useState('');
   const [hoursWorked, setHoursWorked] = useState('8');
 
@@ -99,6 +102,11 @@ export function AttendanceWorkspace() {
           staffId: selectedStaff.id,
           date: new Date(attendanceDate).toISOString(),
           status: attendanceStatus,
+          // ⭐ 2026-12-12 — heure d'arrivée réelle (champ du formulaire) ou
+          //    heure de l'enregistrement ; jamais de 08:00 inventé.
+          checkIn: arrivalTime
+            ? `${new Date(attendanceDate).toISOString().split('T')[0]}T${arrivalTime}:00`
+            : new Date().toISOString(),
           hoursWorked: parseFloat(hoursWorked),
           notes,
         },
@@ -382,7 +390,7 @@ export function AttendanceWorkspace() {
                       required
                     />
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Statut</label>
                       <select
@@ -394,6 +402,16 @@ export function AttendanceWorkspace() {
                         <option value="ABSENT">Absent</option>
                         <option value="LATE">En retard</option>
                       </select>
+                    </div>
+                    {/* ⭐ 2026-12-12 — Heure d'arrivée RÉELLE au pointage */}
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Heure d&apos;arrivée (Présent/Retard)</label>
+                      <input
+                        type="time"
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#1A2BA6]"
+                        value={arrivalTime}
+                        onChange={(e) => setArrivalTime(e.target.value)}
+                      />
                     </div>
                     <div>
                       <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Heures Travaillées</label>

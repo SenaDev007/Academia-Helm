@@ -16,7 +16,8 @@ import { TenantGuard } from '../common/guards/tenant.guard';
 import { GetTenant } from '../common/decorators/tenant.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RecordAttendanceDto, RecordOvertimeDto, UpdateAttendanceDto,
-         SelfCheckInDto, SemainierCheckInDto, SelfCheckOutDto, SelfOvertimeDto } from './dto/index';
+         SelfCheckInDto, SemainierCheckInDto, SelfCheckOutDto, SelfOvertimeDto,
+         ManualCheckInDto } from './dto/index';
 import { Request } from 'express';
 
 @Controller('hr/attendance')
@@ -194,9 +195,40 @@ export class AttendancePrismaController {
     return this.attendanceService.selfCheckIn(tid, user.email, user.id, {
       date: data.date,
       status: data.status,
+      // ⭐ 2026-12-12 — heure d'arrivée déclarée (optionnelle — sinon now)
+      checkIn: data.checkIn,
       latitude: data.latitude,
       longitude: data.longitude,
       accuracy: data.accuracy,
+      deviceInfo: data.deviceInfo,
+      ipAddress: req.ip || req.socket?.remoteAddress,
+    });
+  }
+
+  /**
+   * ⭐ 2026-12-12 — Pointage MANUEL avec heure d'arrivée déclarée (demande
+   *    promoteur) : l'enseignant renseigne SON heure d'arrivée du jour —
+   *    c'est si et seulement si il le fait que le système le marque présent.
+   *    Sans GPS (app mobile sans stack géolocalisation) ; staff résolu PAR
+   *    EMAIL (anti-usurpation) ; doublon refusé (miroir self-check-in).
+   */
+  @Post('manual-check-in')
+  async manualCheckIn(
+    @GetTenant() tenant: any,
+    @CurrentUser() user: any,
+    @Req() req: Request,
+    @Body() data: ManualCheckInDto,
+    @Query('tenantId') tenantIdFallback?: string,
+  ) {
+    const tid = tenant?.id ?? tenantIdFallback ?? user?.tenantId;
+    if (!tid) throw new BadRequestException('Tenant ID requis');
+    if (!user?.email) throw new BadRequestException('Utilisateur non authentifié');
+
+    return this.attendanceService.manualCheckIn(tid, user.email, user.id, {
+      date: data.date,
+      checkIn: data.checkIn,
+      status: data.status,
+      notes: data.notes,
       deviceInfo: data.deviceInfo,
       ipAddress: req.ip || req.socket?.remoteAddress,
     });

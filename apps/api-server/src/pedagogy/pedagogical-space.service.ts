@@ -11573,11 +11573,27 @@ ${SCHOOL_FONTS_CSS}
     let synced = 0;
     let skippedSelf = 0;
     let skippedNoStaff = 0;
+    // ⭐ 2026-12-12 — « présent » du cahier ignorés (pointage = enseignant seul)
+    let skippedPresent = 0;
     const errors: string[] = [];
 
     for (const entry of entries) {
       const status = entry.status;
       if (!status) continue;
+
+      // ⭐ 2026-12-12 — DEMANDE PROMOTEUR : la présence d'un enseignant n'est
+      //    JAMAIS marquée automatiquement par le système. Seul le POINTAGE
+      //    PERSONNEL de l'enseignant (heure d'arrivée renseignée — SELF) ou un
+      //    pointage explicite de la direction (RH, avec heure d'arrivée)
+      //    établissent un PRESENT. Le cahier de semaine ne synchronise donc
+      //    que les ABSENCES constatées (ABSENT/LATE/HALF_DAY/MISSION) — un
+      //    « présent » coché au cahier n'écrit plus rien côté RH : sans
+      //    pointage, l'enseignant figure « non pointé » (et non présent à tort
+      //    alors qu'il aurait pu être absent).
+      if (status === 'PRESENT') {
+        skippedPresent++;
+        continue;
+      }
 
       // Résoudre le staff cible (formats front / RH)
       let staffId: string | null = null;
@@ -11644,11 +11660,12 @@ ${SCHOOL_FONTS_CSS}
 
     this.logger.log(
       `✅ Sync cahier de semaine → RH (rapport ${reportId}) : ${synced} synchronisé(s), ` +
-      `${skippedSelf} auto-pointage(s) préservé(s), ${skippedNoStaff} sans fiche Staff` +
+      `${skippedSelf} auto-pointage(s) préservé(s), ${skippedNoStaff} sans fiche Staff, ` +
+      `${skippedPresent} « présent » ignoré(s) — pointage = heure d'arrivée renseignée par l'enseignant` +
       (errors.length > 0 ? `, ${errors.length} erreur(s)` : '')
     );
 
-    return { synced, skippedSelf, skippedNoStaff, errors };
+    return { synced, skippedSelf, skippedNoStaff, skippedPresent, errors };
   }
 
   // ===========================================================================

@@ -17662,3 +17662,60 @@ Stage Summary:
 - Garde-fou permanent ajouté : check_api_imports.py (résolution réelle des
   imports) — à exécuter sur tout fichier API nouveau/déplacé AVANT commit ;
   scan exhaustif du backend vert.
+
+---
+Task ID: 253-mobile-carte-benin-identifiants-test (mobile 1.0.34+42)
+Agent: main
+Date: 2026-12-11
+Task: Deux demandes direction : (1) reproduire sur la page d'accueil mobile la
+carte du Bénin + données éducatives EXACTES de la page web « Accéder à votre
+portail » (/portal) ; (2) sur le login mobile du tenant de test « Academia
+Helm », afficher les identifiants de test dès qu'on touche un champ (comme la
+modal web TestCredentialsModal).
+
+Work Log:
+1. Carte : port fidèle de BeninMap.tsx → NOUVEAU
+   lib/features/home/widgets/benin_map_section.dart :
+   - NOUVEAU lib/features/home/data/benin_map_data.dart — GÉNÉRÉ
+     AUTOMATIQUEMENT par scripts/gen_benin_dart.py depuis les sources TS
+     (benin-departments.ts via import natif Node 24 --experimental-strip-types,
+     benin-cities.ts, DEPT_PATHS/DEPT_LABELS/COLOR_SCALE extraits du .tsx) :
+     12 départements, 82 villes, totaux primaire (17141 écoles / 2293725
+     apprenants / 63305 enseignants / 9644 pub / 7496 priv) et secondaire
+     (3552 / 1089068 / 57613 / 943 / 2609) — zéro transcription manuelle.
+   - Painter CustomPaint : parseur SVG M+L/Z (cache), échelle discrète 6
+     niveaux avec QUINTILES identiques, labels aux mêmes centroïdes, stroke
+     or 2.5 sur sélection, info-bulle navyDark, épingles écoles (cercle navy
+     r6 + anneau or + point blanc) avec décalage spiral (overlap·2.4,
+     8+overlap·3) comme useSchoolsMap web, hit-test épingles puis
+     Path.contains départements.
+   - UI identique : titre « Carte du Bénin — Données éducatives » + filtre
+     Tous/Public/Privé, onglets Maternel & Primaire / Secondaire, légende
+     Moins→Plus + caption, panneau national (République du Bénin + 4 stat
+     cards + Répartition Public/Privé animée + liste départements + source
+     MEMP/MESTFP · 2025-2026), panneau département (chef-lieu · km², stats,
+     répartition, circonscriptions dépliables avec %F vert/rouge ≥48,
+     communes chips), panneau ÉCOLES ACADEMIA HELM (détail école au tap
+     épingle). Épingles alimentées par la MÊME liste publique que la page de
+     sélection (HomeScreen.fetch partagé, zéro fetch supplémentaire).
+2. Identifiants de test : NOUVEAU lib/features/auth/test_credentials.dart —
+   port de test-credentials.ts vérifié PARITÉ AUTOMATIQUE : 18 comptes
+   (school 9 / teacher 7 / parent 2), même mot de passe HelmTest2026!, même
+   slug academia-helm, même UUID, détection stricte mots entiers
+   (academia-helms ✗, Academia-Helm-Examen ✗). login_screen.dart : FocusNode
+   sur les 2 champs → panneau _TestAccountsPanel (bordure or) au focus,
+   « Utiliser » pré-remplit ; PARENT = identifiant seul (mot de passe saisi
+   par le parent), comme handleUseTestAccount web. Jamais visible sur une
+   vraie école.
+3. Vérifications : check_dart_syntax.py (NOUVEAU : équilibrage hors
+   chaînes/commentaires + résolution imports relatifs) → 5/5 fichiers OK ;
+   symboles croisés vérifiés (grep) ; comptage comptes web=mobile 18/18.
+   flutter analyze INDISPONIBLE dans la sandbox (SDK absent) — à relancer en
+   CI sur machine Flutter.
+4. Version : mobile 1.0.34+41 → 1.0.34+42.
+
+Stage Summary:
+- Page d'accueil mobile : section « Carte du Bénin — Données éducatives »
+  reproduction exacte du web (tracés, couleurs, chiffres, interactions).
+- Login mobile tenant de test : identifiants de test au toucher d'un champ,
+  remplissage en un tap, parité totale avec la modal web.

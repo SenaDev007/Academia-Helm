@@ -8,6 +8,7 @@ import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import '../portal/portal_screen.dart';
 import '../portal/public_schools_repository.dart';
+import 'widgets/benin_map_section.dart';
 
 /// ⭐ 2026-12-11 — PAGE D'ACCUEIL PRINCIPALE (consigne direction) : après le
 ///    splash, l'application n'atterrit PLUS directement sur « Sélectionnez
@@ -40,6 +41,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   /// nouvelles écoles). Null tant que l'API n'a pas répondu → squelette.
   int? _schoolCount;
 
+  /// Liste complète des écoles (annuaire public) — alimente les épingles de
+  /// la carte du Bénin (même liste que la page de sélection / le web).
+  List<PublicSchool> _schools = const <PublicSchool>[];
+
   @override
   void initState() {
     super.initState();
@@ -54,7 +59,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       final List<PublicSchool> schools =
           await ref.read(publicSchoolsRepositoryProvider).fetch();
       if (!mounted) return;
-      setState(() => _schoolCount = schools.length);
+      setState(() {
+        _schoolCount = schools.length;
+        _schools = schools;
+      });
     } catch (_) {
       // Annuaire indisponible : le compteur reste masqué (aucune invention).
     }
@@ -330,6 +338,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 ],
                               ),
                             ),
+                          ),
+                          const SizedBox(height: 26),
+                          // ── CARTE DU BÉNIN — DONNÉES ÉDUCATIVES
+                          //    (consigne direction : reproduction EXACTE de
+                          //    la carte du web « Accéder à votre portail » —
+                          //    mêmes tracés SVG, mêmes données MEMP/MESTFP,
+                          //    même filtre statut, mêmes panneaux) ──
+                          FadeSlideIn(
+                            horizontalOffset: const Offset(-10, 0),
+                            child: BeninMapSection(schools: _schools),
                           ),
                           const SizedBox(height: 26),
                           // ── PORTAILS : mêmes avatars que « Accéder à votre

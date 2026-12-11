@@ -11,6 +11,7 @@ import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import '../../shared/widgets/otp_boxes.dart';
 import '../portal/portal_screen.dart';
+import 'test_credentials.dart';
 
 /// Écran de connexion — transposé de `LoginPage.tsx` (web) :
 ///  • branding de l'école sélectionnée (logo, nom) ;
@@ -38,9 +39,57 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final TextEditingController _identifier = TextEditingController();
   final TextEditingController _password = TextEditingController();
 
+  // ── Tenant de test Academia Helm — panneau d'identifiants de test ──
+  //    Port du comportement web LoginPage.tsx : dès que l'utilisateur touche
+  //    un champ de saisie (identifiant OU mot de passe), le panneau « Comptes
+  //    de test » apparaît — UNIQUEMENT sur le tenant de test ; aucune vraie
+  //    école ne l'affiche jamais (isTestCredentialsTenant, correspondance
+  //    stricte sur mots entiers).
+  bool _showTestPanel = false;
+  final FocusNode _identifierFocus = FocusNode();
+  final FocusNode _passwordFocus = FocusNode();
+
+  bool get _testTenantDetected {
+    final PublicSchool? s = _school;
+    return isTestCredentialsTenant(s?.effectiveSlug) ||
+        isTestCredentialsTenant(s?.id) ||
+        isTestCredentialsTenant(s?.name);
+  }
+
+  void _onFieldFocus() {
+    if (_testTenantDetected && !_showTestPanel) {
+      setState(() => _showTestPanel = true);
+    }
+  }
+
+  /// Remplit le formulaire depuis un compte de test (port de
+  /// `handleUseTestAccount` web : identifiant + mot de passe pour École /
+  /// Enseignant ; pour Parent, identifiant SEUL — le parent saisit son mot
+  /// de passe reçu par SMS/email).
+  void _useTestAccount(TestAccount account) {
+    _identifier.text = account.identifier;
+    if (account.portal != TestCredentialPortal.parent) {
+      _password.text = account.password;
+    }
+    setState(() {});
+  }
+
+  TestCredentialPortal get _portalForTab {
+    switch (_tab) {
+      case PortalType.teacher:
+        return TestCredentialPortal.teacher;
+      case PortalType.parent:
+        return TestCredentialPortal.parent;
+      default:
+        return TestCredentialPortal.school;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _identifierFocus.addListener(_onFieldFocus);
+    _passwordFocus.addListener(_onFieldFocus);
     _loadSchool();
   }
 
@@ -214,6 +263,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         _error = 'Impossible d\'ouvrir le navigateur pour la connexion Google.';
       });
     }
+  }
+
+  @override
+  void dispose() {
+    _identifierFocus.removeListener(_onFieldFocus);
+    _passwordFocus.removeListener(_onFieldFocus);
+    _identifierFocus.dispose();
+    _passwordFocus.dispose();
+    _identifier.dispose();
+    _password.dispose();
+    super.dispose();
   }
 
   @override
@@ -440,6 +500,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         const SizedBox(height: 6),
                         TextField(
                           controller: _identifier,
+                          focusNode: _identifierFocus,
                           keyboardType: _tab == PortalType.teacher
                               ? TextInputType.text
                               : TextInputType.emailAddress,
@@ -491,6 +552,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         const SizedBox(height: 6),
                         TextField(
                           controller: _password,
+                          focusNode: _passwordFocus,
                           obscureText: _obscure,
                           onSubmitted: (_) => _submit(),
                           decoration: InputDecoration(
@@ -524,6 +586,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
                           ),
                         ),
+
+                        // ── Panneau « Comptes de test » — tenant Academia
+                        //    Helm UNIQUEMENT (même comportement que la modal
+                        //    web TestCredentialsModal : apparaît dès qu'un
+                        //    champ prend le focus) ──
+                        if (_testTenantDetected && _showTestPanel) ...<Widget>[
+                          const SizedBox(height: 12),
+                          _TestAccountsPanel(
+                            portal: _portalForTab,
+                            onUse: _useTestAccount,
+                            onClose: () => setState(() => _showTestPanel = false),
+                          ),
+                        ],
                         const SizedBox(height: 8),
 
                         // Mémoriser + mot de passe oublié
@@ -808,6 +883,152 @@ class _TabChip extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Panneau « Comptes de test » — reproduction mobile de
+/// `TestCredentialsModal.tsx` : liste des comptes du portail courant avec
+/// identifiant + mot de passe, bouton « Utiliser » qui pré-remplit le
+/// formulaire. Apparaît UNIQUEMENT sur le tenant de test Academia Helm.
+class _TestAccountsPanel extends StatelessWidget {
+  const _TestAccountsPanel({
+    required this.portal,
+    required this.onUse,
+    required this.onClose,
+  });
+
+  final TestCredentialPortal portal;
+  final ValueChanged<TestAccount> onUse;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<TestAccount> accounts = getTestAccounts(portal);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: HelmPalette.gold500.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: HelmPalette.gold500.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              const Icon(Icons.science_outlined,
+                  size: 15, color: HelmPalette.gold600),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Comptes de test — Academia Helm',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: HelmPalette.navy900,
+                  ),
+                ),
+              ),
+              GestureDetector(
+                onTap: onClose,
+                child: const Icon(Icons.close, size: 15,
+                    color: HelmPalette.graphite500),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'École de test — touchez « Utiliser » pour remplir le formulaire.',
+            style: TextStyle(
+              fontSize: 10,
+              color: HelmPalette.graphite500.withValues(alpha: 0.95),
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (final TestAccount account in accounts)
+            Container(
+              margin: const EdgeInsets.only(bottom: 6),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(color: HelmPalette.borderLight),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          '${account.roleLabel} — ${account.name}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: HelmPalette.navy900,
+                          ),
+                        ),
+                      ),
+                      GestureDetector(
+                        onTap: () => onUse(account),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 4),
+                          decoration: BoxDecoration(
+                            gradient: HelmPalette.brandGradient,
+                            borderRadius: BorderRadius.circular(7),
+                          ),
+                          child: const Text(
+                            'Utiliser',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    '${account.identifierLabel} : ${account.identifier}',
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: HelmPalette.navy700,
+                    ),
+                  ),
+                  Text(
+                    'Mot de passe : ${account.password}',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color:
+                          HelmPalette.graphite700.withValues(alpha: 0.85),
+                    ),
+                  ),
+                  if (account.note != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(
+                        account.note!,
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontStyle: FontStyle.italic,
+                          color: HelmPalette.graphite500
+                              .withValues(alpha: 0.9),
+                          height: 1.3,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }

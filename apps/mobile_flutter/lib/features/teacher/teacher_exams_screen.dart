@@ -1426,6 +1426,7 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
                 row: row,
                 subjects: group.subjects,
                 isMaternelle: widget.isMaternelle,
+                isEnglishTrack: widget.isEnglishTrack,
                 isReadOnly: readOnly,
                 // ⭐ 2026-12-12 — Rattrapage PRIMAIRE FR : colonnes CM/CP/TOTAL
                 retakeCmCp:
@@ -1529,6 +1530,7 @@ class _StudentGradeCard extends ConsumerStatefulWidget {
     required this.row,
     required this.subjects,
     required this.isMaternelle,
+    required this.isEnglishTrack,
     required this.isReadOnly,
     required this.onEditRecord,
     this.retakeCmCp = false,
@@ -1537,6 +1539,12 @@ class _StudentGradeCard extends ConsumerStatefulWidget {
   final _GradeRow row;
   final List<({String? id, String name})> subjects;
   final bool isMaternelle;
+
+  /// ⭐ 2026-12-11 — piste anglophone : libellés EN des boutons d'en-tête
+  /// (crayon « Corriger la fiche », ⚙ « Détailler la présence »). Le champ
+  /// manquait → build release 1.0.39+47 cassé (getter undefined).
+  final bool isEnglishTrack;
+
   final bool isReadOnly;
 
   /// ⭐ 2026-12-12 — Rattrapage PRIMAIRE FR : colonnes CM /18 + CP /2 +

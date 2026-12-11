@@ -143,11 +143,16 @@ class ClassSubject {
   final String subjectName;
   final num coefficient;
 
+  /// Langue de la matière ('FR'/'EN'/'null') — filtre piste linguistique
+  /// (miroir matchesLevelLanguage web).
+  final String? language;
+
   const ClassSubject({
     required this.classId,
     required this.subjectId,
     required this.subjectName,
     required this.coefficient,
+    this.language,
   });
 
   factory ClassSubject.fromJson(Map<String, dynamic> json) {
@@ -158,6 +163,7 @@ class ClassSubject {
       subjectId: _s(subject['id'] ?? json['subjectId']) ?? '',
       subjectName: _s(subject['name'] ?? json['subjectName'] ?? json['name']) ?? 'Matière',
       coefficient: _n(json['coefficient']),
+      language: _s(subject['language'] ?? json['subjectLanguage'] ?? json['language']),
     );
   }
 }

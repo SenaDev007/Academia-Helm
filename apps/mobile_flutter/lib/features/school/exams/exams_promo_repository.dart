@@ -72,8 +72,18 @@ String? promoLevelOfOrNull(Map<String, dynamic> cls) {
 String promoLevelOf(Map<String, dynamic> cls) =>
     promoLevelOfOrNull(cls) ?? 'PRIMAIRE';
 
-/// Piste linguistique déduite de la classe ('FR' | 'EN').
+/// Piste linguistique déduite de la classe ('FR' | 'EN') — miroir web
+/// `languageForLevel` : les niveaux miroirs NURSERY / PRIMARY sont EN,
+/// sinon la classe `language` (EN/English/Anglais), sinon FR.
 String promoLanguageOf(Map<String, dynamic> cls) {
+  final List<String> codes = <String>[
+    '${cls['levelCode'] ?? ''}',
+    '${cls['level'] ?? ''}',
+    '${cls['cycle'] ?? ''}',
+  ].map((String c) => c.trim().toUpperCase()).where((String c) => c.isNotEmpty).toList();
+  for (final String c in codes) {
+    if (c == 'NURSERY' || c == 'PRIMARY') return 'EN';
+  }
   final String s = '${cls['language'] ?? cls['langue'] ?? ''}'.toUpperCase();
   if (s == 'EN' || s.contains('ENGLISH') || s.contains('ANGLAIS') || s.contains('ANGLOPHONE')) {
     return 'EN';

@@ -311,18 +311,25 @@ class ExamsPdfRepository {
   }
 
   /// Appréciation officielle — seuils web (≥16 Très Bien, ≥14 Bien,
-  /// ≥12 Assez Bien, ≥10 Passable, sinon Insuffisant) ; échelle ×5 en EN.
+  /// ≥12 Assez Bien, ≥10 Passable, sinon Insuffisant) ; échelle /100 en EN
+  /// avec la grille EN du web (EN_APPRECIATION_TIERS bulletins/page.tsx :
+  /// ≥90 Outstanding, ≥80 Very Good, ≥70 Good, ≥60 Fair, ≥50 Pass,
+  /// ≥40 Weak, sinon Very Weak).
   static String appreciationFor(num score, bool isEN) {
     if (isEN) {
-      return score >= 80
-          ? 'Très Bien'
-          : score >= 70
-              ? 'Bien'
-              : score >= 60
-                  ? 'Assez Bien'
-                  : score >= 50
-                      ? 'Passable'
-                      : 'Insuffisant';
+      return score >= 90
+          ? 'Outstanding'
+          : score >= 80
+              ? 'Very Good'
+              : score >= 70
+                  ? 'Good'
+                  : score >= 60
+                      ? 'Fair'
+                      : score >= 50
+                          ? 'Pass'
+                          : score >= 40
+                              ? 'Weak'
+                              : 'Very Weak';
     }
     return score >= 16
         ? 'Très Bien'

@@ -236,7 +236,11 @@ class _ExamsPromotionTabState extends ConsumerState<ExamsPromotionTab> {
       'passants': _passants.map(_promotionPdfRow).toList(),
       'redoublants': _redoublants.map(_promotionPdfRow).toList(),
       'rachatCandidates': _rachatCandidates.map(_rachatPdfRow).toList(),
-      'scopeLang': 'FR',
+      // ⭐ FIX 2026-12-12 — parité piste anglophone : le web déduit
+      //    scopeLang du niveau sélectionné (NURSERY/PRIMARY → EN) ;
+      //    'FR' codé en dur donnait un PDF promotion FR pour les classes EN.
+      'scopeLang':
+          cls == null ? 'FR' : promoLanguageOf(cls),
       'scopeLevel': cls == null ? null : promoLevelOfOrNull(cls),
     };
     final Uint8List? bytes = await _promo!.promotionPdf(payload);

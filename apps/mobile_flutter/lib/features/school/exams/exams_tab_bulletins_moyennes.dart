@@ -162,7 +162,11 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
   bool _isMat = false;
   bool _levelIsEn = false;
 
-  bool get _canVueParMatiere => _isMat || _level == 'PRIMAIRE';
+  // ⭐ Vue par matière : maternelle + primaire, TOUTES pistes (le niveau
+  //    MATERNELLE couvre aussi Nursery EN — _isMat ne vaut que pour la
+  //    maternelle FR qualitative depuis le fix piste anglophone).
+  bool get _canVueParMatiere =>
+      _level == 'MATERNELLE' || _level == 'PRIMAIRE' || _isMat;
   bool get _isTeacher => ref.read(userScopeProvider)?.isTeacher ?? false;
 
   @override
@@ -192,7 +196,10 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
     if (code.isNotEmpty) {
       if (code.contains('MATERN') || code == 'NURSERY') {
         _level = 'MATERNELLE';
-        _isMat = true;
+        // ⭐ Piste anglophone (miroir web) : la maternelle EN (Nursery) est
+        //    QUANTITATIVE — pas de TS/S/PS. Le qualitatif ne vaut que pour la
+        //    maternelle FR.
+        _isMat = code != 'NURSERY';
         _levelIsEn = code == 'NURSERY';
       } else if (code.contains('PRIMAIRE') || code == 'PRIMARY') {
         _level = 'PRIMAIRE';
@@ -212,7 +219,7 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
           .toUpperCase();
       if (n.contains('MATERN') || n.contains('NURSERY') || n.contains('PS ') || n.contains('MS ') || n.contains('GS ')) {
         _level = 'MATERNELLE';
-        _isMat = true;
+        _isMat = !n.contains('NURSERY');
         _levelIsEn = n.contains('NURSERY');
       } else if (n.contains('PRIMAIRE') || n.contains('PRIMARY') || n.contains('CP ') || n.contains('CE ') || n.contains('CM')) {
         _level = 'PRIMAIRE';
@@ -232,11 +239,77 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
   /// uniquement les matières EN.
   bool _langOk(ExamEvaluation ev) {
     final String? lang = ev.subjectLanguage;
-    final bool en = (ref.read(userScopeProvider)?.locale ?? 'fr').toUpperCase() == 'EN';
+    // ⭐ FIX 2026-12-12 — la piste suit la CLASSE sélectionnée (miroir web :
+    //    language déduit du niveau via useExamScope), pas seulement le profil
+    //    — un compte bilingue (allTracks) doit voir la piste de sa classe.
+    final bool en = _level.isNotEmpty
+        ? _levelIsEn
+        : (ref.read(userScopeProvider)?.locale ?? 'fr').toUpperCase() == 'EN';
     if (!en) {
       return lang == null || lang == 'FR' || lang.toUpperCase() == 'FR';
     }
     return lang != null && lang.toUpperCase() == 'EN';
+  }
+
+  // ⭐ 2026-12-12 — PARITÉ PISTE ANGLOPHONE (miroir web bulletins/page.tsx
+  //    Report Book + exam-anglophone-config) :
+  bool get _isEn => _levelIsEn;
+
+  /// Normalisation du code de type d'évaluation — miroir web
+  /// `enComponentForCode` : FCA/FIRST_CA → EM1, SCA/SECOND_CA → EM2,
+  /// EXAM/EXAMINATION → EC ; codes FR (EM1/EM2/EC/EP) inchangés, null sinon.
+  String? _normTypeCode(String? code) {
+    switch (code?.toUpperCase()) {
+      case 'EM1':
+        return 'EM1';
+      case 'EM2':
+        return 'EM2';
+      case 'EC':
+        return 'EC';
+      case 'EP':
+        return 'EP';
+      case 'FCA':
+      case 'FIRST_CA':
+        return 'EM1';
+      case 'SCA':
+      case 'SECOND_CA':
+        return 'EM2';
+      case 'EXAM':
+      case 'EXAMINATION':
+        return 'EC';
+      default:
+        return null;
+    }
+  }
+
+  /// Appréciation EN /100 — miroir EXACT de EN_APPRECIATION_TIERS web
+  /// (bulletins/page.tsx) : label de la colonne « Remark ».
+  String _enTierLabel(double? score) {
+    if (score == null) return '—';
+    if (score >= 90) return 'Outstanding';
+    if (score >= 80) return 'Very Good';
+    if (score >= 70) return 'Good';
+    if (score >= 60) return 'Fair';
+    if (score >= 50) return 'Pass';
+    if (score >= 40) return 'Weak';
+    return 'Very Weak';
+  }
+
+  /// Grade EN (A+ → F) — colonne « Grade » du Report Book web.
+  String _enGrade(double? score) {
+    if (score == null) return '—';
+    if (score >= 90) return 'A+';
+    if (score >= 80) return 'A';
+    if (score >= 70) return 'B';
+    if (score >= 60) return 'C';
+    if (score >= 50) return 'D';
+    return 'F';
+  }
+
+  /// Somme tolérante (piste EN : Total /100 = First CA + Second CA + Exam).
+  double? _sum3(double? a, double? b, double? c) {
+    if (a == null && b == null && c == null) return null;
+    return (a ?? 0) + (b ?? 0) + (c ?? 0);
   }
 
   void _setVueSafe(int v) {
@@ -310,7 +383,7 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
     String? ecType;
     String? epType;
     byType.forEach((String typeId, List<ExamEvaluation> evals) {
-      final String? code = evals.first.evaluationTypeCode;
+      final String? code = _normTypeCode(evals.first.evaluationTypeCode);
       if (code == 'EM1') em1Type = typeId;
       if (code == 'EM2') em2Type = typeId;
       if (code == 'EC') ecType = typeId;
@@ -376,7 +449,12 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
   Future<void> _loadTrimesterAverages() async {
     final ExamsRepository repo = _repo();
     final List<ExamEvaluation> evals =
-        await repo.evaluations(widget.year, classId: _classId, status: 'VALIDATED');
+        await repo.evaluations(widget.year,
+            classId: _classId,
+            status: 'VALIDATED',
+            // ⭐ Parité web : le paramètre language est envoyé dès que la
+            //    piste est déduite (NURSERY/PRIMARY → EN, sinon FR).
+            language: _level.isEmpty ? null : (_isEn ? 'EN' : 'FR'));
     final List<ExamEvaluation> langEvals =
         evals.where(_langOk).toList();
     final List<String> evalIds = langEvals.map((ExamEvaluation e) => e.id).toList();
@@ -402,8 +480,12 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
         } else if (em2 != null) {
           moyEm = em2;
         }
+        // ⭐ Piste EN : Total /100 = First CA + Second CA + Exam (SOMME —
+        //    miroir web Report Book) ; pas de Moy. EM ni de moyenne pondérée.
         double? trimesterAvg;
-        if (moyEm != null && ec != null) {
+        if (_isEn) {
+          trimesterAvg = _sum3(em1, em2, ec);
+        } else if (moyEm != null && ec != null) {
           trimesterAvg = (moyEm + ec) / 2;
         } else if (moyEm != null) {
           trimesterAvg = moyEm;
@@ -411,7 +493,9 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
           trimesterAvg = ec;
         }
         String appreciation = '—';
-        if (_isMat && trimesterAvg != null) {
+        if (_isEn && trimesterAvg != null) {
+          appreciation = _enTierLabel(trimesterAvg);
+        } else if (_isMat && trimesterAvg != null) {
           appreciation = trimesterAvg >= 2.5
               ? 'Très Satisfaisant'
               : trimesterAvg >= 1.5
@@ -458,7 +542,12 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
   Future<void> _loadAnnualAverages() async {
     final ExamsRepository repo = _repo();
     final List<ExamEvaluation> evals =
-        await repo.evaluations(widget.year, classId: _classId, status: 'VALIDATED');
+        await repo.evaluations(widget.year,
+            classId: _classId,
+            status: 'VALIDATED',
+            // ⭐ Parité web : le paramètre language est envoyé dès que la
+            //    piste est déduite (NURSERY/PRIMARY → EN, sinon FR).
+            language: _level.isEmpty ? null : (_isEn ? 'EN' : 'FR'));
     final List<ExamEvaluation> langEvals = evals.where(_langOk).toList();
     final Map<String, List<GradeRow>> gradesMap =
         await repo.gradesBatch(langEvals.map((ExamEvaluation e) => e.id).toList());
@@ -476,7 +565,10 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
         final double? em1 = avgs[0];
         final double? em2 = avgs[1];
         double? moyEm;
-        if (em1 != null && em2 != null) {
+        if (_isEn) {
+          // ⭐ Piste EN : slot « moyEm » = First CA + Second CA (somme /40).
+          moyEm = _sum3(em1, em2, null);
+        } else if (em1 != null && em2 != null) {
           moyEm = (em1 + em2) / 2;
         } else if (em1 != null) {
           moyEm = em1;
@@ -498,7 +590,10 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
       final double? ecAnnuel = _mean(validEcs);
       final double? epAnnuel = _mean(validEps);
       double? moyenneAnnuelle;
-      if (emAnnuel != null && ecAnnuel != null && epAnnuel != null) {
+      if (_isEn) {
+        // ⭐ Piste EN : Total annuel /100 = (First CA + Second CA) + Exam.
+        moyenneAnnuelle = _sum3(emAnnuel, ecAnnuel, null);
+      } else if (emAnnuel != null && ecAnnuel != null && epAnnuel != null) {
         moyenneAnnuelle = ((emAnnuel + ecAnnuel) / 2 + epAnnuel) / 2;
       } else if (emAnnuel != null && ecAnnuel != null) {
         moyenneAnnuelle = (emAnnuel + ecAnnuel) / 2;
@@ -508,7 +603,9 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
         moyenneAnnuelle = ecAnnuel;
       }
       String appreciation = '—';
-      if (_isMat && moyenneAnnuelle != null) {
+      if (_isEn && moyenneAnnuelle != null) {
+        appreciation = _enTierLabel(moyenneAnnuelle);
+      } else if (_isMat && moyenneAnnuelle != null) {
         appreciation = moyenneAnnuelle >= 2.5
             ? 'Très Satisfaisant'
             : moyenneAnnuelle >= 1.5
@@ -556,7 +653,12 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
       return;
     }
     final List<ExamEvaluation> evals =
-        await repo.evaluations(widget.year, classId: _classId, status: 'VALIDATED');
+        await repo.evaluations(widget.year,
+            classId: _classId,
+            status: 'VALIDATED',
+            // ⭐ Parité web : le paramètre language est envoyé dès que la
+            //    piste est déduite (NURSERY/PRIMARY → EN, sinon FR).
+            language: _level.isEmpty ? null : (_isEn ? 'EN' : 'FR'));
     final List<ExamEvaluation> periodEvals = evals
         .where((ExamEvaluation ev) =>
             ev.periodId == periodId && _langOk(ev))
@@ -606,9 +708,8 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
     final Map<String, _VmStudent> students = <String, _VmStudent>{};
     for (final ExamEvaluation ev in evals) {
       final String? subjectId = ev.subjectId;
-      final String? code = ev.evaluationTypeCode;
-      if (subjectId == null || code == null) continue;
-      if (code != 'EM1' && code != 'EM2' && code != 'EC' && code != 'EP') continue;
+      final String code = _normTypeCode(ev.evaluationTypeCode) ?? '';
+      if (subjectId == null || code.isEmpty) continue;
       if (code == 'EP' && !includeEp) continue;
       for (final GradeRow g in gradesMap[ev.id] ?? const <GradeRow>[]) {
         final _VmStudent student = students.putIfAbsent(
@@ -653,30 +754,39 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
         sc.em2 = avgOf('EM2');
         sc.ec = avgOf('EC');
         sc.ep = avgOf('EP');
-        final double? moyEm = (sc.em1 != null && sc.em2 != null)
-            ? (sc.em1! + sc.em2!) / 2
-            : (sc.em1 ?? sc.em2);
-        final double? moyenne = (moyEm != null && sc.ec != null)
-            ? (moyEm + sc.ec!) / 2
-            : (moyEm ?? sc.ec);
-        sc.moyenne = moyenne;
-        if (_isMat && moyenne != null) {
-          sc.moyenneCode = moyenne >= 2.5 ? 'TS' : moyenne >= 1.5 ? 'S' : 'PS';
-          sc.appreciation = moyenne >= 2.5
-              ? 'Très Satisfaisant'
-              : moyenne >= 1.5
-                  ? 'Satisfaisant'
-                  : 'Peu Satisfaisant';
-        } else if (!_isMat && moyenne != null) {
-          sc.appreciation = moyenne >= 16
-              ? 'Très Bien'
-              : moyenne >= 14
-                  ? 'Bien'
-                  : moyenne >= 12
-                      ? 'Assez Bien'
-                      : moyenne >= 10
-                          ? 'Passable'
-                          : 'Insuffisant';
+        // ⭐ Piste EN (miroir web Report Book) : Total /100 = First CA +
+        //    Second CA + Exam (somme des moyennes par composante) ;
+        //    Remark = grille EN /100 ; pas de TS/S/PS (Nursery numérique).
+        if (_isEn) {
+          sc.moyenne = _sum3(sc.em1, sc.em2, sc.ec);
+          sc.appreciation = _enTierLabel(sc.moyenne);
+          sc.moyenneCode = _enGrade(sc.moyenne);
+        } else {
+          final double? moyEm = (sc.em1 != null && sc.em2 != null)
+              ? (sc.em1! + sc.em2!) / 2
+              : (sc.em1 ?? sc.em2);
+          final double? moyenne = (moyEm != null && sc.ec != null)
+              ? (moyEm + sc.ec!) / 2
+              : (moyEm ?? sc.ec);
+          sc.moyenne = moyenne;
+          if (_isMat && moyenne != null) {
+            sc.moyenneCode = moyenne >= 2.5 ? 'TS' : moyenne >= 1.5 ? 'S' : 'PS';
+            sc.appreciation = moyenne >= 2.5
+                ? 'Très Satisfaisant'
+                : moyenne >= 1.5
+                    ? 'Satisfaisant'
+                    : 'Peu Satisfaisant';
+          } else if (!_isMat && moyenne != null) {
+            sc.appreciation = moyenne >= 16
+                ? 'Très Bien'
+                : moyenne >= 14
+                    ? 'Bien'
+                    : moyenne >= 12
+                        ? 'Assez Bien'
+                        : moyenne >= 10
+                            ? 'Passable'
+                            : 'Insuffisant';
+          }
         }
       }
     });
@@ -701,7 +811,11 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
         final double avg =
             moyennes.reduce((double a, double b) => a + b) / moyennes.length;
         student.generalAverage = avg;
-        if (_isMat) {
+        if (_isEn) {
+          // ⭐ Piste EN — miroir web Report Book « Pupil's Average /100 » :
+          //    Remark global sur la grille EN.
+          student.appreciationGlobale = _enTierLabel(avg);
+        } else if (_isMat) {
           student.appreciationGlobale = avg >= 2.5
               ? 'Très Satisfaisant'
               : avg >= 1.5
@@ -747,7 +861,12 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
   Future<void> _loadVmAnnuel() async {
     final ExamsRepository repo = _repo();
     final List<ExamEvaluation> evals =
-        await repo.evaluations(widget.year, classId: _classId, status: 'VALIDATED');
+        await repo.evaluations(widget.year,
+            classId: _classId,
+            status: 'VALIDATED',
+            // ⭐ Parité web : le paramètre language est envoyé dès que la
+            //    piste est déduite (NURSERY/PRIMARY → EN, sinon FR).
+            language: _level.isEmpty ? null : (_isEn ? 'EN' : 'FR'));
     final List<ExamEvaluation> langEvals = evals.where(_langOk).toList();
     final Map<String, List<GradeRow>> gradesMap =
         await repo.gradesBatch(langEvals.map((ExamEvaluation e) => e.id).toList());
@@ -944,15 +1063,24 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
 
     return <String, dynamic>{
       ...school,
+      // ⭐ Parité piste anglophone — le serveur rend le Report Book EN quand
+      //    scopeLang='EN' (même contrat que le web bulletins/page.tsx).
+      'scopeLang': _isEn ? 'EN' : 'FR',
       'academicYearName': _yearLabel(),
       'periodName': periodName,
       'periodId': _vmPeriodId,
-      'evaluationTypeName': 'Vue par matière',
-      'evalColumnLabels': <String, dynamic>{
-        'em1': 'Évaluation mensuelle 1',
-        'em2': 'Évaluation mensuelle 2',
-        'ec': 'Évaluation certificative',
-      },
+      'evaluationTypeName': _isEn ? 'Subject View' : 'Vue par matière',
+      'evalColumnLabels': _isEn
+          ? <String, dynamic>{
+              'em1': 'First CA',
+              'em2': 'Second CA',
+              'ec': 'Exam',
+            }
+          : <String, dynamic>{
+              'em1': 'Évaluation mensuelle 1',
+              'em2': 'Évaluation mensuelle 2',
+              'ec': 'Évaluation certificative',
+            },
       'className': _className,
       'studentName': student.studentName,
       'studentMatricule': student.matricule,
@@ -1003,18 +1131,27 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
 
     return <String, dynamic>{
       ...school,
+      // ⭐ Parité piste anglophone — voir _buildVmPayload.
+      'scopeLang': _isEn ? 'EN' : 'FR',
       'academicYearName': _yearLabel(),
-      'periodName': 'Moyenne annuelle',
+      'periodName': _isEn ? 'Annual Average' : 'Moyenne annuelle',
       // periodId OBLIGATOIRE (archive R2 + ReportCard parent) — la dernière
       // période de l'année, comme le web.
       'periodId': widget.periods.isNotEmpty ? widget.periods.last.id : null,
-      'evaluationTypeName': 'Moyenne annuelle',
-      'evalColumnLabels': <String, dynamic>{
-        'em1': 'Évaluations mensuelles (année)',
-        'em2': null,
-        'ec': 'Évaluation certificative (année)',
-        'ep': 'Évaluation de passage',
-      },
+      'evaluationTypeName': _isEn ? 'Annual Average' : 'Moyenne annuelle',
+      'evalColumnLabels': _isEn
+          ? <String, dynamic>{
+              'em1': 'First + Second CA (year)',
+              'em2': null,
+              'ec': 'Exam (year)',
+              'ep': null,
+            }
+          : <String, dynamic>{
+              'em1': 'Évaluations mensuelles (année)',
+              'em2': null,
+              'ec': 'Évaluation certificative (année)',
+              'ep': 'Évaluation de passage',
+            },
       'className': _className,
       'studentName': student.studentName,
       'studentMatricule': student.matricule,
@@ -1401,12 +1538,16 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      _isMat
-                          ? 'Valeurs qualitatives : TS = Très Satisfaisant, '
-                              'S = Satisfaisant, PS = Peu Satisfaisant'
-                          : 'Formule : Moy. EM = (Évaluation mensuelle 1 + '
-                              'Évaluation mensuelle 2) / 2 · Moyenne générale = '
-                              '(Moy. EM + Évaluation certificative) / 2',
+                      _isEn
+                          ? 'Formula: Total /100 per subject = First CA (/20) + '
+                              'Second CA (/20) + Examination (/60) — Nigerian '
+                              'system mirror (web Report Book).'
+                          : _isMat
+                              ? 'Valeurs qualitatives : TS = Très Satisfaisant, '
+                                  'S = Satisfaisant, PS = Peu Satisfaisant'
+                              : 'Formule : Moy. EM = (Évaluation mensuelle 1 + '
+                                  'Évaluation mensuelle 2) / 2 · Moyenne générale = '
+                                  '(Moy. EM + Évaluation certificative) / 2',
                       style: const TextStyle(
                           fontSize: 10, color: Color(0xFF64748B)),
                     ),
@@ -1419,6 +1560,7 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
                   periodNames: periodNames,
                   byStudent: byStudent,
                   isMat: _isMat,
+                  isEn: _levelIsEn,
                   onSendWhatsApp:
                       _isTeacher ? null : _onRowSendWhatsApp,
                 ),
@@ -1502,14 +1644,19 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      _isMat
-                          ? 'Valeurs qualitatives : TS = Très Satisfaisant, '
-                              'S = Satisfaisant, PS = Peu Satisfaisant'
-                          : 'Évaluations mensuelles (année) = moyenne des '
-                              'Moy. EM des 3 trimestres · Évaluation certificative '
-                              '(année) = moyenne des EC · Moyenne annuelle = '
-                              '((Éval. mens. + Éval. cert.) / 2 + Évaluation de '
-                              'passage) / 2',
+                      _isEn
+                          ? 'Formula: First + Second CA (year) = average of the '
+                              'termly (First CA + Second CA) · Exam (year) = '
+                              'average of the termly Exams · Annual Total /100 = '
+                              '(First + Second CA) + Exam'
+                          : _isMat
+                              ? 'Valeurs qualitatives : TS = Très Satisfaisant, '
+                                  'S = Satisfaisant, PS = Peu Satisfaisant'
+                              : 'Évaluations mensuelles (année) = moyenne des '
+                                  'Moy. EM des 3 trimestres · Évaluation certificative '
+                                  '(année) = moyenne des EC · Moyenne annuelle = '
+                                  '((Éval. mens. + Éval. cert.) / 2 + Évaluation de '
+                                  'passage) / 2',
                       style: const TextStyle(
                           fontSize: 10, color: Color(0xFF64748B)),
                     ),
@@ -1521,6 +1668,7 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
                 child: _AnnualTable(
                   rows: _annualRows,
                   isMat: _isMat,
+                  isEn: _levelIsEn,
                   onSendWhatsApp: _isTeacher ? null : _onRowSendWhatsApp,
                 ),
               ),
@@ -1684,7 +1832,7 @@ String _fmtAvg(double? v, bool isMat) {
   return v.toStringAsFixed(2);
 }
 
-Color _avgColor(double? v, bool isMat) {
+Color _avgColor(double? v, bool isMat, {bool isEn = false}) {
   if (v == null) return const Color(0xFF94A3B8);
   if (isMat) {
     return v >= 2.5
@@ -1693,7 +1841,10 @@ Color _avgColor(double? v, bool isMat) {
             ? const Color(0xFF1D4ED8)
             : const Color(0xFFB45309);
   }
-  return v >= 10 ? const Color(0xFF047857) : const Color(0xFFDC2626);
+  // ⭐ Piste EN : seuil de réussite /100 = 50 (miroir web Report Book).
+  return v >= (isEn ? 50 : 10)
+      ? const Color(0xFF047857)
+      : const Color(0xFFDC2626);
 }
 
 /// Appréciation annuelle (miroir web MoyennesAnnuelTable).
@@ -1717,12 +1868,17 @@ class _MoyTable extends StatelessWidget {
     required this.periodNames,
     required this.byStudent,
     required this.isMat,
+    this.isEn = false,
     this.onSendWhatsApp,
   });
 
   final List<String> periodNames;
   final Map<String, List<_MoyPeriodRow>> byStudent;
   final bool isMat;
+
+  /// ⭐ Piste anglophone — colonnes First CA | Second CA | Exam | Total /100
+  ///    (miroir web Report Book ; pas de Moy. EM).
+  final bool isEn;
   final void Function(String studentId)? onSendWhatsApp;
 
   static const double _colW = 76;
@@ -1773,7 +1929,7 @@ class _MoyTable extends StatelessWidget {
           ),
           for (int p = 0; p < periodNames.length; p++)
             Container(
-              width: _colW * 5,
+              width: _colW * (isEn ? 4 : 5),
               padding: const EdgeInsets.symmetric(vertical: 8),
               decoration: BoxDecoration(
                 border: Border(
@@ -1808,11 +1964,18 @@ class _MoyTable extends StatelessWidget {
                 style: TextStyle(fontSize: 8)),
           ),
           for (final String _ in periodNames) ...<Widget>[
-            _th('Éval. mensuelle 1', w: 96),
-            _th('Éval. mensuelle 2', w: 96),
-            _th('Moy. EM'),
-            _th('Éval. certificative', w: 96),
-            _th('Moyenne gén.'),
+            if (isEn) ...<Widget>[
+              _th('First CA', w: 96),
+              _th('Second CA', w: 96),
+              _th('Exam', w: 96),
+              _th('Total /100'),
+            ] else ...<Widget>[
+              _th('Éval. mensuelle 1', w: 96),
+              _th('Éval. mensuelle 2', w: 96),
+              _th('Moy. EM'),
+              _th('Éval. certificative', w: 96),
+              _th('Moyenne gén.'),
+            ],
           ],
         ]),
         // Corps
@@ -1862,16 +2025,24 @@ class _MoyTable extends StatelessWidget {
                 for (final _MoyPeriodRow row
                     in _rowsFor(byStudent[students[i]]!, periodNames[p]))
                   ...<Widget>[
-                    _td(_fmtAvg(row.em1, isMat), row.em1, isMat, w: 96),
-                    _td(_fmtAvg(row.em2, isMat), row.em2, isMat, w: 96),
-                    _td(_fmtAvg(row.moyEm, isMat), row.moyEm, isMat, bold: true),
-                    _td(_fmtAvg(row.ec, isMat), row.ec, isMat, w: 96),
-                    _td(_fmtAvg(row.trimesterAvg, isMat), row.trimesterAvg, isMat,
-                        bigBold: true),
+                    if (isEn) ...<Widget>[
+                      _td(_fmtAvg(row.em1, isMat), row.em1, isMat, w: 96),
+                      _td(_fmtAvg(row.em2, isMat), row.em2, isMat, w: 96),
+                      _td(_fmtAvg(row.ec, isMat), row.ec, isMat, w: 96),
+                      _td(_fmtAvg(row.trimesterAvg, isMat), row.trimesterAvg, isMat,
+                          bigBold: true),
+                    ] else ...<Widget>[
+                      _td(_fmtAvg(row.em1, isMat), row.em1, isMat, w: 96),
+                      _td(_fmtAvg(row.em2, isMat), row.em2, isMat, w: 96),
+                      _td(_fmtAvg(row.moyEm, isMat), row.moyEm, isMat, bold: true),
+                      _td(_fmtAvg(row.ec, isMat), row.ec, isMat, w: 96),
+                      _td(_fmtAvg(row.trimesterAvg, isMat), row.trimesterAvg, isMat,
+                          bigBold: true),
+                    ],
                   ],
                 if (_rowsFor(byStudent[students[i]]!, periodNames[p]).isEmpty)
-                  for (int k = 0; k < 5; k++)
-                    _td('—', null, isMat, w: k == 0 || k == 1 || k == 3 ? 96 : _colW),
+                  for (int k = 0; k < (isEn ? 4 : 5); k++)
+                    _td('—', null, isMat, w: k == 0 || k == 1 || k == 2 ? 96 : _colW),
               ],
             ]),
           ),
@@ -1903,7 +2074,7 @@ class _MoyTable extends StatelessWidget {
               : bold
                   ? FontWeight.w800
                   : FontWeight.w600,
-          color: _avgColor(v, isMat),
+          color: _avgColor(v, isMat, isEn: isEn),
         ),
       ),
     );
@@ -1915,11 +2086,15 @@ class _AnnualTable extends StatelessWidget {
   const _AnnualTable({
     required this.rows,
     required this.isMat,
+    this.isEn = false,
     this.onSendWhatsApp,
   });
 
   final List<_AnnualRow> rows;
   final bool isMat;
+
+  /// ⭐ Piste anglophone — pas de colonne EP : First+Second CA | Exam | Total.
+  final bool isEn;
   final void Function(String studentId)? onSendWhatsApp;
 
   Widget _th(String label, {double w = 110}) => Container(
@@ -1956,7 +2131,7 @@ class _AnnualTable extends StatelessWidget {
           style: TextStyle(
             fontSize: big ? 12 : 10,
             fontWeight: FontWeight.w900,
-            color: _avgColor(v, isMat),
+            color: _avgColor(v, isMat, isEn: isEn),
           ),
         ),
       );
@@ -1968,11 +2143,18 @@ class _AnnualTable extends StatelessWidget {
       children: <Widget>[
         Row(children: <Widget>[
           _th('Nom et prénom', w: 150),
-          _th('Évaluations mensuelles (année)', w: 130),
-          _th('Évaluation certificative (année)', w: 130),
-          _th('Évaluation de passage', w: 110),
-          _th('Moyenne annuelle', w: 110),
-          _th('Appréciation', w: 130),
+          if (isEn) ...<Widget>[
+            _th('First + Second CA (year)', w: 130),
+            _th('Exam (year)', w: 130),
+            _th('Annual Total /100', w: 110),
+            _th('Remark', w: 130),
+          ] else ...<Widget>[
+            _th('Évaluations mensuelles (année)', w: 130),
+            _th('Évaluation certificative (année)', w: 130),
+            _th('Évaluation de passage', w: 110),
+            _th('Moyenne annuelle', w: 110),
+            _th('Appréciation', w: 130),
+          ],
         ]),
         for (final _AnnualRow row in rows)
           Row(children: <Widget>[
@@ -2014,10 +2196,16 @@ class _AnnualTable extends StatelessWidget {
                 ],
               ),
             ),
-            _cell(row.emAnnuel, w: 130),
-            _cell(row.ecAnnuel, w: 130),
-            _cell(row.epAnnuel, w: 110),
-            _cell(row.moyenneAnnuelle, w: 110, big: true),
+            if (isEn) ...<Widget>[
+              _cell(row.emAnnuel, w: 130),
+              _cell(row.ecAnnuel, w: 130),
+              _cell(row.moyenneAnnuelle, w: 110, big: true),
+            ] else ...<Widget>[
+              _cell(row.emAnnuel, w: 130),
+              _cell(row.ecAnnuel, w: 130),
+              _cell(row.epAnnuel, w: 110),
+              _cell(row.moyenneAnnuelle, w: 110, big: true),
+            ],
             Container(
               width: 130,
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
@@ -2028,7 +2216,9 @@ class _AnnualTable extends StatelessWidget {
               ),
               alignment: Alignment.center,
               child: Text(
-                isMat ? row.appreciation : _annualAppreciation(row.moyenneAnnuelle),
+                (isMat || isEn)
+                    ? row.appreciation
+                    : _annualAppreciation(row.moyenneAnnuelle),
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                     fontSize: 9.5,
@@ -2125,6 +2315,7 @@ class _VmStudentCard extends StatelessWidget {
               subjects: parent._vmSubjects,
               isAnnual: isAnnual,
               isMat: parent._isMat,
+              isEn: parent._isEn,
             ),
           ),
           // Actions (miroir web — cachées pour l'enseignant)
@@ -2181,12 +2372,17 @@ class _VmSubjectTable extends StatelessWidget {
     required this.subjects,
     required this.isAnnual,
     required this.isMat,
+    this.isEn = false,
   });
 
   final _VmStudent student;
   final List<Map<String, dynamic>> subjects;
   final bool isAnnual;
   final bool isMat;
+
+  /// ⭐ Piste anglophone — First CA | Second CA | Exam | Total /100 | Remark
+  ///    (miroir Report Book web ; pas de Moy. EM ni de colonne EP).
+  final bool isEn;
 
   Widget _th(String label, {double w = 90}) => Container(
         width: w,
@@ -2223,7 +2419,7 @@ class _VmSubjectTable extends StatelessWidget {
           style: TextStyle(
             fontSize: big ? 11.5 : 10,
             fontWeight: FontWeight.w900,
-            color: _avgColor(v, isMat),
+            color: _avgColor(v, isMat, isEn: isEn),
           ),
         ),
       );
@@ -2235,7 +2431,16 @@ class _VmSubjectTable extends StatelessWidget {
       children: <Widget>[
         Row(children: <Widget>[
           _th('Matière', w: 140),
-          if (isAnnual) ...<Widget>[
+          if (isEn && isAnnual) ...<Widget>[
+            _th('First + Second CA (year)', w: 100),
+            _th('Exam (year)', w: 100),
+            _th('Annual Total /100', w: 95),
+          ] else if (isEn) ...<Widget>[
+            _th('First CA', w: 100),
+            _th('Second CA', w: 100),
+            _th('Exam', w: 100),
+            _th('Total /100', w: 90),
+          ] else if (isAnnual) ...<Widget>[
             _th('Éval. mens. (année)', w: 100),
             _th('Éval. cert. (année)', w: 100),
             _th('Éval. de passage', w: 90),
@@ -2247,7 +2452,7 @@ class _VmSubjectTable extends StatelessWidget {
             _th('Éval. certificative', w: 100),
             _th('Moyenne'),
           ],
-          _th('Appréciation', w: 120),
+          _th(isEn ? 'Remark' : 'Appréciation', w: 120),
         ]),
         for (final Map<String, dynamic> s in subjects)
           Builder(builder: (BuildContext ctx) {
@@ -2271,7 +2476,16 @@ class _VmSubjectTable extends StatelessWidget {
                       color: Color(0xFF0F172A)),
                 ),
               ),
-              if (isAnnual) ...<Widget>[
+              if (isEn && isAnnual) ...<Widget>[
+                _cell(sc?.emAnnuel, w: 100),
+                _cell(sc?.ecAnnuel, w: 100),
+                _cell(sc?.moyenne, w: 95, big: true),
+              ] else if (isEn) ...<Widget>[
+                _cell(sc?.em1, w: 100),
+                _cell(sc?.em2, w: 100),
+                _cell(sc?.ec, w: 100),
+                _cell(sc?.moyenne, w: 90, big: true),
+              ] else if (isAnnual) ...<Widget>[
                 _cell(sc?.emAnnuel, w: 100),
                 _cell(sc?.ecAnnuel, w: 100),
                 _cell(sc?.ep, w: 90),

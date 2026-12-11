@@ -49,6 +49,41 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
   bool get _isEn =>
       (ref.read(userScopeProvider)?.locale ?? 'fr').toUpperCase() == 'EN';
 
+  /// ⭐ FIX 2026-12-12 — parité piste anglophone : la piste suit la CLASSE
+  ///    (miroir web languageForLevel : NURSERY/PRIMARY → EN, sinon class
+  ///    language, sinon piste du profil). Les comptes bilingues (allTracks)
+  ///    génèrent ainsi le Report Book EN pour les classes EN — comme le web.
+  String _langForClass(String classId) {
+    for (final Map<String, dynamic> c in _classes) {
+      if ('${c['id']}' == classId) {
+        final List<String> codes = <String>[
+          '${c['levelCode'] ?? ''}',
+          '${c['level'] ?? ''}',
+          '${c['cycle'] ?? ''}',
+        ]
+            .map((String s) => s.trim().toUpperCase())
+            .where((String s) => s.isNotEmpty)
+            .toList();
+        for (final String code in codes) {
+          if (code == 'NURSERY' || code == 'PRIMARY') return 'EN';
+        }
+        final String lang =
+            '${c['language'] ?? c['langue'] ?? ''}'.toUpperCase();
+        if (lang == 'EN' ||
+            lang.contains('ENGLISH') ||
+            lang.contains('ANGLAIS') ||
+            lang.contains('ANGLOPHONE')) {
+          return 'EN';
+        }
+        if (lang == 'FR' || lang.contains('FRANCAIS') || lang.contains('FRANCOPHONE')) {
+          return 'FR';
+        }
+        break;
+      }
+    }
+    return _isEn ? 'EN' : 'FR';
+  }
+
   List<Map<String, dynamic>> _classes = const <Map<String, dynamic>>[];
   List<ExamPeriod> _periods = const <ExamPeriod>[];
   String? _periodId;
@@ -219,10 +254,8 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
           .bulletinGeneratePdf(<String, dynamic>{
         'studentId': '${st['id']}',
         'periodId': _periodId,
-        'scopeLang':
-            (ref.read(userScopeProvider)?.locale ?? 'fr').toUpperCase() == 'EN'
-                ? 'EN'
-                : 'FR',
+        // ⭐ Piste de la CLASSE (parité web) — pas du profil.
+        'scopeLang': _langForClass(wf.classId),
       });
       if (bytes == null || bytes.isEmpty) continue;
       final String name = '${st['lastName'] ?? ''} ${st['firstName'] ?? ''}'
@@ -268,7 +301,8 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
       'evaluationTypeName': '',
       'className': wf.className,
       'academicYearName': '',
-      'language': _isEn ? 'EN' : 'FR',
+      // ⭐ Piste de la CLASSE (parité web).
+      'language': _langForClass(wf.classId),
     });
     if (!mounted) return;
     setState(() => _busy.remove(wf.classId));
@@ -410,8 +444,7 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
                                   key: ValueKey<String>('${st['id']}'),
                                   student: st,
                                   periodId: periodId,
-                                  scopeLang:
-                                      ref.read(userScopeProvider)?.locale ?? 'fr',
+                                  scopeLang: _langForClass(wf.classId),
                                   repo: repo,
                                 );
                               },

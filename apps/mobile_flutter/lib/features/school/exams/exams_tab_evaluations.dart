@@ -646,9 +646,48 @@ class _CreateEvaluationSheetState extends State<_CreateEvaluationSheet> {
     _dateCtrl.text = DateFormat('yyyy-MM-dd').format(now);
   }
 
-  List<ClassSubject> get _subjectsForClass => widget.subjects
-      .where((ClassSubject s) => s.classId == _classId)
-      .toList();
+  List<ClassSubject> get _subjectsForClass {
+    final List<ClassSubject> all = widget.subjects
+        .where((ClassSubject s) => s.classId == _classId)
+        .toList();
+    // ⭐ Parité piste anglophone (miroir matchesLevelLanguage web) : une
+    //    classe EN (NURSERY/PRIMARY ou language=EN) ne propose que des
+    //    matières EN ; une classe FR accepte les matières sans langue ou FR.
+    final bool isEn = _langForClass(_classId ?? '') == 'EN';
+    return all.where((ClassSubject s) {
+      final String? lang = s.language?.toUpperCase();
+      if (isEn) return lang == 'EN';
+      return lang == null || lang.isEmpty || lang == 'FR';
+    }).toList();
+  }
+
+  /// ⭐ Piste linguistique de la classe sélectionnée — miroir web
+  ///    languageForLevel (NURSERY/PRIMARY → EN, sinon class language, FR).
+  String _langForClass(String classId) {
+    for (final Map<String, dynamic> c in widget.classes) {
+      if ('${c['id']}' != classId) continue;
+      final List<String> codes = <String>[
+        '${c['levelCode'] ?? ''}',
+        '${c['level'] ?? ''}',
+        '${c['cycle'] ?? ''}',
+      ]
+          .map((String s) => s.trim().toUpperCase())
+          .where((String s) => s.isNotEmpty)
+          .toList();
+      for (final String code in codes) {
+        if (code == 'NURSERY' || code == 'PRIMARY') return 'EN';
+      }
+      final String lang = '${c['language'] ?? c['langue'] ?? ''}'.toUpperCase();
+      if (lang == 'EN' ||
+          lang.contains('ENGLISH') ||
+          lang.contains('ANGLAIS') ||
+          lang.contains('ANGLOPHONE')) {
+        return 'EN';
+      }
+      break;
+    }
+    return 'FR';
+  }
 
   Future<void> _pickDate() async {
     final DateTime initial = DateTime.tryParse(_dateCtrl.text) ?? DateTime.now();
@@ -693,6 +732,9 @@ class _CreateEvaluationSheetState extends State<_CreateEvaluationSheet> {
       'maxScore': maxScore,
       'coefficient': coef,
       'status': 'PLANNED',
+      // ⭐ Parité piste anglophone (web : language: scopeLang||'FR') — la
+      //    piste suit la CLASSE sélectionnée (NURSERY/PRIMARY → EN).
+      'language': _langForClass(_classId!),
     });
     if (!mounted) return;
     setState(() => _saving = false);

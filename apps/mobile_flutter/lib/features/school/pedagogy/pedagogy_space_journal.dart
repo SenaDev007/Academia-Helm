@@ -1127,10 +1127,11 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
 
   Future<void> _pdf(BuildContext context) async {
     if (_journalId == null) return;
-    pedaPdfSheet(
+    // ⭐ 2026-12-11 — PDF via l'API directe (découplage Vercel).
+    pedaPdfShare(
       context,
       'Cahier Journal — ${_currentClass?.className ?? ''}',
-      pedaWebUrl('/pedagogy-space/cahier-journal/$_journalId/export?format=pdf'),
+      '/pedagogy-space/cahier-journal/$_journalId/export?format=pdf',
     );
   }
 }
@@ -1362,10 +1363,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
                 tooltip: 'PDF',
                 color: const Color(0xFFDC2626),
                 bg: const Color(0xFFFFF1F2),
-                onPressed: () => pedaPdfSheet(
-                    context,
-                    'Fiche pédagogique',
-                    pedaWebUrl('/pedagogy-space/fiches/${f['id']}/export-pdf')),
+                onPressed: () => pedaPdfShare(context, 'Fiche pédagogique', '/pedagogy-space/fiches/${f['id']}/export-pdf'),
               ),
               const SizedBox(width: 6),
               PedaIconBtn(
@@ -1962,11 +1960,8 @@ class _PedagogyCatalogueTabState extends ConsumerState<PedagogyCatalogueTab> {
                               color: const Color(0xFFDC2626),
                               bg: const Color(0xFFFFF1F2),
                               tooltip: 'PDF',
-                              onPressed: () => pedaPdfSheet(
-                                  context,
-                                  'Cahier Journal',
-                                  pedaWebUrl('/pedagogy-space/cahier-journal/'
-                                      '${cj['id']}/export?format=pdf')),
+                              onPressed: () => pedaPdfShare(context, 'Cahier Journal', '/pedagogy-space/cahier-journal/'
+                                      '${cj['id']}/export?format=pdf'),
                             ),
                           ],
                         ),
@@ -1992,11 +1987,8 @@ class _PedagogyCatalogueTabState extends ConsumerState<PedagogyCatalogueTab> {
                                   color: const Color(0xFFDC2626),
                                   bg: const Color(0xFFFFF1F2),
                                   tooltip: 'PDF',
-                                  onPressed: () => pedaPdfSheet(
-                                      context,
-                                      'Fiche pédagogique',
-                                      pedaWebUrl('/pedagogy-space/fiches/'
-                                          '${f['id']}/export-pdf')),
+                                  onPressed: () => pedaPdfShare(context, 'Fiche pédagogique', '/pedagogy-space/fiches/'
+                                          '${f['id']}/export-pdf'),
                                 ),
                               ],
                             ),

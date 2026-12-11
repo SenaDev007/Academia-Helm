@@ -6,6 +6,7 @@ import '../../core/auth/user_scope.dart';
 import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
+import '../../shared/widgets/student_record_edit_dialog.dart';
 import 'teacher_repository.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -797,6 +798,37 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
     }
   }
 
+  /// ⭐ 2026-12-11 — Modal paysage « Corriger la fiche élève » (miroir du
+  /// StudentNameEditModal web / GradingSheet) : erreur de nom repérée pendant
+  /// la saisie → correction immédiate (nom, sexe, téléphone parent),
+  /// persistée en base et propagée partout (fiches, registre, bulletins…).
+  /// Disponible quel que soit le mode, même lecture seule — c'est une
+  /// correction de la FICHE élève, pas une saisie de notes.
+  Future<void> _editStudentRecord(_GradeRow row) async {
+    final StudentRecordEditResult? result = await showStudentRecordEditDialog(
+      context,
+      ref: ref,
+      studentId: row.studentId,
+      studentName: row.studentName,
+      matricule: row.matricule,
+    );
+    if (result == null) return;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      behavior: SnackBarBehavior.floating,
+      content: Text(
+        'Fiche de l\'élève mise à jour — effectif partout'
+        '${result.savedPhones > 0 ? ' · ${result.savedPhones} téléphone(s) parent enregistré(s)' : ''}'
+        '${result.createdGuardian ? ' · 1 parent ajouté' : ''}',
+        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+      ),
+      backgroundColor: HelmPalette.navy900,
+    ));
+    // Le nom est recalculé côté serveur (« NOM Prénom ») — recharge la fiche.
+    _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final _SessionGroup group = widget.group;
@@ -907,6 +939,9 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
                 subjects: group.subjects,
                 isMaternelle: widget.isMaternelle,
                 isReadOnly: widget.isReadOnly,
+                // ⭐ 2026-12-11 — crayon « Corriger la fiche élève » (parité
+                //    web StudentNameCell) — disponible même en lecture seule.
+                onEditRecord: () => _editStudentRecord(row),
               ),
             );
           }),
@@ -983,12 +1018,16 @@ class _StudentGradeCard extends ConsumerStatefulWidget {
     required this.subjects,
     required this.isMaternelle,
     required this.isReadOnly,
+    required this.onEditRecord,
   });
 
   final _GradeRow row;
   final List<({String? id, String name})> subjects;
   final bool isMaternelle;
   final bool isReadOnly;
+
+  /// ⭐ 2026-12-11 — crayon « Corriger la fiche élève » (parité web).
+  final VoidCallback onEditRecord;
 
   @override
   ConsumerState<_StudentGradeCard> createState() => _StudentGradeCardState();
@@ -1056,6 +1095,21 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              // ⭐ 2026-12-11 — crayon « Corriger la fiche élève » (parité web
+              //    StudentNameCell) : correction nom/sexe/téléphone parent
+              //    depuis la fiche de saisie, même en lecture seule.
+              Tooltip(
+                message: 'Corriger la fiche (nom, sexe, téléphone parent)',
+                child: InkWell(
+                  onTap: widget.onEditRecord,
+                  borderRadius: BorderRadius.circular(HelmRadius.chip),
+                  child: const Padding(
+                    padding: EdgeInsets.all(4),
+                    child: Icon(Icons.edit_outlined,
+                        size: 15, color: HelmPalette.graphite500),
+                  ),
                 ),
               ),
               if (row.matricule != null && row.matricule!.isNotEmpty)

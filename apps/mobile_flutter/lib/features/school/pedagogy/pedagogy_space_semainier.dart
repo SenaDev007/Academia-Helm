@@ -200,9 +200,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
               tooltip: 'Générer PDF',
               color: const Color(0xFFDB2777),
               bg: const Color(0xFFFCE7F3),
-              onPressed: () => pedaPdfSheet(
-                  context, 'Cahier du Semainier S${c.weekNumber}',
-                  pedaWebUrl('/pedagogy-space/seminar-config/${c.id}/export?format=pdf')),
+              onPressed: () => pedaPdfShare(context, 'Cahier du Semainier S${c.weekNumber}', '/pedagogy-space/seminar-config/${c.id}/export?format=pdf'),
             ),
           ],
         ),

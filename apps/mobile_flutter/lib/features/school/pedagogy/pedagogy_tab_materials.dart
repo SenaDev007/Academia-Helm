@@ -1591,6 +1591,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
   }
 
   Future<void> _pdf(BuildContext context, String path, String title) {
-    return pedaPdfSheet(context, title, pedaWebUrl(path));
+    // ⭐ 2026-12-11 — PDF via l'API directe (découplage Vercel).
+    return pedaPdfShare(context, title, path);
   }
 }

@@ -11,19 +11,30 @@ import '../../../core/auth/auth_controller.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet « Validation Direction » — réplique 1:1 de DirectorPedagogyControl
-// (6271 l.) + DirectorEpreuvesControl (exam-preparation) :
-//   7 onglets : Tableau de bord · Planifications Mensuelles · Cahiers Journal
-//   & Fiches · Registres d'Appel · Évaluations Mensuelles · Épreuves
+// (6271 l.) + DirectorPedagogyControlEN (piste anglophone) :
+//   FR — 7 onglets : Tableau de bord · Planifications Mensuelles · Cahiers
+//   Journal & Fiches · Registres d'Appel · Évaluations Mensuelles · Épreuves
 //   d'évaluation · Cahier du Semainier
+//   EN — 4 onglets (miroir web exact) : Dashboard · Scheme of Work · Weekly
+//   Record · Attendance Registers — Scheme of Work et Weekly Record lisent
+//   les MÊMES planifications mensuelles filtrées par documentType
+//   (SCHEME_OF_WORK / WEEKLY_RECORD), comme le web.
 //   • GET /pedagogy-space/director/pending-{cahier-journals,fiches,
 //     registers,evaluations} + validate-{...} (POST {action, validatedBy,
 //     rejectionReason?})
-//   • GET /pedagogy/monthly-plans/pending + /validate (signature directeur)
+//   • GET /pedagogy/monthly-plans/pending (+ &documentType=… piste EN)
+//     + /validate (signature directeur)
 //   • GET /exam-preparation/director/pending + /director/validate/{blockId}
 //   • GET /seminar-config + POST /{id}/validate {action, directorSignature,
 //     rejectionReason} + rapports journaliers/hebdo
 //   Sous-onglets statut (En attente / Validés / Rejetés), hiérarchie
 //   niveau→trimestre→classe, modal Valider/Rejeter avec motif + signature.
+//
+// ⭐ 2026-12-11 (parité web 1:1) — FILTRAGE NIVEAU : les onglets
+//    maternellePrimaireOnly (plans, cahiers, registres, evaluations,
+//    seminaire — pas epreuves) sont MASQUÉS pour un compte de périmètre
+//    secondaire uniquement (UserScope, miroir useSecondaryOnlyUser web) ;
+//    le promoteur / accès global voit tout.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class PedagogyValidationTab extends ConsumerStatefulWidget {
@@ -46,6 +57,11 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
   PedaDirectorCounts _counts = const PedaDirectorCounts.zero();
   String? _directorSignature;
 
+  // ⭐ 2026-12-11 (parité web) — masquage des onglets maternelle+primaire
+  //    pour un compte secondaire-only sans accès global (helper partagé,
+  //    miroir useSecondaryOnlyUser web).
+  bool _hideMatPri = false;
+
   // Listes par catégorie
   List<PedaPendingDoc> _cahiers = const <PedaPendingDoc>[];
   List<PedaPendingDoc> _fiches = const <PedaPendingDoc>[];
@@ -58,7 +74,25 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
   @override
   void initState() {
     super.initState();
+    // ⭐ 2026-12-11 (parité web 1:1) — périmètre niveau via les helpers
+    //    partagés (miroir useSecondaryOnlyUser web) : onglets
+    //    maternellePrimaireOnly masqués pour un compte secondaire-only.
+    _hideMatPri = pedaHideMatPrimaireOnly(ref);
     _load();
+  }
+
+  /// Onglet planification → filtre documentType de la piste EN (miroir web :
+  /// Scheme of Work = SCHEME_OF_WORK, Weekly Record = WEEKLY_RECORD).
+  String? get _plansDocumentType {
+    if (!widget.isEnglishTrack) return null;
+    switch (_tab) {
+      case 'plans':
+        return 'SCHEME_OF_WORK';
+      case 'weekly':
+        return 'WEEKLY_RECORD';
+      default:
+        return null;
+    }
   }
 
   Future<void> _load() async {
@@ -71,15 +105,32 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
       }
       _api ??= PedagogyApi2(ref.read(apiClientProvider).dio);
       final PedagogyApi2 api = _api!;
+      // ⭐ Si l'onglet courant est masqué par le périmètre (secondaire-only),
+      //    retour au tableau de bord (miroir du filtrage web).
+      if (!_tabs.any(((String, String) t) => t.$1 == _tab)) {
+        _tab = 'dashboard';
+      }
       final List<dynamic> results = await Future.wait(<Future<dynamic>>[
-        _repo().pendingDocs(yearId, 'cahier-journals', status: _status),
-        _repo().pendingDocs(yearId, 'fiches', status: _status),
-        _repo().pendingDocs(yearId, 'registers', status: _status),
-        _repo().pendingDocs(yearId, 'evaluations', status: _status),
+        _hideMatPri
+            ? Future<List<PedaPendingDoc>>.value(const <PedaPendingDoc>[])
+            : _repo().pendingDocs(yearId, 'cahier-journals', status: _status),
+        _hideMatPri
+            ? Future<List<PedaPendingDoc>>.value(const <PedaPendingDoc>[])
+            : _repo().pendingDocs(yearId, 'fiches', status: _status),
+        _hideMatPri
+            ? Future<List<PedaPendingDoc>>.value(const <PedaPendingDoc>[])
+            : _repo().pendingDocs(yearId, 'registers', status: _status),
+        _hideMatPri
+            ? Future<List<PedaPendingDoc>>.value(const <PedaPendingDoc>[])
+            : _repo().pendingDocs(yearId, 'evaluations', status: _status),
         api.directorPedagogyDashboard(yearId),
-        api.pendingMonthlyPlans(yearId, _status),
+        // Piste EN : filtre documentType selon l'onglet (Scheme of Work /
+        // Weekly Record) — miroir DirectorPedagogyControlEN web.
+        api.pendingMonthlyPlans(yearId, _status, documentType: _plansDocumentType),
         api.pendingExamBlocks(yearId, _status == 'ALL' ? 'ALL' : _status),
-        api.seminarConfigs(yearId),
+        _hideMatPri
+            ? Future<List<PedaSeminarConfig>>.value(const <PedaSeminarConfig>[])
+            : api.seminarConfigs(yearId),
         api.directorSignature(pedaUserId(ref) ?? ''),
       ]);
       final Map<String, dynamic>? dash = results[4] as Map<String, dynamic>?;
@@ -115,18 +166,31 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
     return '';
   }
 
-  // Onglets — maternelle+primaire uniquement pour 2,3,4,5,7 (le promoteur
-  // voit tout ; détection simple : onglets affichés, filtrage serveur).
+  // Onglets — drapeaux maternellePrimaireOnly EXACTS du web :
+  //   FR  : dashboard ✗ · plans ✓ · cahiers ✓ · registres ✓ · evaluations ✓ ·
+  //         epreuves ✗ · seminaire ✓ (DirectorPedagogyControl.tsx l.79-87)
+  //   EN  : dashboard ✗ · plans (Scheme of Work) ✓ · weekly (Weekly Record) ✓
+  //         · registres ✓ (DirectorPedagogyControlEN.tsx l.71-75)
+  //   Un onglet ✓ est MASQUÉ pour un compte secondaire-only sans accès global.
   List<(String, String)> get _tabs {
     final bool en = widget.isEnglishTrack;
+    final bool hideMatPri = _hideMatPri;
     return <(String, String)>[
       ('dashboard', en ? 'Dashboard' : 'Tableau de bord'),
-      ('plans', en ? 'Monthly Plans' : 'Planifications Mensuelles'),
-      ('cahiers', en ? 'Class Journals & Sheets' : 'Cahiers Journal & Fiches'),
-      ('registres', en ? 'Attendance Registers' : 'Registres d\u2019Appel'),
-      ('evaluations', en ? 'Monthly Evaluations' : 'Évaluations Mensuelles'),
-      ('epreuves', en ? 'Exam Papers' : 'Épreuves d\u2019évaluation'),
-      ('seminaire', en ? 'Weekly Journal' : 'Cahier du Semainier'),
+      if (!hideMatPri)
+        ('plans', en ? 'Scheme of Work' : 'Planifications Mensuelles'),
+      if (!en && !hideMatPri)
+        ('cahiers', 'Cahiers Journal & Fiches'),
+      if (!hideMatPri)
+        ('registres', en ? 'Attendance Registers' : 'Registres d\u2019Appel'),
+      if (!en && !hideMatPri)
+        ('evaluations', 'Évaluations Mensuelles'),
+      if (!en)
+        ('epreuves', 'Épreuves d\u2019évaluation'),
+      if (!en && !hideMatPri)
+        ('seminaire', 'Cahier du Semainier'),
+      if (en && !hideMatPri)
+        ('weekly', 'Weekly Record'),
     ];
   }
 
@@ -150,7 +214,18 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
           child: PedaSubTabBar(
             tabs: _tabs,
             active: _tab,
-            onSelect: (String id) => setState(() => _tab = id),
+            // ⭐ Piste EN — bascule entre Scheme of Work et Weekly Record :
+            //    recharge les planifications avec le documentType du nouvel
+            //    onglet (miroir du rendu par tab web).
+            onSelect: (String id) {
+              setState(() => _tab = id);
+              // ⭐ Piste EN — bascule Scheme of Work ↔ Weekly Record :
+              //    recharge les planifications avec le documentType du
+              //    nouvel onglet (miroir du rendu par tab web).
+              if (widget.isEnglishTrack && (id == 'plans' || id == 'weekly')) {
+                _reloadPlans();
+              }
+            },
           ),
         ),
         Expanded(child: _content()),
@@ -158,11 +233,31 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
     );
   }
 
+  /// Recharge uniquement la liste des planifications (filtre documentType
+  /// de l'onglet courant — piste EN Scheme of Work / Weekly Record).
+  Future<void> _reloadPlans() async {
+    final String? yearId = pedaAcademicYearId(ref);
+    if (yearId == null || yearId.isEmpty) return;
+    _api ??= PedagogyApi2(ref.read(apiClientProvider).dio);
+    try {
+      final List<PedaMonthlyPlanPending> plans = await _api!.pendingMonthlyPlans(
+          yearId, _status, documentType: _plansDocumentType);
+      if (!mounted) return;
+      setState(() => _plans = plans);
+    } catch (_) {
+      // Échec silencieux — la liste courante reste affichée.
+    }
+  }
+
   Widget _content() {
     switch (_tab) {
       case 'dashboard':
         return _dashboardView();
       case 'plans':
+        return _plansView();
+      // ⭐ Piste EN — Weekly Record : mêmes cartes planifications, données
+      //    filtrées documentType=WEEKLY_RECORD (miroir PendingWeeklyRecordsTab).
+      case 'weekly':
         return _plansView();
       case 'cahiers':
         return _docListView(_cahiers, 'Cahiers Journal', 'cahier-journals');
@@ -1162,8 +1257,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                 icon: Icons.picture_as_pdf_outlined,
                 small: true,
                 bg: const Color(0xFFDC2626),
-                onPressed: () => pedaPdfSheet(context, 'Bloc d\u2019épreuves',
-                    pedaWebUrl('/exam-preparation/blocks/${b.id}/export-pdf')),
+                onPressed: () => pedaPdfShare(context, 'Bloc d\u2019épreuves', '/exam-preparation/blocks/${b.id}/export-pdf'),
               ),
             ],
           ),
@@ -1449,8 +1543,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                 icon: Icons.picture_as_pdf_outlined,
                 small: true,
                 bg: const Color(0xFF7C3AED),
-                onPressed: () => pedaPdfSheet(context, 'Cahier du Semainier',
-                    pedaWebUrl('/pedagogy-space/seminar-config/${c.id}/export?format=pdf')),
+                onPressed: () => pedaPdfShare(context, 'Cahier du Semainier', '/pedagogy-space/seminar-config/${c.id}/export?format=pdf'),
               ),
               if (c.status == 'SUBMITTED') ...<Widget>[
                 PedaButton(

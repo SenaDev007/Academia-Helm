@@ -1221,10 +1221,11 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
   Future<void> _pdf(BuildContext context) async {
     final String? registerId = _register?['id']?.toString();
     if (registerId == null) return;
-    pedaPdfSheet(
+    // ⭐ 2026-12-11 — PDF via l'API directe (découplage Vercel).
+    pedaPdfShare(
       context,
       'Registre d\u2019appel ${_monthNames[_month - 1]} $_year',
-      pedaWebUrl('/pedagogy-space/attendance-registers/$registerId/export-pdf'),
+      '/pedagogy-space/attendance-registers/$registerId/export-pdf',
     );
   }
 }

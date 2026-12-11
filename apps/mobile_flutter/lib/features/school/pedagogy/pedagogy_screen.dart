@@ -61,6 +61,18 @@ class _PedagogyModuleScreenState extends ConsumerState<PedagogyModuleScreen> {
     }
   }
 
+  /// Onglets visibles — miroir `getVisiblePedagogyTabs` web : l'onglet
+  /// « Planification annuelle » (maternellePrimaireOnly) est masqué pour un
+  /// compte restreint au SEUL secondaire sans accès global (⭐ 2026-12-11
+  /// parité 1:1 — le web le masquait, le mobile l'affichait toujours).
+  List<({String id, String label})> _visibleTabs() {
+    final bool hideMatPri = pedaHideMatPrimaireOnly(ref);
+    if (!hideMatPri) return kPedagogyTabs;
+    return kPedagogyTabs
+        .where((({String id, String label}) t) => t.id != 'annual-planning')
+        .toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     final String role = ref.watch(authControllerProvider).user?.role ?? '';
@@ -98,9 +110,12 @@ class _PedagogyModuleScreenState extends ConsumerState<PedagogyModuleScreen> {
         ),
         const SizedBox(height: 12),
 
-        // ── Barre d'onglets scrollable (labels exacts web) ──
+        // ── Barre d'onglets scrollable (labels exacts web + filtrage niveau) ──
         _TabBar(
-          active: _activeTab,
+          tabs: _visibleTabs(),
+          active: _visibleTabs().any((({String id, String label}) t) => t.id == _activeTab)
+              ? _activeTab
+              : 'dashboard',
           onSelect: (String id) => setState(() => _activeTab = id),
         ),
         const SizedBox(height: 12),
@@ -114,10 +129,13 @@ class _PedagogyModuleScreenState extends ConsumerState<PedagogyModuleScreen> {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Barre d'onglets — chips scrollables horizontalement (style module RH).
+// ⭐ 2026-12-11 — la liste d'onglets est passée par l'écran (filtrage niveau
+//    secondaire-only, miroir getVisiblePedagogyTabs web).
 // ─────────────────────────────────────────────────────────────────────────────
 class _TabBar extends StatelessWidget {
-  const _TabBar({required this.active, required this.onSelect});
+  const _TabBar({required this.tabs, required this.active, required this.onSelect});
 
+  final List<({String id, String label})> tabs;
   final String active;
   final ValueChanged<String> onSelect;
 
@@ -128,10 +146,10 @@ class _TabBar extends StatelessWidget {
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: kPedagogyTabs.length,
+        itemCount: tabs.length,
         separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (BuildContext context, int i) {
-          final ({String id, String label}) tab = kPedagogyTabs[i];
+          final ({String id, String label}) tab = tabs[i];
           final bool isActive = tab.id == active;
           return Material(
             color: isActive ? HelmPalette.navySite : Colors.white,

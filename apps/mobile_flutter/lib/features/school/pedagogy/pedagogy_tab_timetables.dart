@@ -1546,11 +1546,11 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
           'Sélectionnez au moins une classe et ajoutez une séance.', error: true);
       return;
     }
-    pedaPdfSheet(
+    // ⭐ 2026-12-11 — PDF via l'API directe (découplage Vercel).
+    pedaPdfShare(
       context,
       'Emploi du temps (A4 paysage)',
-      pedaWebUrl(
-          '/timetables/$_activeEdtId/export-pdf?classIds=${_selectedClasses.join(',')}'),
+      '/timetables/$_activeEdtId/export-pdf?classIds=${_selectedClasses.join(',')}',
     );
   }
 }

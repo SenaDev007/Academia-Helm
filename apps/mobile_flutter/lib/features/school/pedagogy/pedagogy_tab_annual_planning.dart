@@ -617,11 +617,12 @@ class _PedagogyAnnualPlanningTabState
   Future<void> _exportPdf(BuildContext context) async {
     final String? yearId = pedaAcademicYearId(ref);
     if (yearId == null || _selectedClass == null) return;
-    pedaPdfSheet(
+    // ⭐ 2026-12-11 — PDF via l'API directe (découplage Vercel).
+    pedaPdfShare(
       context,
       'Planification ${_selectedClass}',
-      pedaWebUrl('/pedagogy/annual-plans/export-pdf'
-          '?academicYearId=$yearId&classLevel=$_selectedClass'),
+      '/pedagogy/annual-plans/export-pdf'
+          '?academicYearId=$yearId&classLevel=$_selectedClass',
     );
   }
 }

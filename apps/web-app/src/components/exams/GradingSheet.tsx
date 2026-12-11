@@ -2542,8 +2542,13 @@ function PresenceModal({
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" onClick={onClose}>
+      {/* ⭐ 2026-12-11 (demande promoteur) — FORMAT PAYSAGE : le modal vertical
+          (max-w-lg, liste à 1 colonne) devenait trop long avec beaucoup de
+          matières. Désormais largeur 3xl + matières sur 2 COLONNES dès md →
+          hauteur réduite de moitié, hauteur plafonnée à 85vh avec défilement
+          interne, compteurs et boutons toujours visibles. */}
       <div
-        className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[80vh] overflow-hidden flex flex-col"
+        className="bg-white rounded-2xl shadow-2xl max-w-3xl w-[95vw] md:w-full max-h-[85vh] overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-6 py-4 bg-gradient-to-r from-blue-600 to-indigo-600 text-white flex items-center justify-between">
@@ -2600,7 +2605,7 @@ function PresenceModal({
             </button>
           </div>
         </div>
-        <div className="flex-1 overflow-y-auto p-4 space-y-2">
+        <div className="flex-1 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 gap-2 content-start">
           {subjects.map((subject) => {
             const score = student.scores[subject.id];
             const isAbsent = score?.isAbsent ?? false;
@@ -2939,8 +2944,14 @@ function StudentNameEditModal({
       className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
       onClick={saving ? undefined : onClose}
     >
+      {/* ⭐ 2026-12-11 (demande promoteur) — FORMAT PAYSAGE : le modal vertical
+          (max-w-md) dépassait l'écran dès que la section parent s'affichait
+          (aucune hauteur max, corps non défilable → boutons inaccessibles).
+          Désormais : largeur 2xl, hauteur plafonnée à 88vh, corps défilable et
+          CHAMPS SUR 2 COLONNES dès md (identité à gauche, parent à droite) —
+          le contenu tient à l'écran en portrait comme en paysage. */}
       <div
-        className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden flex flex-col"
+        className="bg-white rounded-2xl shadow-2xl max-w-2xl w-[95vw] md:w-full max-h-[88vh] overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-6 py-4 bg-gradient-to-r from-blue-600 to-indigo-600 text-white flex items-center justify-between">
@@ -2959,7 +2970,7 @@ function StudentNameEditModal({
           </button>
         </div>
 
-        <div className="p-6 space-y-4">
+        <div className="p-4 md:p-6 space-y-4 overflow-y-auto flex-1">
           {/* Bandeau : portée de la correction */}
           <div className="flex items-start gap-2 text-xs bg-blue-50 border border-blue-100 text-blue-800 rounded-lg px-3 py-2">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-blue-500" />
@@ -2977,6 +2988,11 @@ function StudentNameEditModal({
             </div>
           ) : (
             <>
+              {/* ⭐ FORMAT PAYSAGE — 2 colonnes dès md : identité (prénom/nom/
+                  sexe) à gauche, téléphone du parent à droite. Sur téléphone
+                  étroit (< md) : une seule colonne, le corps défile. */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-x-6 items-start">
+              <div className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   {isEN ? 'First name(s)' : 'Prénom(s)'}
@@ -3019,6 +3035,9 @@ function StudentNameEditModal({
                   <option value="F">{isEN ? 'Girl (F)' : 'Féminin (F)'}</option>
                 </select>
               </div>
+              </div>
+              {/* Colonne droite — téléphone du parent (toujours visible) */}
+              <div className="space-y-4">
               {/* ⭐ 2026-12-12 — Téléphone du parent TOUJOURS visible (retour
                   promoteur : « le champ numéro ne figure pas »). Deux cas :
                   a) responsable(s) lié(s) → un champ éditable par responsable
@@ -3119,6 +3138,8 @@ function StudentNameEditModal({
                     </div>
                   </>
                 )}
+              </div>
+              </div>
               </div>
             </>
           )}

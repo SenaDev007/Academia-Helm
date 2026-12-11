@@ -120,6 +120,12 @@ const List<SchoolModule> _kSurveillantModules = <SchoolModule>[
 
 const List<SchoolModule> _kCenseurModules = <SchoolModule>[
   SchoolModule('Espace Censeur', '/app/censeur', Icons.fact_check),
+  // ⭐ 2026-12-11 (parité web 1:1) — le portail censeur web inclut
+  //    « Ma Présence & Congés » et « Ma Paie » (ADMIN_PORTALS.censeur) :
+  //    les écrans existaient déjà en mobile (surveillant/comptable) —
+  //    ils sont désormais aussi dans la coque censeur.
+  SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
+  SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
   SchoolModule('Organisation Pédagogique', '/app/pedagogy', Icons.school),
   SchoolModule('Examens, Notes & Bulletins', '/app/exams', Icons.assignment),
   SchoolModule('Vie Scolaire', '/app/discipline', Icons.shield, secondaryOnly: true),

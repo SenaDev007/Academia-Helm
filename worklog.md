@@ -17282,3 +17282,69 @@ Stage Summary:
   le splash (au lieu de sauter à la sélection d'école), avec données live
   réelles, avatars de portails et motion design de marque, structure prête
   pour la personnalisation par école connectée.
+
+## 243 — 2026-12-11 — Modals Saisie des notes en PAYSAGE (web+mobile) + crayon fiche élève mobile + audit parité Élèves/Pédagogie à 100 % cible (web 1.0.106, mobile 1.0.30+37)
+
+### A. Modals « Saisie des notes » → FORMAT PAYSAGE (demande promoteur : « format vertical trop long, dépassant l'écran »)
+1. **Web — StudentNameEditModal (GradingSheet.tsx)** : passe de max-w-md vertical SANS
+   hauteur max (le contenu débordait l'écran dès que la section parent s'affichait) à
+   max-w-2xl, max-h-88vh, corps DÉFILABLE, champs sur 2 COLONNES dès md (identité à
+   gauche : Prénom/Nom/Sexe ; à droite : Téléphone du parent). Portrait comme paysage,
+   le bouton Enregistrer reste accessible.
+2. **Web — PresenceModal (« Détails de présence »)** : passe de max-w-lg 1 colonne à
+   max-w-3xl, max-h-85vh, matières sur 2 COLONNES dès md (hauteur ~moitié), compteurs
+   et boutons Tout présent/absent/malade toujours visibles.
+3. **Mobile (nouveau) — student_record_edit_dialog.dart** : miroir Flutter du modal
+   « Corriger la fiche élève » en PAYSAGE (largeur 660, 2 colonnes Row dès 480 px,
+   hauteur plafonnée à 88 %, corps défilable) — mêmes endpoints que le web :
+   GET /students/:id, PUT /students/:id {firstName,lastName,gender?},
+   PUT /students/:id/guardians/:gid {phone} (changés seulement), POST
+   /students/:id/guardians createAccount:false (élève SANS parent — mini-formulaire).
+   Normalisation sexe M/F tolérante + échec partiel honnête (téléphones).
+4. **Mobile — crayon « Corriger la fiche élève »** ajouté aux 2 fiches de saisie :
+   module école (exams_tab_grades — _GradeInputRow, à côté du nom) + enseignant
+   (teacher_exams_screen — _StudentGradeCard) — disponible même sur fiche
+   verrouillée (correction de la FICHE, pas des notes), miroir StudentNameCell web ;
+   grille rechargée après enregistrement (« NOM Prénom » recalculé serveur).
+
+### B. AUDIT PARITÉ 100 % (3 sous-audits) — module Élève & Scolarité (~93 %→corrigé), module Pédagogie (~85 %→corrigé), shells/BFF
+5. **Élèves & Scolarité** — les 12 onglets, tableaux, colonnes et actions sont 1:1
+   (✅ aucun écart bloquant). Corrigé :
+   - Dashboard « Import » branché sur le MÊME wizard Excel que le web
+     (StudentsImportSheet : template → preview anti-doublons → import réel) au lieu
+     du collage CSV dégradé (_CsvImportSheet supprimé) ;
+   - Libellé du niveau du dashboard = libellé du périmètre (Maternelle/Primaire/
+     Secondaire, miroir levelLabel web) au lieu du texte statique.
+6. **Pédagogie** — corrigé :
+   - **Piste EN, Validation Direction** : 4 sous-onglets EXACTS du web (Dashboard ·
+     Scheme of Work · Weekly Record · Attendance Registers) au lieu de 7 calqués FR ;
+     Scheme of Work et Weekly Record lisent /pedagogy/monthly-plans/pending avec
+     &documentType=SCHEME_OF_WORK / WEEKLY_RECORD (paramètre ajouté au repository) ;
+   - **Filtrage niveau** : helper partagé peda_secondary_only/peda_hide_mat_primaire_only
+     (miroir useSecondaryOnlyUser web — scope serveur SECOND/COLLEGE/LYCEE, promoteur
+     et rôles plateforme voient tout). « Planification annuelle » masquée pour un
+     directeur secondaire-only (miroir getVisiblePedagogyTabs) ; les sous-onglets
+     mat/prima de la Validation Direction (plans/cahiers/registres/evaluations/
+     seminaire — pas epreuves, drapeaux EXACTS du web l.79-87) masqués + appels API
+     évités ; retour auto au dashboard si l'onglet courant est masqué.
+7. **Shells par rôle** — surveillant, parent, enseignant : parité 100 % vérifiée
+   (libellés + ordre). Corrigé : coque CENSEUR mobile — « Ma Présence & Congés » et
+   « Ma Paie » ajoutés (le portail censeur web les a ; les écrans existaient déjà).
+8. **BFF mobile — découplage Vercel final** : les ~12 exports PDF pédagogiques qui
+   ouvraient academiahelm.com/api (pedaWebUrl : cahiers, fiches, registres,
+   planifications, EDT, annuel, semainier, matériels, enseignants, épreuves)
+   passent désormais par l'API NESTJS DIRECTE (Bearer) puis la feuille de partage
+   système (pedaPdfShare, pattern exams_pdf_repository.sharePdf) — repli sur le lien
+   copiable si l'API est injoignable. Restent (documentés, hors données authentifiées) :
+   broker Google OAuth (redirect_uri web) et repli liste publique écoles.
+9. Vérifications : balance des crochets Dart sur les 18 fichiers modifiés OK ;
+   transpilation du GradingSheet.tsx web OK (bun build) ; version web 1.0.106,
+   mobile 1.0.30+37.
+
+Stage Summary:
+- Les deux modals de la Saisie des notes (Présence par matière + Corriger la fiche
+  élève) sont en format PAYSAGE sur le web ET arrivent sur le mobile avec le crayon
+  par élève ; l'audit onglet par onglet des modules Élèves & Scolarité et Pédagogie
+  a resserré les derniers écarts (wizard d'import Excel, libellé niveau, validation
+  EN 4 onglets avec documentType, filtrage secondaire-only, coque censeur) et les
+  exports PDF pédagogiques mobiles ne dépendent plus du domaine web.

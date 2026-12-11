@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/user_scope.dart';
 import '../../../core/models/models.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
@@ -18,6 +19,7 @@ import 'students_tab_dossiers.dart';
 import 'students_tab_educmaster.dart';
 import 'students_tab_enrollments.dart';
 import 'students_tab_families.dart';
+import 'students_tab_import.dart';
 import 'students_tab_movements.dart';
 import 'students_tab_transfers.dart';
 import 'students_widgets.dart';
@@ -151,25 +153,39 @@ class _StudentsModuleScreenState extends ConsumerState<StudentsModuleScreen> {
 
   Future<void> _openImport() async {
     final StudentsController ctrl = ref.read(studentsModuleProvider.notifier);
+    final StudentsState st = ref.read(studentsModuleProvider);
     final String? yearId = await ctrl.currentYearId();
-    if (yearId == null || !mounted) return;
-    final ({int success, int failed})? result =
-        await showModalBottomSheet<({int success, int failed})>(
+    if (yearId == null || !mounted) {
+      if (mounted) showError(context, 'Année académique introuvable');
+      return;
+    }
+    // ⭐ 2026-12-11 (parité web 1:1) — l'« Import » du dashboard ouvre
+    //    désormais le MÊME wizard Excel que le web (ImportElevesModal :
+    //    template multi-feuilles → preview anti-doublons → import réel).
+    //    L'ancien collage CSV dégradé (_CsvImportSheet) est supprimé de ce
+    //    point d'entrée (miroir du bouton Import du dashboard web).
+    // Nom de l'année courante (encarts preview « pour l'année … »).
+    final String yearName = st.years
+            ?.where((YearOption y) => y.id == yearId)
+            .map((YearOption y) => y.name)
+            .firstOrNull ??
+        '';
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (BuildContext ctx) => _CsvImportSheet(yearId: yearId),
+      builder: (BuildContext ctx) => StudentsImportSheet(
+        yearId: yearId,
+        yearName: yearName,
+        onSuccess: () async {
+          await ctrl.reloadStudents();
+          await ctrl.reloadStatistics();
+        },
+      ),
     );
-    if (result == null || !mounted) return;
-    showSuccess(
-        context,
-        'Import terminé : ${result.success} ligne(s) réussie(s), '
-        '${result.failed} en échec.');
-    await ctrl.reloadStudents();
-    await ctrl.reloadStatistics();
   }
 }
 
@@ -337,6 +353,9 @@ class _DashboardTab extends ConsumerWidget {
     final StudentStatistics? s = st.statistics;
     final TenantModel? tenant = ref.watch(authControllerProvider).tenant;
     final String yearName = tenant?.academicYearName ?? '';
+    // ⭐ 2026-12-11 (parité web) — libellé du niveau actif du périmètre
+    //    (UserScope), miroir du `levelLabel` web.
+    final UserScope? scope = ref.watch(userScopeProvider);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
@@ -369,7 +388,11 @@ class _DashboardTab extends ConsumerWidget {
                   ),
                   if (yearName.isNotEmpty)
                     Text(
-                      '$yearName • Tous les niveaux du périmètre',
+                      // ⭐ 2026-12-11 (parité web) — libellé du niveau du
+                      //    périmètre comme le web (StudentsModuleDashboard
+                      //    `levelLabel` : Maternelle / Primaire / Secondaire)
+                      //    au lieu du libellé générique statique.
+                      '$yearName • ${_levelLabelOf(scope)}',
                       style: const TextStyle(
                         fontSize: 10.5,
                         color: HelmPalette.graphite500,
@@ -622,6 +645,21 @@ class _DashboardTab extends ConsumerWidget {
           color: Color(0xFFD97706),
         ),
       ];
+}
+
+/// ⭐ 2026-12-11 (parité web) — libellé du niveau du périmètre, miroir du
+/// `levelLabel` de StudentsModuleDashboard.tsx (Maternelle / Primaire /
+/// Secondaire) ; périmètre transverse ou complet → libellé mobile historique.
+String _levelLabelOf(UserScope? scope) {
+  if (scope == null || scope.allLevels) return 'Tous les niveaux du périmètre';
+  bool has(String code) => scope.levelCodes.contains(code);
+  final bool mat = has('MATERNELLE');
+  final bool pri = has('PRIMAIRE');
+  final bool sec = has('SECONDAIRE');
+  if (mat && !pri && !sec) return 'Maternelle';
+  if (!mat && pri && !sec) return 'Primaire';
+  if (!mat && !pri && sec) return 'Secondaire';
+  return 'Tous les niveaux du périmètre';
 }
 
 class _SubModule {
@@ -1070,260 +1108,6 @@ class _CreateStudentSheetState extends State<_CreateStudentSheet> {
                     child: SolidButton(
                       label: 'Créer',
                       onPressed: _submit,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Modal « Import de masse » — FormModal CSV de la shell web
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _CsvImportSheet extends StatefulWidget {
-  const _CsvImportSheet({required this.yearId});
-
-  final String yearId;
-
-  @override
-  State<_CsvImportSheet> createState() => _CsvImportSheetState();
-}
-
-class _CsvImportSheetState extends State<_CsvImportSheet> {
-  final TextEditingController _text = TextEditingController();
-  bool _importing = false;
-  String _levelId = '';
-  List<SchoolLevelOption> _schoolLevels = const <SchoolLevelOption>[];
-  bool _loadingLevels = true;
-  int _success = 0;
-  int _failed = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadLevels();
-  }
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadLevels() async {
-    final StudentsRepository repo = StudentsRepository(
-        ProviderScope.containerOf(context).read(apiClientProvider).dio);
-    final List<SchoolLevelOption>? levels = await repo.schoolLevels();
-    if (!mounted) return;
-    setState(() {
-      _schoolLevels = levels ?? const <SchoolLevelOption>[];
-      _loadingLevels = false;
-    });
-  }
-
-  Future<void> _runImport() async {
-    final List<String> lines = _text.text
-        .split('\n')
-        .map((String l) => l.trim())
-        .where((String l) => l.isNotEmpty)
-        .toList();
-    if (lines.length <= 1) return;
-    if (_levelId.isEmpty) {
-      setState(() => _failed = -1); // -1 = erreur niveau
-      return;
-    }
-    setState(() {
-      _importing = true;
-      _success = 0;
-      _failed = 0;
-    });
-    final StudentsRepository repo = StudentsRepository(
-        ProviderScope.containerOf(context).read(apiClientProvider).dio);
-    final List<String> rows = lines.sublist(1); // skip header
-    for (final String raw in rows) {
-      final List<String> parts =
-          raw.split(RegExp(r'[;,]')).map((String p) => p.trim()).toList();
-      final String? lastName = parts.isNotEmpty ? parts[0] : null;
-      final String? firstName = parts.length > 1 ? parts[1] : null;
-      final String? dateRaw = parts.length > 2 ? parts[2] : null;
-      if (lastName == null ||
-          firstName == null ||
-          lastName.isEmpty ||
-          firstName.isEmpty) {
-        setState(() => _failed++);
-        continue;
-      }
-      String? dateOfBirth;
-      if (dateRaw != null && dateRaw.isNotEmpty) {
-        final RegExpMatch? m =
-            RegExp(r'^(\d{2})[\/\-](\d{2})[\/\-](\d{4})$').firstMatch(dateRaw);
-        if (m != null) {
-          dateOfBirth = '${m.group(3)}-${m.group(2)}-${m.group(1)}';
-        }
-      }
-      final String? err = await repo.createStudent(<String, dynamic>{
-        'firstName': firstName,
-        'lastName': lastName,
-        if (dateOfBirth != null) 'dateOfBirth': dateOfBirth,
-        'academicYearId': widget.yearId,
-        'schoolLevelId': _levelId,
-      });
-      setState(() {
-        if (err == null) {
-          _success++;
-        } else {
-          _failed++;
-        }
-      });
-    }
-    setState(() => _importing = false);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.85,
-        child: Column(
-          children: <Widget>[
-            Container(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-              decoration: const BoxDecoration(
-                border:
-                    Border(bottom: BorderSide(color: HelmPalette.borderLight)),
-              ),
-              child: Row(
-                children: <Widget>[
-                  const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text('Import de masse d\u2019élèves',
-                            style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                                color: HelmPalette.navy900)),
-                        Text(
-                            'Collez un CSV simple (Nom,Prénom,DateNaissance '
-                            'JJ/MM/AAAA optionnelle).',
-                            style: TextStyle(
-                                fontSize: 11, color: HelmPalette.graphite500)),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close, size: 20),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    if (_loadingLevels)
-                      const Center(
-                          child: Padding(
-                              padding: EdgeInsets.all(12),
-                              child: CircularProgressIndicator(strokeWidth: 2)))
-                    else
-                      HelmSelect(
-                        label: 'Niveau scolaire *',
-                        value: _levelId,
-                        items: <({String value, String label})>[
-                          (value: '', label: '— Sélectionner —'),
-                          ..._schoolLevels
-                              .map((SchoolLevelOption l) =>
-                                  (value: l.id, label: l.label))
-                              .toList(),
-                        ],
-                        onChanged: (String? v) =>
-                            setState(() => _levelId = v ?? ''),
-                      ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'FORMAT ATTENDU (SÉPARATEUR POINT-VIRGULE OU VIRGULE) AVEC EN-TÊTE :',
-                      style: TextStyle(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w800,
-                          color: HelmPalette.graphite500),
-                    ),
-                    const SizedBox(height: 4),
-                    const Text('Nom,Prénom,DateNaissance',
-                        style: TextStyle(
-                            fontSize: 11.5, fontFamily: 'monospace')),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _text,
-                      maxLines: 10,
-                      style: const TextStyle(
-                          fontSize: 11, fontFamily: 'monospace'),
-                      decoration: InputDecoration(
-                        hintText: 'Nom,Prénom,DateNaissance\n'
-                            'DUPONT,Jean,12/09/2012\nDOE,Jane,01/01/2013',
-                        filled: true,
-                        fillColor: const Color(0xFFF8FAFC),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide:
-                              const BorderSide(color: HelmPalette.borderInput),
-                        ),
-                      ),
-                    ),
-                    if (_success > 0 || _failed > 0) ...<Widget>[
-                      const SizedBox(height: 10),
-                      Text(
-                        'Import terminé : ${kNum.format(_success)} ligne(s) '
-                        'réussie(s), ${kNum.format(_failed)} en échec.',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ],
-                    if (_failed == -1)
-                      const Padding(
-                        padding: EdgeInsets.only(top: 10),
-                        child: Text('Sélectionnez un niveau scolaire.',
-                            style: TextStyle(
-                                fontSize: 12, color: Color(0xFF9F1239))),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: const BoxDecoration(
-                color: Color(0xFFF8FAFC),
-                border:
-                    Border(top: BorderSide(color: HelmPalette.borderLight)),
-              ),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: PillButton(
-                      label: 'Annuler',
-                      onPressed: _importing
-                          ? null
-                          : () => Navigator.of(context).pop(),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: SolidButton(
-                      label: 'Importer',
-                      isLoading: _importing,
-                      onPressed: (_importing || _text.text.trim().isEmpty)
-                          ? null
-                          : _runImport,
                     ),
                   ),
                 ],

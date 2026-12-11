@@ -725,12 +725,13 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
   Future<void> _exportPdf(BuildContext context) async {
     final String? yearId = pedaAcademicYearId(ref);
     if (yearId == null) return;
-    pedaPdfSheet(
+    // ⭐ 2026-12-11 — PDF via l'API directe (découplage Vercel).
+    pedaPdfShare(
       context,
       'Planification ${_classLevel} — $_month',
-      pedaWebUrl('/pedagogy/monthly-plans/export-pdf'
+      '/pedagogy/monthly-plans/export-pdf'
           '?academicYearId=$yearId&classLevel=$_classLevel&month=$_monthNumber'
-          '&teacherId=${widget.profile.teacherId ?? ''}'),
+          '&teacherId=${widget.profile.teacherId ?? ''}',
     );
   }
 }

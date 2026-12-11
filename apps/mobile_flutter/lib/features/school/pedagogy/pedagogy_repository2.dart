@@ -508,10 +508,16 @@ class PedagogyApi2 {
           query: <String, dynamic>{'academicYearId': yearId, 'classLevel': classLevel,
             'month': month, 'teacherId': teacherId});
 
-  Future<List<PedaMonthlyPlanPending>> pendingMonthlyPlans(String yearId, String status) async {
+  /// ⭐ documentType (parité web EN) — DirectorPedagogyControlEN filtre les
+  ///    planifications par type : SCHEME_OF_WORK (Scheme of Work) /
+  ///    WEEKLY_RECORD (Weekly Record) ; null = sans filtre (comportement FR).
+  Future<List<PedaMonthlyPlanPending>> pendingMonthlyPlans(String yearId, String status,
+      {String? documentType}) async {
     final List<Map<String, dynamic>> rows = _mapList(await _get(
         '/pedagogy/monthly-plans/pending',
-        <String, dynamic>{'academicYearId': yearId, 'status': status}));
+        <String, dynamic>{'academicYearId': yearId, 'status': status,
+          if (documentType != null && documentType.isNotEmpty)
+            'documentType': documentType}));
     return rows.map(PedaMonthlyPlanPending.fromJson).toList();
   }
 

@@ -1188,10 +1188,11 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
   Future<void> _teacherPdf(BuildContext context, PedaTeacherFull t) async {
     final String? yearId = pedaAcademicYearId(ref);
     if (yearId == null) return;
-    pedaPdfSheet(
+    // ⭐ 2026-12-11 — PDF via l'API directe (découplage Vercel).
+    pedaPdfShare(
       context,
       'PDF récapitulatif — ${t.fullName}',
-      pedaWebUrl('/pedagogy/teacher-notifications/pdf/${t.id}?academicYearId=$yearId'),
+      '/pedagogy/teacher-notifications/pdf/${t.id}?academicYearId=$yearId',
     );
   }
 

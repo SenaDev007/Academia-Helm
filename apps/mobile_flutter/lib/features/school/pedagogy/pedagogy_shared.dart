@@ -1,11 +1,17 @@
 import 'dart:convert';
+import 'dart:io' show File, Directory;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/user_scope.dart';
 import '../../../core/theme/helm_palette.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -24,6 +30,43 @@ String? pedaAcademicYearId(WidgetRef ref) =>
 /// Id de l'utilisateur courant (espace pédagogie enseignant).
 String? pedaUserId(WidgetRef ref) =>
     ref.read(authControllerProvider).user?.id;
+
+/// ⭐ 2026-12-11 (parité web 1:1) — périmètre niveau, miroir du hook web
+/// `useSecondaryOnlyUser` (source scope serveur) :
+///   • globalAccess = promoteur / rôles plateforme → voient tout ;
+///   • secondaryOnly = tous les niveaux du périmètre sont SECOND/COLLEGE/
+///     LYCEE → onglets maternellePrimaireOnly masqués (Planification
+///     annuelle, sous-onglets mat/prima de la Validation Direction…).
+/// L'ENFORCEMENT réel reste serveur (AccessScopeGuard), comme le web.
+const Set<String> kPedaGlobalRoles = <String>{
+  'PROMOTER',
+  'PLATFORM_OWNER',
+  'PLATFORM_SUPER_ADMIN',
+  'PLATFORM_ADMIN',
+  'SUPER_ADMIN',
+};
+
+bool pedaGlobalAccess(WidgetRef ref) {
+  final String role =
+      (ref.read(authControllerProvider).user?.role ?? '').toUpperCase();
+  return kPedaGlobalRoles.contains(role);
+}
+
+bool pedaSecondaryOnly(WidgetRef ref) {
+  if (pedaGlobalAccess(ref)) return false;
+  final UserScope? scope = ref.read(userScopeProvider);
+  if (scope == null || scope.allLevels || scope.levelCodes.isEmpty) {
+    return false;
+  }
+  bool secondary(String c) =>
+      RegExp(r'SECOND|COLLEGE|LYCEE', caseSensitive: false).hasMatch(c);
+  return scope.levelCodes.every(secondary);
+}
+
+/// « Maternelle + Primaire uniquement » ? (drapeaux web maternellePrimaireOnly)
+/// → masqué pour un compte secondaire-only sans accès global.
+bool pedaHideMatPrimaireOnly(WidgetRef ref) =>
+    pedaSecondaryOnly(ref) && !pedaGlobalAccess(ref);
 
 /// Format date FR court (yyyy-MM-dd → dd/MM/yyyy).
 String pedaDate(String? iso) {
@@ -447,6 +490,56 @@ class PedaInfoRow extends StatelessWidget {
 /// exports PDF / Excel : `ApiConstants.webAppBase + /api + path`.
 String pedaWebUrl(String path) =>
     'https://academiahelm.com/api${path.startsWith('/') ? path : '/$path'}';
+
+/// ⭐ 2026-12-11 — DÉCOUPLAGE VERCEL (BFF mobile 100 % Railway) : télécharge
+/// le PDF via l'API NESTJS DIRECTE (api.academiahelm.com, Bearer du compte)
+/// puis ouvre la feuille de partage système — même pattern que le module
+/// Examens (exams_pdf_repository.sharePdf), SANS passer par le domaine web.
+/// En cas d'échec réseau (API injoignable), repli sur la feuille « lien
+/// copiable » historique (pedaPdfSheet + pedaWebUrl) pour ne jamais bloquer
+/// l'utilisateur.
+Future<void> pedaPdfShare(BuildContext context, String title, String path) async {
+  final Dio dio =
+      ProviderScope.containerOf(context).read(apiClientProvider).dio;
+  Uint8List? bytes;
+  try {
+    final Response<dynamic> res = await dio.get<List<int>>(
+      path,
+      options: Options(
+        responseType: ResponseType.bytes,
+        sendTimeout: const Duration(seconds: 30),
+        receiveTimeout: const Duration(seconds: 120),
+      ),
+    );
+    final dynamic d = res.data;
+    if (d is Uint8List) {
+      bytes = d;
+    } else if (d is List<int>) {
+      bytes = Uint8List.fromList(d);
+    }
+  } catch (_) {
+    bytes = null;
+  }
+  if (bytes != null && bytes.isNotEmpty) {
+    try {
+      final Directory dir = await getTemporaryDirectory();
+      // Nom de fichier assaini + horodaté (comme le module Examens).
+      final String safe =
+          title.replaceAll(RegExp(r'\s+'), '_').replaceAll(RegExp(r'[^\w\-]'), '');
+      final File file =
+          File('${dir.path}/$safe-${DateTime.now().millisecondsSinceEpoch}.pdf');
+      await file.writeAsBytes(bytes, flush: true);
+      await Share.shareXFiles(<XFile>[XFile(file.path)], text: title);
+      return;
+    } catch (_) {
+      // Le partage a échoué → repli lien copiable ci-dessous.
+    }
+  }
+  // Repli historique (API injoignable) — feuille lien copiable.
+  if (context.mounted) {
+    await pedaPdfSheet(context, title, pedaWebUrl(path));
+  }
+}
 
 /// Toast (SnackBar) — remplace `sonner` du web.
 void pedaToast(BuildContext context, String message, {bool error = false}) {

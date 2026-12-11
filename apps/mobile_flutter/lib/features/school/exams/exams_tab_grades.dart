@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/student_record_edit_dialog.dart';
 import 'exams_repository.dart';
 import 'exams_shared.dart';
 
@@ -381,6 +382,35 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
       behavior: SnackBarBehavior.floating,
       duration: const Duration(seconds: 4),
     ));
+  }
+
+  /// ⭐ 2026-12-11 — Modal paysage « Corriger la fiche élève » (miroir du
+  /// StudentNameEditModal web) : erreur de nom/prénom repérée PENDANT la
+  /// saisie des notes → correction immédiate (nom, sexe, téléphone parent),
+  /// persistée en base et propagée partout. Disponible quel que soit le mode
+  /// (y compris fiche verrouillée : correction de la FICHE, pas des notes).
+  Future<void> _editStudentRecord(GradeRow row) async {
+    final StudentRecordEditResult? result = await showStudentRecordEditDialog(
+      context,
+      ref: ref,
+      studentId: row.studentId,
+      studentName: row.studentName,
+      matricule: row.matricule,
+    );
+    if (result == null) return;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(
+          'Fiche de l\'élève mise à jour — effectif partout'
+          '${result.savedPhones > 0 ? ' · ${result.savedPhones} téléphone(s) parent enregistré(s)' : ''}'
+          '${result.createdGuardian ? ' · 1 parent ajouté' : ''}.'),
+      backgroundColor: HelmPalette.emeraldDeep,
+      behavior: SnackBarBehavior.floating,
+      duration: const Duration(seconds: 3),
+    ));
+    // Le nom est recalculé côté serveur — recharge la grille pour afficher
+    // « NOM Prénom » à jour (parité web onSaved).
+    await _loadGrades();
   }
 
   void _editScore(GradeRow row, String raw, num max) {
@@ -780,6 +810,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
           final TextEditingController ctrl = _scoreCtrls[row.studentId] ??
               (_scoreCtrls[row.studentId] = TextEditingController());
           return _GradeInputRow(
+            studentId: row.studentId,
             name: row.studentName,
             matricule: row.matricule,
             controller: ctrl,
@@ -793,6 +824,10 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
             onScore: (String raw) => _editScore(row, raw, maxScore),
             onToggleAbsent: () => _toggleStatus(row, 'ABSENT'),
             onToggleSick: () => _toggleStatus(row, 'SICK'),
+            // ⭐ 2026-12-11 — crayon « Corriger la fiche élève » (parité web
+            //    StudentNameCell) : correction nom/sexe/téléphone parent depuis
+            //    la saisie, disponible même sur fiche verrouillée.
+            onEditRecord: () => _editStudentRecord(row),
           );
         },
       ),
@@ -809,6 +844,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
 // ─────────────────────────────────────────────────────────────────────────────
 class _GradeInputRow extends StatelessWidget {
   const _GradeInputRow({
+    required this.studentId,
     required this.name,
     required this.matricule,
     required this.controller,
@@ -819,9 +855,11 @@ class _GradeInputRow extends StatelessWidget {
     required this.onScore,
     required this.onToggleAbsent,
     required this.onToggleSick,
+    required this.onEditRecord,
     this.locked = false,
   });
 
+  final String studentId;
   final String name;
   final String? matricule;
   final TextEditingController controller;
@@ -833,6 +871,9 @@ class _GradeInputRow extends StatelessWidget {
   final ValueChanged<String> onScore;
   final VoidCallback onToggleAbsent;
   final VoidCallback onToggleSick;
+
+  /// ⭐ 2026-12-11 — crayon « Corriger la fiche élève » (parité web).
+  final VoidCallback onEditRecord;
 
   /// ⭐ 2026-12-10 — évaluation verrouillée (SUBMITTED/VALIDATED/LOCKED) :
   /// lecture seule jusqu'à l'approbation de la demande de déverrouillage.
@@ -881,15 +922,38 @@ class _GradeInputRow extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text(
-                      name,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: _isAway ? HelmPalette.graphite500 : HelmPalette.graphite900,
-                        decoration: _isAway ? TextDecoration.lineThrough : null,
-                      ),
+                    Row(
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            name,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: _isAway ? HelmPalette.graphite500 : HelmPalette.graphite900,
+                              decoration: _isAway ? TextDecoration.lineThrough : null,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        // ⭐ 2026-12-11 — crayon « Corriger la fiche élève » :
+                        //   corrige une erreur de nom/prénom repérée PENDANT la
+                        //   saisie — disponible même sur fiche verrouillée
+                        //   (correction de la FICHE élève, pas des notes).
+                        Tooltip(
+                          message: 'Corriger la fiche (nom, sexe, téléphone parent)',
+                          child: InkWell(
+                            onTap: onEditRecord,
+                            borderRadius: BorderRadius.circular(HelmRadius.chip),
+                            child: const Padding(
+                              padding: EdgeInsets.all(3),
+                              child: Icon(Icons.edit_outlined,
+                                  size: 13, color: HelmPalette.graphite500),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     if (matricule != null && matricule!.isNotEmpty)
                       Text(

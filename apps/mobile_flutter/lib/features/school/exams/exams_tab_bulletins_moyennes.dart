@@ -1,0 +1,2367 @@
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/user_scope.dart';
+import '../../../core/export/export_service.dart';
+import '../../../core/notifications/whatsapp_link.dart';
+import '../../../core/theme/helm_palette.dart';
+import '../../../shared/widgets/helm_widgets.dart';
+import 'exams_repository.dart';
+import 'exams_shared.dart';
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Onglet Bulletins — sous-onglet « Bulletin trimestriel et annuel »
+// (réplique EXACTE du MoyennesTab web — bulletins/page.tsx) :
+//   • Tab « Trimestriel » : moyennes détaillées par trimestre (EM1 / EM2 /
+//     Moy. EM / EC / Moyenne gén. PAR TRIMESTRE) + appréciation maternelle.
+//   • Tab « Annuel » : agrégation sur l'année (EM annuel = moyenne des
+//     Moy. EM des 3 trimestres, EC annuel, EP, Moyenne annuelle =
+//     ((EM + EC) / 2 + EP) / 2) + rang.
+//   • Vue globale / Vue par matière (maternelle + primaire) : la vue par
+//     matière donne, par élève × matière : EM1 / EM2 / Moy.EM / EC /
+//     Moyenne + moyenne générale + rang dense (ex æquo gérés).
+//   • Actions réelles par élève : « Générer PDF » (POST generate-pdf,
+//     payload complet isVueParMatiere — gabarit Puppeteer identique au web),
+//     WhatsApp lien wa.me, WhatsApp Cloud (API Meta directe) ;
+//     « Toute la classe » (vue annuelle, boucle PDF + partage groupé).
+//   • Envoi WhatsApp depuis la vue globale : un clic bascule en vue par
+//     matière et déclenche l'envoi du bulletin de CET élève (miroir web
+//     handleRowSendWhatsApp + autoSend).
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Ligne du tableau trimestriel (moyennes par trimestre) — miroir web.
+class _MoyPeriodRow {
+  final String studentId;
+  final String studentName;
+  final String periodId;
+  final String periodName;
+  final double? em1;
+  final double? em2;
+  final double? ec;
+  final double? ep;
+  final double? moyEm;
+  final double? trimesterAvg;
+  final String appreciation;
+
+  const _MoyPeriodRow({
+    required this.studentId,
+    required this.studentName,
+    required this.periodId,
+    required this.periodName,
+    this.em1,
+    this.em2,
+    this.ec,
+    this.ep,
+    this.moyEm,
+    this.trimesterAvg,
+    required this.appreciation,
+  });
+}
+
+/// Ligne du tableau annuel — miroir web.
+class _AnnualRow {
+  final String studentId;
+  final String studentName;
+  final double? emAnnuel;
+  final double? ecAnnuel;
+  final double? epAnnuel;
+  final double? moyenneAnnuelle;
+  final String appreciation;
+  final int trimesterCount;
+
+  const _AnnualRow({
+    required this.studentId,
+    required this.studentName,
+    this.emAnnuel,
+    this.ecAnnuel,
+    this.epAnnuel,
+    this.moyenneAnnuelle,
+    required this.appreciation,
+    required this.trimesterCount,
+  });
+}
+
+/// Moyennes d'une matière d'un élève (vue par matière) — miroir web.
+class _VmSubject {
+  final String id;
+  final String name;
+  double? em1;
+  double? em2;
+  double? ec;
+  double? moyenne;
+  String appreciation = '—';
+  String? moyenneCode;
+  // Agrégats annuels
+  double? emAnnuel;
+  double? ecAnnuel;
+  double? ep;
+
+  _VmSubject(this.id, this.name);
+}
+
+/// Élève de la vue par matière — miroir web.
+class _VmStudent {
+  final String id;
+  final String studentName;
+  final String? matricule;
+  final String? gender;
+  final Map<String, _VmSubject> subjectScores = <String, _VmSubject>{};
+  double? generalAverage;
+  String? appreciationGlobale;
+  int classRank = 0;
+
+  _VmStudent(this.id, this.studentName, this.matricule, this.gender);
+}
+
+class ExamsMoyennesView extends ConsumerStatefulWidget {
+  const ExamsMoyennesView({
+    super.key,
+    required this.year,
+    required this.classes,
+    required this.periods,
+  });
+
+  final String year;
+  final List<Map<String, dynamic>> classes;
+  final List<ExamPeriod> periods;
+
+  @override
+  ConsumerState<ExamsMoyennesView> createState() => _ExamsMoyennesViewState();
+}
+
+class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
+  late String _classId =
+      widget.classes.isNotEmpty ? '${widget.classes.first['id']}' : '';
+  int _moyenneTab = 0; // 0 = trimestriel, 1 = annuel
+  int _vue = 0; // 0 = globale, 1 = par-matiere
+  bool _loading = false;
+  String? _error;
+
+  // Données des tables globales
+  List<_MoyPeriodRow> _trimesterRows = <_MoyPeriodRow>[];
+  List<_AnnualRow> _annualRows = <_AnnualRow>[];
+
+  // Vue par matière
+  String? _vmPeriodId;
+  List<_VmStudent> _vmStudents = <_VmStudent>[];
+  List<_VmStudent> _vmAnnualStudents = <_VmStudent>[];
+  List<Map<String, dynamic>> _vmSubjects = <Map<String, dynamic>>[];
+
+  // Auto-envoi depuis la vue globale (miroir handleRowSendWhatsApp)
+  ({int tab, String studentId})? _autoSend;
+
+  // Busy states
+  String? _generatingPdf; // studentId | 'all'
+  String? _waBusy; // studentId
+
+  // ── Résolution du niveau (miroir useExamScope / _resolveLevel) ──
+  String _level = '';
+  bool _isMat = false;
+  bool _levelIsEn = false;
+
+  bool get _canVueParMatiere => _isMat || _level == 'PRIMAIRE';
+  bool get _isTeacher => ref.read(userScopeProvider)?.isTeacher ?? false;
+
+  @override
+  void initState() {
+    super.initState();
+    _vmPeriodId = widget.periods.isNotEmpty ? widget.periods.first.id : null;
+    _resolveLevel();
+    _load();
+  }
+
+  void _resolveLevel() {
+    _level = '';
+    _isMat = false;
+    _levelIsEn = false;
+    final Map<String, dynamic>? cls = widget.classes
+        .cast<Map<String, dynamic>?>()
+        .firstWhere((Map<String, dynamic>? c) =>
+            c != null && '${c['id']}' == _classId, orElse: () => null);
+    String code = '';
+    if (cls != null) {
+      final dynamic lvl = cls['schoolLevel'];
+      if (lvl is Map<String, dynamic>) code = '${lvl['code'] ?? ''}'.toUpperCase();
+      if (code.isEmpty && cls['schoolLevelCode'] != null) {
+        code = '${cls['schoolLevelCode']}'.toUpperCase();
+      }
+    }
+    if (code.isNotEmpty) {
+      if (code.contains('MATERN') || code == 'NURSERY') {
+        _level = 'MATERNELLE';
+        _isMat = true;
+        _levelIsEn = code == 'NURSERY';
+      } else if (code.contains('PRIMAIRE') || code == 'PRIMARY') {
+        _level = 'PRIMAIRE';
+        _levelIsEn = code == 'PRIMARY';
+      } else if (code.contains('SECONDAIRE') || code == 'SECONDARY') {
+        _level = 'SECONDAIRE';
+      } else {
+        _level = code;
+      }
+    }
+    if (_level.isEmpty) {
+      // Repli : heuristique nom de classe (miroir web).
+      final String n = widget.classes
+          .where((Map<String, dynamic> c) => '${c['id']}' == _classId)
+          .map((Map<String, dynamic> c) => '${c['name'] ?? ''}')
+          .join(' ')
+          .toUpperCase();
+      if (n.contains('MATERN') || n.contains('NURSERY') || n.contains('PS ') || n.contains('MS ') || n.contains('GS ')) {
+        _level = 'MATERNELLE';
+        _isMat = true;
+        _levelIsEn = n.contains('NURSERY');
+      } else if (n.contains('PRIMAIRE') || n.contains('PRIMARY') || n.contains('CP ') || n.contains('CE ') || n.contains('CM')) {
+        _level = 'PRIMAIRE';
+        _levelIsEn = n.contains('PRIMARY');
+      } else if (n.contains('6') || n.contains('5') || n.contains('4') || n.contains('3') || n.contains('2') || n.contains('1') || n.contains('TERM') || n.contains('SECONDA')) {
+        _level = 'SECONDAIRE';
+      }
+    }
+  }
+
+  ExamsRepository _repo() =>
+      _repoCached ??= ExamsRepository(ref.read(apiClientProvider).dio);
+  ExamsRepository? _repoCached;
+
+  /// Filtre linguistique des évaluations — miroir matchesLevelLanguage web :
+  /// langue nulle ou « FR » toujours incluses côté piste FR ; côté EN,
+  /// uniquement les matières EN.
+  bool _langOk(ExamEvaluation ev) {
+    final String? lang = ev.subjectLanguage;
+    final bool en = (ref.read(userScopeProvider)?.locale ?? 'fr').toUpperCase() == 'EN';
+    if (!en) {
+      return lang == null || lang == 'FR' || lang.toUpperCase() == 'FR';
+    }
+    return lang != null && lang.toUpperCase() == 'EN';
+  }
+
+  void _setVueSafe(int v) {
+    // La vue par matière n'existe que maternelle/primaire (miroir web).
+    if (v == 1 && !_canVueParMatiere) return;
+    setState(() => _vue = v);
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (_classId.isEmpty || widget.year.isEmpty) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      if (_moyenneTab == 0 && _vue == 0) {
+        await _loadTrimesterAverages();
+      } else if (_moyenneTab == 1 && _vue == 0) {
+        await _loadAnnualAverages();
+      } else if (_moyenneTab == 0 && _vue == 1) {
+        await _loadVmTrimestriel();
+      } else {
+        await _loadVmAnnuel();
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Erreur de chargement : $e';
+        _loading = false;
+      });
+    }
+    // Auto-envoi depuis la vue globale (miroir web autoSend)
+    if (!mounted) return;
+    final ({int tab, String studentId})? auto = _autoSend;
+    if (auto != null) {
+      _autoSend = null;
+      if (auto.tab == _moyenneTab && _vue == 1) {
+        final List<_VmStudent> pool =
+            _moyenneTab == 0 ? _vmStudents : _vmAnnualStudents;
+        final _VmStudent? target = pool
+            .cast<_VmStudent?>()
+            .firstWhere((_VmStudent? s) => s != null && s.id == auto.studentId,
+                orElse: () => null);
+        if (target != null) {
+          await _sendWhatsApp(target, cloud: false);
+        }
+      }
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // Chargement — moyennes trimestrielles (miroir loadTrimesterAverages)
+  // ═══════════════════════════════════════════════════════════════════════
+
+  /// Agrégat par élève pour un ensemble d'évaluations d'une période —
+  /// miroir computeAveragesForEvals : moyennes PAR TYPE (EM1/EM2/EC/EP)
+  /// toutes matières confondues (maternelle : TS=3, S=2, PS=1).
+  Future<Map<String, List<double?>>> _computeAveragesForEvals(
+    List<ExamEvaluation> periodEvals,
+    Map<String, List<GradeRow>> gradesMap,
+  ) async {
+    // typeId → code + evals
+    final Map<String, List<ExamEvaluation>> byType = <String, List<ExamEvaluation>>{};
+    for (final ExamEvaluation ev in periodEvals) {
+      final String typeId = ev.evaluationTypeId ?? '_no_type';
+      byType.putIfAbsent(typeId, () => <ExamEvaluation>[]).add(ev);
+    }
+    String? em1Type;
+    String? em2Type;
+    String? ecType;
+    String? epType;
+    byType.forEach((String typeId, List<ExamEvaluation> evals) {
+      final String? code = evals.first.evaluationTypeCode;
+      if (code == 'EM1') em1Type = typeId;
+      if (code == 'EM2') em2Type = typeId;
+      if (code == 'EC') ecType = typeId;
+      if (code == 'EP') epType = typeId;
+    });
+
+    final Map<String, Map<String, double?>> averages = <String, Map<String, double?>>{};
+    final Map<String, String> names = <String, String>{};
+
+    byType.forEach((String typeId, List<ExamEvaluation> evals) {
+      // totaux par élève sur toutes les évaluations de ce type
+      final Map<String, (double, int, int, int, int)> scores =
+          <String, (double, int, int, int, int)>{}; // total,count,ts,s,ps
+      for (final ExamEvaluation ev in evals) {
+        for (final GradeRow g in gradesMap[ev.id] ?? const <GradeRow>[]) {
+          final (double, int, int, int, int) prev = scores[g.studentId] ?? (0, 0, 0, 0, 0);
+          names.putIfAbsent(g.studentId, () => g.studentName);
+          if (g.isAbsent) continue;
+          if (_isMat) {
+            final int v = g.qualitativeCode == 'TS'
+                ? 3
+                : g.qualitativeCode == 'S'
+                    ? 2
+                    : g.qualitativeCode == 'PS'
+                        ? 1
+                        : 0;
+            if (v == 0) continue;
+            scores[g.studentId] = (prev.$1, prev.$2 + 1, prev.$3 + (v == 3 ? 1 : 0),
+                prev.$4 + (v == 2 ? 1 : 0), prev.$5 + (v == 1 ? 1 : 0));
+          } else {
+            if (g.score == null) continue;
+            scores[g.studentId] =
+                (prev.$1 + g.score!.toDouble(), prev.$2 + 1, prev.$3, prev.$4, prev.$5);
+          }
+        }
+      }
+      scores.forEach((String studentId, (double, int, int, int, int) s) {
+        averages.putIfAbsent(studentId, () => <String, double?>{});
+        if (_isMat && s.$2 > 0) {
+          averages[studentId]![typeId] =
+              (s.$3 * 3 + s.$4 * 2 + s.$5 * 1) / s.$2;
+        } else if (!_isMat && s.$2 > 0) {
+          averages[studentId]![typeId] = s.$1 / s.$2;
+        } else {
+          averages[studentId]![typeId] = null;
+        }
+      });
+    });
+
+    final Map<String, List<double?>> out = <String, List<double?>>{};
+    names.forEach((String studentId, String name) {
+      final Map<String, double?> avgs = averages[studentId] ?? <String, double?>{};
+      out[studentId] = <double?>[
+        em1Type != null ? avgs[em1Type] : null, // 0 em1
+        em2Type != null ? avgs[em2Type] : null, // 1 em2
+        ecType != null ? avgs[ecType] : null,   // 2 ec
+        epType != null ? avgs[epType] : null,   // 3 ep
+      ];
+    });
+    return out;
+  }
+
+  Future<void> _loadTrimesterAverages() async {
+    final ExamsRepository repo = _repo();
+    final List<ExamEvaluation> evals =
+        await repo.evaluations(widget.year, classId: _classId, status: 'VALIDATED');
+    final List<ExamEvaluation> langEvals =
+        evals.where(_langOk).toList();
+    final List<String> evalIds = langEvals.map((ExamEvaluation e) => e.id).toList();
+    final Map<String, List<GradeRow>> gradesMap = await repo.gradesBatch(evalIds);
+    final List<_MoyPeriodRow> rows = <_MoyPeriodRow>[];
+    for (final ExamPeriod period in widget.periods) {
+      final List<ExamEvaluation> periodEvals = langEvals
+          .where((ExamEvaluation ev) => ev.periodId == period.id)
+          .toList();
+      if (periodEvals.isEmpty) continue;
+      final Map<String, List<double?>> studentAverages =
+          await _computeAveragesForEvals(periodEvals, gradesMap);
+      studentAverages.forEach((String studentId, List<double?> avgs) {
+        final double? em1 = avgs[0];
+        final double? em2 = avgs[1];
+        final double? ec = avgs[2];
+        final double? ep = avgs[3];
+        double? moyEm;
+        if (em1 != null && em2 != null) {
+          moyEm = (em1 + em2) / 2;
+        } else if (em1 != null) {
+          moyEm = em1;
+        } else if (em2 != null) {
+          moyEm = em2;
+        }
+        double? trimesterAvg;
+        if (moyEm != null && ec != null) {
+          trimesterAvg = (moyEm + ec) / 2;
+        } else if (moyEm != null) {
+          trimesterAvg = moyEm;
+        } else if (ec != null) {
+          trimesterAvg = ec;
+        }
+        String appreciation = '—';
+        if (_isMat && trimesterAvg != null) {
+          appreciation = trimesterAvg >= 2.5
+              ? 'Très Satisfaisant'
+              : trimesterAvg >= 1.5
+                  ? 'Satisfaisant'
+                  : 'Peu Satisfaisant';
+        }
+        rows.add(_MoyPeriodRow(
+          studentId: studentId,
+          studentName: _studentName(studentId, gradesMap),
+          periodId: period.id,
+          periodName: period.name,
+          em1: em1,
+          em2: em2,
+          ec: ec,
+          ep: ep,
+          moyEm: moyEm,
+          trimesterAvg: trimesterAvg,
+          appreciation: appreciation,
+        ));
+      });
+    }
+    rows.sort(((_MoyPeriodRow a, _MoyPeriodRow b) =>
+        a.studentName.toLowerCase().compareTo(b.studentName.toLowerCase())));
+    if (!mounted) return;
+    setState(() {
+      _trimesterRows = rows;
+      _loading = false;
+    });
+  }
+
+  String _studentName(String studentId, Map<String, List<GradeRow>> gradesMap) {
+    for (final List<GradeRow> rows in gradesMap.values) {
+      for (final GradeRow r in rows) {
+        if (r.studentId == studentId) return r.studentName;
+      }
+    }
+    return 'Inconnu';
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // Chargement — moyennes annuelles (miroir loadAnnualAverages)
+  // ═══════════════════════════════════════════════════════════════════════
+
+  Future<void> _loadAnnualAverages() async {
+    final ExamsRepository repo = _repo();
+    final List<ExamEvaluation> evals =
+        await repo.evaluations(widget.year, classId: _classId, status: 'VALIDATED');
+    final List<ExamEvaluation> langEvals = evals.where(_langOk).toList();
+    final Map<String, List<GradeRow>> gradesMap =
+        await repo.gradesBatch(langEvals.map((ExamEvaluation e) => e.id).toList());
+    // studentId → { name, trimesters: [(moyEm, ec, ep)] }
+    final Map<String, (String, List<(double?, double?, double?)>)> annual =
+        <String, (String, List<(double?, double?, double?)>)>{};
+    for (final ExamPeriod period in widget.periods) {
+      final List<ExamEvaluation> periodEvals = langEvals
+          .where((ExamEvaluation ev) => ev.periodId == period.id)
+          .toList();
+      if (periodEvals.isEmpty) continue;
+      final Map<String, List<double?>> studentAverages =
+          await _computeAveragesForEvals(periodEvals, gradesMap);
+      studentAverages.forEach((String studentId, List<double?> avgs) {
+        final double? em1 = avgs[0];
+        final double? em2 = avgs[1];
+        double? moyEm;
+        if (em1 != null && em2 != null) {
+          moyEm = (em1 + em2) / 2;
+        } else if (em1 != null) {
+          moyEm = em1;
+        } else if (em2 != null) {
+          moyEm = em2;
+        }
+        annual.putIfAbsent(studentId,
+            () => (_studentName(studentId, gradesMap), <(double?, double?, double?)>[]));
+        annual[studentId]!.$2.add((moyEm, avgs[2], avgs[3]));
+      });
+    }
+    final List<_AnnualRow> rows = <_AnnualRow>[];
+    annual.forEach((String studentId, (String, List<(double?, double?, double?)>) info) {
+      final List<(double?, double?, double?)> trimesters = info.$2;
+      final List<double?> validMoyEms = trimesters.map((e) => e.$1).toList();
+      final List<double?> validEcs = trimesters.map((e) => e.$2).toList();
+      final List<double?> validEps = trimesters.map((e) => e.$3).toList();
+      final double? emAnnuel = _mean(validMoyEms);
+      final double? ecAnnuel = _mean(validEcs);
+      final double? epAnnuel = _mean(validEps);
+      double? moyenneAnnuelle;
+      if (emAnnuel != null && ecAnnuel != null && epAnnuel != null) {
+        moyenneAnnuelle = ((emAnnuel + ecAnnuel) / 2 + epAnnuel) / 2;
+      } else if (emAnnuel != null && ecAnnuel != null) {
+        moyenneAnnuelle = (emAnnuel + ecAnnuel) / 2;
+      } else if (emAnnuel != null) {
+        moyenneAnnuelle = emAnnuel;
+      } else if (ecAnnuel != null) {
+        moyenneAnnuelle = ecAnnuel;
+      }
+      String appreciation = '—';
+      if (_isMat && moyenneAnnuelle != null) {
+        appreciation = moyenneAnnuelle >= 2.5
+            ? 'Très Satisfaisant'
+            : moyenneAnnuelle >= 1.5
+                ? 'Satisfaisant'
+                : 'Peu Satisfaisant';
+      }
+      rows.add(_AnnualRow(
+        studentId: studentId,
+        studentName: info.$1,
+        emAnnuel: emAnnuel,
+        ecAnnuel: ecAnnuel,
+        epAnnuel: epAnnuel,
+        moyenneAnnuelle: moyenneAnnuelle,
+        appreciation: appreciation,
+        trimesterCount: trimesters.length,
+      ));
+    });
+    rows.sort(((_AnnualRow a, _AnnualRow b) =>
+        a.studentName.toLowerCase().compareTo(b.studentName.toLowerCase())));
+    if (!mounted) return;
+    setState(() {
+      _annualRows = rows;
+      _loading = false;
+    });
+  }
+
+  double? _mean(List<double?> values) {
+    final List<double> valid = values.whereType<double>().toList();
+    if (valid.isEmpty) return null;
+    return valid.reduce((double a, double b) => a + b) / valid.length;
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // Chargement — vue par matière TRIMESTRIELLE (miroir VueParMatiereTrimestriel)
+  // ═══════════════════════════════════════════════════════════════════════
+
+  Future<void> _loadVmTrimestriel() async {
+    final ExamsRepository repo = _repo();
+    final String? periodId = _vmPeriodId;
+    if (periodId == null) {
+      setState(() {
+        _vmStudents = <_VmStudent>[];
+        _loading = false;
+      });
+      return;
+    }
+    final List<ExamEvaluation> evals =
+        await repo.evaluations(widget.year, classId: _classId, status: 'VALIDATED');
+    final List<ExamEvaluation> periodEvals = evals
+        .where((ExamEvaluation ev) =>
+            ev.periodId == periodId && _langOk(ev))
+        .toList();
+    final Map<String, List<GradeRow>> gradesMap =
+        await repo.gradesBatch(periodEvals.map((ExamEvaluation e) => e.id).toList());
+
+    // Matières uniques de la période
+    final List<Map<String, dynamic>> subjectList = <Map<String, dynamic>>[];
+    final Map<String, int> subjectIndex = <String, int>{};
+    for (final ExamEvaluation ev in periodEvals) {
+      final String? sid = ev.subjectId;
+      if (sid != null && sid.isNotEmpty && !subjectIndex.containsKey(sid)) {
+        subjectIndex[sid] = subjectList.length;
+        subjectList.add(<String, dynamic>{
+          'id': sid,
+          'name': ev.subjectName ?? 'Matière',
+        });
+      }
+    }
+
+    if (periodEvals.isEmpty) {
+      setState(() {
+        _vmStudents = <_VmStudent>[];
+        _vmSubjects = subjectList;
+        _loading = false;
+      });
+      return;
+    }
+
+    // Agrégation élève × matière × type (EM1/EM2/EC) puis moyennes.
+    final Map<String, _VmStudent> rebuilt =
+        await _aggregateVm(periodEvals, gradesMap, subjectList, includeEp: false);
+    _finishVm(rebuilt, subjectList, annual: false);
+  }
+
+  /// Agrégation générique élève × matière × type (EM1/EM2/EC/EP).
+  Future<Map<String, _VmStudent>> _aggregateVm(
+    List<ExamEvaluation> evals,
+    Map<String, List<GradeRow>> gradesMap,
+    List<Map<String, dynamic>> subjectList, {
+    bool includeEp = true,
+  }) async {
+    // acc[studentId][subjectId][typeCode] = (total, count)
+    final Map<String, Map<String, Map<String, List<double>>>> acc =
+        <String, Map<String, Map<String, List<double>>>>{};
+    final Map<String, _VmStudent> students = <String, _VmStudent>{};
+    for (final ExamEvaluation ev in evals) {
+      final String? subjectId = ev.subjectId;
+      final String? code = ev.evaluationTypeCode;
+      if (subjectId == null || code == null) continue;
+      if (code != 'EM1' && code != 'EM2' && code != 'EC' && code != 'EP') continue;
+      if (code == 'EP' && !includeEp) continue;
+      for (final GradeRow g in gradesMap[ev.id] ?? const <GradeRow>[]) {
+        final _VmStudent student = students.putIfAbsent(
+          g.studentId,
+          () => _VmStudent(g.studentId, g.studentName, g.matricule, g.gender),
+        );
+        student.subjectScores.putIfAbsent(
+            subjectId, () => _VmSubject(subjectId, ev.subjectName ?? 'Matière'));
+        if (g.isAbsent) continue;
+        final double? val = _isMat
+            ? switch (g.qualitativeCode) {
+                'TS' => 3.0,
+                'S' => 2.0,
+                'PS' => 1.0,
+                _ => null,
+              }
+            : g.score?.toDouble();
+        if (val == null) continue;
+        acc.putIfAbsent(g.studentId, () => <String, Map<String, List<double>>>{})
+            .putIfAbsent(subjectId, () => <String, List<double>>{})
+            .putIfAbsent(code, () => <double>[0, 0]);
+        final List<double> tc = acc[g.studentId]![subjectId]![code]!;
+        tc[0] += val;
+        tc[1] += 1;
+      }
+    }
+
+    // Matières d'un élève : toutes les matières avec données OU toutes les
+    // matières de la classe (web : subjectScores créés à la volée ; la
+    // liste subjects pilote l'affichage).
+    students.forEach((String sid, _VmStudent student) {
+      for (final Map<String, dynamic> subject in subjectList) {
+        final String subjectId = '${subject['id']}';
+        final _VmSubject? sc = student.subjectScores[subjectId];
+        if (sc == null) continue;
+        double? avgOf(String code) {
+          final List<double>? tc = acc[sid]?[subjectId]?[code];
+          if (tc == null || tc[1] == 0) return null;
+          return tc[0] / tc[1];
+        }
+        sc.em1 = avgOf('EM1');
+        sc.em2 = avgOf('EM2');
+        sc.ec = avgOf('EC');
+        sc.ep = avgOf('EP');
+        final double? moyEm = (sc.em1 != null && sc.em2 != null)
+            ? (sc.em1! + sc.em2!) / 2
+            : (sc.em1 ?? sc.em2);
+        final double? moyenne = (moyEm != null && sc.ec != null)
+            ? (moyEm + sc.ec!) / 2
+            : (moyEm ?? sc.ec);
+        sc.moyenne = moyenne;
+        if (_isMat && moyenne != null) {
+          sc.moyenneCode = moyenne >= 2.5 ? 'TS' : moyenne >= 1.5 ? 'S' : 'PS';
+          sc.appreciation = moyenne >= 2.5
+              ? 'Très Satisfaisant'
+              : moyenne >= 1.5
+                  ? 'Satisfaisant'
+                  : 'Peu Satisfaisant';
+        } else if (!_isMat && moyenne != null) {
+          sc.appreciation = moyenne >= 16
+              ? 'Très Bien'
+              : moyenne >= 14
+                  ? 'Bien'
+                  : moyenne >= 12
+                      ? 'Assez Bien'
+                      : moyenne >= 10
+                          ? 'Passable'
+                          : 'Insuffisant';
+        }
+      }
+    });
+    return students;
+  }
+
+  void _finishVm(
+    Map<String, _VmStudent> students,
+    List<Map<String, dynamic>> subjectList, {
+    required bool annual,
+  }) {
+    // Moyenne générale + appréciation globale
+    students.forEach((String _, _VmStudent student) {
+      final List<double> moyennes = <double>[];
+      for (final Map<String, dynamic> subject in subjectList) {
+        final _VmSubject? sc = student.subjectScores['${subject['id']}'];
+        if (sc == null) continue;
+        final double? m = annual ? sc.moyenne : sc.moyenne;
+        if (m != null) moyennes.add(m);
+      }
+      if (moyennes.isNotEmpty) {
+        student.generalAverage =
+            moyennes.reduce((double a, double b) => a + b) / moyennes.length;
+        if (_isMat) {
+          student.appreciationGlobale = student.generalAverage >= 2.5
+              ? 'Très Satisfaisant'
+              : student.generalAverage >= 1.5
+                  ? 'Satisfaisant'
+                  : 'Peu Satisfaisant';
+        }
+      }
+    });
+    // Rang dense (ex æquo gérés)
+    final List<_VmStudent> scored = students.values
+        .where((_VmStudent s) => s.generalAverage != null)
+        .toList()
+      ..sort((_VmStudent a, _VmStudent b) => b.generalAverage!.compareTo(a.generalAverage!));
+    int lastRank = 0;
+    double? lastVal;
+    for (int i = 0; i < scored.length; i++) {
+      final _VmStudent s = scored[i];
+      final int r =
+          (i > 0 && s.generalAverage == lastVal) ? lastRank : i + 1;
+      lastRank = r;
+      lastVal = s.generalAverage;
+      s.classRank = r;
+    }
+    final List<_VmStudent> sorted = students.values.toList()
+      ..sort((_VmStudent a, _VmStudent b) =>
+          a.studentName.toLowerCase().compareTo(b.studentName.toLowerCase()));
+    if (!mounted) return;
+    setState(() {
+      if (annual) {
+        _vmAnnualStudents = sorted;
+      } else {
+        _vmStudents = sorted;
+      }
+      _vmSubjects = subjectList;
+      _loading = false;
+    });
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // Chargement — vue par matière ANNUELLE (miroir VueParMatiereAnnuel)
+  // ═══════════════════════════════════════════════════════════════════════
+
+  Future<void> _loadVmAnnuel() async {
+    final ExamsRepository repo = _repo();
+    final List<ExamEvaluation> evals =
+        await repo.evaluations(widget.year, classId: _classId, status: 'VALIDATED');
+    final List<ExamEvaluation> langEvals = evals.where(_langOk).toList();
+    final Map<String, List<GradeRow>> gradesMap =
+        await repo.gradesBatch(langEvals.map((ExamEvaluation e) => e.id).toList());
+
+    final List<Map<String, dynamic>> subjectList = <Map<String, dynamic>>[];
+    final Map<String, int> subjectIndex = <String, int>{};
+    for (final ExamEvaluation ev in langEvals) {
+      final String? sid = ev.subjectId;
+      if (sid != null && sid.isNotEmpty && !subjectIndex.containsKey(sid)) {
+        subjectIndex[sid] = subjectList.length;
+        subjectList.add(<String, dynamic>{
+          'id': sid,
+          'name': ev.subjectName ?? 'Matière',
+        });
+      }
+    }
+
+    // acc[studentId][subjectId] = [em1Total, em1Count, em2Total, em2Count,
+    //                              ecTotal, ecCount, ep] par trimestre
+    final Map<String, Map<String, List<List<double>>>> acc =
+        <String, Map<String, List<List<double>>>>{};
+    final Map<String, _VmStudent> students = <String, _VmStudent>{};
+    final int nPeriods = widget.periods.length;
+
+    for (final ExamPeriod period in widget.periods) {
+      final int periodIdx =
+          widget.periods.indexWhere((ExamPeriod p) => p.id == period.id);
+      final List<ExamEvaluation> periodEvals = evals
+          .where((ExamEvaluation ev) => ev.periodId == period.id)
+          .toList();
+      for (final ExamEvaluation ev in periodEvals) {
+        final String? subjectId = ev.subjectId;
+        final String? code = ev.evaluationTypeCode;
+        if (subjectId == null || code == null) continue;
+        for (final GradeRow g in gradesMap[ev.id] ?? const <GradeRow>[]) {
+          final _VmStudent student = students.putIfAbsent(
+            g.studentId,
+            () => _VmStudent(g.studentId, g.studentName, g.matricule, g.gender),
+          );
+          student.subjectScores.putIfAbsent(
+              subjectId, () => _VmSubject(subjectId, ev.subjectName ?? 'Matière'));
+          acc.putIfAbsent(g.studentId, () => <String, List<List<double>>>{})
+              .putIfAbsent(subjectId, () {
+            final List<List<double>> trimesters = <List<double>>[];
+            for (int i = 0; i < nPeriods; i++) {
+              trimesters.add(<double>[0, 0, 0, 0, 0, 0, 0]); // em1T,em1C,em2T,em2C,ecT,ecC,ep
+            }
+            return trimesters;
+          });
+          if (g.isAbsent) continue;
+          final double? val = _isMat
+              ? switch (g.qualitativeCode) {
+                  'TS' => 3.0,
+                  'S' => 2.0,
+                  'PS' => 1.0,
+                  _ => null,
+                }
+              : g.score?.toDouble();
+          if (val == null) continue;
+          final List<double> t = acc[g.studentId]![subjectId]![periodIdx];
+          if (code == 'EM1') {
+            t[0] += val;
+            t[1] += 1;
+          } else if (code == 'EM2') {
+            t[2] += val;
+            t[3] += 1;
+          } else if (code == 'EC') {
+            t[4] += val;
+            t[5] += 1;
+          } else if (code == 'EP') {
+            t[6] = val;
+          }
+        }
+      }
+    }
+
+    // Agrégation annuelle par matière
+    students.forEach((String sid, _VmStudent student) {
+      for (final Map<String, dynamic> subject in subjectList) {
+        final String subjectId = '${subject['id']}';
+        final List<List<double>>? trimesters = acc[sid]?[subjectId];
+        final _VmSubject? sc = student.subjectScores[subjectId];
+        if (trimesters == null || sc == null) continue;
+        double emSum = 0;
+        int emCount = 0;
+        double ecSum = 0;
+        int ecCount = 0;
+        double? epVal;
+        for (final List<double> t in trimesters) {
+          final double? em1 = t[1] > 0 ? t[0] / t[1] : null;
+          final double? em2 = t[3] > 0 ? t[2] / t[3] : null;
+          final double? moyEm =
+              (em1 != null && em2 != null) ? (em1 + em2) / 2 : (em1 ?? em2);
+          if (moyEm != null) {
+            emSum += moyEm;
+            emCount++;
+          }
+          final double? ecAvg = t[5] > 0 ? t[4] / t[5] : null;
+          if (ecAvg != null) {
+            ecSum += ecAvg;
+            ecCount++;
+          }
+          if (t[6] > 0) epVal = t[6];
+        }
+        final double? emAnnuel = emCount > 0 ? emSum / emCount : null;
+        final double? ecAnnuel = ecCount > 0 ? ecSum / ecCount : null;
+        double? moyenneAnnuelle;
+        if (emAnnuel != null && ecAnnuel != null && epVal != null) {
+          moyenneAnnuelle = ((emAnnuel + ecAnnuel) / 2 + epVal) / 2;
+        } else if (emAnnuel != null && ecAnnuel != null) {
+          moyenneAnnuelle = (emAnnuel + ecAnnuel) / 2;
+        } else if (emAnnuel != null) {
+          moyenneAnnuelle = emAnnuel;
+        } else if (ecAnnuel != null) {
+          moyenneAnnuelle = ecAnnuel;
+        }
+        sc.emAnnuel = emAnnuel;
+        sc.ecAnnuel = ecAnnuel;
+        sc.ep = epVal;
+        sc.moyenne = moyenneAnnuelle;
+        if (_isMat && moyenneAnnuelle != null) {
+          sc.appreciation = moyenneAnnuelle >= 2.5
+              ? 'Très Satisfaisant'
+              : moyenneAnnuelle >= 1.5
+                  ? 'Satisfaisant'
+                  : 'Peu Satisfaisant';
+        } else if (!_isMat && moyenneAnnuelle != null) {
+          sc.appreciation = moyenneAnnuelle >= 16
+              ? 'Très Bien'
+              : moyenneAnnuelle >= 14
+                  ? 'Bien'
+                  : moyenneAnnuelle >= 12
+                      ? 'Assez Bien'
+                      : moyenneAnnuelle >= 10
+                          ? 'Passable'
+                          : 'Insuffisant';
+        }
+      }
+    });
+
+    _finishVm(students, subjectList, annual: true);
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // Payloads PDF / WhatsApp (miroir buildVueParMatierePayload + buildAnnualPayload)
+  // ═══════════════════════════════════════════════════════════════════════
+
+  String get _className {
+    for (final Map<String, dynamic> c in widget.classes) {
+      if ('${c['id']}' == _classId) return '${c['name'] ?? 'Classe'}';
+    }
+    return 'Classe';
+  }
+
+  Future<Map<String, dynamic>> _schoolInfo() async {
+    try {
+      final dynamic data =
+          await _repo().rawGet('/context/bootstrap');
+      if (data is Map<String, dynamic>) {
+        final dynamic tenant = data['tenant'] is Map<String, dynamic>
+            ? data['tenant']
+            : (data['school'] is Map<String, dynamic> ? data['school'] : null);
+        if (tenant is Map<String, dynamic>) {
+          return <String, dynamic>{
+            'schoolName': tenant['name'],
+            'schoolLogo': tenant['logoUrl'],
+            'schoolAddress': tenant['address'],
+            'schoolPhone': tenant['phone'],
+            'schoolEmail': tenant['email'],
+            'schoolSlogan': tenant['slogan'],
+          };
+        }
+      }
+    } catch (_) {}
+    return <String, dynamic>{'schoolName': null};
+  }
+
+  /// Payload « vue par matière » TRIMESTRIEL — miroir exact du web.
+  Future<Map<String, dynamic>> _buildVmPayload(_VmStudent student) async {
+    final Map<String, dynamic> school = await _schoolInfo();
+    final String periodName = widget.periods
+        .cast<ExamPeriod?>()
+        .firstWhere((ExamPeriod? p) => p != null && p.id == _vmPeriodId,
+            orElse: () => null)
+        ?.name ??
+        '';
+    final List<_VmStudent> pool = _vmStudents;
+    final List<double> validAvgs = pool
+        .where((_VmStudent s) => s.generalAverage != null)
+        .map((_VmStudent s) => s.generalAverage!)
+        .toList();
+    final double? classAverage =
+        validAvgs.isNotEmpty ? validAvgs.reduce((double a, double b) => a + b) / validAvgs.length : null;
+
+    return <String, dynamic>{
+      ...school,
+      'academicYearName': _yearLabel(),
+      'periodName': periodName,
+      'periodId': _vmPeriodId,
+      'evaluationTypeName': 'Vue par matière',
+      'evalColumnLabels': <String, dynamic>{
+        'em1': 'Évaluation mensuelle 1',
+        'em2': 'Évaluation mensuelle 2',
+        'ec': 'Évaluation certificative',
+      },
+      'className': _className,
+      'studentName': student.studentName,
+      'studentMatricule': student.matricule,
+      'studentGender': student.gender,
+      'isMaternelle': _isMat,
+      'isVueParMatiere': true,
+      'subjects': _vmSubjects.map((Map<String, dynamic> s) {
+        final _VmSubject? sc = student.subjectScores['${s['id']}'];
+        final double? em1 = sc?.em1;
+        final double? em2 = sc?.em2;
+        final double? moyEm = (em1 != null && em2 != null)
+            ? (em1 + em2) / 2
+            : (em1 ?? em2);
+        return <String, dynamic>{
+          'name': s['name'],
+          'score': sc?.moyenne,
+          'qualitativeCode': _isMat ? sc?.moyenneCode : null,
+          'isAbsent': false,
+          'appreciation': sc?.appreciation ?? '—',
+          'vueParMatiere': <String, dynamic>{
+            'em1': em1,
+            'em2': em2,
+            'moyEm': moyEm,
+            'ec': sc?.ec,
+            'moyenne': sc?.moyenne,
+          },
+        };
+      }).toList(),
+      'generalAverage': student.generalAverage,
+      'classRank': student.classRank,
+      'classAverage': classAverage,
+      'totalStudents': pool.length,
+      'appreciationGlobale': student.appreciationGlobale,
+      'directorName': null,
+    };
+  }
+
+  /// Payload « bulletin annuel » — miroir exact du web (buildAnnualPayload).
+  Future<Map<String, dynamic>> _buildAnnualPayload(_VmStudent student) async {
+    final Map<String, dynamic> school = await _schoolInfo();
+    final List<_VmStudent> pool = _vmAnnualStudents;
+    final List<double> validAvgs = pool
+        .where((_VmStudent s) => s.generalAverage != null)
+        .map((_VmStudent s) => s.generalAverage!)
+        .toList();
+    final double? classAverage =
+        validAvgs.isNotEmpty ? validAvgs.reduce((double a, double b) => a + b) / validAvgs.length : null;
+
+    return <String, dynamic>{
+      ...school,
+      'academicYearName': _yearLabel(),
+      'periodName': 'Moyenne annuelle',
+      // periodId OBLIGATOIRE (archive R2 + ReportCard parent) — la dernière
+      // période de l'année, comme le web.
+      'periodId': widget.periods.isNotEmpty ? widget.periods.last.id : null,
+      'evaluationTypeName': 'Moyenne annuelle',
+      'evalColumnLabels': <String, dynamic>{
+        'em1': 'Évaluations mensuelles (année)',
+        'em2': null,
+        'ec': 'Évaluation certificative (année)',
+        'ep': 'Évaluation de passage',
+      },
+      'className': _className,
+      'studentName': student.studentName,
+      'studentMatricule': student.matricule,
+      'studentGender': student.gender,
+      'isMaternelle': _isMat,
+      'isVueParMatiere': true,
+      'subjects': _vmSubjects.map((Map<String, dynamic> s) {
+        final _VmSubject? sc = student.subjectScores['${s['id']}'];
+        return <String, dynamic>{
+          'name': s['name'],
+          'score': sc?.moyenneAnnuelle ?? sc?.moyenne,
+          'qualitativeCode': null,
+          'isAbsent': false,
+          'appreciation': sc?.appreciation ?? '—',
+          'vueParMatiere': <String, dynamic>{
+            'em1': sc?.emAnnuel,
+            'em2': null,
+            'moyEm': sc?.emAnnuel,
+            'ec': sc?.ecAnnuel,
+            'moyenne': sc?.moyenneAnnuelle ?? sc?.moyenne,
+          },
+        };
+      }).toList(),
+      'generalAverage': student.generalAverage,
+      'classRank': student.classRank,
+      'classAverage': classAverage,
+      'totalStudents': pool.length,
+      'appreciationGlobale': student.appreciationGlobale,
+      'directorName': null,
+    };
+  }
+
+  String _yearLabel() {
+    // Libellé de l'année scolaire — le web utilise academicYear.label.
+    for (final Map<String, dynamic> c in widget.classes) {
+      final dynamic year = c['academicYear'];
+      if (year is Map<String, dynamic> && year['label'] != null) {
+        return '${year['label']}';
+      }
+    }
+    return '';
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // Actions : PDF / WhatsApp lien / WhatsApp Cloud / Toute la classe
+  // ═══════════════════════════════════════════════════════════════════════
+
+  bool get _isAnnual => _moyenneTab == 1;
+
+  Future<void> _generatePdf(_VmStudent student, {String? forcedName}) async {
+    setState(() => _generatingPdf = student.id);
+    final ExamsRepository repo = _repo();
+    final Map<String, dynamic> payload = _isAnnual
+        ? await _buildAnnualPayload(student)
+        : await _buildVmPayload(student);
+    final Uint8List? bytes = await repo.bulletinGeneratePdf(payload);
+    if (!mounted) return;
+    setState(() => _generatingPdf = null);
+    if (bytes == null || bytes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Génération impossible — vérifiez la connexion puis réessayez.'),
+        backgroundColor: HelmPalette.crimson500,
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+    final String safeName =
+        student.studentName.replaceAll(' ', '_').replaceAll(RegExp(r'[^\w\-]'), '');
+    final String base = forcedName ?? (_isAnnual ? 'bulletin_annuel' : 'bulletin_par_matiere');
+    final String safePeriod = (_isAnnual
+            ? 'Annuel'
+            : (widget.periods
+                    .cast<ExamPeriod?>()
+                    .firstWhere((ExamPeriod? p) => p != null && p.id == _vmPeriodId,
+                        orElse: () => null)
+                    ?.name ??
+                '')
+                .replaceAll(' ', '_'))
+        .replaceAll(RegExp(r'[^\w\-]'), '');
+    final String fileName =
+        '${base}_${safeName}${_isAnnual ? '' : '_$safePeriod'}.pdf';
+    ExportService.showExportLoader(context, 'Génération du PDF…');
+    final bool ok = await ExportService.saveBytesOnly(
+        bytes: bytes, fileName: fileName);
+    if (!mounted) return;
+    ExportService.hideExportLoader(context);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Bulletin généré — $fileName'
+          : 'Impossible d\u2019enregistrer le PDF.'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+      behavior: SnackBarBehavior.floating,
+    ));
+    if (ok) await ExportService.shareGeneratedFiles(<String>[fileName]);
+  }
+
+  Future<void> _generateAllPdf() async {
+    final List<_VmStudent> pool = _vmAnnualStudents;
+    if (pool.isEmpty) return;
+    setState(() => _generatingPdf = 'all');
+    ExportService.showExportLoader(
+        context, 'Génération des PDF de la classe $_className…');
+    final List<String> paths = <String>[];
+    for (final _VmStudent student in pool) {
+      final Map<String, dynamic> payload = await _buildAnnualPayload(student);
+      final Uint8List? bytes = await _repo().bulletinGeneratePdf(payload);
+      if (bytes == null || bytes.isEmpty) continue;
+      final String safeName =
+          student.studentName.replaceAll(' ', '_').replaceAll(RegExp(r'[^\w\-]'), '');
+      final String fileName = 'bulletin_annuel_$safeName.pdf';
+      final bool ok =
+          await ExportService.saveBytesOnly(bytes: bytes, fileName: fileName);
+      if (ok) paths.add(fileName);
+    }
+    if (!mounted) return;
+    setState(() => _generatingPdf = null);
+    ExportService.hideExportLoader(context);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(paths.isEmpty
+          ? 'Aucun bulletin généré.'
+          : '${paths.length} bulletin(s) généré(s) — sélectionnez l\u2019application '
+              'de partage dans la fenêtre suivante.'),
+      backgroundColor:
+          paths.isEmpty ? HelmPalette.crimson500 : HelmPalette.emeraldDeep,
+      behavior: SnackBarBehavior.floating,
+    ));
+    if (paths.isNotEmpty) await ExportService.shareGeneratedFiles(paths);
+  }
+
+  Future<void> _sendWhatsApp(_VmStudent student, {required bool cloud}) async {
+    setState(() => _waBusy = '${student.id}${cloud ? '_c' : ''}');
+    final ExamsRepository repo = _repo();
+    final Map<String, dynamic> payload = _isAnnual
+        ? await _buildAnnualPayload(student)
+        : await _buildVmPayload(student);
+    final Map<String, dynamic>? data = cloud
+        ? await repo.bulletinWhatsAppSendCloud(payload)
+        : await repo.bulletinWhatsAppLink(payload);
+    if (!mounted) return;
+    setState(() => _waBusy = null);
+    final String who =
+        '${data?['parentName'] ?? student.studentName}';
+    if (!cloud) {
+      final bool hasPhone = data?['hasPhone'] == true &&
+          data?['url'] != null;
+      if (!hasPhone) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('$who — aucun numéro de téléphone WhatsApp n\u2019est '
+              'renseigné pour le tuteur. Ajoutez-le dans Élèves et scolarité > '
+              'Familles.'),
+          backgroundColor: HelmPalette.crimson500,
+          behavior: SnackBarBehavior.floating,
+        ));
+        return;
+      }
+      final bool launched = await openWhatsApp(
+          '${data?['phone'] ?? ''}', '${data?['message'] ?? ''}');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(launched
+            ? 'Message prêt pour $who — cliquez sur Envoyer dans WhatsApp '
+                'pour transmettre le bulletin (lien PDF inclus).'
+            : 'WhatsApp n\u2019a pas pu être ouvert — le lien est '
+                '${data?['url']}'),
+        backgroundColor:
+            launched ? HelmPalette.emeraldDeep : HelmPalette.amber,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 6),
+      ));
+      return;
+    }
+    // Envoi Cloud direct
+    final String status = '${data?['status'] ?? ''}';
+    if (status == 'NO_PHONE' || data?['hasPhone'] == false) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('$who — aucun numéro de téléphone WhatsApp n\u2019est '
+            'renseigné pour le tuteur.'),
+        backgroundColor: HelmPalette.crimson500,
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+    if (data?['success'] == true) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+            'Notification WhatsApp envoyée à $who${data?['phone'] != null ? ' (${data?['phone']})' : ''} '
+            '— API directe Meta, aucune manipulation requise.'),
+        backgroundColor: HelmPalette.emeraldDeep,
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+    if (status == 'BLOCKED_QUOTA') {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('WhatsApp bloqué — quota ou plan. '
+            '${data?['error'] ?? ''} Paramètres → WhatsApp pour activer un '
+            'plan ou recharger.'),
+        backgroundColor: HelmPalette.crimson500,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 6),
+      ));
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text("Échec de l'envoi WhatsApp — ${data?['error'] ?? 'Erreur inconnue'}"),
+      backgroundColor: HelmPalette.crimson500,
+      behavior: SnackBarBehavior.floating,
+    ));
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // BUILD
+  // ═══════════════════════════════════════════════════════════════════════
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        // ── Tabs trimestriel / annuel (miroir web) ──
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+          child: Row(
+            children: <Widget>[
+              _PillTab(
+                label: 'Trimestriel',
+                active: _moyenneTab == 0,
+                onTap: () {
+                  setState(() => _moyenneTab = 0);
+                  _load();
+                },
+              ),
+              const SizedBox(width: 8),
+              _PillTab(
+                label: 'Annuel',
+                active: _moyenneTab == 1,
+                onTap: () {
+                  setState(() => _moyenneTab = 1);
+                  _load();
+                },
+              ),
+            ],
+          ),
+        ),
+        // ── Vue globale / par matière (maternelle + primaire uniquement) ──
+        if (_canVueParMatiere) ...<Widget>[
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+            child: Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: HelmPalette.borderLight),
+              ),
+              child: Row(
+                children: <Widget>[
+                  const Text('Vue :',
+                      style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: HelmPalette.graphite700)),
+                  const SizedBox(width: 8),
+                  _PillTab(
+                    label: 'Vue globale',
+                    active: _vue == 0,
+                    onTap: () => _setVueSafe(0),
+                  ),
+                  const SizedBox(width: 8),
+                  _PillTab(
+                    label: 'Vue par matière',
+                    active: _vue == 1,
+                    onTap: () => _setVueSafe(1),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+        // ── Sélecteur de classe ──
+        const SizedBox(height: 8),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+          child: FilterRow(
+            label: 'Classe',
+            options: widget.classes,
+            selectedId: _classId,
+            idOf: (dynamic c) => '${(c as Map<String, dynamic>)['id']}',
+            labelOf: (dynamic c) => '${(c as Map<String, dynamic>)['name'] ?? 'Classe'}',
+            onSelect: (String id) {
+              setState(() => _classId = id);
+              _resolveLevel();
+              _load();
+            },
+          ),
+        ),
+        // ── Sélecteur de période (vue par matière trimestrielle) ──
+        if (_moyenneTab == 0 && _vue == 1) ...<Widget>[
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+            child: FilterRow(
+              label: 'Période',
+              options: widget.periods,
+              selectedId: _vmPeriodId,
+              idOf: (dynamic p) => (p as ExamPeriod).id,
+              labelOf: (dynamic p) => (p as ExamPeriod).name,
+              onSelect: (String id) {
+                setState(() => _vmPeriodId = id);
+                _load();
+              },
+            ),
+          ),
+        ],
+        const SizedBox(height: 8),
+        Expanded(child: _buildContent()),
+      ],
+    );
+  }
+
+  Widget _buildContent() {
+    if (_loading) {
+      return const CenterLoader(message: 'Calcul des moyennes…');
+    }
+    if (_error != null) {
+      return ErrorPanel(message: _error!, onRetry: _load);
+    }
+    if (_moyenneTab == 0 && _vue == 0) return _buildTrimesterTable();
+    if (_moyenneTab == 1 && _vue == 0) return _buildAnnualTable();
+    if (_moyenneTab == 0 && _vue == 1) return _buildVmTrimestriel();
+    return _buildVmAnnuel();
+  }
+
+  // ── Table trimestrielle (vue globale) ──
+
+  Widget _buildTrimesterTable() {
+    if (_trimesterRows.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: const <Widget>[
+          EmptyState(
+            message: 'Aucune donnée disponible. Sélectionnez une classe.',
+            icon: Icons.calculate_outlined,
+          ),
+        ],
+      );
+    }
+    // Grouper par élève (miroir web)
+    final Map<String, List<_MoyPeriodRow>> byStudent =
+        <String, List<_MoyPeriodRow>>{};
+    for (final _MoyPeriodRow r in _trimesterRows) {
+      byStudent.putIfAbsent(r.studentId, () => <_MoyPeriodRow>[]).add(r);
+    }
+    final List<String> periodNames = _trimesterRows
+        .map((_MoyPeriodRow r) => r.periodName)
+        .toSet()
+        .toList()
+      ..sort();
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      children: <Widget>[
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: HelmPalette.borderLight),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const Text(
+                      'Bulletin trimestriel — moyennes détaillées',
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: HelmPalette.graphite900),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      _isMat
+                          ? 'Valeurs qualitatives : TS = Très Satisfaisant, '
+                              'S = Satisfaisant, PS = Peu Satisfaisant'
+                          : 'Formule : Moy. EM = (Évaluation mensuelle 1 + '
+                              'Évaluation mensuelle 2) / 2 · Moyenne générale = '
+                              '(Moy. EM + Évaluation certificative) / 2',
+                      style: const TextStyle(
+                          fontSize: 10, color: Color(0xFF64748B)),
+                    ),
+                  ],
+                ),
+              ),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: _MoyTable(
+                  periodNames: periodNames,
+                  byStudent: byStudent,
+                  isMat: _isMat,
+                  onSendWhatsApp:
+                      _isTeacher ? null : _onRowSendWhatsApp,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _onRowSendWhatsApp(String studentId) {
+    // Miroir handleRowSendWhatsApp : bascule en vue par matière +
+    // envoi automatique du bulletin de CET élève.
+    if (!_canVueParMatiere) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text(
+            "Pour ce niveau, ouvrez le bulletin de l'élève dans l'onglet "
+            '« Bulletin d\u2019évaluation » puis cliquez sur « Envoyer par '
+            'WhatsApp ».'),
+        behavior: SnackBarBehavior.floating,
+        duration: Duration(seconds: 5),
+      ));
+      return;
+    }
+    setState(() {
+      _vue = 1;
+      _autoSend = (tab: _moyenneTab, studentId: studentId);
+    });
+    _load();
+  }
+
+  // ── Table annuelle (vue globale) ──
+
+  Widget _buildAnnualTable() {
+    if (_annualRows.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: <Widget>[
+          const EmptyState(
+            message: 'Aucune donnée annuelle disponible. Sélectionnez une classe.',
+            icon: Icons.calculate_outlined,
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 24),
+            child: Text(
+              'Les moyennes annuelles seront calculées à la fin de l\u2019année '
+              'scolaire, après l\u2019évaluation de passage (EP).',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 10.5, fontStyle: FontStyle.italic,
+                  color: Color(0xFF94A3B8)),
+            ),
+          ),
+        ],
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      children: <Widget>[
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: HelmPalette.borderLight),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const Text(
+                      "Moyennes annuelles — agrégation sur l'année",
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: HelmPalette.graphite900),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      _isMat
+                          ? 'Valeurs qualitatives : TS = Très Satisfaisant, '
+                              'S = Satisfaisant, PS = Peu Satisfaisant'
+                          : 'Évaluations mensuelles (année) = moyenne des '
+                              'Moy. EM des 3 trimestres · Évaluation certificative '
+                              '(année) = moyenne des EC · Moyenne annuelle = '
+                              '((Éval. mens. + Éval. cert.) / 2 + Évaluation de '
+                              'passage) / 2',
+                      style: const TextStyle(
+                          fontSize: 10, color: Color(0xFF64748B)),
+                    ),
+                  ],
+                ),
+              ),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: _AnnualTable(
+                  rows: _annualRows,
+                  isMat: _isMat,
+                  onSendWhatsApp: _isTeacher ? null : _onRowSendWhatsApp,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ── Vue par matière — TRIMESTRIEL ──
+
+  Widget _buildVmTrimestriel() {
+    if (_vmStudents.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: const <Widget>[
+          EmptyState(
+            message: 'Aucune donnée disponible pour cette période.',
+            icon: Icons.menu_book_outlined,
+          ),
+        ],
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            _MiniBadge(icon: Icons.groups_outlined, label: '${_vmStudents.length} élèves'),
+            const SizedBox(width: 8),
+            _MiniBadge(icon: Icons.menu_book_outlined, label: '${_vmSubjects.length} matières'),
+          ],
+        ),
+        const SizedBox(height: 10),
+        ..._vmStudents.map((_VmStudent s) =>
+            _VmStudentCard(student: s, isAnnual: false, parent: this)),
+      ],
+    );
+  }
+
+  // ── Vue par matière — ANNUEL ──
+
+  Widget _buildVmAnnuel() {
+    if (_vmAnnualStudents.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: const <Widget>[
+          EmptyState(
+            message: 'Aucune donnée annuelle disponible.',
+            icon: Icons.groups_outlined,
+          ),
+        ],
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            _MiniBadge(icon: Icons.groups_outlined, label: '${_vmAnnualStudents.length} élèves'),
+            const SizedBox(width: 8),
+            _MiniBadge(icon: Icons.menu_book_outlined, label: '${_vmSubjects.length} matières'),
+            const Spacer(),
+            if (!_isTeacher)
+              MiniActionButton(
+                icon: Icons.print_outlined,
+                label: 'Toute la classe',
+                onPressed:
+                    _generatingPdf == 'all' ? null : _generateAllPdf,
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        ..._vmAnnualStudents.map((_VmStudent s) =>
+            _VmStudentCard(student: s, isAnnual: true, parent: this)),
+      ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Widgets internes.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Petit onglet pilule (tabs Trimestriel/Annuel + Vue) — style web.
+class _PillTab extends StatelessWidget {
+  const _PillTab({required this.label, required this.active, required this.onTap});
+
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: active ? const Color(0xFF2563EB) : Colors.white,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: active
+                  ? const Color(0xFF2563EB)
+                  : const Color(0xFFE2E8F0),
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: active ? Colors.white : const Color(0xFF4B5563),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniBadge extends StatelessWidget {
+  const _MiniBadge({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(icon, size: 12, color: const Color(0xFF64748B)),
+          const SizedBox(width: 4),
+          Text(label,
+              style: const TextStyle(
+                  fontSize: 9.5, color: Color(0xFF475569),
+                  fontWeight: FontWeight.w700)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Format d'une moyenne (miroir fmtAvg web) : TS/S/PS en maternelle, /20 sinon.
+String _fmtAvg(double? v, bool isMat) {
+  if (v == null) return '—';
+  if (isMat) {
+    return v >= 2.5 ? 'TS' : v >= 1.5 ? 'S' : 'PS';
+  }
+  return v.toStringAsFixed(2);
+}
+
+Color _avgColor(double? v, bool isMat) {
+  if (v == null) return const Color(0xFF94A3B8);
+  if (isMat) {
+    return v >= 2.5
+        ? const Color(0xFF047857)
+        : v >= 1.5
+            ? const Color(0xFF1D4ED8)
+            : const Color(0xFFB45309);
+  }
+  return v >= 10 ? const Color(0xFF047857) : const Color(0xFFDC2626);
+}
+
+/// Appréciation annuelle (miroir web MoyennesAnnuelTable).
+String _annualAppreciation(double? m) {
+  if (m == null) return '—';
+  return m >= 16
+      ? 'Très Bien'
+      : m >= 14
+          ? 'Bien'
+          : m >= 12
+              ? 'Assez Bien'
+              : m >= 10
+                  ? 'Passable'
+                  : 'Insuffisant';
+}
+
+/// Tableau trimestriel scrollable — miroir MoyennesTrimestrielTable web
+/// (nom + groupes de trimestres : EM1 | EM2 | Moy. EM | EC | Moyenne gén.).
+class _MoyTable extends StatelessWidget {
+  const _MoyTable({
+    required this.periodNames,
+    required this.byStudent,
+    required this.isMat,
+    this.onSendWhatsApp,
+  });
+
+  final List<String> periodNames;
+  final Map<String, List<_MoyPeriodRow>> byStudent;
+  final bool isMat;
+  final void Function(String studentId)? onSendWhatsApp;
+
+  static const double _colW = 76;
+  static const double _nameW = 150;
+
+  Widget _th(String label, {double? w, TextAlign align = TextAlign.center}) =>
+      Container(
+        width: w ?? _colW,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+        decoration: const BoxDecoration(
+          border: Border(
+            right: BorderSide(color: Colors.black26),
+            bottom: BorderSide(color: Colors.black26),
+          ),
+        ),
+        child: Text(
+          label.toUpperCase(),
+          textAlign: align,
+          style: const TextStyle(
+              fontSize: 8,
+              fontWeight: FontWeight.w900,
+              color: Color(0xFF0F172A)),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final List<String> students = byStudent.keys.toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        // Row 1 : nom + groupes période (colspan 5)
+        Row(children: <Widget>[
+          Container(
+            width: _nameW,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            decoration: const BoxDecoration(
+              border: Border(
+                right: BorderSide(color: Colors.black26),
+                bottom: BorderSide(color: Colors.black26),
+              ),
+            ),
+            child: const Text('NOM ET PRÉNOM',
+                style: TextStyle(
+                    fontSize: 8,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF0F172A))),
+          ),
+          for (int p = 0; p < periodNames.length; p++)
+            Container(
+              width: _colW * 5,
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              decoration: BoxDecoration(
+                border: Border(
+                  right: p < periodNames.length - 1
+                      ? const BorderSide(color: Colors.black26)
+                      : BorderSide.none,
+                  bottom: const BorderSide(color: Colors.black26),
+                ),
+              ),
+              child: Text(
+                periodNames[p].toUpperCase(),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    fontSize: 8,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF0F172A)),
+              ),
+            ),
+        ]),
+        // Row 2 : sous-entêtes
+        Row(children: <Widget>[
+          Container(
+            width: _nameW,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            decoration: const BoxDecoration(
+              border: Border(
+                right: BorderSide(color: Colors.black26),
+                bottom: BorderSide(color: Colors.black26),
+              ),
+            ),
+            child: const Text('',
+                style: TextStyle(fontSize: 8)),
+          ),
+          for (final String _ in periodNames) ...<Widget>[
+            _th('Éval. mensuelle 1', w: 96),
+            _th('Éval. mensuelle 2', w: 96),
+            _th('Moy. EM'),
+            _th('Éval. certificative', w: 96),
+            _th('Moyenne gén.'),
+          ],
+        ]),
+        // Corps
+        for (int i = 0; i < students.length; i++)
+          Container(
+            color: Colors.white,
+            child: Row(children: <Widget>[
+              Container(
+                width: _nameW,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: const BoxDecoration(
+                  border: Border(
+                    right: BorderSide(color: Colors.black26),
+                    bottom: BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        byStudent[students[i]]!.first.studentName,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF0F172A)),
+                      ),
+                    ),
+                    if (onSendWhatsApp != null)
+                      GestureDetector(
+                        onTap: () => onSendWhatsApp!(students[i]),
+                        child: Container(
+                          width: 22,
+                          height: 22,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF25D366),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.chat_bubble_outline,
+                              size: 12, color: Colors.white),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              for (int p = 0; p < periodNames.length; p++) ...<Widget>[
+                for (final _MoyPeriodRow row
+                    in _rowsFor(byStudent[students[i]]!, periodNames[p]))
+                  ...<Widget>[
+                    _td(_fmtAvg(row.em1, isMat), row.em1, isMat, w: 96),
+                    _td(_fmtAvg(row.em2, isMat), row.em2, isMat, w: 96),
+                    _td(_fmtAvg(row.moyEm, isMat), row.moyEm, isMat, bold: true),
+                    _td(_fmtAvg(row.ec, isMat), row.ec, isMat, w: 96),
+                    _td(_fmtAvg(row.trimesterAvg, isMat), row.trimesterAvg, isMat,
+                        bigBold: true),
+                  ],
+                if (_rowsFor(byStudent[students[i]]!, periodNames[p]).isEmpty)
+                  for (int k = 0; k < 5; k++)
+                    _td('—', null, isMat, w: k == 0 || k == 1 || k == 3 ? 96 : _colW),
+              ],
+            ]),
+          ),
+      ],
+    );
+  }
+
+  List<_MoyPeriodRow> _rowsFor(List<_MoyPeriodRow> rows, String period) =>
+      rows.where((_MoyPeriodRow r) => r.periodName == period).toList();
+
+  Widget _td(String text, double? v, bool isMat,
+      {bool bold = false, bool bigBold = false, double? w}) {
+    return Container(
+      width: w ?? _colW,
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+      decoration: const BoxDecoration(
+        border: Border(
+          right: BorderSide(color: Colors.black26),
+          bottom: BorderSide(color: Color(0xFFE2E8F0)),
+        ),
+      ),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: bigBold ? 12 : 10,
+          fontWeight: bigBold
+              ? FontWeight.w900
+              : bold
+                  ? FontWeight.w800
+                  : FontWeight.w600,
+          color: _avgColor(v, isMat),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tableau annuel scrollable — miroir MoyennesAnnuelTable web.
+class _AnnualTable extends StatelessWidget {
+  const _AnnualTable({
+    required this.rows,
+    required this.isMat,
+    this.onSendWhatsApp,
+  });
+
+  final List<_AnnualRow> rows;
+  final bool isMat;
+  final void Function(String studentId)? onSendWhatsApp;
+
+  Widget _th(String label, {double w = 110}) => Container(
+        width: w,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+        decoration: const BoxDecoration(
+          border: Border(
+            right: BorderSide(color: Colors.black26),
+            bottom: BorderSide(color: Colors.black26),
+          ),
+        ),
+        child: Text(
+          label.toUpperCase(),
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+              fontSize: 8,
+              fontWeight: FontWeight.w900,
+              color: Color(0xFF0F172A)),
+        ),
+      );
+
+  Widget _cell(double? v, {double w = 110, bool big = false}) => Container(
+        width: w,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+        decoration: const BoxDecoration(
+          border: Border(
+            right: BorderSide(color: Colors.black26),
+            bottom: BorderSide(color: Color(0xFFE2E8F0)),
+          ),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          _fmtAvg(v, isMat),
+          style: TextStyle(
+            fontSize: big ? 12 : 10,
+            fontWeight: FontWeight.w900,
+            color: _avgColor(v, isMat),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(children: <Widget>[
+          _th('Nom et prénom', w: 150),
+          _th('Évaluations mensuelles (année)', w: 130),
+          _th('Évaluation certificative (année)', w: 130),
+          _th('Évaluation de passage', w: 110),
+          _th('Moyenne annuelle', w: 110),
+          _th('Appréciation', w: 130),
+        ]),
+        for (final _AnnualRow row in rows)
+          Row(children: <Widget>[
+            Container(
+              width: 150,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: const BoxDecoration(
+                border: Border(
+                  right: BorderSide(color: Colors.black26),
+                  bottom: BorderSide(color: Color(0xFFE2E8F0)),
+                ),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      row.studentName,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF0F172A)),
+                    ),
+                  ),
+                  if (onSendWhatsApp != null)
+                    GestureDetector(
+                      onTap: () => onSendWhatsApp!(row.studentId),
+                      child: Container(
+                        width: 22,
+                        height: 22,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFF25D366),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.chat_bubble_outline,
+                            size: 12, color: Colors.white),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            _cell(row.emAnnuel, w: 130),
+            _cell(row.ecAnnuel, w: 130),
+            _cell(row.epAnnuel, w: 110),
+            _cell(row.moyenneAnnuelle, w: 110, big: true),
+            Container(
+              width: 130,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              decoration: const BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: Color(0xFFE2E8F0)),
+                ),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                isMat ? row.appreciation : _annualAppreciation(row.moyenneAnnuelle),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A)),
+              ),
+            ),
+          ]),
+      ],
+    );
+  }
+}
+
+/// Carte élève de la vue par matière (trimestriel & annuel) —
+/// table matière + actions PDF / WhatsApp / Cloud (miroir web).
+class _VmStudentCard extends StatelessWidget {
+  const _VmStudentCard({
+    required this.student,
+    required this.isAnnual,
+    required this.parent,
+  });
+
+  final _VmStudent student;
+  final bool isAnnual;
+  final _ExamsMoyennesViewState parent;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool busy = parent._generatingPdf == student.id;
+    final bool waBusy =
+        parent._waBusy == '${student.id}' || parent._waBusy == '${student.id}_c';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          // En-tête : nom + rang + moyenne générale
+          Container(
+            padding: const EdgeInsets.all(12),
+            color: const Color(0xFFF8FAFC),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        student.studentName,
+                        style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: HelmPalette.graphite900),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Rang : ${student.classRank > 0 ? student.classRank : '—'}'
+                        ' · Moyenne ${isAnnual ? 'annuelle' : 'générale'} : '
+                        '${_fmtAvg(student.generalAverage, parent._isMat)}',
+                        style: const TextStyle(
+                            fontSize: 10, color: Color(0xFF64748B)),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    _fmtAvg(student.generalAverage, parent._isMat),
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w900,
+                        color: _avgColor(student.generalAverage, parent._isMat)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Table par matière
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: _VmSubjectTable(
+              student: student,
+              subjects: parent._vmSubjects,
+              isAnnual: isAnnual,
+              isMat: parent._isMat,
+            ),
+          ),
+          // Actions (miroir web — cachées pour l'enseignant)
+          if (!parent._isTeacher)
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: _VmActionButton(
+                      label: 'WhatsApp',
+                      icon: Icons.chat_bubble_outline,
+                      bg: const Color(0xFFECFDF5),
+                      fg: const Color(0xFF047857),
+                      busy: waBusy && parent._waBusy == '${student.id}',
+                      onTap: () => parent._sendWhatsApp(student, cloud: false),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _VmActionButton(
+                      label: 'Cloud (API)',
+                      icon: Icons.cloud_send_outlined,
+                      bg: const Color(0xFFF0F9FF),
+                      fg: const Color(0xFF0369A1),
+                      busy: waBusy && parent._waBusy == '${student.id}_c',
+                      onTap: () => parent._sendWhatsApp(student, cloud: true),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _VmActionButton(
+                      label: busy ? 'Génération…' : 'Générer PDF',
+                      icon: Icons.print_outlined,
+                      bg: const Color(0xFF1D4ED8),
+                      fg: Colors.white,
+                      busy: busy,
+                      onTap: () => parent._generatePdf(student),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Table matières d'un élève (vue par matière) — colonnes web exactes.
+class _VmSubjectTable extends StatelessWidget {
+  const _VmSubjectTable({
+    required this.student,
+    required this.subjects,
+    required this.isAnnual,
+    required this.isMat,
+  });
+
+  final _VmStudent student;
+  final List<Map<String, dynamic>> subjects;
+  final bool isAnnual;
+  final bool isMat;
+
+  Widget _th(String label, {double w = 90}) => Container(
+        width: w,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+        decoration: const BoxDecoration(
+          border: Border(
+            right: BorderSide(color: Colors.black26),
+            bottom: BorderSide(color: Colors.black26),
+          ),
+        ),
+        child: Text(
+          label.toUpperCase(),
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+              fontSize: 7.5,
+              fontWeight: FontWeight.w900,
+              color: Color(0xFF0F172A)),
+        ),
+      );
+
+  Widget _cell(double? v, {double w = 90, bool big = false, String? text}) =>
+      Container(
+        width: w,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+        decoration: const BoxDecoration(
+          border: Border(
+            right: BorderSide(color: Colors.black26),
+            bottom: BorderSide(color: Color(0xFFE2E8F0)),
+          ),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          text ?? _fmtAvg(v, isMat),
+          style: TextStyle(
+            fontSize: big ? 11.5 : 10,
+            fontWeight: FontWeight.w900,
+            color: _avgColor(v, isMat),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(children: <Widget>[
+          _th('Matière', w: 140),
+          if (isAnnual) ...<Widget>[
+            _th('Éval. mens. (année)', w: 100),
+            _th('Éval. cert. (année)', w: 100),
+            _th('Éval. de passage', w: 90),
+            _th('Moyenne annuelle', w: 95, ),
+          ] else ...<Widget>[
+            _th('Éval. mensuelle 1', w: 100),
+            _th('Éval. mensuelle 2', w: 100),
+            _th('Moy. EM'),
+            _th('Éval. certificative', w: 100),
+            _th('Moyenne'),
+          ],
+          _th('Appréciation', w: 120),
+        ]),
+        for (final Map<String, dynamic> s in subjects)
+          Builder(builder: (BuildContext ctx) {
+            final _VmSubject? sc = student.subjectScores['${s['id']}'];
+            return Row(children: <Widget>[
+              Container(
+                width: 140,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: const BoxDecoration(
+                  border: Border(
+                    right: BorderSide(color: Colors.black26),
+                    bottom: BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                ),
+                child: Text(
+                  '${s['name']}',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF0F172A)),
+                ),
+              ),
+              if (isAnnual) ...<Widget>[
+                _cell(sc?.emAnnuel, w: 100),
+                _cell(sc?.ecAnnuel, w: 100),
+                _cell(sc?.ep, w: 90),
+                _cell(sc?.moyenneAnnuelle ?? sc?.moyenne, w: 95, big: true),
+              ] else ...<Widget>[
+                _cell(sc?.em1, w: 100),
+                _cell(sc?.em2, w: 100),
+                _cell((sc?.em1 != null && sc?.em2 != null)
+                    ? (sc!.em1! + sc.em2!) / 2
+                    : (sc?.em1 ?? sc?.em2)),
+                _cell(sc?.ec, w: 100),
+                _cell(sc?.moyenne, w: 90, big: true),
+              ],
+              Container(
+                width: 120,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                decoration: const BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  sc?.appreciation ?? '—',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF334155)),
+                ),
+              ),
+            ]);
+          }),
+      ],
+    );
+  }
+}
+
+/// Bouton d'action de la carte élève (vue par matière).
+class _VmActionButton extends StatelessWidget {
+  const _VmActionButton({
+    required this.label,
+    required this.icon,
+    required this.bg,
+    required this.fg,
+    required this.onTap,
+    this.busy = false,
+  });
+
+  final String label;
+  final IconData icon;
+  final Color bg;
+  final Color fg;
+  final VoidCallback onTap;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(9),
+      child: InkWell(
+        onTap: busy ? null : onTap,
+        borderRadius: BorderRadius.circular(9),
+        child: Container(
+          height: 32,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              busy
+                  ? SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 1.6, color: fg),
+                    )
+                  : Icon(icon, size: 13, color: fg),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 9.5, fontWeight: FontWeight.w800, color: fg),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

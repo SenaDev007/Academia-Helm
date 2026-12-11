@@ -12,6 +12,8 @@ import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
 import 'exams_shared.dart';
+import 'exams_tab_bulletins_admin.dart';
+import 'exams_tab_bulletins_moyennes.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Examens — Onglet « Bulletins » (workflow de validation).
@@ -38,6 +40,14 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
   ExamsRepository? _repo;
   bool _loading = true;
   String? _error;
+
+  // ⭐ Parité web — SOUS-ONGLETS du module Bulletins (bulletins/page.tsx) :
+  //    Bulletin d'évaluation | Bulletin trimestriel et annuel (masqué EN) |
+  //    Critères d'envoi | Bulletins reçus (enseignant uniquement).
+  int _subTab = 0;
+  bool get _isTeacher => ref.read(userScopeProvider)?.isTeacher ?? false;
+  bool get _isEn =>
+      (ref.read(userScopeProvider)?.locale ?? 'fr').toUpperCase() == 'EN';
 
   List<Map<String, dynamic>> _classes = const <Map<String, dynamic>>[];
   List<ExamPeriod> _periods = const <ExamPeriod>[];
@@ -237,6 +247,61 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
     if (paths.isNotEmpty) await ExportService.shareGeneratedFiles(paths);
   }
 
+  /// ⭐ Parité web (LOT 225) — « Envoi groupé WhatsApp (API) » : POST
+  ///    /bulletins/whatsapp-send-cloud-group — le backend vérifie les
+  ///    numéros WhatsApp des parents, écarte les élèves sans numéro et
+  ///    envoie de façon groupée ; quota insuffisant → refus explicite.
+  Future<void> _cloudGroupSend(BulletinWorkflow wf) async {
+    setState(() => _busy.add(wf.classId));
+    final Map<String, dynamic>? data = await (_repo ??
+            ExamsRepository(ref.read(apiClientProvider).dio))
+        .bulletinWhatsAppSendCloudGroup(<String, dynamic>{
+      'classId': wf.classId,
+      'periodId': _periodId,
+      'evaluationTypeId': null,
+      'periodName': _periods
+          .cast<ExamPeriod?>()
+          .firstWhere((ExamPeriod? p) => p != null && p.id == _periodId,
+              orElse: () => null)
+          ?.name ??
+          '',
+      'evaluationTypeName': '',
+      'className': wf.className,
+      'academicYearName': '',
+      'language': _isEn ? 'EN' : 'FR',
+    });
+    if (!mounted) return;
+    setState(() => _busy.remove(wf.classId));
+    final String status = '${data?['status'] ?? ''}';
+    if (status == 'QUOTA_INSUFFICIENT') {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+            'WhatsApp bloqué — quota ou plan insuffisant. '
+            '${data?['error'] ?? data?['message'] ?? ''} '
+            'Paramètres → WhatsApp pour activer un plan ou recharger.'),
+        backgroundColor: HelmPalette.crimson500,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 6),
+      ));
+      return;
+    }
+    if (data?['success'] == true) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(data?['message'] ??
+            '${data?['started'] ?? 0} message(s) WhatsApp en cours d\'envoi.'),
+        backgroundColor: HelmPalette.emeraldDeep,
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(
+          "Échec de l'envoi groupé — ${data?['error'] ?? 'Erreur inconnue'}"),
+      backgroundColor: HelmPalette.crimson500,
+      behavior: SnackBarBehavior.floating,
+    ));
+  }
+
   /// ⭐ Feuille « WhatsApp par élève » — parité web (bouton WhatsApp de chaque
   ///    bulletin) : le backend construit le message « Bonjour Monsieur/Madame »
   ///    + PDF archivé et renvoie le lien wa.me pré-rempli.
@@ -282,14 +347,26 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
                         ),
                       ),
                     ),
-                    // ⭐ Parité web 2026-12-11 — bouton « Toute la classe »
-                    //    (web : génère le PDF de CHAQUE élève en boucle). Le
-                    //    mobile génère tous les bulletins puis ouvre UNE
-                    //    feuille de partage avec tous les fichiers.
+                    // ⭐ Parité web 2026-12-11 — boutons « Toute la classe »
+                    //    (web : génère le PDF de CHAQUE élève en boucle) et
+                    //    « Envoi groupé WhatsApp (API) » (LOT 225 — envoi
+                    //    direct Cloud API aux parents configurés). Le mobile
+                    //    génère tous les bulletins puis ouvre UNE feuille de
+                    //    partage avec tous les fichiers.
                     TextButton.icon(
                       onPressed: () => _generateAllPdf(wf, students),
                       icon: const Icon(Icons.print_outlined, size: 14),
                       label: const Text('Toute la classe',
+                          style: TextStyle(
+                              fontSize: 11, fontWeight: FontWeight.w700)),
+                    ),
+                    const SizedBox(width: 4),
+                    TextButton.icon(
+                      onPressed: _busy.contains(wf.classId)
+                          ? null
+                          : () => _cloudGroupSend(wf),
+                      icon: const Icon(Icons.cloud_send_outlined, size: 14),
+                      label: const Text('Envoi groupé (API)',
                           style: TextStyle(
                               fontSize: 11, fontWeight: FontWeight.w700)),
                     ),
@@ -350,24 +427,91 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+    // ── Sous-onglet « Critères d'envoi » : vue dédiée (pas de filtres) ──
+    if (_subTab == 2) {
+      return Column(
         children: <Widget>[
-          const ShimmerBox(width: double.infinity, height: 44, radius: 14),
-          const SizedBox(height: 12),
-          const ShimmerBox(width: double.infinity, height: 160, radius: 16),
+          _SubTabBar(
+            subTab: _subTab,
+            isEn: _isEn,
+            isTeacher: _isTeacher,
+            onSelect: (int i) => setState(() => _subTab = i),
+          ),
+          const Expanded(child: ExamsSendingCriteriaView()),
         ],
       );
     }
-    if (_error != null && _classes.isEmpty && _periods.isEmpty) {
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        children: <Widget>[ErrorPanel(message: _error!, onRetry: _load)],
+    // ── Sous-onglet « Bulletins reçus » (enseignant) ──
+    if (_subTab == 3) {
+      final String year = examsAcademicYearId(ref) ?? '';
+      return Column(
+        children: <Widget>[
+          _SubTabBar(
+            subTab: _subTab,
+            isEn: _isEn,
+            isTeacher: _isTeacher,
+            onSelect: (int i) => setState(() => _subTab = i),
+          ),
+          Expanded(child: ExamsReceivedBulletinsView(year: year)),
+        ],
+      );
+    }
+    // ── Sous-onglet « Bulletin trimestriel et annuel » ──
+    if (_subTab == 1) {
+      final String year = examsAcademicYearId(ref) ?? '';
+      return Column(
+        children: <Widget>[
+          _SubTabBar(
+            subTab: _subTab,
+            isEn: _isEn,
+            isTeacher: _isTeacher,
+            onSelect: (int i) => setState(() => _subTab = i),
+          ),
+          Expanded(
+            child: _loading && _classes.isEmpty && _periods.isEmpty
+                ? ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                    children: const <Widget>[
+                      ShimmerBox(width: double.infinity, height: 44, radius: 14),
+                      SizedBox(height: 12),
+                      ShimmerBox(width: double.infinity, height: 160, radius: 16),
+                    ],
+                  )
+                : year.isEmpty
+                    ? ListView(
+                        padding: const EdgeInsets.all(16),
+                        children: const <Widget>[
+                          EmptyState(
+                            message:
+                                'Aucune année académique active — veuillez '
+                                'sélectionner une année scolaire.',
+                            icon: Icons.event_busy_outlined,
+                          ),
+                        ],
+                      )
+                    : ExamsMoyennesView(
+                        key: ValueKey<String>('moyennes-$year'),
+                        year: year,
+                        classes: _classes,
+                        periods: _periods,
+                      ),
+          ),
+        ],
       );
     }
     return Column(
       children: <Widget>[
+        _SubTabBar(
+          subTab: _subTab,
+          isEn: _isEn,
+          isTeacher: _isTeacher,
+          onSelect: (int i) => setState(() => _subTab = i),
+        ),
+        if (_error != null && _classes.isEmpty && _periods.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: ErrorPanel(message: _error!, onRetry: _load),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
           child: FilterRow(
@@ -470,6 +614,7 @@ class _StudentWhatsappRow extends ConsumerStatefulWidget {
 class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
   bool _sending = false;
   bool _pdfBusy = false;
+  bool _cloudBusy = false;
 
   /// ⭐ Parité web 2026-12-11 — bouton « Générer PDF » de la fiche bulletin
   ///    (chaque élève, même bouton que le web) : POST /bulletins/generate-pdf
@@ -555,6 +700,66 @@ class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
       backgroundColor: opened ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
       behavior: SnackBarBehavior.floating,
       duration: const Duration(seconds: 5),
+    ));
+  }
+
+  /// ⭐ CDC YEHI OR Tech §5/§10 — envoi DIRECT du bulletin par l'API officielle
+  ///    WhatsApp Cloud de Meta (miroir handleWhatsAppCloud web) : le parent
+  ///    reçoit la notification SANS manipulation manuelle.
+  Future<void> _sendCloud() async {
+    setState(() => _cloudBusy = true);
+    final Map<String, dynamic>? data =
+        await widget.repo.bulletinWhatsAppSendCloud(<String, dynamic>{
+      'studentId': '${widget.student['id']}',
+      'periodId': widget.periodId,
+      'scopeLang': widget.scopeLang.toUpperCase() == 'EN' ? 'EN' : 'FR',
+    });
+    if (!mounted) return;
+    setState(() => _cloudBusy = false);
+    final String parent =
+        (data?['parentName'] as String?) ?? 'le parent';
+    final String status = '${data?['status'] ?? ''}';
+    if (status == 'NO_PHONE' || data?['hasPhone'] == false) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+          '$parent — aucun numéro de téléphone WhatsApp n\'est renseigné pour '
+          'le tuteur. Ajoutez-le dans Élèves et scolarité > Familles.',
+        ),
+        backgroundColor: HelmPalette.crimson500,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 5),
+      ));
+      return;
+    }
+    if (data?['success'] == true) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+          'Notification WhatsApp envoyée à $parent'
+          '${data?['phone'] != null ? ' (${data?['phone']})' : ''} — API '
+          'directe Meta, aucune manipulation requise.',
+        ),
+        backgroundColor: HelmPalette.emeraldDeep,
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+    if (status == 'BLOCKED_QUOTA') {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+          'WhatsApp bloqué — quota ou plan. ${data?['error'] ?? ''} '
+          'Paramètres → WhatsApp pour activer un plan ou recharger.',
+        ),
+        backgroundColor: HelmPalette.crimson500,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 6),
+      ));
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(
+          "Échec de l'envoi WhatsApp — ${data?['error'] ?? 'Erreur inconnue'}"),
+      backgroundColor: HelmPalette.crimson500,
+      behavior: SnackBarBehavior.floating,
     ));
   }
 
@@ -674,6 +879,46 @@ class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
               ),
             ),
           ),
+          const SizedBox(width: 6),
+          // ⭐ CDC YEHI OR Tech — envoi DIRECT par l'API Meta (nuage), miroir
+          //    du bouton ciel du web (sans manipulation manuelle).
+          Material(
+            color: _cloudBusy
+                ? const Color(0xFF0369A1).withValues(alpha: 0.4)
+                : const Color(0xFF0369A1),
+            borderRadius: BorderRadius.circular(HelmRadius.button),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(HelmRadius.button),
+              onTap: _cloudBusy ? null : _sendCloud,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                child: _cloudBusy
+                    ? const SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                        ),
+                      )
+                    : const Row(
+                        children: <Widget>[
+                          Icon(Icons.cloud_send_outlined,
+                              size: 13, color: Colors.white),
+                          SizedBox(width: 5),
+                          Text(
+                            'Cloud',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -776,6 +1021,100 @@ class _BulletinClassCard extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Barre de sous-onglets Bulletins — labels web exacts :
+/// « Bulletin d'évaluation » | « Bulletin trimestriel et annuel » (masqué EN)
+/// | « Critères d'envoi » | « Bulletins reçus » (enseignant uniquement).
+/// Style web : soulignement bleu sur l'onglet actif (border-b-2 blue-600).
+class _SubTabBar extends StatelessWidget {
+  const _SubTabBar({
+    required this.subTab,
+    required this.isEn,
+    required this.isTeacher,
+    required this.onSelect,
+  });
+
+  final int subTab;
+  final bool isEn;
+  final bool isTeacher;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<({int index, String label, IconData icon})> tabs =
+        <({int index, String label, IconData icon})>[
+      (index: 0, label: "Bulletin d'évaluation", icon: Icons.description_outlined),
+      // ⭐ Sous-onglet masqué pour la piste anglophone (EN n'utilise que
+      //    « Report Cards »), miroir web.
+      if (!isEn)
+        (index: 1, label: 'Bulletin trimestriel et annuel', icon: Icons.calculate_outlined),
+      (index: 2, label: "Critères d'envoi", icon: Icons.settings_outlined),
+      if (isTeacher)
+        (index: 3, label: 'Bulletins reçus', icon: Icons.mail_outline),
+    ];
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: <Widget>[
+            for (final ({int index, String label, IconData icon}) t in tabs)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    onTap: () => onSelect(t.index),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 9),
+                      decoration: BoxDecoration(
+                        border: Border(
+                          bottom: BorderSide(
+                            width: 2,
+                            color: subTab == t.index
+                                ? const Color(0xFF2563EB)
+                                : Colors.transparent,
+                          ),
+                        ),
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Icon(
+                            t.icon,
+                            size: 14,
+                            color: subTab == t.index
+                                ? const Color(0xFF1D4ED8)
+                                : const Color(0xFF64748B),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            t.label,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: subTab == t.index
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                              color: subTab == t.index
+                                  ? const Color(0xFF1D4ED8)
+                                  : const Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

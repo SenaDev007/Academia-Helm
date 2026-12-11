@@ -27,6 +27,9 @@ class ExamEvaluation {
   final String? periodId;
   final String? periodName;
   final int gradesCount;
+  /// Langue de la matière (filtrage piste linguistique — miroir web
+  /// matchesLevelLanguage : null/FR toujours inclus côté piste FR).
+  final String? subjectLanguage;
 
   const ExamEvaluation({
     required this.id,
@@ -45,6 +48,7 @@ class ExamEvaluation {
     this.periodId,
     this.periodName,
     this.gradesCount = 0,
+    this.subjectLanguage,
   });
 
   factory ExamEvaluation.fromJson(Map<String, dynamic> json) {
@@ -76,6 +80,7 @@ class ExamEvaluation {
       periodId: _s(period['id'] ?? json['periodId']),
       periodName: _s(period['name'] ?? json['periodName']),
       gradesCount: (counts['grades'] is num) ? (counts['grades'] as num).toInt() : 0,
+      subjectLanguage: _s(subject['language']),
     );
   }
 
@@ -166,6 +171,11 @@ class GradeRow {
   /// 'ABSENT' = absent · 'SICK' = malade (marqué M — l'élève malade est
   /// absent pour raison de santé, donc isAbsent reste true).
   final String? absenceType;
+  /// ⭐ Parité moyennes bulletins (maternelle) — code qualitatif TS/S/PS
+  /// utilisé par l'agrégation « Bulletin trimestriel et annuel ».
+  final String? qualitativeCode;
+  /// Genre de l'élève (payloads PDF vue par matière — rang « 1ᵉʳ/1ʳᵉ »).
+  final String? gender;
 
   const GradeRow({
     required this.studentId,
@@ -174,6 +184,8 @@ class GradeRow {
     this.score,
     this.isAbsent = false,
     this.absenceType,
+    this.qualitativeCode,
+    this.gender,
   });
 
   factory GradeRow.fromJson(Map<String, dynamic> json) {
@@ -190,6 +202,8 @@ class GradeRow {
       // ⭐ Cas de maladie : ABSENT/SICK (rétrocompatible — ancienne ligne
       // isAbsent=true sans absenceType → ABSENT).
       absenceType: _s(json['absenceType']) ?? (absent ? 'ABSENT' : null),
+      qualitativeCode: _s(json['qualitativeCode']),
+      gender: _s(student['gender'] ?? json['gender']),
     );
   }
 }
@@ -1018,6 +1032,124 @@ class ExamsRepository {
     }
   }
 
+  /// ⭐ Parité web 2026-12-11 — ENVOI DIRECT WhatsApp Cloud (API officielle
+  ///    Meta, modèle approuvé bulletin_disponible) — POST
+  ///    /institutional-exams/bulletins/whatsapp-send-cloud. Réponse :
+  ///    { success, status?, parentName?, phone?, error? }.
+  Future<Map<String, dynamic>?> bulletinWhatsAppSendCloud(Map<String, dynamic> body) async {
+    try {
+      final Response<dynamic> res = await _dio
+          .post<dynamic>('/institutional-exams/bulletins/whatsapp-send-cloud', data: body)
+          .timeout(const Duration(seconds: 120));
+      final dynamic data = res.data;
+      return data is Map<String, dynamic> ? data : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// ⭐ Parité web (LOT 225) — ENVOI GROUPÉ WhatsApp Cloud de la classe —
+  ///    POST /institutional-exams/bulletins/whatsapp-send-cloud-group.
+  ///    Réponse : { success, started?, status?, excludedNoPhone?, message?, error? }.
+  Future<Map<String, dynamic>?> bulletinWhatsAppSendCloudGroup(Map<String, dynamic> body) async {
+    try {
+      final Response<dynamic> res = await _dio
+          .post<dynamic>('/institutional-exams/bulletins/whatsapp-send-cloud-group', data: body)
+          .timeout(const Duration(seconds: 60));
+      final dynamic data = res.data;
+      return data is Map<String, dynamic> ? data : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ── ⭐ Parité web — sous-onglet « Critères d'envoi » des bulletins ──
+
+  /// GET /institutional-exams/bulletins/sending-criteria → critères actuels.
+  Future<Map<String, dynamic>?> sendingCriteria() async {
+    try {
+      final Response<dynamic> res = await _dio
+          .get<dynamic>('/institutional-exams/bulletins/sending-criteria')
+          .timeout(const Duration(seconds: 20));
+      final dynamic data = res.data;
+      return data is Map<String, dynamic> ? data : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// PATCH /institutional-exams/bulletins/sending-criteria — mêmes 9 champs
+  /// que le web (blockIfArrears … customMessage).
+  Future<bool> saveSendingCriteria(Map<String, dynamic> criteria) async {
+    try {
+      await _dio.patch<dynamic>(
+        '/institutional-exams/bulletins/sending-criteria',
+        data: criteria,
+      ).timeout(const Duration(seconds: 20));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ── ⭐ Parité web — sous-onglet « Bulletins reçus » (enseignants) ──
+
+  /// GET /institutional-exams/bulletins/teacher-bulletins?periodId=…
+  /// → { bulletins: [...] } — bulletins envoyés aux enseignants titulaires.
+  Future<List<Map<String, dynamic>>> teacherBulletins(String periodId) async {
+    try {
+      final dynamic data = await _getRaw('/institutional-exams/bulletins/teacher-bulletins',
+          query: <String, dynamic>{'periodId': periodId});
+      if (data is Map<String, dynamic>) {
+        return _asMapList(data['bulletins'] ?? const <dynamic>[]);
+      }
+      return _asMapList(data);
+    } catch (_) {
+      return const <Map<String, dynamic>>[];
+    }
+  }
+
+  /// POST /institutional-exams/bulletins/class/:id/teacher-sign — signature
+  /// de l'enseignant (data URL). Correction web 2026-12-12 répliquée : le
+  /// mobile signe PAR CLASSE (une requête par classe reçue).
+  Future<bool> teacherSignBulletins(String classId, String periodId, String signature) =>
+      _action(() => _dio.post<dynamic>(
+          '/institutional-exams/bulletins/class/$classId/teacher-sign',
+          data: <String, dynamic>{'periodId': periodId, 'signature': signature}));
+
+  /// POST /institutional-exams/bulletins/class/:id/teacher-return — renvoi
+  /// au directeur (par classe).
+  Future<bool> teacherReturnBulletins(String classId, String periodId) =>
+      _action(() => _dio.post<dynamic>(
+          '/institutional-exams/bulletins/class/$classId/teacher-return',
+          data: <String, dynamic>{'periodId': periodId}));
+
+  /// ⭐ Parité moyennes bulletins — grilles de notes pour N évaluations en
+  /// UN SEUL appel (miroir getGradingSheetsBatch web — chunké 40 ids, même
+  /// endpoint GET /institutional-exams/grades/evaluations?ids=a,b,c).
+  Future<Map<String, List<GradeRow>>> gradesBatch(List<String> evaluationIds) async {
+    final List<String> ids =
+        evaluationIds.map((String e) => e).toSet().where((String e) => e.isNotEmpty).toList();
+    final Map<String, List<GradeRow>> out = <String, List<GradeRow>>{};
+    if (ids.isEmpty) return out;
+    for (int i = 0; i < ids.length; i += 40) {
+      final List<String> chunk = ids.sublist(i, i + 40 > ids.length ? ids.length : i + 40);
+      try {
+        final dynamic data = await _getRaw('/institutional-exams/grades/evaluations',
+            query: <String, dynamic>{'ids': chunk.join(',')});
+        if (data is Map<String, dynamic>) {
+          data.forEach((String key, dynamic value) {
+            final List<Map<String, dynamic>> rows = _asMapList(value);
+            out[key] = rows.map(GradeRow.fromJson).toList();
+          });
+        }
+      } catch (_) {
+        // chunk en échec : les évaluations du chunk restent absentes (—)
+      }
+    }
+    return out;
+  }
+
   /// Liste simple des élèves d'une classe (feuille WhatsApp par élève) —
   /// mêmes endpoints que le module Élèves (`/students?classId=…`).
   Future<List<Map<String, dynamic>>> studentsOfClass(String classId, String year) async {
@@ -1149,6 +1281,16 @@ class ExamsRepository {
         path,
         queryParameters: _clean(query),
       );
+      return res.data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// GET brut public (payloads PDF bulletins — infos école /context/bootstrap).
+  Future<dynamic> rawGet(String path) async {
+    try {
+      final Response<dynamic> res = await _dio.get<dynamic>(path);
       return res.data;
     } catch (_) {
       return null;

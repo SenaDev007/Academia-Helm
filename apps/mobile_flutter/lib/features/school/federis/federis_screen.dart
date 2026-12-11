@@ -152,7 +152,7 @@ class _FederisModuleScreenState extends ConsumerState<FederisModuleScreen>
       String s = (v ?? '').toLowerCase();
       s = s
           .replaceAllMapped(
-              RegExp('[àáâäãåçéèêëìíîïñòóôöõùúûüýÿ]'), (RegExpMatch m) {
+              RegExp('[àáâäãåçéèêëìíîïñòóôöõùúûüýÿ]'), (Match m) {
         const Map<String, String> map = <String, String>{
           'à': 'a', 'á': 'a', 'â': 'a', 'ä': 'a', 'ã': 'a', 'å': 'a',
           'ç': 'c', 'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e', 'ì': 'i',
@@ -1386,6 +1386,8 @@ class _SentTeacherRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Promotion impossible sur champ public → variable locale.
+    final FedAssignment? assignment = this.assignment;
     final String initials =
         '${teacher.firstName.isNotEmpty ? teacher.firstName[0] : ''}'
         '${teacher.lastName.isNotEmpty ? teacher.lastName[0] : ''}';

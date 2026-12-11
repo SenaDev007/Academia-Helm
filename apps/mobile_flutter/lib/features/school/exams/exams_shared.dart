@@ -479,7 +479,9 @@ class ExamPresenceButtonGroup extends StatelessWidget {
         ),
         const SizedBox(width: 4),
         // ⚙ « Détailler la présence par matière » — MÊME taille que P/A/M,
-        // toujours visible (miroir du bouton Settings2 web).
+        // toujours visible (miroir du bouton Settings2 web). FIX 2026-12-12 :
+        // pictogramme plus grand et plus contrasté — le promoteur ne
+        // distinguait pas le bouton (« on ne voit rien dessus »).
         Tooltip(
           message: tooltipPresence,
           child: InkWell(
@@ -492,14 +494,14 @@ class ExamPresenceButtonGroup extends StatelessWidget {
               decoration: BoxDecoration(
                 color: const Color(0xFFF1F5F9),
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
+                border: Border.all(color: const Color(0xFF94A3B8)),
               ),
               child: const Icon(
                 // ⭐ 2026-12-11 — icône ⚙ ENGRENAGE bien visible (retour
                 // promoteur : « aucun indicatif sur le bouton, on ne sait même
                 // pas si un bouton est là ») : Icons.tune (curseurs fins,
-                // gris pâle) → Icons.settings, plus grand et plus foncé,
-                // MÊME boîte que P/A/M (34×32).
+                // gris pâle) → Icons.settings_outlined, plus grand et plus
+                // foncé, MÊME boîte que P/A/M (34×32) — miroir Settings2 web.
                 Icons.settings_outlined,
                 size: 17,
                 color: HelmPalette.navy900,

@@ -17,7 +17,7 @@ import { Fragment, useEffect, useState, useMemo, useCallback, useRef } from 'rea
 import {
   Save, Send, ChevronLeft, Calendar, Users, BookOpen, Loader2,
   Search, School, AlertCircle, CheckCircle2, XCircle,
-  Settings, Settings2, X, Plus, Pencil, Lock, FileText, ClipboardCheck, CloudUpload,
+  Settings2, X, Plus, Pencil, Lock, FileText, ClipboardCheck, CloudUpload,
 } from 'lucide-react';
 import { ModuleContainer } from '@/components/modules/blueprint';
 import { Button } from '@/components/ui/button';
@@ -1501,45 +1501,77 @@ export function GradingSheet({
                                 <StudentNameCell row={row} isEN={isEN} onEdit={setNameEditStudent} />
                               </td>
                               {/* ⭐ 2026-10-01 — Attendance column (moved after Names of Scholars)
-                                  ⭐ 2026-12-10 — Cas de maladie : M = Sick (violet) */}
-                              <td className="border border-slate-300 px-2 py-1 text-center bg-amber-50">
+                                  ⭐ 2026-12-10 — Cas de maladie : M = Sick (violet)
+                                  ⭐ FIX 2026-12-12 — Colonne présence UNIFORME [P][A][M][⚙]
+                                     identique à la fiche FR (le bouton « Détails de présence »
+                                     était minuscule, gris et sans indicatif — demande promoteur) */}
+                              <td className="border border-slate-300 px-1 py-1 text-center bg-amber-50">
                                 {(() => {
-                                  const absentSubjects = sortedSubjects.filter((subj) => row.scores[subj.id]?.isAbsent);
-                                  const sickSubjects = sortedSubjects.filter((subj) => row.scores[subj.id]?.isAbsent && row.scores[subj.id]?.absenceType === 'SICK');
-                                  const allAbsent = absentSubjects.length === sortedSubjects.length && sortedSubjects.length > 0;
-                                  const allSick = sickSubjects.length === sortedSubjects.length && sortedSubjects.length > 0;
-                                  const allPresent = absentSubjects.length === 0;
+                                  const allPresent = !Object.values(row.scores).some((s) => s?.isAbsent);
+                                  const allAbsent = sortedSubjects.every((subj) => row.scores[subj.id]?.isAbsent);
+                                  const allSick = sortedSubjects.every((subj) => row.scores[subj.id]?.isAbsent && row.scores[subj.id]?.absenceType === 'SICK');
+                                  const isMixed = !allPresent && !allAbsent && !allSick;
+                                  const setAll = (isAbsent: boolean, absenceType: 'ABSENT' | 'SICK' | null) => {
+                                    setRows((prev) => prev.map((r) => {
+                                      if (r.studentId !== row.studentId) return r;
+                                      const newScores = { ...r.scores };
+                                      sortedSubjects.forEach((subj) => {
+                                        newScores[subj.id] = { ...newScores[subj.id], isAbsent, absenceType, score: isAbsent ? null : newScores[subj.id]?.score ?? null, qualitativeCode: isAbsent ? null : newScores[subj.id]?.qualitativeCode ?? null };
+                                      });
+                                      return { ...r, scores: newScores };
+                                    }));
+                                  };
                                   return (
-                                    <div className="flex items-center justify-center gap-1">
-                                      <span
-                                        className={cn(
-                                          'inline-flex items-center justify-center w-6 h-6 rounded-full text-[10px] font-bold',
-                                          canEdit ? 'cursor-pointer' : 'cursor-not-allowed opacity-50',
-                                          allPresent ? 'bg-emerald-100 text-emerald-700 border border-emerald-300'
-                                            : allSick ? 'bg-violet-100 text-violet-700 border border-violet-300'
-                                            : allAbsent ? 'bg-red-100 text-red-700 border border-red-300'
-                                            : 'bg-amber-100 text-amber-700 border border-amber-300'
-                                        )}
-                                        onClick={() => canEdit && setPresenceModalStudent(row)}
-                                        title={allPresent ? 'Present' : allSick ? 'Sick (all subjects)' : allAbsent ? 'Absent' : absentSubjects.length + '/' + sortedSubjects.length + ' absent'}
-                                      >
-                                        {allPresent ? 'P' : allSick ? 'M' : allAbsent ? 'A' : (sortedSubjects.length - absentSubjects.length) + '/' + sortedSubjects.length}
-                                      </span>
-                                      {/* ⭐ 2026-12-11 — bouton « détail présence » RENDU
-                                          VISIBLE (retour promoteur : avant, engrenage
-                                          nu 12px gris sans boîte — impossible de
-                                          savoir qu'un bouton était là) : cercle
-                                          bordé, MÊME hauteur que le badge d'état,
-                                          engrenage foncé bien net. */}
+                                    <div className="flex gap-0.5 justify-center items-center">
                                       <button
-                                        onClick={() => setPresenceModalStudent(row)}
+                                        type="button"
                                         disabled={!canEdit}
-                                        className="inline-flex items-center justify-center w-6 h-6 rounded-full border border-slate-300 bg-white text-slate-600 hover:bg-amber-100 hover:border-amber-300 disabled:opacity-40 disabled:cursor-not-allowed"
-                                        title={isEN ? 'Attendance details (per subject)' : 'Détails de présence par matière'}
-                                        aria-label={isEN ? 'Attendance details' : 'Détails de présence'}
+                                        onClick={() => setAll(false, null)}
+                                        title={isEN ? 'Present (all subjects)' : 'Présent (toutes matières)'}
+                                        className={cn(
+                                          'px-2 py-1 rounded text-xs font-bold transition',
+                                          allPresent ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-emerald-100',
+                                          !canEdit && 'opacity-40 cursor-not-allowed'
+                                        )}
+                                      >P</button>
+                                      <button
+                                        type="button"
+                                        disabled={!canEdit}
+                                        onClick={() => setAll(true, 'ABSENT')}
+                                        title={isEN ? 'Absent (all subjects)' : 'Absent (toutes matières)'}
+                                        className={cn(
+                                          'px-2 py-1 rounded text-xs font-bold transition',
+                                          allAbsent ? 'bg-red-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-red-100',
+                                          !canEdit && 'opacity-40 cursor-not-allowed'
+                                        )}
+                                      >A</button>
+                                      <button
+                                        type="button"
+                                        disabled={!canEdit}
+                                        onClick={() => setAll(true, 'SICK')}
+                                        title={isEN ? 'Sick (all subjects)' : 'Malade (toutes matières)'}
+                                        className={cn(
+                                          'px-2 py-1 rounded text-xs font-bold transition',
+                                          allSick ? 'bg-violet-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-violet-100',
+                                          !canEdit && 'opacity-40 cursor-not-allowed'
+                                        )}
+                                      >M</button>
+                                      <button
+                                        type="button"
+                                        disabled={!canEdit}
+                                        onClick={() => setPresenceModalStudent(row)}
+                                        title={isEN ? 'Detail attendance by subject' : 'Détailler la présence par matière'}
+                                        className={cn(
+                                          'px-2 py-1 rounded text-xs font-bold transition inline-flex items-center justify-center',
+                                          isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-amber-100',
+                                          !canEdit && 'opacity-40 cursor-not-allowed'
+                                        )}
                                       >
-                                        <Settings className="w-3.5 h-3.5" strokeWidth={2.5} />
+                                        <Settings2 className="w-3.5 h-3.5" />
                                       </button>
+                                      {isMixed && (
+                                        <span className="text-[9px] font-bold text-amber-600 ml-0.5" title={isEN ? 'Mixed attendance' : 'Présence mixte'}>⚠</span>
+                                      )}
                                     </div>
                                   );
                                 })()}

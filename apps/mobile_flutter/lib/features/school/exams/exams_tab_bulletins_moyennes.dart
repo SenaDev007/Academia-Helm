@@ -698,12 +698,13 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
         if (m != null) moyennes.add(m);
       }
       if (moyennes.isNotEmpty) {
-        student.generalAverage =
+        final double avg =
             moyennes.reduce((double a, double b) => a + b) / moyennes.length;
+        student.generalAverage = avg;
         if (_isMat) {
-          student.appreciationGlobale = student.generalAverage >= 2.5
+          student.appreciationGlobale = avg >= 2.5
               ? 'Très Satisfaisant'
-              : student.generalAverage >= 1.5
+              : avg >= 1.5
                   ? 'Satisfaisant'
                   : 'Peu Satisfaisant';
         }
@@ -1024,7 +1025,7 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
         final _VmSubject? sc = student.subjectScores['${s['id']}'];
         return <String, dynamic>{
           'name': s['name'],
-          'score': sc?.moyenneAnnuelle ?? sc?.moyenne,
+          'score': sc?.moyenne,
           'qualitativeCode': null,
           'isAbsent': false,
           'appreciation': sc?.appreciation ?? '—',
@@ -1033,7 +1034,7 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
             'em2': null,
             'moyEm': sc?.emAnnuel,
             'ec': sc?.ecAnnuel,
-            'moyenne': sc?.moyenneAnnuelle ?? sc?.moyenne,
+            'moyenne': sc?.moyenne,
           },
         };
       }).toList(),
@@ -2146,7 +2147,7 @@ class _VmStudentCard extends StatelessWidget {
                   Expanded(
                     child: _VmActionButton(
                       label: 'Cloud (API)',
-                      icon: Icons.cloud_send_outlined,
+                      icon: Icons.cloud_upload_outlined,
                       bg: const Color(0xFFF0F9FF),
                       fg: const Color(0xFF0369A1),
                       busy: waBusy && parent._waBusy == '${student.id}_c',
@@ -2274,7 +2275,7 @@ class _VmSubjectTable extends StatelessWidget {
                 _cell(sc?.emAnnuel, w: 100),
                 _cell(sc?.ecAnnuel, w: 100),
                 _cell(sc?.ep, w: 90),
-                _cell(sc?.moyenneAnnuelle ?? sc?.moyenne, w: 95, big: true),
+                _cell(sc?.moyenne, w: 95, big: true),
               ] else ...<Widget>[
                 _cell(sc?.em1, w: 100),
                 _cell(sc?.em2, w: 100),

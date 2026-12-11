@@ -365,7 +365,7 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
                       onPressed: _busy.contains(wf.classId)
                           ? null
                           : () => _cloudGroupSend(wf),
-                      icon: const Icon(Icons.cloud_send_outlined, size: 14),
+                      icon: const Icon(Icons.cloud_upload_outlined, size: 14),
                       label: const Text('Envoi groupé (API)',
                           style: TextStyle(
                               fontSize: 11, fontWeight: FontWeight.w700)),
@@ -903,7 +903,7 @@ class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
                       )
                     : const Row(
                         children: <Widget>[
-                          Icon(Icons.cloud_send_outlined,
+                          Icon(Icons.cloud_upload_outlined,
                               size: 13, color: Colors.white),
                           SizedBox(width: 5),
                           Text(

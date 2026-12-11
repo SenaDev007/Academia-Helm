@@ -557,6 +557,9 @@ export default function RetakeSheet({
           </Button>
           {!isLocked && (
             <Button size="sm" onClick={handleValidate} disabled={validating || !hasRetakes}
+              title={isEN
+                ? (hasRetakes ? 'Report retake marks into the register and lock the sheet' : 'Nothing to validate — enter at least one retake mark first')
+                : (hasRetakes ? 'Reporter les notes de rattrapage dans le registre et verrouiller la fiche' : 'Rien à valider — saisissez d\u2019abord au moins une note de rattrapage')}
               className="bg-violet-600 hover:bg-violet-700">
               {validating ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <ClipboardCheck className="w-4 h-4 mr-1" />}
               {validating ? T.validating : T.validate}

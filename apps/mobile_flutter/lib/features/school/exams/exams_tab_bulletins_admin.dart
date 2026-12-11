@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
@@ -590,7 +591,7 @@ class _ExamsReceivedBulletinsViewState
 
   bool get _allSigned =>
       _bulletins.isNotEmpty &&
-      _bulletins.every((Map<String, dynamic> b) => b.status == 'TEACHER_SIGNED');
+      _bulletins.every((Map<String, dynamic> b) => b['status'] == 'TEACHER_SIGNED');
 
   /// Signature de TOUS les bulletins reçus — PAR CLASSE (miroir du fix web
   /// 2026-12-12 : le premier bulletin ne représente pas toutes les classes).
@@ -619,7 +620,7 @@ class _ExamsReceivedBulletinsViewState
     if (!mounted) return;
     setState(() => _actionLoading = false);
     final int signedCount =
-        _bulletins.where((Map<String, dynamic> b) => b.status != 'TEACHER_SIGNED').length;
+        _bulletins.where((Map<String, dynamic> b) => b['status'] != 'TEACHER_SIGNED').length;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(allOk
           ? 'Bulletins signés — $signedCount bulletin(s) signé(s) par '

@@ -1392,7 +1392,7 @@ class _SettingsAcademicYearTabState
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
                     onPressed: _periodBusy ? null : _startNewPeriod,
-                    icon: const Icon(Icons.calendar_range_outlined, size: 15),
+                    icon: const Icon(Icons.date_range, size: 15),
                     label: const Text('Ajouter une période',
                         style: TextStyle(
                             fontSize: 11.5, fontWeight: FontWeight.w700)),
@@ -2010,7 +2010,6 @@ class _CalNumber extends StatelessWidget {
               keyboardType: TextInputType.number,
               controller: TextEditingController(text: '$value'),
               textAlign: TextAlign.center,
-              isDense: true,
               decoration: InputDecoration(
                 isDense: true,
                 filled: true,

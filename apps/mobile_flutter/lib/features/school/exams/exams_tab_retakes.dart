@@ -687,15 +687,28 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
                     filled: _adminEdit,
                     onPressed: () => setState(() => _adminEdit = !_adminEdit),
                   ),
-                if (!_validated && (_sheet?.hasRetakes ?? false)) ...<Widget>[
-                  MiniActionButton(
-                    label: _validating ? 'Validation…' : 'Valider le rattrapage',
-                    icon: Icons.verified_outlined,
-                    color: const Color(0xFF7C3AED),
-                    filled: true,
-                    onPressed: _validating ? null : _validate,
+                // ⭐ FIX 2026-12-12 — parité web : « Valider le rattrapage » est
+                //    TOUJOURS visible tant que la fiche n'est pas validée
+                //    (désactivé + infobulle tant qu'aucun rattrapage saisi),
+                //    comme le bouton Valider du web — plus de bouton qui
+                //    apparaît/disparaît mystérieusement.
+                if (!_validated)
+                  Tooltip(
+                    message: (_sheet?.hasRetakes ?? false)
+                        ? 'Reporter les notes de rattrapage dans le registre '
+                            'et verrouiller la fiche'
+                        : 'Rien à valider — saisissez d\u2019abord au moins une '
+                            'note de rattrapage.',
+                    child: MiniActionButton(
+                      label: _validating ? 'Validation…' : 'Valider le rattrapage',
+                      icon: Icons.verified_outlined,
+                      color: const Color(0xFF7C3AED),
+                      filled: true,
+                      onPressed: _validating || !(_sheet?.hasRetakes ?? false)
+                          ? null
+                          : _validate,
+                    ),
                   ),
-                ],
               ],
             ),
           ),

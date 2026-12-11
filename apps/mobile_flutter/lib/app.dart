@@ -16,7 +16,6 @@ import 'features/auth/login_screen.dart';
 import 'features/auth/two_factor_screen.dart';
 import 'features/home/home_screen.dart';
 import 'features/parent/parent_shell.dart';
-import 'features/patronat/patronat_shell.dart';
 import 'features/platform/platform_shell.dart';
 import 'features/portal/portal_screen.dart';
 import 'features/portal/school_selection_screen.dart';
@@ -198,15 +197,6 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
         name: 'platform',
         pageBuilder: (_, GoRouterState state) =>
             HelmMotion.fadeSlidePage(const PlatformShell()),
-      ),
-      // ⭐ Espace PATRONAT — Academia Federis (miroir web /federis/*) :
-      //    shell dédié aux membres patronat (coordonnateur, secrétaire,
-      //    trésorier, organisateur, chargé de mission, secrétaire de saisie).
-      GoRoute(
-        path: '/federis',
-        name: 'federis',
-        pageBuilder: (_, GoRouterState state) =>
-            HelmMotion.fadeSlidePage(const PatronatShell()),
       ),
     ],
   );

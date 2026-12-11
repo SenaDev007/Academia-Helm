@@ -17234,3 +17234,51 @@ Stage Summary:
 - Endpoints prod vérifiés : /public/schools/list (liste), /tenants/:id/logo
   (logo 200 image/jpeg), /tenants/by-subdomain/:slug (couleurs tenant),
   /auth/login (401 JSON message français).
+
+---
+Task ID: 248-page-accueil-principale (mobile)
+Agent: main
+Date: 2026-12-12
+Task: Consigne direction — au lieu d'atterrir directement sur « Sélectionnez
+votre école » après le splash, l'application doit présenter une PAGE
+D'ACCUEIL PRINCIPALE professionnelle : images illustratives, avatars, design
+soigné, effets motion design. La page doit pouvoir s'adapter plus tard à
+l'école connectée (vitrine institutionnelle par tenant) ; pour l'instant,
+elle affiche les informations propres à Academia Helm, comme le site
+principal.
+
+Work Log:
+1. Nouveau écran lib/features/home/home_screen.dart :
+   - fond navy profond identique au launcher (continuité visuelle),
+     blobs or/bleu décoratifs ;
+   - en-tête logo + wordmark + badge « Officiel » ;
+   - héro « La plateforme de pilotage éducatif » + illustration flat vector
+     (image entière, flottement doux) ;
+   - CTA or « Sélectionner votre école » (→ /schools) + bouton secondaire
+     « Pré-inscription en ligne » (→ /pre-inscription) ;
+   - compteur LIVE « N établissements déjà inscrits sur la plateforme » —
+     donnée RÉELLE de l'annuaire public (même source que la page de
+     sélection ; 7 écoles à ce jour) avec pastille EN DIRECT — la page
+     évolue automatiquement avec les inscriptions ;
+   - grille des 4 portails (école, enseignant, parent/élève, public) —
+     MÊMES avatars que « Accéder à votre portail », appuis « spring » ;
+   - section fonctionnalités (Tableau de pilotage, Pédagogie, Vie scolaire,
+     Finance) + badge « Portail officiel sécurisé » ;
+   - motion design : entrées fondu-glissé en cascade (FadeSlideIn stagger),
+     PressableSpring sur les cartes, illustration flottante.
+2. ADAPTATION PAR ÉCOLE PRÊTE : la structure consomme des données « marque »
+   (nom, palette, compteur) qu'il suffira de brancher sur TenantBranding
+   pour transformer la vitrine en page institutionnelle de l'école
+   connectée, comme la page institutionnelle web.
+3. Routeur (app.dart) : nouvelle route publique /home ; redirection du
+   flux public → accueil après splash (accueil → sélection école → portail
+   → login) ; un utilisateur authentifié qui touche /home est renvoyé au
+   shell de son rôle (inchangé).
+4. Vérifications : scan_dart.py + dart_integrity_check.py — 206 fichiers
+   Dart OK. Version mobile 1.0.29+36 (APK à reconstruire).
+
+Stage Summary:
+- L'app présente désormais une vitrine Academia Helm professionnelle après
+  le splash (au lieu de sauter à la sélection d'école), avec données live
+  réelles, avatars de portails et motion design de marque, structure prête
+  pour la personnalisation par école connectée.

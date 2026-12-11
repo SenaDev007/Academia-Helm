@@ -14,6 +14,7 @@ import 'features/auth/forgot_password_screen.dart';
 import 'features/auth/google_otp_screen.dart';
 import 'features/auth/login_screen.dart';
 import 'features/auth/two_factor_screen.dart';
+import 'features/home/home_screen.dart';
 import 'features/parent/parent_shell.dart';
 import 'features/platform/platform_shell.dart';
 import 'features/portal/portal_screen.dart';
@@ -64,6 +65,7 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
 
       const Set<String> publicRoutes = <String>{
         '/',
+        '/home',
         '/schools',
         '/portal',
         '/login',
@@ -94,13 +96,14 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
         }
         // ⭐ FIX « spinner infini » : le splash (/) n'est qu'un écran
         //    transitoire. Dès que la session est résolue (absente ou expirée),
-        //    on laisse la place à la SÉLECTION DE L'ÉCOLE (étape 1 du flux
-        //    public, comme le web) : sélection de l'école → choix du portail
-        //    (école / enseignant / parent / public) → page de login. Avant,
-        //    « / » étant public, la redirection laissait l'utilisateur BLOQUÉ
-        //    sur le splash avec le spinner qui tournait sans fin.
-        if (loc == '/') return '/schools';
-        return publicRoutes.contains(loc) ? null : '/schools';
+        //    on laisse la place à la PAGE D'ACCUEIL PRINCIPALE (vitrine
+        //    Academia Helm, consigne direction 2026-12-11) : accueil →
+        //    sélection de l'école → choix du portail (école / enseignant /
+        //    parent / public) → page de login. Avant le 11/12, la redirection
+        //    allait directement à la sélection d'école ; désormais l'app
+        //    présente d'abord sa vitrine professionnelle.
+        if (loc == '/') return '/home';
+        return publicRoutes.contains(loc) ? null : '/home';
       }
       // Authentifié : les routes de session publique renvoient au shell du rôle.
       final String home = homeRouteForRole(
@@ -116,6 +119,12 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
         name: 'splash',
         pageBuilder: (_, GoRouterState state) =>
             HelmMotion.fadeSlidePage(const SplashScreen()),
+      ),
+      GoRoute(
+        path: '/home',
+        name: 'home',
+        pageBuilder: (_, GoRouterState state) =>
+            HelmMotion.fadeSlidePage(const HomeScreen()),
       ),
       GoRoute(
         path: '/schools',

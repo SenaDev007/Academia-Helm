@@ -368,3 +368,141 @@ class MiniActionButton extends StatelessWidget {
     );
   }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ⭐ 2026-12-11 — Groupe de présence UNIFORME [P][A][M][⚙] — miroir exact de
+// la colonne « Présence » web (GradingSheet) :
+//   · P = présent (émeraude) ; A = absent (rouge) ; M = malade (violet) ;
+//     ⚙ = « Détailler la présence par matière ».
+// Les 4 boutons ont la MÊME taille (34 px) et le même style — plus aucun
+// bouton tronqué / divisé en deux, le ⚙ est aussi visible que les autres.
+// ⭐ 2026-12-11 — Partagé par la Saisie des notes ET le Rattrapage : les deux
+// tableaux sont désormais STRICTEMENT identiques (même widget, même design).
+// ─────────────────────────────────────────────────────────────────────────────
+class ExamPresenceButtonGroup extends StatelessWidget {
+  const ExamPresenceButtonGroup({
+    super.key,
+    required this.status,
+    required this.locked,
+    required this.onPresent,
+    required this.onAbsent,
+    required this.onSick,
+    required this.onOpenPresence,
+    this.tooltipPresent = 'Présent (toutes matières)',
+    this.tooltipAbsent = 'Absent (toutes matières)',
+    this.tooltipSick = 'Malade (toutes matières)',
+    this.tooltipPresence = 'Détailler la présence par matière',
+  });
+
+  /// 'PRESENT' · 'ABSENT' · 'SICK' (malade)
+  final String status;
+  final bool locked;
+  final VoidCallback onPresent;
+  final VoidCallback onAbsent;
+  final VoidCallback onSick;
+  final VoidCallback onOpenPresence;
+  final String tooltipPresent;
+  final String tooltipAbsent;
+  final String tooltipSick;
+  final String tooltipPresence;
+
+  static const Color _emerald = Color(0xFF059669);
+  static const Color _red = Color(0xFFDC2626);
+  static const Color _violet = Color(0xFF7C3AED);
+
+  Widget _letterButton({
+    required String label,
+    required bool active,
+    required Color activeColor,
+    required String tooltip,
+    required VoidCallback? onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          width: 34,
+          height: 32,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? activeColor : const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: active ? activeColor : const Color(0xFFE2E8F0),
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: active ? Colors.white : HelmPalette.graphite500,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isAbsent = status == 'ABSENT';
+    final bool isSick = status == 'SICK';
+    final bool isPresent = status == 'PRESENT';
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        _letterButton(
+          label: 'P',
+          active: isPresent,
+          activeColor: _emerald,
+          tooltip: tooltipPresent,
+          onTap: locked ? null : onPresent,
+        ),
+        const SizedBox(width: 4),
+        _letterButton(
+          label: 'A',
+          active: isAbsent,
+          activeColor: _red,
+          tooltip: tooltipAbsent,
+          onTap: locked ? null : onAbsent,
+        ),
+        const SizedBox(width: 4),
+        _letterButton(
+          label: 'M',
+          active: isSick,
+          activeColor: _violet,
+          tooltip: tooltipSick,
+          onTap: locked ? null : onSick,
+        ),
+        const SizedBox(width: 4),
+        // ⚙ « Détailler la présence par matière » — MÊME taille que P/A/M,
+        // toujours visible (miroir du bouton Settings2 web).
+        Tooltip(
+          message: tooltipPresence,
+          child: InkWell(
+            onTap: onOpenPresence,
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              width: 34,
+              height: 32,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: const Icon(
+                Icons.tune,
+                size: 15,
+                color: HelmPalette.graphite700,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

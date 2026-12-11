@@ -602,7 +602,7 @@ class _HrCnssTabState extends ConsumerState<HrCnssTab> {
                       label: 'Déclarations',
                       value: '${_dash!.declarationsCount}',
                       sub: '${_dash!.pendingDeclarations} brouillon(s)',
-                      icon: Icons.landmark_outlined,
+                      icon: Icons.account_balance_outlined,
                       bg: const Color(0xFFFFF7ED),
                       fg: const Color(0xFF9A3412),
                     ),
@@ -926,7 +926,7 @@ class _HrCnssTabState extends ConsumerState<HrCnssTab> {
             else
               for (final HrTaxDeclRow d in _cnssQuarterly)
                 _TaxDeclTile(
-                  d,
+                  d: d,
                   amountLabel: 'Cotisation totale',
                   onPdf: () => _declPdf(d, 'Déclaration CNSS trimestrielle'),
                   onSubmit: () => _submitDecl(d),
@@ -1101,7 +1101,7 @@ class _HrCnssTabState extends ConsumerState<HrCnssTab> {
             else
               for (final HrTaxDeclRow d in _istDecls)
                 _IstDeclTile(
-                  d,
+                  d: d,
                   kind: kind,
                   onPdf: () => _declPdf(d, isVps ? 'Déclaration VPS (IST)' : 'Déclaration IRPP (IST)'),
                   onSubmit: () => _submitDecl(d),
@@ -1141,7 +1141,7 @@ class _HrCnssTabState extends ConsumerState<HrCnssTab> {
             else
               for (final HrTaxDeclRow d in _aibDecls)
                 _TaxDeclTile(
-                  d,
+                  d: d,
                   amountLabel: 'Montant AIB',
                   onPdf: () => _declPdf(d, 'Déclaration AIB'),
                   onSubmit: () => _submitDecl(d),
@@ -1232,12 +1232,12 @@ class _HrCnssTabState extends ConsumerState<HrCnssTab> {
                 message:
                     'Aucune déclaration fiscale — les déclarations IST/IRPP-VPS, CNSS '
                     'et AIB sont générées depuis la paie puis suivies ici.',
-                icon: Icons.landmark_outlined,
+                icon: Icons.account_balance_outlined,
               )
             else
               for (final HrTaxDeclRow d in _allDecls)
                 _TaxDeclTile(
-                  d,
+                  d: d,
                   amountLabel: 'Montant dû',
                   onPdf: () => _declPdf(d, 'Déclaration ${d.type}'),
                   onSubmit: () => _submitDecl(d),
@@ -1388,7 +1388,7 @@ class _CnssSubTabBar extends StatelessWidget {
     (id: 'vps', label: 'VPS', icon: Icons.bar_chart_outlined),
     (id: 'aib', label: 'AIB', icon: Icons.receipt_outlined),
     (id: 'financial', label: 'États financiers', icon: Icons.description_outlined),
-    (id: 'declarations', label: 'Toutes déclarations', icon: Icons.landmark_outlined),
+    (id: 'declarations', label: 'Toutes déclarations', icon: Icons.account_balance_outlined),
     (id: 'settings', label: 'Paramètres', icon: Icons.settings_outlined),
   ];
 
@@ -1603,7 +1603,7 @@ class _TaxDeclTile extends StatelessWidget {
                   color: HelmPalette.navySite.withValues(alpha: 0.07),
                   borderRadius: BorderRadius.circular(9),
                 ),
-                child: const Icon(Icons.landmark_outlined,
+                child: const Icon(Icons.account_balance_outlined,
                     size: 15, color: HelmPalette.navySite),
               ),
               const SizedBox(width: 9),

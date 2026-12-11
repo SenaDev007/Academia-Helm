@@ -408,8 +408,11 @@ class CanteenDashboard extends StatelessWidget {
               border: Border.all(color: HelmPalette.borderLight),
             ),
             child: Column(
-              children: s.alerts.take(5).map(
-                      ({String type, String title, String desc, String time}) =>
+              children: s.alerts.take(5).map<Widget>(
+                      // ⚠️ Paramètres typés nullable : les champs du record
+                      //    peuvent être nuls selon la réponse du backend.
+                      (({String? type, String? title, String? desc,
+                              String? time}) a) =>
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 6),
                         child: Row(
@@ -422,12 +425,12 @@ class CanteenDashboard extends StatelessWidget {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
-                                  Text(title,
+                                  Text(a.title ?? '',
                                       style: const TextStyle(fontSize: 12.5,
                                           fontWeight: FontWeight.w700,
                                           color: HelmPalette.graphite900)),
-                                  if (desc.isNotEmpty)
-                                    Text(desc,
+                                  if ((a.desc ?? '').isNotEmpty)
+                                    Text(a.desc ?? '',
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(fontSize: 11,

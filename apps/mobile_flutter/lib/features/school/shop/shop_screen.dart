@@ -375,31 +375,36 @@ class ShopDashboard extends StatelessWidget {
         if (s.recentOrders.isEmpty)
           const ShopEmptyState(message: 'Aucune vente récente.')
         else
-          ...s.recentOrders.take(6).map(
-                  ({String ref, String client, num amount, String status, String time}) =>
+          ...s.recentOrders.take(6).map<Widget>(
+                  // ⚠️ Paramètres typés nullable : les champs du record
+                  //    peuvent être nuls selon la réponse du backend.
+                  (({String? ref, String? client, num? amount, String? status,
+                          String? time}) a) =>
                   ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     title: Row(
                       children: <Widget>[
                         Expanded(
-                          child: Text(ref.isEmpty ? client : '$ref · $client',
+                          child: Text((a.ref ?? '').isEmpty
+                              ? (a.client ?? '')
+                              : '${a.ref ?? ''} · ${a.client ?? ''}',
                               style: const TextStyle(fontSize: 12.5,
                                   fontWeight: FontWeight.w700)),
                         ),
-                        Text(shopFcfa(amount),
+                        Text(shopFcfa(a.amount ?? 0),
                             style: const TextStyle(fontSize: 12.5,
                                 fontWeight: FontWeight.w800)),
                       ],
                     ),
-                    subtitle: Text(time,
+                    subtitle: Text(a.time ?? '',
                         style: const TextStyle(fontSize: 10.5,
                             color: HelmPalette.graphite500)),
                     trailing: Container(
                       width: 8, height: 8,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: status.toUpperCase() == 'PAID'
+                        color: (a.status ?? '').toUpperCase() == 'PAID'
                             ? const Color(0xFF059669)
                             : const Color(0xFFD97706),
                       ),

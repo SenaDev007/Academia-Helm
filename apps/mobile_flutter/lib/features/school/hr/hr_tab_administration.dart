@@ -1328,7 +1328,7 @@ class _HrAdministrationTabState extends ConsumerState<HrAdministrationTab> {
           FadeSlideIn(
             child: GradientButton(
               label: 'Affecter un enseignant',
-              icon: Icons.graduation_cap_outlined,
+              icon: Icons.school_outlined,
               height: 44,
               onPressed: _busy ? () {} : _openTeacherAssignSheet,
             ),
@@ -2960,7 +2960,7 @@ class _TeacherAssignSheetState extends State<_TeacherAssignSheet> {
       title: 'Affecter un enseignant',
       subtitle: 'Un enseignant ou un personnel administratif qui enseigne aussi',
       submitLabel: 'Affecter',
-      submitIcon: Icons.graduation_cap_outlined,
+      submitIcon: Icons.school_outlined,
       loading: _loading,
       onSubmit: _submit,
       children: <Widget>[

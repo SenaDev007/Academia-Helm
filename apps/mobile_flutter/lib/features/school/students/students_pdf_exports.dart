@@ -259,8 +259,8 @@ class StudentsPdfExports {
               pw.SizedBox(height: 10),
               pw.Text("Le Directeur de l'École $schoolName", style: _serifSmall),
               pw.SizedBox(height: 7),
-              pw.Text.rich(
-                pw.TextSpan(children: <pw.InlineSpan>[
+              pw.RichText(
+                text: pw.TextSpan(children: <pw.InlineSpan>[
                   pw.TextSpan(text: "Atteste que l'élève : ", style: _serifSmall),
                   pw.TextSpan(text: studentName, style: handName),
                 ]),
@@ -269,8 +269,8 @@ class StudentsPdfExports {
               pw.Text('Né(e) à : $birthPlace', style: _serifSmall),
               pw.Text('Le : $birthDate', style: _serifSmall),
               pw.SizedBox(height: 5),
-              pw.Text.rich(
-                pw.TextSpan(children: <pw.InlineSpan>[
+              pw.RichText(
+                text: pw.TextSpan(children: <pw.InlineSpan>[
                   pw.TextSpan(
                       text: 'Inscrit sous le N° Matricule : ', style: _serifSmall),
                   pw.TextSpan(text: mat, style: handBlue),
@@ -283,16 +283,16 @@ class StudentsPdfExports {
               ),
               pw.SizedBox(height: 5),
               pw.Text("a fréquenté l'École", style: _serifSmall),
-              pw.Text.rich(
-                pw.TextSpan(children: <pw.InlineSpan>[
+              pw.RichText(
+                text: pw.TextSpan(children: <pw.InlineSpan>[
                   pw.TextSpan(text: 'du : ', style: _serifSmall),
                   pw.TextSpan(text: firstEnrolled, style: handBlue),
                   pw.TextSpan(text: '    au : $today', style: _serifSmall),
                 ]),
               ),
               pw.SizedBox(height: 5),
-              pw.Text.rich(
-                pw.TextSpan(children: <pw.InlineSpan>[
+              pw.RichText(
+                text: pw.TextSpan(children: <pw.InlineSpan>[
                   pw.TextSpan(text: 'Élève du cours : ', style: _serifSmall),
                   pw.TextSpan(text: classe, style: handBlue),
                   pw.TextSpan(text: '    depuis le : ', style: _serifSmall),
@@ -342,7 +342,7 @@ class StudentsPdfExports {
                     ),
                   ),
                 ),
-                child: const pw.SizedBox(height: 1, width: double.infinity),
+                child: pw.SizedBox(height: 1, width: double.infinity),
               ),
               pw.Container(
                 margin: const pw.EdgeInsets.only(bottom: 8),
@@ -355,7 +355,7 @@ class StudentsPdfExports {
                     ),
                   ),
                 ),
-                child: const pw.SizedBox(height: 1, width: double.infinity),
+                child: pw.SizedBox(height: 1, width: double.infinity),
               ),
               pw.SizedBox(height: 6),
               // ── Date + directeur + signature + cachets DU NIVEAU ──

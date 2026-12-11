@@ -1416,7 +1416,7 @@ class _HrRecruitmentTabState extends ConsumerState<HrRecruitmentTab> {
                   ? _questionnaireResponses
                   : const <HrQuestionnaireResponse>[],
               onToggle: () => _toggleQuestionnaire(_questionnaires[i]),
-              onEdit: () => _openQuestionnaireEditor(questionnaire: _questionnaires[i]),
+              onEdit: () => _openQuestionnaireEditor(q: _questionnaires[i]),
               onPublish: () => _publishQuestionnaire(_questionnaires[i]),
               onDelete: () => _deleteQuestionnaire(_questionnaires[i]),
               onSend: () => _openSendQuestionnaire(_questionnaires[i]),
@@ -4236,7 +4236,9 @@ class _InterviewValidateSheetState extends State<_InterviewValidateSheet> {
   late String _result = widget.interview.result ?? 'RÉUSSI';
   late final TextEditingController _score =
       TextEditingController(text: '${widget.interview.score.toInt()}');
-  final TextEditingController _feedback = TextEditingController(
+  // ⭐ widget inaccessible dans un initialiseur de champ non-late : _feedback
+  // devient late final (même motif que _score ci-dessus).
+  late final TextEditingController _feedback = TextEditingController(
       text: widget.interview.feedback ?? '');
   bool _loading = false;
   String? _error;
@@ -4607,7 +4609,9 @@ class _QuestionnaireTile extends StatelessWidget {
 class _QuestionDraft {
   _QuestionDraft({
     required this.type,
-    required this.question,
+    // ⭐ pas de champ instance « question » : paramètre nommé simple,
+    // consommé par l'initialiseur (text = TextEditingController).
+    required String question,
     required this.options,
     required this.correct,
     required this.points,

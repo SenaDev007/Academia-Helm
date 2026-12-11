@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/api/api_client.dart';
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/models/models.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'connect_chat_view.dart';
@@ -575,7 +576,7 @@ class _ConnectCanauxSectionState extends ConsumerState<ConnectCanauxSection> {
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(10),
-                          border: const BorderSide(color: HelmPalette.borderLight),
+                          border: Border.all(color: HelmPalette.borderLight),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1221,7 +1222,7 @@ class _ConnectAppelsSectionState extends ConsumerState<ConnectAppelsSection> {
     final ({ConnectRepository repo, String myId, String? tenantId}) ctx =
         connectCtx(ref);
     final ConnectCall? newCall =
-        await repo.startCall(call.conversationId, ctx.myId, callType);
+        await ctx.repo.startCall(call.conversationId, ctx.myId, callType);
     if (!mounted) return;
     if (newCall == null) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -1550,6 +1551,13 @@ class _ConnectNotifsSectionState extends ConsumerState<ConnectNotifsSection> {
             enableMentions: true,
             enableFiles: true,
             enableInvitations: true);
+    // Libellé DND calculé hors interpolation imbriquée — apostrophe typographique.
+    // ⭐ Même rendu que la version web (date formatée AAAA-MM-JJ HH:MM).
+    final String? dndRaw = p.dndUntil?.substring(0, 16);
+    final String dndDate = dndRaw == null ? '' : dndRaw.replaceFirst('T', ' ');
+    final String dndLabel = dndRaw == null
+        ? 'Mode silencieux activé'
+        : 'Mode silencieux activé jusqu\u2019à $dndDate';
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
       children: <Widget>[
@@ -1582,7 +1590,7 @@ class _ConnectNotifsSectionState extends ConsumerState<ConnectNotifsSection> {
               const Icon(Icons.do_not_disturb_on, size: 18, color: HelmPalette.crimson500),
               const SizedBox(width: 8),
               Expanded(
-                child: Text('Mode silencieux activé${p.dndUntil != null ? " jusqu'à ${p.dndUntil!.substring(0, 16).replaceFirst('T', ' ')}" : ""}',
+                child: Text(dndLabel,
                     style: const TextStyle(fontSize: 12.5)),
               ),
               TextButton(
@@ -2096,7 +2104,7 @@ class _KpiCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
-        border: const BorderSide(color: HelmPalette.borderLight),
+        border: Border.all(color: HelmPalette.borderLight),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

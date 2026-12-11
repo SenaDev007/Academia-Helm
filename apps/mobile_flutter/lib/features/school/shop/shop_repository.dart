@@ -599,7 +599,9 @@ class ShopRepository {
   }
 
   Future<List<ShopCategory>> categories() async {
-    final List<Map<String, dynamic>> rows = _asMapList(await _get('$_base/categories'));
+    // ⚠️ `_get` exige 2 arguments positionnels ; '' → pas d'academicYearId.
+    final List<Map<String, dynamic>> rows =
+        _asMapList(await _get('$_base/categories', ''));
     return rows.map(ShopCategory.fromJson).toList();
   }
 
@@ -691,7 +693,9 @@ class ShopRepository {
   // ── Fournisseurs & bons de commande ──
 
   Future<List<ShopSupplier>> suppliers() async {
-    final List<Map<String, dynamic>> rows = _asMapList(await _get('$_base/suppliers'));
+    // ⚠️ `_get` exige 2 arguments positionnels ; '' → pas d'academicYearId.
+    final List<Map<String, dynamic>> rows =
+        _asMapList(await _get('$_base/suppliers', ''));
     return rows.map(ShopSupplier.fromJson).toList();
   }
 
@@ -734,7 +738,9 @@ class ShopRepository {
   // ── Paramètres ──
 
   Future<ShopSettings?> settings() async {
-    final dynamic data = await _get('$_base/settings');
+    // ⚠️ `_get` exige 2 arguments positionnels ; '' → pas d'academicYearId
+    // (les réglages shop sont globaux par établissement, comme le web).
+    final dynamic data = await _get('$_base/settings', '');
     if (data is Map<String, dynamic>) {
       final dynamic inner = data['data'] ?? data;
       if (inner is Map<String, dynamic>) return ShopSettings.fromJson(inner);

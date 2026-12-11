@@ -293,15 +293,15 @@ class PedagogyPdfExports {
         footer: (pw.Context ctx) => _footer(ctx),
         build: (pw.Context ctx) => <pw.Widget>[
           _titleBlock(className, evaluationTypeName, periodName, dateRange),
-          const pw.SizedBox(height: 8),
+          pw.SizedBox(height: 8),
           _notesTable(
               isMaternelle: isMaternelle,
               isSecondaire: isSecondaire,
               subjectNames: subjectNames,
               rows: rows),
-          const pw.SizedBox(height: 14),
+          pw.SizedBox(height: 14),
           _recapTable(recap),
-          const pw.SizedBox(height: 18),
+          pw.SizedBox(height: 18),
           _signatures(teacherName: teacherName, directorName: directorName),
         ],
       ));
@@ -400,7 +400,7 @@ class PedagogyPdfExports {
           'minimale fixée.',
           textAlign: pw.TextAlign.center,
           style: const pw.TextStyle(
-              color: PdfColors.grey, fontSize: 7, italic: true),
+              color: PdfColors.grey, fontSize: 7, fontStyle: pw.FontStyle.italic),
         ),
       ],
     );

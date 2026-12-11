@@ -335,7 +335,7 @@ Future<void> showNewGroupSheet(
                           participantIds: selected.toList(),
                           category: 'OTHER');
                       return conv != null;
-                    });
+                    }) ?? false;
                     if (ctx.mounted) Navigator.pop(ctx);
                     if (ok) {
                       onCreated();
@@ -1390,10 +1390,11 @@ Future<({List<int> bytes, String name, String mime})?> pickAttachment(
         source: ImageSource.gallery, imageQuality: 80, maxWidth: 1600);
     if (x == null) return null;
     final List<int> bytes = await x.readAsBytes();
+    final String? m = x.mimeType;
     return (
       bytes: bytes,
       name: x.name,
-      mime: x.mimeType.isNotEmpty ? x.mimeType : 'image/jpeg',
+      mime: (m != null && m.isNotEmpty) ? m : 'image/jpeg',
     );
   }
   final FilePickerResult? r = await FilePicker.platform.pickFiles(
@@ -1442,7 +1443,7 @@ Future<String?> showReactionPicker(BuildContext context, Offset anchor) async {
 
 Future<String?> showGifPicker(
     BuildContext context, ConnectRepository repo) async {
-  final TextEditingController q = TextEditingController('école');
+  final TextEditingController q = TextEditingController(text: 'école');
   List<String> gifs = <String>[];
   await showModalBottomSheet<void>(
     context: context,

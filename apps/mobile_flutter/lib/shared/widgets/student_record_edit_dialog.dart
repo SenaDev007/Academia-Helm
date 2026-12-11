@@ -588,7 +588,9 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
             value: _gender,
             onChanged: _saving
                 ? null
-                : (String? v) => setState(() => _gender = (v == 'M' || v == 'F') ? v : ''),
+                : (String? v) =>
+                    setState(() => _gender =
+                        (v == 'M' || v == 'F') ? (v ?? '') : ''),
             items: const <DropdownMenuItem<String>>[
               DropdownMenuItem<String>(value: '', child: Text('Non renseigné', style: TextStyle(fontSize: 12.5))),
               DropdownMenuItem<String>(value: 'M', child: Text('Masculin (M)', style: TextStyle(fontSize: 12.5))),

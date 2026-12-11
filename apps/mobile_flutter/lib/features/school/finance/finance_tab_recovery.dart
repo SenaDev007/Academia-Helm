@@ -1361,7 +1361,7 @@ class _FinanceRecoveryTabState extends ConsumerState<FinanceRecoveryTab> {
               classe: a.className,
               annee: a.academicYearId.isEmpty
                   ? '—'
-                  : _yearName(a.academicYearId),
+                  : _yearNameFor(a.academicYearId),
               due: a.totalDue,
               paid: a.totalPaid,
               balance: a.balanceDue,
@@ -1371,7 +1371,9 @@ class _FinanceRecoveryTabState extends ConsumerState<FinanceRecoveryTab> {
         .toList();
   }
 
-  String _yearName(String id) {
+  // ⭐ FIX : renommé `_yearName` → `_yearNameFor` — un champ d'état
+  // `String _yearName` existe déjà dans cette classe (conflit de déclaration).
+  String _yearNameFor(String id) {
     for (final RecoveryYearOpt y in _years) {
       if (y.id == id) return y.name;
     }

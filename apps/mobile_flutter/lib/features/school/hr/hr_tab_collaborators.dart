@@ -14,7 +14,7 @@ import '../../../shared/widgets/helm_widgets.dart';
 import 'hr_collaborators_api.dart';
 import 'hr_repository.dart';
 import 'hr_shared.dart';
-import 'hr_staff_list_pdf.dart' show buildHrStaffListPdf;
+import 'hr_staff_list_pdf.dart'; // seule exportation publique : buildHrStaffListPdf
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module RH — Onglet « Collaborateurs » (CollaboratorsWorkspace web).
@@ -688,7 +688,7 @@ class _HrCollaboratorsTabState extends ConsumerState<HrCollaboratorsTab> {
               FadeSlideIn(
                 delay: Duration(milliseconds: (i * 30) % 360),
                 child: _ContractTile(
-                  contracts[i],
+                  c: contracts[i],
                   onRenew: () => _renewCdd(contracts[i]),
                   onClose: () => _closeCdd(contracts[i]),
                   onRequalify: () => _requalify(contracts[i]),
@@ -722,11 +722,14 @@ class _HrCollaboratorsTabState extends ConsumerState<HrCollaboratorsTab> {
       ));
     }
     for (final HrEvaluationItem e in _evaluations) {
+      // ⭐ score (num?) : capture locale pour la promotion null-safe — un
+      // champ d'un autre objet n'est jamais promu.
+      final num? score = e.score;
       entries.add(HrHistoryEntry(
         type: 'evaluation',
         staffName: e.staffName ?? 'Collaborateur',
         action:
-            'Évaluation${e.score != null ? ' — score ${e.score.toStringAsFixed(0)}/100' : ''}',
+            'Évaluation${score != null ? ' — score ${score.toStringAsFixed(0)}/100' : ''}',
         dateISO: e.createdAt,
         details: e.comments,
       ));
@@ -2363,7 +2366,7 @@ class _OnboardingWizardSheetState extends State<_OnboardingWizardSheet> {
       submitLabel: _step == 7
           ? 'Finaliser l\u2019embauche'
           : (_step == 3 ? 'Continuer' : 'Suivant'),
-      submitIcon: _step == 7 ? Icons.celebrate_outlined : Icons.arrow_forward,
+      submitIcon: _step == 7 ? Icons.celebration_outlined : Icons.arrow_forward,
       loading: _busy,
       onSubmit: _busy ? () {} : _next,
       footerExtras: Row(
@@ -2582,8 +2585,10 @@ class _OnboardingWizardSheetState extends State<_OnboardingWizardSheet> {
                   ('CDI', 'CDI'),
                   ('CDD', 'CDD'),
                 ],
+          // ⭐ onChanged non nullable côté HrSelectField : no-op en mode
+          // prestation (une seule option, non modifiable).
           onChanged: isPrestation
-              ? null
+              ? (String? _) {}
               : (String? v) => setState(() => _contractType = v ?? 'CDI'),
         ),
         HrDateField(label: 'Date de début', controller: _cStart),
@@ -3377,7 +3382,7 @@ class _StaffDetailSheetState extends ConsumerState<_StaffDetailSheet> {
         else
           for (int i = 0; i < _documents.length; i++)
             _DocumentTile(
-              _documents[i],
+              doc: _documents[i],
               busy: _busy,
               onValidate: () => _validateDocument(_documents[i], true),
               onReject: () => _validateDocument(_documents[i], false),

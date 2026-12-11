@@ -13,6 +13,7 @@ import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../students/students_widgets.dart'; // ⭐ FIX : PillButton (PDF historique)
 import 'finance_excel_exports.dart';
 import 'finance_pdf_exports.dart';
 

@@ -75,6 +75,7 @@ const Color _kSlate400 = Color(0xFF94A3B8);
 const Color _kSlate500 = Color(0xFF64748B);
 const Color _kSlate600 = Color(0xFF475569);
 const Color _kSlate700 = Color(0xFF334155);
+const Color _kSlate800 = Color(0xFF1E293B);
 const Color _kSlate900 = Color(0xFF0F172A);
 const Color _kBlue500 = Color(0xFF3B82F6);
 const Color _kEmerald500 = Color(0xFF10B981);
@@ -539,10 +540,14 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
     });
   }
 
-  void _toast(String message, {bool error = false}) {
+  // ⭐ FIX : paramètre nommé `detail` ajouté (miroir de _toast dans
+  // finance_tab_treasury.dart) — les call sites l'utilisaient sans le déclarer.
+  void _toast(String message, {String? detail, bool error = false}) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(message),
+        content: Text(
+          detail == null || detail.isEmpty ? message : '$message — $detail',
+        ),
         backgroundColor: error ? const Color(0xFFDC2626) : HelmPalette.navySite,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -3035,7 +3040,7 @@ class _ExpenseSheetState extends State<_ExpenseSheet> {
           ? widget.editing!.categoryId
           : null;
   late DateTime? _date = _parseDate(
-      widget.editing?.expenseDate ?? widget.editing?.date);
+      widget.editing?.expenseDate ?? widget.editing?.date ?? '');
   bool _submitting = false;
   String? _fieldError;
 
@@ -3806,6 +3811,18 @@ String _fmtDate(DateTime d) =>
 // ── Numérique sans « .0 » traînant (préremplissage des sheets) ──────────
 String _numText(num v) =>
     v == v.roundToDouble() ? v.toInt().toString() : '$v';
+
+// ── Parsing numérique tolérant (copie exacte de finance_tab_aggregation.dart,
+//    les symboles privés ne sont pas partageables entre fichiers) ───────────
+num _num(dynamic v, [num def = 0]) {
+  if (v is num) return v;
+  if (v is String) {
+    final num? parsed =
+        num.tryParse(v.replaceAll(' ', '').replaceAll(',', '.'));
+    if (parsed != null) return parsed;
+  }
+  return def;
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Sélecteur de date FR (remplace <input type="date"> du web) — calendrier

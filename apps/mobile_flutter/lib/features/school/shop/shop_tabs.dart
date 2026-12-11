@@ -530,7 +530,7 @@ class _ProductRow extends StatelessWidget {
         children: <Widget>[
           Text('$index',
               style: const TextStyle(fontSize: 11,
-                  color: HelmPalette.graphite500, width: 1)),
+                  color: HelmPalette.graphite500, height: 1)),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -714,8 +714,11 @@ Future<void> showShopProductSheet(
                               }
                               return;
                             }
-                            final String mime = x.mimeType.isNotEmpty
-                                ? x.mimeType : 'image/jpeg';
+                            // ⚠️ XFile.mimeType est nullable — fallback
+                            //    image/jpeg (même logique que connect_dialogs).
+                            final String? m = x.mimeType;
+                            final String mime =
+                                (m != null && m.isNotEmpty) ? m : 'image/jpeg';
                             setS(() => imageBase64 =
                                 'data:$mime;base64,'
                                 '${_b64encode(bytes)}');

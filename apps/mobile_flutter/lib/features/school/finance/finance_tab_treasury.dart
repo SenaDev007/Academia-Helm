@@ -39,6 +39,18 @@ import 'finance_pdf_exports.dart';
 final NumberFormat _nf = NumberFormat.decimalPattern('fr');
 String _money(num? v) => '${_nf.format(v ?? 0)} F CFA';
 
+// ── Parsing numérique tolérant (copie exacte de finance_tab_aggregation.dart,
+//    les symboles privés ne sont pas partageables entre fichiers) ───────────
+num _num(dynamic v, [num def = 0]) {
+  if (v is num) return v;
+  if (v is String) {
+    final num? parsed =
+        num.tryParse(v.replaceAll(' ', '').replaceAll(',', '.'));
+    if (parsed != null) return parsed;
+  }
+  return def;
+}
+
 // ── Couleurs Tailwind de la page web recopiées ──────────────────────────────
 const Color _kIndigo600 = Color(0xFF4F46E5);
 const Color _kIndigo50 = Color(0xFFEEF2FF);

@@ -765,7 +765,10 @@ class CanteenRepository {
   // ── Régimes & allergies (parité CanteenDiets.tsx) ──
 
   Future<List<CanteenDiet>> diets() async {
-    final List<Map<String, dynamic>> rows = _asMapList(await _get('$_base/diets'));
+    // ⚠️ `_get` exige 2 arguments positionnels ; '' → pas d'academicYearId
+    // (l'API canteen/diets est appelée sans filtre d'année, parité web).
+    final List<Map<String, dynamic>> rows =
+        _asMapList(await _get('$_base/diets', ''));
     return rows.map(CanteenDiet.fromJson).toList();
   }
 
@@ -793,7 +796,9 @@ class CanteenRepository {
   // ── Stocks (parité CanteenStocks.tsx) ──
 
   Future<List<CanteenStock>> stocks() async {
-    final List<Map<String, dynamic>> rows = _asMapList(await _get('$_base/stocks'));
+    // ⚠️ `_get` exige 2 arguments positionnels ; '' → pas d'academicYearId.
+    final List<Map<String, dynamic>> rows =
+        _asMapList(await _get('$_base/stocks', ''));
     return rows.map(CanteenStock.fromJson).toList();
   }
 
@@ -811,8 +816,9 @@ class CanteenRepository {
   // ── Fournisseurs (parité CanteenSuppliers.tsx) ──
 
   Future<List<CanteenSupplier>> suppliers() async {
+    // ⚠️ `_get` exige 2 arguments positionnels ; '' → pas d'academicYearId.
     final List<Map<String, dynamic>> rows =
-        _asMapList(await _get('$_base/suppliers'));
+        _asMapList(await _get('$_base/suppliers', ''));
     return rows.map(CanteenSupplier.fromJson).toList();
   }
 
@@ -851,7 +857,9 @@ class CanteenRepository {
   // ── Paramètres (parité CanteenSettings.tsx) ──
 
   Future<CanteenSettings?> settings() async {
-    final dynamic data = await _get('$_base/settings');
+    // ⚠️ `_get` exige 2 arguments positionnels ; '' → pas d'academicYearId
+    // (les réglages canteen sont globaux par établissement, comme le web).
+    final dynamic data = await _get('$_base/settings', '');
     if (data is Map<String, dynamic>) {
       final dynamic inner = data['data'] ?? data;
       if (inner is Map<String, dynamic>) return CanteenSettings.fromJson(inner);

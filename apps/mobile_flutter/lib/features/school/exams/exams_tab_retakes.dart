@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/presence_by_subject_dialog.dart';
+import '../../../shared/widgets/student_record_edit_dialog.dart';
 import 'exams_repository.dart';
 import 'exams_shared.dart';
 
@@ -15,11 +17,16 @@ import 'exams_shared.dart';
 //   1. Sélecteurs Classe → Période → Évaluation
 //   2. Fiche de rattrapage : SEULS les élèves marqués ABSENT/SICK en session
 //      normale (éligibilité serveur GET /institutional-exams/retakes/…)
-//   3. Saisie ADAPTÉE AU NIVEAU :
+//   3. ⭐ TABLEAU STRICTEMENT IDENTIQUE à la Saisie des notes — même ligne :
+//      identité (nom + crayon « Corriger la fiche » + matricule), champ note
+//      /barème, groupe de présence UNIFORME [P][A][M][⚙] (widget partagé
+//      ExamPresenceButtonGroup) et bannières pleine largeur « MALADE » /
+//      « ABSENT ». Saisie adaptée au niveau (2e ligne uniquement quand le
+//      barème diffère) :
 //        · Maternelle  : TS / S / PS (qualitatif)
 //        · Primaire    : CM (/18) + CP (/2) — CP éditable si CM ≥ 10
 //        · Secondaire  : note /maxScore (1er cycle 6e→3e, 2nd cycle 2nde→Tle)
-//      Piste anglophone : Nursery/Primary → mêmes barèmes EN.
+//      Piste anglophone : Nursery/Primary → saisie numérique EN.
 //   4. VALIDATION ENSEIGNANTE DIRECTE — AUCUNE demande de déverrouillage :
 //      « Valider le rattrapage » reporte la note dans le Grade ORIGINAL
 //      (registre des notes / bulletins / récap mis à jour AUTOMATIQUEMENT)
@@ -287,19 +294,117 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
         score: cur.score, cm: cur.cm, cp: cur.cp, qualitative: code, absent: null));
   }
 
-  /// Bascule A/M — l'élève est encore absent/malade AU rattrapage : le Grade
-  /// original reste en absence (trace conservée). Re-cliquer remet à vide.
-  void _toggleRetakeAbsent(RetakeRow row, String type) {
-    final RetakeEdit cur = _editFor(row);
-    final String? next = cur.absent == type ? null : type;
-    setState(() => _edits[row.studentId] = RetakeEdit(
-        score: next != null ? null : cur.score,
-        cm: next != null ? null : cur.cm,
-        cp: next != null ? null : cur.cp,
-        qualitative: next != null ? null : cur.qualitative,
-        absent: next));
-    final TextEditingController? ctrl = _scoreCtrls[row.studentId];
-    if (ctrl != null && next != null && ctrl.text.isNotEmpty) ctrl.clear();
+  /// Statut de présence AU rattrapage — miroir exact de _statusOf de la
+  /// saisie des notes : 'PRESENT' · 'ABSENT' · 'SICK' (malade). PRESENT =
+  /// l'élève a passé (ou n'a pas encore passé) le rattrapage ; ABSENT/SICK =
+  /// encore absent/malade au rattrapage (le Grade original reste en absence).
+  String _statusOf(RetakeRow row) {
+    final RetakeEdit? edit = _edits[row.studentId];
+    if (edit != null) {
+      if (edit.absent != null) return edit.absent == 'SICK' ? 'SICK' : 'ABSENT';
+      return 'PRESENT';
+    }
+    if (row.retakeAbsent) {
+      return row.retakeAbsenceType == 'SICK' ? 'SICK' : 'ABSENT';
+    }
+    return 'PRESENT';
+  }
+
+  /// ⭐ Bascule du statut AU rattrapage — miroir exact de _toggleStatus de la
+  /// saisie des notes : re-cliquer le même statut remet à Présent (A/M = encore
+  /// absent/malade au rattrapage). En passant absent/malade, la saisie en cours
+  /// est vidée ; au retour à Présent, les valeurs ENREGISTRÉES sont restaurées.
+  void _toggleRetakeAbsent(RetakeRow row, String target) {
+    final bool backToPresent = _statusOf(row) == target;
+    final RetakeEdit base = _baseEdit(row);
+    setState(() {
+      _edits[row.studentId] = backToPresent
+          ? RetakeEdit(
+              score: base.score,
+              cm: base.cm,
+              cp: base.cp,
+              qualitative: base.qualitative,
+              absent: null)
+          : RetakeEdit(score: null, cm: null, cp: null, qualitative: null, absent: target);
+    });
+    // Synchronise les champs de saisie (démontés quand absent/malade, remontés
+    // sinon) : vidage à l'absence/maladie, réaffichage des valeurs restaurées
+    // au retour — évite d'afficher une ancienne frappe non persistée.
+    final RetakeEdit e = _edits[row.studentId]!;
+    _syncCtrl(_scoreCtrls[row.studentId], e.score);
+    _syncCtrl(_cmCtrls[row.studentId], e.cm);
+    _syncCtrl(_cpCtrls[row.studentId], e.cp);
+  }
+
+  void _syncCtrl(TextEditingController? ctrl, num? v) {
+    if (ctrl == null) return;
+    final String text =
+        v == null ? '' : (v % 1 == 0 ? v.toInt().toString() : '$v');
+    if (ctrl.text != text) ctrl.text = text;
+  }
+
+  /// ⭐ Bouton P du groupe [P][A][M][⚙] — « présent au rattrapage » : remet
+  /// l'élève à Présent, restaure la saisie (miroir _markPresent saisie notes).
+  void _markRetakePresent(RetakeRow row) {
+    final String current = _statusOf(row);
+    if (current == 'PRESENT') return;
+    _toggleRetakeAbsent(row, current); // re-cliquer le statut courant → Présent
+  }
+
+  /// ⭐ Bouton ⚙ « Détailler la présence » (miroir de la saisie des notes /
+  /// PresenceModal web) : même dialogue paysage, appliqué au statut de CET
+  /// élève AU rattrapage (la « matière » = l'évaluation rattrapée).
+  Future<void> _openPresenceBySubject(RetakeRow row) async {
+    final String status = _statusOf(row);
+    final String subjectId = _selectedEval?.id ?? row.studentId;
+    final String subjectName =
+        (_selectedEval?.subjectName?.trim().isNotEmpty ?? false)
+            ? _selectedEval!.subjectName!
+            : 'Évaluation';
+    await showPresenceBySubjectDialog(
+      context,
+      studentName: row.studentName,
+      readOnly: !_canEdit,
+      subjects: <PresenceSubject>[
+        PresenceSubject(id: subjectId, name: subjectName, status: status),
+      ],
+      onSet: (String _, String newStatus) {
+        final String current = _statusOf(row);
+        if (newStatus == 'PRESENT') {
+          if (current != 'PRESENT') _toggleRetakeAbsent(row, current);
+        } else if (current != newStatus) {
+          _toggleRetakeAbsent(row, newStatus);
+        }
+      },
+    );
+  }
+
+  /// ⭐ Modal paysage « Corriger la fiche élève » (miroir de la saisie des
+  /// notes / StudentNameEditModal web) : erreur de nom/prénom repérée PENDANT
+  /// la saisie du rattrapage → correction immédiate (nom, sexe, téléphone
+  /// parent), persistée en base et propagée partout.
+  Future<void> _editStudentRecord(RetakeRow row) async {
+    final StudentRecordEditResult? result = await showStudentRecordEditDialog(
+      context,
+      ref: ref,
+      studentId: row.studentId,
+      studentName: row.studentName,
+      matricule: row.matricule,
+    );
+    if (result == null) return;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(
+          'Fiche de l\u2019élève mise à jour — effectif partout'
+          '${result.savedPhones > 0 ? ' · ${result.savedPhones} téléphone(s) parent enregistré(s)' : ''}'
+          '${result.createdGuardian ? ' · 1 parent ajouté' : ''}.'),
+      backgroundColor: HelmPalette.emeraldDeep,
+      behavior: SnackBarBehavior.floating,
+      duration: const Duration(seconds: 3),
+    ));
+    // Le nom est recalculé côté serveur — recharge la fiche pour afficher
+    // « NOM Prénom » à jour (parité web onSaved).
+    await _loadSheet();
   }
 
   RetakeEdit _baseEdit(RetakeRow row) => RetakeEdit(
@@ -751,29 +856,37 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
       );
     }
 
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-      itemCount: rows.length,
-      itemBuilder: (BuildContext ctx, int index) {
-        final RetakeRow row = rows[index];
-        return _RetakeInputRow(
-          row: row,
-          isMaternelle: _isMaternelle,
-          useCmCp: _useCmCp,
-          maxScore: maxScore,
-          readOnly: !_canEdit,
-          edit: _edits[row.studentId] ??
-              _baseEdit(row),
-          scoreCtrl: _scoreCtrls[row.studentId]!,
-          cmCtrl: _cmCtrls[row.studentId]!,
-          cpCtrl: _cpCtrls[row.studentId]!,
-          onScore: (String v) => _editScore(row, v),
-          onCm: (String v) => _editCm(row, v),
-          onCp: (String v) => _editCp(row, v),
-          onQualitative: (String code) => _setQualitative(row, code),
-          onToggleAbsent: (String type) => _toggleRetakeAbsent(row, type),
-        );
-      },
+    return RefreshIndicator(
+      onRefresh: _loadSheet,
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+        itemCount: rows.length,
+        itemBuilder: (BuildContext ctx, int index) {
+          final RetakeRow row = rows[index];
+          return _RetakeInputRow(
+            row: row,
+            isMaternelle: _isMaternelle,
+            useCmCp: _useCmCp,
+            maxScore: maxScore,
+            readOnly: !_canEdit,
+            changed: _edits.containsKey(row.studentId),
+            edit: _edits[row.studentId] ?? _baseEdit(row),
+            status: _statusOf(row),
+            scoreCtrl: _scoreCtrls[row.studentId]!,
+            cmCtrl: _cmCtrls[row.studentId]!,
+            cpCtrl: _cpCtrls[row.studentId]!,
+            onScore: (String v) => _editScore(row, v),
+            onCm: (String v) => _editCm(row, v),
+            onCp: (String v) => _editCp(row, v),
+            onQualitative: (String code) => _setQualitative(row, code),
+            onPresent: () => _markRetakePresent(row),
+            onToggleAbsent: () => _toggleRetakeAbsent(row, 'ABSENT'),
+            onToggleSick: () => _toggleRetakeAbsent(row, 'SICK'),
+            onOpenPresence: () => _openPresenceBySubject(row),
+            onEditRecord: () => _editStudentRecord(row),
+          );
+        },
+      ),
     );
   }
 }
@@ -797,34 +910,32 @@ class RetakeEdit {
   });
 }
 
-/// Ligne d'un élève éligible dans la fiche de rattrapage — adaptation niveau :
-/// maternelle TS/S/PS · primaire CM/CP · secondaire note /maxScore · mini
-/// boutons A/M pour « encore absent/malade au rattrapage » (miroir web).
+// ─────────────────────────────────────────────────────────────────────────────
+// Rangée de rattrapage — ⭐ MIROIR EXACT de la rangée de saisie des notes
+// (_GradeInputRow, exams_tab_grades.dart) :
+//   · même conteneur (padding, rayon, teintes bleue « modifié » / violette
+//     « malade » / rose « absent »),
+//   · même bloc identité : nom + crayon « Corriger la fiche élève » +
+//     matricule (complété du motif d'éligibilité « Malade (session) » /
+//     « Absent (session) »),
+//   · même champ note /barème (secondaire + primaire piste EN),
+//   · même groupe de présence UNIFORME [P][A][M][⚙] (widget partagé
+//     ExamPresenceButtonGroup),
+//   · même bandeau pleine largeur « MALADE » (violet) / « ABSENT » (rouge)
+//     quand l'élève est encore absent/malade AU rattrapage.
+// Adaptation niveau (2e ligne, uniquement quand le barème diffère) :
+// maternelle TS/S/PS · primaire piste FR CM /18 + CP /2 + TOTAL.
+// ─────────────────────────────────────────────────────────────────────────────
 class _RetakeInputRow extends StatelessWidget {
-  final RetakeRow row;
-  final bool isMaternelle;
-  /// ⭐ 2026-12-12 — CM /18 + CP /2 + TOTAL : PRIMAIRE piste FR uniquement
-  /// (niveau codé 'PRIMAIRE' — 'PRIMARY' = piste EN → saisie numérique).
-  final bool useCmCp;
-  final num maxScore;
-  final bool readOnly;
-  final RetakeEdit edit;
-  final TextEditingController scoreCtrl;
-  final TextEditingController cmCtrl;
-  final TextEditingController cpCtrl;
-  final ValueChanged<String> onScore;
-  final ValueChanged<String> onCm;
-  final ValueChanged<String> onCp;
-  final ValueChanged<String> onQualitative;
-  final ValueChanged<String> onToggleAbsent;
-
   const _RetakeInputRow({
     required this.row,
     required this.isMaternelle,
     required this.useCmCp,
     required this.maxScore,
     required this.readOnly,
+    required this.changed,
     required this.edit,
+    required this.status,
     required this.scoreCtrl,
     required this.cmCtrl,
     required this.cpCtrl,
@@ -832,8 +943,44 @@ class _RetakeInputRow extends StatelessWidget {
     required this.onCm,
     required this.onCp,
     required this.onQualitative,
+    required this.onPresent,
     required this.onToggleAbsent,
+    required this.onToggleSick,
+    required this.onOpenPresence,
+    required this.onEditRecord,
   });
+
+  final RetakeRow row;
+  /// ⭐ 2026-12-12 — CM /18 + CP /2 + TOTAL : PRIMAIRE piste FR uniquement
+  /// (niveau codé 'PRIMAIRE' — 'PRIMARY' = piste EN → saisie numérique).
+  final bool isMaternelle;
+  final bool useCmCp;
+  final num maxScore;
+  final bool readOnly;
+  final bool changed;
+  final RetakeEdit edit;
+  /// 'PRESENT' · 'ABSENT' · 'SICK' (encore absent/malade au rattrapage)
+  final String status;
+  final TextEditingController scoreCtrl;
+  final TextEditingController cmCtrl;
+  final TextEditingController cpCtrl;
+  final ValueChanged<String> onScore;
+  final ValueChanged<String> onCm;
+  final ValueChanged<String> onCp;
+  final ValueChanged<String> onQualitative;
+  final VoidCallback onPresent;
+  final VoidCallback onToggleAbsent;
+  final VoidCallback onToggleSick;
+  final VoidCallback onOpenPresence;
+  final VoidCallback onEditRecord;
+
+  bool get _isAbsent => status == 'ABSENT';
+  bool get _isSick => status == 'SICK';
+  bool get _isAway => _isAbsent || _isSick;
+
+  /// Secondaire (+ primaire piste EN) : champ note /max EN LIGNE — exactement
+  /// le même rendu que la saisie des notes.
+  bool get _useScoreField => !isMaternelle && !useCmCp;
 
   static const List<(String, String, Color)> _qualCodes = <(String, String, Color)>[
     ('TS', 'Très satisfaisant', Color(0xFF059669)),
@@ -841,190 +988,269 @@ class _RetakeInputRow extends StatelessWidget {
     ('PS', 'Peu satisfaisant', Color(0xFFF59E0B)),
   ];
 
+  static String _fmt(num? v) =>
+      v == null ? '' : (v % 1 == 0 ? v.toInt().toString() : '$v');
+
+  /// Ligne secondaire d'identité : matricule + motif d'éligibilité en session
+  /// normale (« Malade (session) » / « Absent (session) »).
+  String get _identityLine {
+    final String session =
+        row.absenceType == 'SICK' ? 'Malade (session)' : 'Absent (session)';
+    final String mat = row.matricule ?? '';
+    return mat.isNotEmpty ? '$mat · $session' : session;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final bool absentNow = edit.absent != null;
-    final bool disabled = readOnly || absentNow;
-    final bool originalSick = row.absenceType == 'SICK';
-
+    // Valeur affichée initialisée UNE FOIS (contrôleur vivant dans l'état
+    // parent) — jamais réécrite pendant la saisie pour ne pas écraser ce que
+    // l'utilisateur tape ; la valeur clampée est fixée à l'enregistrement
+    // (miroir exact de la saisie des notes).
+    if (!_isAway) {
+      if (_useScoreField && scoreCtrl.text.isEmpty) {
+        scoreCtrl.text = _fmt(edit.score);
+      }
+      if (useCmCp) {
+        if (cmCtrl.text.isEmpty) cmCtrl.text = _fmt(edit.cm);
+        if (cpCtrl.text.isEmpty) cpCtrl.text = _fmt(edit.cp);
+      }
+    }
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: absentNow
-            ? (edit.absent == 'SICK' ? const Color(0xFFF5F3FF) : const Color(0xFFFFF1F2))
-            : Colors.white,
+        color: changed
+            ? const Color(0xFFEFF6FF) // blue-50 — modifié
+            : _isSick
+                ? const Color(0xFFF5F3FF) // violet-50 — malade
+                : _isAbsent
+                    ? const Color(0xFFFFF1F2) // rose-50 — absent
+                    : Colors.white,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-            color: absentNow
-                ? (edit.absent == 'SICK' ? const Color(0xFFDDD6FE) : const Color(0xFFFECACA))
-                : HelmPalette.borderLight),
+          color: changed
+              ? HelmPalette.blue500.withValues(alpha: 0.5)
+              : _isSick
+                  ? const Color(0xFFDDD6FE)
+                  : _isAbsent
+                      ? const Color(0xFFFECDD3)
+                      : HelmPalette.borderLight,
+        ),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          // ── Identité + absence d'origine ──
           Row(
             children: <Widget>[
               Expanded(
-                child: Text(
-                  row.studentName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 12.5, fontWeight: FontWeight.w800, color: HelmPalette.navy900),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            row.studentName,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: _isAway ? HelmPalette.graphite500 : HelmPalette.graphite900,
+                              decoration: _isAway ? TextDecoration.lineThrough : null,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        // ⭐ Crayon « Corriger la fiche élève » (miroir saisie
+                        //    des notes) : corrige une erreur de nom/prénom
+                        //    repérée pendant la saisie du rattrapage.
+                        Tooltip(
+                          message: 'Corriger la fiche (nom, sexe, téléphone parent)',
+                          child: InkWell(
+                            onTap: onEditRecord,
+                            borderRadius: BorderRadius.circular(HelmRadius.chip),
+                            child: const Padding(
+                              padding: EdgeInsets.all(3),
+                              child: Icon(Icons.edit_outlined,
+                                  size: 13, color: HelmPalette.graphite500),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      _identityLine,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 9.5, color: HelmPalette.graphite500),
+                    ),
+                  ],
                 ),
               ),
-              if (row.matricule != null && row.matricule!.isNotEmpty)
-                Text(
-                  row.matricule!,
-                  style: const TextStyle(
-                      fontSize: 10, fontWeight: FontWeight.w600, color: HelmPalette.graphite500),
-                ),
               const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: originalSick ? const Color(0xFFEDE9FE) : const Color(0xFFFFE4E6),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  originalSick ? 'MALADE (session)' : 'ABSENT (session)',
-                  style: TextStyle(
-                    fontSize: 8.5,
-                    fontWeight: FontWeight.w800,
-                    color: originalSick ? const Color(0xFF6D28D9) : const Color(0xFF9F1239),
+              if (!_isAway && _useScoreField) ...<Widget>[
+                // ⭐ Champ note /barème — IDENTIQUE à la saisie des notes.
+                SizedBox(
+                  width: 76,
+                  child: TextField(
+                    controller: scoreCtrl,
+                    enabled: !readOnly,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: false),
+                    inputFormatters: <TextInputFormatter>[
+                      FilteringTextInputFormatter.allow(RegExp(r'^\d{0,3}[.,]?\d{0,2}')),
+                    ],
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: HelmPalette.navy900,
+                    ),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: '--',
+                      suffixText: '/${maxScore % 1 == 0 ? maxScore.toInt() : maxScore}',
+                      suffixStyle: const TextStyle(fontSize: 9, color: HelmPalette.graphite500),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+                    ),
+                    onChanged: onScore,
                   ),
                 ),
-              ),
-              if (row.status == 'VALIDATED') ...<Widget>[
-                const SizedBox(width: 6),
-                const Icon(Icons.lock_outline, size: 12, color: Color(0xFFB91C1C)),
+                const SizedBox(width: 8),
               ],
+              // ⭐ Groupe de présence UNIFORME [P][A][M][⚙] — LE MÊME widget
+              //    que la saisie des notes (ExamPresenceButtonGroup partagé).
+              ExamPresenceButtonGroup(
+                status: status,
+                locked: readOnly,
+                tooltipPresent: 'Présent au rattrapage',
+                tooltipAbsent: 'Absent au rattrapage',
+                tooltipSick: 'Malade au rattrapage',
+                tooltipPresence: 'Détailler la présence au rattrapage',
+                onPresent: onPresent,
+                onAbsent: onToggleAbsent,
+                onSick: onToggleSick,
+                onOpenPresence: onOpenPresence,
+              ),
             ],
           ),
-          const SizedBox(height: 8),
-
-          // ── Saisie adaptée au niveau + A/M ──
-          Row(
-            children: <Widget>[
-              if (absentNow) ...<Widget>[
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: edit.absent == 'SICK' ? const Color(0xFF7C3AED) : const Color(0xFFDC2626),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    edit.absent == 'SICK' ? 'MALADE AU RATTRAPAGE' : 'ABSENT AU RATTRAPAGE',
-                    style: const TextStyle(
-                        fontSize: 9, fontWeight: FontWeight.w800, color: Colors.white),
-                  ),
-                ),
-              ] else if (isMaternelle) ...<Widget>[
-                // ⭐ Maternelle : TS / S / PS (qualitatif — miroir web)
-                for (final (String, String, Color) q in _qualCodes) ...<Widget>[
-                  _QualButton(
-                    code: q.$1,
-                    tooltip: q.$2,
-                    color: q.$3,
-                    active: edit.qualitative == q.$1,
-                    disabled: disabled,
-                    onTap: () => onQualitative(q.$1),
+          // ── Saisie adaptée au niveau — 2e ligne, uniquement quand le barème
+          //    diffère (maternelle TS/S/PS · primaire piste FR CM/CP/TOTAL).
+          //    Mêmes styles de champ/bouton que la saisie des notes.
+          if (!_isAway && !_useScoreField) ...<Widget>[
+            const SizedBox(height: 8),
+            Row(
+              children: <Widget>[
+                if (isMaternelle)
+                  // ⭐ Maternelle : TS / S / PS (qualitatif — miroir web)
+                  for (final (String, String, Color) q in _qualCodes) ...<Widget>[
+                    _QualButton(
+                      code: q.$1,
+                      tooltip: q.$2,
+                      color: q.$3,
+                      active: edit.qualitative == q.$1,
+                      disabled: readOnly,
+                      onTap: () => onQualitative(q.$1),
+                    ),
+                    const SizedBox(width: 4),
+                  ]
+                else ...<Widget>[
+                  // ⭐ Primaire piste FR : CM /18 + CP /2 + TOTAL calculé
+                  //    (obligatoires, miroir web RetakeSheet) — CP éditable
+                  //    si CM ≥ 10 (miroir web).
+                  _scoreField(
+                    controller: cmCtrl,
+                    enabled: !readOnly,
+                    max: 18,
+                    label: 'CM',
+                    onChanged: onCm,
                   ),
                   const SizedBox(width: 6),
-                ],
-              ] else if (useCmCp) ...<Widget>[
-                // ⭐ 2026-12-12 — Primaire piste FR : colonnes CM /18 + CP /2
-                //    + TOTAL calculé (obligatoires, miroir web RetakeSheet).
-                //    CP éditable si CM ≥ 10 (miroir web).
-                _scoreField(
-                  controller: cmCtrl,
-                  enabled: !disabled,
-                  max: 18,
-                  label: 'CM',
-                  onChanged: onCm,
-                ),
-                const SizedBox(width: 6),
-                _scoreField(
-                  controller: cpCtrl,
-                  enabled: !disabled && ((edit.cm ?? row.cm ?? 0) >= 10),
-                  max: 2,
-                  label: 'CP',
-                  onChanged: onCp,
-                ),
-                const SizedBox(width: 6),
-                // ⭐ TOTAL = CM + CP — bleu gras (jamais de total seul).
-                Container(
-                  width: 52,
-                  height: 32,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: (edit.cm != null || edit.cp != null ||
-                            row.cm != null || row.cp != null)
-                        ? const Color(0xFF1D4ED8)
-                        : const Color(0xFFF3F4F6),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: HelmPalette.borderLight),
+                  _scoreField(
+                    controller: cpCtrl,
+                    enabled: !readOnly && ((edit.cm ?? row.cm ?? 0) >= 10),
+                    max: 2,
+                    label: 'CP',
+                    onChanged: onCp,
                   ),
-                  child: Text(
-                    (edit.cm != null || edit.cp != null ||
-                            row.cm != null || row.cp != null)
-                        ? 'Total ${(edit.cm ?? row.cm ?? 0) + (edit.cp ?? row.cp ?? 0)}'
-                        : 'Total —',
-                    style: TextStyle(
-                      fontSize: 8.5,
-                      fontWeight: FontWeight.w800,
-                      color: (edit.cm != null || edit.cp != null ||
-                              row.cm != null || row.cp != null)
-                          ? Colors.white
-                          : HelmPalette.graphite500,
+                  const SizedBox(width: 6),
+                  // ⭐ TOTAL = CM + CP — bleu gras (jamais de total seul).
+                  Container(
+                    width: 52,
+                    height: 32,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: (edit.cm != null ||
+                              edit.cp != null ||
+                              row.cm != null ||
+                              row.cp != null)
+                          ? const Color(0xFF1D4ED8)
+                          : const Color(0xFFF3F4F6),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: HelmPalette.borderLight),
+                    ),
+                    child: Text(
+                      (edit.cm != null ||
+                              edit.cp != null ||
+                              row.cm != null ||
+                              row.cp != null)
+                          ? 'Total ${(edit.cm ?? row.cm ?? 0) + (edit.cp ?? row.cp ?? 0)}'
+                          : 'Total —',
+                      style: TextStyle(
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w800,
+                        color: (edit.cm != null ||
+                                edit.cp != null ||
+                                row.cm != null ||
+                                row.cp != null)
+                            ? Colors.white
+                            : HelmPalette.graphite500,
+                      ),
                     ),
                   ),
-                ),
-              ] else ...<Widget>[
-                // ⭐ Secondaire (1er/2nd cycle) + primaire piste EN : note /max
-                _scoreField(
-                  controller: scoreCtrl,
-                  enabled: !disabled,
-                  max: maxScore,
-                  label: null,
-                  onChanged: onScore,
-                ),
+                ],
               ],
-              const Spacer(),
-              // ⭐ Mini boutons A/M — encore absent/malade au rattrapage
-              _MiniToggle(
-                label: 'A',
-                color: const Color(0xFFDC2626),
-                active: edit.absent == 'ABSENT',
-                disabled: readOnly,
-                onTap: () => onToggleAbsent('ABSENT'),
+            ),
+          ],
+          // ⭐ Bandeau sur TOUTE la ligne de l'élève — EXACTEMENT le même
+          //    badge que la saisie des notes : « MALADE » / « ABSENT ».
+          if (_isAway) ...<Widget>[
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 7),
+              decoration: BoxDecoration(
+                color: _isSick ? const Color(0xFF7C3AED) : const Color(0xFFB91C1C),
+                borderRadius: BorderRadius.circular(8),
               ),
-              const SizedBox(width: 4),
-              _MiniToggle(
-                label: 'M',
-                color: const Color(0xFF7C3AED),
-                active: edit.absent == 'SICK',
-                disabled: readOnly,
-                onTap: () => onToggleAbsent('SICK'),
+              child: Text(
+                _isSick ? 'MALADE' : 'ABSENT',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 2.2,
+                  color: Colors.white.withValues(alpha: 0.96),
+                ),
               ),
-            ],
-          ),
+            ),
+          ],
         ],
       ),
     );
   }
 
+  /// Champ CM / CP (primaire piste FR) — mêmes styles que le champ note de
+  /// la saisie des notes (rayon 9, densité, suffixe du barème).
   Widget _scoreField({
     required TextEditingController controller,
     required bool enabled,
     required num max,
-    required String? label,
+    required String label,
     required ValueChanged<String> onChanged,
   }) {
     return SizedBox(
-      width: label == null ? 74 : 62,
+      width: 62,
       child: TextField(
         controller: controller,
         enabled: enabled,
@@ -1039,16 +1265,15 @@ class _RetakeInputRow extends StatelessWidget {
             fontSize: 13, fontWeight: FontWeight.w800, color: HelmPalette.navy900),
         decoration: InputDecoration(
           isDense: true,
-          hintText: label ?? 'Note',
-          suffixText: label == null ? '/$max' : null,
-          suffixStyle: const TextStyle(
-              fontSize: 9.5, fontWeight: FontWeight.w700, color: HelmPalette.graphite500),
+          hintText: label,
+          suffixText: '/$max',
+          suffixStyle: const TextStyle(fontSize: 9, color: HelmPalette.graphite500),
           contentPadding:
-              const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
           filled: !enabled,
           fillColor: enabled ? null : const Color(0xFFF3F4F6),
           border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(9),
               borderSide: const BorderSide(color: HelmPalette.borderLight)),
         ),
       ),
@@ -1056,6 +1281,10 @@ class _RetakeInputRow extends StatelessWidget {
   }
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Bouton qualitatif TS / S / PS (maternelle) — même gabarit que les boutons
+// lettre du groupe de présence (34×32, rayon 8, actif = couleur pleine).
+// ─────────────────────────────────────────────────────────────────────────────
 class _QualButton extends StatelessWidget {
   final String code;
   final String tooltip;
@@ -1081,67 +1310,20 @@ class _QualButton extends StatelessWidget {
         onTap: disabled ? null : onTap,
         borderRadius: BorderRadius.circular(8),
         child: Container(
-          width: 38,
-          height: 30,
+          width: 34,
+          height: 32,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: active ? color : Colors.white,
+            color: active ? color : const Color(0xFFF1F5F9),
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: active ? color : HelmPalette.borderLight),
+            border: Border.all(color: active ? color : const Color(0xFFE2E8F0)),
           ),
           child: Text(
             code,
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 10.5,
               fontWeight: FontWeight.w800,
-              color: active ? Colors.white : HelmPalette.graphite700,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MiniToggle extends StatelessWidget {
-  final String label;
-  final Color color;
-  final bool active;
-  final bool disabled;
-  final VoidCallback onTap;
-
-  const _MiniToggle({
-    required this.label,
-    required this.color,
-    required this.active,
-    required this.disabled,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: label == 'A'
-          ? 'Encore absent au rattrapage'
-          : 'Encore malade au rattrapage',
-      child: InkWell(
-        onTap: disabled ? null : onTap,
-        borderRadius: BorderRadius.circular(6),
-        child: Container(
-          width: 28,
-          height: 24,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: active ? color : Colors.white,
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: active ? color : color.withValues(alpha: 0.35)),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 9.5,
-              fontWeight: FontWeight.w800,
-              color: active ? Colors.white : color,
+              color: active ? Colors.white : HelmPalette.graphite500,
             ),
           ),
         ),

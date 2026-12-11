@@ -1131,7 +1131,7 @@ class _CertificateSheetState extends State<_CertificateSheet> {
                                                 ? _formatDateFR(_firstEnrollmentDate!.toIso8601String())
                                                 : '……………',
                                             style: _handStyle.copyWith(fontSize: 8.6, color: _blue)),
-                                        const TextSpan(text: '  au : ${_formatDateFR(DateTime.now().toIso8601String())}'),
+                                        TextSpan(text: '  au : ${_formatDateFR(DateTime.now().toIso8601String())}'),
                                       ],
                                     ),
                                   ),
@@ -1291,6 +1291,27 @@ class _CertificateSheetState extends State<_CertificateSheet> {
       ],
     );
   }
+
+  InputDecoration _fieldDecoration(String hint, String? label) =>
+      InputDecoration(
+        labelText: label,
+        hintText: hint,
+        hintStyle: const TextStyle(fontSize: 11.5, color: HelmPalette.borderInput),
+        isDense: true,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        filled: true,
+        fillColor: Colors.white,
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide:
+              BorderSide(color: HelmPalette.navySite.withValues(alpha: 0.15)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: HelmPalette.navy700),
+        ),
+      );
 }
 
 class _DateField extends StatelessWidget {

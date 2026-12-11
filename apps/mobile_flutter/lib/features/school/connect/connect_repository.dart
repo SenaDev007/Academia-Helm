@@ -1938,7 +1938,7 @@ class ConnectRepository {
   Future<void> deleteAnnouncement(String id, String userId) async {
     try {
       await _dio.delete<dynamic>('/chat/announcements/$id',
-          query: <String, dynamic>{'userId': userId});
+          queryParameters: <String, dynamic>{'userId': userId});
     } catch (_) {}
   }
 
@@ -2119,7 +2119,7 @@ class ConnectRepository {
   Future<void> deleteAvailability(String slotId, String userId) async {
     try {
       await _dio.delete<dynamic>('/chat/availability/$slotId',
-          query: <String, dynamic>{'userId': userId});
+          queryParameters: <String, dynamic>{'userId': userId});
     } catch (_) {}
   }
 

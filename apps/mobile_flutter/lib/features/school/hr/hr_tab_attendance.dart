@@ -913,7 +913,7 @@ class _HrAttendanceTabState extends ConsumerState<HrAttendanceTab> {
               FadeSlideIn(
                 delay: Duration(milliseconds: (i * 30) % 300),
                 child: _OvertimeTile(
-                  _overtimes[i],
+                  ot: _overtimes[i],
                   busy: _busy,
                   onValidate: () => _processOvertime(_overtimes[i], 'VALIDATE'),
                   onReject: () => _processOvertime(_overtimes[i], 'REJECT'),

@@ -2935,7 +2935,8 @@ class _CanteenSettingsTabState extends ConsumerState<CanteenSettingsTab> {
 
   Future<void> _pickTime(String label, void Function(String) set) async {
     final CanteenSettings s = _settings!;
-    final List<String> parts =
+    // ⚠️ `parts` est l'heure "HH:mm" (String) — le split est fait ensuite dans p.
+    final String parts =
         (label == 'Petit Déjeuner'
                 ? s.breakfastTime
                 : label == 'Déjeuner'

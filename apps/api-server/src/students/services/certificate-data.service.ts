@@ -18,7 +18,10 @@
  */
 
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { PrismaService } from '../../../database/prisma.service';
+// ⚠️ Chemin relatif depuis src/students/services/ : ../../ = src/
+//    (miroir des services voisins — un ../ de trop = MODULE_NOT_FOUND au
+//    démarrage Railway, cf. crash du 2026-12-11 12:32).
+import { PrismaService } from '../../database/prisma.service';
 import { DocumentSealsService } from '../../settings/services/document-seals.service';
 
 @Injectable()

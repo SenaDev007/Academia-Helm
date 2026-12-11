@@ -17627,3 +17627,38 @@ Stage Summary:
   système ne le marque présent que si l'enseignant renseigne son heure
   d'arrivée (bouton web + mobile), heures réelles partout (fini le 08:00
   fictif), traçable SELF/ADMIN/SEMINARIER.
+
+---
+Task ID: 252-hotfix-railway-certificate-data (API 1.0.107)
+Agent: main
+Date: 2026-12-11 (log Railway 12:32)
+Task: Crash Railway au démarrage après le déploiement du lot certificats :
+`Cannot find module '../../../database/prisma.service'` depuis
+/app/dist/students/services/certificate-data.service.js — boucle de
+redémarrage continue (main.js → app.module → students.module → service).
+
+Work Log:
+1. Cause racine : dans certificate-data.service.ts (nouveau, lot 251), l'import
+   du PrismaService utilisait '../../../database/prisma.service' (3 niveaux)
+   alors que le fichier vit dans src/students/services/ → 2 niveaux suffisent
+   ('../../database/prisma.service', comme TOUS les services voisins :
+   admission.service, class-list-pdf.service, matricule.service, etc.). Le
+   chemin à 3 niveaux pointait vers apps/api-server/database/ (inexistant).
+   Le parseur de syntaxe utilisé jusqu'ici ne vérifie PAS la résolution des
+   modules — d'où le passage au travers.
+2. Fix : import corrigé + commentaire d'avertissement sur le piège.
+3. NOUVEAU scripts/check_api_imports.py : vérifie que CHAQUE import relatif
+   des fichiers passés en argument se résout vers un fichier existant
+   (.ts/.tsx/.d.ts/index.ts, + convention nodenext './x.js' → './x.ts').
+4. Scan de SÉCURITÉ des 7 fichiers API modifiés ce lot → tous les imports
+   résolvent. Puis scan EXHAUSTIF de tout apps/api-server/src (tous les .ts) :
+   100 % propre (les seuls signalements initiaux étaient des faux positifs
+   nodenext du module distinctions, résolus après affinage du checker).
+5. Version : API 1.0.106 → 1.0.107 (hotfix). Déploiement Railway à relancer.
+
+Stage Summary:
+- Crash Railway corrigé : mauvais chemin relatif d'import dans le nouveau
+  service certificat (3 ../ au lieu de 2) — le module démarre de nouveau.
+- Garde-fou permanent ajouté : check_api_imports.py (résolution réelle des
+  imports) — à exécuter sur tout fichier API nouveau/déplacé AVANT commit ;
+  scan exhaustif du backend vert.

@@ -1259,12 +1259,26 @@ class _EduNotesRepository {
     } catch (_) {
       // → fallback ci-dessous
     }
-    // 2. Fallback /all-classes (même endpoint que le web via son proxy BFF).
+    // 2. Fallback /classes paginé (miroir du BFF web /api/all-classes —
+    //    cette route n'existe pas dans NestJS, on pagine /classes).
     try {
-      final dynamic data = await _getRaw('/all-classes',
-          query: <String, dynamic>{'academicYearId': yearId});
-      final List<Map<String, dynamic>> rows = _asMapRows(data);
-      if (rows.isNotEmpty) return rows;
+      final List<Map<String, dynamic>> paged = <Map<String, dynamic>>[];
+      final Set<String> seen = <String>{};
+      for (int page = 1; page <= 20; page++) {
+        final dynamic data = await _getRaw('/classes',
+            query: <String, dynamic>{
+              'academicYearId': yearId,
+              'limit': '100',
+              'page': '$page',
+            });
+        final List<Map<String, dynamic>> rows = _asMapRows(data);
+        for (final Map<String, dynamic> c in rows) {
+          final String cid = c['id']?.toString() ?? '';
+          if (cid.isNotEmpty && seen.add(cid)) paged.add(c);
+        }
+        if (rows.length < 100) break;
+      }
+      if (paged.isNotEmpty) return paged;
     } catch (_) {
       // Rien — la tab affichera l'état vide.
     }

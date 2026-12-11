@@ -932,15 +932,29 @@ class StudentsDossiersRepository {
     return data == null ? null : StudentsDossiersPage.fromJson(data);
   }
 
-  /// GET /all-classes — arbre niveau → classes (filtres).
+  /// GET /classes paginé — arbre niveau → classes (filtres) ; miroir du BFF
+  /// web /api/all-classes (route inexistante dans NestJS).
   Future<List<ClassOption>?> allClasses(String academicYearId) async {
-    final dynamic data = await _getRaw(
-      '/all-classes',
-      query: <String, dynamic>{'academicYearId': academicYearId},
-    );
-    final List<dynamic> list = data is List
-        ? data
-        : (data is Map ? data['data'] as List<dynamic>? ?? const [] : const []);
+    final List<dynamic> list = <dynamic>[];
+    final Set<String> seen = <String>{};
+    for (int page = 1; page <= 20; page++) {
+      final dynamic data = await _getRaw(
+        '/classes',
+        query: <String, dynamic>{
+          'academicYearId': academicYearId,
+          'limit': '100',
+          'page': '$page',
+        },
+      );
+      final List<dynamic> part = data is List
+          ? data
+          : (data is Map ? data['data'] as List<dynamic>? ?? const [] : const []);
+      for (final dynamic c in part) {
+        final String cid = c is Map ? (c['id']?.toString() ?? '') : '';
+        if (cid.isNotEmpty && seen.add(cid)) list.add(c);
+      }
+      if (part.length < 100) break;
+    }
     return list
         .whereType<Map<String, dynamic>>()
         .map(ClassOption.fromJson)

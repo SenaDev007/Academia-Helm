@@ -6,6 +6,7 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'finance_tab_accounts.dart';
+import 'finance_tab_aggregation.dart';
 import 'finance_tab_audit.dart';
 import 'finance_tab_cash_registers.dart';
 import 'finance_tab_collection_summary.dart';
@@ -35,6 +36,8 @@ import '../../../core/i18n/helm_l10n.dart';
 // payments · collection-summary · collection · expenses · treasury ·
 // reports · audit · settings. Chaque onglet est autonome et charge ses
 // propres données (mêmes endpoints NestJS que le web).
+// ⭐ Onglet « Agrégation & Bilan Global » ajouté après settings — miroir de la
+// page LIVE /app/finance/aggregation (tab id 'aggregation').
 // ═══════════════════════════════════════════════════════════════════════════
 
 final NumberFormat _kNum = NumberFormat.decimalPattern('fr');
@@ -59,6 +62,7 @@ const List<({String id, String fr, String en})> kFinanceTabs =
   (id: 'reports', fr: 'Rapports financiers', en: 'Financial Reports'),
   (id: 'audit', fr: 'Contrôle & Audit', en: 'Control & Audit'),
   (id: 'settings', fr: 'Paramétrage', en: 'Settings'),
+  (id: 'aggregation', fr: 'Agrégation & Bilan Global', en: 'Aggregation & Global Balance'),
 ];
 
 class FinanceModuleScreen extends ConsumerStatefulWidget {
@@ -432,6 +436,8 @@ class _TabContent extends StatelessWidget {
         return const FinanceAuditTab();
       case 'settings':
         return const FinanceSettingsTab();
+      case 'aggregation':
+        return const FinanceAggregationTab();
       default:
         return const FinanceDashboardTab();
     }

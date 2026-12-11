@@ -57,6 +57,8 @@ import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import '../students/students_widgets.dart';
 import 'finance_recovery_sheets.dart';
+import 'finance_excel_exports.dart';
+import 'finance_pdf_exports.dart';
 
 final NumberFormat _kNum = NumberFormat.decimalPattern('fr');
 String _money(num? v) => '${_kNum.format(v ?? 0)} F CFA';
@@ -1348,30 +1350,50 @@ class _FinanceRecoveryTabState extends ConsumerState<FinanceRecoveryTab> {
     );
   }
 
-  // ── Export CSV des arriérés filtrés (miroir de l'export Excel web) ──
-  Future<void> _exportCsv() async {
-    final List<RecoveryArrear> list = _filteredArrears;
-    if (list.isEmpty) {
+  // ── Exports Excel + PDF des arriérés filtrés (miroir web :
+  //    exportArrearsToExcel + exportArrearsToPdf — RecoveryContent.tsx
+  //    L1437-1453). Remplace l'ancien CSV mobile pour la parité 100 %. ──
+  List<({String student, String classe, String annee, num due, num paid,
+      num balance, String level, String status})> _arrearsRows() {
+    return _filteredArrears
+        .map((RecoveryArrear a) => (
+              student: a.studentName,
+              classe: a.className,
+              annee: a.academicYearId.isEmpty
+                  ? '—'
+                  : _yearName(a.academicYearId),
+              due: a.totalDue,
+              paid: a.totalPaid,
+              balance: a.balanceDue,
+              level: a.arrearsLevel,
+              status: a.status,
+            ))
+        .toList();
+  }
+
+  String _yearName(String id) {
+    for (final RecoveryYearOpt y in _years) {
+      if (y.id == id) return y.name;
+    }
+    return id;
+  }
+
+  Future<void> _exportExcel() async {
+    if (_filteredArrears.isEmpty) {
       _toast('Aucun arriéré à exporter.', error: true);
       return;
     }
-    final StringBuffer sb = StringBuffer(
-        'Eleve;Classe;Frais;Total du;Paye;Solde;Niveau;Dernier paiement;Statut\n');
-    for (final RecoveryArrear a in list) {
-      sb.writeln([
-        a.studentName,
-        a.className,
-        a.feeLabel.isEmpty ? a.notes : a.feeLabel,
-        a.totalDue.toStringAsFixed(0),
-        a.totalPaid.toStringAsFixed(0),
-        a.balanceDue.toStringAsFixed(0),
-        _kLevelConfig[a.arrearsLevel]?.label ?? a.arrearsLevel,
-        _fmtDate(a.lastPaymentDate),
-        _kStatusConfig[a.status]?.label ?? a.status,
-      ].map((String f) => '"${f.replaceAll('"', '""')}"').join(';'));
+    final bool ok = await FinanceExcelExports.arrears(rows: _arrearsRows());
+    if (!ok) _toast('Export Excel impossible.', error: true);
+  }
+
+  Future<void> _exportPdf() async {
+    if (_filteredArrears.isEmpty) {
+      _toast('Aucun arriéré à exporter.', error: true);
+      return;
     }
-    await Share.share(sb.toString(),
-        subject: 'Arrieres_recouvrement_${_todayStamp()} — Academia Helm');
+    final bool ok = await FinancePdfExports.arrears(rows: _arrearsRows());
+    if (!ok) _toast('Export PDF impossible.', error: true);
   }
 
   // ═════════════════════════════════════════════════════════════════════════
@@ -1951,7 +1973,7 @@ class _FinanceRecoveryTabState extends ConsumerState<FinanceRecoveryTab> {
         if (_arrearsView == 'recap') ...<Widget>[
           _buildArrearsRecap(filtered),
         ] else ...<Widget>[
-          // Export CSV (miroir des exports Excel/PDF web)
+          // Exports Excel + PDF (miroir des exports web RecoveryContent)
           Row(
             children: <Widget>[
               Expanded(
@@ -1961,9 +1983,19 @@ class _FinanceRecoveryTabState extends ConsumerState<FinanceRecoveryTab> {
                 ),
               ),
               PillButton(
-                label: 'Export CSV',
-                icon: Icons.download_outlined,
-                onPressed: _exportCsv,
+                label: 'Excel',
+                icon: Icons.grid_on_outlined,
+                onPressed: _exportExcel,
+                color: _kEmerald700,
+                bg: Colors.white,
+                border: _kEmerald200,
+                compact: true,
+              ),
+              const SizedBox(width: 6),
+              PillButton(
+                label: 'PDF',
+                icon: Icons.picture_as_pdf_outlined,
+                onPressed: _exportPdf,
                 color: _kEmerald700,
                 bg: Colors.white,
                 border: _kEmerald200,

@@ -18,9 +18,21 @@
 //           arrearPaid, tuitionInstallments }   (mode édition)
 //  • GET  /finance/promoter-eligibility?academicYearId=
 //  • POST /finance/promoter-eligibility/:id/settle   (marquer soldé)
+//  • GET  /finance/collection-summary/import/template?academicYearId=
+//  • POST /finance/collection-summary/import/preview { fileDataUrl }
+//  • POST /finance/collection-summary/import/run       { fileDataUrl }
+//         ⭐ 2026-12-11 — IMPORT BILAN (miroir ImportBilanModal web) :
+//         formats POINT (1 feuille/classe) & SIMPLE (plat), matching flou
+//         des élèves, aperçu puis création d'une FinanceTransaction par
+//         élève valide (allocation FIFO sur les breakdowns).
 //  • GET  /school-levels + /classes?academicYearId=  (filtres)
 // ═══════════════════════════════════════════════════════════════════════════
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -434,6 +446,64 @@ class _Repo {
   Future<void> settlePromoter(String eligibilityId) =>
       mutate('/finance/promoter-eligibility/$eligibilityId/settle', 'POST',
           body: <String, dynamic>{});
+
+  // ── ⭐ Import Bilan (miroir ImportBilanModal.tsx) ────────────────────
+
+  /// GET /finance/collection-summary/import/template — binaire .xlsx partagé
+  /// via la feuille de partage système (miroir overrides.downloadTemplate).
+  Future<Uint8List?> downloadImportTemplate(String yearId) async {
+    try {
+      final Response<dynamic> res = await _dio.get<List<int>>(
+        '/finance/collection-summary/import/template',
+        queryParameters: <String, dynamic>{'academicYearId': yearId},
+        options: Options(
+          responseType: ResponseType.bytes,
+          receiveTimeout: const Duration(seconds: 120),
+        ),
+      );
+      final dynamic d = res.data;
+      if (d is Uint8List) return d;
+      if (d is List<int>) return Uint8List.fromList(d);
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// POST /finance/collection-summary/import/preview — validation sans écriture.
+  Future<Map<String, dynamic>> importBilanPreview(
+      String fileDataUrl, String yearId) async {
+    final Response<dynamic> res = await _dio.post<dynamic>(
+      '/finance/collection-summary/import/preview',
+      data: <String, dynamic>{
+        'fileDataUrl': fileDataUrl,
+        'academicYearId': yearId,
+      },
+      options: Options(
+        sendTimeout: const Duration(seconds: 90),
+        receiveTimeout: const Duration(seconds: 90),
+      ),
+    );
+    return _m(res.data);
+  }
+
+  /// POST /finance/collection-summary/import/run — 1 FinanceTransaction par
+  /// élève valide (allocation FIFO).
+  Future<Map<String, dynamic>> importBilanRun(
+      String fileDataUrl, String yearId) async {
+    final Response<dynamic> res = await _dio.post<dynamic>(
+      '/finance/collection-summary/import/run',
+      data: <String, dynamic>{
+        'fileDataUrl': fileDataUrl,
+        'academicYearId': yearId,
+      },
+      options: Options(
+        sendTimeout: const Duration(seconds: 120),
+        receiveTimeout: const Duration(seconds: 180),
+      ),
+    );
+    return _m(res.data);
+  }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -785,6 +855,25 @@ class _FinanceCollectionSummaryTabState
     }
   }
 
+  // ⭐ Import Bilan (miroir ImportBilanModal web) — modèle/aperçu/exécution.
+  Future<void> _openImportBilan() async {
+    final String? yearId = _yearId;
+    if (yearId == null) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => _ImportBilanSheet(
+        repo: _repo,
+        yearId: yearId,
+        onDone: () => _load(),
+      ),
+    );
+  }
+
   void _toast(String message, {bool error = false}) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -910,6 +999,15 @@ class _FinanceCollectionSummaryTabState
                   color: _kAmber700,
                   bg: Colors.white,
                   border: _kAmber300,
+                ),
+              if (detail && !_editMode)
+                PillButton(
+                  label: 'Importer',
+                  icon: Icons.upload_file_outlined,
+                  onPressed: _yearId != null ? _openImportBilan : null,
+                  color: _kBlue700,
+                  bg: Colors.white,
+                  border: HelmPalette.borderInput,
                 ),
               if (detail && _editMode) ...<Widget>[
                 Container(
@@ -2221,4 +2319,712 @@ String _fmtDate(String iso) {
 String _trimNum(double v) {
   final String s = v.toStringAsFixed(2);
   return s.endsWith('.00') ? s.substring(0, s.length - 3) : s;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⭐ IMPORT BILAN (miroir ImportBilanModal.tsx) — formats POINT (une feuille
+// par classe, tranches P1..P6) et SIMPLE (plat), matching flou des élèves,
+// aperçu détaillé puis exécution : une FinanceTransaction (type=PAYMENT) par
+// élève valide, allouée FIFO sur les breakdowns.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Ligne d'aperçu (BilanImportRow — collection-summary-import.service.ts).
+class _BilanImportRow {
+  const _BilanImportRow({
+    required this.rowIndex,
+    required this.sheetName,
+    required this.className,
+    required this.studentName,
+    required this.arrear,
+    required this.fraisGeneraux,
+    required this.scolaritePayee,
+    required this.total,
+    required this.matchStatus,
+    required this.matchScore,
+    required this.resolvedStudentName,
+    required this.isValid,
+    required this.errors,
+  });
+
+  final int rowIndex;
+  final String sheetName;
+  final String className;
+  final String studentName;
+  final double arrear;
+  final double fraisGeneraux;
+  final double scolaritePayee;
+  final double total;
+  final String matchStatus; // MATCHED | FUZZY | NOT_FOUND
+  final int matchScore;
+  final String resolvedStudentName;
+  final bool isValid;
+  final List<String> errors;
+
+  factory _BilanImportRow.fromJson(Map<String, dynamic> j) => _BilanImportRow(
+        rowIndex: j['rowIndex'] is num ? (j['rowIndex'] as num).toInt() : 0,
+        sheetName: '${j['sheetName'] ?? ''}',
+        className: '${j['className'] ?? ''}',
+        studentName: '${j['studentName'] ?? ''}',
+        arrear: _d(j['arrear']),
+        fraisGeneraux: _d(j['fraisGeneraux']),
+        scolaritePayee: _d(j['scolaritePayee']),
+        total: _d(j['total']),
+        matchStatus: '${j['matchStatus'] ?? ''}',
+        matchScore:
+            j['matchScore'] is num ? (j['matchScore'] as num).toInt() : 0,
+        resolvedStudentName: '${j['resolvedStudentName'] ?? ''}',
+        isValid: j['isValid'] == true,
+        errors: (j['errors'] as List<dynamic>? ?? <dynamic>[])
+            .map((dynamic e) => '$e')
+            .toList(),
+      );
+}
+
+class _ImportBilanSheet extends StatefulWidget {
+  const _ImportBilanSheet({
+    required this.repo,
+    required this.yearId,
+    required this.onDone,
+  });
+
+  final _Repo repo;
+  final String yearId;
+  final VoidCallback onDone;
+
+  @override
+  State<_ImportBilanSheet> createState() => _ImportBilanSheetState();
+}
+
+class _ImportBilanSheetState extends State<_ImportBilanSheet> {
+  String _step = 'select'; // select | preview | importing | done
+  bool _loading = false;
+  String _fileName = '';
+  String? _fileDataUrl;
+
+  List<_BilanImportRow> _rows = const <_BilanImportRow>[];
+  int _totalRows = 0, _validRows = 0, _invalidRows = 0, _matched = 0;
+  String _yearMismatch = '';
+  Map<String, dynamic>? _result;
+  String _runError = '';
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: Container(
+        constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.92),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            _header(),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                child: _body(),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _header() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 8, 12),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+      ),
+      child: Row(
+        children: <Widget>[
+          const Icon(Icons.upload_file_outlined,
+              size: 18, color: _kBlue700),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  'Importer un bilan (Excel)',
+                  style: TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w800,
+                      color: _kSlate800),
+                ),
+                Text(
+                  'Formats POINT (1 feuille/classe) ou SIMPLE (plat)',
+                  style: TextStyle(fontSize: 11, color: _kSlate500),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.close, size: 20, color: _kSlate500),
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _body() {
+    if (_loading) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 48),
+        child: Column(
+          children: <Widget>[
+            const CircularProgressIndicator(color: _kBlue700),
+            const SizedBox(height: 14),
+            Text(
+              _step == 'importing'
+                  ? 'Import en cours — création des encaissements…'
+                  : 'Analyse du fichier…',
+              style: const TextStyle(fontSize: 12.5, color: _kSlate600),
+            ),
+          ],
+        ),
+      );
+    }
+    switch (_step) {
+      case 'preview':
+        return _previewBody();
+      case 'done':
+        return _doneBody();
+      default:
+        return _selectBody();
+    }
+  }
+
+  // ── Étape 1 : modèle + fichier ──────────────────────────────────────────
+  Widget _selectBody() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF0F9FF),
+            border: Border.all(color: const Color(0xFFBAE6FD)),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: const Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                'Deux formats reconnus automatiquement :',
+                style: TextStyle(
+                    fontSize: 12.5, fontWeight: FontWeight.w800,
+                    color: _kSlate800),
+              ),
+              SizedBox(height: 6),
+              Text(
+                '• POINT — une feuille par classe, en-têtes lignes 4-5, '
+                'tranches P1..P6, ligne TOTAL par feuille ;\n'
+                '• SIMPLE — tableau plat (Noms | Arriéré | Inscription | '
+                'Tranches 1-6 | Total).',
+                style: TextStyle(fontSize: 12, height: 1.5,
+                    color: _kSlate600),
+              ),
+              SizedBox(height: 6),
+              Text(
+                'À l\u2019exécution, un encaissement est créé par élève '
+                'reconnu (rapprochement flou par nom).',
+                style: TextStyle(fontSize: 12, height: 1.5,
+                    color: _kSlate600),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: PillButton(
+                label: 'Télécharger le modèle',
+                icon: Icons.download_outlined,
+                onPressed: _downloadTemplate,
+                color: _kBlue700,
+                bg: Colors.white,
+                border: HelmPalette.borderInput,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: PillButton(
+                label: 'Choisir un fichier',
+                icon: Icons.folder_open_outlined,
+                onPressed: _pickFile,
+                color: _kBlue700,
+                bg: Colors.white,
+                border: HelmPalette.borderInput,
+              ),
+            ),
+          ],
+        ),
+        if (_fileName.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF0FDF4),
+              border: Border.all(color: const Color(0xFFBBF7D0)),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              children: <Widget>[
+                const Icon(Icons.check_circle_outline,
+                    size: 15, color: Color(0xFF15803D)),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    _fileName,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 12, color: Color(0xFF15803D)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        if (_runError.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          Text(_runError,
+              style:
+                  const TextStyle(fontSize: 12, color: Color(0xFFB91C1C))),
+        ],
+        const SizedBox(height: 14),
+        SizedBox(
+          width: double.infinity,
+          child: GradientButton(
+            label: 'Analyser le fichier',
+            icon: Icons.search_outlined,
+            onPressed: _fileDataUrl != null ? _runPreview : null,
+            gradient: const LinearGradient(
+              colors: <Color>[_kBlue700, Color(0xFF1E3A8A)],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ── Étape 2 : aperçu (miroir colonnes web) ──────────────────────────────
+  Widget _previewBody() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            _kpi('Lignes', '$_totalRows'),
+            const SizedBox(width: 8),
+            _kpi('Valides', '$_validRows',
+                color: const Color(0xFF15803D)),
+            const SizedBox(width: 8),
+            _kpi('Invalides', '$_invalidRows',
+                color: const Color(0xFFB91C1C)),
+            const SizedBox(width: 8),
+            _kpi('Rapprochés', '$_matched',
+                color: _kBlue700),
+          ],
+        ),
+        if (_yearMismatch.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFFBEB),
+              border: Border.all(color: const Color(0xFFFDE68A)),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              '⚠️ Année détectée différente de l\u2019année cible '
+              '($_yearMismatch). Vérifiez le fichier avant d\u2019importer.',
+              style: const TextStyle(fontSize: 12, height: 1.45,
+                  color: Color(0xFF92400E)),
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        Text(
+          'Aperçu des lignes ($_totalRows)',
+          style: const TextStyle(
+              fontSize: 13, fontWeight: FontWeight.w800, color: _kSlate800),
+        ),
+        const SizedBox(height: 8),
+        ..._rows.map(_rowTile),
+        const SizedBox(height: 14),
+        SizedBox(
+          width: double.infinity,
+          child: GradientButton(
+            label: 'Importer maintenant ($_validRows valides)',
+            icon: Icons.check_circle_outline,
+            onPressed: _validRows > 0 ? _runImport : null,
+            gradient: const LinearGradient(
+              colors: <Color>[Color(0xFF059669), Color(0xFF047857)],
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          child: PillButton(
+            label: 'Retour',
+            icon: Icons.arrow_back_outlined,
+            onPressed: () => setState(() => _step = 'select'),
+            color: _kSlate600,
+            bg: Colors.white,
+            border: HelmPalette.borderInput,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _kpi(String label, String value, {Color? color}) {
+    final Color c = color ?? _kSlate700;
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: HelmPalette.borderInput),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(
+          children: <Widget>[
+            Text(value,
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800,
+                    color: c)),
+            Text(label,
+                style: const TextStyle(fontSize: 10, color: _kSlate500)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _rowTile(_BilanImportRow r) {
+    final Color badgeColor = r.matchStatus == 'MATCHED'
+        ? const Color(0xFF15803D)
+        : r.matchStatus == 'FUZZY'
+            ? const Color(0xFFB45309)
+            : const Color(0xFFB91C1C);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: r.isValid ? Colors.white : const Color(0xFFFFF7ED),
+        border: Border.all(
+            color: r.isValid
+                ? HelmPalette.borderInput
+                : const Color(0xFFFED7AA)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: badgeColor.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '${r.matchStatus.isEmpty ? '—' : r.matchStatus}'
+                  '${r.matchScore > 0 && r.matchStatus != 'NOT_FOUND' ? ' ${r.matchScore}%' : ''}',
+                  style: TextStyle(
+                      fontSize: 10, fontWeight: FontWeight.w800,
+                      color: badgeColor),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  r.resolvedStudentName.isNotEmpty
+                      ? '${r.studentName} → ${r.resolvedStudentName}'
+                      : r.studentName,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 12.5, fontWeight: FontWeight.w700,
+                      color: _kSlate800),
+                ),
+              ),
+              Text(
+                '#${r.rowIndex}',
+                style:
+                    const TextStyle(fontSize: 10.5, color: _kSlate500),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 10,
+            runSpacing: 4,
+            children: <Widget>[
+              _info('Classe', r.className.isEmpty ? r.sheetName : r.className),
+              _info('Feuille', r.sheetName),
+              _info('Frais gén.', _trimNum(r.fraisGeneraux)),
+              _info('Scolarité', _trimNum(r.scolaritePayee)),
+              _info('Arriéré', _trimNum(r.arrear)),
+              _info('Total', _trimNum(r.total)),
+            ],
+          ),
+          if (r.errors.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 6),
+            Text(
+              r.errors.join(' · '),
+              style: const TextStyle(fontSize: 11, height: 1.4,
+                  color: Color(0xFFB91C1C)),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _info(String label, String value) {
+    return Text.rich(
+      TextSpan(
+        text: '$label : ',
+        style: const TextStyle(fontSize: 11, color: _kSlate500),
+        children: <TextSpan>[
+          TextSpan(
+            text: value.isEmpty ? '—' : value,
+            style: const TextStyle(
+                fontSize: 11, fontWeight: FontWeight.w700,
+                color: _kSlate700),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Étape 3 : résultat ──────────────────────────────────────────────────
+  Widget _doneBody() {
+    final Map<String, dynamic> r = _result ?? const <String, dynamic>{};
+    final int imported = _d(r['imported'] ?? r['created']).toInt();
+    final int skipped = _d(r['skipped']).toInt();
+    final List<dynamic> errors =
+        r['errors'] as List<dynamic>? ?? const <dynamic>[];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF0FDF4),
+            border: Border.all(color: const Color(0xFFBBF7D0)),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Row(
+                children: <Widget>[
+                  Icon(Icons.check_circle, size: 18,
+                      color: Color(0xFF15803D)),
+                  SizedBox(width: 8),
+                  Text(
+                    'Import terminé',
+                    style: TextStyle(
+                        fontSize: 14, fontWeight: FontWeight.w800,
+                        color: Color(0xFF15803D)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Encaissements créés : $imported\n'
+                'Lignes ignorées : $skipped\n'
+                'Erreurs : ${errors.length}',
+                style: const TextStyle(fontSize: 12.5, height: 1.55,
+                    color: _kSlate700),
+              ),
+            ],
+          ),
+        ),
+        if (errors.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          ...errors.take(20).map((dynamic e) => Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  '• ${e is Map ? (e['error'] ?? e['message'] ?? '$e') : '$e'}',
+                  style: const TextStyle(fontSize: 11.5, height: 1.4,
+                      color: Color(0xFFB91C1C)),
+                ),
+              )),
+        ],
+        const SizedBox(height: 14),
+        SizedBox(
+          width: double.infinity,
+          child: GradientButton(
+            label: 'Terminer',
+            icon: Icons.done_all_outlined,
+            onPressed: () => Navigator.of(context).pop(),
+            gradient: const LinearGradient(
+              colors: <Color>[Color(0xFF059669), Color(0xFF047857)],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ── Actions ─────────────────────────────────────────────────────────────
+  void _snack(String msg, {bool error = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg, style: const TextStyle(fontSize: 12.5)),
+      backgroundColor:
+          error ? const Color(0xFFDC2626) : const Color(0xFF047857),
+    ));
+  }
+
+  Future<void> _downloadTemplate() async {
+    setState(() => _loading = true);
+    final Uint8List? bytes =
+        await widget.repo.downloadImportTemplate(widget.yearId);
+    if (!mounted) return;
+    setState(() => _loading = false);
+    if (bytes == null || bytes.isEmpty) {
+      _snack('Modèle indisponible pour le moment.', error: true);
+      return;
+    }
+    await ExportService.shareBytes(
+      bytes: bytes,
+      fileName: 'modele_bilan_encaissements.xlsx',
+      text: 'Modèle d\u2019import du bilan des encaissements — Academia Helm',
+    );
+  }
+
+  // Sélection du fichier (même pattern que l'import de personnalisation).
+  Future<void> _pickFile() async {
+    try {
+      final FilePickerResult? result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const <String>['xlsx', 'xls'],
+        withData: false,
+      );
+      if (result == null || result.files.isEmpty) return;
+      final PlatformFile pf = result.files.single;
+      String? path = pf.path;
+      List<int> bytes = <int>[];
+      if (path != null && path.isNotEmpty) {
+        bytes = await File(path).readAsBytes();
+      } else if (pf.bytes != null) {
+        bytes = pf.bytes!;
+        path = pf.name;
+      }
+      if (bytes.isEmpty) {
+        _snack('Fichier vide ou illisible.', error: true);
+        return;
+      }
+      final String ext =
+          (pf.extension ?? path?.split('.').last ?? 'xlsx').toLowerCase();
+      final String mime = ext == 'xls'
+          ? 'application/vnd.ms-excel'
+          : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      if (!mounted) return;
+      setState(() {
+        _fileName = pf.name;
+        _fileDataUrl = 'data:$mime;base64,${base64Encode(bytes)}';
+      });
+    } catch (e) {
+      _snack('Sélection impossible : $e', error: true);
+    }
+  }
+
+  Future<void> _runPreview() async {
+    if (_fileDataUrl == null) return;
+    setState(() => _loading = true);
+    try {
+      final Map<String, dynamic> json =
+          await widget.repo.importBilanPreview(_fileDataUrl!, widget.yearId);
+      final List<_BilanImportRow> rows = _l(json['rows'])
+          .whereType<Map<String, dynamic>>()
+          .map(_BilanImportRow.fromJson)
+          .toList();
+      final Map<String, dynamic> summary =
+          json['summary'] is Map<String, dynamic>
+              ? json['summary'] as Map<String, dynamic>
+              : const <String, dynamic>{};
+      String mismatch = '';
+      final dynamic ym = json['yearMismatch'];
+      if (ym is Map) {
+        final List<dynamic> mm =
+            ym['mismatched'] as List<dynamic>? ?? const <dynamic>[];
+        if (mm.isNotEmpty) {
+          mismatch = mm
+              .map((dynamic e) => e is Map
+                  ? '${e['sheet']} : ${e['detected']}'
+                  : '$e')
+              .join(', ');
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _rows = rows;
+        _totalRows = _d(json['totalRows']).toInt();
+        _validRows = _d(json['validRows']).toInt();
+        _invalidRows = _d(json['invalidRows']).toInt();
+        _matched = _d(summary['studentsMatched']).toInt();
+        _yearMismatch = mismatch;
+        _step = 'preview';
+        _loading = false;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      _snack(e.message, error: true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      _snack('Erreur de validation : '
+          '${e.toString().replaceFirst('Exception: ', '')}',
+          error: true);
+    }
+  }
+
+  Future<void> _runImport() async {
+    if (_fileDataUrl == null) return;
+    setState(() {
+      _loading = true;
+      _step = 'importing';
+      _runError = '';
+    });
+    try {
+      final Map<String, dynamic> json =
+          await widget.repo.importBilanRun(_fileDataUrl!, widget.yearId);
+      if (!mounted) return;
+      setState(() {
+        _result = json;
+        _step = 'done';
+        _loading = false;
+      });
+      widget.onDone();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _step = 'select';
+        _runError = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _step = 'select';
+        _runError = 'Erreur d\u2019import : '
+            '${e.toString().replaceFirst('Exception: ', '')}';
+      });
+    }
+  }
 }

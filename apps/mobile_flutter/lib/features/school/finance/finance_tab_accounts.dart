@@ -22,11 +22,16 @@ import 'finance_pdf_exports.dart';
 // PromoterEligibilityToggle/Modal.tsx pour les actions).
 //
 // Endpoints NestJS identiques au web (routes BFF `/api/*` = proxy pur) :
-//  • GET    /finance/student-accounts?academicYearId=&page=&limit=&classId=
+//  ⚠ FIX 2026-12-11 — le mobile appelle NestJS DIRECTEMENT : les routes
+//    BFF web `/api/finance/student-accounts` et `/api/all-classes` n'existent
+//    PAS côté NestJS (elles sont réécrites en `/finance/accounts` et
+//    paginées sur `/classes`). On appelle donc les routes NestJS réelles.
+//  • GET    /finance/accounts?academicYearId=&page=&limit=&classId=
 //           &status=&search=&includeWithdrawn=
-//  • GET    /finance/student-accounts/:id            (détail + transactions)
-//  • POST   /finance/student-accounts/:id/unblock    {reason}
-//  • GET    /all-classes?academicYearId=             (filtre classe)
+//  • GET    /finance/accounts/:id                    (détail + transactions)
+//  • POST   /finance/accounts/:id/unblock            {reason}
+//  • GET    /classes?academicYearId=&limit=100&page=… (pagination complète —
+//           miroir du BFF web /api/all-classes)
 //  • GET    /academic-years                          (filtre année)
 //  • GET    /finance/cash-registers?isActive=true[&isOpen=true]
 //  • POST   /finance/transactions                    (encaissement)
@@ -1436,6 +1441,43 @@ class _AccountDetailSheetState extends ConsumerState<_AccountDetailSheet> {
     });
   }
 
+  // ⭐ Export « Historique des encaissements » en PDF natif (miroir web
+  //    StudentAccountsContent.handleExportStudentHistory →
+  //    exportStudentHistoryToPdf — le builder mobile existe depuis
+  //    2026-12-09, il est désormais branché à un bouton).
+  Future<void> _exportHistoryPdf() async {
+    final _AccountDetail? detail = _detail;
+    if (detail == null) return;
+    const Map<String, String> methodLabels = <String, String>{
+      'CASH': 'Espèces',
+      'MOBILE_MONEY': 'Mobile Money',
+      'WIRE': 'Virement',
+      'FEDAPAY': 'Fedapay',
+    };
+    final bool ok = await FinancePdfExports.studentHistory(
+      student: widget.account.name,
+      classe: widget.account.className,
+      due: detail.totalDue,
+      paid: detail.totalPaid,
+      balance: detail.balance,
+      rows: detail.transactions
+          .map((_Txn t) => (
+                date: DateTime.tryParse(t.createdAt),
+                receipt: t.receiptNumber,
+                label: t.reference,
+                amount: t.amount,
+                method: methodLabels[t.paymentMethod] ?? t.paymentMethod,
+                status: t.type,
+              ))
+          .toList(),
+    );
+    if (!mounted) return;
+    if (!ok) {
+      _toast('Export impossible',
+          desc: "Le PDF de l'historique n'a pas pu être généré.", error: true);
+    }
+  }
+
   void _toast(String title, {String? desc, bool error = false}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -2121,6 +2163,15 @@ class _AccountDetailSheetState extends ConsumerState<_AccountDetailSheet> {
                     color: Color(0xFF334155)),
               ),
             ),
+            PillButton(
+              label: 'PDF',
+              icon: Icons.picture_as_pdf_outlined,
+              onPressed: _exportHistoryPdf,
+              color: const Color(0xFF047857),
+              bg: Colors.white,
+              compact: true,
+            ),
+            const SizedBox(width: 6),
             GradientButton(
               label: 'Nouvel encaissement',
               icon: Icons.add,
@@ -5016,7 +5067,7 @@ class _CashReg {
       );
 }
 
-/// Détail complet du compte (GET /finance/student-accounts/:id).
+/// Détail complet du compte (GET /finance/accounts/:id).
 class _AccountDetail {
   const _AccountDetail({
     required this.totalDue,
@@ -5162,7 +5213,7 @@ class _AccountsRepo {
     String search = '',
     bool includeWithdrawn = false,
   }) async {
-    final dynamic data = await _getRaw('/finance/student-accounts',
+    final dynamic data = await _getRaw('/finance/accounts',
         query: <String, dynamic>{
           'academicYearId': academicYearId,
           'page': '$page',
@@ -5206,7 +5257,7 @@ class _AccountsRepo {
 
   Future<_AccountDetail?> accountDetails(String id) async {
     final Map<String, dynamic>? data =
-        await _get('/finance/student-accounts/$id');
+        await _get('/finance/accounts/$id');
     if (data == null) return null;
     // Fallback des sommes sur les items si `sums` absent (rétro-compat web).
     return _AccountDetail.fromJson(data);
@@ -5224,10 +5275,25 @@ class _AccountsRepo {
   }
 
   Future<List<_ClassOpt>> classes(String academicYearId) async {
-    final dynamic data = await _getRaw('/all-classes',
-        query: <String, dynamic>{'academicYearId': academicYearId});
-    final List<dynamic> list =
-        data is List ? data : _l(_m(data)['data']);
+    // Miroir du BFF web /api/all-classes : pagination complète de /classes
+    // (100/page, 20 pages max, dédoublonnage) — route NestJS directe.
+    final List<dynamic> list = <dynamic>[];
+    final Set<String> seen = <String>{};
+    for (int page = 1; page <= 20; page++) {
+      final dynamic data = await _getRaw('/classes',
+          query: <String, dynamic>{
+            'academicYearId': academicYearId,
+            'limit': '100',
+            'page': '$page',
+          });
+      final List<dynamic> part =
+          data is List ? data : _l(_m(data)['data']);
+      for (final dynamic c in part) {
+        final String cid = _m(c)['id']?.toString() ?? '';
+        if (cid.isNotEmpty && seen.add(cid)) list.add(c);
+      }
+      if (part.length < 100) break;
+    }
     return list
         .whereType<Map<String, dynamic>>()
         .map(_ClassOpt.fromJson)
@@ -5317,7 +5383,7 @@ class _AccountsRepo {
   }
 
   Future<void> unblock(String id, String reason) async {
-    await _send('POST', '/finance/student-accounts/$id/unblock',
+    await _send('POST', '/finance/accounts/$id/unblock',
         body: <String, dynamic>{'reason': reason});
   }
 

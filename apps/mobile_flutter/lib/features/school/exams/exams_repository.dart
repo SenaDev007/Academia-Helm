@@ -617,9 +617,27 @@ class ExamsRepository {
     return rows.map(ExamPeriod.fromJson).where((ExamPeriod p) => p.id.isNotEmpty).toList();
   }
 
-  Future<List<Map<String, dynamic>>> classes(String year) async =>
-      _asMapList(await _getRaw('/all-classes',
-          query: <String, dynamic>{'academicYearId': year}));
+  /// Classes paginées (miroir BFF web /api/all-classes — la route
+  /// `/all-classes` n'existe pas dans NestJS, on pagine `/classes`).
+  Future<List<Map<String, dynamic>>> classes(String year) async {
+    final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
+    final Set<String> seen = <String>{};
+    for (int page = 1; page <= 20; page++) {
+      final List<Map<String, dynamic>> part = _asMapList(await _getRaw(
+          '/classes',
+          query: <String, dynamic>{
+            'academicYearId': year,
+            'limit': '100',
+            'page': '$page',
+          }));
+      for (final Map<String, dynamic> c in part) {
+        final String cid = c['id']?.toString() ?? '';
+        if (cid.isNotEmpty && seen.add(cid)) out.add(c);
+      }
+      if (part.length < 100) break;
+    }
+    return out;
+  }
 
   Future<List<ClassSubject>> classSubjects(String year) async {
     final List<Map<String, dynamic>> rows = _asMapList(

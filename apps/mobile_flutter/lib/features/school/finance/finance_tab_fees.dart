@@ -25,8 +25,9 @@ import '../../../shared/widgets/helm_widgets.dart';
 //   • GET    /pedagogy/academic-structure/classes?academicYearId=…
 //            (proxy web /api/academic-classes — classes OFFICIELLES)
 //   • GET    /settings/academic-years                    (copie inter-années)
-//   • GET    /finance/student-accounts?academicYearId&limit=9999[&classId]
-//            (personnalisation élève)
+//   • GET    /finance/accounts?academicYearId&limit=9999[&classId]
+//            (personnalisation élève — route NestJS réelle ; le BFF web
+//            réécrit /api/finance/student-accounts vers /finance/accounts)
 // ═══════════════════════════════════════════════════════════════════════════
 
 final NumberFormat _kNum = NumberFormat.decimalPattern('fr');
@@ -3370,10 +3371,11 @@ class _FeesRepository {
         .toList();
   }
 
-  // GET /finance/student-accounts?academicYearId&limit=9999[&classId]
+  // GET /finance/accounts?academicYearId&limit=9999[&classId]
+  // (route NestJS réelle — le BFF web réécrit /api/finance/student-accounts)
   Future<List<_StudentAcc>> studentAccounts(String yearId, {String? classId}) async {
     final dynamic data = await _getRaw(
-      '/finance/student-accounts',
+      '/finance/accounts',
       query: <String, dynamic>{
         'academicYearId': yearId,
         'limit': '9999',
@@ -3670,7 +3672,7 @@ class _Fee {
   }
 }
 
-/// Compte élève (GET /finance/student-accounts) — structure
+/// Compte élève (GET /finance/accounts) — structure
 /// {id, studentId, student: {firstName, lastName, matricule, studentEnrollments}}.
 class _StudentAcc {
   final String studentId;

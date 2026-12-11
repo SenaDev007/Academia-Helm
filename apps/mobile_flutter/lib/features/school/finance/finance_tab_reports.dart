@@ -9,7 +9,7 @@
 //                           GET /finance/reports/projection-tresorerie
 //                           GET /finance/reports/cash-register-comparative
 // Listes des filtres    → GET /finance/cash-registers?isActive=true
-//                         GET /finance/student-accounts (classes via enrollments)
+//                         GET /finance/accounts (classes via enrollments)
 // Export comptable      → GET /finance/exports/compta/{fec|ohada|csv}
 // Les routes BFF web `/api/finance/*` sont des proxy purs vers NestJS : le
 // mobile appelle le NestJS direct (préfixe `/api` déjà porté par la base Dio).
@@ -675,7 +675,7 @@ class _Repo {
       return const <FinanceReportsFilterOption>[];
     }
     final dynamic data = await _getRaw(
-      '/finance/student-accounts',
+      '/finance/accounts',
       query: <String, dynamic>{'academicYearId': academicYearId},
     );
     if (data == null) return null;

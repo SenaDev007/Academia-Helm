@@ -24,10 +24,12 @@ import 'finance_pdf_exports.dart';
 //
 // Endpoints NestJS identiques au web (routes BFF `/api/*` = proxy pur) :
 //  • GET  /finance/transactions?academicYearId=&page=&limit=[&feeType=GENERAL]
-//  • GET  /finance/student-accounts?academicYearId=&exportAll=true
-//         (sélecteur d'élèves du modal de paiement)
+//  • GET  /finance/accounts?academicYearId=&exportAll=true
+//         (sélecteur d'élèves du modal de paiement — route NestJS réelle,
+//         le BFF web réécrit /api/finance/student-accounts vers cette route)
 //  • GET  /school-levels                          (filtre niveau)
-//  • GET  /all-classes?academicYearId=            (filtre classe)
+//  • GET  /classes?academicYearId=&limit=100&page=… (filtre classe — miroir
+//         paginé du BFF web /api/all-classes, absent de NestJS)
 //  • GET  /finance/cash-registers?isActive=true&isOpen=true
 //  • GET  /finance/fee-structures?feeType=GENERAL&isActive=true&academicYearId=
 //         (frais généraux « à la carte »)
@@ -4145,8 +4147,10 @@ class _PaymentsRepo {
   }
 
   /// Comptes élèves pour le sélecteur du modal (exportAll=true, comme le web).
+  /// Route NestJS réelle : /finance/accounts (le BFF web réécrit
+  /// /api/finance/student-accounts vers cette route).
   Future<List<_PayAccount>> accountsForModal(String academicYearId) async {
-    final dynamic data = await _getRaw('/finance/student-accounts',
+    final dynamic data = await _getRaw('/finance/accounts',
         query: <String, dynamic>{
           'academicYearId': academicYearId,
           'exportAll': 'true',
@@ -4175,10 +4179,25 @@ class _PaymentsRepo {
   }
 
   Future<List<_ClassOpt2>> classes(String academicYearId) async {
-    final dynamic data = await _getRaw('/all-classes',
-        query: <String, dynamic>{'academicYearId': academicYearId});
-    final List<dynamic> list =
-        data is List ? data : _l(_m(data)['data']);
+    // Miroir du BFF web /api/all-classes : pagination complète de /classes
+    // (100/page, 20 pages max, dédoublonnage) — route NestJS directe.
+    final List<dynamic> list = <dynamic>[];
+    final Set<String> seen = <String>{};
+    for (int page = 1; page <= 20; page++) {
+      final dynamic data = await _getRaw('/classes',
+          query: <String, dynamic>{
+            'academicYearId': academicYearId,
+            'limit': '100',
+            'page': '$page',
+          });
+      final List<dynamic> part =
+          data is List ? data : _l(_m(data)['data']);
+      for (final dynamic c in part) {
+        final String cid = _m(c)['id']?.toString() ?? '';
+        if (cid.isNotEmpty && seen.add(cid)) list.add(c);
+      }
+      if (part.length < 100) break;
+    }
     return list
         .whereType<Map<String, dynamic>>()
         .map(_ClassOpt2.fromJson)

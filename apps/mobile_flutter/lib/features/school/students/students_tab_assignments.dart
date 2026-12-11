@@ -1508,13 +1508,27 @@ class _AssignmentsRepository {
         .toList();
   }
 
-  // GET /all-classes?academicYearId=... (classes physiques)
+  // GET /classes?academicYearId=… paginé (miroir BFF web /api/all-classes —
+  // cette route n'existe pas dans NestJS, on pagine /classes directement).
   Future<List<_PhysClass>> physicalClasses(String yearId) async {
-    final dynamic data = await _getRaw(
-      '/all-classes',
-      query: <String, dynamic>{'academicYearId': yearId},
-    );
-    final List<dynamic> list = _asList(data);
+    final List<dynamic> list = <dynamic>[];
+    final Set<String> seen = <String>{};
+    for (int page = 1; page <= 20; page++) {
+      final dynamic data = await _getRaw(
+        '/classes',
+        query: <String, dynamic>{
+          'academicYearId': yearId,
+          'limit': '100',
+          'page': '$page',
+        },
+      );
+      final List<dynamic> part = _asList(data);
+      for (final dynamic c in part) {
+        final String cid = c is Map ? (c['id']?.toString() ?? '') : '';
+        if (cid.isNotEmpty && seen.add(cid)) list.add(c);
+      }
+      if (part.length < 100) break;
+    }
     return list.whereType<Map<String, dynamic>>().map(_PhysClass.fromJson).toList();
   }
 

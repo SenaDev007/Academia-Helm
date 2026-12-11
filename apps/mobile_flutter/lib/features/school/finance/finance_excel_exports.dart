@@ -711,6 +711,109 @@ class FinanceExcelExports {
 
   // ── Helpers ───────────────────────────────────────────────────────────────
 
+  /// Clôtures journalières de trésorerie (web : handleExportExcel de
+  /// treasury/page.tsx L155-191 — feuille « Clôtures » : Date, Type,
+  /// Encaissements, Dépenses, Solde, Montant physique, Écart, Anomalie,
+  /// Validée par + ligne TOTAL).
+  static Future<bool> treasuryDailyClosures({
+    required List<({String date, String type, num income, num expense,
+        num solde, String physique, String ecart, String anomalie,
+        String statut, String validateur})> rows,
+    String? yearLabel,
+  }) {
+    final num totalIncome =
+        rows.fold<num>(0, (num s, r) => s + r.income);
+    final num totalExpense =
+        rows.fold<num>(0, (num s, r) => s + r.expense);
+    final num totalSolde = rows.fold<num>(0, (num s, r) => s + r.solde);
+    final List<List<Object?>> data = rows
+        .map((r) => <Object?>[
+              r.date,
+              r.type,
+              r.income,
+              r.expense,
+              r.solde,
+              r.physique == '—' ? '' : r.physique,
+              r.ecart == '—' ? '' : r.ecart,
+              r.anomalie,
+              r.statut,
+              r.validateur,
+            ])
+        .toList();
+    data.add(<Object?>[
+      'TOTAL', '', totalIncome, totalExpense, totalSolde, '', '', '', '', '',
+    ]);
+    return shareWorkbook(
+      fileName: 'clotures-${_stamp(dateOnly: true)}.xlsx',
+      sheets: <FinanceSheet>[
+        FinanceSheet(
+          name: 'Clôtures',
+          title: 'Clôtures journalières',
+          subtitle: yearLabel == null || yearLabel.isEmpty
+              ? 'Année scolaire en cours — export mobile Academia Helm'
+              : 'Année : $yearLabel — export mobile Academia Helm',
+          headers: <String>[
+            'Date', 'Type', 'Encaissements', 'Dépenses', 'Solde',
+            'Montant physique', 'Écart', 'Anomalie', 'Statut', 'Validée par',
+          ],
+          rows: data,
+          amountCol: 2,
+          total: false,
+          widths: <double>[14, 10, 16, 16, 16, 16, 12, 10, 12, 18],
+        ),
+      ],
+    );
+  }
+
+  /// Budget des dépenses par catégorie (web : handleExportBudgetExcel de
+  /// expenses/page.tsx L540-578 — feuille « Budget » : Catégorie, Budget
+  /// alloué, Dépensé, Restant, % utilisé, Statut + ligne TOTAL).
+  static Future<bool> expenseBudgets({
+    required List<({String categorie, num alloue, num depense, num restant,
+        int pct, String statut})> rows,
+    required String yearLabel,
+  }) {
+    final num totalAlloue =
+        rows.fold<num>(0, (num s, r) => s + r.alloue);
+    final num totalDepense =
+        rows.fold<num>(0, (num s, r) => s + r.depense);
+    final num totalRestant =
+        rows.fold<num>(0, (num s, r) => s + r.restant);
+    final List<List<Object?>> data = rows
+        .map((r) => <Object?>[
+              r.categorie,
+              r.alloue,
+              r.depense,
+              r.restant,
+              '${r.pct}%',
+              r.statut,
+            ])
+        .toList();
+    data.add(<Object?>[
+      'TOTAL', totalAlloue, totalDepense, totalRestant, '', '',
+    ]);
+    return shareWorkbook(
+      fileName: 'budget-depenses-${_stamp(dateOnly: true)}.xlsx',
+      sheets: <FinanceSheet>[
+        FinanceSheet(
+          name: 'Budget',
+          title: 'Budget par catégorie',
+          subtitle: yearLabel.isEmpty
+              ? 'Année scolaire en cours — export mobile Academia Helm'
+              : 'Année scolaire : $yearLabel — export mobile Academia Helm',
+          headers: <String>[
+            'Catégorie', 'Budget alloué', 'Dépensé', 'Restant',
+            '% utilisé', 'Statut',
+          ],
+          rows: data,
+          amountCol: 1,
+          total: false,
+          widths: <double>[24, 16, 14, 14, 12, 14],
+        ),
+      ],
+    );
+  }
+
   static String _fmt(num v) {
     final String s = v.toInt().toString();
     final StringBuffer out = StringBuffer();

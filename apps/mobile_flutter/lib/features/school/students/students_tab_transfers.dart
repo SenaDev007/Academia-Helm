@@ -3335,14 +3335,28 @@ class _TransfersRepository {
         .toList();
   }
 
-  // GET /all-classes?academicYearId=... — classes physiques de MON école
-  // (sélection de la section à l'exécution, comme le processus d'inscription).
+  // GET /classes?academicYearId=… paginé — classes physiques de MON école
+  // (miroir BFF web /api/all-classes — route inexistante dans NestJS).
   Future<List<_PhysClassOption>> myClasses(String yearId) async {
-    final dynamic data = await _getRaw(
-      '/all-classes',
-      query: <String, dynamic>{'academicYearId': yearId},
-    );
-    return _asList(data)
+    final List<dynamic> list = <dynamic>[];
+    final Set<String> seen = <String>{};
+    for (int page = 1; page <= 20; page++) {
+      final dynamic data = await _getRaw(
+        '/classes',
+        query: <String, dynamic>{
+          'academicYearId': yearId,
+          'limit': '100',
+          'page': '$page',
+        },
+      );
+      final List<dynamic> part = _asList(data);
+      for (final dynamic c in part) {
+        final String cid = c is Map ? (c['id']?.toString() ?? '') : '';
+        if (cid.isNotEmpty && seen.add(cid)) list.add(c);
+      }
+      if (part.length < 100) break;
+    }
+    return list
         .whereType<Map<String, dynamic>>()
         .map(_PhysClassOption.fromJson)
         .toList();

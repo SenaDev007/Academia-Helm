@@ -9,7 +9,26 @@
  *   · Secondaire  : note /20 (ou /maxScore configuré)
  *   · Piste EN    : mêmes barèmes EN (First CA /20, Second CA /20, Exam /60)
  *
- * Différences vs session normale :
+ * ⭐ 2026-12-11 — TABLEAU STRICTEMENT IDENTIQUE à la Saisie des notes
+ *    (demande promoteur : « les mêmes tableaux, la même structure, le même
+ *    design, jusqu'aux badges malades ») :
+ *   · mêmes bordures slate + en-têtes (bg-slate-100 / bg-slate-50, th
+ *     uppercase), wrapper border-2 border-slate-800 ;
+ *   · colonne PRÉSENCE identique : boutons [P][A][M][⚙] — P = présent au
+ *     rattrapage, A = encore absent, M = encore malade, ⚙ = modale
+ *     « Détailler la présence par matière » (PresenceModal de la GradingSheet,
+ *     réutilisée telle quelle) ;
+ *   · « MALADE »/« ABSENT » écrit sur TOUTE la ligne (cellules verrouillées,
+ *     teinte violette/rouge — exactement comme la saisie) ;
+ *   · cellules identiques : TS/S/PS · CM/CP/Total · note /max (mêmes classes,
+ *     mêmes seuils de couleur rose/émeraude) ;
+ *   · teintes de ligne identiques (violet si malade partout, rouge si absent,
+ *     ambre si rien de saisi) ;
+ *   · crayon « Corriger la fiche élève » à côté du nom (StudentNameCell +
+ *     StudentNameEditModal de la GradingSheet, réutilisés tels quels) ;
+ *   · légende identique au bas du tableau.
+ *
+ * Différences vs session normale (métier, inchangé) :
  *   · SEULS les élèves marqués ABSENT/SICK en session normale apparaissent
  *     (éligibilité serveur), dans leur classe ;
  *   · une cellule n'est éditable que pour les matières où l'élève était
@@ -24,14 +43,17 @@
 
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft, Loader2, RefreshCw, Users, AlertTriangle, CheckCircle2,
-  Lock, Save, ShieldCheck, ClipboardCheck, RotateCcw,
+  Lock, Save, ShieldCheck, ClipboardCheck, RotateCcw, Settings2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { institutionalExamsService } from '@/services/institutional-exams.service';
-import type { GroupedEvaluation } from './GradingSheet';
+import {
+  PresenceModal, StudentNameCell, StudentNameEditModal,
+} from './GradingSheet';
+import type { GroupedEvaluation, GradeRow } from './GradingSheet';
 import { cn } from '@/lib/utils';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -63,11 +85,6 @@ interface CellValue {
 
 const CM_MAX = 18;
 const CP_MAX = 2;
-const QUALITATIVE_CODES: Array<{ code: string; label: string; labelEn: string; color: string }> = [
-  { code: 'TS', label: 'TS', labelEn: 'TS', color: 'bg-emerald-600 border-emerald-600' },
-  { code: 'S', label: 'S', labelEn: 'S', color: 'bg-blue-600 border-blue-600' },
-  { code: 'PS', label: 'PS', labelEn: 'PS', color: 'bg-amber-500 border-amber-500' },
-];
 
 // ─── Composant principal ──────────────────────────────────────────────────────
 
@@ -101,6 +118,8 @@ export default function RetakeSheet({
     eligibility: isEN ? 'Missed (normal session)' : 'Absent(e) (session normale)',
     absent: isEN ? 'ABSENT' : 'ABSENT',
     sick: isEN ? 'SICK' : 'MALADE',
+    sessionSick: isEN ? 'SICK (session)' : 'MALADE (session)',
+    sessionAbsent: isEN ? 'ABSENT (session)' : 'ABSENT (session)',
     notEligible: isEN ? '—' : '—',
     stillAbsent: isEN ? 'Missed the make-up too' : 'Encore absent(e) au rattrapage',
     save: isEN ? 'Save' : 'Enregistrer',
@@ -131,7 +150,28 @@ export default function RetakeSheet({
     saveFirst: isEN ? 'Save before validating' : 'Enregistrez avant de valider',
     markAbsent: isEN ? 'Absent' : 'Absent',
     markSick: isEN ? 'Sick' : 'Malade',
-  }), [isEN]);
+    // ⭐ 2026-12-11 — libellés de la colonne Présence (miroir GradingSheet)
+    present: isEN ? 'Present (all subjects)' : 'Présent (toutes matières)',
+    allAbsent: isEN ? 'Absent (all subjects)' : 'Absent (toutes matières)',
+    allSick: isEN ? 'Sick (all subjects)' : 'Malade (toutes matières)',
+    detailPresence: isEN ? 'Detail attendance by subject' : 'Détailler la présence par matière',
+    mixed: isEN ? 'Mixed attendance' : 'Présence mixte',
+    managedByPresence: isEN
+      ? 'Sick — managed via the Presence column'
+      : 'Malade — géré via la colonne Présence',
+    managedByPresenceAbsent: isEN
+      ? 'Absent — managed via the Presence column'
+      : 'Absent — géré via la colonne Présence',
+    cpTooltip: isEN ? 'PP available only if CW ≥ 10' : 'CP disponible uniquement si CM ≥ 10',
+    legendTitle: isEN
+      ? 'Legend — Make-up session'
+      : isMaternelle
+        ? 'Légende — Rattrapage (Évaluation qualitative)'
+        : isSecondaire
+          ? 'Légende — Rattrapage (Évaluation quantitative — Secondaire)'
+          : 'Légende — Rattrapage (Évaluation quantitative — Primaire)',
+    unsaved: isEN ? 'Unsaved changes — click Save, then Validate.' : 'Modifications non enregistrées — cliquez sur Enregistrer, puis Valider.',
+  }), [isEN, isMaternelle, isPrimaire, isSecondaire]);
 
   // ── État ───────────────────────────────────────────────────────────────────
   const [sheets, setSheets] = useState<Record<string, { maxScore: number; rows: RetakeRow[] }>>({});
@@ -144,6 +184,12 @@ export default function RetakeSheet({
   // Couche d'édition locale : `${studentId}:${evalId}` → valeurs saisies
   const [edits, setEdits] = useState<Record<string, CellValue>>({});
   const [adminEdit, setAdminEdit] = useState(false);
+  // ⭐ 2026-12-11 — modales partagées avec la Saisie des notes (miroir exact) :
+  //    ⚙ présence par matière + crayon « Corriger la fiche élève ».
+  const [presenceStudentId, setPresenceStudentId] = useState<string | null>(null);
+  const [nameEditStudentId, setNameEditStudentId] = useState<string | null>(null);
+  // Nom corrigé via le modal (affichage immédiat — le serveur est à jour).
+  const [nameOverrides, setNameOverrides] = useState<Record<string, string>>({});
 
   const evalIds = group.evaluationIds;
 
@@ -194,8 +240,12 @@ export default function RetakeSheet({
         }
       }
     }
-    return Array.from(map.values()).sort((a, b) => a.studentName.localeCompare(b.studentName, 'fr'));
-  }, [sheets, evalIds]);
+    return Array.from(map.values())
+      // ⭐ nom corrigé via le modal « Corriger la fiche » (miroir GradingSheet :
+      //    mise à jour immédiate + re-tri alphabétique).
+      .map((s) => ({ ...s, studentName: nameOverrides[s.studentId] ?? s.studentName }))
+      .sort((a, b) => a.studentName.localeCompare(b.studentName, 'fr'));
+  }, [sheets, evalIds, nameOverrides]);
 
   /** Éligibilité par (élève, évaluation) + valeur courante du rattrapage. */
   const eligibility = useMemo(() => {
@@ -207,6 +257,11 @@ export default function RetakeSheet({
     }
     return map;
   }, [sheets, evalIds]);
+
+  /** Colonnes où l'élève est éligible (= matières qu'il doit rattraper). */
+  const eligibleCols = useCallback((studentId: string) =>
+    subjectColumns.filter((col) => eligibility.has(`${studentId}:${col.evalId}`)),
+  [subjectColumns, eligibility]);
 
   /** Statut de validation par évaluation : NONE | DRAFT | VALIDATED. */
   const evalRetakeStatus = useMemo(() => {
@@ -264,6 +319,47 @@ export default function RetakeSheet({
         }
       : {};
     return { ...base, ...(edit ?? {}) };
+  };
+
+  /** ⭐ Colonne Présence — P/A/M appliqués à TOUTES les matières éligibles de
+   *     l'élève (miroir exact des boutons P/A/M de la GradingSheet, qui
+   *     s'appliquent à toutes les matières). kind=null → présent (la saisie
+   *     se réaffiche) ; ABSENT/SICK → « MALADE »/« ABSENT » sur toute la ligne,
+   *     saisie vidée (comme la GradingSheet). */
+  const setRetakeAll = (studentId: string, kind: 'ABSENT' | 'SICK' | null) => {
+    for (const col of eligibleCols(studentId)) {
+      setCell(studentId, col.evalId, kind
+        ? { retakeAbsent: kind, score: null, cm: null, cp: null, qualitativeCode: null }
+        : { retakeAbsent: null });
+    }
+  };
+
+  /** ⭐ Ligne pseudo-GradeRow pour les modales partagées (Présence / fiche
+   *     élève) — dérivée EN DIRECT de l'état (la modale reflète chaque clic,
+   *     comme dans la GradingSheet). */
+  const buildPseudoGradeRow = (studentId: string): GradeRow | null => {
+    const stu = students.find((s) => s.studentId === studentId);
+    if (!stu) return null;
+    const scores: GradeRow['scores'] = {};
+    for (const col of eligibleCols(studentId)) {
+      const val = cellValue(studentId, col.evalId);
+      scores[col.evalId] = {
+        score: val.score ?? null,
+        cm: val.cm ?? null,
+        cp: val.cp ?? null,
+        qualitativeCode: val.qualitativeCode ?? null,
+        isAbsent: !!val.retakeAbsent,
+        absenceType: val.retakeAbsent ?? null,
+        comment: '',
+      };
+    }
+    return {
+      studentId,
+      studentName: stu.studentName,
+      matricule: stu.matricule ?? undefined,
+      scores,
+      status: 'DRAFT',
+    };
   };
 
   // ── Sauvegarde / validation ────────────────────────────────────────────────
@@ -492,7 +588,7 @@ export default function RetakeSheet({
         </div>
       )}
 
-      {/* Tableau des rattrapages */}
+      {/* ⭐ Tableau des rattrapages — MIROIR EXACT de la Saisie des notes */}
       {loadError ? (
         <div className="bg-white rounded-xl border border-red-200 p-8 text-center">
           <AlertTriangle className="w-10 h-10 text-red-300 mx-auto mb-2" />
@@ -512,167 +608,358 @@ export default function RetakeSheet({
           </p>
         </div>
       ) : (
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="bg-gray-50 border-b border-gray-200">
-                  <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500 min-w-[220px]">
-                    {T.pupil}
-                  </th>
-                  <th className="px-3 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500">
-                    {T.admNo}
-                  </th>
-                  {subjectColumns.map((col) => (
-                    <th key={col.evalId} className="px-3 py-3 text-center text-[11px] font-semibold uppercase tracking-wide text-gray-500 min-w-[180px]">
+        <div className="bg-white border-2 border-slate-800 rounded-xl overflow-x-auto">
+          <table className="w-full border-collapse text-xs">
+            <thead>
+              {/* En-têtes — exactement ceux de la GradingSheet : N° | Nom et
+                  prénom | Présence | matières (TS/S/PS · CM/CP/Total · note /max) */}
+              <tr className="bg-slate-100">
+                <th rowSpan={2} className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase w-12">N°</th>
+                <th rowSpan={2} className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase" style={{ minWidth: '180px' }}>Nom et prénom</th>
+                <th rowSpan={2} className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase w-20">Présence</th>
+                {isPrimaire ? (
+                  subjectColumns.map((col) => (
+                    <th key={col.evalId} colSpan={3} className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase text-center min-w-[180px]">
                       {col.subjectName}
-                      <span className="block text-[10px] normal-case font-normal text-gray-400">
-                        {isMaternelle ? 'TS / S / PS' : isPrimaire ? `${T.cmCol} /${CM_MAX} · ${T.cpCol} /${CP_MAX}` : `/ ${sheets[col.evalId]?.maxScore ?? maxScoreDefault}`}
-                      </span>
+                    </th>
+                  ))
+                ) : isMaternelle ? (
+                  subjectColumns.map((col) => (
+                    <th key={col.evalId} rowSpan={2} className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase text-center min-w-[100px]">
+                      {col.subjectName}
+                      <div className="text-[9px] text-slate-400 font-normal">TS / S / PS</div>
+                    </th>
+                  ))
+                ) : (
+                  <th colSpan={subjectColumns.length} className="border border-slate-300 px-2 py-2 font-bold text-slate-700 uppercase text-center bg-blue-50">
+                    {isEN ? 'Marks obtained' : 'Notes obtenues'}
+                  </th>
+                )}
+              </tr>
+              {isPrimaire && (
+                <tr className="bg-slate-50">
+                  {subjectColumns.map((col) => (
+                    <Fragment key={col.evalId}>
+                      <th className="border border-slate-300 px-2 py-1 font-bold text-slate-600 text-[10px]">{T.cmCol} /{CM_MAX}</th>
+                      <th className="border border-slate-300 px-2 py-1 font-bold text-slate-600 text-[10px]">{T.cpCol} /{CP_MAX}</th>
+                      <th className="border border-slate-300 px-2 py-1 font-bold text-slate-600 text-[10px]">Total</th>
+                    </Fragment>
+                  ))}
+                </tr>
+              )}
+              {!isPrimaire && !isMaternelle && (
+                <tr className="bg-slate-50">
+                  {subjectColumns.map((col) => (
+                    <th key={col.evalId} className="border border-slate-300 px-2 py-1 font-bold text-slate-600 text-[11px] text-center min-w-[90px]">
+                      {col.subjectName}
+                      <div className="text-[9px] text-slate-400 font-normal">/{sheets[col.evalId]?.maxScore ?? maxScoreDefault}</div>
                     </th>
                   ))}
                 </tr>
-              </thead>
-              <tbody>
-                {students.map((stu) => (
-                  <tr key={stu.studentId} className="border-b border-gray-100 last:border-0 hover:bg-gray-50/50">
-                    <td className="px-4 py-3">
-                      <p className="font-semibold text-navy-900">{stu.studentName}</p>
+              )}
+            </thead>
+            <tbody>
+              {students.map((stu, idx) => {
+                const cols = eligibleCols(stu.studentId);
+                const values = cols.map((col) => ({
+                  col,
+                  row: eligibility.get(`${stu.studentId}:${col.evalId}`),
+                  val: cellValue(stu.studentId, col.evalId),
+                }));
+                // ⭐ Statut de présence AU rattrapage — même logique que la
+                //    GradingSheet (P/A/M + ⚙, teintes de ligne).
+                const allPresent = values.every(({ val }) => !val.retakeAbsent);
+                const allAbsent = values.length > 0 && values.every(({ val }) => !!val.retakeAbsent);
+                const allSick = values.length > 0 && values.every(({ val }) => val.retakeAbsent === 'SICK');
+                const isMixed = !allPresent && !allAbsent && !allSick;
+                const hasAnyValue = values.some(({ val }) =>
+                  !!val.retakeAbsent || val.score != null || val.qualitativeCode != null
+                  || (isPrimaire && (val.cm != null || val.cp != null)));
+                // Motif d'éligibilité (session normale) — badge sous le nom.
+                const originRow = values.find(({ row }) => !!row)?.row;
+                const originSick = originRow?.absenceType === 'SICK';
+                return (
+                  <tr
+                    key={stu.studentId}
+                    className={cn(
+                      'hover:bg-slate-50 transition-colors',
+                      idx % 2 === 1 && 'bg-slate-50/50',
+                      !hasAnyValue && 'bg-amber-50/30',
+                      allSick ? 'bg-violet-50/40' : anyAbsentOf(values) && 'bg-red-50/30',
+                    )}
+                  >
+                    <td className="border border-slate-300 px-2 py-1 text-center font-semibold text-slate-600">{idx + 1}</td>
+                    <td className="border border-slate-300 px-2 py-1 font-medium text-slate-900 whitespace-nowrap">
+                      <StudentNameCell row={buildPseudoGradeRow(stu.studentId)!} isEN={isEN} onEdit={(r) => setNameEditStudentId(r.studentId)} />
+                      {/* Motif d'éligibilité + matricule (info rattrapage,
+                          discrète sous le nom — le tableau reste identique) */}
+                      <div className="mt-0.5 flex items-center gap-1.5">
+                        {originRow && (
+                          <span className={cn(
+                            'text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-full',
+                            originSick ? 'bg-violet-100 text-violet-700' : 'bg-red-100 text-red-600',
+                          )}>
+                            {originSick ? T.sessionSick : T.sessionAbsent}
+                          </span>
+                        )}
+                        {stu.matricule && <span className="text-[9px] text-slate-400">{stu.matricule}</span>}
+                      </div>
                     </td>
-                    <td className="px-3 py-3 text-xs text-gray-500">{stu.matricule || '—'}</td>
+                    {/* Colonne Présence — identique à la Saisie des notes :
+                        P (présent) · A (encore absent) · M (encore malade) ·
+                        ⚙ détail par matière */}
+                    <td className="border border-slate-300 px-1 py-1 text-center">
+                      <div className="flex gap-0.5 justify-center items-center">
+                        <button
+                          type="button"
+                          disabled={!canEdit}
+                          onClick={() => setRetakeAll(stu.studentId, null)}
+                          title={T.present}
+                          className={cn(
+                            'px-2 py-1 rounded text-xs font-bold transition',
+                            allPresent ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-emerald-100',
+                            !canEdit && 'opacity-40 cursor-not-allowed',
+                          )}
+                        >P</button>
+                        <button
+                          type="button"
+                          disabled={!canEdit}
+                          onClick={() => setRetakeAll(stu.studentId, 'ABSENT')}
+                          title={T.allAbsent}
+                          className={cn(
+                            'px-2 py-1 rounded text-xs font-bold transition',
+                            allAbsent ? 'bg-red-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-red-100',
+                            !canEdit && 'opacity-40 cursor-not-allowed',
+                          )}
+                        >A</button>
+                        <button
+                          type="button"
+                          disabled={!canEdit}
+                          onClick={() => setRetakeAll(stu.studentId, 'SICK')}
+                          title={T.allSick}
+                          className={cn(
+                            'px-2 py-1 rounded text-xs font-bold transition',
+                            allSick ? 'bg-violet-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-violet-100',
+                            !canEdit && 'opacity-40 cursor-not-allowed',
+                          )}
+                        >M</button>
+                        <button
+                          type="button"
+                          disabled={!canEdit}
+                          onClick={() => setPresenceStudentId(stu.studentId)}
+                          title={T.detailPresence}
+                          className={cn(
+                            'px-2 py-1 rounded text-xs font-bold transition inline-flex items-center justify-center',
+                            isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-amber-100',
+                            !canEdit && 'opacity-40 cursor-not-allowed',
+                          )}
+                        >
+                          <Settings2 className="w-3.5 h-3.5" />
+                        </button>
+                        {isMixed && (
+                          <span className="text-[9px] font-bold text-amber-600 ml-0.5" title={T.mixed}>⚠</span>
+                        )}
+                      </div>
+                    </td>
+                    {/* Matières — cellules identiques à la Saisie des notes */}
                     {subjectColumns.map((col) => {
                       const row = eligibility.get(`${stu.studentId}:${col.evalId}`);
                       if (!row) {
+                        // Non éligible — même rendu « — » que la GradingSheet ;
+                        // au primaire, 3 cellules (CM/CP/Total) pour l'alignement.
+                        if (isPrimaire) {
+                          return (
+                            <Fragment key={col.evalId}>
+                              <td className="border border-slate-300 px-2 py-1 text-center text-slate-300">—</td>
+                              <td className="border border-slate-300 px-2 py-1 text-center text-slate-300">—</td>
+                              <td className="border border-slate-300 px-2 py-1 text-center text-slate-300">—</td>
+                            </Fragment>
+                          );
+                        }
                         return (
-                          <td key={col.evalId} className="px-3 py-3 text-center text-gray-300">—</td>
+                          <td key={col.evalId} className="border border-slate-300 px-2 py-1 text-center text-slate-300">—</td>
                         );
                       }
                       const val = cellValue(stu.studentId, col.evalId);
                       const editable = canEdit;
-                      const disabled = !editable || !!val.retakeAbsent;
-                      return (
-                        <td key={col.evalId} className="px-3 py-3">
-                          <div className="flex flex-col items-center gap-1.5">
-                            {/* Absence d'origine (motif d'éligibilité) */}
-                            <span className={cn(
-                              'text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-full',
-                              row.absenceType === 'SICK' ? 'bg-violet-100 text-violet-700' : 'bg-red-100 text-red-600',
-                            )}>
-                              {row.absenceType === 'SICK' ? T.sick : T.absent}
-                            </span>
-                            {/* Encore absent/malade au rattrapage */}
-                            {val.retakeAbsent ? (
-                              <span className={cn(
-                                'text-[10px] font-bold uppercase px-2 py-1 rounded-full',
-                                val.retakeAbsent === 'SICK' ? 'bg-violet-600 text-white' : 'bg-red-600 text-white',
-                              )}>
-                                {val.retakeAbsent === 'SICK' ? T.markSick : T.markAbsent}
+                      const isSickCell = val.retakeAbsent === 'SICK';
+                      const absenceText = isSickCell ? (isEN ? 'SICK' : 'MALADE') : 'ABSENT';
+                      const absenceTitle = isSickCell ? T.managedByPresence : T.managedByPresenceAbsent;
+                      // ⭐ « MALADE »/« ABSENT » écrit sur TOUTE la ligne de
+                      //    l'élève (miroir exact de la GradingSheet) — cellules
+                      //    verrouillées, teinte violette (malade) / rouge (absent).
+                      if (val.retakeAbsent) {
+                        if (isPrimaire) {
+                          return (
+                            <Fragment key={col.evalId}>
+                              <td className={cn('border border-slate-300 p-0 text-center py-1.5', isSickCell ? 'bg-violet-50' : 'bg-red-50')}>
+                                <span
+                                  className={cn(
+                                    'text-[10px] font-black uppercase tracking-wide',
+                                    isSickCell ? 'text-violet-700' : 'text-red-600',
+                                  )}
+                                  title={absenceTitle}
+                                >
+                                  {absenceText}
+                                </span>
+                              </td>
+                              <td className={cn('border border-slate-300 px-2 py-1 text-center text-slate-300', isSickCell ? 'bg-violet-50/50' : 'bg-red-50/50')}>—</td>
+                              <td className={cn('border border-slate-300 px-2 py-1 text-center text-slate-300', isSickCell ? 'bg-violet-50/50' : 'bg-red-50/50')}>—</td>
+                            </Fragment>
+                          );
+                        }
+                        if (isMaternelle) {
+                          return (
+                            <td key={col.evalId} className={cn('border border-slate-300 px-1 py-1 text-center', isSickCell ? 'bg-violet-50' : 'bg-red-50')}>
+                              <span
+                                className={cn(
+                                  'text-[10px] font-black uppercase tracking-wide',
+                                  isSickCell ? 'text-violet-700' : 'text-red-600',
+                                )}
+                                title={absenceTitle}
+                              >
+                                {absenceText}
                               </span>
-                            ) : isMaternelle ? (
-                              /* ── Maternelle : TS / S / PS ── */
-                              <div className="flex items-center gap-1">
-                                {QUALITATIVE_CODES.map((q) => {
-                                  const active = (val.qualitativeCode ?? null) === q.code;
-                                  return (
-                                    <button
-                                      key={q.code}
-                                      type="button"
-                                      disabled={disabled}
-                                      onClick={() => setCell(stu.studentId, col.evalId, { qualitativeCode: q.code, retakeAbsent: null })}
-                                      className={cn(
-                                        'w-9 h-8 rounded-lg border text-xs font-bold transition-colors',
-                                        active ? `${q.color} text-white` : 'border-gray-300 text-gray-600 hover:border-violet-400 hover:bg-violet-50',
-                                        disabled && 'opacity-40 cursor-not-allowed',
-                                      )}
-                                    >
-                                      {isEN ? q.labelEn : q.label}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            ) : isPrimaire ? (
-                              /* ── Primaire : CM /18 + CP /2 ── */
-                              <div className="flex items-center gap-1.5">
-                                <input
-                                  type="number" inputMode="decimal" min={0} max={CM_MAX} step={0.25}
-                                  disabled={disabled}
-                                  value={val.cm ?? ''}
-                                  onChange={(e) => {
-                                    const raw = e.target.value === '' ? null : Math.min(CM_MAX, Math.max(0, Number(e.target.value)));
-                                    setCell(stu.studentId, col.evalId, { cm: raw, retakeAbsent: null });
-                                  }}
-                                  placeholder={`${T.cmCol}`}
-                                  className="w-16 h-8 text-center border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-400 disabled:bg-gray-100 disabled:opacity-50"
-                                />
-                                <input
-                                  type="number" inputMode="decimal" min={0} max={CP_MAX} step={0.25}
-                                  disabled={disabled || !((val.cm ?? 0) >= 10)}
-                                  value={val.cp ?? ''}
-                                  onChange={(e) => {
-                                    const raw = e.target.value === '' ? null : Math.min(CP_MAX, Math.max(0, Number(e.target.value)));
-                                    setCell(stu.studentId, col.evalId, { cp: raw, retakeAbsent: null });
-                                  }}
-                                  placeholder={`${T.cpCol}`}
-                                  title={(val.cm ?? 0) >= 10 ? undefined : (isEN ? 'PP editable only if CW ≥ 10' : 'CP éditable seulement si CM ≥ 10')}
-                                  className="w-12 h-8 text-center border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-400 disabled:bg-gray-100 disabled:opacity-50"
-                                />
-                              </div>
-                            ) : (
-                              /* ── Secondaire / Piste EN : note /maxScore ── */
-                              <div className="flex items-center gap-1">
-                                <input
-                                  type="number" inputMode="decimal" min={0}
-                                  max={sheets[col.evalId]?.maxScore ?? maxScoreDefault}
-                                  step={0.25}
-                                  disabled={disabled}
-                                  value={val.score ?? ''}
-                                  onChange={(e) => {
-                                    const max = sheets[col.evalId]?.maxScore ?? maxScoreDefault;
-                                    const raw = e.target.value === '' ? null : Math.min(max, Math.max(0, Number(e.target.value)));
-                                    setCell(stu.studentId, col.evalId, { score: raw, retakeAbsent: null });
-                                  }}
-                                  className="w-16 h-8 text-center border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-400 disabled:bg-gray-100 disabled:opacity-50"
-                                />
-                                <span className="text-xs text-gray-400">/{sheets[col.evalId]?.maxScore ?? maxScoreDefault}</span>
-                              </div>
-                            )}
-                            {/* Mini boutons A / M — élève encore absent/malade au rattrapage */}
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                disabled={!editable}
-                                onClick={() => setCell(stu.studentId, col.evalId, { retakeAbsent: val.retakeAbsent === 'ABSENT' ? null : 'ABSENT' })}
-                                className={cn(
-                                  'w-7 h-6 rounded-md text-[10px] font-bold border transition-colors',
-                                  val.retakeAbsent === 'ABSENT' ? 'bg-red-600 border-red-600 text-white' : 'border-red-200 text-red-600 hover:bg-red-50',
-                                  !editable && 'opacity-40 cursor-not-allowed',
-                                )}
-                                title={T.markAbsent}
-                              >A</button>
-                              <button
-                                type="button"
-                                disabled={!editable}
-                                onClick={() => setCell(stu.studentId, col.evalId, { retakeAbsent: val.retakeAbsent === 'SICK' ? null : 'SICK' })}
-                                className={cn(
-                                  'w-7 h-6 rounded-md text-[10px] font-bold border transition-colors',
-                                  val.retakeAbsent === 'SICK' ? 'bg-violet-600 border-violet-600 text-white' : 'border-violet-200 text-violet-600 hover:bg-violet-50',
-                                  !editable && 'opacity-40 cursor-not-allowed',
-                                )}
-                                title={T.markSick}
-                              >M</button>
+                            </td>
+                          );
+                        }
+                        // Secondaire / piste EN — bannière pleine cellule
+                        // (identique au tableau secondaire de la GradingSheet).
+                        return (
+                          <td key={col.evalId} className="border border-slate-300 p-0">
+                            <span
+                              className={cn(
+                                'block w-full px-1 py-1.5 text-center text-[10px] font-black uppercase tracking-wide',
+                                isSickCell ? 'bg-violet-50 text-violet-700' : 'bg-red-50 text-red-600',
+                              )}
+                              title={absenceTitle}
+                            >
+                              {absenceText}
+                            </span>
+                          </td>
+                        );
+                      }
+                      if (isMaternelle) {
+                        /* ── Maternelle : TS / S / PS — mêmes boutons que la
+                              saisie des notes ── */
+                        return (
+                          <td key={col.evalId} className="border border-slate-300 px-1 py-1 text-center">
+                            <div className="flex gap-1 justify-center">
+                              {['TS', 'S', 'PS'].map((opt) => (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  onClick={() => editable && setCell(stu.studentId, col.evalId, { qualitativeCode: opt, retakeAbsent: null })}
+                                  disabled={!editable}
+                                  title={opt === 'TS' ? (isEN ? 'Very Satisfactory' : 'Très Satisfaisant') : opt === 'S' ? (isEN ? 'Satisfactory' : 'Satisfaisant') : (isEN ? 'Poorly Satisfactory' : 'Peu Satisfaisant')}
+                                  className={cn(
+                                    'px-2 py-1 rounded text-xs font-bold transition',
+                                    (val.qualitativeCode ?? null) === opt
+                                      ? opt === 'TS' ? 'bg-emerald-600 text-white' : opt === 'S' ? 'bg-blue-600 text-white' : 'bg-amber-600 text-white'
+                                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200',
+                                    !editable && 'opacity-30 cursor-not-allowed',
+                                  )}
+                                >{opt}</button>
+                              ))}
                             </div>
-                          </div>
+                          </td>
+                        );
+                      }
+                      if (isPrimaire) {
+                        /* ── Primaire : CM /18 + CP /2 + Total — mêmes cellules
+                              que la saisie des notes (CP éditable si CM ≥ 10) ── */
+                        const cmValue = val.cm ?? null;
+                        const cpValue = val.cp ?? null;
+                        const totalValue = (cmValue !== null ? cmValue : 0) + (cpValue !== null ? cpValue : 0);
+                        const cpEnabled = cmValue !== null && cmValue >= 10;
+                        return (
+                          <Fragment key={col.evalId}>
+                            <td className="border border-slate-300 p-0">
+                              <input
+                                type="number"
+                                step="0.5"
+                                min="0"
+                                max={CM_MAX}
+                                value={cmValue ?? ''}
+                                onChange={(e) => {
+                                  const raw = e.target.value === '' ? null : Math.min(CM_MAX, Math.max(0, Number(e.target.value)));
+                                  setCell(stu.studentId, col.evalId, { cm: raw, retakeAbsent: null });
+                                }}
+                                disabled={!editable}
+                                placeholder="—"
+                                title={T.cmCol}
+                                className={cn(
+                                  'w-full px-1 py-1 text-center text-xs font-bold border-0 bg-transparent',
+                                  'focus:outline-none focus:ring-1 focus:ring-blue-400',
+                                  !editable && 'cursor-not-allowed bg-slate-50 text-slate-400',
+                                  editable && cmValue !== null && typeof cmValue === 'number' &&
+                                    (Number(cmValue) < 10 ? 'text-rose-600' : Number(cmValue) >= 14 ? 'text-emerald-600' : 'text-slate-900'),
+                                )}
+                              />
+                            </td>
+                            <td className="border border-slate-300 p-0">
+                              <input
+                                type="number"
+                                step="0.25"
+                                min="0"
+                                max={CP_MAX}
+                                value={cpValue ?? ''}
+                                onChange={(e) => {
+                                  const raw = e.target.value === '' ? null : Math.min(CP_MAX, Math.max(0, Number(e.target.value)));
+                                  setCell(stu.studentId, col.evalId, { cp: raw, retakeAbsent: null });
+                                }}
+                                disabled={!editable || !cpEnabled}
+                                placeholder="—"
+                                title={cpEnabled ? undefined : T.cpTooltip}
+                                className={cn(
+                                  'w-full px-1 py-1 text-center text-xs font-bold border-0 bg-transparent',
+                                  'focus:outline-none focus:ring-1 focus:ring-blue-400',
+                                  (!editable || !cpEnabled) && 'opacity-30 cursor-not-allowed bg-slate-50',
+                                )}
+                              />
+                            </td>
+                            <td className="border border-slate-300 px-2 py-1 text-center font-bold bg-slate-50">
+                              {cmValue !== null || cpValue !== null ? Number(totalValue).toFixed(2) : '—'}
+                            </td>
+                          </Fragment>
+                        );
+                      }
+                      /* ── Secondaire / Piste EN : note /maxScore — même cellule
+                            que la saisie des notes (rose < moitié, émeraude ≥ 70 %) ── */
+                      const max = sheets[col.evalId]?.maxScore ?? maxScoreDefault;
+                      return (
+                        <td key={col.evalId} className="border border-slate-300 p-0">
+                          <input
+                            type="number"
+                            step="0.25"
+                            min="0"
+                            max={String(max)}
+                            value={val.score ?? ''}
+                            onChange={(e) => {
+                              const raw = e.target.value === '' ? null : Math.min(max, Math.max(0, Number(e.target.value)));
+                              setCell(stu.studentId, col.evalId, { score: raw, retakeAbsent: null });
+                            }}
+                            disabled={!editable}
+                            placeholder="—"
+                            className={cn(
+                              'w-full px-1 py-1 text-center text-xs font-bold border-0 bg-transparent',
+                              'focus:outline-none focus:ring-1 focus:ring-blue-400',
+                              !editable && 'cursor-not-allowed bg-slate-50 text-slate-400',
+                              editable && val.score != null && typeof val.score === 'number' &&
+                                (Number(val.score) < max * 0.5 ? 'text-rose-600' : Number(val.score) >= max * 0.7 ? 'text-emerald-600' : 'text-slate-900'),
+                            )}
+                          />
                         </td>
                       );
                     })}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                );
+              })}
+            </tbody>
+          </table>
           {dirty && !isLocked && (
-            <div className="px-4 py-2.5 bg-blue-50 border-t border-blue-100 text-xs text-blue-800 flex items-center justify-between">
-              <span>{isEN ? 'Unsaved changes — click Save, then Validate.' : 'Modifications non enregistrées — cliquez sur Enregistrer, puis Valider.'}</span>
+            <div className="px-4 py-2.5 bg-blue-50 border-t border-blue-200 text-xs text-blue-800 flex items-center justify-between">
+              <span>{T.unsaved}</span>
               <Button size="sm" variant="outline" onClick={handleSave} disabled={saving}>
                 {saving ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <Save className="w-3 h-3 mr-1" />}
                 {T.save}
@@ -681,6 +968,87 @@ export default function RetakeSheet({
           )}
         </div>
       )}
+
+      {/* Légende — même gabarit que la Saisie des notes */}
+      {students.length > 0 && !loadError && (
+        <div className="bg-gray-50 rounded-xl p-3 text-xs text-gray-600">
+          <p className="font-semibold mb-1">{T.legendTitle}</p>
+          {isMaternelle ? (
+            <ul className="space-y-0.5 ml-4">
+              <li><strong className="text-emerald-700">TS</strong> = {isEN ? 'Very Satisfactory' : 'Très Satisfaisant'}</li>
+              <li><strong className="text-blue-700">S</strong> = {isEN ? 'Satisfactory' : 'Satisfaisant'}</li>
+              <li><strong className="text-amber-700">PS</strong> = {isEN ? 'Poorly Satisfactory' : 'Peu Satisfaisant'}</li>
+              <li><strong className="text-emerald-600">P</strong> = {isEN ? 'Present' : 'Présent'} · <strong className="text-red-600">A</strong> = {isEN ? 'Absent' : 'Absent'} · <strong className="text-violet-600">M</strong> = {isEN ? 'Sick' : 'Malade'} — « MALADE »/« ABSENT » écrit sur toute la ligne de l'élève (au rattrapage).</li>
+            </ul>
+          ) : isPrimaire ? (
+            <ul className="space-y-0.5 ml-4">
+              <li><strong>{T.cmCol}</strong> = {isEN ? 'Continuous Assessment mark, out of' : 'Critère Maximal, noté sur'} /{CM_MAX}</li>
+              <li><strong>{T.cpCol}</strong> = {isEN ? 'Perfection mark, out of' : 'Critère de Perfectionnement, noté sur'} /{CP_MAX}</li>
+              <li className="text-amber-700">⭐ {isEN ? 'PP available only if CW ≥ 10' : 'CP disponible uniquement si CM ≥ 10/18'}</li>
+              <li><strong>Total</strong> = {T.cmCol} + {T.cpCol}</li>
+              <li><strong className="text-emerald-600">P</strong> = {isEN ? 'Present' : 'Présent'} · <strong className="text-red-600">A</strong> = {isEN ? 'Absent' : 'Absent'} · <strong className="text-violet-600">M</strong> = {isEN ? 'Sick' : 'Malade'} — « MALADE »/« ABSENT » écrit sur toute la ligne de l'élève (au rattrapage).</li>
+            </ul>
+          ) : (
+            <ul className="space-y-0.5 ml-4">
+              <li>{isEN ? 'Enter the make-up mark out of the scale (one column per subject).' : 'Saisissez la note de rattrapage sur le barème (une colonne par matière programmée).'}</li>
+              <li><strong className="text-emerald-600">P</strong> = {isEN ? 'Present' : 'Présent'} · <strong className="text-red-600">A</strong> = {isEN ? 'Absent' : 'Absent'} · <strong className="text-violet-600">M</strong> = {isEN ? 'Sick' : 'Malade'} — colonne <strong>Présence</strong> (détail par matière via ⚙) · « MALADE »/« ABSENT » écrit sur toute la ligne de l'élève (au rattrapage).</li>
+              <li className="text-emerald-700">{isEN ? 'Marks ≥ 70% of the scale: pass (green).' : 'Notes ≥ 70 % du barème : admis (en vert).'}</li>
+              <li className="text-rose-700">{isEN ? 'Marks < 50% of the scale: fail (red).' : 'Notes < 50 % du barème : échec (en rouge).'}</li>
+            </ul>
+          )}
+        </div>
+      )}
+
+      {/* ⭐ Modal Présence par matière — LE MÊME composant que la Saisie des
+          notes (PresenceModal de la GradingSheet), appliqué au statut de CET
+          élève AU rattrapage */}
+      {presenceStudentId && (() => {
+        const pseudo = buildPseudoGradeRow(presenceStudentId);
+        if (!pseudo) return null;
+        return (
+          <PresenceModal
+            student={pseudo}
+            subjects={eligibleCols(presenceStudentId).map((col) => ({ id: col.evalId, name: col.subjectName }))}
+            language={language}
+            readOnly={!canEdit}
+            onClose={() => setPresenceStudentId(null)}
+            onUpdate={(studentId, evalId, isAbsent, absenceType) => {
+              // ⭐ la modale pose ABSENT/SICK par matière (miroir GradingSheet)
+              setCell(studentId, evalId, isAbsent
+                ? { retakeAbsent: absenceType === 'SICK' ? 'SICK' : 'ABSENT', score: null, cm: null, cp: null, qualitativeCode: null }
+                : { retakeAbsent: null });
+            }}
+            onAllPresent={(studentId) => setRetakeAll(studentId, null)}
+            onAllAbsent={(studentId) => setRetakeAll(studentId, 'ABSENT')}
+            onAllSick={(studentId) => setRetakeAll(studentId, 'SICK')}
+          />
+        );
+      })()}
+      {/* ⭐ Modal « Corriger la fiche élève » — LE MÊME composant que la Saisie
+          des notes (nom, sexe, téléphone parent — persisté en base) */}
+      {nameEditStudentId && (() => {
+        const pseudo = buildPseudoGradeRow(nameEditStudentId);
+        if (!pseudo) return null;
+        return (
+          <StudentNameEditModal
+            student={pseudo}
+            language={language}
+            onClose={() => setNameEditStudentId(null)}
+            onSaved={(studentId, newFullName) => {
+              // ⭐ Prise en compte DIRECTE dans le tableau : ligne mise à jour
+              //    immédiatement + re-tri alphabétique (comme dans la GradingSheet).
+              setNameOverrides((prev) => ({ ...prev, [studentId]: newFullName }));
+              setNameEditStudentId(null);
+            }}
+          />
+        );
+      })()}
     </div>
   );
+}
+
+/** Petit util : y a-t-il au moins une matière encore absent/malade (teinte
+ *  rouge de ligne — miroir GradingSheet « some isAbsent ») ? */
+function anyAbsentOf(values: Array<{ val: CellValue }>): boolean {
+  return values.some(({ val }) => !!val.retakeAbsent);
 }

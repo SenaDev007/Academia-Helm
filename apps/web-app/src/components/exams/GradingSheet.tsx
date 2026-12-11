@@ -2512,7 +2512,9 @@ export function GradingSheet({
 
 // ─── Modal Présence par matière ───────────────────────────────────────────────
 
-function PresenceModal({
+// ⭐ 2026-12-11 — exporté : réutilisé par la fiche de RATTRAPAGE (RetakeSheet)
+// (bouton ⚙ « Détailler la présence » du tableau, miroir exact).
+export function PresenceModal({
   student,
   subjects,
   language,
@@ -2521,6 +2523,10 @@ function PresenceModal({
   onUpdate,
   onAllPresent,
   onAllAbsent,
+  // ⭐ FIX 2026-12-11 — `onAllSick` était déclaré dans les props mais PAS
+  //    déstructuré : cliquer « Tout malade » levait une ReferenceError au
+  //    runtime (invisible en build car ignoreBuildErrors: true).
+  onAllSick,
 }: {
   student: GradeRow;
   subjects: Array<{ id: string; name: string }>;
@@ -2690,7 +2696,9 @@ function PresenceModal({
  *  c'est une correction de la FICHE ÉLÈVE, pas une saisie de notes.
  *  Utilisé dans les 3 tableaux (broadsheet EN, secondaire FR,
  *  maternelle/primaire FR) — donc toutes pistes et tous niveaux. */
-function StudentNameCell({
+// ⭐ 2026-12-11 — exporté : réutilisé par la fiche de RATTRAPAGE (RetakeSheet)
+// pour un tableau STRICTEMENT identique à la saisie des notes.
+export function StudentNameCell({
   row, isEN, onEdit,
 }: {
   row: GradeRow;
@@ -2745,7 +2753,9 @@ function normalizeGender(raw: unknown): 'M' | 'F' | '' {
  *      lastName (fiches de saisie, registre des notes, bulletins, finance,
  *      exports…) — une seule écriture, propagation système complète.
  */
-function StudentNameEditModal({
+// ⭐ 2026-12-11 — exporté : réutilisé par la fiche de RATTRAPAGE (RetakeSheet)
+// (crayon « Corriger la fiche » à côté du nom, miroir exact).
+export function StudentNameEditModal({
   student, language, onClose, onSaved,
 }: {
   student: GradeRow;

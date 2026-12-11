@@ -4,22 +4,26 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
-import '../compl/compl_screen.dart';
 import 'shop_repository.dart';
+import 'shop_tabs.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Academia Shop — réplique du cœur du module web (ShopCanteenModulePage mode
-// 'shop') : 3 onglets mobiles parmi les 14 sous-modules web.
-//   • Vue d'ensemble : KPIs (CA du mois, ventes 30j, commandes en attente,
-//     ruptures), top produits, commandes récentes
-//   • Catalogue : produits avec prix et stock
-//   • Commandes : liste avec client, élève, montant, statut
-// Les vues d'écriture (POS, stocks, fournisseurs, kits, configuration)
-// restent sur le web.
+// ACADEMIA SHOP & ÉCONOMAT — parité 100 % avec le module web routé
+// `/app/shop` (ShopCanteenModulePage mode='shop', accent amber/orange).
+//
+// 10 sous-modules visibles (mêmes libellés que la sidebar web) :
+//   Vue d'ensemble · Catalogue · Commandes · Ventes (POS) · Paiements ·
+//   Stocks & Inventaires · Fournisseurs & Achats · Kits Scolaires ·
+//   Rapports & Stats · Configuration
+// (Remises/Retraits/Retours : sidebar web COMMENTÉE → hors périmètre parité.)
+//
+// ⭐ EXPORTS PDF RÉELS du web répliqués : journal des ventes (période
+//    optionnelle), catalogue, stocks, reçu de vente individuel + renvoi
+//    Email / Helm Connect — mêmes routes Puppeteer backend, même contenu.
 // ═══════════════════════════════════════════════════════════════════════════
 
 const List<({String id, String label})> kShopTabs = <({String id, String label})>[
-  (id: 'dashboard', label: 'Vue d\'ensemble'),
+  (id: 'dashboard', label: "Vue d'ensemble"),
   (id: 'catalog', label: 'Catalogue'),
   (id: 'orders', label: 'Commandes'),
   (id: 'pos', label: 'Ventes (POS)'),
@@ -31,32 +35,13 @@ const List<({String id, String label})> kShopTabs = <({String id, String label})
   (id: 'settings', label: 'Configuration'),
 ];
 
-/// Ressources API génériques des onglets étendus (modules-complementaires).
-/// ⭐ FIX 2026-12-11 — « Paiements » : GET shop/payments N'EXISTE PAS côté
-///    API (404 avalé → liste vide permanente) ; le web lit shop/sales
-///    (ShopPayments.tsx) — alignement sur la même source.
-const Map<String, String> kShopResources = <String, String>{
-  'pos': 'shop/sales',
-  'payments': 'shop/sales',
-  'inventory': 'shop/stocks',
-  'suppliers': 'shop/suppliers',
-  'kits': 'shop/kits',
-};
-
-/// KPIs du panneau Rapports & Stats — mêmes clés que le dashboard web shop.
-const List<({String key, String label})> kShopKpis = <({String key, String label})>[
-  (key: 'totalRevenueMonth', label: 'CA du mois'),
-  (key: 'totalSalesMonth', label: 'Ventes (30 j)'),
-  (key: 'totalOrders', label: 'Commandes en attente'),
-  (key: 'lowStockAlerts', label: 'Articles en rupture'),
-];
-
-/// Libellés modes de paiement — mapping exact du web.
+/// Modes de paiement — même mapping que ShopPayments.tsx.
 const Map<String, String> kShopPaymentModeLabels = <String, String>{
   'CASH': 'Espèces',
   'FEDAPAY': 'FedaPay',
   'WALLET': 'Portefeuille',
-  'CARD': 'Carte',
+  'CARD': 'Carte bancaire',
+  'MOBILE_MONEY': 'Mobile Money',
 };
 
 class ShopModuleScreen extends ConsumerStatefulWidget {
@@ -71,8 +56,9 @@ class _ShopModuleScreenState extends ConsumerState<ShopModuleScreen> {
   String _tab = 'dashboard';
   bool _loading = true;
   ShopStats? _stats;
-  List<ShopProduct> _products = const <ShopProduct>[];
-  List<ShopOrder> _orders = const <ShopOrder>[];
+
+  String? get yearId =>
+      ref.read(authControllerProvider).tenant?.academicYearId;
 
   @override
   void initState() {
@@ -82,24 +68,16 @@ class _ShopModuleScreenState extends ConsumerState<ShopModuleScreen> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    final String? yearId =
-        ref.read(authControllerProvider).tenant?.academicYearId;
-    if (yearId == null || yearId.isEmpty) {
+    final String? yid = yearId;
+    if (yid == null || yid.isEmpty) {
       if (mounted) setState(() => _loading = false);
       return;
     }
     _repo ??= ShopRepository(ref.read(apiClientProvider).dio);
-    final ShopRepository repo = _repo!;
-    final List<dynamic> results = await Future.wait(<Future<dynamic>>[
-      repo.stats(yearId),
-      repo.products(yearId),
-      repo.orders(yearId),
-    ]);
+    final ShopStats? s = await _repo!.stats(yid);
     if (!mounted) return;
     setState(() {
-      _stats = results[0] is ShopStats ? results[0] as ShopStats : null;
-      _products = results[1] as List<ShopProduct>;
-      _orders = results[2] as List<ShopOrder>;
+      _stats = s;
       _loading = false;
     });
   }
@@ -109,14 +87,14 @@ class _ShopModuleScreenState extends ConsumerState<ShopModuleScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        // ── En-tête (positionnement web : module boutique pur) ──
+        // ── En-tête (titre web : « Academia Shop & Économat ») ──
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               const Text(
-                'Academia Shop',
+                'Academia Shop & Économat',
                 style: TextStyle(
                   fontSize: 18.5,
                   fontWeight: FontWeight.w800,
@@ -127,9 +105,9 @@ class _ShopModuleScreenState extends ConsumerState<ShopModuleScreen> {
               const SizedBox(height: 3),
               Text(
                 _stats != null
-                    ? '${_stats!.totalSalesMonth} vente(s) 30 j · '
-                        '${_stats!.totalOrders} commande(s) en attente'
-                    : 'Catalogue, ventes, commandes et stocks de la boutique',
+                    ? '${_stats!.totalProducts} produit(s) actif(s) · '
+                        'CA 30j : ${shopFcfa(_stats!.totalRevenueMonth)}'
+                    : 'Catalogue, ventes POS, stocks et économat',
                 style: const TextStyle(
                     fontSize: 11.5, color: HelmPalette.graphite500),
               ),
@@ -150,7 +128,7 @@ class _ShopModuleScreenState extends ConsumerState<ShopModuleScreen> {
               final ({String id, String label}) t = kShopTabs[i];
               final bool active = t.id == _tab;
               return Material(
-                color: active ? HelmPalette.navySite : Colors.white,
+                color: active ? const Color(0xFFEA580C) : Colors.white,
                 borderRadius: BorderRadius.circular(19),
                 child: InkWell(
                   onTap: () => setState(() => _tab = t.id),
@@ -162,18 +140,16 @@ class _ShopModuleScreenState extends ConsumerState<ShopModuleScreen> {
                       borderRadius: BorderRadius.circular(19),
                       border: Border.all(
                         color: active
-                            ? HelmPalette.navySite
-                            : HelmPalette.navySite.withValues(alpha: 0.25),
+                            ? const Color(0xFFEA580C)
+                            : const Color(0xFFEA580C).withValues(alpha: 0.25),
                       ),
                     ),
                     child: Text(
                       t.label,
                       style: TextStyle(
                         fontSize: 11.5,
-                        fontWeight:
-                            active ? FontWeight.w800 : FontWeight.w600,
-                        color:
-                            active ? Colors.white : HelmPalette.graphite700,
+                        fontWeight: FontWeight.w700,
+                        color: active ? Colors.white : const Color(0xFFC2410C),
                       ),
                     ),
                   ),
@@ -182,12 +158,13 @@ class _ShopModuleScreenState extends ConsumerState<ShopModuleScreen> {
             },
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
 
+        // ── Corps ──
         Expanded(
           child: _loading
               ? ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
                   children: <Widget>[
                     for (int i = 0; i < 5; i++) ...<Widget>[
                       const ShimmerBox(
@@ -197,6 +174,7 @@ class _ShopModuleScreenState extends ConsumerState<ShopModuleScreen> {
                   ],
                 )
               : RefreshIndicator(
+                  color: const Color(0xFFEA580C),
                   onRefresh: _load,
                   child: _TabBody(state: this),
                 ),
@@ -215,30 +193,46 @@ class _TabBody extends StatelessWidget {
   Widget build(BuildContext context) {
     switch (state._tab) {
       case 'catalog':
-        return _CatalogList(state._products);
+        return ShopCatalogTab(repo: state._repo!, yearId: state.yearId ?? '');
       case 'orders':
-        return _OrdersList(state._orders);
+        return ShopOrdersTab(repo: state._repo!, yearId: state.yearId ?? '');
+      case 'pos':
+        return ShopPosTab(repo: state._repo!, yearId: state.yearId ?? '');
+      case 'payments':
+        return ShopPaymentsTab(repo: state._repo!, yearId: state.yearId ?? '');
+      case 'inventory':
+        return ShopStocksTab(repo: state._repo!, yearId: state.yearId ?? '');
+      case 'suppliers':
+        return ShopSuppliersTab(repo: state._repo!, yearId: state.yearId ?? '');
+      case 'kits':
+        return ShopKitsTab(repo: state._repo!, yearId: state.yearId ?? '');
       case 'analysis':
-        return const ComplStatsPanel(statsModule: 'shop', kpis: kShopKpis);
+        return ShopAnalysisTab(repo: state._repo!, yearId: state.yearId ?? '');
       case 'settings':
-        return const ComplResourceLoader(
-            module: 'shop', resource: 'shop/settings');
+        return ShopSettingsTab(repo: state._repo!);
       default:
-        final String? res = kShopResources[state._tab];
-        if (res != null) {
-          return ComplResourceLoader(module: 'shop', resource: res);
-        }
-        return _Dashboard(state._stats);
+        return ShopDashboard(
+          stats: state._stats,
+          repo: state._repo,
+          yearId: state.yearId ?? '',
+        );
     }
   }
 }
 
-// ─── Vue d'ensemble ─────────────────────────────────────────────────────────
+// ─── Vue d'ensemble (miroir ShopDashboard.tsx) ───────────────────────────────
 
-class _Dashboard extends StatelessWidget {
-  const _Dashboard(this.stats);
+class ShopDashboard extends StatelessWidget {
+  const ShopDashboard({
+    super.key,
+    required this.stats,
+    required this.repo,
+    required this.yearId,
+  });
 
   final ShopStats? stats;
+  final ShopRepository? repo;
+  final String yearId;
 
   @override
   Widget build(BuildContext context) {
@@ -249,8 +243,7 @@ class _Dashboard extends StatelessWidget {
         children: const <Widget>[
           ShopEmptyState(
             message:
-                'Statistiques indisponibles (année scolaire ou service shop '
-                'inaccessible). Réessayez en tirant la liste.',
+                "Vue d'ensemble indisponible. Réessayez en tirant la liste.",
           ),
         ],
       );
@@ -258,6 +251,8 @@ class _Dashboard extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       children: <Widget>[
+        // 4 KPIs (libellés web : Chiffre d'affaires (mois) / Ventes totales
+        // (30j) / Commandes en attente / Articles en rupture)
         GridView.count(
           crossAxisCount: 2,
           shrinkWrap: true,
@@ -267,388 +262,202 @@ class _Dashboard extends StatelessWidget {
           childAspectRatio: 1.55,
           children: <Widget>[
             ShopStatCard(
-                title: 'CA du mois',
-                value: shopCurrency(s.totalRevenueMonth),
-                icon: Icons.trending_up_outlined,
-                color: const Color(0xFF059669)),
+                title: "Chiffre d'affaires (mois)",
+                value: shopFcfa(s.totalRevenueMonth),
+                icon: Icons.trending_up,
+                color: const Color(0xFFEA580C)),
             ShopStatCard(
-                title: 'Ventes (30 j)',
+                title: 'Ventes totales (30j)',
                 value: '${s.totalSalesMonth}',
-                subtitle: 'transactions',
-                icon: Icons.shopping_cart_outlined,
-                color: HelmPalette.navy600),
+                icon: Icons.archive_outlined,
+                color: HelmPalette.navySite),
             ShopStatCard(
                 title: 'Commandes en attente',
-                value: '${s.totalOrders}',
-                subtitle: 'À préparer',
-                icon: Icons.schedule_outlined,
+                value: '${s.pendingOrders}',
+                icon: Icons.schedule,
                 color: const Color(0xFFD97706)),
             ShopStatCard(
                 title: 'Articles en rupture',
                 value: '${s.lowStockAlerts}',
-                subtitle: 'Action requise',
                 icon: Icons.error_outline,
-                color: const Color(0xFFDC2626)),
+                color: HelmPalette.crimson500),
           ],
         ),
 
-        // Top produits
-        if (s.topProducts.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 16),
-          const ShopSectionHeader(title: 'Produits vedettes'),
-          ...s.topProducts.take(5).map(_TopProductTile.new),
-        ],
-
-        // Commandes récentes
-        if (s.recentOrders.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 16),
-          const ShopSectionHeader(title: 'Commandes récentes'),
-          ...s.recentOrders.take(6).map(_RecentOrderTile.new),
-        ],
-      ],
-    );
-  }
-}
-
-class _TopProductTile extends StatelessWidget {
-  const _TopProductTile(this.p);
-
-  final ShopTopProduct p;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: HelmPalette.borderLight),
-      ),
-      child: Row(
-        children: <Widget>[
-          const Icon(Icons.star_outline, size: 15, color: Color(0xFFD97706)),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              p.name,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: HelmPalette.graphite900,
-              ),
-            ),
+        // Performance des ventes — graphique 30 jours (miroir du AreaChart
+        // Recharts web : évolution du CA).
+        const SizedBox(height: 16),
+        const ShopSectionHeader(title: 'Performance des ventes'),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: HelmPalette.borderLight),
           ),
-          Text(
-            '${p.sales} vendu(s)',
-            style: const TextStyle(
-                fontSize: 10, color: HelmPalette.graphite500),
-          ),
-          const SizedBox(width: 10),
-          Text(
-            shopCurrency(p.revenue),
-            style: const TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w800,
-              color: Color(0xFF059669),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _RecentOrderTile extends StatelessWidget {
-  const _RecentOrderTile(this.o);
-
-  final ShopRecentOrder o;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: HelmPalette.borderLight),
-      ),
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  '${o.refNo} — ${o.name}',
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w800,
-                    color: HelmPalette.graphite900,
-                  ),
-                ),
-                Text(
-                  [o.items, o.student]
-                      .whereType<String>()
-                      .join(' • '),
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 10, color: HelmPalette.graphite500),
-                ),
-              ],
-            ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(
-                shopCurrency(o.amount),
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFF059669),
-                ),
-              ),
-              Text(
-                kShopPaymentModeLabels[o.mode.toUpperCase()] ?? o.mode,
-                style: const TextStyle(
-                    fontSize: 9, color: HelmPalette.graphite500),
-              ),
+              const Text('Évolution du CA sur les 30 derniers jours',
+                  style: TextStyle(fontSize: 11,
+                      color: HelmPalette.graphite500)),
+              const SizedBox(height: 10),
+              s.dailyRevenue.isEmpty
+                  ? const ShopEmptyState(
+                      message: 'Aucune donnée de vente sur la période.')
+                  : _RevenueSparkline(daily: s.dailyRevenue),
             ],
           ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─── Catalogue ──────────────────────────────────────────────────────────────
-
-class _CatalogList extends StatelessWidget {
-  const _CatalogList(this.products);
-
-  final List<ShopProduct> products;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-      children: <Widget>[
-        ShopSectionHeader(
-            title: 'Catalogue (${products.length} produit(s))'),
-        if (products.isEmpty)
-          const ShopEmptyState(
-              message:
-                  'Aucun produit. Créez le catalogue depuis la version web '
-                  '(Catalogue).')
-        else
-          ...products.map(_ProductTile.new),
-      ],
-    );
-  }
-}
-
-class _ProductTile extends StatelessWidget {
-  const _ProductTile(this.p);
-
-  final ShopProduct p;
-
-  @override
-  Widget build(BuildContext context) {
-    final bool lowStock = (p.stockQty ?? 99) <= 3;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: lowStock
-              ? const Color(0xFFDC2626).withValues(alpha: 0.35)
-              : HelmPalette.borderLight,
         ),
-      ),
-      child: Row(
-        children: <Widget>[
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: const Color(0xFFEFF6FF),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(Icons.inventory_2_outlined,
-                size: 17, color: HelmPalette.navy600),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  p.name,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: HelmPalette.graphite900,
-                  ),
-                ),
-                if (p.code != null)
-                  Text(p.code!,
-                      style: const TextStyle(
-                          fontSize: 10, color: HelmPalette.graphite500)),
-              ],
-            ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: <Widget>[
-              Text(
-                p.price != null ? shopCurrency(p.price!) : '—',
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFF059669),
-                ),
-              ),
-              Text(
-                p.stockQty != null ? 'Stock : ${p.stockQty}' : 'Stock : —',
-                style: TextStyle(
-                  fontSize: 9.5,
-                  fontWeight: FontWeight.w700,
-                  color: lowStock
-                      ? const Color(0xFFDC2626)
-                      : HelmPalette.graphite500,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
 
-// ─── Commandes ──────────────────────────────────────────────────────────────
-
-const Map<String, ({String label, Color bg, Color fg})> kShopOrderBadges =
-    <String, ({String label, Color bg, Color fg})>{
-  'PENDING': (label: 'En attente', bg: Color(0xFFFEF3C7), fg: Color(0xFF92400E)),
-  'PREPARING': (label: 'En préparation', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
-  'READY': (label: 'Prête', bg: Color(0xFFEDE9FE), fg: Color(0xFF5B21B6)),
-  'DELIVERED': (label: 'Livrée', bg: Color(0xFFDCFCE7), fg: Color(0xFF166534)),
-  'COMPLETED': (label: 'Terminée', bg: Color(0xFFDCFCE7), fg: Color(0xFF166534)),
-  'CANCELLED': (label: 'Annulée', bg: Color(0xFFFFE4E6), fg: Color(0xFF9F1239)),
-};
-
-class _OrdersList extends StatelessWidget {
-  const _OrdersList(this.orders);
-
-  final List<ShopOrder> orders;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-      children: <Widget>[
-        ShopSectionHeader(title: 'Commandes (${orders.length})'),
-        if (orders.isEmpty)
-          const ShopEmptyState(
-              message:
-                  'Aucune commande. Les commandes parents/élèves apparaîtront ici.')
+        // Top produits (top 5)
+        const SizedBox(height: 16),
+        const ShopSectionHeader(title: 'Top produits'),
+        if (s.topProducts.isEmpty)
+          const ShopEmptyState(message: 'Aucune vente sur la période.')
         else
-          ...orders.map(_OrderTile.new),
+          ...s.topProducts
+              .take(5)
+              .map((({String name, int sales, num revenue}) p) => ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const CircleAvatar(
+                      radius: 15,
+                      backgroundColor: Color(0xFFFFF7ED),
+                      child: Icon(Icons.inventory_2_outlined,
+                          size: 15, color: Color(0xFFEA580C)),
+                    ),
+                    title: Text(p.name,
+                        style: const TextStyle(fontSize: 13,
+                            fontWeight: FontWeight.w700)),
+                    subtitle: Text('${p.sales} ventes',
+                        style: const TextStyle(fontSize: 11,
+                            color: HelmPalette.graphite500)),
+                    trailing: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEA580C).withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(shopFcfa(p.revenue),
+                          style: const TextStyle(fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFC2410C))),
+                    ),
+                  )),
+
+        // Ventes récentes + Exporter le journal (PDF RÉEL — parité web)
+        const SizedBox(height: 16),
+        Row(
+          children: <Widget>[
+            const Expanded(
+              child: ShopSectionHeader(title: 'Ventes récentes'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () async {
+                if (repo == null) return;
+                final bool ok = await repo!.downloadPaymentsHistoryPdf(
+                    yearId,
+                    'Journal_Ventes_${DateTime.now().toIso8601String().substring(0, 10)}.pdf');
+                if (context.mounted) {
+                  shopToast(context, ok
+                      ? 'Journal des ventes exporté'
+                      : 'Export impossible — vérifiez la connexion');
+                }
+              },
+              icon: const Icon(Icons.download_outlined, size: 15),
+              label: const Text('Exporter le journal',
+                  style: TextStyle(fontSize: 12)),
+            ),
+          ],
+        ),
+        if (s.recentOrders.isEmpty)
+          const ShopEmptyState(message: 'Aucune vente récente.')
+        else
+          ...s.recentOrders.take(6).map(
+                  ({String ref, String client, num amount, String status, String time}) =>
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(ref.isEmpty ? client : '$ref · $client',
+                              style: const TextStyle(fontSize: 12.5,
+                                  fontWeight: FontWeight.w700)),
+                        ),
+                        Text(shopFcfa(amount),
+                            style: const TextStyle(fontSize: 12.5,
+                                fontWeight: FontWeight.w800)),
+                      ],
+                    ),
+                    subtitle: Text(time,
+                        style: const TextStyle(fontSize: 10.5,
+                            color: HelmPalette.graphite500)),
+                    trailing: Container(
+                      width: 8, height: 8,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: status.toUpperCase() == 'PAID'
+                            ? const Color(0xFF059669)
+                            : const Color(0xFFD97706),
+                      ),
+                    ),
+                  )),
       ],
     );
   }
 }
 
-class _OrderTile extends StatelessWidget {
-  const _OrderTile(this.o);
-
-  final ShopOrder o;
+/// Graphique CA 30 jours — barres horizontales sans dépendance (miroir
+/// simplifié de l'AreaChart Recharts du web).
+class _RevenueSparkline extends StatelessWidget {
+  final List<({String day, num revenue})> daily;
+  const _RevenueSparkline({required this.daily});
 
   @override
   Widget build(BuildContext context) {
-    final ({String label, Color bg, Color fg}) badge =
-        kShopOrderBadges[o.status.toUpperCase()] ??
-            (label: o.status, bg: const Color(0xFFF1F5F9), fg: const Color(0xFF475569));
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: HelmPalette.borderLight),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  '${o.refNo} — ${o.customerName}',
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: HelmPalette.graphite900,
+    final num max = daily.fold<num>(0, (num m, d) => d.revenue > m ? d.revenue : m);
+    return SizedBox(
+      height: 110,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: daily
+            .take(30)
+            .map((({String day, num revenue}) d) => Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: <Widget>[
+                        Container(
+                          height: max == 0
+                              ? 4
+                              : ((d.revenue / max) * 90).clamp(4, 90).toDouble(),
+                          decoration: BoxDecoration(
+                            color: d.revenue > 0
+                                ? const Color(0xFFEA580C)
+                                : HelmPalette.mist,
+                            borderRadius: const BorderRadius.vertical(
+                                top: Radius.circular(3)),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(d.day.length >= 10 ? d.day.substring(8, 10) : '',
+                            style: const TextStyle(fontSize: 7.5,
+                                color: HelmPalette.graphite500)),
+                      ],
+                    ),
                   ),
-                ),
-              ),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: badge.bg,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  badge.label,
-                  style: TextStyle(
-                    fontSize: 9,
-                    fontWeight: FontWeight.w900,
-                    color: badge.fg,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  [o.studentName, shopDate(o.createdAt)]
-                      .whereType<String>()
-                      .join(' • '),
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 10.5, color: HelmPalette.graphite500),
-                ),
-              ),
-              Text(
-                o.amount != null ? shopCurrency(o.amount!) : '—',
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFF059669),
-                ),
-              ),
-            ],
-          ),
-        ],
+                ))
+            .toList(),
       ),
     );
   }
 }
 
-// ─── Widgets partagés du module ─────────────────────────────────────────────
+// ─── Widgets partagés (conservés) ────────────────────────────────────────────
 
 class ShopStatCard extends StatelessWidget {
   const ShopStatCard({
@@ -657,12 +466,10 @@ class ShopStatCard extends StatelessWidget {
     required this.value,
     required this.icon,
     required this.color,
-    this.subtitle,
   });
 
   final String title;
   final String value;
-  final String? subtitle;
   final IconData icon;
   final Color color;
 
@@ -677,34 +484,19 @@ class ShopStatCard extends StatelessWidget {
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
           Icon(icon, size: 18, color: color),
-          const Spacer(),
-          Text(
-            value,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w800,
-              color: HelmPalette.graphite900,
-            ),
-          ),
-          Text(
-            title,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
-              color: HelmPalette.graphite700,
-            ),
-          ),
-          if (subtitle != null)
-            Text(
-              subtitle!,
-              overflow: TextOverflow.ellipsis,
+          const SizedBox(height: 4),
+          Text(value,
+              style: TextStyle(
+                  fontSize: value.length > 10 ? 13 : 19,
+                  fontWeight: FontWeight.w800,
+                  color: color)),
+          Text(title,
               style: const TextStyle(
-                  fontSize: 9, color: HelmPalette.graphite500),
-            ),
+                  fontSize: 10.5, color: HelmPalette.graphite500),
+              maxLines: 2, overflow: TextOverflow.ellipsis),
         ],
       ),
     );
@@ -720,15 +512,11 @@ class ShopSectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: Text(
-        title.toUpperCase(),
-        style: const TextStyle(
-          fontSize: 9.5,
-          fontWeight: FontWeight.w900,
-          color: HelmPalette.graphite500,
-          letterSpacing: 1.4,
-        ),
-      ),
+      child: Text(title,
+          style: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
+              color: HelmPalette.graphite900)),
     );
   }
 }
@@ -740,45 +528,26 @@ class ShopEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 30, horizontal: 18),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: HelmPalette.borderLight),
-      ),
-      child: Text(
-        message,
-        textAlign: TextAlign.center,
-        style: const TextStyle(
-          fontSize: 11.5,
-          color: HelmPalette.graphite500,
-          height: 1.45,
-        ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 8),
+      child: Column(
+        children: <Widget>[
+          Icon(Icons.inbox_outlined,
+              size: 34, color: HelmPalette.graphite500.withValues(alpha: 0.4)),
+          const SizedBox(height: 8),
+          Text(message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  fontSize: 12, color: HelmPalette.graphite500, height: 1.5)),
+        ],
       ),
     );
   }
 }
 
-/// Montant FCFA compact — ex : 1 250 000 → « 1 250 000 F » (séparateurs).
-String shopCurrency(num? amount) {
-  if (amount == null) return '—';
-  final String s = amount.toInt().toString();
-  final StringBuffer out = StringBuffer();
-  for (int i = 0; i < s.length; i++) {
-    out.write(s[i]);
-    final int remaining = s.length - 1 - i;
-    if (remaining > 0 && remaining % 3 == 0) out.write(' ');
-  }
-  return '${out} F';
-}
-
-/// Date FR courte.
-String shopDate(String? iso) {
-  if (iso == null || iso.isEmpty) return '—';
-  final RegExpMatch? m =
-      RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(iso);
-  if (m == null) return iso.length > 10 ? iso.substring(0, 10) : iso;
-  return '${m.group(3)}/${m.group(2)}/${m.group(1)}';
+/// Toast partagé (miroir useToast du web).
+void shopToast(BuildContext context, String message) {
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+  );
 }

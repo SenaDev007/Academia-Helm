@@ -687,6 +687,24 @@ export class BulletinsController {
     // ⭐ Robust tenantId resolution (same pattern as exams-prisma.controller)
     const resolvedTenantId = tenantId || user?.tenantId || user?.tenant_id || headers?.['x-tenant-id'] || headers?.['X-Tenant-Id'];
 
+    // ⭐ 2026-12-11 — MODE « DEPUIS LA FICHE PERSISTÉE » (parité mobile 100 %) :
+    //    même mécanique que whatsapp-link — l'app mobile n'ayant pas le moteur
+    //    de calcul du navigateur, elle appelle cet endpoint avec un corps
+    //    MINIMAL { studentId, periodId, scopeLang? } et le serveur reconstruit
+    //    moyennes/rang/matières depuis la ReportCard + ReportCardItems
+    //    persistées par le workflow (générer → signer → activer). Si aucune
+    //    fiche n'existe encore, erreur explicite invitant à générer d'abord.
+    if (!Array.isArray(body?.subjects) && body?.studentId && body?.periodId) {
+      const hydrated = await this.hydrateWhatsAppBodyFromReportCard(
+        resolvedTenantId, academicYearId, body,
+      );
+      if (!hydrated) {
+        throw new ForbiddenException(
+          "Aucun bulletin généré pour cet élève et cette période — lancez d'abord « Générer les bulletins » (module Examens → Bulletins), puis réessayez.",
+        );
+      }
+    }
+
     // ⭐ 2026-11-23 — Toute la logique de résolution (branding, titulaire,
     //    directeur, cachets, conduite, identité secondaire…) est partagée avec
     //    l'endpoint whatsapp-link via buildBulletinPdfPayload().

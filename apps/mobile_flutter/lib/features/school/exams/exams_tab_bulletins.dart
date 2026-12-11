@@ -1,9 +1,12 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/user_scope.dart';
+import '../../../core/export/export_service.dart';
 import '../../../core/notifications/whatsapp_link.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
@@ -190,6 +193,50 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
     }
   }
 
+  /// ⭐ Parité web 2026-12-11 — « Toute la classe » (bouton du workspace web) :
+  ///    boucle POST /bulletins/generate-pdf sur chaque élève (même hydratation
+  ///    serveur que whatsapp-link), puis UNE feuille de partage avec tous les
+  ///    PDF (le web télécharge fichier par fichier dans le navigateur).
+  Future<void> _generateAllPdf(
+      BulletinWorkflow wf, List<Map<String, dynamic>> students) async {
+    if (students.isEmpty) return;
+    ExportService.showExportLoader(context,
+        'Génération des PDF de la classe ${wf.className}…');
+    final List<String> paths = <String>[];
+    for (final Map<String, dynamic> st in students) {
+      final Uint8List? bytes = await (_repo ??
+              ExamsRepository(ref.read(apiClientProvider).dio))
+          .bulletinGeneratePdf(<String, dynamic>{
+        'studentId': '${st['id']}',
+        'periodId': _periodId,
+        'scopeLang':
+            (ref.read(userScopeProvider)?.locale ?? 'fr').toUpperCase() == 'EN'
+                ? 'EN'
+                : 'FR',
+      });
+      if (bytes == null || bytes.isEmpty) continue;
+      final String name = '${st['lastName'] ?? ''} ${st['firstName'] ?? ''}'
+          .trim()
+          .replaceAll(' ', '_');
+      final bool ok = await ExportService.saveBytesOnly(
+        bytes: bytes,
+        fileName: 'bulletin_${name.isEmpty ? 'eleve' : name}_$_periodId.pdf',
+      );
+      if (ok) paths.add('bulletin_${name.isEmpty ? 'eleve' : name}_$_periodId.pdf');
+    }
+    if (!mounted) return;
+    ExportService.hideExportLoader(context);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(paths.isEmpty
+          ? "Aucun bulletin généré — lancez d'abord « Générer les bulletins »."
+          : '${paths.length} bulletin(s) généré(s) — sélectionnez l\'application '
+              'de partage dans la fenêtre suivante.'),
+      backgroundColor: paths.isEmpty ? HelmPalette.crimson500 : HelmPalette.emeraldDeep,
+      behavior: SnackBarBehavior.floating,
+    ));
+    if (paths.isNotEmpty) await ExportService.shareGeneratedFiles(paths);
+  }
+
   /// ⭐ Feuille « WhatsApp par élève » — parité web (bouton WhatsApp de chaque
   ///    bulletin) : le backend construit le message « Bonjour Monsieur/Madame »
   ///    + PDF archivé et renvoie le lien wa.me pré-rempli.
@@ -234,6 +281,17 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
                           color: HelmPalette.navy900,
                         ),
                       ),
+                    ),
+                    // ⭐ Parité web 2026-12-11 — bouton « Toute la classe »
+                    //    (web : génère le PDF de CHAQUE élève en boucle). Le
+                    //    mobile génère tous les bulletins puis ouvre UNE
+                    //    feuille de partage avec tous les fichiers.
+                    TextButton.icon(
+                      onPressed: () => _generateAllPdf(wf, students),
+                      icon: const Icon(Icons.print_outlined, size: 14),
+                      label: const Text('Toute la classe',
+                          style: TextStyle(
+                              fontSize: 11, fontWeight: FontWeight.w700)),
                     ),
                   ],
                 ),
@@ -411,6 +469,43 @@ class _StudentWhatsappRow extends ConsumerStatefulWidget {
 
 class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
   bool _sending = false;
+  bool _pdfBusy = false;
+
+  /// ⭐ Parité web 2026-12-11 — bouton « Générer PDF » de la fiche bulletin
+  ///    (chaque élève, même bouton que le web) : POST /bulletins/generate-pdf
+  ///    avec le corps minimal { studentId, periodId, scopeLang } — hydratation
+  ///    serveur depuis la ReportCard persistée, PDF Puppeteer identique au
+  ///    web, partagé via la feuille système (ExportService).
+  Future<void> _generatePdf() async {
+    setState(() => _pdfBusy = true);
+    final Uint8List? bytes = await widget.repo.bulletinGeneratePdf(<String, dynamic>{
+      'studentId': '${widget.student['id']}',
+      'periodId': widget.periodId,
+      'scopeLang': widget.scopeLang.toUpperCase() == 'EN' ? 'EN' : 'FR',
+    });
+    if (!mounted) return;
+    setState(() => _pdfBusy = false);
+    if (bytes == null || bytes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text(
+          "Génération impossible — générez d'abord les bulletins de la classe "
+          '(module Examens → Bulletins), puis réessayez.',
+        ),
+        backgroundColor: HelmPalette.crimson500,
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+    final String name =
+        '${widget.student['lastName'] ?? ''} ${widget.student['firstName'] ?? ''}'
+            .trim()
+            .replaceAll(' ', '_');
+    await ExportService.shareBytes(
+      bytes: bytes,
+      fileName: 'bulletin_${name.isEmpty ? 'eleve' : name}_${widget.periodId}.pdf',
+      text: 'Bulletin — partagé depuis Academia Helm',
+    );
+  }
 
   Future<void> _send() async {
     setState(() => _sending = true);
@@ -504,6 +599,44 @@ class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
               ],
             ),
           ),
+          Material(
+            color: _pdfBusy
+                ? HelmPalette.navySite.withValues(alpha: 0.4)
+                : HelmPalette.navySite,
+            borderRadius: BorderRadius.circular(HelmRadius.button),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(HelmRadius.button),
+              onTap: _pdfBusy ? null : _generatePdf,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                child: _pdfBusy
+                    ? const SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                        ),
+                      )
+                    : const Row(
+                        children: <Widget>[
+                          Icon(Icons.picture_as_pdf_outlined,
+                              size: 13, color: Colors.white),
+                          SizedBox(width: 5),
+                          Text(
+                            'PDF',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
           Material(
             color: _sending
                 ? HelmPalette.emerald.withValues(alpha: 0.4)

@@ -11,7 +11,7 @@ import 'school_search_sheet.dart';
 
 /// Types de portails — mêmes définitions que `PORTAL_DEFINITIONS` web
 /// (la carte PLATFORM est volontairement absente, comme sur le site).
-enum PortalType { school, teacher, parent, publicPortal }
+enum PortalType { school, teacher, parent, publicPortal, patronat }
 
 extension PortalTypeX on PortalType {
   String get title {
@@ -24,6 +24,8 @@ extension PortalTypeX on PortalType {
         return 'Parent / Élève';
       case PortalType.publicPortal:
         return 'Public';
+      case PortalType.patronat:
+        return 'Patronat';
     }
   }
 
@@ -37,6 +39,8 @@ extension PortalTypeX on PortalType {
         return 'Suivi & communication';
       case PortalType.publicPortal:
         return 'Pré-inscription & acquisition';
+      case PortalType.patronat:
+        return 'Examens nationaux fédérés';
     }
   }
 
@@ -44,6 +48,8 @@ extension PortalTypeX on PortalType {
     switch (this) {
       case PortalType.publicPortal:
         return 'Pré-inscription — aucune authentification requise';
+      case PortalType.patronat:
+        return 'Espace Academia Federis — connexion directe';
       default:
         return 'Recherchez votre établissement pour continuer';
     }
@@ -60,6 +66,8 @@ extension PortalTypeX on PortalType {
         return 'PARENT';
       case PortalType.publicPortal:
         return 'SCHOOL';
+      case PortalType.patronat:
+        return 'PATRONAT';
     }
   }
 
@@ -73,6 +81,8 @@ extension PortalTypeX on PortalType {
         return Icons.groups;
       case PortalType.publicPortal:
         return Icons.public;
+      case PortalType.patronat:
+        return Icons.hub;
     }
   }
 
@@ -335,6 +345,13 @@ class _PortalEntryState extends ConsumerState<PortalEntry> {
   /// portail public). Sinon, filet de sécurité : feuille de recherche pour
   /// que l'utilisateur choisisse son établissement d'abord.
   void _openPortal(BuildContext context, PortalType type) {
+    // ⭐ Portail PATRONAT (parité web — /federis/login) : connexion DIRECTE,
+    //    aucune sélection d'école — le tenant patronat est auto-résolu côté
+    //    backend depuis le compte du membre.
+    if (type == PortalType.patronat) {
+      context.go('/login');
+      return;
+    }
     if (_school == null) {
       showModalBottomSheet<void>(
         context: context,

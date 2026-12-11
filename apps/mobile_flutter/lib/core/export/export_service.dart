@@ -111,6 +111,47 @@ class ExportService {
     }
   }
 
+  /// ⭐ Variante « écriture seule » — enregistre le fichier dans le répertoire
+  /// temporaire SANS ouvrir la feuille de partage (utile pour accumuler
+  /// plusieurs fichiers avant un partage groupé via [shareGeneratedFiles]).
+  static Future<bool> saveBytesOnly({
+    required Uint8List bytes,
+    required String fileName,
+  }) async {
+    try {
+      if (bytes.isEmpty) return false;
+      final Directory dir = await getTemporaryDirectory();
+      final File file = File('${dir.path}/$fileName');
+      await file.writeAsBytes(bytes, flush: true);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// ⭐ Partage groupé — ouvre UNE feuille de partage système avec plusieurs
+  /// fichiers déjà enregistrés via [saveBytesOnly] (ex. « Toute la classe »
+  /// des bulletins : un PDF par élève).
+  static Future<bool> shareGeneratedFiles(
+    List<String> fileNames, {
+    String? text,
+  }) async {
+    try {
+      if (fileNames.isEmpty) return false;
+      final Directory dir = await getTemporaryDirectory();
+      final List<XFile> files = <XFile>[
+        for (final String name in fileNames)
+          if (File('${dir.path}/$name').existsSync())
+            XFile('${dir.path}/$name'),
+      ];
+      if (files.isEmpty) return false;
+      await Share.shareXFiles(files, text: text);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Variante texte (CSV construit côté client) — écrit un fichier puis partage.
   static Future<bool> shareTextFile({
     required String content,

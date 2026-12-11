@@ -404,6 +404,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 type: PortalType.publicPortal,
                                 onTap: () => context.push('/pre-inscription'),
                               ),
+                              // ⭐ Parité web (2026-12-11) — entrée Espace
+                              //    Patronat (Academia Federis) : connexion
+                              //    directe, sans sélection d'école.
+                              _PortalTile(
+                                type: PortalType.patronat,
+                                onTap: () => context.go('/login'),
+                              ),
                             ],
                           ),
                           const SizedBox(height: 26),

@@ -29,6 +29,11 @@ class LoginScreen extends ConsumerStatefulWidget {
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   PortalType _tab = PortalType.school;
   bool _loading = false;
+
+  /// Portail PATRONAT (parité web /federis/login) : connexion directe sans
+  /// sélection d'école — branding Federis + tenant auto-résolu par le backend.
+  bool get _isPatronat => _tab == PortalType.patronat;
+
   bool _googleLoading = false;
   bool _obscure = true;
   bool _remember = true;
@@ -149,6 +154,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   String? _validate() {
     final String id = _identifier.text.trim();
     final String pwd = _password.text;
+    if (_isPatronat) {
+      if (id.isEmpty) return 'Saisissez votre adresse email de membre patronat.';
+      if (id.contains('@') &&
+          !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(id)) {
+        return "Format d'email invalide.";
+      }
+      if (pwd.isEmpty) return 'Saisissez votre mot de passe.';
+      return null;
+    }
     if (id.isEmpty) {
       return _tab == PortalType.teacher
           ? 'Saisissez votre matricule enseignant.'
@@ -350,25 +364,37 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       children: <Widget>[
                         Row(
                           children: <Widget>[
-                            // ⭐ 2026-12-11 — VRAI LOGO DE L'ÉCOLE (retour
-                            //    direction : « à gauche du nom de l'école, il
-                            //    faut que le logo soit récupéré ») :
-                            //    SchoolLogoAvatar résout désormais l'endpoint
-                            //    public /tenants/:id/logo quand la liste
-                            //    publique ne fournit pas logoUrl.
-                            SchoolLogoAvatar(
-                              logoUrl: _school?.logoUrl,
-                              tenantId: _school?.id,
-                              size: 52,
-                              radius: 14,
-                            ),
+                            // ⭐ Portail Patronat : monogramme Fedéris (pas
+                            //    de logo d'école — l'espace patronat est
+                            //    indépendant des établissements).
+                            if (_isPatronat)
+                              Container(
+                                width: 52,
+                                height: 52,
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                padding: const EdgeInsets.all(6),
+                                child: const Icon(Icons.hub,
+                                    color: HelmPalette.navy800, size: 30),
+                              )
+                            else
+                              SchoolLogoAvatar(
+                                logoUrl: _school?.logoUrl,
+                                tenantId: _school?.id,
+                                size: 52,
+                                radius: 14,
+                              ),
                             const SizedBox(width: 14),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
                                   Text(
-                                    _school?.name ?? 'Academia Helm',
+                                    _isPatronat
+                                        ? 'Academia Federis'
+                                        : (_school?.name ?? 'Academia Helm'),
                                     style: const TextStyle(
                                       color: Colors.white,
                                       fontSize: 16.5,
@@ -378,9 +404,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    (_school?.city != null && _school!.city!.isNotEmpty)
-                                        ? '${_school!.city!}${_school!.typeLabel.isNotEmpty ? ' · ${_school!.typeLabel}' : ''}'
-                                        : 'Plateforme de pilotage éducatif',
+                                    _isPatronat
+                                        ? 'Examens nationaux fédérés — CEP · BEPC · Baccalauréat · CAP'
+                                        : (_school?.city != null && _school!.city!.isNotEmpty)
+                                            ? '${_school!.city!}${_school!.typeLabel.isNotEmpty ? ' · ${_school!.typeLabel}' : ''}'
+                                            : 'Plateforme de pilotage éducatif',
                                     style: TextStyle(
                                       color: Colors.white.withValues(alpha: 0.72),
                                       fontSize: 11.5,
@@ -465,7 +493,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               ? 'Connexion enseignant'
                               : _tab == PortalType.parent
                                   ? 'Connexion parent / élève'
-                                  : 'Connexion école',
+                                  : _isPatronat
+                                      ? 'Connexion patronat'
+                                      : 'Connexion école',
                           style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w800,
@@ -476,7 +506,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         Text(
                           _tab == PortalType.parent
                               ? 'Identifiant et mot de passe communiqués par l\'établissement.'
-                              : 'Utilisez vos identifiants fournis par l\'établissement.',
+                              : _isPatronat
+                                  ? 'Identifiants du membre du patronat (coordonnateur, secrétaire, trésorier, organisateur, chargé de mission, secrétaire de saisie).'
+                                  : 'Utilisez vos identifiants fournis par l\'établissement.',
                           style: TextStyle(
                             fontSize: 11.5,
                             color: HelmPalette.graphite500.withValues(alpha: 0.95),
@@ -490,7 +522,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               ? 'Matricule enseignant'
                               : _tab == PortalType.parent
                                   ? 'Téléphone ou email'
-                                  : 'Email ou matricule',
+                                  : _isPatronat
+                                      ? 'Email du membre'
+                                      : 'Email ou matricule',
                           style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
@@ -590,8 +624,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         // ── Panneau « Comptes de test » — tenant Academia
                         //    Helm UNIQUEMENT (même comportement que la modal
                         //    web TestCredentialsModal : apparaît dès qu'un
-                        //    champ prend le focus) ──
-                        if (_testTenantDetected && _showTestPanel) ...<Widget>[
+                        //    champ prend le focus). Jamais sur le portail
+                        //    patronat (espace fédéré indépendant). ──
+                        if (_testTenantDetected &&
+                            _showTestPanel &&
+                            !_isPatronat) ...<Widget>[
                           const SizedBox(height: 12),
                           _TestAccountsPanel(
                             portal: _portalForTab,
@@ -811,6 +848,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       PortalType.school,
       PortalType.teacher,
       PortalType.parent,
+      // ⭐ Parité web (2026-12-11) — portail Patronat (Academia Federis) :
+      //    4e onglet de connexion, sans sélection d'école.
+      PortalType.patronat,
     ];
     return Container(
       padding: const EdgeInsets.all(4),
@@ -823,7 +863,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       child: Row(
         children: tabs
             .map((PortalType t) => _TabChip(
-                  label: t.title,
+                  label: t == PortalType.parent ? 'Parent' : t.title,
                   icon: t.icon,
                   active: _tab == t,
                   onTap: () => setState(() => _tab = t),

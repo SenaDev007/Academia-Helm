@@ -993,6 +993,31 @@ class ExamsRepository {
     }
   }
 
+  /// ⭐ Parité web 2026-12-11 — « Générer PDF » par élève (bouton de la
+  ///    fiche bulletin, même bouton que le web) et « Toute la classe » :
+  ///    POST /institutional-exams/bulletins/generate-pdf avec le corps
+  ///    MINIMAL { studentId, periodId, scopeLang } — depuis le hotfix API du
+  ///    même jour, cet endpoint accepte la même hydratation serveur que
+  ///    whatsapp-link (ReportCard persistée → payload complet → Puppeteer).
+  ///    Renvoie les octets PDF (à partager via ExportService), null sinon.
+  Future<Uint8List?> bulletinGeneratePdf(Map<String, dynamic> body) async {
+    try {
+      final Response<dynamic> res = await _dio.post<List<int>>(
+        '/institutional-exams/bulletins/generate-pdf',
+        data: body,
+        options: Options(responseType: ResponseType.bytes),
+      ).timeout(const Duration(seconds: 120));
+      final dynamic d = res.data;
+      return d is Uint8List
+          ? d
+          : d is List<int>
+              ? Uint8List.fromList(d)
+              : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Liste simple des élèves d'une classe (feuille WhatsApp par élève) —
   /// mêmes endpoints que le module Élèves (`/students?classId=…`).
   Future<List<Map<String, dynamic>>> studentsOfClass(String classId, String year) async {

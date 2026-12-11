@@ -22,6 +22,23 @@ const List<String> kPromoteurRoles = <String>[
   'SUPER_DIRECTOR',
 ];
 
+/// Rôles patronat (Academia Federis) — miroir de permissions.ts :
+/// User.role préfixé, PatronatUser.role court, legacy, secrétaire de saisie.
+const List<String> kPatronatRoles = <String>[
+  'PATRONAT_ADMIN',
+  'PATRONAT_COORDONNATEUR',
+  'PATRONAT_SECRETAIRE',
+  'PATRONAT_TRESORIER',
+  'PATRONAT_ORGANISATEUR',
+  'PATRONAT_CHARGE_MISSION',
+  'PATRONAT_SAISIE_NOTES',
+  'PATRONAT_OPERATOR',
+  'PATRONAT_USER',
+  'COORDONNATEUR',
+  'EXAM_SUPERVISOR',
+  'EXAM_VIEWER',
+];
+
 const List<String> kTeacherRoles = <String>[
   'ENSEIGNANT',
   'TEACHER',
@@ -43,6 +60,8 @@ const List<String> kParentRoles = <String>[
 String homeRouteForRole(String role, {int tenantCount = 1}) {
   final String r = role.trim().toUpperCase();
   if (kPlatformRoles.contains(r)) return '/platform';
+  // ⭐ Membres patronat — espace Federis dédié (miroir web /federis).
+  if (kPatronatRoles.contains(r) || r.startsWith('PATRONAT')) return '/federis';
   if (kPromoteurRoles.any((String p) => r.startsWith(p))) {
     return tenantCount > 1 ? '/promoteur' : '/school';
   }
@@ -70,6 +89,9 @@ String roleDisplayLabel(String role) {
   if (kTeacherRoles.contains(r)) return 'Enseignant';
   if (kParentRoles.contains(r)) return 'Parent / Élève';
   if (kPlatformRoles.contains(r)) return 'Plateforme';
+  if (kPatronatRoles.contains(r) || r.startsWith('PATRONAT')) {
+    return 'Membre patronat';
+  }
   // Formatage doux des variantes (DIRECTEUR_MAT_PRI → Directeur).
   final String cleaned = r.split('_').first.toLowerCase();
   return cleaned.isEmpty ? r : cleaned[0].toUpperCase() + cleaned.substring(1);

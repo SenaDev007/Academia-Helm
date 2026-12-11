@@ -106,6 +106,7 @@ class PedagogyPdfExports {
   static final PdfColor _grayText = PdfColor.fromInt(0xFF64748B);
   static final PdfColor _darkText = PdfColor.fromInt(0xFF1E293B);
   static final PdfColor _borderHex = PdfColor.fromInt(0xFFCBD5E1);
+  static final PdfColor _zebra = PdfColor.fromInt(0xFFF8FAFC);
   static final PdfColor _flagGreen = PdfColor.fromInt(0xFF008751);
   static final PdfColor _flagRed = PdfColor.fromInt(0xFFE8112D);
   static final PdfColor _flagYellow = PdfColor.fromInt(0xFFFCD116);
@@ -476,11 +477,11 @@ class PedagogyPdfExports {
           color: PdfColors.white,
           fontSize: 6.8,
           fontWeight: pw.FontWeight.bold),
-      headerDecoration: const pw.BoxDecoration(color: PdfColor(0xFF0D1F6E)),
+      headerDecoration: pw.BoxDecoration(color: _headerBlue),
       cellStyle: pw.TextStyle(color: _darkText, fontSize: 6.8),
       cellAlignment: pw.Alignment.center,
       headerAlignment: pw.Alignment.center,
-      oddRowDecoration: const pw.BoxDecoration(color: PdfColor(0xFFF8FAFC)),
+      oddRowDecoration: pw.BoxDecoration(color: _zebra),
       cellPadding: const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 2.5),
     );
   }
@@ -515,7 +516,7 @@ class PedagogyPdfExports {
               color: PdfColors.white,
               fontSize: 8,
               fontWeight: pw.FontWeight.bold),
-          headerDecoration: const pw.BoxDecoration(color: PdfColor(0xFF0D1F6E)),
+          headerDecoration: pw.BoxDecoration(color: _headerBlue),
           cellStyle: pw.TextStyle(color: _darkText, fontSize: 8),
           headerAlignment: pw.Alignment.center,
           cellAlignment: pw.Alignment.center,

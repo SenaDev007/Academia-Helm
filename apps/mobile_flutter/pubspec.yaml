@@ -76,12 +76,6 @@ flutter:
     # ⭐ 2026-12-12 — Certificat de scolarité : police manuscrite (champs
     #    remplis bleu/rouge, style professionnel — miroir web)
     - assets/fonts/caveat.ttf
-  # ⭐ 2026-12-12 — police manuscrite enregistrée pour les aperçus Flutter
-  #    (fiche certificat : champs remplis bleu/rouge, miroir web)
-  fonts:
-    - family: Caveat
-      fonts:
-        - asset: assets/fonts/caveat.ttf
     # ─ Illustrations professionnelles (2026-12-10) ─
     # Avatars portails (école, enseignant, parent, public) + illustrations
     # hero (sélection d'école, login) — flat vector, palette officielle
@@ -92,3 +86,9 @@ flutter:
     - assets/illustrations/avatar_portail_public.png
     - assets/illustrations/hero_login.png
     - assets/illustrations/hero_schools.png
+  # ⭐ 2026-12-12 — police manuscrite enregistrée pour les aperçus Flutter
+  #    (fiche certificat : champs remplis bleu/rouge, miroir web)
+  fonts:
+    - family: Caveat
+      fonts:
+        - asset: assets/fonts/caveat.ttf

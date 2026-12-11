@@ -207,7 +207,12 @@ class _ParentShellState extends ConsumerState<ParentShell> {
     final String schoolName = ref.watch(tenantBrandingProvider)?.name ??
         auth.tenant?.name ??
         'Academia Helm';
-    final String? year = auth.tenant?.academicYearName;
+    // ⭐ Année scolaire — chip d'en-tête alimentée par le CONTEXTE GLOBAL
+    //    (année active résolue), repli sur l'année enrichie du tenant.
+    final AcademicYearState yearState = ref.watch(academicYearProvider);
+    final String? year = (yearState.yearName?.isNotEmpty ?? false)
+        ? yearState.yearName
+        : auth.tenant?.academicYearName;
     final double topInset = MediaQuery.of(context).padding.top;
     final _ParentModule selected = _kModules[_index];
 

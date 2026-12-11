@@ -314,7 +314,12 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
   Widget build(BuildContext context) {
     final AuthState auth = ref.watch(authControllerProvider);
     final TenantModel? tenant = auth.tenant;
-    final String? year = tenant?.academicYearName;
+    // ⭐ Année scolaire — chip d'en-tête alimentée par le CONTEXTE GLOBAL
+    //    (année active résolue), repli sur l'année enrichie du tenant.
+    final AcademicYearState yearState = ref.watch(academicYearProvider);
+    final String? year = (yearState.yearName?.isNotEmpty ?? false)
+        ? yearState.yearName
+        : tenant?.academicYearName;
     final List<TeacherModule> modules = _visibleModules;
     final int selected =
         modules.indexWhere((TeacherModule m) => m.id == _moduleId).clamp(0, modules.length - 1);

@@ -1567,7 +1567,7 @@ export function GradingSheet({
                                           !canEdit && 'opacity-40 cursor-not-allowed'
                                         )}
                                       >
-                                        <Settings2 className="w-3.5 h-3.5" />
+                                        <Settings2 className="w-4 h-4" strokeWidth={2.75} />
                                       </button>
                                       {isMixed && (
                                         <span className="text-[9px] font-bold text-amber-600 ml-0.5" title={isEN ? 'Mixed attendance' : 'Présence mixte'}>⚠</span>

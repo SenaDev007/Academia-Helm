@@ -3,6 +3,19 @@
 ///
 /// Règle d'union web respectée : SECRETAIRE_COMPTABLE cumule les modules
 /// secrétaire + comptable.
+///
+/// ⭐ 2026-12-12 — PARITÉ STRICTE (retour promoteur) :
+///   • Bibliothèque, Transport, EduCast, Infirmerie sont MASQUÉS sur le web
+///     (entrées commentées dans SUPPLEMENTARY_MODULES de PilotageSidebar.tsx,
+///     « modules masqués temporairement — seront réactivés lors des mises à
+///     jour futures ») → masqués sur le mobile pour TOUS les rôles ;
+///   • « Ma Présence & Congés » / « Ma Paie » n'existent PAS dans l'UI du
+///     promoteur web (PilotageSidebar — il gère le RH du personnel via le
+///     module Personnel, RH & Paie) → retirés du shell promoteur ; ils
+///     RESTENT dans les portails dédiés (directeur, secrétaire,
+///     secrétaire-comptable, comptable, surveillant, censeur, enseignant),
+///     comme les constantes MY_PRESENCE_MODULE / MY_PAYSLIPS_MODULE du
+///     web admin-portal-map.ts.
 library;
 
 import 'package:flutter/material.dart';
@@ -23,12 +36,6 @@ const List<SchoolModule> _kFullAccessModules = <SchoolModule>[
   SchoolModule('Paramètres', '/app/settings', Icons.settings_outlined),
   SchoolModule('Cantine', '/app/canteen', Icons.restaurant_outlined),
   SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined),
-  SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
-  SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
-  SchoolModule('Bibliothèque', '/app/library', Icons.local_library),
-  SchoolModule('Transport', '/app/transport', Icons.directions_bus),
-  SchoolModule('EduCast', '/app/educast', Icons.play_circle_outline),
-  SchoolModule('Infirmerie', '/app/infirmary', Icons.medical_services_outlined),
 ];
 
 const List<SchoolModule> _kDirecteurModules = <SchoolModule>[
@@ -48,10 +55,6 @@ const List<SchoolModule> _kDirecteurModules = <SchoolModule>[
   SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined),
   SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
   SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
-  SchoolModule('Bibliothèque', '/app/library', Icons.local_library),
-  SchoolModule('Transport', '/app/transport', Icons.directions_bus),
-  SchoolModule('EduCast', '/app/educast', Icons.play_circle_outline),
-  SchoolModule('Infirmerie', '/app/infirmary', Icons.medical_services_outlined),
 ];
 
 const List<SchoolModule> _kSecretaireModules = <SchoolModule>[
@@ -63,10 +66,6 @@ const List<SchoolModule> _kSecretaireModules = <SchoolModule>[
   SchoolModule('Patronats & Examens fédérés', '/app/federis', Icons.hub),
   SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
   SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
-  SchoolModule('Bibliothèque', '/app/library', Icons.local_library),
-  SchoolModule('Transport', '/app/transport', Icons.directions_bus),
-  SchoolModule('EduCast', '/app/educast', Icons.play_circle_outline),
-  SchoolModule('Infirmerie', '/app/infirmary', Icons.medical_services_outlined),
   // ⭐ Parité web 2026-12-08 : module Paramètres « Ma signature de secrétaire »
   SchoolModule('Paramètres', '/app/secretaire/settings', Icons.settings_outlined),
 ];
@@ -83,10 +82,6 @@ const List<SchoolModule> _kSecComptableModules = <SchoolModule>[
   SchoolModule('Helm Connect', '/app/communication', Icons.chat_bubble_outline),
   SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
   SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
-  SchoolModule('Bibliothèque', '/app/library', Icons.local_library),
-  SchoolModule('Transport', '/app/transport', Icons.directions_bus),
-  SchoolModule('EduCast', '/app/educast', Icons.play_circle_outline),
-  SchoolModule('Infirmerie', '/app/infirmary', Icons.medical_services_outlined),
   // ⭐ Parité web : Paramètres « Ma signature de secrétaire-comptable » (reçus)
   SchoolModule('Paramètres', '/app/secretaire-comptable/settings', Icons.settings_outlined),
 ];

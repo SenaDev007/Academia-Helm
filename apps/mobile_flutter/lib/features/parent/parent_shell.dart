@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/auth/academic_year_controller.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/theme/helm_motion.dart';
@@ -75,8 +76,13 @@ class _ParentShellState extends ConsumerState<ParentShell> {
   }
 
   Future<void> _loadChildren() async {
-    final String? yearId = ref.read(parentAcademicYearIdProvider);
-    if (yearId == null || yearId.isEmpty) {
+    // ⭐ Année scolaire — résolution GLOBALE avant tout appel (miroir
+    //    AcademicYearContext web). Sans elle, « Année académique introu-
+    //    vable » : le login PARENT ne renvoie pas l'année dans le tenant.
+    final AcademicYearState ys =
+        await ref.read(academicYearProvider.notifier).ensureResolved();
+    final String yearId = ys.yearId ?? ref.read(parentAcademicYearIdProvider) ?? '';
+    if (yearId.isEmpty) {
       if (!mounted) return;
       setState(() {
         _loadingChildren = false;

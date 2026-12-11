@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/auth/auth_controller.dart';
+import '../../core/auth/academic_year_controller.dart';
 import '../../core/auth/role_portal_map.dart';
 import '../../core/auth/school_modules.dart';
 import '../../core/auth/user_scope.dart';
@@ -61,7 +62,134 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
     //    secondaire »…) et au verrouillage de la piste. Silencieux.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(userScopeProvider.notifier).refresh();
+      // ⭐ Année scolaire — résolution globale (miroir AcademicYearContext
+      //    web) : sélection automatique de l'année active du tenant, persis-
+      //    tance et header x-academic-year-id injecté sur toutes les requêtes
+      //    → les données des modules se chargent (retour promoteur).
+      ref.read(academicYearProvider.notifier).resolve();
     });
+  }
+
+  /// ⭐ Sélecteur d'année scolaire — réplique mobile du sélecteur d'en-tête
+  ///    web (AcademicYearSelector) : liste des années du tenant, année
+  ///    active cochée, sélection → rechargement des données du module via
+  ///    la clé de génération du corps.
+  Future<void> _showYearPicker(
+      BuildContext context, AcademicYearState ys) async {
+    final AcademicYearController ctrl =
+        ref.read(academicYearProvider.notifier);
+    List<AcademicYearOption> years = ys.years;
+    if (years.isEmpty) {
+      // Liste jamais chargée (année adoptée par sel) → fetch dédié.
+      await ctrl.resolve(force: true);
+      years = ref.read(academicYearProvider).years;
+    }
+    if (!context.mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (BuildContext sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const Padding(
+              padding: EdgeInsets.fromLTRB(18, 16, 18, 6),
+              child: Text(
+                'Année scolaire',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: HelmPalette.navy900,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 6),
+              child: Text(
+                'Sélectionnez l\u2019année scolaire à consulter.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: HelmPalette.graphite500.withValues(alpha: 0.9),
+                ),
+              ),
+            ),
+            if (years.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(18),
+                child: Text(
+                  'Aucune année scolaire n\u2019est configurée pour cet établissement.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: HelmPalette.graphite500,
+                  ),
+                ),
+              )
+            else
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.only(bottom: 8),
+                  itemCount: years.length,
+                  itemBuilder: (BuildContext c, int i) {
+                    final AcademicYearOption y = years[i];
+                    final bool current = y.id == ys.yearId;
+                    return ListTile(
+                      dense: true,
+                      leading: Icon(
+                        current
+                            ? Icons.check_circle
+                            : Icons.radio_button_off,
+                        size: 20,
+                        color: current
+                            ? HelmPalette.emeraldDeep
+                            : HelmPalette.graphite500,
+                      ),
+                      title: Text(
+                        y.name.isEmpty ? y.id : y.name,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight:
+                              current ? FontWeight.w800 : FontWeight.w600,
+                          color: current
+                              ? HelmPalette.navy900
+                              : HelmPalette.graphite700,
+                        ),
+                      ),
+                      trailing: y.isActive
+                          ? Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: HelmPalette.emeraldDeep
+                                    .withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: const Text(
+                                'Active',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: HelmPalette.emeraldDeep,
+                                ),
+                              ),
+                            )
+                          : null,
+                      onTap: () {
+                        Navigator.of(sheetCtx).pop();
+                        ctrl.setYear(y.id, y.name);
+                      },
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   /// Chips d'en-tête du périmètre : niveau (« Niveau maternel et primaire »,
@@ -144,7 +272,12 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
     final List<SchoolModule> modules = modulesForRole(role);
     final Color accent = portalAccentForRole(role);
     final String? logoUrl = ref.watch(tenantBrandingProvider)?.logoUrl;
-    final String? year = tenant?.academicYearName;
+    // ⭐ Année scolaire — chip d'en-tête alimentée par le CONTEXTE GLOBAL
+    //    (année active résolue), repli sur l'année enrichie du tenant.
+    final AcademicYearState yearState = ref.watch(academicYearProvider);
+    final String? year = (yearState.yearName?.isNotEmpty ?? false)
+        ? yearState.yearName
+        : tenant?.academicYearName;
 
     final int selected = _index.clamp(0, modules.length - 1);
     final double topInset = MediaQuery.of(context).padding.top;
@@ -201,19 +334,38 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
                         Row(
                           children: <Widget>[
                             if (year != null && year.isNotEmpty) ...<Widget>[
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 6, vertical: 1.5),
-                                decoration: BoxDecoration(
-                                  color: HelmPalette.gold500.withValues(alpha: 0.15),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  year,
-                                  style: const TextStyle(
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF9A6E00),
+                              // ⭐ CHIP ANNÉE SCOLAIRE INTERACTIVE — miroir du
+                              //    sélecteur d'année d'en-tête web
+                              //    (AcademicYearSelector) : tap → feuille de
+                              //    sélection, changement → rechargement des
+                              //    données du module (clé de génération).
+                              GestureDetector(
+                                onTap: () => _showYearPicker(context, yearState),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 1.5),
+                                  decoration: BoxDecoration(
+                                    color: HelmPalette.gold500.withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      Text(
+                                        year,
+                                        style: const TextStyle(
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF9A6E00),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 3),
+                                      const Icon(
+                                        Icons.keyboard_arrow_down,
+                                        size: 12,
+                                        color: Color(0xFF9A6E00),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
@@ -280,7 +432,12 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
               switchInCurve: HelmMotion.entrance,
               transitionBuilder: HelmMotion.switcherTransition,
               child: KeyedSubtree(
-                key: ValueKey<String>(modules[selected].route),
+                // ⭐ La clé inclut la GÉNÉRATION de l'année scolaire : un
+                //    changement d'année re-crée l'écran du module →
+                //    rechargement complet des données (miroir
+                //    invalidateQueriesForYearChange du web).
+                key: ValueKey<String>(
+                    '${modules[selected].route}#${yearState.generation}'),
                 child: modules[selected].route == '/app/surveillant'
                     ? PortalHomeScreen(
                         modules: modules,

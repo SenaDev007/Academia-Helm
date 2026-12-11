@@ -6,6 +6,7 @@ import '../api/api_exception.dart';
 import '../constants/api_constants.dart';
 import '../models/models.dart';
 import '../storage/session_store.dart';
+import 'academic_year_controller.dart';
 
 /// État d'authentification global de l'application.
 enum AuthStatus { unknown, authenticated, unauthenticated }
@@ -88,8 +89,12 @@ class AuthState {
 /// natif, 2FA TOTP éventuel, promoteur multi-écoles via
 /// `/auth/available-tenants` + `/auth/select-tenant`.
 class AuthController extends StateNotifier<AuthState> {
-  AuthController(this._api, this._store) : super(const AuthState.unknown()) {
+  AuthController(this._api, this._store, this._year) : super(const AuthState.unknown()) {
     _api.onSessionExpired = () {
+      // ⭐ Purge du contexte « année scolaire » (header global) — jamais de
+      //    fuite de contexte d'une session à l'autre.
+      ApiClient.academicYearHeaderId = null;
+      ApiClient.schoolLevelHeaderId = null;
       if (mounted && state.status == AuthStatus.authenticated) {
         state = const AuthState.unauthenticated();
       }
@@ -99,6 +104,10 @@ class AuthController extends StateNotifier<AuthState> {
 
   final ApiClient _api;
   final SessionStore _store;
+  // ⭐ CONTEXTE GLOBAL « ANNÉE SCOLAIRE » (miroir AcademicYearContext web) —
+  //    résolu dès l'établissement de la session, purgé à la déconnexion et
+  //    ré-amorcé à chaque changement d'établissement.
+  final AcademicYearController _year;
 
   // ─────────────────────────────────────────────────────────────────────────
   // Reprise de session à froid (équivalent du « session resume » natif web)
@@ -134,6 +143,10 @@ class AuthController extends StateNotifier<AuthState> {
       tenant: tenant,
       portalType: portalType,
     );
+    // ⭐ Année scolaire — résolution immédiate (persistée → instantanée ;
+    //    sinon l'appel réseau part en arrière-plan, les écrans attendent
+    //    `ensureResolved()` avant de charger leurs données).
+    _year.resolve();
     if (user.role.toUpperCase().startsWith('PROMOTEUR') ||
         user.role.toUpperCase().startsWith('PROMOTER')) {
       await loadAvailableTenants();
@@ -389,7 +402,10 @@ class AuthController extends StateNotifier<AuthState> {
         await _store.saveServerSessionId(data['serverSessionId'].toString());
       }
       final TenantModel tenant = TenantModel.fromJson(
-        (data['tenant'] as Map<String, dynamic>?) ?? <String, dynamic>{'id': tenantId},
+        _mergeRootAcademicYear(
+          (data['tenant'] as Map<String, dynamic>?) ?? <String, dynamic>{'id': tenantId},
+          data,
+        ),
       );
       await _store.saveTenant(tenant);
       if (data['user'] is Map<String, dynamic>) {
@@ -398,6 +414,13 @@ class AuthController extends StateNotifier<AuthState> {
         state = state.copyWith(user: user);
       }
       state = state.copyWith(tenant: tenant);
+      // ⭐ Changement d'établissement → ré-amorce du contexte global avec
+      //    l'année renvoyée À LA RACINE de /auth/select-tenant (le mobile
+      //    l'ignorait avant : « année scolaire non sélectionnée » partout).
+      await _year.resetForTenantChange(
+        yearId: tenant.academicYearId,
+        yearName: tenant.academicYearName,
+      );
       return true;
     } on ApiException catch (e) {
       state = state.copyWith(lastError: e.message);
@@ -427,9 +450,17 @@ class AuthController extends StateNotifier<AuthState> {
     final UserModel user = UserModel.fromJson(
       (data['user'] as Map<String, dynamic>?) ?? const <String, dynamic>{},
     );
+    // ⭐ FIX « année scolaire non sélectionnée » (retour promoteur) — le
+    //    backend ne renvoie PAS d'objet `tenant` pour les logins SCHOOL /
+    //    TEACHER / PARENT (seul PATRONAT l'inclut) : state.tenant valait
+    //    null → le tableau de pilotage affichait immédiatement « Année
+    //    scolaire non sélectionnée » et les modules ne chargeaient RIEN.
+    //    Le tenant est reconstruit depuis user.tenantId (renvoyé par le
+    //    login) enrichi du nom de l'école choisie sur le portail.
     final TenantModel tenant = data['tenant'] is Map<String, dynamic>
-        ? TenantModel.fromJson(data['tenant'] as Map<String, dynamic>)
-        : const TenantModel(id: '', name: '', slug: '');
+        ? TenantModel.fromJson(_mergeRootAcademicYear(
+            data['tenant'] as Map<String, dynamic>, data))
+        : await _tenantFromUser(user, data);
 
     await _store.saveUser(user);
     if (tenant.id.isNotEmpty) await _store.saveTenant(tenant);
@@ -443,12 +474,58 @@ class AuthController extends StateNotifier<AuthState> {
       availableTenants: state.availableTenants,
     );
 
+    // ⭐ Année scolaire — ré-amorce du contexte global (l'année racine du
+    //    login est adoptée si présente ; sinon résolution réseau). Le
+    //    tenant est déjà persisté : la résolution part sur la bonne école.
+    await _year.resetForTenantChange(
+      yearId: tenant.academicYearId,
+      yearName: tenant.academicYearName,
+    );
+
     // Promoteur : compte tenu de l'écran de sélection multi-écoles,
     // on précharge la liste des établissements dès maintenant.
     final String role = user.role.toUpperCase();
     if (role.startsWith('PROMOTEUR') || role.startsWith('PROMOTER')) {
       await loadAvailableTenants();
     }
+  }
+
+  /// Fusionne l'année académique renvoyée À LA RACINE de la réponse
+  /// (/auth/select-tenant, Google OTP) dans l'objet tenant — le modèle
+  /// mobile la lisait uniquement à l'intérieur du tenant (null avant).
+  Map<String, dynamic> _mergeRootAcademicYear(
+    Map<String, dynamic> tenantJson,
+    Map<String, dynamic> data,
+  ) {
+    if (data['academicYear'] is Map<String, dynamic>) {
+      return <String, dynamic>{
+        ...tenantJson,
+        'academicYear': data['academicYear'],
+      };
+    }
+    return tenantJson;
+  }
+
+  /// Reconstruit un tenant minimal quand la réponse de login ne le
+  /// contient pas (SCHOOL / TEACHER / PARENT) : user.tenantId + nom de
+  /// l'école choisie sur le portail (SessionStore) + année racine du login
+  /// si le backend l'expose.
+  Future<TenantModel> _tenantFromUser(UserModel user, Map<String, dynamic> data) async {
+    final String tenantId = user.tenantId ?? '';
+    if (tenantId.isEmpty) return const TenantModel(id: '', name: '', slug: '');
+    final PublicSchool? school = await _store.readSelectedSchool();
+    final Map<String, dynamic>? rootYear =
+        data['academicYear'] is Map<String, dynamic>
+            ? data['academicYear'] as Map<String, dynamic>
+            : null;
+    return TenantModel(
+      id: tenantId,
+      name: (school?.name.isNotEmpty ?? false) ? school!.name : '',
+      slug: school?.effectiveSlug ?? '',
+      subdomain: school?.subdomain,
+      academicYearId: rootYear == null ? null : rootYear['id']?.toString(),
+      academicYearName: rootYear == null ? null : rootYear['name']?.toString(),
+    );
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -460,6 +537,8 @@ class AuthController extends StateNotifier<AuthState> {
     } catch (_) {
       // Le serveur peut déjà avoir invalidé la session — on purge localement.
     }
+    // ⭐ Purge du contexte global « année scolaire » (session + header).
+    await _year.clear();
     await _store.clearSession();
     state = const AuthState.unauthenticated();
   }
@@ -476,6 +555,7 @@ final StateNotifierProvider<AuthController, AuthState> authControllerProvider =
   return AuthController(
     ref.watch(apiClientProvider),
     ref.watch(sessionStoreProvider),
+    ref.watch(academicYearProvider.notifier),
   );
 });
 

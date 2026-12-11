@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/year_helpers.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'canteen_repository.dart';
@@ -62,7 +63,7 @@ class _CanteenModuleScreenState extends ConsumerState<CanteenModuleScreen> {
   List<CanteenEnrollment> _enrollments = const <CanteenEnrollment>[];
 
   String? get yearId =>
-      ref.read(authControllerProvider).tenant?.academicYearId;
+      academicYearIdFrom(ref);
 
   @override
   void initState() {

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/auth_controller.dart';
+import '../../core/auth/year_helpers.dart';
 import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
@@ -73,7 +74,7 @@ class _TeacherTasksScreenState extends ConsumerState<TeacherTasksScreen> {
   String _tab = 'dashboard';
 
   String get _teacherId => ref.read(authControllerProvider).user?.id ?? '';
-  String? get _yearId => ref.read(authControllerProvider).tenant?.academicYearId;
+  String? get _yearId => academicYearIdFrom(ref);
 
   @override
   Widget build(BuildContext context) {
@@ -202,7 +203,7 @@ class _TabBodyState extends ConsumerState<_TabBody> {
 
   Future<void> _load() async {
     final String teacherId = ref.read(authControllerProvider).user?.id ?? '';
-    final String? yearId = ref.read(authControllerProvider).tenant?.academicYearId;
+    final String? yearId = academicYearIdFrom(ref);
     if (teacherId.isEmpty || yearId == null || yearId.isEmpty) {
       setState(() {
         _loading = false;
@@ -704,7 +705,7 @@ class _FollowupTabState extends ConsumerState<_FollowupTab> {
 
   Future<void> _loadClasses() async {
     final String teacherId = ref.read(authControllerProvider).user?.id ?? '';
-    final String? yearId = ref.read(authControllerProvider).tenant?.academicYearId;
+    final String? yearId = academicYearIdFrom(ref);
     if (teacherId.isEmpty || yearId == null || yearId.isEmpty) {
       setState(() {
         _loading = false;
@@ -736,7 +737,7 @@ class _FollowupTabState extends ConsumerState<_FollowupTab> {
 
   Future<void> _loadTasks() async {
     final String teacherId = ref.read(authControllerProvider).user?.id ?? '';
-    final String? yearId = ref.read(authControllerProvider).tenant?.academicYearId;
+    final String? yearId = academicYearIdFrom(ref);
     if (_classId == null || yearId == null) return;
     setState(() => _loading = true);
     try {

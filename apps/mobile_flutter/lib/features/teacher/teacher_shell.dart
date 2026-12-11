@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/auth/academic_year_controller.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/role_portal_map.dart';
 import '../../core/auth/user_scope.dart';
+import '../../core/auth/year_helpers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
@@ -153,6 +155,9 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
     //    (« Niveau maternel et primaire », « Niveau secondaire »…) + piste.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(userScopeProvider.notifier).refresh();
+      // ⭐ Année scolaire — résolution globale (miroir AcademicYearContext
+      //    web) : sélection automatique de l'année active + header global.
+      ref.read(academicYearProvider.notifier).resolve();
     });
     // ⭐ lot 221 — résolution « enseignant du seul Secondaire » (masquage
     //    de la Planification annuelle, miroir useSecondaryOnlyUser).
@@ -207,7 +212,7 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
   Future<void> _resolveSecondaryOnly() async {
     final AuthState auth = ref.read(authControllerProvider);
     final UserModel? user = auth.user;
-    final String? yearId = auth.tenant?.academicYearId;
+    final String? yearId = academicYearIdFrom(ref) ?? auth.tenant?.academicYearId;
     if (user == null || yearId == null || yearId.isEmpty) return;
     try {
       _repo ??= TeacherRepository(ref.read(apiClientProvider).dio);

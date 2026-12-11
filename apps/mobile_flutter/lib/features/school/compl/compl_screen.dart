@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/year_helpers.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'compl_repository.dart';
@@ -58,7 +59,7 @@ class _ComplModuleScreenState extends ConsumerState<ComplModuleScreen> {
   Future<void> _loadStats() async {
     setState(() => _loadingStats = true);
     final String? yearId =
-        ref.read(authControllerProvider).tenant?.academicYearId;
+        academicYearIdFrom(ref);
     if (yearId == null || yearId.isEmpty) {
       if (mounted) setState(() => _loadingStats = false);
       return;
@@ -75,7 +76,7 @@ class _ComplModuleScreenState extends ConsumerState<ComplModuleScreen> {
 
   Future<void> _ensureList(String tabId) async {
     final String? yearId =
-        ref.read(authControllerProvider).tenant?.academicYearId;
+        academicYearIdFrom(ref);
     final ({String id, String label, String resource}) tab =
         widget.tabs.firstWhere((({String id, String label, String resource}) t) =>
             t.id == tabId);
@@ -581,7 +582,7 @@ class _ComplResourceLoaderState extends ConsumerState<ComplResourceLoader> {
   Future<void> _load() async {
     setState(() => _loading = true);
     final String? yearId =
-        ref.read(authControllerProvider).tenant?.academicYearId;
+        academicYearIdFrom(ref);
     if (yearId == null || yearId.isEmpty) {
       if (mounted) setState(() => _loading = false);
       return;
@@ -735,7 +736,7 @@ class _ComplStatsPanelState extends ConsumerState<ComplStatsPanel> {
   Future<void> _load() async {
     setState(() => _loading = true);
     final String? yearId =
-        ref.read(authControllerProvider).tenant?.academicYearId;
+        academicYearIdFrom(ref);
     if (yearId == null || yearId.isEmpty) {
       if (mounted) setState(() => _loading = false);
       return;

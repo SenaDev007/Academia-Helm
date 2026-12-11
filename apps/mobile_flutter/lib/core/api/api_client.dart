@@ -23,6 +23,16 @@ import '../storage/session_store.dart';
 ///      – une mutation réussie invalide le cache GET de la ressource ;
 ///      – une panne réseau pendant le refresh ne déconnecte PLUS la session.
 class ApiClient {
+  /// ⭐ Année scolaire + niveau scolaire résolus au niveau GLOBAL — injectés
+  ///    dans CHAQUE requête par _onRequest, exactement comme l'intercepteur
+  ///    axios de la web-app (src/lib/api/client.ts l.95-125 : localStorage
+  ///    'academicYear' → header `x-academic-year-id` ; 'schoolLevel' →
+  ///    `x-school-level-id`). Alimentés par AcademicYearController et
+  ///    UserScopeNotifier. Le backend (AcademicYearEnforcementInterceptor)
+  ///    s'en sert pour tracer l'année dans query/body quand le DTO l'accepte.
+  static String? academicYearHeaderId;
+  static String? schoolLevelHeaderId;
+
   ApiClient(this._store) {
     _dio = Dio(BaseOptions(
       baseUrl: ApiConstants.baseUrl,
@@ -74,7 +84,29 @@ class ApiClient {
     if (tenantId != null && tenantId.isNotEmpty) {
       options.headers['X-Tenant-ID'] = tenantId;
     }
+    // ⭐ PARITÉ WEB — headers de contexte académique (client.ts l.95-125).
+    //    Règle identique au web (year-header.ts) : on n'injecte PAS si la
+    //    requête précise déjà l'identifiant en query/body — l'intercepteur
+    //    backend rejette tout conflit header ≠ query/body (règles 2/3).
+    final String? yearId = academicYearHeaderId;
+    if (yearId != null && yearId.isNotEmpty && !_explicitlyScoped(options, 'academicYearId')) {
+      options.headers['x-academic-year-id'] = yearId;
+    }
+    final String? levelId = schoolLevelHeaderId;
+    if (levelId != null && levelId.isNotEmpty && !_explicitlyScoped(options, 'schoolLevelId')) {
+      options.headers['x-school-level-id'] = levelId;
+    }
     handler.next(options);
+  }
+
+  /// La requête précise-t-elle déjà cet identifiant en query ou en body ?
+  /// (miroir exact de la garde `academicYearId=` déjà présent du web).
+  bool _explicitlyScoped(RequestOptions options, String key) {
+    final dynamic q = options.queryParameters[key];
+    if (q != null && q.toString().isNotEmpty) return true;
+    final dynamic body = options.data;
+    if (body is Map && body[key] != null && body[key].toString().isNotEmpty) return true;
+    return false;
   }
 
   Future<String?> _currentTenantId() => _store.readTenant().then((t) => t?.id);

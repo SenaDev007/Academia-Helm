@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/auth/auth_controller.dart';
 import 'students_models.dart';
 import 'students_repository.dart';
@@ -154,6 +155,14 @@ class StudentsController extends StateNotifier<StudentsState> {
   StudentsRepository get repo => _repo;
 
   Future<String?> _yearId() async {
+    // ⭐ 2026-12-12 — CONTEXTE GLOBAL « année scolaire » (miroir
+    //    AcademicYearContext web) : année active résolue au login, header
+    //    x-academic-year-id injecté. Repli : année enrichie du tenant, puis
+    //    GET /academic-years/current (endpoint API réparé).
+    final AcademicYearState ys =
+        await _ref.read(academicYearProvider.notifier).ensureResolved();
+    final String? global = ys.yearId;
+    if (global != null && global.isNotEmpty) return global;
     final String? enriched = _ref.read(authControllerProvider).tenant?.academicYearId;
     if (enriched != null && enriched.isNotEmpty) return enriched;
     // Secours : GET /academic-years/current (comme le tableau de pilotage).

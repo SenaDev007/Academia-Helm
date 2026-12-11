@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 
@@ -9,10 +10,19 @@ import '../../../core/theme/helm_palette.dart';
 // états vides, chips de période/classe. Réutilisés par les 15 onglets.
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// Année scolaire courante enrichie dans la session (helpers des onglets).
-/// Prend un `WidgetRef` (contexte des ConsumerStatefulWidget des onglets).
-String? examsAcademicYearId(WidgetRef ref) =>
-    ref.read(authControllerProvider).tenant?.academicYearId;
+/// Année scolaire courante — helpers des onglets. Prend un `WidgetRef`
+/// (contexte des ConsumerStatefulWidget des onglets).
+/// ⭐ 2026-12-12 — CONTEXTE GLOBAL « année scolaire » (miroir
+///    AcademicYearContext web) : année active du tenant résolue au login et
+///    injectée en header sur toutes les requêtes. Repli : année enrichie du
+///    tenant. (Avant : tenant.academicYearId souvent null au login SCHOOL →
+///    « Aucune année académique active » dans tous les onglets.)
+String? examsAcademicYearId(WidgetRef ref) {
+  final AcademicYearState ys = ref.read(academicYearProvider);
+  final String? global = ys.yearId;
+  if (global != null && global.isNotEmpty) return global;
+  return ref.read(authControllerProvider).tenant?.academicYearId;
+}
 
 /// Badges statut d'évaluation — mapping exact du web (sub-modules exams).
 const Map<String, ({String label, Color bg, Color fg})> kEvalStatusBadges =

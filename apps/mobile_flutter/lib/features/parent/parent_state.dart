@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/auth/academic_year_controller.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/theme/helm_palette.dart';
 
@@ -20,16 +21,21 @@ final StateProvider<int?> selectedChildIndexProvider =
     StateProvider<int?>((Ref ref) => null);
 
 /// Année académique courante (session parent — identique au web).
+/// ⭐ 2026-12-12 — priorité au CONTEXTE GLOBAL d'année scolaire (année
+///    active résolue, miroir AcademicYearContext web), repli sur l'année
+///    enrichie du tenant.
 final Provider<String?> parentAcademicYearIdProvider = Provider<String?>((Ref ref) {
-  final String? yearId =
-      ref.watch(authControllerProvider).tenant?.academicYearId;
-  return yearId;
+  final AcademicYearState ys = ref.watch(academicYearProvider);
+  if (ys.yearId != null && ys.yearId!.isNotEmpty) return ys.yearId;
+  return ref.watch(authControllerProvider).tenant?.academicYearId;
 });
 
 /// Nom affiché de l'année académique (« 2025-2026 »).
 final Provider<String> parentAcademicYearLabelProvider = Provider<String>((Ref ref) {
-  final String? name =
-      ref.watch(authControllerProvider).tenant?.academicYearName;
+  final AcademicYearState ys = ref.watch(academicYearProvider);
+  final String? name = (ys.yearName?.isNotEmpty ?? false)
+      ? ys.yearName
+      : ref.watch(authControllerProvider).tenant?.academicYearName;
   return (name == null || name.isEmpty) ? 'Année courante' : name;
 });
 

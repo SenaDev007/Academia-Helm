@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/models/models.dart';
 import '../../../core/storage/session_store.dart';
@@ -125,10 +126,16 @@ class DashboardController extends StateNotifier<DashboardState> {
     }
 
     // ── Résolution de l'année académique ──
-    // 1) Année enrichie dans le JWT (réponse select-tenant/login) ;
-    // 2) Sinon GET /academic-years/current.
-    String? yearId = tenant.academicYearId;
-    String? yearName = tenant.academicYearName;
+    // ⭐ 2026-12-12 — CONTEXTE GLOBAL « année scolaire » (miroir
+    //    AcademicYearContext web) : année active du tenant résolue au login
+    //    (sel + réseau /settings/academic-years) et injectée dans toutes
+    //    les requêtes (header x-academic-year-id). Priorité au contexte
+    //    global, repli sur l'année enrichie du tenant (select-tenant),
+    //    puis sur GET /academic-years/current (endpoint API réparé).
+    final AcademicYearState ys =
+        await _ref.read(academicYearProvider.notifier).ensureResolved();
+    String? yearId = ys.yearId ?? tenant.academicYearId;
+    String? yearName = ys.yearName ?? tenant.academicYearName;
     if (yearId == null || yearId.isEmpty) {
       final ActiveYear? active = await _repo.activeYear();
       yearId = active?.id;

@@ -24,6 +24,9 @@ class SessionStore {
   static const String _kRememberEmail = 'ah_remember_email';
   static const String _kLastEmail = 'ah_last_email';
   static const String _kDeviceId = 'ah_device_id';
+  // ⭐ Année scolaire sélectionnée — miroir du localStorage « academicYear »
+  //    du web (persistance du choix, reprise à froid, mode hors ligne).
+  static const String _kAcademicYear = 'ah_academic_year';
 
   SharedPreferences? _prefs;
 
@@ -85,6 +88,31 @@ class SessionStore {
 
   Future<String?> readPortalType() => _secure.read(key: _kPortalType);
 
+  // ── Année scolaire sélectionnée (miroir localStorage web) ──
+  Future<void> saveAcademicYear(String? id, String? name) async {
+    if (id == null || id.isEmpty) return;
+    await _secure.write(
+      key: _kAcademicYear,
+      value: jsonEncode(<String, dynamic>{'id': id, 'name': name}),
+    );
+  }
+
+  Future<({String? id, String? name})> readAcademicYear() async {
+    final String? raw = await _secure.read(key: _kAcademicYear);
+    if (raw == null) return (id: null, name: null);
+    try {
+      final Map<String, dynamic> json = jsonDecode(raw) as Map<String, dynamic>;
+      return (
+        id: json['id']?.toString(),
+        name: json['name']?.toString(),
+      );
+    } catch (_) {
+      return (id: null, name: null);
+    }
+  }
+
+  Future<void> clearAcademicYear() => _secure.delete(key: _kAcademicYear);
+
   // ── École choisie sur le portail (session de connexion) ──
   Future<void> saveSelectedSchool(PublicSchool school) =>
       _secure.write(key: _kSelectedSchool, value: jsonEncode(<String, dynamic>{
@@ -143,6 +171,7 @@ class SessionStore {
     await _secure.delete(key: _kUser);
     await _secure.delete(key: _kTenant);
     await _secure.delete(key: _kPortalType);
+    await _secure.delete(key: _kAcademicYear);
   }
 }
 

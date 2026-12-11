@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_client.dart';
+import 'academic_year_controller.dart';
 import 'auth_controller.dart';
 
 /// Périmètre serveur « Rôles × Pistes × Niveaux » du compte connecté —
@@ -93,10 +94,19 @@ class UserScope {
 
 /// État global du scope — null tant que le bootstrap n'a pas répondu.
 /// Un échec réseau est SILENCIEUX (badge simplement masqué) : jamais bloquant.
+///
+/// ⭐ 2026-12-12 — le bootstrap renvoie AUSSI l'année académique active
+///    (context.service.ts) : elle était perdue — elle alimente désormais le
+///    contexte global [AcademicYearController] (miroir TenantContext web).
+///    Le scope définit aussi le header global `x-school-level-id` :
+///    compte transverse → « ALL », périmètre mono-niveau → son id, sinon
+///    aucun header (le périmètre serveur s'applique) — mêmes règles que
+///    l'intercepteur axios web (client.ts l.95-125).
 class UserScopeNotifier extends StateNotifier<UserScope?> {
-  UserScopeNotifier(this._api) : super(null);
+  UserScopeNotifier(this._api, this._year) : super(null);
 
   final ApiClient _api;
+  final AcademicYearController _year;
 
   /// GET /context/bootstrap — même appel que le TenantContext web.
   Future<void> refresh() async {
@@ -109,15 +119,42 @@ class UserScopeNotifier extends StateNotifier<UserScope?> {
         state = scopeNode is Map<String, dynamic>
             ? UserScope.fromJson(scopeNode)
             : null;
+        // ⭐ Année académique du bootstrap → contexte global (si vide).
+        final dynamic yearNode = d['academicYear'];
+        if (yearNode is Map<String, dynamic>) {
+          _year.absorbBootstrap(
+            yearNode['id']?.toString(),
+            yearNode['name']?.toString(),
+          );
+        }
+        // ⭐ Header global de niveau scolaire — règles du web (client.ts) :
+        //    ALL pour les comptes transverses, l'id si périmètre mono-niveau,
+        //    RIEN si multi-niveaux (le scope serveur filtre).
+        final UserScope? s = state;
+        if (s == null) {
+          ApiClient.schoolLevelHeaderId = null;
+        } else if (s.allLevels) {
+          ApiClient.schoolLevelHeaderId = 'ALL';
+        } else if (s.levelIds.length == 1) {
+          ApiClient.schoolLevelHeaderId = s.levelIds.first;
+        } else {
+          ApiClient.schoolLevelHeaderId = null;
+        }
       }
     } catch (_) {
       // Silencieux — le périmètre s'applique de toute façon côté serveur.
     }
   }
 
-  void clear() => state = null;
+  void clear() {
+    state = null;
+    ApiClient.schoolLevelHeaderId = null;
+  }
 }
 
 final StateNotifierProvider<UserScopeNotifier, UserScope?> userScopeProvider =
     StateNotifierProvider<UserScopeNotifier, UserScope?>(
-        (Ref ref) => UserScopeNotifier(ref.watch(apiClientProvider)));
+        (Ref ref) => UserScopeNotifier(
+              ref.watch(apiClientProvider),
+              ref.watch(academicYearProvider.notifier),
+            ));

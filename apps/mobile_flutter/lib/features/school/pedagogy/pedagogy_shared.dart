@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/user_scope.dart';
 import '../../../core/theme/helm_palette.dart';
@@ -23,8 +24,17 @@ import '../../../core/theme/helm_palette.dart';
 String? pedaTenantId(WidgetRef ref) =>
     ref.read(authControllerProvider).tenant?.id;
 
-String? pedaAcademicYearId(WidgetRef ref) =>
-    ref.read(authControllerProvider).tenant?.academicYearId;
+/// ⭐ 2026-12-12 — CONTEXTE GLOBAL « année scolaire » (miroir
+///    AcademicYearContext web) : année active du tenant résolue au login et
+///    injectée en header sur toutes les requêtes. Repli : année enrichie du
+///    tenant. (Avant : tenant.academicYearId souvent null au login SCHOOL →
+///    les onglets pédagogiques ne chargeaient jamais leurs données.)
+String? pedaAcademicYearId(WidgetRef ref) {
+  final AcademicYearState ys = ref.read(academicYearProvider);
+  final String? global = ys.yearId;
+  if (global != null && global.isNotEmpty) return global;
+  return ref.read(authControllerProvider).tenant?.academicYearId;
+}
 
 /// Id de l'utilisateur courant (espace pédagogie enseignant).
 String? pedaUserId(WidgetRef ref) =>

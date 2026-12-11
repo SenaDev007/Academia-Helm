@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
@@ -103,8 +104,14 @@ class _FinanceModuleScreenState extends ConsumerState<FinanceModuleScreen> {
   Future<void> _loadKpis() async {
     setState(() => _kpiLoading = true);
     try {
-      final String? yearId =
-          ref.read(authControllerProvider).tenant?.academicYearId;
+      // ⭐ 2026-12-12 — CONTEXTE GLOBAL « année scolaire » (miroir
+      //    AcademicYearContext web) : année active résolue au login, header
+      //    x-academic-year-id injecté. Repli : année enrichie du tenant.
+      final AcademicYearState ys =
+          await ref.read(academicYearProvider.notifier).ensureResolved();
+      final String? yearId = (ys.yearId?.isNotEmpty ?? false)
+          ? ys.yearId
+          : ref.read(authControllerProvider).tenant?.academicYearId;
       if (yearId == null || yearId.isEmpty) {
         setState(() => _kpiLoading = false);
         return;

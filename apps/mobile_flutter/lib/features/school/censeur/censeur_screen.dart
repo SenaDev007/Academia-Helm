@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/year_helpers.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'censeur_repository.dart';
@@ -46,7 +47,7 @@ class _CenseurModuleScreenState extends ConsumerState<CenseurModuleScreen> {
   Future<void> _load() async {
     setState(() => _loading = true);
     final AuthState auth = ref.read(authControllerProvider);
-    final String? yearId = auth.tenant?.academicYearId;
+    final String? yearId = academicYearIdFrom(ref) ?? auth.tenant?.academicYearId;
     final String? tenantId = auth.tenant?.id;
     if (yearId == null || yearId.isEmpty) {
       if (mounted) setState(() => _loading = false);

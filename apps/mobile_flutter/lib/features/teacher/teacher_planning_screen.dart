@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/auth_controller.dart';
+import '../../core/auth/year_helpers.dart';
 import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
@@ -161,7 +162,7 @@ class _TeacherPlanningScreenState extends ConsumerState<TeacherPlanningScreen> {
       _error = null;
     });
     final AuthState auth = ref.read(authControllerProvider);
-    final String? yearId = auth.tenant?.academicYearId;
+    final String? yearId = academicYearIdFrom(ref) ?? auth.tenant?.academicYearId;
     if (yearId == null || yearId.isEmpty) {
       setState(() {
         _loading = false;
@@ -192,7 +193,7 @@ class _TeacherPlanningScreenState extends ConsumerState<TeacherPlanningScreen> {
 
   Future<void> _exportPdf() async {
     final AuthState auth = ref.read(authControllerProvider);
-    final String? yearId = auth.tenant?.academicYearId;
+    final String? yearId = academicYearIdFrom(ref) ?? auth.tenant?.academicYearId;
     if (yearId == null || _exporting) return;
     setState(() => _exporting = true);
     _repo ??= TeacherRepository(ref.read(apiClientProvider).dio);

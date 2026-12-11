@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/user_scope.dart';
+import '../../core/auth/year_helpers.dart';
 import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
@@ -117,7 +118,7 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
   _SessionGroup? _selectedSession;
 
   String get _teacherId => ref.read(authControllerProvider).user?.id ?? '';
-  String? get _yearId => ref.read(authControllerProvider).tenant?.academicYearId;
+  String? get _yearId => academicYearIdFrom(ref);
 
   @override
   void initState() {

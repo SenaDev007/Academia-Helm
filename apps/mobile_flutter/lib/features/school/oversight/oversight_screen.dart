@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/year_helpers.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'oversight_repository.dart';
@@ -54,7 +55,7 @@ class _OversightModuleScreenState extends ConsumerState<OversightModuleScreen> {
     setState(() => _loading = true);
     final AuthState auth = ref.read(authControllerProvider);
     final String? tenantId = auth.tenant?.id;
-    final String? yearId = auth.tenant?.academicYearId;
+    final String? yearId = academicYearIdFrom(ref) ?? auth.tenant?.academicYearId;
     if (tenantId == null ||
         tenantId.isEmpty ||
         yearId == null ||

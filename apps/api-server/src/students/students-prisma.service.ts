@@ -447,6 +447,31 @@ export class StudentsPrismaService {
     // Strippage des champs non-modifiables manuellement (matricule généré par le service dédié)
     const { matricule: _m, enrollmentYear: _e, ...safeData } = data as typeof data & { matricule?: string; enrollmentYear?: number };
 
+    // ⭐ PERF 2026-12 — photo envoyée par le formulaire d'ÉDITION (photoUrl
+    //    direct) : compression serveur (vignette ≤ 256px dans photoUrl + mise
+    //    à jour de la ligne StudentPhoto si elle existe) pour que la liste des
+    //    élèves ne redevienne jamais une bibliothèque photo plein format.
+    if (safeData.photoUrl && safeData.photoUrl.startsWith('data:')) {
+      const hd = await this.imageOptimization.resizeDataUrl(safeData.photoUrl, {
+        maxEdge: 1024, quality: 80, maxBytes: 150 * 1024,
+      });
+      const thumb = await this.imageOptimization.resizeDataUrl(safeData.photoUrl, {
+        maxEdge: 256, quality: 72, maxBytes: 40 * 1024,
+      });
+      safeData.photoUrl = thumb;
+      // Upsert de la ligne photo (original/hd/thumbnail) — best-effort : si la
+      // ligne n'existe pas encore, on la crée (invariant photoUrl ⇒ photo row).
+      try {
+        await this.prisma.studentPhoto.upsert({
+          where: { studentId: id },
+          create: { tenantId, studentId: id, originalUrl: hd, hdUrl: hd, thumbnailUrl: thumb },
+          update: { originalUrl: hd, hdUrl: hd, thumbnailUrl: thumb },
+        });
+      } catch {
+        /* non bloquant — photoUrl reste la source des listes */
+      }
+    }
+
     // Conversion dateOfBirth string → Date (le frontend peut envoyer ISO string ou YYYY-MM-DD)
     if (safeData.dateOfBirth && typeof safeData.dateOfBirth === 'string') {
       safeData.dateOfBirth = new Date(safeData.dateOfBirth);

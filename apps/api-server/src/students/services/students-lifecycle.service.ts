@@ -12,6 +12,11 @@ import { StudentCountVerifierService } from '../../billing/services/student-coun
 import { StudentIdentifierService } from './student-identifier.service';
 import { resolveSchoolLevelFilter } from '../../common/context/resolve-school-level';
 import { applyLevelScope } from '../../common/context/scope-where';
+// ⭐ PERF 2026-12 — compression serveur de la photo d'inscription (plainte
+//    « chargement > minutes ») : la pré-inscription écrivait la photo base64
+//    PLEINE TAILLE dans photoUrl + StudentPhoto (3 copies) — la bibliothèque
+//    photo partait ensuite dans chaque liste et chaque pull de sync.
+import { ImageOptimizationService } from '../../media/image-optimization.service';
 
 const ENROLLMENT_STATUS = {
   PRE_REGISTERED: 'PRE_REGISTERED',
@@ -35,6 +40,7 @@ export class StudentsLifecycleService {
     private readonly studentAccountService: StudentAccountService,
     private readonly studentCountVerifier: StudentCountVerifierService,
     private readonly studentIdentifierService: StudentIdentifierService,
+    private readonly imageOptimization: ImageOptimizationService,
   ) {}
 
   /**
@@ -427,6 +433,26 @@ export class StudentsLifecycleService {
       }
     }
 
+    // ⭐ PERF 2026-12 — COMPRESSION SERVEUR de la photo d'inscription :
+    //    hd ≤ 1024px (q80) + vignette ≤ 256px (q72). La vignette va dans
+    //    Student.photoUrl (servie par les listes et la sync), l'hd dans
+    //    StudentPhoto pour la fiche détaillée. Fail-open : image originale
+    //    conservée si sharp échoue — l'inscription ne casse jamais.
+    const photoHdUrl = data.photoUrl
+      ? await this.imageOptimization.resizeDataUrl(data.photoUrl, {
+          maxEdge: 1024,
+          quality: 80,
+          maxBytes: 150 * 1024,
+        })
+      : null;
+    const photoThumbnailUrl = data.photoUrl
+      ? await this.imageOptimization.resizeDataUrl(data.photoUrl, {
+          maxEdge: 256,
+          quality: 72,
+          maxBytes: 40 * 1024,
+        })
+      : null;
+
     const student = await this.prisma.student.create({
       data: {
         tenantId,
@@ -440,7 +466,7 @@ export class StudentsLifecycleService {
         nationality: data.nationality,
         placeOfBirth: data.placeOfBirth,
         regimeType: data.regimeType,
-        photoUrl: data.photoUrl,
+        photoUrl: photoThumbnailUrl,
         npi: data.npi,
         // ⭐ 2026-10-01 — Numéro Educmaster (requis pour l'export des 6e vers MEMP)
         educMasterMatricule: (data as any).educMasterMatricule || null,
@@ -466,14 +492,15 @@ export class StudentsLifecycleService {
     });
 
     // Historique des photos d'identité (original / HD / thumbnail)
+    // ⭐ PERF 2026-12 — versions compressées (hd ≤ 1024px, vignette ≤ 256px)
     if (data.photoUrl) {
       await this.prisma.studentPhoto.create({
         data: {
           tenantId,
           studentId: student.id,
-          originalUrl: data.photoUrl,
-          hdUrl: data.photoUrl,
-          thumbnailUrl: data.photoUrl,
+          originalUrl: photoHdUrl,
+          hdUrl: photoHdUrl,
+          thumbnailUrl: photoThumbnailUrl,
         },
       });
     }

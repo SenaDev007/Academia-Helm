@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -66,7 +67,16 @@ class ModuleListShell extends ConsumerWidget {
     final TenantModel? tenant = auth.tenant;
     final double topInset = MediaQuery.of(context).padding.top;
 
-    return Scaffold(
+    // ⭐ 2026-12-13 — BARRE D'ÉTAT SYSTÈME : header navySite sombre derrière
+    //    la barre d'état du téléphone → icônes CLAIRES obligatoires (sinon
+    //    invisibles), même pattern que promoteur_screen.dart.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        statusBarBrightness: Brightness.dark,
+      ),
+      child: Scaffold(
       backgroundColor: HelmPalette.cloud,
       appBar: PreferredSize(
         preferredSize: Size.fromHeight(60 + topInset),
@@ -254,6 +264,7 @@ class ModuleListShell extends ConsumerWidget {
                 )),
           ],
         ),
+      ),
       ),
     );
   }

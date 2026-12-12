@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -365,9 +366,31 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
     final TeacherModule active = modules[selected];
     final double topInset = MediaQuery.of(context).padding.top;
 
-    return Scaffold(
+    // ⭐ 2026-12-13 — BARRE D'ÉTAT SYSTÈME (heure, batterie, réseau, Bluetooth)
+    //    : le header enseignant est un dégradé navy sombre
+    //    (HelmPalette.brandGradient) qui s'étend derrière la barre d'état du
+    //    téléphone. Sans AnnotatedRegion local, le style global (fond clair →
+    //    icônes sombres, cf. main.dart) rendait ces icônes INVISIBLES sur le
+    //    fond navy — contrairement au portail École (header blanc, icônes
+    //    sombres OK) et aux portails Promoteur / Parent qui posent déjà leur
+    //    propre overlay. Parité de rendu : icônes CLAIRES sur header sombre,
+    //    même pattern que promoteur_screen.dart et portal_screen.dart.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        statusBarBrightness: Brightness.dark,
+      ),
+      child: Scaffold(
       key: _scaffoldKey,
-      drawer: _buildDrawer(modules, auth, tenant),
+      // Tiroir blanc → icônes de barre d'état SOMBRES le temps qu'il
+      // couvre l'écran (sinon on inverserait le bug tiroir ouvert).
+      drawer: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light.copyWith(
+          statusBarColor: Colors.transparent,
+        ),
+        child: _buildDrawer(modules, auth, tenant),
+      ),
       backgroundColor: HelmPalette.cloud,
       appBar: PreferredSize(
         preferredSize: Size.fromHeight(64 + topInset),
@@ -529,6 +552,7 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
             label: 'Plus',
           ),
         ],
+      ),
       ),
     );
   }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -216,10 +217,28 @@ class _ParentShellState extends ConsumerState<ParentShell> {
     final double topInset = MediaQuery.of(context).padding.top;
     final _ParentModule selected = _kModules[_index];
 
-    return Scaffold(
+    // ⭐ 2026-12-13 — BARRE D'ÉTAT SYSTÈME : header parent = dégradé navy
+    //    (navyLegacy → navySite) derrière la barre d'état du téléphone.
+    //    Icônes CLAIRES obligatoires (sinon invisibles sur fond navy), même
+    //    pattern que promoteur_screen.dart / teacher_shell.dart. Le tiroir
+    //    blanc reprend des icônes sombres pendant son ouverture.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        statusBarBrightness: Brightness.dark,
+      ),
+      child: Scaffold(
       key: _scaffoldKey,
       backgroundColor: HelmPalette.cloud,
-      drawer: _buildDrawer(schoolName, auth),
+      // Tiroir blanc → icônes de barre d'état SOMBRES le temps qu'il
+      // couvre l'écran (sinon on inverserait le bug tiroir ouvert).
+      drawer: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light.copyWith(
+          statusBarColor: Colors.transparent,
+        ),
+        child: _buildDrawer(schoolName, auth),
+      ),
       appBar: PreferredSize(
         preferredSize: Size.fromHeight(64 + topInset),
         child: Container(
@@ -392,6 +411,7 @@ class _ParentShellState extends ConsumerState<ParentShell> {
                 ),
               ],
             ),
+      ),
     );
   }
 

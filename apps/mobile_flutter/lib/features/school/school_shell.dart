@@ -15,6 +15,7 @@ import '../../shared/notifications/notification_center.dart';
 import '../../shared/profile/profile_sheet.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import '../../shared/widgets/offline_banner.dart';
+import '../../shared/widgets/portal_switch.dart';
 import 'dashboard/dashboard_screen.dart';
 import 'canteen/canteen_screen.dart';
 import 'censeur/censeur_screen.dart';
@@ -815,6 +816,14 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
                 Navigator.of(context).pop();
                 showProfileSheet(context);
               },
+            ),
+            // ⭐ DOUBLE CASQUETTE (parité web PortalSwitchButton target="TEACHER"
+            //    dans AdminPortalShell) — secrétaire / comptable / secrétaire
+            //    comptable qui enseignent aussi : bascule sans déconnexion.
+            //    Visible UNIQUEMENT pour les comptes éligibles.
+            PortalSwitchTile(
+              target: 'TEACHER',
+              onSwitched: () => goHomeForCurrentPortal(context, ref),
             ),
             if (settingsIndex >= 0)
               ListTile(

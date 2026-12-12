@@ -51,6 +51,25 @@ String homeRouteForRole(String role, {int tenantCount = 1}) {
   return '/school';
 }
 
+/// ⭐ DOUBLE CASQUETTE (parité web `getEffectivePortal`) — le PORTAIL
+///    choisi prévaut sur le rôle de la base : un secrétaire basculé en UI
+///    enseignant arrive sur /teacher, un enseignant basculé en UI école
+///    arrive sur /school. Sans portalType connu, repli sur le rôle.
+String homeRouteForPortal(String? portalType, String role, {int tenantCount = 1}) {
+  final String p = (portalType ?? '').trim().toUpperCase();
+  if (p == 'TEACHER') return '/teacher';
+  if (p == 'PARENT') return '/parent';
+  if (p == 'PLATFORM') return '/platform';
+  if (p == 'SCHOOL') {
+    final String r = role.trim().toUpperCase();
+    if (kPromoteurRoles.any((String x) => r.startsWith(x)) && tenantCount > 1) {
+      return '/promoteur';
+    }
+    return '/school';
+  }
+  return homeRouteForRole(role, tenantCount: tenantCount);
+}
+
 /// Libellé d'affichage d'un rôle — comme `getRoleDisplayLabel` web.
 String roleDisplayLabel(String role) {
   final String r = role.trim().toUpperCase();

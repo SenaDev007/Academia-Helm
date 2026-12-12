@@ -382,6 +382,118 @@ class AuthController extends StateNotifier<AuthState> {
     }
   }
 
+  // ─────────────────────────────────────────────────────────────────────────
+  // ⭐ DOUBLE CASQUETTE — bascule de portail SANS déconnexion (miroir
+  //    web `PortalSwitchButton` + BFF `/api/portal/auth/switch`) : un
+  //    personnel à double casquette (secrétaire, comptable, secrétaire
+  //    comptable… qui est AUSSI enseignant) possède UN SEUL compte ; la
+  //    séparation ÉCOLE ↔ ENSEIGNANT est purement sessionnaire. Le backend
+  //    ré-émet un JWT 24 h avec le nouveau `portalType` — l'ancienne
+  //    session reste valide (bascule réversible à volonté).
+  // ─────────────────────────────────────────────────────────────────────────
+
+  /// Portails vers lesquels le compte peut basculer (liste vide si aucune
+  /// double casquette — le bouton « Basculer » est alors masqué, comme le
+  /// web qui ne rend le bouton QUE si le portail cible est éligible).
+  Future<List<String>> fetchSwitchOptions() async {
+    try {
+      final Response<dynamic> res =
+          await _api.dio.get<dynamic>(ApiConstants.portalSwitchOptions);
+      final Map<String, dynamic> data =
+          res.data is Map<String, dynamic> ? res.data as Map<String, dynamic> : const {};
+      final List<dynamic> list = data['available'] is List
+          ? data['available'] as List<dynamic>
+          : const <dynamic>[];
+      return list.map((dynamic e) => e.toString().trim().toUpperCase()).toList();
+    } catch (_) {
+      // Non éligible ou réseau indisponible → pas de bouton (comportement web).
+      return const <String>[];
+    }
+  }
+
+  /// Bascule la session vers le portail cible (`'TEACHER'` ou `'SCHOOL'`).
+  /// Le refresh token actuel reste valable (compte inchangé — miroir web
+  /// qui conserve le refresh du localStorage après bascule).
+  Future<bool> switchPortal(String targetPortal) async {
+    try {
+      final Response<dynamic> res = await _api.dio.post<dynamic>(
+        ApiConstants.portalSwitch,
+        data: <String, dynamic>{'targetPortal': targetPortal},
+      );
+      final Map<String, dynamic> data =
+          res.data is Map<String, dynamic> ? res.data as Map<String, dynamic> : const {};
+
+      // Backend : `{ user, teacher?, token, sessionId, portalType }` — même
+      // format que loginSchool/loginTeacher (payload de re-connexion).
+      final String access =
+          (data['token'] ?? data['accessToken'])?.toString() ?? '';
+      if (access.isEmpty) {
+        state = state.copyWith(
+          lastError: 'Réponse de bascule incomplète du serveur.',
+        );
+        return false;
+      }
+      final String? currentRefresh = await _store.readRefreshToken();
+      await _store.saveTokens(
+        accessToken: access,
+        refreshToken: currentRefresh ?? '',
+      );
+      if (data['sessionId'] != null) {
+        await _store.saveServerSessionId(data['sessionId'].toString());
+      }
+
+      // Utilisateur enrichi : `teacher` (id + matricule) est renvoyé à part
+      // par le backend pour la casquette enseignant — on le fusionne dans
+      // l'utilisateur (même contrat que le BFF web, ligne 146-149).
+      final Map<String, dynamic> userJson =
+          (data['user'] as Map<String, dynamic>?) ?? const <String, dynamic>{};
+      if (data['teacher'] is Map<String, dynamic>) {
+        final Map<String, dynamic> teacher =
+            data['teacher'] as Map<String, dynamic>;
+        userJson['teacherId'] = teacher['id'];
+        userJson['teacherMatricule'] = teacher['matricule'];
+      }
+      final UserModel user = UserModel.fromJson(userJson);
+
+      // Même établissement → le tenant existant est conservé tel quel.
+      final TenantModel? tenant = state.tenant ?? await _store.readTenant();
+      if (tenant != null) await _store.saveTenant(tenant);
+
+      final String portalType =
+          (data['portalType']?.toString() ?? targetPortal).toUpperCase();
+      await _store.saveUser(user);
+      await _store.savePortalType(portalType);
+
+      state = AuthState(
+        status: AuthStatus.authenticated,
+        user: user,
+        tenant: tenant,
+        portalType: portalType,
+        availableTenants: state.availableTenants,
+      );
+
+      // ⭐ La bascule ne renvoie pas d'année → ré-amorce du contexte global
+      //    (résolution persistée → instantanée, sinon réseau en arrière-plan).
+      await _year.resetForTenantChange(
+        yearId: tenant?.academicYearId,
+        yearName: tenant?.academicYearName,
+      );
+      return true;
+    } on ApiException catch (e) {
+      state = state.copyWith(lastError: e.message);
+      return false;
+    } on DioException catch (e) {
+      final ApiException api = ApiException.fromDio(e);
+      state = state.copyWith(lastError: api.message);
+      return false;
+    } catch (_) {
+      state = state.copyWith(
+        lastError: 'Bascule impossible pour le moment. Veuillez réessayer.',
+      );
+      return false;
+    }
+  }
+
   /// « Entrer dans l'établissement » — enrichit le JWT avec le tenant
   /// sélectionné (contextLocked) et renvoie l'année académique.
   Future<bool> selectTenant(String tenantId) async {

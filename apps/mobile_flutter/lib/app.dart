@@ -112,7 +112,11 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
       //    l'application sans se déconnecter. Le bouton « Revenir dans mon
       //    espace » de la page d'accueil referme la boucle (aller-retour
       //    accueil ↔ application, session conservée).
-      final String home = homeRouteForRole(
+      // ⭐ DOUBLE CASQUETTE (parité web getEffectivePortal) : le PORTAIL
+      //    de la session prévaut sur le rôle de la base — un secrétaire
+      //    basculé en UI enseignant arrive sur /teacher (et inversement).
+      final String home = homeRouteForPortal(
+        auth.portalType,
         auth.user?.role ?? '',
         tenantCount: auth.availableTenants.length > 1 ? auth.availableTenants.length : 1,
       );

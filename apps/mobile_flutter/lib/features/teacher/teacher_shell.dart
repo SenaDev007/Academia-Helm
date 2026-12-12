@@ -14,6 +14,7 @@ import '../../shared/notifications/notification_center.dart';
 import '../../shared/profile/profile_sheet.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import '../../shared/widgets/offline_banner.dart';
+import '../../shared/widgets/portal_switch.dart';
 import '../school/connect/connect_screen.dart';
 import '../school/educast/educast_module.dart';
 import '../school/mypaie/mypaie_screen.dart';
@@ -344,7 +345,16 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
                   icon: const Icon(Icons.menu, size: 22),
                   color: Colors.white,
                 ),
-                const HelmLogo(size: 34),
+                // ⭐ 2026-12-12 — LOGO DE L'ÉCOLE dans le header enseignant
+                //    (retour direction, parité layout.tsx web : le sidebar
+                //    enseignant affiche school.logoUrl, PAS l'écusson
+                //    Academia Helm). Repli : endpoint public du logo tenant.
+                SchoolLogoAvatar(
+                  logoUrl: ref.watch(tenantBrandingProvider)?.logoUrl,
+                  tenantId: tenant?.id ?? ref.watch(tenantBrandingProvider)?.slug,
+                  size: 34,
+                  radius: 10,
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -507,7 +517,14 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  const HelmLogo(size: 40),
+                  // ⭐ 2026-12-12 — LOGO DE L'ÉCOLE dans l'en-tête du tiroir
+                  //    enseignant (parité web — même source que le header).
+                  SchoolLogoAvatar(
+                    logoUrl: ref.watch(tenantBrandingProvider)?.logoUrl,
+                    tenantId: tenant?.id ?? ref.watch(tenantBrandingProvider)?.slug,
+                    size: 40,
+                    radius: 12,
+                  ),
                   const SizedBox(height: 12),
                   Text(
                     tenant?.name.isNotEmpty == true
@@ -635,6 +652,12 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
                 Navigator.of(context).pop();
                 showProfileSheet(context);
               },
+            ),
+            // ⭐ DOUBLE CASQUETTE (parité web PortalSwitchButton target="SCHOOL")
+            //    — visible UNIQUEMENT pour les comptes éligibles.
+            PortalSwitchTile(
+              target: 'SCHOOL',
+              onSwitched: () => goHomeForCurrentPortal(context, ref),
             ),
             ListTile(
               leading: const Icon(Icons.logout, size: 20),

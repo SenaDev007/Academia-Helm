@@ -54,6 +54,24 @@ class _StudentsModuleScreenState extends ConsumerState<StudentsModuleScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    // ⭐ FIX « onglet Familles ouvert par défaut » (retour direction
+    //    2026-12-12, parité web) : le provider du module est global et
+    //    PERSISTE entre les entrées dans le module — le dernier onglet
+    //    consulté restait actif (ex. Familles) au lieu du Tableau de Bord.
+    //    Chaque entrée dans le module repart maintenant sur le Tableau de
+    //    Bord, exactement comme le web (navigation → /app/students).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final StudentsState st = ref.read(studentsModuleProvider);
+      if (st.activeTab != 'dashboard' && !st.initialLoading) {
+        ref.read(studentsModuleProvider.notifier).selectTab('dashboard');
+      }
+    });
+  }
+
+  @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();

@@ -20,6 +20,14 @@ class ApiConstants {
   static const String verifyResetOtp = '/auth/verify-reset-otp';
   static const String resetPassword = '/auth/reset-password';
 
+  /// ⭐ DOUBLE CASQUETTE (parité web `PortalSwitchButton` / BFF
+  ///    `/api/portal/auth/switch`) — personnel administratif qui enseigne
+  ///    aussi : bascule de portail SCHOOL ↔ TEACHER SANS déconnexion ni
+  ///    ressaisie d'identifiants. `switch-options` sert à n'afficher le
+  ///    bouton « Basculer » QUE pour les doubles casquettes éligibles.
+  static const String portalSwitchOptions = '/portal/auth/switch-options';
+  static const String portalSwitch = '/portal/auth/switch-portal';
+
   // ── Public (sans authentification) ──
   static const String publicSchoolsList = '/public/schools/list';
   static const String publicSchoolsListAbsolute = '$prodApiBase$apiPrefix$publicSchoolsList';

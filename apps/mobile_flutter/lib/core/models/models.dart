@@ -27,6 +27,13 @@ class UserModel {
   final String? tenantId;
   final String? avatarUrl;
 
+  /// ⭐ DOUBLE CASQUETTE (parité web `AuthSession.User`) — profil Teacher
+  /// rattaché au compte (secrétaire/comptable qui enseigne aussi).
+  /// Alimenté par le login enseignant et par `POST /portal/auth/switch-portal`
+  /// ; indispensable au portail enseignant (classes, pédagogie, examens).
+  final String? teacherId;
+  final String? teacherMatricule;
+
   const UserModel({
     required this.id,
     required this.email,
@@ -35,6 +42,8 @@ class UserModel {
     required this.role,
     this.tenantId,
     this.avatarUrl,
+    this.teacherId,
+    this.teacherMatricule,
   });
 
   factory UserModel.fromJson(Map<String, dynamic> json) => UserModel(
@@ -45,6 +54,8 @@ class UserModel {
         role: _str(json['role']) ?? '',
         tenantId: _str(json['tenantId']),
         avatarUrl: _str(json['avatarUrl']),
+        teacherId: _str(json['teacherId']),
+        teacherMatricule: _str(json['teacherMatricule']),
       );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -55,6 +66,8 @@ class UserModel {
         'role': role,
         'tenantId': tenantId,
         'avatarUrl': avatarUrl,
+        'teacherId': teacherId,
+        'teacherMatricule': teacherMatricule,
       };
 
   String get fullName {

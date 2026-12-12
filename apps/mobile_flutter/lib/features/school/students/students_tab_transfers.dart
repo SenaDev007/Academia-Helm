@@ -3243,9 +3243,14 @@ class _TransfersRepository {
   }
 
   // GET /students/transfers/outgoing
+  // ⭐ 2026-12-12 — ERREUR EXPLICITE : avant, tout échec HTTP (403/500)
+  //    était avalé par _getRaw → liste silencieusement vide (« les noms ne
+  //    sont pas chargés » sans explication). Désormais l'erreur remonte
+  //    jusqu'au bandeau d'erreur de l'onglet, comme le web.
   Future<List<_TransferRec>> outgoing() async {
-    final dynamic data = await _getRaw('/students/transfers/outgoing');
-    return _asList(data)
+    final Response<dynamic> res =
+        await dio.get<dynamic>('/students/transfers/outgoing');
+    return _asList(res.data)
         .whereType<Map<String, dynamic>>()
         .map(_TransferRec.fromJson)
         .toList();
@@ -3253,8 +3258,9 @@ class _TransfersRepository {
 
   // GET /students/transfers/incoming
   Future<List<_TransferRec>> incoming() async {
-    final dynamic data = await _getRaw('/students/transfers/incoming');
-    return _asList(data)
+    final Response<dynamic> res =
+        await dio.get<dynamic>('/students/transfers/incoming');
+    return _asList(res.data)
         .whereType<Map<String, dynamic>>()
         .map(_TransferRec.fromJson)
         .toList();
@@ -3581,15 +3587,28 @@ class _TransferRec {
     final Map<String, dynamic> target = json['targetSchool'] is Map<String, dynamic>
         ? json['targetSchool'] as Map<String, dynamic>
         : const <String, dynamic>{};
-    final String last = _s(student['lastName']) ?? '';
-    final String first = _s(student['firstName']) ?? '';
+    // ⭐ 2026-12-12 (retour promoteur — « les noms ne sont pas chargés ») —
+    //    lecture TOLÉRANTE multi-formes : relation `student` imbriquée
+    //    (backend), champs plats studentName/fullName (BFF éventuel),
+    //   firstName/lastName au premier niveau. Aucune combinaison ne doit
+    //    produire un nom vide quand le serveur en renvoie un.
+    final String last = _s(student['lastName']) ?? _s(json['lastName']) ?? '';
+    final String first = _s(student['firstName']) ?? _s(json['firstName']) ?? '';
+    String name = '$last $first'.trim();
+    if (name.isEmpty) {
+      name = _s(json['studentName']) ??
+          _s(json['student_name']) ??
+          _s(student['fullName']) ??
+          _s(json['fullName']) ??
+          '';
+    }
     final String executedAt = _s(json['executedAt']) ?? '';
     return _TransferRec(
       id: _s(json['id']) ?? '',
       status: _s(json['status']) ?? 'DRAFT',
-      studentName: '$last $first'.trim(),
-      matricule: _s(student['matricule']) ?? '',
-      globalStudentId: _s(student['globalStudentId']) ?? '',
+      studentName: name,
+      matricule: _s(student['matricule']) ?? _s(json['matricule']) ?? '',
+      globalStudentId: _s(student['globalStudentId']) ?? _s(json['globalStudentId']) ?? '',
       sourceSchoolName: _s(source['name']) ?? '',
       targetSchoolName: _s(target['name']) ?? '',
       motif: _s(json['motif']) ?? '',
@@ -3745,10 +3764,25 @@ class _StudentPick {
     final Map<String, dynamic> level = json['schoolLevel'] is Map<String, dynamic>
         ? json['schoolLevel'] as Map<String, dynamic>
         : const <String, dynamic>{};
+    // ⭐ 2026-12-12 — noms TOLÉRANTS multi-formes (student imbriqué ou plat).
+    final String last = _s(json['lastName']) ?? '';
+    final String first = _s(json['firstName']) ?? '';
+    String name = '$last $first'.trim();
+    if (name.isEmpty) {
+      name = _s(json['fullName']) ?? _s(json['studentName']) ?? '';
+    }
+    if (name.isEmpty) {
+      final Map<String, dynamic> nested = json['student'] is Map<String, dynamic>
+          ? json['student'] as Map<String, dynamic>
+          : const <String, dynamic>{};
+      name =
+          '${_s(nested['lastName']) ?? ''} ${_s(nested['firstName']) ?? ''}'.trim();
+    }
+    final List<String> np = name.split(RegExp(r'\s+')).where((String p) => p.isNotEmpty).toList();
     return _StudentPick(
       id: _s(json['id']) ?? '',
-      firstName: _s(json['firstName']) ?? '',
-      lastName: _s(json['lastName']) ?? '',
+      firstName: np.length > 1 ? np.sublist(1).join(' ') : (first.isNotEmpty ? first : name),
+      lastName: np.isNotEmpty ? np.first : last,
       matricule: _s(json['matricule']) ?? '',
       globalStudentId: _s(json['globalStudentId']) ?? '',
       levelName: _s(level['name']) ?? '',

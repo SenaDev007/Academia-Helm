@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import 'students_widgets.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet « Affectations & Mouvements » — réplique 1:1 du web
@@ -627,171 +628,155 @@ class _StudentsAssignmentsTabState extends ConsumerState<StudentsAssignmentsTab>
       const SizedBox(height: 10),
 
       // ── Liste des élèves sans classe physique ──
+      // ⭐ 2026-12-12 (retour promoteur) — VRAI TABLEAU (colonnes/lignes,
+      //    scroll vertical page + horizontal natif), comme la version web.
       HelmCard(
-        padding: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.all(12),
         child: Column(
           children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-              child: Row(
-                children: <Widget>[
-                  const Icon(Icons.how_to_reg_outlined, size: 13, color: Color(0xFFD97706)),
-                  const SizedBox(width: 6),
-                  const Expanded(
-                    child: Text(
-                      'Élèves sans classe physique',
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.3, color: HelmPalette.graphite700),
-                    ),
+            Row(
+              children: <Widget>[
+                const Icon(Icons.how_to_reg_outlined, size: 13, color: Color(0xFFD97706)),
+                const SizedBox(width: 6),
+                const Expanded(
+                  child: Text(
+                    'Élèves sans classe physique',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.3, color: HelmPalette.graphite700),
                   ),
-                  if (filtered.isNotEmpty)
-                    GestureDetector(
-                      onTap: () => setState(() {
-                        if (allSelected) {
-                          _selectedEnrIds.clear();
-                        } else {
-                          _selectedEnrIds
-                            ..clear()
-                            ..addAll(filtered.map((_NoPhysEnrollment s) => s.id));
-                        }
-                      }),
-                      child: Text(
-                        allSelected ? 'Tout désélectionner' : 'Tout sélectionner',
-                        style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: HelmPalette.navy600),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-              child: TextField(
-                controller: _assignSearchCtrl,
-                onChanged: (_) => setState(() {}),
-                decoration: _searchDecoration('Rechercher un élève...'),
-                style: const TextStyle(fontSize: 12.5),
-              ),
-            ),
-            if (filtered.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  children: <Widget>[
-                    const Icon(Icons.check_circle_outline, size: 34, color: Color(0xFF6EE7B7)),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Tous les élèves ont été affectés à une classe physique',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: HelmPalette.graphite700),
-                    ),
-                    const SizedBox(height: 3),
-                    const Text(
-                      'Aucun élève en attente d\u2019affectation. Utilisez « Réinitialiser les affectations » pour refaire la répartition.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 10.5, color: HelmPalette.graphite500),
-                    ),
-                  ],
                 ),
-              )
-            else
-              ...List<Widget>.generate(filtered.length, (int i) {
-                final _NoPhysEnrollment s = filtered[i];
-                final bool selected = _selectedEnrIds.contains(s.id);
-                return FadeSlideIn(
-                  delay: Duration(milliseconds: 60 * (i < 8 ? i : 8)),
-                  child: InkWell(
+                if (filtered.isNotEmpty)
+                  GestureDetector(
                     onTap: () => setState(() {
-                      if (selected) {
-                        _selectedEnrIds.remove(s.id);
+                      if (allSelected) {
+                        _selectedEnrIds.clear();
                       } else {
-                        _selectedEnrIds.add(s.id);
+                        _selectedEnrIds
+                          ..clear()
+                          ..addAll(filtered.map((_NoPhysEnrollment s) => s.id));
                       }
                     }),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: selected ? const Color(0xFFFFFBEB) : Colors.transparent,
-                        border: Border(bottom: BorderSide(color: HelmPalette.borderLight.withValues(alpha: 0.6))),
-                      ),
-                      child: Row(
-                        children: <Widget>[
-                          SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: Checkbox(
-                              value: selected,
-                              activeColor: const Color(0xFFF59E0B),
-                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              onChanged: (bool? v) => setState(() {
-                                if (v == true) {
-                                  _selectedEnrIds.add(s.id);
-                                } else {
-                                  _selectedEnrIds.remove(s.id);
-                                }
-                              }),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Container(
-                            width: 30,
-                            height: 30,
-                            alignment: Alignment.center,
-                            decoration: const BoxDecoration(
-                              color: Color(0xFFF1F5F9),
-                              shape: BoxShape.circle,
-                            ),
-                            child: Text(
-                              s.initials,
-                              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: HelmPalette.graphite500),
-                            ),
-                          ),
-                          const SizedBox(width: 9),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Text(
-                                  s.displayName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: HelmPalette.graphite900),
-                                ),
-                                Text(
-                                  s.matricule.isEmpty ? '—' : s.matricule,
-                                  style: const TextStyle(fontSize: 9.5, color: HelmPalette.graphite500),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (s.officialClassName != null)
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFEFF6FF),
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(color: const Color(0xFFBFDBFE)),
-                              ),
-                              child: Text(
-                                s.officialClassName!,
-                                style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: HelmPalette.navy700),
-                              ),
-                            ),
-                        ],
-                      ),
+                    child: Text(
+                      allSelected ? 'Tout désélectionner' : 'Tout sélectionner',
+                      style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: HelmPalette.navy600),
                     ),
                   ),
-                );
-              }),
-            if (filtered.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.all(8),
-                child: Text(
-                  '${filtered.length} élève(s) · ${_selectedEnrIds.length} sélectionné(s)',
-                  style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
-                ),
-              ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _assignSearchCtrl,
+              onChanged: (_) => setState(() {}),
+              decoration: _searchDecoration('Rechercher un élève...'),
+              style: const TextStyle(fontSize: 12.5),
+            ),
           ],
         ),
       ),
+      const SizedBox(height: 10),
+      if (filtered.isEmpty)
+        Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            children: <Widget>[
+              const Icon(Icons.check_circle_outline, size: 34, color: Color(0xFF6EE7B7)),
+              const SizedBox(height: 8),
+              const Text(
+                'Tous les élèves ont été affectés à une classe physique',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: HelmPalette.graphite700),
+              ),
+              const SizedBox(height: 3),
+              const Text(
+                'Aucun élève en attente d\u2019affectation. Utilisez « Réinitialiser les affectations » pour refaire la répartition.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 10.5, color: HelmPalette.graphite500),
+              ),
+            ],
+          ),
+        )
+      else ...<Widget>[
+        WebTable(
+          columns: const <HelmColumn>[
+            HelmColumn('Sél.'),
+            HelmColumn('Élève'),
+            HelmColumn('Matricule'),
+            HelmColumn('Classe officielle'),
+          ],
+          rows: <HelmRowData>[
+            for (final _NoPhysEnrollment s in filtered)
+              HelmRowData(
+                onTap: () => setState(() {
+                  if (_selectedEnrIds.contains(s.id)) {
+                    _selectedEnrIds.remove(s.id);
+                  } else {
+                    _selectedEnrIds.add(s.id);
+                  }
+                }),
+                cells: <Widget>[
+                  SizedBox(
+                    width: 24,
+                    height: 26,
+                    child: Checkbox(
+                      value: _selectedEnrIds.contains(s.id),
+                      activeColor: const Color(0xFFF59E0B),
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      visualDensity: VisualDensity.compact,
+                      onChanged: (bool? v) => setState(() {
+                        if (v == true) {
+                          _selectedEnrIds.add(s.id);
+                        } else {
+                          _selectedEnrIds.remove(s.id);
+                        }
+                      }),
+                    ),
+                  ),
+                  Text(
+                    s.displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: HelmPalette.graphite900),
+                  ),
+                  Text(
+                    s.matricule.isEmpty ? '—' : s.matricule,
+                    style: const TextStyle(
+                        fontSize: 11,
+                        fontFamily: 'monospace',
+                        color: HelmPalette.graphite500),
+                  ),
+                  if (s.officialClassName != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF6FF),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: const Color(0xFFBFDBFE)),
+                      ),
+                      child: Text(
+                        s.officialClassName!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: HelmPalette.navy700),
+                      ),
+                    )
+                  else
+                    const Text('—',
+                        style: TextStyle(
+                            fontSize: 11, color: HelmPalette.graphite500)),
+                ],
+              ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: Text(
+            '${filtered.length} élève(s) · ${_selectedEnrIds.length} sélectionné(s)',
+            style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
+          ),
+        ),
+      ],
 
       // ── Récapitulatif + confirmation (bannière bleue du web) ──
       if (_targetClassId.isNotEmpty && _selectedEnrIds.isNotEmpty) ...<Widget>[
@@ -908,133 +893,113 @@ class _StudentsAssignmentsTabState extends ConsumerState<StudentsAssignmentsTab>
             ),
           ),
         )
-      else
+      else ...<Widget>[
+        // ⭐ 2026-12-12 (retour promoteur) — VRAI TABLEAU, plus de liste à
+        //    rangées : colonnes Sél. | Élève | Matricule comme le web.
         HelmCard(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Column(
+          padding: const EdgeInsets.all(12),
+          child: Row(
             children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        'Élèves de ${_physClassName(_fromClassId)}',
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: HelmPalette.graphite700),
-                      ),
-                    ),
-                    if (students.isNotEmpty)
-                      GestureDetector(
-                        onTap: () => setState(() {
-                          if (allSelected) {
-                            _selectedStudentIds.clear();
-                          } else {
-                            _selectedStudentIds
-                              ..clear()
-                              ..addAll(students.map((_Enr e) => e.studentId));
-                          }
-                        }),
-                        child: Text(
-                          allSelected ? 'Tout désélectionner' : 'Tout sélectionner',
-                          style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: HelmPalette.navy600),
-                        ),
-                      ),
-                  ],
+              Expanded(
+                child: Text(
+                  'Élèves de ${_physClassName(_fromClassId)}',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: HelmPalette.graphite700),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                child: TextField(
-                  controller: _classSearchCtrl,
-                  onChanged: (_) => setState(() {}),
-                  decoration: _searchDecoration('Rechercher un élève...'),
-                  style: const TextStyle(fontSize: 12.5),
-                ),
-              ),
-              if (students.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(18),
+              if (students.isNotEmpty)
+                GestureDetector(
+                  onTap: () => setState(() {
+                    if (allSelected) {
+                      _selectedStudentIds.clear();
+                    } else {
+                      _selectedStudentIds
+                        ..clear()
+                        ..addAll(students.map((_Enr e) => e.studentId));
+                    }
+                  }),
                   child: Text(
-                    'Aucun élève dans cette classe.',
-                    style: TextStyle(fontSize: 12, color: HelmPalette.graphite500),
+                    allSelected ? 'Tout désélectionner' : 'Tout sélectionner',
+                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: HelmPalette.navy600),
                   ),
-                )
-              else
-                ...List<Widget>.generate(students.length, (int i) {
-                  final _Enr e = students[i];
-                  final bool selected = _selectedStudentIds.contains(e.studentId);
-                  return FadeSlideIn(
-                    delay: Duration(milliseconds: 60 * (i < 8 ? i : 8)),
-                    child: InkWell(
-                      onTap: () => setState(() {
-                        if (selected) {
-                          _selectedStudentIds.remove(e.studentId);
-                        } else {
-                          _selectedStudentIds.add(e.studentId);
-                        }
-                      }),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: selected ? const Color(0xFFEFF6FF) : Colors.transparent,
-                          border: Border(bottom: BorderSide(color: HelmPalette.borderLight.withValues(alpha: 0.6))),
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: Checkbox(
-                                value: selected,
-                                activeColor: HelmPalette.navy600,
-                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                onChanged: (bool? v) => setState(() {
-                                  if (v == true) {
-                                    _selectedStudentIds.add(e.studentId);
-                                  } else {
-                                    _selectedStudentIds.remove(e.studentId);
-                                  }
-                                }),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Container(
-                              width: 30,
-                              height: 30,
-                              alignment: Alignment.center,
-                              decoration: const BoxDecoration(color: Color(0xFFF1F5F9), shape: BoxShape.circle),
-                              child: Text(
-                                e.initials,
-                                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: HelmPalette.graphite500),
-                              ),
-                            ),
-                            const SizedBox(width: 9),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  Text(
-                                    e.displayName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: HelmPalette.graphite900),
-                                  ),
-                                  Text(
-                                    e.matricule.isEmpty ? '—' : e.matricule,
-                                    style: const TextStyle(fontSize: 9.5, color: HelmPalette.graphite500),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                }),
+                ),
             ],
           ),
         ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _classSearchCtrl,
+          onChanged: (_) => setState(() {}),
+          decoration: _searchDecoration('Rechercher un élève...'),
+          style: const TextStyle(fontSize: 12.5),
+        ),
+        const SizedBox(height: 10),
+        if (students.isEmpty)
+          const HelmCard(
+            child: Padding(
+              padding: EdgeInsets.all(18),
+              child: Text(
+                'Aucun élève dans cette classe.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: HelmPalette.graphite500),
+              ),
+            ),
+          )
+        else
+          WebTable(
+            columns: const <HelmColumn>[
+              HelmColumn('Sél.'),
+              HelmColumn('Élève'),
+              HelmColumn('Matricule'),
+            ],
+            rows: <HelmRowData>[
+              for (final _Enr e in students)
+                HelmRowData(
+                  onTap: () => setState(() {
+                    if (_selectedStudentIds.contains(e.studentId)) {
+                      _selectedStudentIds.remove(e.studentId);
+                    } else {
+                      _selectedStudentIds.add(e.studentId);
+                    }
+                  }),
+                  cells: <Widget>[
+                    SizedBox(
+                      width: 24,
+                      height: 26,
+                      child: Checkbox(
+                        value: _selectedStudentIds.contains(e.studentId),
+                        activeColor: HelmPalette.navy600,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        visualDensity: VisualDensity.compact,
+                        onChanged: (bool? v) => setState(() {
+                          if (v == true) {
+                            _selectedStudentIds.add(e.studentId);
+                          } else {
+                            _selectedStudentIds.remove(e.studentId);
+                          }
+                        }),
+                      ),
+                    ),
+                    Text(
+                      e.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: HelmPalette.graphite900),
+                    ),
+                    Text(
+                      e.matricule.isEmpty ? '—' : e.matricule,
+                      style: const TextStyle(
+                          fontSize: 11,
+                          fontFamily: 'monospace',
+                          color: HelmPalette.graphite500),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+      ],
       if (_fromClassId.isNotEmpty && _toClassId.isNotEmpty && _selectedStudentIds.isNotEmpty) ...<Widget>[
         const SizedBox(height: 10),
         FadeSlideIn(
@@ -1123,83 +1088,86 @@ class _StudentsAssignmentsTabState extends ConsumerState<StudentsAssignmentsTab>
         ),
       ),
       const SizedBox(height: 10),
-      HelmCard(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Column(
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-              child: TextField(
-                controller: _seriesSearchCtrl,
-                onChanged: (_) => setState(() {}),
-                decoration: _searchDecoration('Rechercher un élève...'),
-                style: const TextStyle(fontSize: 12.5),
-              ),
+      // ⭐ 2026-12-12 (retour promoteur) — VRAI TABLEAU pour le choix de
+      //    l'élève (Sélection | Élève | Classe | Série actuelle | Matricule).
+      TextField(
+        controller: _seriesSearchCtrl,
+        onChanged: (_) => setState(() {}),
+        decoration: _searchDecoration('Rechercher un élève...'),
+        style: const TextStyle(fontSize: 12.5),
+      ),
+      const SizedBox(height: 10),
+      if (candidates.isEmpty)
+        const HelmCard(
+          child: Padding(
+            padding: EdgeInsets.all(18),
+            child: Text(
+              'Aucun élève du Secondaire avec classe officielle trouvé.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: HelmPalette.graphite500),
             ),
-            if (candidates.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(18),
-                child: Text(
-                  'Aucun élève du Secondaire avec classe officielle trouvé.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: HelmPalette.graphite500),
-                ),
-              )
-            else
-              ...List<Widget>.generate(candidates.length, (int i) {
-                final _Enr e = candidates[i];
-                final bool selected = e.studentId == _seriesStudentId;
-                return FadeSlideIn(
-                  delay: Duration(milliseconds: 60 * (i < 8 ? i : 8)),
-                  child: InkWell(
-                    onTap: () {
-                      setState(() => _seriesStudentId = e.studentId);
-                      _loadSeriesFor(e);
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                      decoration: BoxDecoration(
-                        color: selected ? const Color(0xFFEFF6FF) : Colors.transparent,
-                        border: Border(bottom: BorderSide(color: HelmPalette.borderLight.withValues(alpha: 0.6))),
-                      ),
-                      child: Row(
-                        children: <Widget>[
-                          Icon(
-                            selected ? Icons.radio_button_checked : Icons.radio_button_off,
-                            size: 18,
-                            color: selected ? HelmPalette.navy600 : HelmPalette.borderInput,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Text(
-                                  e.displayName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: HelmPalette.graphite900),
-                                ),
-                                Text(
-                                  'Classe : ${e.className ?? '—'} · Série : ${e.seriesId.isEmpty ? '—' : e.seriesName}',
-                                  style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Text(
-                            e.matricule.isEmpty ? '—' : e.matricule,
-                            style: const TextStyle(fontSize: 9.5, color: HelmPalette.graphite500),
-                          ),
-                        ],
-                      ),
-                    ),
+          ),
+        )
+      else
+        WebTable(
+          columns: const <HelmColumn>[
+            HelmColumn('Sél.'),
+            HelmColumn('Élève'),
+            HelmColumn('Classe'),
+            HelmColumn('Série actuelle'),
+            HelmColumn('Matricule'),
+          ],
+          rows: <HelmRowData>[
+            for (final _Enr e in candidates)
+              HelmRowData(
+                onTap: () {
+                  setState(() => _seriesStudentId = e.studentId);
+                  _loadSeriesFor(e);
+                },
+                cells: <Widget>[
+                  Icon(
+                    _seriesStudentId == e.studentId
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_off,
+                    size: 18,
+                    color: _seriesStudentId == e.studentId
+                        ? HelmPalette.navy600
+                        : HelmPalette.borderInput,
                   ),
-                );
-              }),
+                  Text(
+                    e.displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: HelmPalette.graphite900),
+                  ),
+                  Text(
+                    e.className ?? '—',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 11.5, color: HelmPalette.graphite700),
+                  ),
+                  Text(
+                    e.seriesId.isEmpty ? '—' : e.seriesName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 11.5, color: HelmPalette.graphite700),
+                  ),
+                  Text(
+                    e.matricule.isEmpty ? '—' : e.matricule,
+                    style: const TextStyle(
+                        fontSize: 11,
+                        fontFamily: 'monospace',
+                        color: HelmPalette.graphite500),
+                  ),
+                ],
+              ),
           ],
         ),
-      ),
       const SizedBox(height: 10),
       FadeSlideIn(
         child: HelmCard(
@@ -1338,114 +1306,127 @@ class _StudentsAssignmentsTabState extends ConsumerState<StudentsAssignmentsTab>
             ),
           ),
         )
-      else
-        ...List<Widget>.generate(filtered.length, (int i) {
-          final _TransferHistory t = filtered[i];
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: FadeSlideIn(
-              delay: Duration(milliseconds: 60 * (i < 8 ? i : 8)),
-              child: HelmCard(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        const Icon(Icons.calendar_month, size: 13, color: HelmPalette.graphite500),
-                        const SizedBox(width: 5),
-                        Text(
-                          _fmtDate(t.transferDate),
-                          style: const TextStyle(fontSize: 11, color: HelmPalette.graphite500),
-                        ),
-                        const Spacer(),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
-                          decoration: BoxDecoration(
-                            color: t.typeBadge.bg,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: t.typeBadge.bg),
-                          ),
-                          child: Text(
-                            t.typeBadge.label,
-                            style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: t.typeBadge.fg),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      t.displayName,
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: HelmPalette.graphite900),
-                    ),
-                    Text(
-                      t.matricule.isEmpty ? '—' : t.matricule,
-                      style: const TextStyle(fontSize: 9.5, color: HelmPalette.graphite500),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              const Text('De', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: HelmPalette.graphite500)),
-                              Text(
-                                t.fromLabel,
-                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: HelmPalette.graphite700),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Icon(Icons.arrow_forward, size: 14, color: HelmPalette.graphite500),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              const Text('Vers', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: HelmPalette.graphite500)),
-                              Text(
-                                t.toLabel,
-                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: HelmPalette.graphite700),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (t.reason.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 6),
+      else ...<Widget>[
+        // ⭐ 2026-12-12 (retour promoteur) — VRAI TABLEAU identique au web
+        //    (HistoriqueAffectations.tsx) : Date | Élève | Type | De | Vers |
+        //    Motif — plus de cartes.
+        WebTable(
+          columns: const <HelmColumn>[
+            HelmColumn('Date'),
+            HelmColumn('Élève'),
+            HelmColumn('Type'),
+            HelmColumn('De'),
+            HelmColumn('Vers'),
+            HelmColumn('Motif'),
+          ],
+          rows: <HelmRowData>[
+            for (final _TransferHistory t in filtered)
+              HelmRowData(
+                cells: <Widget>[
+                  Text(
+                    _fmtDate(t.transferDate),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 11.5, color: HelmPalette.graphite700),
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
                       Text(
-                        'Motif : ${t.reason}',
-                        style: const TextStyle(fontSize: 10.5, fontStyle: FontStyle.italic, color: HelmPalette.graphite500),
+                        t.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: HelmPalette.graphite900),
+                      ),
+                      Text(
+                        t.matricule.isEmpty ? '—' : t.matricule,
+                        style: const TextStyle(
+                            fontSize: 9.5,
+                            fontFamily: 'monospace',
+                            color: HelmPalette.graphite500),
                       ),
                     ],
-                  ],
-                ),
+                  ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                    decoration: BoxDecoration(
+                      color: t.typeBadge.bg,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: t.typeBadge.bg),
+                    ),
+                    child: Text(
+                      t.typeBadge.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          color: t.typeBadge.fg),
+                    ),
+                  ),
+                  Text(
+                    t.fromLabel,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: HelmPalette.graphite700),
+                  ),
+                  Text(
+                    t.toLabel,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: HelmPalette.graphite700),
+                  ),
+                  t.reason.isEmpty
+                      ? const Text('—',
+                          style: TextStyle(
+                              fontSize: 10.5,
+                              color: HelmPalette.graphite500))
+                      : Text(
+                          t.reason,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 10.5,
+                              fontStyle: FontStyle.italic,
+                              color: HelmPalette.graphite500),
+                        ),
+                ],
               ),
-            ),
-          );
-        }),
-      if (filtered.isNotEmpty)
+          ],
+        ),
         Padding(
           padding: const EdgeInsets.only(top: 4),
           child: Text(
             '${filtered.length} mouvement(s) affiché(s) sur ${_history.length} total',
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
+            style: const TextStyle(
+                fontSize: 10, color: HelmPalette.graphite500),
           ),
         ),
+      ],
     ];
   }
 
   // ── Décorations partagées ──
+  // ⭐ 2026-12-12 — fond slate-50 comme les inputs web (plus d'effet
+  //    « boîte blanche dans boîte blanche »).
   InputDecoration _searchDecoration(String hint) => InputDecoration(
         hintText: hint,
         prefixIcon: const Icon(Icons.search, size: 16, color: HelmPalette.graphite500),
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         filled: true,
-        fillColor: Colors.white,
+        fillColor: const Color(0xFFF8FAFC),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
           borderSide: BorderSide(color: HelmPalette.navySite.withValues(alpha: 0.15)),
@@ -2061,7 +2042,9 @@ class _AmberButton extends StatelessWidget {
         onTap: loading ? null : onPressed,
         borderRadius: BorderRadius.circular(9),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          // ⭐ 2026-12-12 — padding renforcé : le libellé ne touche jamais
+          //    les bords du bouton (retour promoteur).
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(9),
             border: Border.all(color: const Color(0xFFFDE68A)),
@@ -2076,10 +2059,14 @@ class _AmberButton extends StatelessWidget {
                       child: CircularProgressIndicator(strokeWidth: 1.8, color: Color(0xFFB45309)),
                     )
                   : Icon(icon, size: 13, color: const Color(0xFFB45309)),
-              const SizedBox(width: 5),
-              Text(
-                label,
-                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFFB45309)),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFFB45309)),
+                ),
               ),
             ],
           ),

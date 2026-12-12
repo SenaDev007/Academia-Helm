@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/api/api_client.dart';
 import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/auth/auth_controller.dart';
 import 'students_models.dart';
@@ -176,19 +177,29 @@ class StudentsController extends StateNotifier<StudentsState> {
       state = state.copyWith(initialLoading: false);
       return;
     }
-    final List<dynamic> res = await Future.wait(<Future<dynamic>>[
-      _repo.statistics(yearId),
-      _repo.allClasses(yearId),
+    // ⭐ 2026-12-12 (retour promoteur — « les données prennent quelques
+    //    secondes pour charger ») — TOUT en parallèle : stats + classes +
+    //    données de l'onglet actif (avant : 2 vagues séquentielles).
+    await Future.wait(<Future<dynamic>>[
+      () async {
+        final List<dynamic> res = await Future.wait(<Future<dynamic>>[
+          _repo.statistics(yearId),
+          _repo.allClasses(yearId),
+        ]);
+        if (_disposed) return;
+        state = state.copyWith(
+          initialLoading: false,
+          statistics: res[0] as StudentStatistics?,
+          classes: res[1] as List<ClassNode>?,
+          studentsYearId: state.studentsYearId.isEmpty ? '' : state.studentsYearId,
+        );
+      }(),
+      () async {
+        await loadTab(state.activeTab);
+      }(),
     ]);
     if (_disposed) return;
-    state = state.copyWith(
-      initialLoading: false,
-      statistics: res[0] as StudentStatistics?,
-      classes: res[1] as List<ClassNode>?,
-      studentsYearId: state.studentsYearId.isEmpty ? '' : state.studentsYearId,
-    );
-    // Données du Tableau de Bord prêtes → charge l'onglet actif.
-    await loadTab(state.activeTab);
+    state = state.copyWith(initialLoading: false);
   }
 
   /// Année du contexte (avec secours), utilisée par les onglets pour leurs
@@ -351,7 +362,16 @@ class StudentsController extends StateNotifier<StudentsState> {
     state = state.copyWith(admissionsFilter: filter);
   }
 
-  Future<void> refresh() => _bootstrap();
+  /// Rechargement EXPLICITE (pull-to-refresh) — contourne le cache GET
+  /// local (ApiClient.bypassCache) pour ramener de la donnée fraîche.
+  Future<void> refresh() async {
+    ApiClient.bypassCache = true;
+    try {
+      await _bootstrap();
+    } finally {
+      ApiClient.bypassCache = false;
+    }
+  }
 }
 
 final StateNotifierProvider<StudentsController, StudentsState>

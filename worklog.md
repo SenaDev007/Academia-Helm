@@ -17793,3 +17793,88 @@ Stage Summary:
   accueil ↔ application sans déconnexion, portail public complet aligné
   sur la version web (pré-inscription 3 étapes réelle, plus un simple
   renvoi d'URL).
+
+## 245 — 2026-12-12 — Module Élèves & Scolarité mobile : VRAIS TABLEAUX partout (plus de cartes) + chargements accélérés + noms Transfert réparés (mobile 1.0.44+52)
+
+Contexte : retour promoteur sur le module Élèves et scolarité (IABS) —
+« au lieu de vrais tableaux comme au niveau de la version web, ce sont des
+cartes que tu as fait et je ne suis pas du tout d'accord. Je veux de vrais
+tableaux, exactement comme au niveau de la version web. Et le tableau doit
+être scrollable sur la verticale comme sur l'horizontale. » + chargement
+trop lent partout + champ recherche/sélecteurs « dans un conteneur » +
+paddings de boutons + noms non chargés dans l'onglet Transfert.
+1. VRAIS TABLEAUX SUR TOUS LES ÉCRANS (nœud du problème) :
+   - students_widgets.WebTable : le mode « cartes » (< 680 dp) est
+     SUPPRIMÉ — le widget rend désormais un DataTable RÉEL sur smartphone
+     comme sur tablette : vraies colonnes, vraies lignes, en-tête gris
+     uppercase (bg slate-50), bordures subtiles ; SingleChildScrollView
+     HORIZONTAL (min-w-max web) + scroll VERTICAL de la page ;
+     ConstrainedBox(minWidth: viewport) = min-w-full du web.
+   - Portage automatique aux onglets déjà branchés : Admission
+     (Candidat|Niveau|Classe officielle|Date|Statut|Actions), Inscription
+     (accordéons niveau → classe : N°|Nom|Matricule|Sexe|Type|Statut|
+     Date|Actions), Liste d'élèves (N°|Nom|Matricule|Sexe|Statut),
+     Mouvement / Sorties & abandon (Élève|Matricule|Classe|Statut|
+     Actions).
+   - students_tab_assignments : les 3 listes à rangées + l'historique
+     convertis en WebTable — Affectation vers classe physique
+     (Sél.|Élève|Matricule|Classe officielle), Changement de classe
+     (Sél.|Élève|Matricule), Changement de série (Sél.|Élève|Classe|
+     Série actuelle|Matricule), Historique des affectations = colonnes
+     EXACTES du web HistoriqueAffectations.tsx (Date|Élève|Type|De|Vers|
+     Motif). Animations d'entrée supprimées des listes (affichage
+     instantané).
+   - Familles & Transfert : les CARDES SONT CELLES DU WEB (grille de
+     cartes familles, cartes transfert StudentTransferContent) —
+     conservées pour parité stricte ; seules les données/perf changent.
+2. CHARGEMENTS PLUS RAPIDES ET FLUIDES (parité staleTime web) :
+   - api_client.dart : CACHE-FIRST GET — miroir EXACT du QueryClient web
+     (staleTime 5 min, refetchOnMount false) : toute réponse GET reste
+     fraîche 300 s dans le cache SQLite existant ; re-navigation sur un
+     onglet déjà visité = rendu INSTANTANÉ. Invalidation par écriture
+     (invalidateResponseFamily) déjà en place ; ApiClient.bypassCache
+     force le réseau pour les rechargements explicites.
+   - students_controller.refresh() (pull-to-refresh) : bypassCache →
+     données fraîches garanties au geste utilisateur.
+   - _bootstrap du module : statistiques + arbre classes + données de
+     l'onglet actif en PARALLÈLE (avant : 2 vagues séquentielles).
+   - students_tab_dossiers : liste élèves (limit 200) + arbre /classes
+     paginé en PARALLÈLE (avant : séquentiel) ; _yearId() aligné sur le
+     contexte global d'année (ensureResolved → tenant → secours) —
+     l'onglet ne retombait plus systématiquement sur
+     GET /academic-years/current à chaque chargement (contribue au
+     « Mon dossier élève ≈ 30 s »).
+3. CHAMP RECHERCHE / SÉLECTEURS (onglet Admission) :
+   - SearchField : fond slate-50 + bordure slate-200 + rayon 10 — même
+     style que l'input web DANS la carte blanche de la toolbar ; plus
+     d'effet « boîte blanche dans boîte blanche ».
+   - _searchDecoration (Affectation) : fillColor slate-50 pour cohérence.
+4. PADDINGS DE BOUTONS (textes ne touchant plus les bords) :
+   - PillButton : padding horizontal 12/16 (avant 10/14) + gap icône-
+     texte 7 + Flexible/ellipsis ; _AmberButton (Affectation) : 12
+     horizontal + Flexible. GradientButton/SolidButton déjà robustes
+     (Flexible + maxLines 1).
+5. NOMS NON CHARGÉS — ONGLET TRANSFERT :
+   - _TransferRec.fromJson : lecture TOLÉRANTE multi-formes (relation
+     `student` imbriquée, champs plats studentName/fullName, names au
+     premier niveau) + fallbacks matricule/globalStudentId.
+   - _StudentPick.fromJson (wizard) : même tolérance (plat → imbriqué).
+   - outgoing()/incoming() : PLUS d'échec silencieux — les erreurs HTTP
+     remontent au bandeau d'erreur de l'onglet (avant : catch global →
+     liste vide sans explication).
+6. Vérifications : flutter pub get OK ; flutter analyze → 0 erreur sur
+   tout le projet (SDK 3.50.3 / Dart 3.14.3 installé dans la sandbox ;
+   artefacts de migration Android générés par le build d'essai REVENUS —
+   build.gradle minSdk 23, gradle.properties et GeneratedPluginRegistrant
+   inchangés dans le commit).
+7. Version : mobile 1.0.43+51 → 1.0.44+52.
+
+Stage Summary:
+- Mobile Élèves & Scolarité : de vrais tableaux (colonnes/lignes, scroll
+  vertical + horizontal) dans Admission, Inscription, Affectation (3 sous-
+  onglets + historique), Mouvement, Liste d'élèves — plus aucune carte là
+  où le web affiche un tableau ; chargements instantanés en re-navigation
+  (cache staleTime 5 min miroir web) et parallélisés au premier passage ;
+  champ recherche/sélecteurs alignés sur le style web ; boutons avec
+  paddings corrects ; noms des transferts réparés (parsing tolérant +
+  erreurs explicites). Version 1.0.44+52.

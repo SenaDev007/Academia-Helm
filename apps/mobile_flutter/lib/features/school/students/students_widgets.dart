@@ -218,13 +218,18 @@ class EmptyState extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// WebTable — tableau responsif « conforme à la version web »
+// WebTable — VRAI TABLEAU, identique à la version web (retour promoteur
+// 2026-12-12 : « Je veux de vrais tableaux, exactement comme au niveau de la
+// version web. Et le tableau doit être scrollable sur la verticale comme sur
+// l'horizontale. Je ne veux pas des cartes. »)
 //
-//  • Largeur ≥ 680 dp (tablettes, desktop) : DataTable réel — en-tête gris
-//    uppercase (bg slate-50), cellules aérées (padding 14×10), bordures
-//    subtiles, scroll horizontal si besoin, conteneur max 1180 centré.
-//  • Largeur < 680 dp (smartphones) : une carte aérée par ligne, chaque
-//    colonne restituée « Libellé : valeur » (aucune donnée perdue).
+//  • DataTable RÉEL sur tous les écrans (smartphone inclus) — plus AUCUN
+//    mode « cartes » : vraies colonnes, vraies lignes, en-tête gris
+//    uppercase (bg slate-50), cellules aérées, bordures subtiles.
+//  • Scroll HORIZONTAL : SingleChildScrollView → la table prend sa largeur
+//    naturelle (min-w-max du web) ; scroll VERTICAL : le scroll de la page.
+//  • Largeur minimum = largeur de l'écran (min-w-full du web) → aucune
+//    table rétrécie sur smartphone.
 // ─────────────────────────────────────────────────────────────────────────────
 
 class HelmColumn {
@@ -257,16 +262,16 @@ class WebTable extends StatelessWidget {
     if (rows.isEmpty) {
       return EmptyState(message: emptyMessage ?? 'Aucune donnée');
     }
+    // ⭐ VRAI TABLEAU sur TOUS les écrans (parité web stricte) :
+    //    scroll horizontal natif + largeur minimum = écran (min-w-full).
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints c) {
-        final double w = c.maxWidth;
-        if (w >= 680) return _buildTable(w);
-        return _buildCards();
+        return _buildTable(c.maxWidth);
       },
     );
   }
 
-  Widget _buildTable(double width) {
+  Widget _buildTable(double viewportWidth) {
     final List<DataColumn> dataColumns = columns
         .map((HelmColumn c) => DataColumn(
               label: Expanded(
@@ -286,7 +291,7 @@ class WebTable extends StatelessWidget {
 
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1180),
+        constraints: BoxConstraints(maxWidth: 1180, minWidth: viewportWidth),
         child: Container(
           decoration: BoxDecoration(
             color: Colors.white,
@@ -300,7 +305,7 @@ class WebTable extends StatelessWidget {
               headingRowColor:
                   WidgetStateProperty.all(const Color(0xFFF8FAFC)),
               headingRowHeight: 42,
-              dataRowMinHeight: 52,
+              dataRowMinHeight: 48,
               dataRowMaxHeight: 72,
               columnSpacing: 22,
               horizontalMargin: 14,
@@ -316,10 +321,7 @@ class WebTable extends StatelessWidget {
                   onSelectChanged:
                       r.onTap == null ? null : (bool? _) => r.onTap!(),
                   cells: r.cells
-                      .map((Widget cell) => DataCell(Align(
-                            alignment: Alignment.centerLeft,
-                            child: cell,
-                          )))
+                      .map((Widget cell) => DataCell(cell))
                       .toList(),
                 );
               }).toList(),
@@ -327,48 +329,6 @@ class WebTable extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-
-  Widget _buildCards() {
-    return Column(
-      children: <Widget>[
-        for (int i = 0; i < rows.length; i++)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 9),
-            child: HelmCard(
-              padding: const EdgeInsets.all(12),
-              onTap: rows[i].onTap,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  for (int j = 0; j < columns.length && j < rows[i].cells.length; j++)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 7),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          SizedBox(
-                            width: 108,
-                            child: Text(
-                              columns[j].label,
-                              style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                color: HelmPalette.graphite500,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(child: rows[i].cells[j]),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-      ],
     );
   }
 }
@@ -410,8 +370,11 @@ class PillButton extends StatelessWidget {
         onTap: enabled ? onPressed : null,
         borderRadius: BorderRadius.circular(compact ? 9 : 11),
         child: Container(
+          // ⭐ 2026-12-12 (retour promoteur) — les libellés ne doivent JAMAIS
+          //    toucher les bords du bouton : padding horizontal renforcé
+          //    (12/16) + gap icône-texte 7, comme les px-3.5/px-4 du web.
           padding: EdgeInsets.symmetric(
-              horizontal: compact ? 10 : 14, vertical: compact ? 7 : 10),
+              horizontal: compact ? 12 : 16, vertical: compact ? 7 : 10),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(compact ? 9 : 11),
             border: Border.all(
@@ -431,14 +394,18 @@ class PillButton extends StatelessWidget {
                 Icon(icon,
                     size: compact ? 13 : 15,
                     color: enabled ? fg : HelmPalette.borderInput),
-                const SizedBox(width: 6),
+                const SizedBox(width: 7),
               ],
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: compact ? 10.5 : 12,
-                  fontWeight: FontWeight.w700,
-                  color: enabled ? fg : HelmPalette.graphite500,
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: compact ? 10.5 : 12,
+                    fontWeight: FontWeight.w700,
+                    color: enabled ? fg : HelmPalette.graphite500,
+                  ),
                 ),
               ),
             ],
@@ -983,6 +950,10 @@ class InitialsAvatar extends StatelessWidget {
 }
 
 /// Champ de recherche stylisé web (fond slate-50 + icône).
+/// ⭐ 2026-12-12 (retour promoteur) — plus d'effet « boîte dans la boîte » :
+///    le champ reprend EXACTEMENT le style de l'input web (bg-slate-50,
+///    border-slate-200, rounded-lg) qui vit DANS la carte blanche de la
+///    toolbar — il ne s'affiche plus comme un conteneur blanc distinct.
 class SearchField extends StatelessWidget {
   const SearchField({
     super.key,
@@ -998,10 +969,10 @@ class SearchField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: HelmPalette.borderInput),
       ),
       child: TextField(
@@ -1013,7 +984,7 @@ class SearchField extends StatelessWidget {
           hintStyle:
               const TextStyle(fontSize: 12, color: HelmPalette.graphite500),
           border: InputBorder.none,
-          contentPadding: const EdgeInsets.symmetric(vertical: 13),
+          contentPadding: const EdgeInsets.symmetric(vertical: 12),
         ),
       ),
     );

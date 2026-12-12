@@ -20,6 +20,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
@@ -1099,6 +1100,14 @@ class _StudentsDossiersTabState extends ConsumerState<StudentsDossiersTab> {
   }
 
   Future<String?> _yearId() async {
+    // ⭐ 2026-12-12 (retour promoteur — dossier élève ≈ 30 s) — miroir du
+    //    contrôleur du module : CONTEXTE GLOBAL d'année scolaire d'abord
+    //    (résolu au login, header x-academic-year-id), puis l'année du
+    //    tenant, puis GET /academic-years/current en secours. Avant, on
+    //    sautait directement au secours réseau lent à chaque chargement.
+    final AcademicYearState ys =
+        await ref.read(academicYearProvider.notifier).ensureResolved();
+    if (ys.yearId != null && ys.yearId!.isNotEmpty) return ys.yearId;
     final String? enriched =
         ref.read(authControllerProvider).tenant?.academicYearId;
     if (enriched != null && enriched.isNotEmpty) return enriched;
@@ -1125,15 +1134,22 @@ class _StudentsDossiersTabState extends ConsumerState<StudentsDossiersTab> {
       _yearMissing = false;
     });
     final StudentsDossiersRepository repo = ref.read(studentsDossiersRepositoryProvider);
-    final StudentsDossiersPage? page = await repo.students(
-      academicYearId: yearId,
-      page: 1,
-      limit: _pageSize,
-      schoolLevelId: _filterLevelId.isEmpty ? null : _filterLevelId,
-      classId: _filterClassId.isEmpty ? null : _filterClassId,
-      search: _searchSent.isEmpty ? null : _searchSent,
-    );
-    final List<ClassOption>? classes = await repo.allClasses(yearId);
+    // ⭐ 2026-12-12 (retour promoteur) — liste élèves + arbre classes EN
+    //    PARALLÈLE (avant : deux vagues séquentielles, l'arbre /classes
+    //    paginé s'ajoutait après la liste déjà lente).
+    final List<dynamic> res = await Future.wait(<Future<dynamic>>[
+      repo.students(
+        academicYearId: yearId,
+        page: 1,
+        limit: _pageSize,
+        schoolLevelId: _filterLevelId.isEmpty ? null : _filterLevelId,
+        classId: _filterClassId.isEmpty ? null : _filterClassId,
+        search: _searchSent.isEmpty ? null : _searchSent,
+      ),
+      repo.allClasses(yearId),
+    ]);
+    final StudentsDossiersPage? page = res[0] as StudentsDossiersPage?;
+    final List<ClassOption>? classes = res[1] as List<ClassOption>?;
     if (!mounted) return;
     setState(() {
       _loading = false;

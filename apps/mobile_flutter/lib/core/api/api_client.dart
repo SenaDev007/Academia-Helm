@@ -33,6 +33,20 @@ class ApiClient {
   static String? academicYearHeaderId;
   static String? schoolLevelHeaderId;
 
+  /// ⭐ 2026-12-12 (retour promoteur — « les données prennent quelques
+  ///    secondes pour charger ») — à mettre à `true` le temps d'un
+  ///    rechargement EXPLICITE (pull-to-refresh) pour forcer le réseau et
+  ///    ignorer le cache GET local.
+  static bool bypassCache = false;
+
+  /// ⭐ Parité WEB — miroir du `staleTime: 5 * 60 * 1000` du QueryClient
+  ///    web (src/lib/query/query-client.ts) : une réponse GET reste
+  ///    « fraîche » 5 minutes — toute re-navigation sur la même ressource
+  ///    est servie INSTANTANÉMENT depuis le cache local (SQLite), comme le
+  ///    refetchOnMount:false + staleTime du web. Invalidation par écriture
+  ///    (invalidateResponseFamily) déjà en place ci-dessous.
+  static const int kGetCacheTtlSeconds = 300;
+
   ApiClient(this._store) {
     _dio = Dio(BaseOptions(
       baseUrl: ApiConstants.baseUrl,
@@ -96,6 +110,30 @@ class ApiClient {
     if (levelId != null && levelId.isNotEmpty && !_explicitlyScoped(options, 'schoolLevelId')) {
       options.headers['x-school-level-id'] = levelId;
     }
+
+    // ⭐ CACHE-FIRST GET (miroir staleTime 5 min du web) — re-navigation
+    //    sur une ressource fraîche = rendu INSTANTANÉ, plus d'attente
+    //    réseau visible quand on revient sur un onglet déjà visité.
+    final String method = options.method.toUpperCase();
+    if (!ApiClient.bypassCache &&
+        method == 'GET' &&
+        !_isAuthPath(options.path) &&
+        options.responseType == ResponseType.json) {
+      try {
+        final Map<String, dynamic>? cached =
+            await _localDb.getResponse(_cacheKey(options));
+        if (cached != null) {
+          return handler.resolve(Response<dynamic>(
+            requestOptions: options,
+            data: cached['body'],
+            statusCode: (cached['status'] as int?) ?? 200,
+          ));
+        }
+      } catch (_) {
+        // Le cache ne doit JAMAIS bloquer la requête réseau.
+      }
+    }
+
     handler.next(options);
   }
 
@@ -132,7 +170,10 @@ class ApiClient {
           opts.responseType == ResponseType.json &&
           response.statusCode == 200 &&
           _isCacheableData(response.data)) {
-        await _localDb.putResponse(_cacheKey(opts), 200, response.data);
+        // ⭐ TTL 5 min (staleTime web) — au-delà, getResponse() renvoie
+        //    null → la requête repart sur le réseau (fraîcheur garantie).
+        await _localDb.putResponse(_cacheKey(opts), 200, response.data,
+            ttlSeconds: ApiClient.kGetCacheTtlSeconds);
       }
     } catch (_) {
       // Le cache ne doit JAMAIS bloquer la réponse réseau.

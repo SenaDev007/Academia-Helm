@@ -101,7 +101,9 @@ Installer sur un appareil branché (test) :
 flutter install --release
 ```
 
-## Dépannage build — « Timeout of 120000 reached waiting for exclusive access »
+## Dépannage build — verrous Gradle
+
+### Cas 1 — « Timeout of 120000 reached waiting for exclusive access »
 
 Erreur type lors du build :
 
@@ -147,6 +149,52 @@ Si malgré tout le téléchargement échouait depuis le miroir Tencent,
 remettre temporairement l'URL officielle dans
 `android/gradle/wrapper/gradle-wrapper.properties` :
 `distributionUrl=https\://services.gradle.org/distributions/gradle-9.5.0-bin.zip`
+
+### Cas 2 — « Timeout waiting to lock build logic queue » (verrou projet)
+
+Après le premier déblocage (distribution téléchargée avec succès), un
+second verrou peut apparaître, cette fois **dans le projet** :
+
+```
+Timeout waiting to lock build logic queue. It is currently in use by another process.
+Owner PID: 17296
+Lock file: ...\apps\mobile_flutter\android\.gradle\noVersion\buildLogic.lock
+```
+
+Cause : un processus vivant détient déjà le verrou du projet — daemon
+Gradle **zombie** resté d'un build interrompu (ils survivent ~3 h), ou
+**Android Studio** qui re-synchronise le projet en arrière-plan pendant
+que le build tourne en ligne de commande.
+
+Procédure (CMD Windows) :
+
+```bat
+:: 1. Voir quel est ce processus (optionnel)
+tasklist /FI "PID eq 17296"
+
+:: 2. Fermer Android Studio COMPLÈTEMENT, puis tuer tous les JVM restants
+taskkill /F /IM java.exe
+taskkill /F /IM dart.exe
+:: au cas où le PID propriétaire survivrait (erreur bénigne s'il est déjà mort)
+taskkill /F /PID 17296
+
+:: 3. Supprimer les verrous locaux du projet (gitignoré, recréé à chaque build)
+rmdir /S /Q "C:\Users\<user>\AndroidStudioProjects\Academia-Helm\apps\mobile_flutter\android\.gradle"
+
+:: 4. Nettoyer puis reconstruire UNE seule fois
+cd /d C:\Users\<user>\AndroidStudioProjects\Academia-Helm\apps\mobile_flutter
+flutter clean
+flutter build apk --release
+```
+
+À retenir :
+- `flutter clean` ne supprime PAS `android\.gradle` — l'étape 3 est
+  nécessaire pour ce verrou-là.
+- La distribution Gradle est déjà en cache à ce stade : les builds
+  suivants n'attendent plus le téléchargement des ~140 Mo.
+- Ne jamais lancer un build CLI pendant qu'Android Studio a le projet
+  ouvert (sa sync Gradle en arrière-plan prend le même verrou). Un seul
+  environnement de build à la fois.
 
 ## Architecture du projet
 

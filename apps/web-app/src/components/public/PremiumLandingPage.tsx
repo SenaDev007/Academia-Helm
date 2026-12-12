@@ -22,6 +22,8 @@ import {
   DoorOpen,
   BookOpen,
   Megaphone,
+  TrendingUp,
+  Calculator,
   // Modules bento icons
   GraduationCap as GradIcon,
   Banknote,
@@ -66,19 +68,6 @@ const staggerContainer = {
     },
   },
 };
-
-/**
- * Preuve sociale du hero — avatars des rôles qui vivent la plateforme
- * (direction, enseignants, comptabilité, parents, secrétariat).
- * Images locales générées aux couleurs de la marque.
- */
-const heroAvatars = [
-  { src: '/images/hero/avatar-directrice.webp' },
-  { src: '/images/hero/avatar-enseignant.webp' },
-  { src: '/images/hero/avatar-comptable.webp' },
-  { src: '/images/hero/avatar-parent.webp' },
-  { src: '/images/hero/avatar-secretaire.webp' },
-];
 
 // Note: les anciennes constantes de motion (featureCardMotion, moduleCardMotion,
 // pricingCardMotion) ont été inlinées dans les composants lors de la refonte 2026.
@@ -132,8 +121,6 @@ const features = [
     stat: '360°',
     statLabel: 'visibilité temps réel',
     accent: 'from-[#0b2f73] to-[#144798]',
-    avatar: '/images/hero/avatar-directrice.webp',
-    avatarLabel: 'Direction',
   },
   // 🗑️ 2026-10-15 — ORION masqué (non fonctionnel pour le moment)
   // {
@@ -151,8 +138,6 @@ const features = [
     stat: '24/7',
     statLabel: 'disponibilité réseau',
     accent: 'from-[#0b2f73] to-[#1d4fa5]',
-    avatar: '/images/hero/avatar-secretaire.webp',
-    avatarLabel: 'Secrétariat',
   },
   {
     title: 'Conformité & sécurité',
@@ -161,8 +146,6 @@ const features = [
     stat: 'RBAC',
     statLabel: '+ audit immuable',
     accent: 'from-[#0b2f73] to-[#071d49]',
-    avatar: '/images/hero/avatar-comptable.webp',
-    avatarLabel: 'Comptabilité',
   },
 ];
 
@@ -184,11 +167,6 @@ interface ModuleItem {
   tone: ModuleTone;
   span?: 'wide' | 'tall' | 'normal';
   featured?: boolean;
-  /**
-   * ⭐ 2026-12-13 — Avatar illustratif du rôle principal du module
-   * (exigence promoteur : une image avatar par section, alignée).
-   */
-  avatar?: string;
 }
 
 const moduleToneClasses: Record<ModuleTone, { bg: string; ring: string; text: string }> = {
@@ -210,7 +188,6 @@ const modules: ModuleItem[] = [
     tone: 'navy',
     span: 'wide',
     featured: true,
-    avatar: '/images/hero/avatar-secretaire.webp',
   },
   {
     title: 'Finances & Économat',
@@ -218,7 +195,6 @@ const modules: ModuleItem[] = [
     icon: Banknote,
     tone: 'gold',
     span: 'normal',
-    avatar: '/images/hero/avatar-comptable.webp',
   },
   {
     title: 'Examens & Bulletins',
@@ -226,7 +202,6 @@ const modules: ModuleItem[] = [
     icon: ClipboardCheck,
     tone: 'indigo',
     span: 'normal',
-    avatar: '/images/hero/avatar-enseignant.webp',
   },
   {
     title: 'Organisation pédagogique',
@@ -235,7 +210,6 @@ const modules: ModuleItem[] = [
     tone: 'emerald',
     span: 'tall',
     featured: true,
-    avatar: '/images/hero/avatar-enseignant.webp',
   },
   {
     title: 'RH & Personnel',
@@ -243,7 +217,6 @@ const modules: ModuleItem[] = [
     icon: UserCog,
     tone: 'rose',
     span: 'normal',
-    avatar: '/images/hero/avatar-directrice.webp',
   },
   {
     title: 'Helm Connect',
@@ -251,7 +224,6 @@ const modules: ModuleItem[] = [
     icon: MessageSquare,
     tone: 'sky',
     span: 'normal',
-    avatar: '/images/hero/avatar-parent.webp',
   },
   {
     title: 'Vie Scolaire',
@@ -259,7 +231,6 @@ const modules: ModuleItem[] = [
     icon: Shield,
     tone: 'amber',
     span: 'normal',
-    avatar: '/images/hero/avatar-directrice.webp',
   },
   {
     title: 'Cantine & Restauration',
@@ -267,7 +238,6 @@ const modules: ModuleItem[] = [
     icon: UtensilsCrossed,
     tone: 'emerald',
     span: 'normal',
-    avatar: '/images/hero/avatar-comptable.webp',
   },
   // 🗑️ 2026-10-15 — Modules non fonctionnels masqués :
   // Transport, Infirmerie, Bibliothèque, Laboratoire, QHSE, EduCast
@@ -643,25 +613,22 @@ export default function PremiumLandingPage() {
                 </motion.div>
               </motion.div>
 
-              {/* Preuve sociale — avatars des équipes qui pilotent l'école */}
-              <motion.div variants={fadeUp} className="mt-10 flex items-center gap-4">
-                <div className="flex -space-x-3 shrink-0">
-                  {heroAvatars.map((avatar) => (
-                    <Image
-                      key={avatar.src}
-                      src={avatar.src}
-                      alt=""
-                      width={44}
-                      height={44}
-                      className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-white/80 shadow-md"
-                    />
-                  ))}
-                </div>
-                <p className="min-w-0 text-sm text-blue-100/85 leading-snug max-w-[280px]">
-                  Pensé pour les{' '}
-                  <span className="font-semibold text-amber-200">directions</span>, enseignants,
-                  comptables et parents.
-                </p>
+              {/* Confiance — les équipes qui vivent la plateforme (chips à icônes, sans avatars) */}
+              <motion.div variants={fadeUp} className="mt-10 flex flex-wrap items-center gap-2.5">
+                {[
+                  { icon: ShieldCheck, label: 'Directions' },
+                  { icon: BookOpen, label: 'Enseignants' },
+                  { icon: Calculator, label: 'Comptabilité' },
+                  { icon: Users, label: 'Parents' },
+                ].map((role) => (
+                  <span
+                    key={role.label}
+                    className="inline-flex items-center gap-2 rounded-full bg-white/10 border border-white/25 px-3.5 py-1.5 text-sm font-medium text-blue-100 backdrop-blur-sm"
+                  >
+                    <role.icon className="w-4 h-4 text-amber-300" strokeWidth={2.2} />
+                    {role.label}
+                  </span>
+                ))}
               </motion.div>
             </motion.div>
 
@@ -685,19 +652,15 @@ export default function PremiumLandingPage() {
                 />
               </div>
 
-              {/* Chips flottants — avatars des rôles clés de la plateforme */}
+              {/* Chips flottants — indicateurs clés illustrés par icônes (pas d'avatars) */}
               <motion.div
                 animate={{ y: [0, -8, 0] }}
                 transition={{ duration: 5, repeat: Infinity, ease: 'easeInOut' }}
                 className="absolute -top-5 -left-3 sm:-left-6 flex items-center gap-3 rounded-2xl bg-white shadow-xl border border-white/60 px-3.5 py-2.5"
               >
-                <Image
-                  src="/images/hero/avatar-directrice.webp"
-                  alt=""
-                  width={40}
-                  height={40}
-                  className="h-10 w-10 rounded-full object-cover ring-2 ring-[#f5b335]/40"
-                />
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#0b2f73] to-[#1d4fa5] shadow-md">
+                  <TrendingUp className="h-5 w-5 text-amber-300" strokeWidth={2.2} />
+                </span>
                 <div className="leading-tight">
                   <p className="text-[13px] font-bold text-[#0b2f73]">Direction</p>
                   <p className="text-[11px] text-slate-500">Pilotage temps réel</p>
@@ -709,13 +672,9 @@ export default function PremiumLandingPage() {
                 transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut', delay: 0.8 }}
                 className="absolute -bottom-5 right-4 sm:-right-4 flex items-center gap-3 rounded-2xl bg-white shadow-xl border border-white/60 px-3.5 py-2.5"
               >
-                <Image
-                  src="/images/hero/avatar-comptable.webp"
-                  alt=""
-                  width={40}
-                  height={40}
-                  className="h-10 w-10 rounded-full object-cover ring-2 ring-[#0b2f73]/20"
-                />
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#f5b335] to-[#e89a1f] shadow-md">
+                  <Banknote className="h-5 w-5 text-white" strokeWidth={2.2} />
+                </span>
                 <div className="leading-tight">
                   <p className="text-[13px] font-bold text-[#0b2f73]">Finances</p>
                   <p className="text-[11px] text-slate-500">Encaissements suivis</p>
@@ -781,14 +740,36 @@ export default function PremiumLandingPage() {
             </motion.div>
           </motion.div>
 
-          {/* Grille features 2×2 — cartes premium avec icône gradient, stat, hover lift */}
-          <motion.div
-            variants={staggerContainer}
-            initial="hidden"
-            whileInView="show"
-            viewport={{ once: true, amount: 0.2 }}
-            className="grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-6"
-          >
+          {/* Refonte professionnelle — illustration de section + cartes features empilées */}
+          <div className="grid grid-cols-1 lg:grid-cols-5 gap-8 lg:gap-10 items-stretch">
+            {/* Illustration professionnelle — la direction au quotidien */}
+            <motion.div
+              variants={fadeUp}
+              initial="hidden"
+              whileInView="show"
+              viewport={{ once: true, amount: 0.3 }}
+              className="lg:col-span-2 relative"
+            >
+              <div className="h-full rounded-[1.75rem] border border-[#0b2f73]/10 bg-gradient-to-br from-[#f8fafc] to-white p-2.5 shadow-[0_24px_60px_-24px_rgba(11,47,115,0.35)]">
+                <Image
+                  src="/images/landing/direction-illustration.webp"
+                  alt="Illustration — une directrice pilote son établissement depuis le tableau de bord Academia Helm"
+                  width={1152}
+                  height={864}
+                  sizes="(max-width: 1024px) 100vw, 40vw"
+                  className="w-full h-full min-h-[280px] object-cover rounded-[1.25rem]"
+                />
+              </div>
+            </motion.div>
+
+            {/* Cartes features empilées — icône gradient, numéro décoratif, stat, hover lift */}
+            <motion.div
+              variants={staggerContainer}
+              initial="hidden"
+              whileInView="show"
+              viewport={{ once: true, amount: 0.2 }}
+              className="lg:col-span-3 flex flex-col gap-5 md:gap-6"
+            >
             {features.map((item, idx) => (
               <motion.article
                 key={item.title}
@@ -800,21 +781,10 @@ export default function PremiumLandingPage() {
                 {/* Halo coloré au hover */}
                 <div className={`absolute -top-20 -right-20 w-48 h-48 rounded-full bg-gradient-to-br ${item.accent} opacity-0 group-hover:opacity-[0.12] blur-3xl transition-opacity duration-500`} />
 
-                {/* ⭐ 2026-12-13 — Avatar illustratif du rôle associé à la
-                    fonctionnalité, aligné en haut à droite de chaque carte
-                    (exigence promoteur : une image avatar par section). */}
-                <div className="absolute top-6 right-6 flex flex-col items-center gap-1.5">
-                  <Image
-                    src={item.avatar}
-                    alt=""
-                    width={56}
-                    height={56}
-                    className="h-12 w-12 md:h-14 md:w-14 rounded-full object-cover ring-2 ring-[#f5b335]/60 shadow-md transition-transform duration-300 group-hover:scale-105"
-                  />
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 group-hover:text-[#0b2f73]/70 transition-colors">
-                    {item.avatarLabel}
-                  </span>
-                </div>
+                {/* Numéro de carte décoratif (subtil, professionnel) */}
+                <span className="absolute top-6 right-6 text-5xl font-black text-slate-100 group-hover:text-[#0b2f73]/8 transition-colors leading-none select-none">
+                  {String(idx + 1).padStart(2, '0')}
+                </span>
 
                 <div className="relative flex items-start gap-5">
                   {/* Pastille icône avec gradient */}
@@ -852,7 +822,8 @@ export default function PremiumLandingPage() {
                 />
               </motion.article>
             ))}
-          </motion.div>
+            </motion.div>
+          </div>
 
           {/* Bandeau preuves / trust */}
           <motion.div
@@ -981,18 +952,6 @@ export default function PremiumLandingPage() {
                     Explorer
                     <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-1" />
                   </div>
-
-                  {/* ⭐ 2026-12-13 — Avatar illustratif du rôle principal du
-                      module (exigence promoteur : avatars alignés par section) */}
-                  {module.avatar && (
-                    <Image
-                      src={module.avatar}
-                      alt=""
-                      width={40}
-                      height={40}
-                      className="absolute bottom-3 right-3 h-9 w-9 md:h-10 md:w-10 rounded-full object-cover ring-2 ring-white/30 shadow-md"
-                    />
-                  )}
 
                   {/* Badge "Cœur" pour les modules featured */}
                   {module.featured && (
@@ -1512,27 +1471,6 @@ export default function PremiumLandingPage() {
                 Souscription initiale + abonnement évolutif
               </span>
             </div>
-
-            {/* ⭐ 2026-12-13 — Preuve sociale : avatars des rôles qui souscrivent,
-                alignés avec la section tarification (exigence promoteur) */}
-            <div className="flex items-center justify-center gap-4">
-              <div className="flex -space-x-3 shrink-0">
-                {heroAvatars.map((avatar) => (
-                  <Image
-                    key={avatar.src}
-                    src={avatar.src}
-                    alt=""
-                    width={40}
-                    height={40}
-                    className="h-10 w-10 rounded-full object-cover ring-2 ring-white/70 shadow-md"
-                  />
-                ))}
-              </div>
-              <p className="text-sm text-blue-100/85 leading-snug max-w-xs text-left">
-                Des <span className="font-semibold text-amber-200">directions</span>, enseignants,
-                comptables et parents pilotent déjà leur établissement avec Academia Helm.
-              </p>
-            </div>
           </motion.div>
         </div>
       </section>
@@ -1554,23 +1492,6 @@ export default function PremiumLandingPage() {
           <p className="mt-4 text-blue-100 text-lg">
             Équipez votre établissement d&apos;un système fiable, élégant et prêt pour la croissance.
           </p>
-
-          {/* ⭐ 2026-12-13 — Avatars illustratifs alignés avec la section CTA
-              (exigence promoteur) : les équipes qui vivent la plateforme */}
-          <div className="mt-7 flex justify-center">
-            <div className="flex -space-x-3">
-              {heroAvatars.map((avatar) => (
-                <Image
-                  key={avatar.src}
-                  src={avatar.src}
-                  alt=""
-                  width={44}
-                  height={44}
-                  className="h-11 w-11 rounded-full object-cover ring-2 ring-white/80 shadow-lg"
-                />
-              ))}
-            </div>
-          </div>
 
           <div className="mt-8 flex flex-col sm:flex-row gap-4 justify-center">
             <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }}>

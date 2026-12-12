@@ -244,11 +244,14 @@ export class TeachersPrismaService {
         }
 
         // Enrichir chaque teacher avec photoUrl
+        // ⭐ PERF 2026-12 — la LISTE ne sert que la VIGNETTE (~10-20 Ko) :
+        //    photoUrlHd/photoUrlOriginal transportaient la version 1024px EN
+        //    DOUBLE (68 Ko × 2 constatés par enseignant photographié) dans
+        //    chaque réponse de liste. La fiche détaillée (findTeacherById)
+        //    continue de fournir les variantes hd/original.
         return teachers.map((t) => ({
           ...t,
           photoUrl: t.email ? (photoByEmail.get(t.email)?.thumbnailUrl ?? null) : null,
-          photoUrlHd: t.email ? (photoByEmail.get(t.email)?.hdUrl ?? null) : null,
-          photoUrlOriginal: t.email ? (photoByEmail.get(t.email)?.originalUrl ?? null) : null,
         }));
       }
     } catch (err: any) {

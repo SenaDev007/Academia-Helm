@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 
 import '../../../core/constants/api_constants.dart';
+import '../../../shared/format/name_format.dart';
 import 'students_models.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -431,11 +432,21 @@ class StudentsRepository {
   }
 
   /// 1. Pré-inscription (wizard, étape finale — payload identique au web).
+  /// ⭐ Standard national des noms : lastName → MAJUSCULES, firstName →
+  ///    majuscule initiale, normalisés ICI (point d'entrée unique) pour
+  ///    qu'aucune feuille ne puisse écrire un nom non conforme.
   Future<Map<String, dynamic>?> preRegister(Map<String, dynamic> body) async {
     try {
+      final Map<String, dynamic> payload = Map<String, dynamic>.from(body);
+      if (payload['firstName'] is String) {
+        payload['firstName'] = helmFormatFirstName(payload['firstName'] as String);
+      }
+      if (payload['lastName'] is String) {
+        payload['lastName'] = helmFormatLastName(payload['lastName'] as String);
+      }
       final Response<dynamic> res = await _dio.post<dynamic>(
           '/students/pre-register',
-          data: body);
+          data: payload);
       final dynamic d = res.data;
       if (d is Map<String, dynamic>) {
         if (d['data'] is Map<String, dynamic>) {
@@ -450,10 +461,18 @@ class StudentsRepository {
   }
 
   /// 2. Admission formelle (matricule + compte financier).
+  /// ⭐ Noms normalisés ici aussi (l'admission copie l'identité dans l'élève).
   Future<Map<String, dynamic>?> admit(Map<String, dynamic> body) async {
     try {
+      final Map<String, dynamic> payload = Map<String, dynamic>.from(body);
+      if (payload['firstName'] is String) {
+        payload['firstName'] = helmFormatFirstName(payload['firstName'] as String);
+      }
+      if (payload['lastName'] is String) {
+        payload['lastName'] = helmFormatLastName(payload['lastName'] as String);
+      }
       final Response<dynamic> res =
-          await _dio.post<dynamic>('/students/admit', data: body);
+          await _dio.post<dynamic>('/students/admit', data: payload);
       final dynamic d = res.data;
       if (d is Map<String, dynamic>) {
         if (d['data'] is Map<String, dynamic>) {
@@ -468,11 +487,16 @@ class StudentsRepository {
   }
 
   /// 3. Responsable légal — POST PLAT (CreateGuardianDto), comme le web.
+  /// ⭐ Noms du responsable normalisés AVANT envoi.
   Future<String?> addGuardian(Map<String, dynamic> flatGuardian) =>
       _mutate(() => _dio.post<dynamic>('/students/${flatGuardian['studentId']}/guardians',
           data: <String, dynamic>{
-            'firstName': flatGuardian['firstName'],
-            'lastName': flatGuardian['lastName'],
+            'firstName': flatGuardian['firstName'] == null
+                ? null
+                : helmFormatFirstName(flatGuardian['firstName']?.toString()),
+            'lastName': flatGuardian['lastName'] == null
+                ? null
+                : helmFormatLastName(flatGuardian['lastName']?.toString()),
             'relationship': flatGuardian['relationship'] ?? 'GUARDIAN',
             if (flatGuardian['phone'] != null) 'phone': flatGuardian['phone'],
             if (flatGuardian['email'] != null) 'email': flatGuardian['email'],

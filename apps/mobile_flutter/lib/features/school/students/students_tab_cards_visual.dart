@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import '../../../shared/format/name_format.dart';
+
 import 'package:flutter/material.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -117,7 +119,8 @@ class StudentsCardsGuardian {
         relationship: _s(json['relationship']),
       );
 
-  String get fullName => '${_cap(firstName)} ${_cap(lastName)}'.trim();
+  String get fullName =>
+      helmFormatFullName(firstName: firstName, lastName: lastName);
 }
 
 /// Données d'une carte scolaire (interface `CardData` du web + champs
@@ -641,11 +644,16 @@ class StudentsIdCardVisual extends StatelessWidget {
                         _nonEmpty(card.student.matricule) ??
                             _nonEmpty(card.student.studentCode) ??
                             '—'),
+                    // ⭐ Standard national des noms — document officiel.
                     _fieldRow(u, 'Nom',
-                        _nonEmpty(card.student.lastName) ?? '—',
+                        helmFormatLastName(card.student.lastName).isEmpty
+                            ? '—'
+                            : helmFormatLastName(card.student.lastName),
                         bold: true),
                     _fieldRow(u, 'Prénom',
-                        _nonEmpty(card.student.firstName) ?? '—',
+                        helmFormatFirstName(card.student.firstName).isEmpty
+                            ? '—'
+                            : helmFormatFirstName(card.student.firstName),
                         bold: true),
                     if (identity?.cardShowGuardian ?? true)
                       _fieldRow(u, 'Tuteur', guardianName),
@@ -1729,9 +1737,6 @@ class _DiagonalFooterClipper extends CustomClipper<Path> {
 String? _s(dynamic v) => v is String ? v : (v == null ? null : '$v');
 
 String? _nonEmpty(String? v) => (v == null || v.isEmpty) ? null : v;
-
-String _cap(String v) =>
-    v.isEmpty ? v : '${v[0].toUpperCase()}${v.substring(1).toLowerCase()}';
 
 /// Date FR dd/MM/yyyy (équivalent `toLocaleDateString('fr-FR')` web).
 String _fmtDate(String? iso) {

@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
+import '../../../shared/format/name_format.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'students_pdf_exports.dart';
 
@@ -824,7 +825,10 @@ class _CertificateSheetState extends State<_CertificateSheet> {
         'Génération du certificat A5…',
         '✅ Certificat validé — PDF A5 sauvegardé et partagé.',
         () => StudentsPdfExports.shareCertificatScolarite(
-          studentName: '${widget.student.lastName} ${widget.student.firstName}'.trim(),
+          // ⭐ Standard national des noms — document officiel normalisé.
+          studentName: helmFormatFullName(
+              firstName: widget.student.firstName,
+              lastName: widget.student.lastName),
           placeOfBirth: widget.student.placeOfBirth,
           dateOfBirth: _formatDateFR(widget.student.dateOfBirth),
           matricule: widget.student.matricule.isNotEmpty
@@ -1527,7 +1531,8 @@ class _CertStudent {
     required this.enrollmentDate,
   });
 
-  String get displayName => '$lastName $firstName'.trim();
+  String get displayName =>
+      helmFormatFullName(firstName: firstName, lastName: lastName);
 
   factory _CertStudent.fromJson(Map<String, dynamic> json) {
     final List<dynamic> enrollments =

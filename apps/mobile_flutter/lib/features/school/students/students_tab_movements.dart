@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
+import '../../../shared/format/name_format.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'students_controller.dart';
 import 'students_models.dart';
@@ -610,7 +611,7 @@ class _StudentsMovementsTabState extends ConsumerState<StudentsMovementsTab> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
                               Text(
-                                '${student.lastName.toUpperCase()} ${student.firstName}',
+                                '${helmFormatLastName(student.lastName)} ${helmFormatFirstName(student.firstName)}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(

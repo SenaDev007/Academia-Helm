@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
+import '../../../shared/format/name_format.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'students_pdf_exports.dart';
 
@@ -3753,7 +3754,8 @@ class _StudentPick {
     required this.levelName,
   });
 
-  String get displayName => '$lastName $firstName'.trim();
+  String get displayName =>
+      helmFormatFullName(firstName: firstName, lastName: lastName);
   String get initials {
     final String a = lastName.isNotEmpty ? lastName[0] : '?';
     final String b = firstName.isNotEmpty ? firstName[0] : '';
@@ -3809,7 +3811,8 @@ class _FicheStudent {
   })  : classFollowedCtrl = TextEditingController(text: className),
         classToFollowCtrl = TextEditingController();
 
-  String get displayName => '$lastName $firstName'.trim();
+  String get displayName =>
+      helmFormatFullName(firstName: firstName, lastName: lastName);
 
   factory _FicheStudent.fromJson(Map<String, dynamic> json) {
     // Resolve className depuis studentEnrollments (même règle que le web).

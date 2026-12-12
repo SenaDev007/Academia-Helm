@@ -372,7 +372,13 @@ class _TabBar extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Aiguillage des onglets — le signal de rechargement est transmis à chacun.
+// Aiguillage des onglets — ⭐ FIX « les données disparaissent après quelques
+// secondes » (retour promoteur 2026-12-12) : les 3 onglets vivent dans un
+// IndexedStack, leurs états ne sont PLUS détruits/reconstruits à chaque
+// changement d'onglet (avant : le switch recréait l'onglet → _loading=true →
+// squelette GRIS pendant le re-fetch → « la page devient grise, on ne voit
+// plus rien »). Les données chargées restent affichées en permanence ; le
+// signal de rechargement atteint toujours les trois onglets.
 // ─────────────────────────────────────────────────────────────────────────────
 class _TabContent extends StatelessWidget {
   const _TabContent({required this.active, required this.reloadSignal});
@@ -382,15 +388,16 @@ class _TabContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    switch (active) {
-      case 'sanctions':
-        return DisciplineSanctionsTab(reloadSignal: reloadSignal);
-      case 'conduct':
-        return DisciplineConductTab(reloadSignal: reloadSignal);
-      case 'rules':
-        return DisciplineRulesTab(reloadSignal: reloadSignal);
-      default:
-        return DisciplineSanctionsTab(reloadSignal: reloadSignal);
-    }
+    int idx = kDisciplineTabs
+        .indexWhere((({String id, String label}) t) => t.id == active);
+    if (idx < 0) idx = 0;
+    return IndexedStack(
+      index: idx,
+      children: <Widget>[
+        DisciplineSanctionsTab(reloadSignal: reloadSignal),
+        DisciplineConductTab(reloadSignal: reloadSignal),
+        DisciplineRulesTab(reloadSignal: reloadSignal),
+      ],
+    );
   }
 }

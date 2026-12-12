@@ -24,6 +24,7 @@ import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
+import '../../../shared/format/name_format.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'students_models.dart';
 
@@ -42,9 +43,6 @@ String _fmtDate(String? iso) {
 
 String _money(num? v) =>
     v == null ? '—' : '${_kNum.format(v)} FCFA';
-
-String _cap(String v) =>
-    v.isEmpty ? v : '${v[0].toUpperCase()}${v.substring(1).toLowerCase()}';
 
 int _i(dynamic v, [int fallback = 0]) {
   if (v is int) return v;
@@ -209,7 +207,8 @@ class StudentsDossiersGuardianLink {
     this.address,
   });
 
-  String get fullName => '$firstName $lastName'.trim();
+  String get fullName =>
+      helmFormatFullName(firstName: firstName, lastName: lastName);
   String get initials =>
       '${firstName.isNotEmpty ? firstName[0] : ''}${lastName.isNotEmpty ? lastName[0] : ''}'
           .toUpperCase();
@@ -318,9 +317,11 @@ class StudentsDossiersStudent {
     this.enrollments = const <StudentsDossiersEnrollmentRow>[],
   });
 
-  /// Affichage web : « NOM Prénom ».
-  String get displayName => '${lastName.toUpperCase()} ${_cap(firstName)}'.trim();
-  String get fullName => '${_cap(firstName)} ${_cap(lastName)}'.trim();
+  /// Affichage web : « NOM Prénom » (standard national des noms).
+  String get displayName =>
+      helmFormatFullName(firstName: firstName, lastName: lastName);
+  String get fullName =>
+      helmFormatFullName(firstName: firstName, lastName: lastName);
   String get initials =>
       '${lastName.isNotEmpty ? lastName[0] : ''}${firstName.isNotEmpty ? firstName[0] : ''}'
           .toUpperCase();

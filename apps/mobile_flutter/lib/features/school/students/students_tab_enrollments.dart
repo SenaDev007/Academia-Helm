@@ -12,6 +12,7 @@ import 'package:intl/intl.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
+import '../../../shared/format/name_format.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import '../finance/finance_accounts_focus_page.dart';
 import 'students_controller.dart';
@@ -1202,13 +1203,12 @@ class _EditEnrollmentDialog extends StatefulWidget {
 }
 
 class _EditEnrollmentDialogState extends State<_EditEnrollmentDialog> {
-  late final TextEditingController _firstName =
-      TextEditingController(text: widget.enrollment.studentName.split(' ').first);
-  late final TextEditingController _lastName = TextEditingController(
-      text: widget.enrollment.studentName
-          .split(' ')
-          .skip(1)
-          .join(' '));
+  // ⭐ Préremplissage depuis les champs d'identité BRUTS du modèle (plus de
+  //    parse fragile de studentName — noms composés gérés correctement).
+  late final TextEditingController _firstName = TextEditingController(
+      text: widget.enrollment.studentFirstName);
+  late final TextEditingController _lastName =
+      TextEditingController(text: widget.enrollment.studentLastName);
   final TextEditingController _npiCtrl = TextEditingController();
   final TextEditingController _addressCtrl = TextEditingController();
   String _gender = '';
@@ -1453,9 +1453,10 @@ class _EditEnrollmentDialogState extends State<_EditEnrollmentDialog> {
         TextButton(
           onPressed: () => Navigator.of(context).pop(<String, dynamic>{
             'action': 'save',
+            // ⭐ Standard national des noms — normalisation AVANT écriture.
             'identity': <String, dynamic>{
-              'firstName': _firstName.text.trim(),
-              'lastName': _lastName.text.trim(),
+              'firstName': helmFormatFirstName(_firstName.text),
+              'lastName': helmFormatLastName(_lastName.text),
               if (_gender.isNotEmpty) 'gender': _gender,
               if (_npiCtrl.text.trim().isNotEmpty) 'npi': _npiCtrl.text.trim(),
               if (_addressCtrl.text.trim().isNotEmpty)
@@ -1691,8 +1692,8 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
           : _kIsoDate.parse(_birthDate.text.trim()).toIso8601String();
       final ({bool strong, List<Map<String, dynamic>> duplicates})? dup =
           await repo.checkIdentityDuplicate(
-        firstName: _firstName.text.trim(),
-        lastName: _lastName.text.trim(),
+        firstName: helmFormatFirstName(_firstName.text),
+        lastName: helmFormatLastName(_lastName.text),
         dateOfBirth: isoBirth.isEmpty ? null : isoBirth,
         academicYearId: widget.yearId,
       );
@@ -1700,7 +1701,7 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
         final Map<String, dynamic> d = dup.duplicates.first;
         if (mounted) {
           Navigator.of(context).pop(
-            'Inscription refusée : « ${d['firstName']} ${d['lastName']} » existe '
+            'Inscription refusée : « ${d['lastName']} ${d['firstName']} » existe '
             'déjà${d['matricule'] != null ? ' (matricule ${d['matricule']})' : ''}. '
             'Utilisez sa fiche existante (réinscription / changement de classe).',
           );
@@ -1708,13 +1709,13 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
         return;
       }
 
-      // 1. Pré-inscrire (payload web exact).
+      // 1. Pré-inscrire (payload web exact) — noms normalisés AVANT envoi.
       final Map<String, dynamic>? student = await repo.preRegister(
         <String, dynamic>{
           'academicYearId': widget.yearId,
           'schoolLevelId': _levelId,
-          'firstName': _firstName.text.trim(),
-          'lastName': _lastName.text.trim(),
+          'firstName': helmFormatFirstName(_firstName.text),
+          'lastName': helmFormatLastName(_lastName.text),
           if (isoBirth.isNotEmpty) 'dateOfBirth': isoBirth,
           if (_gender.isNotEmpty) 'gender': _gender,
           if (_nationality.text.trim().isNotEmpty)
@@ -1751,8 +1752,8 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
         if (!g.complete) continue;
         await repo.addGuardian(<String, dynamic>{
           'studentId': studentId,
-          'firstName': g.firstName.text.trim(),
-          'lastName': g.lastName.text.trim(),
+          'firstName': helmFormatFirstName(g.firstName.text),
+          'lastName': helmFormatLastName(g.lastName.text),
           'relationship': g.relationship,
           if (g.phone.text.trim().isNotEmpty) 'phone': g.phone.text.trim(),
           if (g.email.text.trim().isNotEmpty) 'email': g.email.text.trim(),
@@ -2356,7 +2357,7 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             _recapRow('Élève',
-                '${_firstName.text.trim()} ${_lastName.text.trim()}'),
+                '${helmFormatLastName(_lastName.text)} ${helmFormatFirstName(_firstName.text)}'),
             _recapRow('Naissance',
                 '${_birthDate.text} ${_placeOfBirth.text.isNotEmpty ? ' à ${_placeOfBirth.text}' : ''}'),
             _recapRow('Genre', _gender.isEmpty ? '—' : (_gender == 'M' ? 'Masculin' : 'Féminin')),

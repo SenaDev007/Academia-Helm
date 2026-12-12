@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
+import '../../../shared/format/name_format.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'students_widgets.dart';
 
@@ -1692,7 +1693,8 @@ class _NoPhysEnrollment {
     this.officialClassName,
   });
 
-  String get displayName => '${lastName.toUpperCase()} ${_cap(firstName)}';
+  String get displayName =>
+      helmFormatFullName(firstName: firstName, lastName: lastName);
   String get initials {
     final String a = lastName.isNotEmpty ? lastName[0] : '?';
     final String b = firstName.isNotEmpty ? firstName[0] : '';
@@ -1844,8 +1846,10 @@ class _Enr {
     required this.seriesCode,
   });
 
-  String get displayName => '${lastName.toUpperCase()} ${_cap(firstName)}';
-  String get studentName => '$lastName $firstName'.trim();
+  String get displayName =>
+      helmFormatFullName(firstName: firstName, lastName: lastName);
+  String get studentName =>
+      helmFormatFullName(firstName: firstName, lastName: lastName);
   String get initials {
     final String a = lastName.isNotEmpty ? lastName[0] : '?';
     final String b = firstName.isNotEmpty ? firstName[0] : '';
@@ -1952,7 +1956,7 @@ class _TransferHistory {
     final String first = _s(student['firstName']) ?? '';
     return _TransferHistory(
       id: _s(json['id']) ?? '',
-      studentName: '${last.toUpperCase()} ${_cap(first)}'.trim(),
+      studentName: helmFormatFullName(firstName: first, lastName: last),
       matricule: _s(student['matricule']) ?? _s(student['studentCode']) ?? '',
       fromClassName: _s(from['name']),
       toClassName: _s(to['name']),
@@ -2154,9 +2158,6 @@ int? _i(dynamic v) {
   if (v is String) return int.tryParse(v);
   return null;
 }
-
-String _cap(String v) =>
-    v.isEmpty ? v : '${v[0].toUpperCase()}${v.substring(1).toLowerCase()}';
 
 String _fmtDate(String? iso) {
   if (iso == null || iso.isEmpty) return '—';

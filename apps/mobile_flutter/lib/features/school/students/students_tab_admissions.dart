@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/helm_palette.dart';
+import '../../../shared/format/name_format.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'students_controller.dart';
 import 'students_repository.dart';
@@ -172,7 +173,7 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
       context,
       title: 'Accepter et inscrire',
       message:
-          'Accepter et inscrire directement ${a.firstName} ${a.lastName} ? '
+          'Accepter et inscrire directement ${a.fullName} ? '
           'Cette action va créer le dossier élève, générer le matricule, le '
           'compte financier et le responsable légal.',
       confirmLabel: 'Accepter et inscrire',
@@ -816,7 +817,7 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           Text(
-                            '${a.lastName.toUpperCase()} ${a.firstName}',
+                            '${a.lastName.toUpperCase()} ${helmFormatFirstName(a.firstName)}',
                             style: const TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w800,
@@ -2185,8 +2186,9 @@ class _AdmissionFormSheetState extends State<_AdmissionFormSheet> {
       'academicYearId': widget.yearId,
       if (schoolLevelId != null && schoolLevelId.isNotEmpty)
         'schoolLevelId': schoolLevelId,
-      'firstName': _firstName.text.trim(),
-      'lastName': _lastName.text.trim(),
+      // ⭐ Standard national des noms — normalisation AVANT écriture.
+      'firstName': helmFormatFirstName(_firstName.text),
+      'lastName': helmFormatLastName(_lastName.text),
       if (_gender.isNotEmpty) 'gender': _gender,
       if (isoBirth.isNotEmpty) 'dateOfBirth': isoBirth,
       if (_birthPlace.text.trim().isNotEmpty)

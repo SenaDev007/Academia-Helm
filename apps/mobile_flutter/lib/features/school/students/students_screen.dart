@@ -6,6 +6,7 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/user_scope.dart';
 import '../../../core/models/models.dart';
 import '../../../core/theme/helm_palette.dart';
+import '../../../shared/format/name_format.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'students_controller.dart';
 import 'students_repository.dart';
@@ -913,8 +914,9 @@ class _CreateStudentSheetState extends State<_CreateStudentSheet> {
     if (mounted) {
       Navigator.of(context).pop(<String, dynamic>{
         'payload': <String, dynamic>{
-          'lastName': _lastName.text.trim(),
-          'firstName': _firstName.text.trim(),
+          // ⭐ Standard national des noms — normalisation AVANT écriture.
+          'lastName': helmFormatLastName(_lastName.text),
+          'firstName': helmFormatFirstName(_firstName.text),
           if (iso != null) 'dateOfBirth': iso,
           if (_gender.isNotEmpty) 'gender': _gender,
           if (_nationality.text.trim().isNotEmpty)

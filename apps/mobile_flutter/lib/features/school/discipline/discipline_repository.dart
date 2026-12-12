@@ -1,5 +1,9 @@
 import 'package:dio/dio.dart';
 
+// ⭐ Standard national des noms (consigne promoteur 2026-12-12) :
+//    NOM en MAJUSCULES + prénom à majuscule initiale — partout.
+import '../../../shared/format/name_format.dart';
+
 // ═══════════════════════════════════════════════════════════════════════════
 // Repository du module Vie Scolaire — appelle les MÊMES endpoints NestJS que
 // le web (`discipline/conduct/rules`, `discipline/conduct/sanctions`,
@@ -168,7 +172,9 @@ class DiscStudent {
     this.matricule,
   });
 
-  String get fullName => '$lastName $firstName'.trim();
+  // ⭐ « NOM Prénom » — standard national des noms (consigne promoteur).
+  String get fullName =>
+      helmFormatFullName(firstName: firstName, lastName: lastName);
 
   factory DiscStudent.fromJson(Map<String, dynamic> json) => DiscStudent(
         id: _s(json['id']) ?? '',

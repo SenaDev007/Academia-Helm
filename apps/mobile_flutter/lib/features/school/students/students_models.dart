@@ -5,6 +5,10 @@
 // (`StudentsModulePage.tsx`, `StudentsModuleDashboard.tsx`).
 // ═══════════════════════════════════════════════════════════════════════════
 
+// ⭐ Standard national des noms (consigne promoteur 2026-12-12) :
+//    NOM DE FAMILLE en MAJUSCULES + prénom à majuscule initiale — partout.
+import '../../../shared/format/name_format.dart';
+
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/students/statistics
 // ─────────────────────────────────────────────────────────────────────────────
@@ -161,7 +165,7 @@ class StudentListItem {
     return '—';
   }
 
-  String get fullName => '${_cap(firstName)} ${_cap(lastName)}'.trim();
+  String get fullName => helmFormatFullName(firstName: firstName, lastName: lastName);
   String get code => (matricule?.isNotEmpty ?? false) ? matricule! : studentCode;
 
   factory StudentListItem.fromJson(Map<String, dynamic> json) {
@@ -209,9 +213,6 @@ class StudentListItem {
     );
   }
 }
-
-String _cap(String v) =>
-    v.isEmpty ? v : '${v[0].toUpperCase()}${v.substring(1).toLowerCase()}';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/students/admissions — tableau brut (non paginé)
@@ -275,7 +276,7 @@ class Admission {
     this.convertedStudentId,
   });
 
-  String get fullName => '${_cap(firstName)} ${_cap(lastName)}'.trim();
+  String get fullName => helmFormatFullName(firstName: firstName, lastName: lastName);
 
   String get genderLabel {
     if (gender == 'M' || gender == 'MALE') return 'Masculin';
@@ -520,6 +521,12 @@ class Enrollment {
   final String? enrollmentDate;
   final String studentId;
   final String studentName;
+
+  /// ⭐ Champs d'identité bruts normalisés — la feuille d'édition préremplit
+  ///    prénom/nom sans re-parser [studentName] (fragile avec les noms
+  ///    composés).
+  final String studentFirstName;
+  final String studentLastName;
   final String? studentCode;
   final String? matricule;
   final String? className; // classe physique
@@ -538,6 +545,8 @@ class Enrollment {
     this.enrollmentDate,
     required this.studentId,
     required this.studentName,
+    this.studentFirstName = '',
+    this.studentLastName = '',
     this.studentCode,
     this.matricule,
     this.className,
@@ -573,8 +582,14 @@ class Enrollment {
       enrollmentType: _s(json['enrollmentType']),
       enrollmentDate: _s(json['enrollmentDate']),
       studentId: _s(student['id']) ?? '',
-      studentName:
-          '${_cap(_s(student['firstName']) ?? '')} ${_cap(_s(student['lastName']) ?? '')}'.trim(),
+      // ⭐ Noms normalisés « NOM Prénom » + champs bruts pour l'édition
+      //    (la feuille d'édition doit préremplir prénom/nom SANS re-parser).
+      studentName: helmFormatFullName(
+        firstName: _s(student['firstName']),
+        lastName: _s(student['lastName']),
+      ),
+      studentFirstName: helmFormatFirstName(_s(student['firstName'])),
+      studentLastName: helmFormatLastName(_s(student['lastName'])),
       studentCode: _s(student['studentCode']),
       matricule: _s(student['matricule']),
       className: _s(cls['name']),
@@ -734,7 +749,8 @@ class ImportPreviewRow {
     this.match,
   });
 
-  String get fullName => '$lastName $firstName'.trim();
+  String get fullName =>
+      '${helmFormatLastName(lastName)} ${helmFormatFirstName(firstName)}'.trim();
 
   factory ImportPreviewRow.fromJson(Map<String, dynamic> json) {
     return ImportPreviewRow(

@@ -9,6 +9,7 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
+import '../../../shared/format/name_format.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'students_models.dart';
 import 'students_tab_cards_visual.dart';
@@ -811,7 +812,7 @@ class _StudentsCardsTabState extends ConsumerState<StudentsCardsTab> {
             .where((StudentsCardsGroupedCard card) {
               final String name =
                   '${card.student.firstName} ${card.student.lastName}'
-                      .toLowerCase();
+                      .toLowerCase(); // recherche insensible à la casse
               return name.contains(q) ||
                   (card.student.matricule ?? '').toLowerCase().contains(q) ||
                   card.cardNumber.toLowerCase().contains(q);
@@ -1540,7 +1541,7 @@ class _StudentsCardsTabState extends ConsumerState<StudentsCardsTab> {
                     children: <Widget>[
                       Text(
                         '${card.student.lastName.toUpperCase()} '
-                        '${card.student.firstName}',
+                        '${helmFormatFirstName(card.student.firstName)}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -2245,7 +2246,7 @@ class _StudentsCardsTabState extends ConsumerState<StudentsCardsTab> {
                             const TextSpan(text: 'Élève : '),
                             TextSpan(
                               text:
-                                  '${card.student.firstName} ${card.student.lastName}',
+                                  '${helmFormatLastName(card.student.lastName)} ${helmFormatFirstName(card.student.firstName)}',
                               style: const TextStyle(
                                 fontWeight: FontWeight.w800,
                                 color: _kSlate800,
@@ -2403,7 +2404,7 @@ class _StudentsCardsTabState extends ConsumerState<StudentsCardsTab> {
                           child: Text(
                             'Carte scolaire — '
                             '${card.student.lastName.toUpperCase()} '
-                            '${card.student.firstName}',
+                            '${helmFormatFirstName(card.student.firstName)}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -3260,7 +3261,7 @@ class _PendingStudentsPanel extends StatelessWidget {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              '${s.lastName.toUpperCase()} ${s.firstName}',
+                              '${s.lastName.toUpperCase()} ${helmFormatFirstName(s.firstName)}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(

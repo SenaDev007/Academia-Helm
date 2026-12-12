@@ -22,6 +22,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/notifications/whatsapp_link.dart';
 import '../../../core/theme/helm_palette.dart';
+import '../../../shared/format/name_format.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -59,9 +60,6 @@ const List<String> _kRelationships = <String>[
   'PÈRE', 'MÈRE', 'TUTEUR', 'ONCLE', 'TANTE', 'GRAND_PARENT', 'FRÈRE', 'SŒUR', 'AUTRE',
 ];
 
-String _cap(String v) =>
-    v.isEmpty ? v : '${v[0].toUpperCase()}${v.substring(1).toLowerCase()}';
-
 String? _s(dynamic v) => v is String ? v : (v == null ? null : '$v');
 
 int _i(dynamic v, [int fallback = 0]) {
@@ -97,7 +95,8 @@ class StudentsFamiliesGuardian {
     this.userId,
   });
 
-  String get fullName => '$firstName $lastName'.trim();
+  String get fullName =>
+      helmFormatFullName(firstName: firstName, lastName: lastName);
   String get initials =>
       '${firstName.isNotEmpty ? firstName[0] : ''}${lastName.isNotEmpty ? lastName[0] : ''}'
           .toUpperCase();
@@ -141,7 +140,8 @@ class StudentsFamiliesStudent {
     this.guardians = const <StudentsFamiliesGuardian>[],
   });
 
-  String get displayName => '${_cap(firstName)} ${_cap(lastName)}'.trim();
+  String get displayName =>
+      helmFormatFullName(firstName: firstName, lastName: lastName);
   String get matriculeOrCode =>
       (matricule?.isNotEmpty ?? false) ? matricule! : (studentCode ?? '');
 
@@ -340,8 +340,9 @@ class StudentsFamiliesRepository {
       await _dio.post<dynamic>(
         '/students/$studentId/guardians',
         data: <String, dynamic>{
-          'firstName': firstName,
-          'lastName': lastName,
+          // ⭐ Standard national des noms — normalisation AVANT écriture.
+          'firstName': helmFormatFirstName(firstName),
+          'lastName': helmFormatLastName(lastName),
           'relationship': relationship,
           'phone': phone,
           'email': email,
@@ -366,8 +367,9 @@ class StudentsFamiliesRepository {
       await _dio.put<dynamic>(
         '/students/$studentId/guardians/$guardianId',
         data: <String, dynamic>{
-          'firstName': firstName,
-          'lastName': lastName,
+          // ⭐ Standard national des noms — normalisation AVANT écriture.
+          'firstName': helmFormatFirstName(firstName),
+          'lastName': helmFormatLastName(lastName),
           'phone': phone,
           'email': email,
         },

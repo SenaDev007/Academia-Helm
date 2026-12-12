@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/api/api_client.dart';
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'discipline_repository.dart';
@@ -37,6 +39,8 @@ class _DisciplineSanctionsTabState
     extends ConsumerState<DisciplineSanctionsTab> {
   DisciplineRepository? _repo;
   bool _loading = true;
+  bool _failed = false;
+  bool _inFlight = false; // anti double-vol (la charge INITIALE reste permise)
   List<DiscClass> _classes = const <DiscClass>[];
   List<DiscSanction> _sanctions = const <DiscSanction>[];
   List<DiscRule> _rules = const <DiscRule>[];
@@ -65,16 +69,37 @@ class _DisciplineSanctionsTabState
     if (mounted && !_loading) _load();
   }
 
-  Future<void> _load() async {
-    setState(() => _loading = true);
+  /// ⭐ FIX « les données disparaissent après quelques secondes » —
+  /// chargement robuste :
+  ///   • attend la résolution du contexte global d'année scolaire
+  ///     (avant : un onglet monté pendant la résolution réseau restait
+  ///     VIDE pour toujours — « la page devient grise ») ;
+  ///   • données COLLANTES : un rechargement ne vide plus l'écran — le
+  ///     squelette n'apparaît qu'à la toute première charge ;
+  ///   • en cas d'échec, les données déjà affichées sont CONSERVÉES et un
+  ///     bandeau de réessai discret apparaît ;
+  ///   • pull-to-refresh force le réseau (bypass du cache GET local).
+  Future<void> _load({bool forceNetwork = false}) async {
+    if (_inFlight) return;
+    _inFlight = true;
+    if (mounted) setState(() => _loading = true);
+    bool ok = false;
     try {
-      final String? yearId = discAcademicYearId(ref);
+      final AcademicYearState ys =
+          await ref.read(academicYearProvider.notifier).ensureResolved();
+      final String? yearId = ys.yearId;
       if (yearId == null || yearId.isEmpty) {
-        setState(() => _loading = false);
+        if (mounted) {
+          setState(() {
+            _loading = false;
+            _failed = _classes.isEmpty;
+          });
+        }
         return;
       }
       _repo ??= DisciplineRepository(ref.read(apiClientProvider).dio);
       final DisciplineRepository repo = _repo!;
+      if (forceNetwork) ApiClient.bypassCache = true;
       final List<dynamic> results = await Future.wait(<Future<dynamic>>[
         repo.secondaryClasses(yearId),
         repo.sanctions(yearId),
@@ -87,13 +112,25 @@ class _DisciplineSanctionsTabState
         _sanctions = results[1] as List<DiscSanction>;
         _rules = results[2] as List<DiscRule>;
         _loading = false;
+        _failed = false;
       });
+      ok = true;
     } catch (_) {
+      // Les données déjà chargées restent affichées — jamais d'écran vide.
       if (mounted) setState(() => _loading = false);
+    } finally {
+      _inFlight = false;
+      if (forceNetwork) ApiClient.bypassCache = false;
+      if (mounted && !ok && !_loading) {
+        setState(() => _failed = _classes.isEmpty);
+      }
     }
   }
 
   /// Charge les élèves d'une classe (dépliage ou bouton « Réessayer »).
+  /// ⭐ FIX : en cas d'échec, les élèves DÉJÀ chargés sont conservés —
+  /// jamais de remplacement par une liste vide (retour promoteur : « après
+  /// quelques secondes, tout disparaît »).
   Future<void> _loadStudents(String classId) async {
     final DisciplineRepository? repo = _repo;
     final String? yearId = discAcademicYearId(ref);
@@ -114,7 +151,10 @@ class _DisciplineSanctionsTabState
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _students[classId] = const <DiscStudent>[];
+        // Garde-fou : on ne vide JAMAIS un cache d'élèves déjà obtenu.
+        if (!_students.containsKey(classId)) {
+          _students[classId] = const <DiscStudent>[];
+        }
         _failedStudents.add(classId);
         _loadingStudents.remove(classId);
       });
@@ -216,7 +256,10 @@ class _DisciplineSanctionsTabState
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
+    // ⭐ Données COLLANTES — le squelette n'apparaît qu'à la TOUTE PREMIÈRE
+    //    charge (aucune donnée encore affichée). Un rechargement garde tout
+    //    le contenu à l'écran : plus jamais de page grise pendant un refresh.
+    if (_loading && _classes.isEmpty) {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: <Widget>[
@@ -228,10 +271,13 @@ class _DisciplineSanctionsTabState
       );
     }
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: () => _load(forceNetwork: true),
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: <Widget>[
+          // ── Bandeau de réessai (échec réseau silencieux) ──
+          if (_failed && !_loading)
+            DiscRetryBanner(onRetry: () => _load(forceNetwork: true)),
           // ── KPIs ──
           Row(
             children: <Widget>[

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/api/api_client.dart';
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'discipline_repository.dart';
@@ -33,6 +35,8 @@ class DisciplineRulesTab extends ConsumerStatefulWidget {
 class _DisciplineRulesTabState extends ConsumerState<DisciplineRulesTab> {
   DisciplineRepository? _repo;
   bool _loading = true;
+  bool _failed = false;
+  bool _inFlight = false; // anti double-vol (la charge INITIALE reste permise)
   List<DiscRule> _rules = const <DiscRule>[];
 
   int get _activeRulesCount =>
@@ -60,23 +64,46 @@ class _DisciplineRulesTabState extends ConsumerState<DisciplineRulesTab> {
     if (mounted && !_loading) _load();
   }
 
-  Future<void> _load() async {
-    setState(() => _loading = true);
+  /// ⭐ FIX « les données disparaissent » — même contrat que l'onglet
+  /// Sanctions : année résolue, données collantes, échec non destructeur,
+  /// pull-to-refresh réseau forcé.
+  Future<void> _load({bool forceNetwork = false}) async {
+    if (_inFlight) return;
+    _inFlight = true;
+    if (mounted) setState(() => _loading = true);
+    bool ok = false;
     try {
-      final String? yearId = discAcademicYearId(ref);
+      final AcademicYearState ys =
+          await ref.read(academicYearProvider.notifier).ensureResolved();
+      final String? yearId = ys.yearId;
       if (yearId == null || yearId.isEmpty) {
-        setState(() => _loading = false);
+        if (mounted) {
+          setState(() {
+            _loading = false;
+            _failed = _rules.isEmpty;
+          });
+        }
         return;
       }
       _repo ??= DisciplineRepository(ref.read(apiClientProvider).dio);
+      if (forceNetwork) ApiClient.bypassCache = true;
       final List<DiscRule> rules = await _repo!.rules(yearId);
       if (!mounted) return;
       setState(() {
         _rules = rules;
         _loading = false;
+        _failed = false;
       });
+      ok = true;
     } catch (_) {
+      // Les données déjà chargées restent affichées — jamais d'écran vide.
       if (mounted) setState(() => _loading = false);
+    } finally {
+      _inFlight = false;
+      if (forceNetwork) ApiClient.bypassCache = false;
+      if (mounted && !ok && !_loading) {
+        setState(() => _failed = _rules.isEmpty);
+      }
     }
   }
 
@@ -141,7 +168,8 @@ class _DisciplineRulesTabState extends ConsumerState<DisciplineRulesTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
+    // ⭐ Données COLLANTES — squelette uniquement à la toute première charge.
+    if (_loading && _rules.isEmpty) {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: <Widget>[
@@ -153,10 +181,13 @@ class _DisciplineRulesTabState extends ConsumerState<DisciplineRulesTab> {
       );
     }
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: () => _load(forceNetwork: true),
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: <Widget>[
+          // ── Bandeau de réessai (échec réseau silencieux) ──
+          if (_failed && !_loading)
+            DiscRetryBanner(onRetry: () => _load(forceNetwork: true)),
           // ── KPIs ──
           Row(
             children: <Widget>[

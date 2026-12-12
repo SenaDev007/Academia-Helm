@@ -245,6 +245,66 @@ class DiscEmptyState extends StatelessWidget {
   }
 }
 
+/// ⭐ FIX « les données disparaissent » — bandeau de réessai discret affiché
+/// au-dessus des données quand un rechargement a échoué (réseau). Les
+/// données déjà chargées restent visibles ; un tap relance la charge en
+/// forçant le réseau.
+class DiscRetryBanner extends StatelessWidget {
+  const DiscRetryBanner({super.key, required this.onRetry});
+
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF7ED),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFFED7AA)),
+      ),
+      child: Row(
+        children: <Widget>[
+          const Icon(Icons.cloud_off_outlined,
+              size: 15, color: Color(0xFF9A3412)),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              'Connexion interrompue — données conservées.',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF9A3412),
+              ),
+            ),
+          ),
+          InkWell(
+            onTap: onRetry,
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                color: const Color(0xFF9A3412),
+              ),
+              child: const Text(
+                'Réessayer',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Carte statistique compacte (KPIs d'onglets).
 class DiscStatCard extends StatelessWidget {
   const DiscStatCard({

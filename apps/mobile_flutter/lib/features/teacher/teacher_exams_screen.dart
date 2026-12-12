@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/auth_controller.dart';
+import '../../core/auth/academic_year_controller.dart';
 import '../../core/auth/user_scope.dart';
 import '../../core/auth/year_helpers.dart';
+import '../../core/models/models.dart';
 import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
@@ -117,7 +119,14 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
   _ClassCard? _selectedClass;
   _SessionGroup? _selectedSession;
 
-  String get _teacherId => ref.read(authControllerProvider).user?.id ?? '';
+  /// ⭐ DOUBLE CASQUETTE / parité web (`user?.teacherId || user.id`) — le
+  ///    PROFIL Teacher prime sur l'id du compte User : le backend filtre
+  ///    les évaluations par Teacher.id, or un secrétaire-comptable basculé
+  ///    en UI enseignant a un user.id ≠ Teacher.id (→ aucune évaluation).
+  String get _teacherId {
+    final UserModel? user = ref.read(authControllerProvider).user;
+    return user?.teacherId ?? user?.id ?? '';
+  }
   String? get _yearId => academicYearIdFrom(ref);
 
   @override
@@ -127,7 +136,13 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
   }
 
   Future<void> _load() async {
-    if (_yearId == null || _yearId!.isEmpty) {
+    // ⭐ FIX « année scolaire introuvable » : attente de la résolution du
+    //    contexte global (miroir AcademicYearContext web qui bloque le
+    //    layout teacher) — avant, la lecture synchrone au premier montage
+    //    tombait sur yearId null → écran vide sans retry.
+    final AcademicYearState ys = await ensureAcademicYearFrom(ref);
+    final String? yearId = ys.yearId ?? academicYearIdFrom(ref);
+    if (yearId == null || yearId.isEmpty) {
       setState(() {
         _loading = false;
         _error = 'Année scolaire introuvable — reconnectez-vous.';
@@ -141,7 +156,7 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
     _repo ??= TeacherRepository(ref.read(apiClientProvider).dio);
     try {
       final List<TeacherExamEvaluation> list = await _repo!.evaluations(
-        academicYearId: _yearId!,
+        academicYearId: yearId,
         teacherId: _teacherId,
       );
       if (!mounted) return;
@@ -247,9 +262,16 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
   bool _isMaternelle(_SessionGroup group) {
     final String code = (group.firstEvaluation.classLevelCode ?? '').toUpperCase();
     if (code.contains('MATERN')) return true;
-    // Fallback : toutes les classes chargées maternelles ?
-    return _evaluations.any((TeacherExamEvaluation e) =>
-        (e.classLevelCode ?? '').toUpperCase().contains('MATERN'));
+    // ⭐ FIX « enseignant primaire affiché maternel » (retour direction
+    //    2026-12-12) : l'ancien fallback « UNE seule évaluation maternelle
+    //    dans la liste ⇒ tous les groupes rendus en maternelle » était FAUX
+    //    (le niveau dépend de la CLASSE du groupe, jamais des autres
+    //    évaluations — parité GradingSheet web l.143-168). Fallback doux :
+    //    nom de classe maternelle (PS/MS/GS/TPS) quand le code est absent.
+    final String name = (group.firstEvaluation.className ?? '').toUpperCase();
+    if (name.contains('MATERN')) return true;
+    final RegExp maternelleNames = RegExp(r'\b(TPS|PS|MS|GS)\b');
+    return maternelleNames.hasMatch(name.trim());
   }
 
   /// ⭐ 2026-12-12 — PRIMAIRE piste FR : niveau codé 'PRIMAIRE' (les écoles

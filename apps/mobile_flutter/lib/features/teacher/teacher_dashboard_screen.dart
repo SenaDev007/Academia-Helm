@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/auth_controller.dart';
+import '../../core/auth/academic_year_controller.dart';
+import '../../core/auth/user_scope.dart';
 import '../../core/auth/year_helpers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/helm_motion.dart';
@@ -51,8 +53,25 @@ class _TeacherDashboardScreenState extends ConsumerState<TeacherDashboardScreen>
       _error = null;
     });
     final AuthState auth = ref.read(authControllerProvider);
-    final String teacherId = auth.user?.id ?? '';
-    final String? yearId = academicYearIdFrom(ref) ?? auth.tenant?.academicYearId;
+    // ⭐ FIX « chargement impossible — année scolaire introuvable » + cartes
+    //    à zéro (retour direction 2026-12-12) : l'année scolaire était lue
+    //    de façon SYNCHRONE alors que la résolution réseau était encore en
+    //    cours au premier montage (le login TEACHER ne renvoie pas de
+    //    tenant) → yearId null → erreur et jamais de retry. On ATTEND
+    //    maintenant la résolution (miroir AcademicYearContext web qui
+    //    bloque le rendu du layout teacher tant que l'année n'est pas là).
+    final AcademicYearState ys = await ensureAcademicYearFrom(ref);
+    // ⭐ Parité web (`user?.teacherId || user.id`) — le PROFIL Teacher prime
+    //    (indispensable aux doubles casquettes : user.id ≠ Teacher.id).
+    final UserScope? scope = ref.read(userScopeProvider);
+    final String teacherId = auth.user?.teacherId ??
+        (scope?.teacherId != null && scope!.teacherId!.isNotEmpty
+            ? scope!.teacherId!
+            : auth.user?.id) ??
+        '';
+    final String? yearId = ys.yearId ??
+        academicYearIdFrom(ref) ??
+        auth.tenant?.academicYearId;
     if (teacherId.isEmpty || yearId == null || yearId.isEmpty) {
       setState(() {
         _loading = false;
@@ -123,7 +142,13 @@ class _TeacherDashboardScreenState extends ConsumerState<TeacherDashboardScreen>
         : 'Enseignant';
     final String school =
         auth.tenant?.name.isNotEmpty == true ? auth.tenant!.name : 'École';
-    final String? year = auth.tenant?.academicYearName;
+    // ⭐ Année affichée dans le bandeau — CONTEXTE GLOBAL résolu (et non
+    //    plus seulement tenant.academicYearName qui reste null sur les
+    //    logins TEACHER).
+    final AcademicYearState yearState = ref.watch(academicYearProvider);
+    final String? year = (yearState.yearName?.isNotEmpty ?? false)
+        ? yearState.yearName
+        : auth.tenant?.academicYearName;
 
     final int totalStudents = _classes.fold<int>(
         0, (int s, TeacherClass c) => s + c.totalStudents);

@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/auth_controller.dart';
+import '../../core/auth/academic_year_controller.dart';
+import '../../core/auth/user_scope.dart';
 import '../../core/auth/year_helpers.dart';
+import '../../core/models/models.dart';
 import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
@@ -31,7 +34,12 @@ class _TeacherPlanningScreenState extends ConsumerState<TeacherPlanningScreen> {
   bool _loading = true;
   String? _error;
   List<AnnualPlan> _plans = const <AnnualPlan>[];
+  // ⭐ FIX « Planification pré-sélectionnée sur Maternelle » (retour
+  //    direction 2026-12-12) : le niveau n'est plus codé en dur — il est
+  //    déduit des CLASSES ASSIGNÉES de l'enseignant (parité web) au premier
+  //    chargement ; 'MATERNELLE_GRANDS' reste le repli sans classes.
   String _selectedClass = 'MATERNELLE_GRANDS';
+  bool _levelResolved = false;
   int _matPage = 0;
   bool _exporting = false;
 
@@ -162,7 +170,11 @@ class _TeacherPlanningScreenState extends ConsumerState<TeacherPlanningScreen> {
       _error = null;
     });
     final AuthState auth = ref.read(authControllerProvider);
-    final String? yearId = academicYearIdFrom(ref) ?? auth.tenant?.academicYearId;
+    // ⭐ Attente de la résolution du contexte global « année scolaire »
+    //    (miroir AcademicYearContext web — élimine la course au premier
+    //    montage qui laissait l'écran vide).
+    final AcademicYearState ys = await ensureAcademicYearFrom(ref);
+    final String? yearId = ys.yearId ?? academicYearIdFrom(ref) ?? auth.tenant?.academicYearId;
     if (yearId == null || yearId.isEmpty) {
       setState(() {
         _loading = false;
@@ -171,6 +183,46 @@ class _TeacherPlanningScreenState extends ConsumerState<TeacherPlanningScreen> {
       return;
     }
     _repo ??= TeacherRepository(ref.read(apiClientProvider).dio);
+
+    // ⭐ Niveau par défaut = celui des classes réellement assignées.
+    if (!_levelResolved) {
+      _levelResolved = true;
+      try {
+        final UserScope? scope = ref.read(userScopeProvider);
+        final UserModel? user = auth.user;
+        final String teacherId = user?.teacherId ??
+            (scope?.teacherId != null && scope!.teacherId!.isNotEmpty
+                ? scope!.teacherId!
+                : user?.id) ??
+            '';
+        if (teacherId.isNotEmpty) {
+          final List<TeacherClass> classes = await _repo!.myClasses(
+            teacherId: teacherId,
+            academicYearId: yearId,
+          );
+          String? next;
+          for (final TeacherClass c in classes) {
+            final String level =
+                '${c.schoolLevelCode ?? ''} ${c.schoolLevelName ?? ''}'.toUpperCase();
+            final RegExpMatch? m =
+                RegExp(r'\b(CI|CP|CE1|CE2|CM1|CM2)\b').firstMatch(c.className ?? '');
+            final String? officialCode = m?.group(1);
+            if (level.contains('MATERN')) {
+              next ??= 'MATERNELLE_GRANDS';
+            } else if (officialCode != null) {
+              next ??= officialCode;
+            }
+          }
+          final String resolved = next ?? _selectedClass;
+          if (mounted && resolved != _selectedClass) {
+            setState(() => _selectedClass = resolved);
+          }
+        }
+      } catch (_) {
+        // Silencieux — repli sur la sélection par défaut.
+      }
+    }
+
     try {
       final List<AnnualPlan> plans = await _repo!.annualPlans(
         academicYearId: yearId,

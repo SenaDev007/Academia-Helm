@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/auth_controller.dart';
+import '../../core/auth/academic_year_controller.dart';
+import '../../core/auth/user_scope.dart';
 import '../../core/auth/year_helpers.dart';
+import '../../core/models/models.dart';
 import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
@@ -40,7 +43,24 @@ class _TeacherExamPrepScreenState extends ConsumerState<TeacherExamPrepScreen> {
   TeacherRepository? _repo;
   String _tab = 'signal';
 
-  String get _teacherId => ref.read(authControllerProvider).user?.id ?? '';
+  /// ⭐ FIX « aucune évaluation programmée » (retour direction 2026-12-12,
+  ///    parité ExamPreparationWorkspace web l.89-94) : le backend filtre par
+  ///    Teacher.id — l'app envoyait user.id (≠ Teacher.id pour les doubles
+  ///    casquettes et pour les enseignants dont le compte User n'est PAS le
+  ///    profil Teacher) → sessions toujours vides. Ordre de résolution :
+  ///    profil Teacher de la session → scope serveur → user.id.
+  String get _teacherId {
+    final UserModel? user = ref.read(authControllerProvider).user;
+    if (user?.teacherId != null && user!.teacherId!.isNotEmpty) {
+      return user.teacherId!;
+    }
+    final UserScope? scope = ref.read(userScopeProvider);
+    if (scope?.teacherId != null && scope!.teacherId!.isNotEmpty) {
+      return scope!.teacherId!;
+    }
+    return user?.id ?? '';
+  }
+
   String? get _yearId => academicYearIdFrom(ref);
 
   Future<void> _openBlockEditor(String blockId, {String? sheetId}) async {

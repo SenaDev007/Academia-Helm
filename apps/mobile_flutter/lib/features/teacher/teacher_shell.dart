@@ -147,6 +147,14 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
   /// Périmètre niveau résolu de façon async (classes assignées du profil
   /// Teacher) — null tant que non résolu : la Planification reste visible.
   bool _classesAllSecondary = false;
+
+  /// ⭐ FIX « enseignant primaire affiché maternel » (retour direction
+  ///    2026-12-12) : le badge de niveau de l'en-tête est déduit des CLASSES
+  ///    ASSIGNÉES (schoolLevelCode/Name de /pedagogy-space/my-classes),
+  ///    comme `useSecondaryOnlyUser` côté web — le scope serveur
+  ///    (Teacher.schoolLevelId, souvent périmé ou absent) ne fait PAS foi
+  ///    pour un enseignant : c'est son affectation réelle qui compte.
+  String? _classesLevelBadge;
   TeacherRepository? _repo;
 
   @override
@@ -167,7 +175,8 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
 
   /// Chips d'en-tête du périmètre (fond navy → style clair adapté).
   List<Widget> _scopeBadges(UserScope? scope) {
-    final String? levelLabel = scope?.levelBadgeLabel;
+    // ⭐ Le niveau RÉEL (classes assignées) prime sur le scope serveur.
+    final String? levelLabel = _classesLevelBadge ?? scope?.levelBadgeLabel;
     final String? trackLabel = scope?.trackBadgeLabel;
     final List<String> labels = <String>[if (levelLabel != null) levelLabel, if (trackLabel != null) trackLabel];
     return labels
@@ -213,18 +222,25 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
   Future<void> _resolveSecondaryOnly() async {
     final AuthState auth = ref.read(authControllerProvider);
     final UserModel? user = auth.user;
-    final String? yearId = academicYearIdFrom(ref) ?? auth.tenant?.academicYearId;
-    if (user == null || yearId == null || yearId.isEmpty) return;
+    if (user == null) return;
+    // ⭐ Attente de la résolution de l'année (le login TEACHER ne renvoie
+    //    pas de tenant → la lecture synchrone tombait sur null).
+    final AcademicYearState ys = await ensureAcademicYearFrom(ref);
+    final String? yearId = ys.yearId ?? academicYearIdFrom(ref) ?? auth.tenant?.academicYearId;
+    if (yearId == null || yearId.isEmpty) return;
+    // ⭐ Parité web (`user?.teacherId || user.id`) — profil Teacher prioritaire.
+    final String teacherId = user.teacherId ?? user.id;
     try {
       _repo ??= TeacherRepository(ref.read(apiClientProvider).dio);
       final List<TeacherClass> classes = await _repo!.myClasses(
-        teacherId: user.id,
+        teacherId: teacherId,
         academicYearId: yearId,
       );
       if (!mounted) return;
       setState(() {
         _classesAllSecondary =
             classes.isNotEmpty && classes.every((TeacherClass c) => c.isSecondary);
+        _classesLevelBadge = _deriveLevelBadge(classes);
       });
       if (_classesAllSecondary && _moduleId == 'annual-planning') {
         setState(() => _moduleId = 'dashboard');
@@ -232,6 +248,28 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
     } catch (_) {
       // Silencieux — à défaut, tout reste visible (comportement web).
     }
+  }
+
+  /// ⭐ Badge de niveau dérivé des classes assignées — mêmes libellés que
+  ///    `UserScope.levelBadgeLabel` (« Niveau Maternelle », « Niveau
+  ///    Primaire », combos…) mais basés sur l'affectation RÉELLE.
+  String? _deriveLevelBadge(List<TeacherClass> classes) {
+    if (classes.isEmpty) return null;
+    bool has(bool Function(String) test) => classes
+        .any((TeacherClass c) =>
+            test('${c.schoolLevelCode ?? ''} ${c.schoolLevelName ?? ''}'.toUpperCase()));
+    final bool mat = has((String s) => s.contains('MATERN'));
+    final bool pri =
+        has((String s) => s.contains('PRIMAIRE') || s.contains('PRIMARY'));
+    final bool sec =
+        has((String s) => RegExp('SECOND|COLLEGE|LYCEE').hasMatch(s));
+    if (mat && pri && !sec) return 'Niveau Maternel & Primaire';
+    if (mat && !pri && !sec) return 'Niveau Maternelle';
+    if (!mat && pri && !sec) return 'Niveau Primaire';
+    if (!mat && !pri && sec) return 'Niveau Secondaire';
+    if (pri && sec && !mat) return 'Niveau Primaire & Secondaire';
+    if (mat && sec && !pri) return 'Niveau Maternel & Secondaire';
+    return null; // périmètre complet → pas de badge (parité UserScope)
   }
 
   Future<void> _confirmLogout() async {

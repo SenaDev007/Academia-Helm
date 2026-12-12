@@ -746,29 +746,124 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
       );
     }
 
-    // ⭐ NAVIGATION PAR ÉTAPES (miroir web retakes/page.tsx).
+    // ⭐ NAVIGATION PAR ÉTAPES (miroir web retakes/page.tsx) :
+    //   Étape 1 : Trimestres → Étape 2 : Classes → Étape 3 : Fiche (sessions).
     if (_navStep == 'periods') {
       return _buildRetakePeriodStep();
     }
     if (_navStep == 'classes') {
       return _buildRetakeClassStep();
     }
+    if (_selectedEval == null) {
+      return _buildRetakeSheetStep(); // sessions à rattraper (choix matière)
+    }
+    return _buildRetakeGradingStep(); // fiche de rattrapage d'une matière
+  }
 
+  /// ÉTAPE 3 — Fiche de la classe : SESSIONS (classe × type × dates) avec
+  /// leurs matières (miroir web retakes/page.tsx — clic matière → RetakeSheet).
+  Widget _buildRetakeSheetStep() {
+    final bool isEN = _scope?.isEN ?? false;
     final List<ExamEvaluation> selectable = _evalsForSelection;
-    final num maxScore = _sheet?.maxScore ?? _selectedEval?.maxScore ?? 20;
+    // Sessions groupées par (type × dates) — CANCELLED exclus.
+    final Map<String, List<ExamEvaluation>> sessions =
+        <String, List<ExamEvaluation>>{};
+    for (final ExamEvaluation e in selectable) {
+      final String sd = e.startDate ?? e.evaluationDate;
+      final String ed = e.endDate ?? e.startDate ?? e.evaluationDate;
+      final String key = '${e.evaluationTypeId ?? '_no_type'}|$sd|$ed';
+      sessions.putIfAbsent(key, () => <ExamEvaluation>[]).add(e);
+    }
+    final List<List<ExamEvaluation>> sessionList = sessions.values.toList()
+      ..sort((List<ExamEvaluation> a, List<ExamEvaluation> b) {
+        final DateTime da = DateTime.tryParse(
+                a.first.startDate ?? a.first.evaluationDate) ??
+            DateTime(2000);
+        final DateTime db = DateTime.tryParse(
+                b.first.startDate ?? b.first.evaluationDate) ??
+            DateTime(2000);
+        return da.compareTo(db);
+      });
 
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: <Widget>[
+          MiniActionButton(
+            label: 'Retour aux classes',
+            icon: Icons.arrow_back,
+            onPressed: () => setState(() {
+              _navStep = 'classes';
+              _selectedEval = null;
+              _sheet = null;
+              _sheetError = null;
+              _disposeCtrls();
+            }),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            _openClassName,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w900,
+              color: HelmPalette.navy900,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            isEN
+                ? 'Only pupils marked ABSENT/SICK in the normal session appear.'
+                : 'Seuls les élèves marqués ABSENT/MALADE en session normale apparaissent.',
+            style: const TextStyle(fontSize: 10.5, color: HelmPalette.graphite500),
+          ),
+          const SizedBox(height: 12),
+          SectionHeader(
+              title: isEN ? 'Sessions to retake' : 'Sessions à rattraper'),
+          if (sessionList.isEmpty)
+            const EmptyState(
+              message:
+                  'Aucune évaluation pour cette classe et cette période — le rattrapage se fait sur les évaluations existantes.',
+              icon: Icons.restart_alt_outlined,
+            )
+          else
+            ...sessionList.map((List<ExamEvaluation> evs) {
+              final ExamEvaluation first = evs.first;
+              return GradingSessionCard(
+                typeName: evalTypeFullName(
+                    first.evaluationTypeCode, first.evaluationTypeName),
+                subjectEvaluations: evs,
+                isEN: isEN,
+                isMaternelle: _scope?.isMaternelle ?? false,
+                statusOf: (String s) => s,
+                onOpenSubject: (ExamEvaluation ev) {
+                  setState(() {
+                    _selectedEval = ev;
+                    _sheetError = null;
+                  });
+                  _loadSheet();
+                },
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  /// ÉTAPE 3a — Fiche de rattrapage d'une matière (élèves ABSENT/MALADE).
+  Widget _buildRetakeGradingStep() {
+    final num maxScore = _sheet?.maxScore ?? _selectedEval?.maxScore ?? 20;
     return Column(
       children: <Widget>[
-        // ── Fil d'Ariane : retour aux classes (MÊME trimestre) ──
+        // ── Fil d'Ariane : retour aux sessions (MÊME classe) ──
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
           child: Row(
             children: <Widget>[
               MiniActionButton(
-                label: 'Retour aux classes',
+                label: 'Retour aux sessions',
                 icon: Icons.arrow_back,
                 onPressed: () => setState(() {
-                  _navStep = 'classes';
                   _selectedEval = null;
                   _sheet = null;
                   _sheetError = null;
@@ -778,7 +873,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  _openClassName,
+                  _selectedEval!.displayTitle,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontSize: 12,
@@ -792,112 +887,79 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
         ),
         const SizedBox(height: 8),
 
-        // ── Sélection de l'évaluation ──
-        if (selectable.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16),
-            child: EmptyState(
-              message:
-                  'Aucune évaluation pour cette classe et cette période — le rattrapage se fait sur les évaluations existantes.',
-              icon: Icons.restart_alt_outlined,
-            ),
-          )
-        else
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: FilterRow(
-              label: 'Évaluation à rattraper',
-              options: selectable,
-              selectedId: _selectedEval?.id,
-              idOf: (dynamic e) => (e as ExamEvaluation).id,
-              labelOf: (dynamic e) => (e as ExamEvaluation).displayTitle,
-              onSelect: (String id) {
-                setState(() {
-                  _selectedEval =
-                      selectable.firstWhere((ExamEvaluation e) => e.id == id);
-                  _sheetError = null;
-                });
-                _loadSheet();
-              },
-            ),
-          ),
-        const SizedBox(height: 8),
-
         // ── Statut + actions (valider / mode admin) ──
-        if (_selectedEval != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: <Widget>[
-                evalStatusBadge(_selectedEval!.status),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: _validated
-                        ? const Color(0xFFFEF2F2)
-                        : (_sheet?.hasRetakes ?? false)
-                            ? const Color(0xFFF5F3FF)
-                            : const Color(0xFFF9FAFB),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                        color: _validated
-                            ? const Color(0xFFFECACA)
-                            : (_sheet?.hasRetakes ?? false)
-                                ? const Color(0xFFDDD6FE)
-                                : const Color(0xFFE5E7EB)),
-                  ),
-                  child: Text(
-                    _validated
-                        ? 'Validé · verrouillé'
-                        : (_sheet?.hasRetakes ?? false)
-                            ? 'Rattrapage en cours'
-                            : 'Non commencé',
-                    style: TextStyle(
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w800,
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: <Widget>[
+              evalStatusBadge(_selectedEval!.status),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: _validated
+                      ? const Color(0xFFFEF2F2)
+                      : (_sheet?.hasRetakes ?? false)
+                          ? const Color(0xFFF5F3FF)
+                          : const Color(0xFFF9FAFB),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
                       color: _validated
-                          ? const Color(0xFFB91C1C)
+                          ? const Color(0xFFFECACA)
                           : (_sheet?.hasRetakes ?? false)
-                              ? const Color(0xFF6D28D9)
-                              : HelmPalette.graphite500,
-                    ),
+                              ? const Color(0xFFDDD6FE)
+                              : const Color(0xFFE5E7EB)),
+                ),
+                child: Text(
+                  _validated
+                      ? 'Validé · verrouillé'
+                      : (_sheet?.hasRetakes ?? false)
+                          ? 'Rattrapage en cours'
+                          : 'Non commencé',
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                    color: _validated
+                        ? const Color(0xFFB91C1C)
+                        : (_sheet?.hasRetakes ?? false)
+                            ? const Color(0xFF6D28D9)
+                            : HelmPalette.graphite500,
                   ),
                 ),
-                const Spacer(),
-                if (_validated)
-                  MiniActionButton(
-                    label: _adminEdit ? 'Quitter admin' : 'Modifier (admin)',
-                    icon: Icons.admin_panel_settings_outlined,
+              ),
+              const Spacer(),
+              if (_validated)
+                MiniActionButton(
+                  label: _adminEdit ? 'Quitter admin' : 'Modifier (admin)',
+                  icon: Icons.admin_panel_settings_outlined,
+                  color: const Color(0xFF7C3AED),
+                  filled: _adminEdit,
+                  onPressed: () => setState(() => _adminEdit = !_adminEdit),
+                ),
+              // ⭐ FIX 2026-12-12 — parité web : « Valider le rattrapage » est
+              //    TOUJOURS visible tant que la fiche n'est pas validée
+              //    (désactivé + infobulle tant qu'aucun rattrapage saisi).
+              if (!_validated)
+                Tooltip(
+                  message: (_sheet?.hasRetakes ?? false)
+                      ? 'Reporter les notes de rattrapage dans le registre '
+                          'et verrouiller la fiche'
+                      : 'Rien à valider — saisissez d\u2019abord au moins une '
+                          'note de rattrapage.',
+                  child: MiniActionButton(
+                    label: _validating ? 'Validation…' : 'Valider le rattrapage',
+                    icon: Icons.verified_outlined,
                     color: const Color(0xFF7C3AED),
-                    filled: _adminEdit,
-                    onPressed: () => setState(() => _adminEdit = !_adminEdit),
+                    filled: true,
+                    onPressed: _validating || !(_sheet?.hasRetakes ?? false)
+                        ? null
+                        : _validate,
                   ),
-                // ⭐ FIX 2026-12-12 — parité web : « Valider le rattrapage » est
-                //    TOUJOURS visible tant que la fiche n'est pas validée
-                //    (désactivé + infobulle tant qu'aucun rattrapage saisi),
-                //    comme le bouton Valider du web — plus de bouton qui
-                //    apparaît/disparaît mystérieusement.
-                if (!_validated)
-                  Tooltip(
-                    message: (_sheet?.hasRetakes ?? false)
-                        ? 'Reporter les notes de rattrapage dans le registre '
-                            'et verrouiller la fiche'
-                        : 'Rien à valider — saisissez d\u2019abord au moins une '
-                            'note de rattrapage.',
-                    child: MiniActionButton(
-                      label: _validating ? 'Validation…' : 'Valider le rattrapage',
-                      icon: Icons.verified_outlined,
-                      color: const Color(0xFF7C3AED),
-                      filled: true,
-                      onPressed: _validating || !(_sheet?.hasRetakes ?? false)
-                          ? null
-                          : _validate,
-                    ),
-                  ),
-              ],
-            ),
+                ),
+            ],
           ),
+        ),
 
         // ── Bandeau verrouillage après validation (administration seule) ──
         if (_validated)
@@ -913,7 +975,8 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
               ),
               child: Row(
                 children: <Widget>[
-                  const Icon(Icons.lock_outline, size: 14, color: Color(0xFFB91C1C)),
+                  const Icon(Icons.lock_outline,
+                      size: 14, color: Color(0xFFB91C1C)),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -946,7 +1009,8 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
               ),
               child: const Row(
                 children: <Widget>[
-                  Icon(Icons.verified_outlined, size: 14, color: Color(0xFF6D28D9)),
+                  Icon(Icons.verified_outlined,
+                      size: 14, color: Color(0xFF6D28D9)),
                   SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -971,13 +1035,14 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
         Expanded(child: _buildSheet(maxScore)),
 
         // ── Barre d'enregistrement ──
-        if (_selectedEval != null && _edits.isNotEmpty && _canEdit)
+        if (_edits.isNotEmpty && _canEdit)
           Container(
             padding: EdgeInsets.fromLTRB(
                 16, 10, 16, 10 + MediaQuery.of(context).padding.bottom * 0.3),
             decoration: BoxDecoration(
               color: Colors.white,
-              border: const Border(top: BorderSide(width: 0.6, color: HelmPalette.borderLight)),
+              border: const Border(
+                  top: BorderSide(width: 0.6, color: HelmPalette.borderLight)),
               boxShadow: <BoxShadow>[
                 BoxShadow(
                   color: Colors.black.withValues(alpha: 0.05),

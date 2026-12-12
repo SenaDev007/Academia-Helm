@@ -26,6 +26,9 @@ class ExamsRegistreTab extends ConsumerStatefulWidget {
 class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
   ExamsRepository? _repo;
   bool _loading = true;
+
+  /// Portée du module (niveau sélectionné à l'ÉTAPE 1).
+  ExamScope? get _scope => examScopeOf(ref);
   String? _error;
 
   List<Map<String, dynamic>> _classes = const <Map<String, dynamic>>[];

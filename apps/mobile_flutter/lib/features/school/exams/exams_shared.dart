@@ -9,6 +9,7 @@ import 'exams_repository.dart'; // ⭐ FIX 2026-12-12 : ExamEvaluation/ExamPerio
 
 // ⭐ Portée du module (niveau scolaire + piste) — utilisée par les cartes
 //    d'étapes partagées GradingPeriodCard / GradingClassCard.
+import 'exams_repository.dart';
 import 'exams_scope.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════

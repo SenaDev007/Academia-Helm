@@ -47,17 +47,13 @@ class _EvalGroup {
   final String periodName;
   final String? startDate;
   final String? endDate;
-  final List<({String id, String name})> subjects;
-  final List<ExamEvaluation> evaluations;
+  /// Listes MUTABLES — le regroupement les remplit au fil des évaluations
+  /// (miroir web buildEvaluationGroups : subjects.push / evaluations.push).
+  List<({String id, String name})> subjects;
+  List<ExamEvaluation> evaluations;
   final ExamEvaluation firstEvaluation;
-
-  /// ⭐ FIX 2026-12-12 — le champ est MUTÉ pendant le groupage
-  ///    (g.firstActiveEvaluation = ev) → ne peut pas être `final`.
   ExamEvaluation? firstActiveEvaluation;
 
-  // ⭐ FIX 2026-12-12 — plus de `const` : firstActiveEvaluation est muté
-  //    pendant le groupage (champ non final).
-  // ignore: constructor_is_not_const
   _EvalGroup({
     required this.key,
     required this.classId,

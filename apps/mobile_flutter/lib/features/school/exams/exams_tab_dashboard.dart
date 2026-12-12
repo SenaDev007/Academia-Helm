@@ -264,7 +264,6 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
     if (scope == null || scope.levelId.isEmpty) {
       return const CenterLoader();
     }
-    final Map<String, String> L = examLabels(scope.language);
     if (_loading) {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
@@ -896,7 +895,7 @@ class _CompletionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final double pct = (c.completionRate is num) ? c.completionRate.toDouble() : 0;
+    final double pct = c.completionRate.toDouble();
     final Color bar = pct >= 80
         ? HelmPalette.emerald
         : pct >= 50

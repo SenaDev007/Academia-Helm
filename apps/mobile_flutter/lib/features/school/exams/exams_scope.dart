@@ -328,9 +328,7 @@ class ExamLevelOption {
 
   bool get isEN => languageForLevel(code) == 'EN';
 
-  /// Langue du niveau ('EN'/'FR') — utilisée par le sélecteur de niveau
-  /// (examLabels(level.language)). ⭐ FIX 2026-12-12 : getter manquant
-  /// (analyse bloquée).
+  /// Piste du niveau ('FR' | 'EN') — pour les libellés de la carte.
   String get language => languageForLevel(code);
 }
 
@@ -373,12 +371,6 @@ class ExamScopeState {
 class ExamScopeController extends StateNotifier<ExamScopeState> {
   final Ref ref;
 
-  // ⭐ FIX 2026-12-12 — SessionStore est une classe D'INSTANCE (déjà fournie
-  //    par sessionStoreProvider) : les appels statiques
-  //    `SessionStore.instanceRead/Write/Delete` ne compilaient plus
-  //    (analyse bloquée avant la livraison).
-  late final SessionStore _store = ref.read(sessionStoreProvider);
-
   ExamScopeController(this.ref) : super(const ExamScopeState()) {
     _bootstrap();
   }
@@ -388,7 +380,8 @@ class ExamScopeController extends StateNotifier<ExamScopeState> {
   Future<void> _bootstrap() async {
     // 1. Restauration persistée (miroir auto-restoration web).
     try {
-      final String? raw = await _store.instanceRead(_kScopeKey);
+      final SessionStore store = ref.read(sessionStoreProvider);
+      final String? raw = await store.instanceRead(_kScopeKey);
       final ExamScope? saved = ExamScope.fromJson(raw != null ? _decode(raw) : null);
       if (saved != null) {
         state = state.copyWith(scope: saved);
@@ -472,7 +465,9 @@ class ExamScopeController extends StateNotifier<ExamScopeState> {
     );
     state = state.copyWith(scope: scope, clearError: true);
     try {
-      await _store.instanceWrite(_kScopeKey, _encode(scope.toJson()));
+      await ref
+          .read(sessionStoreProvider)
+          .instanceWrite(_kScopeKey, _encode(scope.toJson()));
     } catch (_) {/* persistance best-effort */}
   }
 
@@ -481,7 +476,7 @@ class ExamScopeController extends StateNotifier<ExamScopeState> {
   Future<void> clearScope() async {
     state = state.copyWith(clearScope: true);
     try {
-      await _store.instanceDelete(_kScopeKey);
+      await ref.read(sessionStoreProvider).instanceDelete(_kScopeKey);
     } catch (_) {}
   }
 
@@ -908,9 +903,9 @@ class _LevelCard extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Container(
-                    height: 5,
-                    decoration:
-                        BoxDecoration(gradient: LinearGradient(colors: g))),
+                  height: 5,
+                  decoration: BoxDecoration(gradient: LinearGradient(colors: g)),
+                ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                   child: Column(

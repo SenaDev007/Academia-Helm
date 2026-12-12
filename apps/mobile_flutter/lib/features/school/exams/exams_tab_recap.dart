@@ -30,6 +30,9 @@ class ExamsRecapTab extends ConsumerStatefulWidget {
 class _ExamsRecapTabState extends ConsumerState<ExamsRecapTab> {
   ExamsRepository? _repo;
   bool _loading = true;
+
+  /// Portée du module (niveau sélectionné à l'ÉTAPE 1).
+  ExamScope? get _scope => examScopeOf(ref);
   String? _error;
 
   List<Map<String, dynamic>> _classes = const <Map<String, dynamic>>[];

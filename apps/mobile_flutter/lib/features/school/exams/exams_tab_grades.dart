@@ -879,7 +879,6 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   // ÉTAPE 3a — Grille de saisie d'une évaluation (GradingSheet web).
   // ───────────────────────────────────────────────────────────────────────────
   Widget _buildGradingStep() {
-    final List<ExamEvaluation> selectable = _evalsForSelection;
     final num maxScore = _selectedEval?.maxScore ?? 20;
     return Column(
       children: <Widget>[

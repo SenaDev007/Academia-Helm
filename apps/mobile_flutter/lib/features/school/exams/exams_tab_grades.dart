@@ -79,11 +79,80 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   String? _gradesError;
   /// Modifications locales : studentId → (score, absent, absenceType)
   /// ⭐ 2026-12-10 — Cas de maladie : absenceType 'ABSENT'/'SICK' (miroir web).
-  final Map<String, ({num? score, bool absent, String? absenceType})> _edits =
-      <String, ({num? score, bool absent, String? absenceType})>{};
+  /// ⭐ 2026-12-12 — ADAPTATION PAR NIVEAU (miroir rattrapage/GradingSheet web) :
+  ///   maternelle → qualitative TS/S/PS · primaire FR → cm+cp · sinon score.
+  final Map<String,
+      ({num? score, num? cm, num? cp, String? qualitative, bool absent,
+        String? absenceType})> _edits =
+      <String, ({num? score, num? cm, num? cp, String? qualitative, bool absent,
+        String? absenceType})>{};
   /// Contrôleurs de saisie par élève (créés au chargement, disposés au reset —
   /// évite la recréation à chaque rebuild qui ferait perdre la saisie en cours).
   final Map<String, TextEditingController> _scoreCtrls = <String, TextEditingController>{};
+  /// ⭐ Contrôleurs CM / CP (primaire piste FR) — même gestion que le score.
+  final Map<String, TextEditingController> _cmCtrls = <String, TextEditingController>{};
+  final Map<String, TextEditingController> _cpCtrls = <String, TextEditingController>{};
+
+  // ── Niveau de la classe ouverte — ADAPTATION DE LA FICHE ──
+  // ⭐ 2026-12-12 (retour direction : « la fiche de saisie doit être
+  //    obligatoirement et strictement conforme au web selon le niveau
+  //    scolaire — maternel / primaire / secondaire, PAS d'amalgame »).
+  //    Miroir de la logique du rattrapage / useExamScope web : maternelle =
+  //    TS/S/PS, primaire piste FR = CM /18 + CP /2, secondaire (et primaire
+  //    piste EN) = note numérique /max.
+  (String, bool) _resolveLevel() {
+    final Map<String, dynamic>? cls = _classes
+        .cast<Map<String, dynamic>?>()
+        .firstWhere(
+            (Map<String, dynamic>? c) =>
+                c != null && '${c['id']}' == _openClassId,
+            orElse: () => null);
+    if (cls != null) {
+      final dynamic lvl = cls['schoolLevel'];
+      String code = '';
+      if (lvl is Map<String, dynamic>) code = '${lvl['code'] ?? ''}'.toUpperCase();
+      if (code.isEmpty && cls['schoolLevelCode'] != null) {
+        code = '${cls['schoolLevelCode']}'.toUpperCase();
+      }
+      if (code.isNotEmpty) {
+        if (code.contains('MATERN') || code == 'NURSERY') {
+          return ('MATERNELLE', code == 'NURSERY');
+        }
+        if (code.contains('PRIMAIRE') || code == 'PRIMARY') {
+          return ('PRIMAIRE', code == 'PRIMARY');
+        }
+        if (code.contains('SECONDAIRE') || code == 'SECONDARY') {
+          return ('SECONDAIRE', false);
+        }
+      }
+    }
+    // Repli : heuristique sur le nom de la classe/évaluation (miroir web).
+    final String n = '${_selectedEval?.className ?? ''} '
+            '${cls?['name'] ?? ''}'
+        .toUpperCase();
+    if (n.contains('MATERN') || n.contains('NURSERY') || n.contains('SECTION')) {
+      return ('MATERNELLE', n.contains('NURSERY'));
+    }
+    const List<String> primaire = <String>[
+      'CI', 'CP ', 'CP1', 'CE1', 'CE2', 'CM1', 'CM2', 'PRIMARY', 'PRIMAIRE'
+    ];
+    for (final String p in primaire) {
+      if (n.contains(' $p') || n.startsWith('$p ') || n.startsWith(p)) {
+        return ('PRIMAIRE', !n.contains('PRIMAIRE'));
+      }
+    }
+    return ('SECONDAIRE', false);
+  }
+
+  String get _selectedLevel => _resolveLevel().$1;
+  bool get _isMaternelle => _selectedLevel == 'MATERNELLE';
+  bool get _isPrimaire => _selectedLevel == 'PRIMAIRE';
+  /// Piste EN (niveau codé NURSERY/PRIMARY) → saisie numérique EN.
+  bool get _selectedIsEn => _resolveLevel().$2;
+  /// CM /18 + CP /2 + TOTAL : PRIMAIRE piste FR uniquement (miroir web).
+  bool get _useCmCp => _isPrimaire && !_selectedIsEn;
+  /// Secondaire (+ primaire piste EN) : champ note /max EN LIGNE.
+  bool get _useScoreField => !_isMaternelle && !_useCmCp;
 
   @override
   void initState() {
@@ -207,6 +276,10 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   void _disposeScoreCtrls() {
     _scoreCtrls.forEach((_, TextEditingController c) => c.dispose());
     _scoreCtrls.clear();
+    _cmCtrls.forEach((_, TextEditingController c) => c.dispose());
+    _cmCtrls.clear();
+    _cpCtrls.forEach((_, TextEditingController c) => c.dispose());
+    _cpCtrls.clear();
   }
 
   Future<void> _loadGrades() async {
@@ -232,6 +305,8 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
     _disposeScoreCtrls();
     for (final GradeRow r in rows) {
       _scoreCtrls[r.studentId] = TextEditingController();
+      _cmCtrls[r.studentId] = TextEditingController();
+      _cpCtrls[r.studentId] = TextEditingController();
     }
     setState(() {
       _grades = rows;
@@ -248,12 +323,37 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
     // ⭐ 2026-12-10 — Cas de maladie : isAbsent=true pour ABSENT et SICK,
     // absenceType distingue les deux (mêmes règles que le web / backend).
     final List<Map<String, dynamic>> payload = _edits.entries
-        .map((MapEntry<String, ({num? score, bool absent, String? absenceType})> e) =>
+        .map((MapEntry<String,
+                    ({num? score, num? cm, num? cp, String? qualitative, bool absent,
+                      String? absenceType})>
+                e) =>
             <String, dynamic>{
               'studentId': e.key,
-              'score': e.value.absent ? null : e.value.score,
-              'isAbsent': e.value.absent,
-              'absenceType': e.value.absent ? (e.value.absenceType ?? 'ABSENT') : null,
+              // ⭐ Maternelle : code qualitatif TS/S/PS (pas de note numérique)
+              if (_isMaternelle) ...<String, dynamic>{
+                'qualitativeCode': e.value.absent ? null : e.value.qualitative,
+                'isAbsent': e.value.absent,
+                'absenceType':
+                    e.value.absent ? (e.value.absenceType ?? 'ABSENT') : null,
+              }
+              else ...<String, dynamic>{
+                // ⭐ Primaire piste FR : CM + CP, score = CM + CP (miroir
+                //    GradingSheet web / rattrapage).
+                if (_useCmCp) ...<String, dynamic>{
+                  'cm': e.value.absent ? null : e.value.cm,
+                  'cp': e.value.absent ? null : e.value.cp,
+                  'score': e.value.absent
+                      ? null
+                      : ((e.value.cm ?? 0) + (e.value.cp ?? 0)),
+                }
+                else
+                  // Secondaire / primaire piste EN : note numérique /max.
+                  'score': e.value.absent ? null : e.value.score,
+                'isAbsent': e.value.absent,
+                'absenceType': e.value.absent
+                    ? (e.value.absenceType ?? 'ABSENT')
+                    : null,
+              },
             })
         .toList();
     final bool ok = await _repo!.saveGrades(ev.id, payload);
@@ -461,12 +561,26 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
 
   void _editScore(GradeRow row, String raw, num max) {
     final String cleaned = raw.trim().replaceAll(',', '.');
+    final ({num? score, num? cm, num? cp, String? qualitative, bool absent,
+            String? absenceType}) base =
+        _edits[row.studentId] ??
+            (
+              score: row.score,
+              cm: row.cm,
+              cp: row.cp,
+              qualitative: row.qualitativeCode,
+              absent: row.isAbsent,
+              absenceType: row.absenceType,
+            );
     if (cleaned.isEmpty) {
       setState(() {
         _edits[row.studentId] = (
           score: null,
-          absent: _edits[row.studentId]?.absent ?? row.isAbsent,
-          absenceType: _edits[row.studentId]?.absenceType ?? row.absenceType,
+          cm: base.cm,
+          cp: base.cp,
+          qualitative: base.qualitative,
+          absent: base.absent,
+          absenceType: base.absenceType,
         );
       });
       return;
@@ -476,7 +590,120 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
     // Clamp au barème — comme la validation web.
     final num clamped = v > max ? max : (v < 0 ? 0 : v);
     setState(() {
-      _edits[row.studentId] = (score: clamped, absent: false, absenceType: null);
+      _edits[row.studentId] = (
+        score: clamped,
+        cm: base.cm,
+        cp: base.cp,
+        qualitative: base.qualitative,
+        absent: false,
+        absenceType: null,
+      );
+    });
+  }
+
+  /// ⭐ 2026-12-12 — CM /18 (primaire piste FR) — clamp /18, miroir rattrapage.
+  void _editCm(GradeRow row, String raw) {
+    final num? v = num.tryParse(raw.trim().replaceAll(',', '.'));
+    final ({num? score, num? cm, num? cp, String? qualitative, bool absent,
+            String? absenceType}) base =
+        _edits[row.studentId] ??
+            (
+              score: row.score,
+              cm: row.cm,
+              cp: row.cp,
+              qualitative: row.qualitativeCode,
+              absent: row.isAbsent,
+              absenceType: row.absenceType,
+            );
+    if (v == null) {
+      setState(() {
+        _edits[row.studentId] = (
+          score: base.score,
+          cm: null,
+          cp: base.cp,
+          qualitative: base.qualitative,
+          absent: base.absent,
+          absenceType: base.absenceType,
+        );
+      });
+      return;
+    }
+    final num clamped = v > 18 ? 18 : (v < 0 ? 0 : v);
+    setState(() {
+      _edits[row.studentId] = (
+        score: base.score,
+        cm: clamped,
+        cp: base.cp,
+        qualitative: base.qualitative,
+        absent: false,
+        absenceType: null,
+      );
+    });
+  }
+
+  /// ⭐ 2026-12-12 — CP /2 (primaire piste FR) — éditable si CM ≥ 10
+  ///    (miroir web handleCpChange), clamp /2.
+  void _editCp(GradeRow row, String raw) {
+    final num? v = num.tryParse(raw.trim().replaceAll(',', '.'));
+    final ({num? score, num? cm, num? cp, String? qualitative, bool absent,
+            String? absenceType}) base =
+        _edits[row.studentId] ??
+            (
+              score: row.score,
+              cm: row.cm,
+              cp: row.cp,
+              qualitative: row.qualitativeCode,
+              absent: row.isAbsent,
+              absenceType: row.absenceType,
+            );
+    if (v == null) {
+      setState(() {
+        _edits[row.studentId] = (
+          score: base.score,
+          cm: base.cm,
+          cp: null,
+          qualitative: base.qualitative,
+          absent: base.absent,
+          absenceType: base.absenceType,
+        );
+      });
+      return;
+    }
+    final num clamped = v > 2 ? 2 : (v < 0 ? 0 : v);
+    setState(() {
+      _edits[row.studentId] = (
+        score: base.score,
+        cm: base.cm,
+        cp: clamped,
+        qualitative: base.qualitative,
+        absent: false,
+        absenceType: null,
+      );
+    });
+  }
+
+  /// ⭐ 2026-12-12 — Maternelle : TS / S / PS (miroir web GradingSheet).
+  void _editQualitative(GradeRow row, String code) {
+    final ({num? score, num? cm, num? cp, String? qualitative, bool absent,
+            String? absenceType}) base =
+        _edits[row.studentId] ??
+            (
+              score: row.score,
+              cm: row.cm,
+              cp: row.cp,
+              qualitative: row.qualitativeCode,
+              absent: row.isAbsent,
+              absenceType: row.absenceType,
+            );
+    setState(() {
+      _edits[row.studentId] = (
+        score: base.score,
+        cm: base.cm,
+        cp: base.cp,
+        qualitative: code,
+        absent: false,
+        absenceType: null,
+      );
     });
   }
 
@@ -503,6 +730,9 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
     setState(() {
       _edits[row.studentId] = (
         score: restoredScore,
+        cm: _edits[row.studentId]?.cm ?? row.cm,
+        cp: _edits[row.studentId]?.cp ?? row.cp,
+        qualitative: _edits[row.studentId]?.qualitative ?? row.qualitativeCode,
         absent: !backToPresent,
         absenceType: backToPresent ? null : target,
       );
@@ -1144,17 +1374,32 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
         itemCount: _grades.length,
         itemBuilder: (BuildContext context, int i) {
           final GradeRow row = _grades[i];
-          final ({num? score, bool absent, String? absenceType})? edit = _edits[row.studentId];
+          final ({num? score, num? cm, num? cp, String? qualitative, bool absent,
+                  String? absenceType})? edit =
+              _edits[row.studentId];
           final num? score = edit?.score ?? row.score;
           final String status = _statusOf(row);
           final TextEditingController ctrl = _scoreCtrls[row.studentId] ??
               (_scoreCtrls[row.studentId] = TextEditingController());
+          final TextEditingController cmCtrl = _cmCtrls[row.studentId] ??
+              (_cmCtrls[row.studentId] = TextEditingController());
+          final TextEditingController cpCtrl = _cpCtrls[row.studentId] ??
+              (_cpCtrls[row.studentId] = TextEditingController());
           return _GradeInputRow(
             studentId: row.studentId,
             name: row.studentName,
             matricule: row.matricule,
             controller: ctrl,
+            cmCtrl: cmCtrl,
+            cpCtrl: cpCtrl,
             score: score,
+            cm: edit?.cm ?? row.cm,
+            cp: edit?.cp ?? row.cp,
+            qualitative: edit?.qualitative ?? row.qualitativeCode,
+            // ⭐ 2026-12-12 — ADAPTATION PAR NIVEAU (miroir web GradingSheet) :
+            //    maternelle TS/S/PS · primaire FR CM/CP · secondaire /max.
+            isMaternelle: _isMaternelle,
+            useCmCp: _useCmCp,
             status: status,
             maxScore: maxScore,
             changed: edit != null,
@@ -1162,6 +1407,9 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
             // verrouillée (le backend refuse l'écriture de toute façon).
             locked: _lockedEval,
             onScore: (String raw) => _editScore(row, raw, maxScore),
+            onCm: (String raw) => _editCm(row, raw),
+            onCp: (String raw) => _editCp(row, raw),
+            onQualitative: (String code) => _editQualitative(row, code),
             onPresent: () => _markPresent(row),
             onToggleAbsent: () => _toggleStatus(row, 'ABSENT'),
             onToggleSick: () => _toggleStatus(row, 'SICK'),
@@ -1192,11 +1440,21 @@ class _GradeInputRow extends StatelessWidget {
     required this.name,
     required this.matricule,
     required this.controller,
+    required this.cmCtrl,
+    required this.cpCtrl,
     required this.score,
+    required this.cm,
+    required this.cp,
+    required this.qualitative,
+    required this.isMaternelle,
+    required this.useCmCp,
     required this.status,
     required this.maxScore,
     required this.changed,
     required this.onScore,
+    required this.onCm,
+    required this.onCp,
+    required this.onQualitative,
     required this.onPresent,
     required this.onToggleAbsent,
     required this.onToggleSick,
@@ -1209,12 +1467,27 @@ class _GradeInputRow extends StatelessWidget {
   final String name;
   final String? matricule;
   final TextEditingController controller;
+  /// ⭐ CM / CP (primaire piste FR) — mêmes contrôleurs gérés par le parent.
+  final TextEditingController cmCtrl;
+  final TextEditingController cpCtrl;
   final num? score;
+  final num? cm;
+  final num? cp;
+  final String? qualitative;
+  /// ⭐ 2026-12-12 — adaptation par niveau (miroir web GradingSheet) :
+  /// maternelle = TS/S/PS · primaire FR = CM+CP · sinon /max.
+  final bool isMaternelle;
+  final bool useCmCp;
   /// 'PRESENT' · 'ABSENT' · 'SICK' (malade)
   final String status;
   final num maxScore;
   final bool changed;
   final ValueChanged<String> onScore;
+
+  /// ⭐ CM / CP / qualitatif (primaire FR / maternelle).
+  final ValueChanged<String> onCm;
+  final ValueChanged<String> onCp;
+  final ValueChanged<String> onQualitative;
 
   /// ⭐ 2026-12-11 — bouton P (Présent) du groupe présence (miroir web).
   final VoidCallback onPresent;
@@ -1236,6 +1509,19 @@ class _GradeInputRow extends StatelessWidget {
   bool get _isSick => status == 'SICK';
   bool get _isAway => _isAbsent || _isSick;
 
+  /// Secondaire (+ primaire piste EN) : champ note /max EN LIGNE — les
+  /// autres niveaux utilisent la 2ᵉ ligne (TS/S/PS ou CM/CP/TOTAL).
+  bool get _useScoreField => !isMaternelle && !useCmCp;
+
+  static const List<(String, String, Color)> _qualCodes = <(String, String, Color)>[
+    ('TS', 'Très satisfaisant', Color(0xFF059669)),
+    ('S', 'Satisfaisant', Color(0xFF2563EB)),
+    ('PS', 'Peu satisfaisant', Color(0xFFF59E0B)),
+  ];
+
+  static String _fmt(num? v) =>
+      v == null ? '' : (v % 1 == 0 ? v.toInt().toString() : '$v');
+
   @override
   Widget build(BuildContext context) {
     // Valeur affichée initialisée UNE FOIS (contrôleur vivant dans l'état
@@ -1244,7 +1530,13 @@ class _GradeInputRow extends StatelessWidget {
     final String expected = _isAway
         ? ''
         : (score == null ? '' : (score! % 1 == 0 ? score!.toInt().toString() : score!.toString()));
-    if (controller.text.isEmpty) controller.text = expected;
+    if (controller.text.isEmpty && _useScoreField) {
+      controller.text = expected;
+    }
+    if (!_isAway && useCmCp) {
+      if (cmCtrl.text.isEmpty) cmCtrl.text = _fmt(cm);
+      if (cpCtrl.text.isEmpty) cpCtrl.text = _fmt(cp);
+    }
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -1317,7 +1609,10 @@ class _GradeInputRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              if (!_isAway) ...<Widget>[
+              // ⭐ 2026-12-12 — le champ numérique n'apparaît QUE pour le
+              //    secondaire / primaire piste EN ; maternelle et primaire FR
+              //    saisissent sur la 2ᵉ ligne (TS/S/PS ou CM/CP/TOTAL).
+              if (!_isAway && _useScoreField) ...<Widget>[
                 SizedBox(
                   width: 76,
                   child: TextField(
@@ -1361,6 +1656,71 @@ class _GradeInputRow extends StatelessWidget {
               ),
             ],
           ),
+          // ⭐ 2026-12-12 — 2ᵉ ligne de saisie adaptée au niveau (miroir
+          //    rattrapage / GradingSheet web) : maternelle TS/S/PS · primaire
+          //    FR CM /18 + CP /2 + TOTAL (CP éditable si CM ≥ 10).
+          if (!_isAway && !_useScoreField) ...<Widget>[
+            const SizedBox(height: 8),
+            Row(
+              children: <Widget>[
+                if (isMaternelle)
+                  for (final (String, String, Color) q in _qualCodes) ...<Widget>[
+                    _QualButton(
+                      code: q.$1,
+                      tooltip: q.$2,
+                      color: q.$3,
+                      active: qualitative == q.$1,
+                      disabled: locked,
+                      onTap: () => onQualitative(q.$1),
+                    ),
+                    const SizedBox(width: 4),
+                  ]
+                else ...<Widget>[
+                  _scoreField(
+                    controller: cmCtrl,
+                    enabled: !locked,
+                    max: 18,
+                    label: 'CM',
+                    onChanged: onCm,
+                  ),
+                  const SizedBox(width: 6),
+                  _scoreField(
+                    controller: cpCtrl,
+                    enabled: !locked && ((cm ?? 0) >= 10),
+                    max: 2,
+                    label: 'CP',
+                    onChanged: onCp,
+                  ),
+                  const SizedBox(width: 6),
+                  // TOTAL = CM + CP — bleu gras (jamais de total seul).
+                  Container(
+                    width: 52,
+                    height: 32,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: (cm != null || cp != null)
+                          ? const Color(0xFF1D4ED8)
+                          : const Color(0xFFF3F4F6),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: HelmPalette.borderLight),
+                    ),
+                    child: Text(
+                      (cm != null || cp != null)
+                          ? 'Total ${(cm ?? 0) + (cp ?? 0)}'
+                          : 'Total —',
+                      style: TextStyle(
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w800,
+                        color: (cm != null || cp != null)
+                            ? Colors.white
+                            : HelmPalette.graphite500,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
           // ⭐ Bandeau sur TOUTE la ligne de l'élève : « MALADE » / « ABSENT »
           if (_isAway) ...<Widget>[
             const SizedBox(height: 6),
@@ -1384,6 +1744,95 @@ class _GradeInputRow extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  /// Champ CM / CP (primaire piste FR) — mêmes styles que le champ note
+  /// (rayon 9, densité, suffixe du barème — miroir rattrapage).
+  Widget _scoreField({
+    required TextEditingController controller,
+    required bool enabled,
+    required num max,
+    required String label,
+    required ValueChanged<String> onChanged,
+  }) {
+    return SizedBox(
+      width: 62,
+      child: TextField(
+        controller: controller,
+        enabled: enabled,
+        keyboardType:
+            const TextInputType.numberWithOptions(decimal: true, signed: false),
+        inputFormatters: <TextInputFormatter>[
+          FilteringTextInputFormatter.allow(RegExp(r'^\d{0,3}[.,]?\d{0,2}')),
+        ],
+        onChanged: onChanged,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+            fontSize: 13, fontWeight: FontWeight.w800, color: HelmPalette.navy900),
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: label,
+          suffixText: '/$max',
+          suffixStyle: const TextStyle(fontSize: 9, color: HelmPalette.graphite500),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+          filled: !enabled,
+          fillColor: const Color(0xFFF8FAFC),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
+        ),
+      ),
+    );
+  }
+}
+
+/// Bouton qualitatif TS / S / PS (maternelle) — même style que le
+/// rattrapage (miroir web GradingSheet).
+class _QualButton extends StatelessWidget {
+  const _QualButton({
+    required this.code,
+    required this.tooltip,
+    required this.color,
+    required this.active,
+    required this.disabled,
+    required this.onTap,
+  });
+
+  final String code;
+  final String tooltip;
+  final Color color;
+  final bool active;
+  final bool disabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: disabled ? null : onTap,
+        borderRadius: BorderRadius.circular(9),
+        child: Container(
+          width: 44,
+          height: 32,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? color : color.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(
+              color: active ? color : color.withValues(alpha: 0.35),
+            ),
+          ),
+          child: Text(
+            code,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w900,
+              color: active ? Colors.white : color,
+            ),
+          ),
+        ),
       ),
     );
   }

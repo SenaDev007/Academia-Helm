@@ -1036,8 +1036,12 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
             absent: g.isAbsent,
             // ⭐ 2026-12-12 — Cas de maladie (parité web/school) : ABSENT/SICK.
             absenceType: g.absenceType ?? (g.isAbsent ? 'ABSENT' : null),
-            cm: null,
-            cp: null,
+            // ⭐ FIX fiche normale primaire : CM/CP PRÉ-REMPLIS depuis l'API
+            //    (miroir web GradingSheet — la fiche normale du primaire FR a
+            //    les mêmes colonnes CM/CP que le rattrapage ; avant, elles
+            //    restaient vides même avec des notes enregistrées).
+            cm: g.cm,
+            cp: g.cp,
           );
         }
       }
@@ -1197,17 +1201,32 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
       for (final String evId in widget.group.evaluationIds) {
         final String? subjectId = widget.group.subjectByEvalId[evId];
         if (subjectId == null) continue;
+        // ⭐ 2026-12-12 — ADAPTATION PAR NIVEAU (miroir web GradingSheet) :
+        //    primaire piste FR → CM/CP obligatoires, score = CM + CP ;
+        //    maternelle → qualitativeCode TS/S/PS ; secondaire / EN → score.
+        final bool useCmCp =
+            widget.isPrimaireFr && !widget.isEnglishTrack;
         final List<Map<String, dynamic>> grades = <Map<String, dynamic>>[];
         for (final _GradeRow row in _rows) {
           final GradeCell? cell = row.scores[subjectId];
           if (cell == null) continue;
-          if (cell.score == null && cell.qualitative == null && !cell.absent) {
+          if (cell.score == null && cell.qualitative == null && !cell.absent
+              && !(useCmCp && (cell.cm != null || cell.cp != null))) {
             continue;
           }
           grades.add(<String, dynamic>{
             'studentId': row.studentId,
             'subjectId': subjectId,
-            'score': cell.score,
+            if (useCmCp) ...<String, dynamic>{
+              'cm': cell.absent ? null : cell.cm,
+              'cp': cell.absent ? null : cell.cp,
+              // Primaire : score = CM + CP (miroir web).
+              'score': cell.absent
+                  ? null
+                  : ((cell.cm ?? 0) + (cell.cp ?? 0)),
+            }
+            else
+              'score': cell.score,
             'qualitativeCode': cell.qualitative,
             // ⭐ 2026-12-12 — isAbsent=true pour ABSENT et SICK, absenceType
             //    distingue les deux (mêmes règles que le web / module école).
@@ -1451,9 +1470,12 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
                 isMaternelle: widget.isMaternelle,
                 isEnglishTrack: widget.isEnglishTrack,
                 isReadOnly: readOnly,
-                // ⭐ 2026-12-12 — Rattrapage PRIMAIRE FR : colonnes CM/CP/TOTAL
-                retakeCmCp:
-                    widget.retakeMode && widget.isPrimaireFr && !widget.isEnglishTrack,
+                // ⭐ 2026-12-12 — PRIMAIRE FR : colonnes CM/CP/TOTAL en mode
+                //    NORMAL comme en rattrapage (miroir web GradingSheet — le
+                //    niveau commande la fiche, pas le mode).
+                useCmCp: widget.isPrimaireFr && !widget.isEnglishTrack,
+                // ⭐ Barème dynamique de l'évaluation (hint « /max »).
+                maxScore: widget.group.firstEvaluation.maxScore,
                 // ⭐ 2026-12-11 — crayon « Corriger la fiche élève » (parité
                 //    web StudentNameCell) — disponible même en lecture seule.
                 onEditRecord: () => _editStudentRecord(row),
@@ -1556,7 +1578,8 @@ class _StudentGradeCard extends ConsumerStatefulWidget {
     required this.isEnglishTrack,
     required this.isReadOnly,
     required this.onEditRecord,
-    this.retakeCmCp = false,
+    this.useCmCp = false,
+    this.maxScore = 20,
   });
 
   final _GradeRow row;
@@ -1570,9 +1593,13 @@ class _StudentGradeCard extends ConsumerStatefulWidget {
 
   final bool isReadOnly;
 
-  /// ⭐ 2026-12-12 — Rattrapage PRIMAIRE FR : colonnes CM /18 + CP /2 +
-  /// TOTAL calculé (obligatoires, miroir web RetakeSheet — pas de total seul).
-  final bool retakeCmCp;
+  /// ⭐ 2026-12-12 — PRIMAIRE piste FR : colonnes CM /18 + CP /2 + TOTAL
+  /// calculé — en mode NORMAL comme en rattrapage (miroir web GradingSheet,
+  /// où la fiche primaire a toujours les colonnes CM/CP).
+  final bool useCmCp;
+
+  /// ⭐ Barème de l'évaluation (hint du champ numérique — miroir web).
+  final num maxScore;
 
   /// ⭐ 2026-12-11 — crayon « Corriger la fiche élève » (parité web).
   final VoidCallback onEditRecord;
@@ -1873,10 +1900,12 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
                             onChanged: (String? v) =>
                                 update(qualitative: v, clearScore: true, repaint: true),
                           )
-                        : widget.retakeCmCp
-                            // ⭐ 2026-12-12 — Rattrapage PRIMAIRE FR : colonnes
-                            //    CM /18 + CP /2 + TOTAL (obligatoires, miroir
-                            //    web RetakeSheet) — jamais le total seul.
+                        : widget.useCmCp
+                            // ⭐ 2026-12-12 — PRIMAIRE FR : colonnes CM /18 +
+                            //    CP /2 + TOTAL en mode NORMAL aussi (miroir
+                            //    web GradingSheet : la fiche normale du primaire
+                            //    a les mêmes colonnes que le rattrapage — avant,
+                            //    CM/CP n'apparaissaient qu'en rattrapage).
                             ? Row(
                                 children: <Widget>[
                                   Expanded(
@@ -2022,7 +2051,11 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
                                 fontSize: 13, fontWeight: FontWeight.w700),
                             decoration: InputDecoration(
                               isDense: true,
-                              hintText: widget.isMaternelle ? 'TS/S/PS' : '/20',
+                              // ⭐ Barème DYNAMIQUE (miroir web « {matière} /20 »
+                              //    utilise ev.maxScore — plus de « /20 » codé en
+                              //    dur qui mentait pour les barèmes /10, /50…).
+                              hintText:
+                                  '/${_fmt(widget.maxScore)}',
                               contentPadding: const EdgeInsets.symmetric(
                                   horizontal: 10, vertical: 9),
                               filled: true,

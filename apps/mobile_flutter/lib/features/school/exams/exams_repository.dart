@@ -209,6 +209,11 @@ class GradeRow {
   /// ⭐ Parité moyennes bulletins (maternelle) — code qualitatif TS/S/PS
   /// utilisé par l'agrégation « Bulletin trimestriel et annuel ».
   final String? qualitativeCode;
+  /// ⭐ 2026-12-12 — CM /18 + CP /2 (PRIMAIRE piste FR, miroir web
+  /// GradingSheet : la fiche normale du primaire a les mêmes colonnes CM/CP
+  /// que le rattrapage). null = non renseigné.
+  final num? cm;
+  final num? cp;
   /// Genre de l'élève (payloads PDF vue par matière — rang « 1ᵉʳ/1ʳᵉ »).
   final String? gender;
 
@@ -220,6 +225,8 @@ class GradeRow {
     this.isAbsent = false,
     this.absenceType,
     this.qualitativeCode,
+    this.cm,
+    this.cp,
     this.gender,
   });
 
@@ -238,6 +245,8 @@ class GradeRow {
       // isAbsent=true sans absenceType → ABSENT).
       absenceType: _s(json['absenceType']) ?? (absent ? 'ABSENT' : null),
       qualitativeCode: _s(json['qualitativeCode']),
+      cm: json['cm'] == null ? null : _n(json['cm']),
+      cp: json['cp'] == null ? null : _n(json['cp']),
       gender: _s(student['gender'] ?? json['gender']),
     );
   }

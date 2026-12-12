@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
 import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
+
+// ⭐ Portée du module (niveau scolaire + piste) — utilisée par les cartes
+//    d'étapes partagées GradingPeriodCard / GradingClassCard.
+import 'exams_scope.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Widgets partagés du module Examens — badges statut, en-têtes de section,
@@ -520,6 +525,404 @@ class ExamPresenceButtonGroup extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ÉTAPE 1 — Carte TRIMESTRE de la saisie (miroir web liste trimestres).
+// ─────────────────────────────────────────────────────────────────────────────
+class GradingPeriodCard extends StatelessWidget {
+  const GradingPeriodCard({
+    required this.period,
+    required this.index,
+    required this.isEN,
+    required this.sessions,
+    required this.classes,
+    required this.periodName,
+    required this.onOpen,
+  });
+
+  final ExamPeriod period;
+  final int index;
+  final bool isEN;
+  final int sessions;
+  final int classes;
+  final String periodName;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool active = period.isActive && !period.isClosed;
+    final Map<String, String> L = examLabels(isEN ? 'EN' : 'FR');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          onTap: onOpen,
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: active ? const Color(0xFF6EE7B7) : HelmPalette.borderLight,
+                width: active ? 2 : 1,
+              ),
+              boxShadow: HelmPalette.cardShadow,
+            ),
+            child: Row(
+              children: <Widget>[
+                Container(
+                  width: 40,
+                  height: 40,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF4F46E5),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '$index',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        periodName,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w900,
+                          color: HelmPalette.navy900,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '$sessions ${L['sessionsLabel']} · $classes ${L['classesLabel']}',
+                        style: const TextStyle(
+                            fontSize: 10.5, color: Color(0xFF64748B)),
+                      ),
+                    ],
+                  ),
+                ),
+                if (active)
+                  StatusBadge(label: L['active']!, bg: const Color(0xFFDCFCE7), fg: const Color(0xFF15803D))
+                else if (period.isClosed)
+                  StatusBadge(label: L['closed']!, bg: const Color(0xFFF1F5F9), fg: const Color(0xFF64748B)),
+                const Icon(Icons.chevron_right, size: 18, color: HelmPalette.graphite500),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ÉTAPE 2 — Carte CLASSE de la saisie (toutes les classes du niveau, grisées
+// si aucune session — miroir web).
+// ─────────────────────────────────────────────────────────────────────────────
+class GradingClassCard extends StatelessWidget {
+  const GradingClassCard({
+    required this.className,
+    required this.studentCount,
+    required this.sessions,
+    required this.onOpen,
+  });
+
+  final String className;
+  final int studentCount;
+  final int sessions;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool hasSessions = sessions > 0;
+    final Map<String, String> L = examLabels(null);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          onTap: onOpen,
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: hasSessions ? HelmPalette.borderLight : const Color(0xFFE2E8F0),
+                width: 1.5,
+              ),
+              boxShadow: HelmPalette.cardShadow,
+            ),
+            child: Row(
+              children: <Widget>[
+                Container(
+                  width: 40,
+                  height: 40,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF2563EB),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    className.length >= 2
+                        ? className.substring(0, 2).toUpperCase()
+                        : className.toUpperCase(),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        className,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w900,
+                          color: hasSessions
+                              ? HelmPalette.navy900
+                              : const Color(0xFF94A3B8),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '$studentCount ${L['studentsLabel']} · $sessions ${L['sessionsLabel']}',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: hasSessions
+                              ? const Color(0xFF64748B)
+                              : const Color(0xFF94A3B8),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (!hasSessions)
+                  Icon(Icons.event_busy, size: 15, color: const Color(0xFF94A3B8))
+                else
+                  const Icon(Icons.chevron_right, size: 18, color: HelmPalette.graphite500),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ÉTAPE 3 — Carte SESSION de saisie (miroir groupé web) : type + dates +
+// matières à composer ; clic sur une matière → grille de saisie.
+// ─────────────────────────────────────────────────────────────────────────────
+class GradingSessionCard extends StatelessWidget {
+  const GradingSessionCard({
+    required this.typeName,
+    required this.subjectEvaluations,
+    required this.isEN,
+    required this.isMaternelle,
+    required this.statusOf,
+    required this.onOpenSubject,
+  });
+
+  final String typeName;
+  final List<ExamEvaluation> subjectEvaluations;
+  final bool isEN;
+  final bool isMaternelle;
+  final String Function(String status) statusOf;
+  final ValueChanged<ExamEvaluation> onOpenSubject;
+
+  @override
+  Widget build(BuildContext context) {
+    final Map<String, String> L = examLabels(isEN ? 'EN' : 'FR');
+    final ExamEvaluation first = subjectEvaluations.first;
+    // Statut agrégé (miroir SessionStatusBadge web) — CANCELLED ignorés.
+    final List<String> activeStatuses = subjectEvaluations
+        .map((ExamEvaluation e) => e.status)
+        .where((String s) => s != 'CANCELLED')
+        .toList();
+    final bool allValidated = activeStatuses.isNotEmpty &&
+        activeStatuses.every((String s) => s == 'VALIDATED' || s == 'LOCKED');
+    final bool allPlanned =
+        activeStatuses.isNotEmpty && activeStatuses.every((String s) => s == 'PLANNED');
+    final ({String label, Color bg, Color fg}) agg = allValidated
+        ? (label: L['validated']!, bg: const Color(0xFFDCFCE7), fg: const Color(0xFF15803D))
+        : allPlanned
+            ? (label: L['planned']!, bg: const Color(0xFFDBEAFE), fg: HelmPalette.navy800)
+            : (label: L['openForGrading']!, bg: const Color(0xFFFEF3C7), fg: const Color(0xFFB45309));
+
+    final DateTime? sd = DateTime.tryParse(first.startDate ?? first.evaluationDate);
+    final DateTime? ed = DateTime.tryParse(first.endDate ?? first.startDate ?? first.evaluationDate);
+    String dateRange = isEN ? 'Date not set' : 'Date non définie';
+    if (sd != null) {
+      final DateFormat f = isEN ? DateFormat('MMM d, yyyy', 'en_US') : DateFormat('d MMM yyyy', 'fr');
+      final bool sameDay = ed != null &&
+          sd.year == ed.year && sd.month == ed.month && sd.day == ed.day;
+      if (sameDay || ed == null) {
+        dateRange = isEN ? 'On ${f.format(sd)}' : 'Le ${f.format(sd)}';
+      } else {
+        dateRange = isEN
+            ? 'From ${f.format(sd)} to ${f.format(ed)}'
+            : 'Du ${f.format(sd)} au ${f.format(ed)}';
+      }
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: HelmPalette.borderLight, width: 1.5),
+        boxShadow: HelmPalette.cardShadow,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: <Color>[Color(0xFFEFF6FF), Color(0xFFEEF2FF)],
+              ),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(15)),
+            ),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        typeName,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w900,
+                          color: HelmPalette.navy900,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        dateRange,
+                        style: const TextStyle(
+                            fontSize: 10.5, color: Color(0xFF64748B)),
+                      ),
+                    ],
+                  ),
+                ),
+                StatusBadge(label: agg.label, bg: agg.bg, fg: agg.fg),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  isEN ? 'Subjects to grade' : 'Matières à saisir',
+                  style: const TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF94A3B8),
+                    letterSpacing: 0.8,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: <Widget>[
+                    for (final ExamEvaluation ev in subjectEvaluations)
+                      GradeSubjectButton(
+                        evaluation: ev,
+                        isMaternelle: isMaternelle,
+                        onTap: () => onOpenSubject(ev),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Bouton matière d'une session : nom + badge statut (ouvre la grille).
+class GradeSubjectButton extends StatelessWidget {
+  const GradeSubjectButton({
+    required this.evaluation,
+    required this.isMaternelle,
+    required this.onTap,
+  });
+
+  final ExamEvaluation evaluation;
+  final bool isMaternelle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFFEFF6FF),
+      borderRadius: BorderRadius.circular(9),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(9),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: const Color(0xFFBFDBFE)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const Icon(Icons.edit_note, size: 13, color: Color(0xFF1D4ED8)),
+              const SizedBox(width: 5),
+              Text(
+                evaluation.subjectName ?? evaluation.displayTitle,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF1D4ED8),
+                ),
+              ),
+              const SizedBox(width: 6),
+              if (!isMaternelle)
+                Text(
+                  '/${evaluation.maxScore % 1 == 0 ? evaluation.maxScore.toInt() : evaluation.maxScore}',
+                  style: const TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF60A5FA),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

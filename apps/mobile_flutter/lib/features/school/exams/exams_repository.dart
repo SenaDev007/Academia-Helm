@@ -29,6 +29,9 @@ class ExamEvaluation {
   final String? periodId;
   final String? periodName;
   final int gradesCount;
+  /// Dates de session (miroir web : startDate/endDate du regroupement).
+  final String? startDate;
+  final String? endDate;
   /// Langue de la matière (filtrage piste linguistique — miroir web
   /// matchesLevelLanguage : null/FR toujours inclus côté piste FR).
   final String? subjectLanguage;
@@ -50,6 +53,8 @@ class ExamEvaluation {
     this.periodId,
     this.periodName,
     this.gradesCount = 0,
+    this.startDate,
+    this.endDate,
     this.subjectLanguage,
   });
 
@@ -82,6 +87,8 @@ class ExamEvaluation {
       periodId: _s(period['id'] ?? json['periodId']),
       periodName: _s(period['name'] ?? json['periodName']),
       gradesCount: (counts['grades'] is num) ? (counts['grades'] as num).toInt() : 0,
+      startDate: _s(json['startDate']),
+      endDate: _s(json['endDate']),
       subjectLanguage: _s(subject['language']),
     );
   }
@@ -124,15 +131,35 @@ class ExamEvaluationType {
 }
 
 /// Période (Trimestre 1/2/3 — premier trimestre…).
+/// ⭐ Cartes Trimestres du web (PeriodCardGrid) : dates + badges
+/// « En cours » / « Clôturé » + tri par periodOrder.
 class ExamPeriod {
   final String id;
   final String name;
+  final String? startDate;
+  final String? endDate;
+  final bool isActive;
+  final bool isClosed;
+  final int periodOrder;
 
-  const ExamPeriod({required this.id, required this.name});
+  const ExamPeriod({
+    required this.id,
+    required this.name,
+    this.startDate,
+    this.endDate,
+    this.isActive = false,
+    this.isClosed = false,
+    this.periodOrder = 999,
+  });
 
   factory ExamPeriod.fromJson(Map<String, dynamic> json) => ExamPeriod(
         id: _s(json['id']) ?? '',
         name: _s(json['name'] ?? json['label']) ?? 'Période',
+        startDate: _s(json['startDate'] ?? json['start']),
+        endDate: _s(json['endDate'] ?? json['end']),
+        isActive: json['isActive'] == true || json['isCurrent'] == true,
+        isClosed: json['isClosed'] == true || json['closed'] == true,
+        periodOrder: ((json['periodOrder'] ?? json['order'] ?? 999) as num?)?.toInt() ?? 999,
       );
 }
 
@@ -810,10 +837,21 @@ class ExamsRepository {
   //   3. requestUnlock : côté ENSEIGNANT, envoi de la demande
   //      (POST /institutional-exams/evaluations/:id/unlock-request — même
   //      endpoint que le modal web UnlockRequestModal).
-  Future<List<UnlockRequest>> unlockRequests(String year) async {
+  /// ⭐ SCOPÉ niveau + piste (miroir web : filtres schoolLevelId/language
+  /// du contrôleur unlock-requests — les sections EN partagent le
+  /// schoolLevelId FR → filtre language indispensable).
+  Future<List<UnlockRequest>> unlockRequests(
+    String year, {
+    String? schoolLevelId,
+    String? language,
+  }) async {
     final List<Map<String, dynamic>> rows = _asMapList(await _getRaw(
         '/institutional-exams/unlock-requests',
-        query: <String, dynamic>{'academicYearId': year}));
+        query: <String, dynamic>{
+          'academicYearId': year,
+          'schoolLevelId': schoolLevelId,
+          'language': language,
+        }));
     return rows.map(UnlockRequest.fromJson).toList();
   }
 

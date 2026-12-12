@@ -11,6 +11,7 @@ import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_promo_repository.dart';
 import 'exams_repository.dart';
+import 'exams_scope.dart';
 import 'exams_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -86,6 +87,9 @@ class _ExamsDistinctionTabState extends ConsumerState<ExamsDistinctionTab> {
   @override
   void initState() {
     super.initState();
+    ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
+      if (prev.scope?.levelId != next.scope?.levelId) _load();
+    });
     _load();
   }
 
@@ -123,6 +127,12 @@ class _ExamsDistinctionTabState extends ConsumerState<ExamsDistinctionTab> {
     if (!mounted) return;
     setState(() {
       _classes = res[0] as List<Map<String, dynamic>>;
+      // ⭐ Isolation stricte niveau + piste (miroir filterClassesForLevel web).
+      final ExamScope? scope = examScopeOf(ref);
+      final List<Map<String, dynamic>> levelClasses =
+          filterClassesForLevel(_classes, scope?.levelId, scope?.language);
+      sortClassesPedagogically(levelClasses, isEN: scope?.isEN ?? false);
+      _classes = levelClasses;
       _periods = res[1] as List<ExamPeriod>;
       if (_classId == null && _classes.isNotEmpty) _classId = '${_classes.first['id']}';
       if (_periodId == null && _periods.isNotEmpty) _periodId = _periods.first.id;

@@ -8,6 +8,7 @@ import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_pdf_repository.dart';
 import 'exams_repository.dart';
+import 'exams_scope.dart';
 import 'exams_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -87,6 +88,9 @@ class _ExamsAnalyticsTabState extends ConsumerState<ExamsAnalyticsTab> {
   @override
   void initState() {
     super.initState();
+    ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
+      if (prev.scope?.levelId != next.scope?.levelId) _load();
+    });
     _load();
     _initExport();
   }
@@ -106,10 +110,19 @@ class _ExamsAnalyticsTabState extends ConsumerState<ExamsAnalyticsTab> {
         return;
       }
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
-      final List<_LevelStat> levels =
+      final List<_LevelStat> all =
           (await _repo!.performanceByLevel(year)).map(_LevelStat.fromJson).toList();
       final Map<String, dynamic>? weighted = await _repo!.weightedAverage(year);
       if (!mounted) return;
+      // ⭐ ISOLATION — statistiques du NIVEAU sélectionné uniquement
+      // (miroir web StatsWorkspace : la vue suit useExamScope).
+      final ExamScope? scope = examScopeOf(ref);
+      final List<_LevelStat> levels = (scope == null || scope.levelCode.isEmpty)
+          ? all
+          : all
+              .where((_LevelStat s) => '${s.levelLabel}'.toUpperCase().contains(
+                  scope.levelCode.toUpperCase()))
+              .toList();
       setState(() {
         _levels = levels;
         _weighted = weighted;
@@ -153,6 +166,12 @@ class _ExamsAnalyticsTabState extends ConsumerState<ExamsAnalyticsTab> {
       if (!mounted) return;
       setState(() {
         _classes = res[0] as List<Map<String, dynamic>>;
+      // ⭐ Isolation stricte niveau + piste (miroir filterClassesForLevel web).
+      final ExamScope? scope = examScopeOf(ref);
+      final List<Map<String, dynamic>> levelClasses =
+          filterClassesForLevel(_classes, scope?.levelId, scope?.language);
+      sortClassesPedagogically(levelClasses, isEN: scope?.isEN ?? false);
+      _classes = levelClasses;
         _periods = res[1] as List<ExamPeriod>;
         _validated = res[2] as List<ExamEvaluation>;
         if (_classId == null && _classes.isNotEmpty) _classId = '${_classes.first['id']}';

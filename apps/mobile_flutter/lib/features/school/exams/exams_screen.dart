@@ -1,11 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
-import '../../../shared/widgets/helm_widgets.dart';
-import 'exams_repository.dart';
-import 'exams_shared.dart';
+import 'exams_scope.dart';
 import 'exams_tab_analytics.dart';
 import 'exams_tab_audit.dart';
 import 'exams_tab_bulletins.dart';
@@ -26,17 +23,30 @@ import 'exams_tab_unlock.dart';
 import 'exams_tab_validation.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Module Examens, Notes & Bulletins — réplique de `sub-modules.ts` (web).
+// Module Examens, Notes & Bulletins — transposition Flutter du layout web
+// `src/app/app/exams/layout.tsx` (V10 — standard bilingue).
 //
-// En-tête : « Examens, Notes & Bulletins » — « Évaluations, saisie,
-// validation, bulletins et promotions » + 4 KPIs d'en-tête mappés depuis
-// GET /institutional-exams/dashboard/kpi (totalEvaluations, pendingValidation,
-// missingGradesCount, completionRate).
-// 16 onglets avec les labels exacts du web ; chaque onglet est autonome et
-// charge ses propres données (mêmes endpoints NestJS que le web).
+// ⭐ FLUX EXACT DU WEB (exigence promoteur 2026-12-12) :
+//   1. Clic sur « Examens » dans la sidebar → ÉTAPE 1 : SÉLECTEUR DE NIVEAU
+//      SCOLAIRE (cartes FR + miroirs EN, badge linguistique, description du
+//      barème) — la piste linguistique est DÉDUITE du niveau
+//      (NURSERY/PRIMARY → EN, MATERNELLE/PRIMAIRE/SECONDAIRE → FR) ;
+//   2. Sélection d'un niveau → bandeau de portée (ScopeBar) + onglets du
+//      module dans la langue du niveau ;
+//   3. Tous les onglets consomment la MÊME portée (examScopeProvider) → les
+//      données sont STRICTEMENT séparées : maternelle ne montre QUE
+//      maternelle, nursery QUE nursery, secondaire QUE secondaire, etc.
+//
+// Visibilité des onglets (miroir useExamSubModules web) :
+//   • « Récapitulatif trimestriel » → piste ANGLOPHONE uniquement ;
+//   • « Examens nationaux » → FR + PRIMAIRE/SECONDAIRE uniquement ;
+//   • « Promotion & Redoublement » et « Distinction » → masqués en piste EN ;
+//   • libellés EN pour les niveaux anglophones (SUB_MODULE_LABELS_EN web).
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// Les 16 onglets du web — labels exacts (`sub-modules.ts`).
+/// Les 17 onglets du web — ids + libellés FR exacts (`sub-modules.ts`).
+/// Les libellés affichés suivent la piste (examLabels EN) et certains onglets
+/// sont filtrés selon le niveau (voir _visibleTabs).
 const List<({String id, String label})> kExamsTabs = <({String id, String label})>[
   (id: 'dashboard', label: 'Tableau de bord'),
   (id: 'evaluations', label: 'Évaluations'),
@@ -62,6 +72,50 @@ const List<({String id, String label})> kExamsTabs = <({String id, String label}
   (id: 'settings', label: 'Paramètres'),
 ];
 
+/// Libellés EN des onglets (miroir SUB_MODULE_LABELS_EN web).
+const Map<String, String> kExamsTabsLabelsEN = <String, String>{
+  'dashboard': 'Dashboard',
+  'evaluations': 'Assessments',
+  'grades': 'Grading',
+  'validation': 'Validation',
+  'unlock-requests': 'Unlock Requests',
+  'retakes': 'Retake',
+  'registre': 'Grades Register',
+  'term-recap': 'Termly Recap',
+  'bulletins': 'Report Cards',
+  'educmaster-import': 'EduMaster Import',
+  'distinction': 'Distinction',
+  'proc-verbal': 'Proceedings',
+  'promotion': 'Promotion',
+  'analytics': 'Statistics',
+  'national-exams': 'National Exams',
+  'audit': 'Audit',
+  'settings': 'Settings',
+};
+
+/// Filtre des onglets selon la piste linguistique — miroir EXACT de
+/// useExamSubModules web :
+///   • term-recap → EN uniquement (First CA + Second CA + Exam = /100) ;
+///   • national-exams → FR + PRIMAIRE/SECONDAIRE uniquement (CEP/BEPC/Bac/CAP
+///     ne concernent pas Maternelle ni les pistes anglophones) ;
+///   • promotion + distinction → masqués en EN (2026-10-06 web).
+List<({String id, String label})> _visibleTabs(ExamScope scope) {
+  final bool isEN = scope.isEN;
+  final String upper = scope.levelCode.toUpperCase();
+  final bool nationalVisible =
+      !isEN && (upper == 'PRIMAIRE' || upper == 'SECONDAIRE');
+  return kExamsTabs.where((({String id, String label}) m) {
+    if (m.id == 'term-recap') return isEN;
+    if (m.id == 'national-exams') return nationalVisible;
+    if (m.id == 'promotion' && isEN) return false;
+    if (m.id == 'distinction' && isEN) return false;
+    return true;
+  }).map((({String id, String label}) m) {
+    final String? en = isEN ? kExamsTabsLabelsEN[m.id] : null;
+    return (id: m.id, label: en ?? m.label);
+  }).toList();
+}
+
 class ExamsModuleScreen extends ConsumerStatefulWidget {
   const ExamsModuleScreen({super.key});
 
@@ -72,95 +126,49 @@ class ExamsModuleScreen extends ConsumerStatefulWidget {
 class _ExamsModuleScreenState extends ConsumerState<ExamsModuleScreen> {
   String _activeTab = 'dashboard';
 
-  // ── KPIs d'en-tête (GET /institutional-exams/dashboard/kpi) ──
-  bool _kpiLoading = true;
-  num? _totalEvaluations;
-  num? _pendingValidation;
-  num? _missingGrades;
-  num? _completionRate;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadKpis();
-  }
-
-  Future<void> _loadKpis() async {
-    setState(() => _kpiLoading = true);
-    try {
-      final String? year = examsAcademicYearId(ref);
-      if (year == null || year.isEmpty) {
-        setState(() => _kpiLoading = false);
-        return;
-      }
-      final ExamsRepository repo =
-          ExamsRepository(ref.read(apiClientProvider).dio);
-      final Map<String, dynamic>? kpi = await repo.dashboardKpi(year);
-      if (!mounted) return;
-      setState(() {
-        _totalEvaluations = kpi?['totalEvaluations'] as num?;
-        _pendingValidation = kpi?['pendingValidation'] as num?;
-        _missingGrades = kpi?['missingGradesCount'] as num?;
-        _completionRate = kpi?['completionRate'] as num?;
-        _kpiLoading = false;
-      });
-    } catch (_) {
-      if (mounted) setState(() => _kpiLoading = false);
-    }
+  void _changeLevel() async {
+    await ref.read(examScopeProvider.notifier).clearScope();
+    if (mounted) setState(() => _activeTab = 'dashboard');
   }
 
   @override
   Widget build(BuildContext context) {
+    final ExamScopeState st = ref.watch(examScopeProvider);
+    final ExamScope? scope = st.scope;
+
+    // ── ÉTAPE 1 : sélection du niveau scolaire (miroir web step === 'level').
+    if (scope == null) {
+      return const ExamLevelSelector();
+    }
+
+    // ── ÉTAPE 2 : module complet dans la portée sélectionnée.
+    final List<({String id, String label})> tabs = _visibleTabs(scope);
+    // Garde-fou : si l'onglet actif est filtré pour ce niveau (ex. onglet
+    // « Récapitulatif trimestriel » puis bascule vers un niveau FR), revenir
+    // au tableau de bord.
+    if (!tabs.any((({String id, String label}) t) => t.id == _activeTab)) {
+      _activeTab = 'dashboard';
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        // ── En-tête du module (comme le web) ──
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              const Text(
-                'Examens, Notes & Bulletins',
-                style: TextStyle(
-                  fontSize: 18.5,
-                  fontWeight: FontWeight.w800,
-                  color: HelmPalette.navy900,
-                  letterSpacing: -0.3,
-                ),
-              ),
-              const SizedBox(height: 3),
-              const Text(
-                'Évaluations, saisie, validation, bulletins et promotions',
-                style: TextStyle(fontSize: 11.5, color: HelmPalette.graphite500),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
+        // ── Bandeau de portée (Niveau actif · Système · Changer de niveau) ──
+        ExamScopeBar(onChangeLevel: _changeLevel),
+        const SizedBox(height: 8),
 
-        // ── KPIs d'en-tête (mapping exact du web) ──
-        _HeaderKpis(
-          loading: _kpiLoading,
-          totalEvaluations: _totalEvaluations,
-          pendingValidation: _pendingValidation,
-          missingGrades: _missingGrades,
-          completionRate: _completionRate,
-        ),
-        const SizedBox(height: 12),
-
-        // ── Barre d'onglets scrollable (labels exacts web) ──
+        // ── Barre d'onglets scrollable (libellés dans la langue du niveau) ──
         _TabBar(
           active: _activeTab,
+          tabs: tabs,
           onSelect: (String id) => setState(() => _activeTab = id),
         ),
         const SizedBox(height: 12),
 
-        // ── Contenu (chaque onglet est autonome) ──
+        // ── Contenu (chaque onglet consomme examScopeProvider lui-même) ──
         Expanded(
           child: _TabContent(
             active: _activeTab,
-            onKpiRefresh: _loadKpis,
             onNavigate: (String id) => setState(() => _activeTab = id),
           ),
         ),
@@ -170,161 +178,17 @@ class _ExamsModuleScreenState extends ConsumerState<ExamsModuleScreen> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// KPIs d'en-tête — mêmes libellés et mapping que le dashboard web.
-// ─────────────────────────────────────────────────────────────────────────────
-class _HeaderKpis extends StatelessWidget {
-  const _HeaderKpis({
-    required this.loading,
-    this.totalEvaluations,
-    this.pendingValidation,
-    this.missingGrades,
-    this.completionRate,
-  });
-
-  final bool loading;
-  final num? totalEvaluations;
-  final num? pendingValidation;
-  final num? missingGrades;
-  final num? completionRate;
-
-  @override
-  Widget build(BuildContext context) {
-    if (loading) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 16),
-        child: ShimmerBox(width: double.infinity, height: 64, radius: 14),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: _HeaderKpi(
-                  label: 'Évaluations',
-                  value: '${totalEvaluations ?? 0}',
-                  icon: Icons.calendar_month,
-                  bg: const Color(0xFFEFF6FF),
-                  fg: HelmPalette.navy700,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _HeaderKpi(
-                  label: 'À valider',
-                  value: '${pendingValidation ?? 0}',
-                  icon: Icons.hourglass_top,
-                  bg: const Color(0xFFFEF3C7),
-                  fg: const Color(0xFFB45309),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: _HeaderKpi(
-                  label: 'Notes manquantes',
-                  value: '${missingGrades ?? 0}',
-                  icon: Icons.edit_note,
-                  bg: const Color(0xFFFFF1F2),
-                  fg: const Color(0xFFBE123C),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _HeaderKpi(
-                  label: 'Complétion',
-                  value: '${_fmtRate(completionRate)}%',
-                  icon: Icons.verified_outlined,
-                  bg: const Color(0xFFECFDF5),
-                  fg: const Color(0xFF047857),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  static String _fmtRate(num? v) {
-    if (v == null) return '0';
-    // completionRate peut être 0..1 ou 0..100 selon le backend.
-    final num n = v <= 1 ? v * 100 : v;
-    return n % 1 == 0 ? '${n.toInt()}' : n.toStringAsFixed(1);
-  }
-}
-
-class _HeaderKpi extends StatelessWidget {
-  const _HeaderKpi({
-    required this.label,
-    required this.value,
-    required this.icon,
-    required this.bg,
-    required this.fg,
-  });
-
-  final String label;
-  final String value;
-  final IconData icon;
-  final Color bg;
-  final Color fg;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Icon(icon, size: 14, color: fg),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  label,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: fg.withValues(alpha: 0.85),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            value,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w800,
-              color: fg,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 // Barre d'onglets — chips scrollables horizontalement (style module Finances).
 // ─────────────────────────────────────────────────────────────────────────────
 class _TabBar extends StatelessWidget {
-  const _TabBar({required this.active, required this.onSelect});
+  const _TabBar({
+    required this.active,
+    required this.tabs,
+    required this.onSelect,
+  });
 
   final String active;
+  final List<({String id, String label})> tabs;
   final ValueChanged<String> onSelect;
 
   @override
@@ -334,10 +198,10 @@ class _TabBar extends StatelessWidget {
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: kExamsTabs.length,
+        itemCount: tabs.length,
         separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (BuildContext context, int i) {
-          final ({String id, String label}) tab = kExamsTabs[i];
+          final ({String id, String label}) tab = tabs[i];
           final bool isActive = tab.id == active;
           return Material(
             color: isActive ? HelmPalette.navySite : Colors.white,
@@ -380,12 +244,10 @@ class _TabBar extends StatelessWidget {
 class _TabContent extends StatelessWidget {
   const _TabContent({
     required this.active,
-    required this.onKpiRefresh,
     this.onNavigate,
   });
 
   final String active;
-  final VoidCallback onKpiRefresh;
   final ValueChanged<String>? onNavigate;
 
   @override

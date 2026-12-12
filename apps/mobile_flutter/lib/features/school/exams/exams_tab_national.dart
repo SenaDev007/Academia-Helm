@@ -6,6 +6,7 @@ import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_promo_repository.dart';
 import 'exams_repository.dart';
+import 'exams_scope.dart';
 import 'exams_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -91,6 +92,9 @@ class _ExamsNationalTabState extends ConsumerState<ExamsNationalTab> {
   @override
   void initState() {
     super.initState();
+    ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
+      if (prev.scope?.levelId != next.scope?.levelId) _load();
+    });
     _load();
   }
 

@@ -9,6 +9,7 @@ import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
+import 'exams_scope.dart';
 import 'exams_shared.dart';
 import 'exams_tab_educmaster_template.dart';
 
@@ -76,7 +77,29 @@ class _ExamsEducmasterImportTabState
   @override
   void initState() {
     super.initState();
+    ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
+      if (prev.scope?.levelId != next.scope?.levelId) _load();
+    });
     _load();
+  }
+
+  /// ⭐ Niveau = portée du module (ÉTAPE 1) — miroir web educmaster-import :
+  ///    « l'interface s'adapte au niveau sélectionné ». Les miroirs EN
+  ///    (Nursery/Primary) suivent leur niveau FR source.
+  String _levelCodeFromScope(ExamScope? scope, List<_EduLevelOption> levels) {
+    if (scope == null) return _defaultLevelCode(levels);
+    switch (scope.levelCode.toUpperCase()) {
+      case 'MATERNELLE':
+      case 'NURSERY':
+        return 'MATERNELLE';
+      case 'PRIMAIRE':
+      case 'PRIMARY':
+        return 'PRIMAIRE';
+      case 'SECONDAIRE':
+        return 'SECONDAIRE';
+      default:
+        return _defaultLevelCode(levels);
+    }
   }
 
   Future<void> _load() async {
@@ -112,16 +135,20 @@ class _ExamsEducmasterImportTabState
           (res[1] as List<Map<String, dynamic>>?) ?? const <Map<String, dynamic>>[];
       final List<ExamPeriod> periods =
           (res[2] as List<ExamPeriod>?) ?? const <ExamPeriod>[];
+      // ⭐ Niveau imposé par la portée du module (ÉTAPE 1) + classes
+      //    isolées niveau + piste (miroir filterClassesForLevel web).
+      final ExamScope? scope = examScopeOf(ref);
+      final List<Map<String, dynamic>> levelClasses = scope != null && scope.levelId.isNotEmpty
+          ? filterClassesForLevel(classes, scope.levelId, scope.language)
+          : classes;
       setState(() {
         _levels = levels;
-        _classes = classes;
+        _classes = levelClasses;
         _periods = periods;
         if (_periodId == null && _periods.isNotEmpty) {
           _periodId = _periods.first.id;
         }
-        // Niveau par défaut : premier niveau actif dans l'ordre pédagogique
-        // (Maternelle → Primaire → Secondaire), comme le sélecteur web.
-        _selectedLevel = _defaultLevelCode(levels);
+        _selectedLevel = _levelCodeFromScope(scope, levels);
         _loading = false;
         if (levels.isEmpty && classes.isEmpty) {
           _error =

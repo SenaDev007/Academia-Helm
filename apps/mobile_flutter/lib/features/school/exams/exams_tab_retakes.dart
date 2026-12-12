@@ -8,6 +8,7 @@ import '../../../shared/widgets/helm_widgets.dart';
 import '../../../shared/widgets/presence_by_subject_dialog.dart';
 import '../../../shared/widgets/student_record_edit_dialog.dart';
 import 'exams_repository.dart';
+import 'exams_scope.dart';
 import 'exams_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -53,6 +54,164 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
 
   String? _classId;
   String? _periodId;
+  // ⭐ NAVIGATION PAR ÉTAPES (miroir web retakes/page.tsx) :
+  //   Étape 1 : Trimestres → Étape 2 : Classes du trimestre → Étape 3 : Fiche.
+  String _navStep = 'periods';
+
+  /// Portée du module (niveau sélectionné à l'ÉTAPE 1) — pilote la piste EN.
+  ExamScope? get _scope => examScopeOf(ref);
+
+  /// Nom de la classe ouverte (fiche) — traduit en piste EN.
+  String get _openClassName {
+    for (final Map<String, dynamic> c in _classes) {
+      if ('${c['id']}' == _classId) {
+        return classNameForScope(c, isEN: _scope?.isEN ?? false);
+      }
+    }
+    return 'Classe';
+  }
+
+  /// ÉTAPE 1 — Trimestres (miroir web retakes/page.tsx).
+  Widget _buildRetakePeriodStep() {
+    final Map<String, String> L = examLabels(_scope?.language);
+    if (_periods.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: <Widget>[
+          EmptyState(
+            message: '${L['noPeriodsConfigured']} — ${L['noPeriodsHint']}',
+            icon: Icons.event_busy,
+          ),
+        ],
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: <Widget>[
+          SectionHeader(title: L['periodsTitle']!),
+          Text(
+            'Sélectionnez un trimestre. Les élèves marqués ABSENT/MALADE en '
+            'session normale passent ici leur rattrapage.',
+            style: const TextStyle(fontSize: 11, color: HelmPalette.graphite500),
+          ),
+          const SizedBox(height: 10),
+          for (int i = 0; i < _periods.length; i++)
+            GradingPeriodCard(
+              period: _periods[i],
+              index: i + 1,
+              isEN: _scope?.isEN ?? false,
+              sessions: _evaluations
+                  .where((ExamEvaluation e) =>
+                      e.periodId == _periods[i].id &&
+                      e.status != 'CANCELLED')
+                  .length,
+              classes: _evaluations
+                  .where((ExamEvaluation e) =>
+                      e.periodId == _periods[i].id &&
+                      e.status != 'CANCELLED' &&
+                      e.classId != null)
+                  .map((ExamEvaluation e) => e.classId!)
+                  .toSet()
+                  .length,
+              periodName: translatePeriodName(_periods[i].name, _scope?.language),
+              onOpen: () => setState(() {
+                _periodId = _periods[i].id;
+                _selectedEval = null;
+                _sheet = null;
+                _sheetError = null;
+                _navStep = 'classes';
+              }),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// ÉTAPE 2 — Classes du trimestre (miroir web retakes/page.tsx) :
+  /// « Seuls les élèves marqués ABSENT/MALADE en session normale apparaissent ».
+  Widget _buildRetakeClassStep() {
+    final Map<String, String> L = examLabels(_scope?.language);
+    final ExamPeriod period =
+        _periods.firstWhere((ExamPeriod p) => p.id == _periodId,
+            orElse: () => _periods.first);
+    final String periodName = translatePeriodName(period.name, _scope?.language);
+    return Column(
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+          child: Row(
+            children: <Widget>[
+              MiniActionButton(
+                label: L['backToPeriods'] ?? 'Retour aux trimestres',
+                icon: Icons.arrow_back,
+                onPressed: () => setState(() => _navStep = 'periods'),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Rattrapage — $periodName',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: HelmPalette.navy900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _load,
+            child: _classes.isEmpty
+                ? ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                    children: const <Widget>[
+                      EmptyState(
+                        message: 'Aucune classe dans ce niveau.',
+                        icon: Icons.school_outlined,
+                      ),
+                    ],
+                  )
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                    children: <Widget>[
+                      for (final Map<String, dynamic> cls in _classes)
+                        GradingClassCard(
+                          className: classNameForScope(cls, isEN: _scope?.isEN ?? false),
+                          studentCount: _classStudentCount(cls),
+                          sessions: _evaluations
+                              .where((ExamEvaluation e) =>
+                                  e.classId == '${cls['id']}' &&
+                                  e.periodId == _periodId &&
+                                  e.status != 'CANCELLED')
+                              .length,
+                          onOpen: () => setState(() {
+                            _classId = '${cls['id']}';
+                            _selectedEval = null;
+                            _sheet = null;
+                            _sheetError = null;
+                            _navStep = 'sheet';
+                          }),
+                        ),
+                    ],
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  int _classStudentCount(Map<String, dynamic> cls) {
+    final dynamic sc = cls['studentCount'] ?? cls['_count'];
+    if (sc is num) return sc.toInt();
+    if (sc is Map) return ((sc['students'] ?? sc['studentCount'] ?? 0) as num).toInt();
+    return 0;
+  }
   ExamEvaluation? _selectedEval;
 
   RetakeSheetData? _sheet;
@@ -72,6 +231,14 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
   @override
   void initState() {
     super.initState();
+    ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
+      if (prev.scope?.levelId != next.scope?.levelId) {
+        _classId = null;
+        _periodId = null;
+        _navStep = 'periods';
+        _load();
+      }
+    });
     _load();
   }
 
@@ -148,6 +315,11 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
   bool get _canEdit => !_validated || _adminEdit;
 
   Future<void> _load() async {
+    final ExamScope? scope = examScopeOf(ref);
+    if (scope == null || scope.levelId.isEmpty) {
+      setState(() => _loading = false);
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -168,13 +340,28 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
         // Toutes les évaluations NON annulées : le rattrapage concerne surtout
         // les sessions saisies/verrouillées (SUBMITTED/VALIDATED/LOCKED) mais
         // aussi les fiches en cours (OPEN_FOR_GRADING, DRAFT avec absences).
+        // ⭐ SCOPÉ niveau + piste — plus aucun mélange FR/EN.
         _repo!.evaluations(year,
-            status: 'OPEN_FOR_GRADING,SUBMITTED,PLANNED,DRAFT,VALIDATED,LOCKED'),
+            status: 'OPEN_FOR_GRADING,SUBMITTED,PLANNED,DRAFT,VALIDATED,LOCKED',
+            schoolLevelId: scope.levelId, language: scope.language),
       ]);
       if (!mounted) return;
+      // ⭐ Isolation stricte niveau + piste (miroir filterClassesForLevel web).
+      final List<Map<String, dynamic>> levelClasses = filterClassesForLevel(
+        res[0] as List<Map<String, dynamic>>,
+        scope.levelId,
+        scope.language,
+      );
+      sortClassesPedagogically(levelClasses, isEN: scope.isEN);
+      final List<ExamPeriod> sortedPeriods = (res[1] as List<ExamPeriod>).toList()
+        ..sort((ExamPeriod a, ExamPeriod b) {
+          final int cmp = a.periodOrder - b.periodOrder;
+          if (cmp != 0) return cmp;
+          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        });
       setState(() {
-        _classes = res[0] as List<Map<String, dynamic>>;
-        _periods = res[1] as List<ExamPeriod>;
+        _classes = levelClasses;
+        _periods = sortedPeriods;
         _evaluations = res[2] as List<ExamEvaluation>;
         if (_classId == null && _classes.isNotEmpty) _classId = '${_classes.first['id']}';
         if (_periodId == null && _periods.isNotEmpty) _periodId = _periods.first.id;
@@ -542,7 +729,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
+    if (_loading && _navStep == 'periods') {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: const <Widget>[
@@ -552,11 +739,19 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
         ],
       );
     }
-    if (_error != null && _classes.isEmpty) {
+    if (_error != null && _classes.isEmpty && _navStep == 'periods') {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: <Widget>[ErrorPanel(message: _error!, onRetry: _load)],
       );
+    }
+
+    // ⭐ NAVIGATION PAR ÉTAPES (miroir web retakes/page.tsx).
+    if (_navStep == 'periods') {
+      return _buildRetakePeriodStep();
+    }
+    if (_navStep == 'classes') {
+      return _buildRetakeClassStep();
     }
 
     final List<ExamEvaluation> selectable = _evalsForSelection;
@@ -564,42 +759,33 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
 
     return Column(
       children: <Widget>[
-        // ── Sélecteurs (classe / période / évaluation) — miroir saisie normale ──
+        // ── Fil d'Ariane : retour aux classes (MÊME trimestre) ──
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
             children: <Widget>[
-              FilterRow(
-                label: 'Classe',
-                options: _classes,
-                selectedId: _classId,
-                idOf: (dynamic c) => '${(c as Map<String, dynamic>)['id']}',
-                labelOf: (dynamic c) => '${(c as Map<String, dynamic>)['name'] ?? 'Classe'}',
-                onSelect: (String id) {
-                  setState(() {
-                    _classId = id;
-                    _selectedEval = null;
-                    _sheet = null;
-                    _sheetError = null;
-                  });
-                },
+              MiniActionButton(
+                label: 'Retour aux classes',
+                icon: Icons.arrow_back,
+                onPressed: () => setState(() {
+                  _navStep = 'classes';
+                  _selectedEval = null;
+                  _sheet = null;
+                  _sheetError = null;
+                  _disposeCtrls();
+                }),
               ),
-              const SizedBox(height: 8),
-              FilterRow(
-                label: 'Période',
-                options: _periods,
-                selectedId: _periodId,
-                idOf: (dynamic p) => (p as ExamPeriod).id,
-                labelOf: (dynamic p) => (p as ExamPeriod).name,
-                onSelect: (String id) {
-                  setState(() {
-                    _periodId = id;
-                    _selectedEval = null;
-                    _sheet = null;
-                    _sheetError = null;
-                  });
-                },
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _openClassName,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: HelmPalette.navy900,
+                  ),
+                ),
               ),
             ],
           ),

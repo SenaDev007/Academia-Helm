@@ -6,38 +6,102 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
+import 'exams_scope.dart';
 import 'exams_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Module Examens — Onglet « Évaluations » (vue PAR CLASSE).
+// Module Examens — Onglet « Évaluations ».
+// Réplique 1:1 de la page web /app/exams/evaluations (hiérarchie 2026-11-18) :
 //
-// Miroir du pattern web 2026-11-17 : grille de CARTES PAR CLASSE (une carte =
-// une classe avec ses informations — matières affectées, évaluations de la
-// période sélectionnée, statuts) → au tap, on entre DANS la classe et on voit
-// SES évaluations programmées avec leurs actions
-// (Ouvrir la saisie / Valider / Annuler).
-// Données réelles :
-//   • GET /institutional-exams/evaluations
-//   • GET /all-classes
-//   • GET /settings/academic-years/:id/periods
-//   • GET /pedagogy/class-subjects (matières × classes)
-//   • GET /institutional-exams/config/evaluation-types
+//   ÉTAPE 1 — grille des TRIMESTRES (PeriodCardGrid web) :
+//     une carte par trimestre (tri periodOrder) : numéro, nom, dates,
+//     badge « En cours » / « Clôturé », X évaluations / Y classes concernées.
+//   ÉTAPE 2 — grille des CLASSES du trimestre sélectionné (ClassCardGrid web) :
+//     une carte par classe : avatar 2 lettres, effectif, matières affectées
+//     (Pédagogie), badge « Z sessions », types programmés (chips complets).
+//   ÉTAPE 3 — DÉTAIL de la classe (ClassDetailHeader + EvaluationProgramCard web) :
+//     sessions regroupées par (classe × type × période × dates) : statut
+//     agrégé (Complétée / En cours / En attente / Partiellement annulée /
+//     Annulée), dates, matières à composer, barème + coefficient, actions
+//     du cycle de vie (Ouvrir / Soumettre / Valider / Modifier / Annuler).
+//
+// ⭐ ISOLATION STRICTE (exigence promoteur) : toutes les requêtes portent
+//    schoolLevelId + language (piste déduite du niveau à l'ÉTAPE 1 du module)
+//    et les classes sont filtrées côté client (filterClassesForLevel — miroir
+//    exact du web). Maternelle → QUE maternelle ; Nursery → QUE nursery.
 // ═══════════════════════════════════════════════════════════════════════════
 
-final DateFormat _kDate = DateFormat('dd/MM/yyyy');
+final DateFormat _fmtDay = DateFormat('d MMM yyyy', 'fr');
 
-String _fmtDate(String? iso) {
-  if (iso == null || iso.isEmpty) return '';
-  final DateTime? d = DateTime.tryParse(iso);
-  return d == null ? '' : _kDate.format(d);
-}
+/// Session d'évaluation regroupée — miroir GroupedEvaluation web
+/// (classe × type × période × startDate × endDate).
+class _EvalGroup {
+  final String key;
+  final String classId;
+  final String className;
+  final String evaluationTypeId;
+  final String evaluationTypeName;
+  final String? evaluationTypeCode;
+  final String? evaluationTypeLabel;
+  final String periodId;
+  final String periodName;
+  final String? startDate;
+  final String? endDate;
+  final List<({String id, String name})> subjects;
+  final List<ExamEvaluation> evaluations;
+  final ExamEvaluation firstEvaluation;
+  final ExamEvaluation? firstActiveEvaluation;
 
-class _ClassInfo {
-  final String id;
-  final String name;
-  final int subjectsCount;
+  const _EvalGroup({
+    required this.key,
+    required this.classId,
+    required this.className,
+    required this.evaluationTypeId,
+    required this.evaluationTypeName,
+    this.evaluationTypeCode,
+    this.evaluationTypeLabel,
+    required this.periodId,
+    required this.periodName,
+    this.startDate,
+    this.endDate,
+    required this.subjects,
+    required this.evaluations,
+    required this.firstEvaluation,
+    this.firstActiveEvaluation,
+  });
 
-  const _ClassInfo({required this.id, required this.name, required this.subjectsCount});
+  /// Statut agrégé — miroir EvaluationProgramCard web (CANCELLED ignorés dans
+  /// l'agrégation : un mixte [VALIDATED + CANCELLED] = « Complétée »).
+  ({String label, Color bg, Color fg}) get headerStatus {
+    final List<String> activeStatuses = evaluations
+        .map((ExamEvaluation e) => e.status)
+        .where((String s) => s != 'CANCELLED')
+        .toList();
+    final bool allCancelled = activeStatuses.isEmpty && evaluations.isNotEmpty;
+    final bool allValidated = activeStatuses.isNotEmpty &&
+        activeStatuses.every((String s) => s == 'VALIDATED' || s == 'LOCKED');
+    final bool anyCancelled = activeStatuses.isNotEmpty &&
+        evaluations.any((ExamEvaluation e) => e.status == 'CANCELLED');
+    final bool allPlanned =
+        activeStatuses.isNotEmpty && activeStatuses.every((String s) => s == 'PLANNED');
+    if (allCancelled) {
+      return (label: 'Annulée', bg: const Color(0xFFFEE2E2), fg: const Color(0xFFB91C1C));
+    }
+    if (allValidated) {
+      return (label: 'Complétée', bg: const Color(0xFFDCFCE7), fg: const Color(0xFF15803D));
+    }
+    if (anyCancelled) {
+      return (label: 'Partiellement annulée', bg: const Color(0xFFFFEDD5), fg: const Color(0xFFC2410C));
+    }
+    if (allPlanned) {
+      return (label: 'En attente', bg: const Color(0xFFDBEAFE), fg: HelmPalette.navy800);
+    }
+    return (label: 'En cours', bg: const Color(0xFFFEF3C7), fg: const Color(0xFFB45309));
+  }
+
+  /// Barème/coef de la 1ère évaluation active.
+  num get maxScore => firstEvaluation.maxScore;
+  num get coefficient => firstEvaluation.coefficient;
 }
 
 class ExamsEvaluationsTab extends ConsumerStatefulWidget {
@@ -56,19 +120,36 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
   List<ExamEvaluation> _evaluations = const <ExamEvaluation>[];
   List<Map<String, dynamic>> _classes = const <Map<String, dynamic>>[];
   List<ExamPeriod> _periods = const <ExamPeriod>[];
-  Map<String, int> _subjectsByClass = const <String, int>{};
+  List<ClassSubject> _classSubjects = const <ClassSubject>[];
 
+  // ⭐ HIÉRARCHIE web — TRIMESTRE → CLASSE → ÉVALUATIONS :
+  //   null = grille des TRIMESTRES (étape 1) ; un id = grille des classes.
   String? _selectedPeriodId;
   /// Classe ouverte (vue détail) — null = grille des classes.
   String? _openClassId;
 
+  ExamScope? get _scope => examScopeOf(ref);
+  bool get _isEN => _scope?.isEN ?? false;
+
   @override
   void initState() {
     super.initState();
+    ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
+      if (prev.scope?.levelId != next.scope?.levelId) {
+        _openClassId = null;
+        _selectedPeriodId = null;
+        _load();
+      }
+    });
     _load();
   }
 
   Future<void> _load() async {
+    final ExamScope? scope = _scope;
+    if (scope == null || scope.levelId.isEmpty) {
+      setState(() => _loading = false);
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -83,34 +164,45 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
         return;
       }
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
+
+      // ⭐ TOUTES les requêtes en parallèle + SCOPÉES (miroir Promise.all web) :
+      // évaluations et classes du niveau + piste uniquement.
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
-        _repo!.evaluations(year),
+        _repo!.evaluations(year, schoolLevelId: scope.levelId, language: scope.language),
         _repo!.classes(year),
         _repo!.periods(year),
         _repo!.classSubjects(year),
       ]);
       if (!mounted) return;
       final List<ExamEvaluation> evals = res[0] as List<ExamEvaluation>;
-      final List<Map<String, dynamic>> classes = res[1] as List<Map<String, dynamic>>;
+      final List<Map<String, dynamic>> allClasses = res[1] as List<Map<String, dynamic>>;
       final List<ExamPeriod> periods = res[2] as List<ExamPeriod>;
       final List<ClassSubject> cs = res[3] as List<ClassSubject>;
 
-      final Map<String, int> subjByClass = <String, int>{};
-      for (final ClassSubject s in cs) {
-        if (s.classId.isEmpty) continue;
-        subjByClass[s.classId] = (subjByClass[s.classId] ?? 0) + 1;
-      }
+      // ⭐ Isolation stricte niveau + piste (miroir filterClassesForLevel web)
+      //    puis tri pédagogique (Maternelle → Primaire → Secondaire).
+      final List<Map<String, dynamic>> levelClasses = filterClassesForLevel(
+        allClasses,
+        scope.levelId,
+        scope.language,
+      );
+      sortClassesPedagogically(levelClasses, isEN: scope.isEN);
+
+      // Périodes triées par periodOrder (miroir PeriodCardGrid web).
+      final List<ExamPeriod> sortedPeriods = periods.toList()
+        ..sort((ExamPeriod a, ExamPeriod b) {
+          final int cmp = a.periodOrder - b.periodOrder;
+          if (cmp != 0) return cmp;
+          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        });
 
       setState(() {
         _evaluations = evals;
-        _classes = classes;
-        _periods = periods;
-        _subjectsByClass = subjByClass;
-        if (_selectedPeriodId == null && periods.isNotEmpty) {
-          _selectedPeriodId = periods.first.id;
-        }
+        _classes = levelClasses;
+        _periods = sortedPeriods;
+        _classSubjects = cs;
         _loading = false;
-        if (evals.isEmpty && classes.isEmpty) {
+        if (evals.isEmpty && levelClasses.isEmpty) {
           _error = 'Impossible de charger les évaluations — vérifiez la connexion puis réessayez.';
         }
       });
@@ -124,11 +216,142 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
     }
   }
 
+  // ─── Données dérivées (miroir buildEvaluationGroups / stats web) ───────────
+
   List<ExamEvaluation> _evalsFor(String? classId) => _evaluations
       .where((ExamEvaluation e) =>
           e.classId == classId &&
           (_selectedPeriodId == null || e.periodId == _selectedPeriodId))
       .toList();
+
+  List<ClassSubject> _subjectsForClass(String? classId) => _classSubjects
+      .where((ClassSubject s) => s.classId == classId)
+      .where((ClassSubject s) {
+        // Piste linguistique : classe EN → matières EN uniquement.
+        final bool enClass = _isEN;
+        final String? lang = s.language?.toUpperCase();
+        if (enClass) return lang == 'EN';
+        return lang == null || lang.isEmpty || lang == 'FR';
+      })
+      .toList();
+
+  /// Sessions regroupées d'une classe (miroir buildEvaluationGroups).
+  List<_EvalGroup> _groupsFor(String? classId) {
+    final List<ExamEvaluation> evs = _evalsFor(classId);
+    final Map<String, _EvalGroup> map = <String, _EvalGroup>{};
+    for (final ExamEvaluation ev in evs) {
+      final String cid = ev.classId ?? '_no_class';
+      final String typeId = ev.evaluationTypeId ?? '_no_type';
+      final String periodId = ev.periodId ?? '_no_period';
+      final String sd = ev.startDate ?? ev.evaluationDate;
+      final String ed = ev.endDate ?? ev.startDate ?? ev.evaluationDate;
+      final String key = '$cid|$typeId|$periodId|$sd|$ed';
+      _EvalGroup? g = map[key];
+      if (g == null) {
+        g = _EvalGroup(
+          key: key,
+          classId: cid,
+          className: ev.className ?? translateClassName('Classe'),
+          evaluationTypeId: typeId,
+          evaluationTypeName: ev.evaluationTypeName ?? 'Évaluation',
+          evaluationTypeCode: ev.evaluationTypeCode,
+          periodId: periodId,
+          periodName: ev.periodName ?? '',
+          startDate: ev.startDate,
+          endDate: ev.endDate,
+          subjects: <({String id, String name})>[],  // mutable (miroir web subjects.push)
+          evaluations: <ExamEvaluation>[],
+          firstEvaluation: ev,
+        );
+        map[key] = g;
+      }
+      g.evaluations.add(ev);
+      // 1ère évaluation NON annulée (badge principal — miroir web).
+      if (ev.status != 'CANCELLED' && g.firstActiveEvaluation == null) {
+        g.firstActiveEvaluation = ev;
+      }
+      // Matières listées = session COURANTE uniquement (annulées exclues).
+      if (ev.status != 'CANCELLED' && ev.subjectId != null) {
+        final bool exists =
+            g.subjects.any((({String id, String name}) s) => s.id == ev.subjectId);
+        if (!exists) {
+          g.subjects.add((id: ev.subjectId!, name: ev.subjectName ?? 'Matière'));
+        }
+      }
+    }
+    final List<_EvalGroup> out = map.values.toList()
+      ..sort((_EvalGroup a, _EvalGroup b) {
+        final int c = classOrderIndex(a.className) - classOrderIndex(b.className);
+        if (c != 0) return c;
+        final DateTime da = DateTime.tryParse(a.startDate ?? '') ?? DateTime(2000);
+        final DateTime db = DateTime.tryParse(b.startDate ?? '') ?? DateTime(2000);
+        return da.compareTo(db);
+      });
+    // Libellé enrichi : nom du type + mois dérivé (miroir enrichedEvalLabel).
+    return out.map((_EvalGroup g) {
+      final String month = _monthLabelOfGroup(g);
+      return _EvalGroup(
+        key: g.key,
+        classId: g.classId,
+        className: g.className,
+        evaluationTypeId: g.evaluationTypeId,
+        evaluationTypeName: g.evaluationTypeName,
+        evaluationTypeCode: g.evaluationTypeCode,
+        evaluationTypeLabel: evalTypeFullName(g.evaluationTypeCode, g.evaluationTypeName) +
+            (month.isEmpty ? '' : ' – $month'),
+        periodId: g.periodId,
+        periodName: g.periodName,
+        startDate: g.startDate,
+        endDate: g.endDate,
+        subjects: g.subjects,
+        evaluations: g.evaluations,
+        firstEvaluation: g.firstEvaluation,
+        firstActiveEvaluation: g.firstActiveEvaluation,
+      );
+    }).toList();
+  }
+
+  String _monthLabelOfGroup(_EvalGroup g) {
+    final DateTime? d = DateTime.tryParse(g.startDate ?? '');
+    if (d == null) return '';
+    const List<String> monthsFR = <String>[
+      'janvier', 'février', 'mars', 'avril', 'mai', 'juin',
+      'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre',
+    ];
+    const List<String> monthsEN = <String>[
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+    return _isEN
+        ? '${monthsEN[d.month - 1]} ${d.year}'
+        : 'mois d\u2019${monthsFR[d.month - 1]} ${d.year}';
+  }
+
+  /// Types programmés d'une classe pour le trimestre (chips des cartes classe).
+  List<({String id, String name})> _typesForClass(String classId) {
+    final Map<String, ({String id, String name})> types = <String, ({String id, String name})>{};
+    for (final _EvalGroup g in _groupsFor(classId)) {
+      types[g.evaluationTypeId] = (
+        id: g.evaluationTypeId,
+        name: evalTypeFullName(g.evaluationTypeCode, g.evaluationTypeName),
+      );
+    }
+    return types.values.toList();
+  }
+
+  /// Stats par trimestre : X évaluations / Y classes concernées.
+  ({int evals, int classes}) _periodStats(String periodId) {
+    final Set<String> classIds = <String>{};
+    int count = 0;
+    for (final ExamEvaluation e in _evaluations) {
+      if (e.periodId != periodId) continue;
+      count++;
+      if (e.classId != null) classIds.add(e.classId!);
+    }
+    return (evals: count, classes: classIds.length);
+  }
+
+  // ─── Build ────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
@@ -149,29 +372,32 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
       );
     }
 
+    final Map<String, String> L = examLabels(_scope?.language);
     final bool isDetail = _openClassId != null;
     return Column(
       children: <Widget>[
-        // ── Filtre période + bouton créer (comme le web) ──
+        // ── Barre d'outils : retour (étapes 2/3) + bouton Nouvelle (web) ──
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
           child: Row(
             children: <Widget>[
-              Expanded(
-                child: FilterRow(
-                  label: 'Période',
-                  options: _periods,
-                  selectedId: _selectedPeriodId,
-                  idOf: (dynamic p) => (p as ExamPeriod).id,
-                  labelOf: (dynamic p) => (p as ExamPeriod).name,
-                  onSelect: (String id) => setState(() {
-                    _selectedPeriodId = id;
+              if (isDetail || _selectedPeriodId != null)
+                MiniActionButton(
+                  label: isDetail
+                      ? (L['backToClasses'] ?? 'Toutes les classes')
+                      : (L['backToPeriods'] ?? 'Retour aux trimestres'),
+                  icon: Icons.arrow_back,
+                  onPressed: () => setState(() {
+                    if (isDetail) {
+                      _openClassId = null;
+                    } else {
+                      _selectedPeriodId = null;
+                    }
                   }),
                 ),
-              ),
-              const SizedBox(width: 10),
+              const Spacer(),
               MiniActionButton(
-                label: 'Nouvelle',
+                label: L['newEvaluation'] ?? 'Nouvelle évaluation',
                 icon: Icons.add,
                 filled: true,
                 onPressed: _openCreateSheet,
@@ -182,21 +408,25 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
         const SizedBox(height: 8),
 
         Expanded(
-          child: isDetail ? _buildClassDetail() : _buildClassGrid(),
+          child: isDetail
+              ? _buildClassDetail()
+              : (_selectedPeriodId == null ? _buildPeriodGrid() : _buildClassGrid()),
         ),
       ],
     );
   }
 
-  // ─── Vue 1 : grille des classes (cartes) ────────────────────────────────────
-  Widget _buildClassGrid() {
-    if (_classes.isEmpty) {
+  // ─── ÉTAPE 1 : grille des TRIMESTRES (PeriodCardGrid web) ──────────────────
+  Widget _buildPeriodGrid() {
+    final Map<String, String> L = examLabels(_scope?.language);
+    if (_periods.isEmpty) {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        children: const <Widget>[
+        children: <Widget>[
           EmptyState(
-            message: 'Aucune classe pour cette année — créez vos classes dans Organisation Pédagogique.',
-            icon: Icons.school_outlined,
+            message:
+                '${L['noPeriodsConfigured']} — ${L['noPeriodsHint']}',
+            icon: Icons.event_busy,
           ),
         ],
       );
@@ -206,134 +436,235 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: <Widget>[
-          SectionHeader(
-            title: 'Évaluations par classe',
-            trailing: Text(
-              '${_classes.length} classe(s)',
-              style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
-            ),
+          SectionHeader(title: L['periodsTitle']!),
+          Text(
+            L['periodsSubtitle']!,
+            style: const TextStyle(fontSize: 11, color: HelmPalette.graphite500),
           ),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 1.15,
-            ),
-            itemCount: _classes.length,
-            itemBuilder: (BuildContext context, int i) {
-              final Map<String, dynamic> cls = _classes[i];
-              final String classId = '${cls['id']}';
-              final String name = '${cls['name'] ?? 'Classe'}';
-              final List<ExamEvaluation> evs = _evalsFor(classId);
-              final int subjects = _subjectsByClass[classId] ?? 0;
-              return _ClassCard(
-                name: name,
-                subjectsCount: subjects,
-                evaluations: evs,
-                onTap: () => setState(() => _openClassId = classId),
-              );
-            },
-          ),
+          const SizedBox(height: 10),
+          ..._periods.map((ExamPeriod p) => _PeriodCard(
+                period: p,
+                index: _periods.indexOf(p) + 1,
+                isEN: _isEN,
+                stats: _periodStats(p.id),
+                periodName: translatePeriodName(p.name, _scope?.language),
+                onOpen: () => setState(() => _selectedPeriodId = p.id),
+              )),
         ],
       ),
     );
   }
 
-  // ─── Vue 2 : détail d'une classe (ses évaluations programmées) ──────────────
+  // ─── ÉTAPE 2 : grille des CLASSES du trimestre (ClassCardGrid web) ─────────
+  Widget _buildClassGrid() {
+    final Map<String, String> L = examLabels(_scope?.language);
+    if (_classes.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: <Widget>[
+          EmptyState(
+            message: L['noClassesInPeriod']!,
+            icon: Icons.school_outlined,
+          ),
+        ],
+      );
+    }
+    final ExamPeriod period =
+        _periods.firstWhere((ExamPeriod p) => p.id == _selectedPeriodId,
+            orElse: () => _periods.first);
+    final String periodName = translatePeriodName(period.name, _scope?.language);
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  L['byClassTitle']!,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w900,
+                    color: HelmPalette.navy900,
+                  ),
+                ),
+              ),
+              Text(
+                '${L['typesForTerm']} · $periodName',
+                style: const TextStyle(fontSize: 10.5, color: HelmPalette.graphite500),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            L['byClassSubtitle']!,
+            style: const TextStyle(fontSize: 10.5, color: HelmPalette.graphite500),
+          ),
+          const SizedBox(height: 10),
+          ..._classes.map((Map<String, dynamic> cls) {
+            final String classId = '${cls['id']}';
+            final List<_EvalGroup> groups = _groupsFor(classId);
+            final List<ClassSubject> subjects = _subjectsForClass(classId);
+            return _ClassCardWeb(
+              className: classNameForScope(cls, isEN: _isEN),
+              studentCount: _studentCountOf(cls),
+              subjectsCount: subjects.length,
+              sessionsCount: groups.length,
+              types: _typesForClass(classId),
+              hasSubjects: subjects.isNotEmpty,
+              isEN: _isEN,
+              labels: L,
+              onTap: () => setState(() => _openClassId = classId),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  int _studentCountOf(Map<String, dynamic> cls) {
+    final dynamic sc = cls['studentCount'] ?? cls['_count'];
+    if (sc is num) return sc.toInt();
+    if (sc is Map) return ((sc['students'] ?? sc['studentCount'] ?? 0) as num).toInt();
+    return 0;
+  }
+
+  // ─── ÉTAPE 3 : détail d'une classe (ClassDetailHeader + cartes groupées) ──
   Widget _buildClassDetail() {
+    final Map<String, String> L = examLabels(_scope?.language);
     final Map<String, dynamic> cls =
         _classes.firstWhere((Map<String, dynamic> c) => '${c['id']}' == _openClassId,
             orElse: () => <String, dynamic>{'id': _openClassId, 'name': 'Classe'});
-    final String className = '${cls['name'] ?? 'Classe'}';
-    final List<ExamEvaluation> evs = _evalsFor(_openClassId);
+    final String className = classNameForScope(cls, isEN: _isEN);
+    final List<_EvalGroup> groups = _groupsFor(_openClassId);
+    final List<ClassSubject> subjects = _subjectsForClass(_openClassId);
+    final List<({String id, String name})> types = _typesForClass(_openClassId ?? '');
+    ExamPeriod? period;
+    for (final ExamPeriod p in _periods) {
+      if (p.id == _selectedPeriodId) {
+        period = p;
+        break;
+      }
+    }
+    final String periodName =
+        period != null ? translatePeriodName(period.name, _scope?.language) : '';
 
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: <Widget>[
-          // Bandeau classe + retour
-          HelmCard(
-            padding: const EdgeInsets.all(14),
-            child: Row(
+          // ── En-tête détail (ClassDetailHeader web) ──
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: HelmPalette.borderLight),
+              boxShadow: HelmPalette.cardShadow,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Material(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
-                    onTap: () => setState(() => _openClassId = null),
-                    borderRadius: BorderRadius.circular(10),
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: HelmPalette.borderLight),
-                      ),
-                      child: const Icon(Icons.arrow_back, size: 16, color: HelmPalette.navySite),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: <Color>[Color(0xFFEFF6FF), Color(0xFFEEF2FF)],
                     ),
+                    borderRadius: BorderRadius.vertical(top: Radius.circular(15)),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Row(
                     children: <Widget>[
-                      Text(
-                        className,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w800,
-                          color: HelmPalette.navy900,
+                      _ClassAvatar(name: className, size: 42),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              className,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w900,
+                                color: HelmPalette.navy900,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${_studentCountOf(cls)} ${L['studentsLabel']} · '
+                              '${subjects.length} ${L['subjectsAssigned']} · '
+                              '${groups.length} ${L['classDetailSessions']}',
+                              style: const TextStyle(
+                                  fontSize: 10.5, color: Color(0xFF64748B)),
+                            ),
+                          ],
                         ),
-                      ),
-                      Text(
-                        '${_subjectsByClass[_openClassId] ?? 0} matière(s) affectée(s) · ${evs.length} évaluation(s) programmée(s)',
-                        style: const TextStyle(fontSize: 10.5, color: HelmPalette.graphite500),
                       ),
                     ],
                   ),
                 ),
+                if (types.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: types
+                          .map((({String id, String name}) t) => _SubjectChip(label: t.name))
+                          .toList(),
+                    ),
+                  ),
               ],
             ),
           ),
           const SizedBox(height: 12),
-          SectionHeader(title: 'Évaluations programmées'),
-          if (evs.isEmpty)
-            const EmptyState(
-              message:
-                  'Aucune évaluation programmée pour cette période dans cette classe — utilisez « Nouvelle » pour en créer une.',
+          SectionHeader(
+            title:
+                '${L['typesForTerm']}${periodName.isEmpty ? '' : ' · $periodName'}',
+          ),
+          if (groups.isEmpty)
+            EmptyState(
+              message: subjects.isEmpty
+                  ? (L['configureSubjectsFirst']!)
+                  : (L['noSessionsForTerm']!),
               icon: Icons.event_busy,
             )
           else
-            ...evs.map((ExamEvaluation e) => _EvaluationCard(
-                  ev: e,
-                  onAction: (String action) => _handleAction(e, action),
+            ...groups.map((group) => _EvaluationProgramCard(
+                  group: group,
+                  isMaternelle: _scope?.isMaternelle ?? false,
+                  isEN: _isEN,
+                  onAction: (String action) => _handleAction(group, action),
                 )),
         ],
       ),
     );
   }
 
-  // ─── Actions du cycle de vie ────────────────────────────────────────────────
-  Future<void> _handleAction(ExamEvaluation ev, String action) async {
+  // ─── Actions du cycle de vie (sur le GROUPE, comme le web) ─────────────────
+  Future<void> _handleAction(_EvalGroup group, String action) async {
     final ExamsRepository repo =
         _repo ?? ExamsRepository(ref.read(apiClientProvider).dio);
     bool ok = false;
     String msg = '';
+    final List<ExamEvaluation> targets = group.evaluations
+        .where((ExamEvaluation e) => e.status != 'CANCELLED')
+        .toList();
     if (action == 'open') {
-      ok = await repo.openEvaluation(ev.id);
+      ok = await _applyAll(repo.openEvaluation, targets);
       msg = ok ? 'Saisie des notes ouverte.' : 'Ouverture impossible.';
+    } else if (action == 'submit') {
+      ok = await _applyAll(repo.submitEvaluation, targets);
+      msg = ok ? 'Évaluation soumise au directeur.' : 'Soumission impossible.';
     } else if (action == 'validate') {
-      ok = await repo.validateEvaluation(ev.id);
-      msg = ok ? 'Évaluation validée — notes visibles au registre et aux bulletins.' : 'Validation impossible.';
+      ok = await _applyAll(repo.validateEvaluation, targets);
+      msg = ok ? 'Évaluation validée — notes verrouillées au registre et aux bulletins.' : 'Validation impossible.';
     } else if (action == 'cancel') {
       final String? reason = await _promptReason();
       if (reason == null) return;
-      ok = await repo.cancelEvaluation(ev.id, reason);
+      ok = await _applyAllReason(repo.cancelEvaluation, targets, reason);
       msg = ok ? 'Évaluation annulée.' : 'Annulation impossible.';
     }
     if (!mounted) return;
@@ -345,6 +676,26 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
       ),
     );
     if (ok) await _load();
+  }
+
+  Future<bool> _applyAll(
+      Future<bool> Function(String id) fn, List<ExamEvaluation> targets) async {
+    for (final ExamEvaluation ev in targets) {
+      final bool ok = await fn(ev.id);
+      if (!ok) return false;
+    }
+    return true;
+  }
+
+  Future<bool> _applyAllReason(
+      Future<bool> Function(String id, String reason) fn,
+      List<ExamEvaluation> targets,
+      String reason) async {
+    for (final ExamEvaluation ev in targets) {
+      final bool ok = await fn(ev.id, reason);
+      if (!ok) return false;
+    }
+    return true;
   }
 
   Future<String?> _promptReason() async {
@@ -403,6 +754,7 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
         subjects: subjects,
         defaultClassId: _openClassId,
         defaultPeriodId: _selectedPeriodId,
+        isEN: _isEN,
         onCreated: _load,
       ),
     );
@@ -410,89 +762,195 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Carte classe — une carte = une classe avec ses informations (comme le web).
+// AVATAR de classe — 2 premières lettres, fond bleu (miroir web).
 // ─────────────────────────────────────────────────────────────────────────────
-class _ClassCard extends StatelessWidget {
-  const _ClassCard({
-    required this.name,
-    required this.subjectsCount,
-    required this.evaluations,
-    required this.onTap,
-  });
+class _ClassAvatar extends StatelessWidget {
+  const _ClassAvatar({required this.name, this.size = 40});
 
   final String name;
-  final int subjectsCount;
-  final List<ExamEvaluation> evaluations;
-  final VoidCallback onTap;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
-    final Map<String, int> byStatus = <String, int>{};
-    for (final ExamEvaluation e in evaluations) {
-      byStatus[e.status] = (byStatus[e.status] ?? 0) + 1;
-    }
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        onTap: onTap,
+    final String initials = name.length >= 2
+        ? name.substring(0, 2).toUpperCase()
+        : name.toUpperCase();
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: const Color(0xFF2563EB),
+        borderRadius: BorderRadius.circular(size * 0.3),
+      ),
+      child: Text(
+        initials,
+        style: TextStyle(
+          fontSize: size * 0.34,
+          fontWeight: FontWeight.w900,
+          color: Colors.white,
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Chip matière / type — pastille bleu clair (miroir span web).
+// ─────────────────────────────────────────────────────────────────────────────
+class _SubjectChip extends StatelessWidget {
+  const _SubjectChip({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF6FF),
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: const Color(0xFFBFDBFE)),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          color: Color(0xFF1D4ED8),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ÉTAPE 1 — Carte TRIMESTRE (miroir PeriodCardGrid web).
+// ─────────────────────────────────────────────────────────────────────────────
+class _PeriodCard extends StatelessWidget {
+  const _PeriodCard({
+    required this.period,
+    required this.index,
+    required this.isEN,
+    required this.stats,
+    required this.periodName,
+    required this.onOpen,
+  });
+
+  final ExamPeriod period;
+  final int index;
+  final bool isEN;
+  final ({int evals, int classes}) stats;
+  final String periodName;
+  final VoidCallback onOpen;
+
+  String _fmtDate(String? d) {
+    final DateTime? dt = DateTime.tryParse(d ?? '');
+    if (dt == null) return '—';
+    return isEN
+        ? DateFormat('dd/MM/yyyy').format(dt)
+        : _fmtDay.format(dt);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool active = period.isActive && !period.isClosed;
+    final Map<String, String> L = examLabels(isEN ? 'EN' : 'FR');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: HelmPalette.navySite.withValues(alpha: 0.12)),
-            boxShadow: HelmPalette.cardShadow,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: HelmPalette.navySite.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          onTap: onOpen,
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: active ? const Color(0xFF6EE7B7) : HelmPalette.borderLight,
+                width: active ? 2 : 1,
+              ),
+              boxShadow: HelmPalette.cardShadow,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: <Color>[Color(0xFFEFF6FF), Color(0xFFEEF2FF)],
                     ),
-                    child: const Icon(Icons.school, size: 17, color: HelmPalette.navySite),
+                    borderRadius: BorderRadius.vertical(top: Radius.circular(15)),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      name,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: HelmPalette.navy900,
+                  child: Row(
+                    children: <Widget>[
+                      _ClassAvatar(name: '$index', size: 40),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              periodName,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w900,
+                                color: HelmPalette.navy900,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${_fmtDate(period.startDate)} → ${_fmtDate(period.endDate)}',
+                              style: const TextStyle(
+                                  fontSize: 10.5, color: Color(0xFF64748B)),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
+                      if (active)
+                        StatusBadge(label: L['active']!, bg: const Color(0xFFDCFCE7), fg: const Color(0xFF15803D))
+                      else if (period.isClosed)
+                        StatusBadge(label: L['closed']!, bg: const Color(0xFFF1F5F9), fg: const Color(0xFF64748B)),
+                    ],
                   ),
-                  const Icon(Icons.chevron_right, size: 16, color: HelmPalette.graphite500),
-                ],
-              ),
-              const Spacer(),
-              Text(
-                '$subjectsCount matière(s) · ${evaluations.length} éval(s)',
-                style: const TextStyle(
-                  fontSize: 10.5,
-                  color: HelmPalette.graphite500,
-                  fontWeight: FontWeight.w600,
                 ),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 4,
-                runSpacing: 4,
-                children: byStatus.entries
-                    .take(3)
-                    .map((MapEntry<String, int> e) => evalStatusBadge(e.key))
-                    .toList(),
-              ),
-            ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                  child: Row(
+                    children: <Widget>[
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: stats.evals > 0
+                              ? const Color(0xFFDBEAFE)
+                              : const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '${stats.evals} ${L['evaluationsLabel']}',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: stats.evals > 0
+                                ? const Color(0xFF1D4ED8)
+                                : const Color(0xFF94A3B8),
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        '${stats.classes} ${L['classesLabel']}',
+                        style: const TextStyle(
+                            fontSize: 10.5, color: Color(0xFF64748B)),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -501,91 +959,418 @@ class _ClassCard extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Carte évaluation (détail de classe) — infos + actions du cycle de vie.
+// ÉTAPE 2 — Carte CLASSE (miroir ClassCardGrid web).
 // ─────────────────────────────────────────────────────────────────────────────
-class _EvaluationCard extends StatelessWidget {
-  const _EvaluationCard({required this.ev, required this.onAction});
+class _ClassCardWeb extends StatelessWidget {
+  const _ClassCardWeb({
+    required this.className,
+    required this.studentCount,
+    required this.subjectsCount,
+    required this.sessionsCount,
+    required this.types,
+    required this.hasSubjects,
+    required this.isEN,
+    required this.labels,
+    required this.onTap,
+  });
 
-  final ExamEvaluation ev;
-  final void Function(String action) onAction;
+  final String className;
+  final int studentCount;
+  final int subjectsCount;
+  final int sessionsCount;
+  final List<({String id, String name})> types;
+  final bool hasSubjects;
+  final bool isEN;
+  final Map<String, String> labels;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final bool canOpen = ev.status == 'DRAFT' || ev.status == 'PLANNED';
-    final bool canValidate = ev.status == 'SUBMITTED';
-    final bool canCancel = ev.status != 'VALIDATED' && ev.status != 'LOCKED' && ev.status != 'CANCELLED';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: hasSubjects ? HelmPalette.borderLight : const Color(0xFFFCD34D),
+                width: 1.5,
+              ),
+              boxShadow: HelmPalette.cardShadow,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: <Color>[Color(0xFFEFF6FF), Color(0xFFEEF2FF)],
+                    ),
+                    borderRadius: BorderRadius.vertical(top: Radius.circular(15)),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      _ClassAvatar(name: className),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              className,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w900,
+                                color: HelmPalette.navy900,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '$studentCount ${labels['studentsLabel']} · $subjectsCount ${labels['subjectsAssigned']}',
+                              style: const TextStyle(
+                                  fontSize: 10.5, color: Color(0xFF64748B)),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: sessionsCount > 0
+                              ? const Color(0xFFDBEAFE)
+                              : const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '$sessionsCount ${labels['sessionsLabel']}',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: sessionsCount > 0
+                                ? const Color(0xFF1D4ED8)
+                                : const Color(0xFF64748B),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        labels['typesForTerm']!,
+                        style: const TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF94A3B8),
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      if (types.isNotEmpty)
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: types
+                              .map((({String id, String name}) t) => _SubjectChip(label: t.name))
+                              .toList(),
+                        )
+                      else
+                        Text(
+                          hasSubjects
+                              ? (labels['noSessionsForTerm']!)
+                              : (labels['configureSubjectsFirst']!),
+                          style: const TextStyle(
+                              fontSize: 10.5,
+                              fontStyle: FontStyle.italic,
+                              color: Color(0xFF94A3B8)),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ÉTAPE 3 — Carte session groupée (miroir EvaluationProgramCard web).
+// ─────────────────────────────────────────────────────────────────────────────
+class _EvaluationProgramCard extends StatelessWidget {
+  const _EvaluationProgramCard({
+    required this.group,
+    required this.isMaternelle,
+    required this.isEN,
+    required this.onAction,
+  });
+
+  final _EvalGroup group;
+  final bool isMaternelle;
+  final bool isEN;
+  final void Function(String action) onAction;
+
+  String get _dateRange {
+    final DateTime? sd = DateTime.tryParse(group.startDate ?? '');
+    final DateTime? ed = DateTime.tryParse(group.endDate ?? '');
+    if (sd == null) return isEN ? 'Date not set' : 'Date non définie';
+    final bool sameDay = ed != null &&
+        sd.year == ed.year && sd.month == ed.month && sd.day == ed.day;
+    final String f(DateTime d) => isEN
+        ? DateFormat('MMM d, yyyy', 'en_US').format(d)
+        : _fmtDay.format(d);
+    if (sameDay || ed == null) {
+      return isEN ? 'On ${f(sd)}' : 'Le ${f(sd)}';
+    }
+    return isEN ? 'From ${f(sd)} to ${f(ed)}' : 'Du ${f(sd)} au ${f(ed)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ({String label, Color bg, Color fg}) status = group.headerStatus;
+    final ExamEvaluation ref1 = group.firstActiveEvaluation ?? group.firstEvaluation;
+    final bool canOpen = ref1.status == 'DRAFT' || ref1.status == 'PLANNED';
+    final bool canSubmit = ref1.status == 'OPEN_FOR_GRADING';
+    final bool canValidate = ref1.status == 'SUBMITTED';
+    final bool canCancel = ref1.status != 'VALIDATED' &&
+        ref1.status != 'LOCKED' &&
+        ref1.status != 'CANCELLED';
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(12),
+      margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: HelmPalette.navySite.withValues(alpha: 0.10)),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: HelmPalette.borderLight, width: 1.5),
         boxShadow: HelmPalette.cardShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  ev.displayTitle,
-                  overflow: TextOverflow.ellipsis,
+          // ── En-tête : classe + statut agrégé ──
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: <Color>[Color(0xFFEFF6FF), Color(0xFFEEF2FF)],
+              ),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(15)),
+            ),
+            child: Row(
+              children: <Widget>[
+                _ClassAvatar(name: group.className),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        group.className,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w900,
+                          color: HelmPalette.navy900,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${group.subjects.length} ${isEN ? (group.subjects.length > 1 ? 'subjects to assess' : 'subject to assess') : (group.subjects.length > 1 ? 'matières à composer' : 'matière à composer')}',
+                        style: const TextStyle(
+                            fontSize: 10.5, color: Color(0xFF64748B)),
+                      ),
+                    ],
+                  ),
+                ),
+                StatusBadge(label: status.label, bg: status.bg, fg: status.fg),
+              ],
+            ),
+          ),
+
+          // ── Corps : type + période + dates + matières + barème ──
+          Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  group.evaluationTypeLabel ??
+                      evalTypeFullName(group.evaluationTypeCode, group.evaluationTypeName),
                   style: const TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
-                    color: HelmPalette.graphite900,
+                    color: HelmPalette.navy900,
                   ),
                 ),
-              ),
-              evalStatusBadge(ev.status),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '${ev.subjectName ?? 'Matière'} · ${_fmtDate(ev.evaluationDate)} · barème /${ev.maxScore % 1 == 0 ? ev.maxScore.toInt() : ev.maxScore} · coef ${ev.coefficient}',
-            style: const TextStyle(fontSize: 10.5, color: HelmPalette.graphite500),
-          ),
-          if (ev.periodName != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(
-                ev.periodName!,
-                style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
-              ),
+                if (group.periodName.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      translatePeriodName(group.periodName, isEN ? 'EN' : 'FR'),
+                      style: const TextStyle(
+                          fontSize: 10.5, color: Color(0xFF64748B)),
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      const Icon(Icons.calendar_month, size: 13, color: Color(0xFF3B82F6)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          _dateRange,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF334155),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  isEN ? 'Subjects to assess' : 'Matières à composer',
+                  style: const TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF94A3B8),
+                    letterSpacing: 0.8,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                if (group.subjects.isEmpty)
+                  Text(
+                    isEN ? 'No subject' : 'Aucune matière',
+                    style: const TextStyle(
+                        fontSize: 10.5,
+                        fontStyle: FontStyle.italic,
+                        color: Color(0xFF94A3B8)),
+                  )
+                else
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: group.subjects
+                        .map((({String id, String name}) s) => _SubjectChip(label: s.name))
+                        .toList(),
+                  ),
+                if (!isMaternelle) ...<Widget>[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFDBEAFE),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          '/${group.maxScore % 1 == 0 ? group.maxScore.toInt() : group.maxScore}',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF1D4ED8),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE2E8F0),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          'coef ${group.coefficient % 1 == 0 ? group.coefficient.toInt() : group.coefficient}',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF334155),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
             ),
-          if (canOpen || canValidate || canCancel) ...<Widget>[
-            const SizedBox(height: 10),
-            Wrap(
+          ),
+
+          // ── Pied : actions du cycle de vie (comme le web) ──
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: const BoxDecoration(
+              color: Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.vertical(bottom: Radius.circular(15)),
+              border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+            ),
+            child: Wrap(
               spacing: 6,
               runSpacing: 6,
+              alignment: WrapAlignment.end,
               children: <Widget>[
                 if (canOpen)
                   MiniActionButton(
-                    label: 'Ouvrir la saisie',
+                    label: isEN ? 'Open grading' : 'Ouvrir la saisie',
                     icon: Icons.play_arrow,
                     filled: true,
+                    color: const Color(0xFFD97706),
                     onPressed: () => onAction('open'),
+                  ),
+                if (canSubmit)
+                  MiniActionButton(
+                    label: isEN ? 'Submit' : 'Soumettre',
+                    icon: Icons.send,
+                    color: const Color(0xFF7C3AED),
+                    onPressed: () => onAction('submit'),
                   ),
                 if (canValidate)
                   MiniActionButton(
-                    label: 'Valider',
+                    label: isEN ? 'Validate' : 'Valider',
                     icon: Icons.check_circle,
                     color: HelmPalette.emeraldDeep,
                     onPressed: () => onAction('validate'),
                   ),
                 if (canCancel)
                   MiniActionButton(
-                    label: 'Annuler',
+                    label: isEN ? 'Cancel' : 'Annuler',
                     icon: Icons.close,
                     color: HelmPalette.crimson500,
                     onPressed: () => onAction('cancel'),
                   ),
+                if (!canOpen && !canSubmit && !canValidate && !canCancel)
+                  Text(
+                    isEN ? 'No action' : 'Aucune action',
+                    style: const TextStyle(
+                        fontSize: 10.5,
+                        fontStyle: FontStyle.italic,
+                        color: Color(0xFF94A3B8)),
+                  ),
               ],
             ),
-          ],
+          ),
         ],
       ),
     );
@@ -594,6 +1379,8 @@ class _EvaluationCard extends StatelessWidget {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Formulaire de création d'évaluation (miroir du modal web).
+// ⭐ SCOPÉ : classes du niveau/piste uniquement ; la piste linguistique de
+//    l'évaluation SUIT la classe sélectionnée (web : language du scope).
 // ─────────────────────────────────────────────────────────────────────────────
 class _CreateEvaluationSheet extends StatefulWidget {
   const _CreateEvaluationSheet({
@@ -605,6 +1392,7 @@ class _CreateEvaluationSheet extends StatefulWidget {
     required this.subjects,
     required this.defaultClassId,
     required this.defaultPeriodId,
+    required this.isEN,
     required this.onCreated,
   });
 
@@ -616,6 +1404,7 @@ class _CreateEvaluationSheet extends StatefulWidget {
   final List<ClassSubject> subjects;
   final String? defaultClassId;
   final String? defaultPeriodId;
+  final bool isEN;
   final Future<void> Function() onCreated;
 
   @override
@@ -787,12 +1576,12 @@ class _CreateEvaluationSheetState extends State<_CreateEvaluationSheet> {
               ),
             ),
             const SizedBox(height: 10),
-            _Dropdown<ClassSubject>(
+            _Dropdown<Map<String, dynamic>>(
               label: 'Classe',
               items: widget.classes
                   .map((Map<String, dynamic> c) => (
                         id: '${c['id']}',
-                        label: '${c['name'] ?? 'Classe'}',
+                        label: classNameForScope(c, isEN: widget.isEN),
                       ))
                   .toList(),
               value: _classId,
@@ -817,7 +1606,10 @@ class _CreateEvaluationSheetState extends State<_CreateEvaluationSheet> {
             _Dropdown<String>(
               label: 'Type d\u2019évaluation',
               items: widget.types
-                  .map((ExamEvaluationType t) => (id: t.id, label: t.name))
+                  .map((ExamEvaluationType t) => (
+                        id: t.id,
+                        label: evalTypeFullName(t.code, t.name),
+                      ))
                   .toList(),
               value: _typeId,
               onChange: (String? v) {
@@ -836,7 +1628,10 @@ class _CreateEvaluationSheetState extends State<_CreateEvaluationSheet> {
             _Dropdown<String>(
               label: 'Période',
               items: widget.periods
-                  .map((ExamPeriod p) => (id: p.id, label: p.name))
+                  .map((ExamPeriod p) => (
+                        id: p.id,
+                        label: translatePeriodName(p.name, widget.isEN ? 'EN' : 'FR'),
+                      ))
                   .toList(),
               value: _periodId,
               onChange: (String? v) => setState(() => _periodId = v),

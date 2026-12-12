@@ -8,6 +8,7 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
+import 'exams_scope.dart';
 import 'exams_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -91,6 +92,9 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
   @override
   void initState() {
     super.initState();
+    ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
+      if (prev.scope?.levelId != next.scope?.levelId) _load(silent: true);
+    });
     _load();
     // ⭐ Auto-refresh 30 s SILENCIEUX — la demande d'un enseignant arrive ici
     //    « en direct » sans jamais remplacer le tableau par un shimmer
@@ -117,7 +121,11 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
         return;
       }
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
-      final List<UnlockRequest> rows = await _repo!.unlockRequests(year);
+      // ⭐ SCOPÉ niveau + piste (miroir web) — plus aucun mélange FR/EN.
+      final ExamScope? scope = examScopeOf(ref);
+      final List<UnlockRequest> rows = await _repo!.unlockRequests(year,
+          schoolLevelId: scope?.levelId,
+          language: scope?.language);
       if (!mounted) return;
       setState(() {
         _requests = rows;

@@ -5,6 +5,7 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
+import 'exams_scope.dart';
 import 'exams_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -38,10 +39,18 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
   @override
   void initState() {
     super.initState();
+    ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
+      if (prev.scope?.levelId != next.scope?.levelId) _load();
+    });
     _load();
   }
 
   Future<void> _load() async {
+    final ExamScope? scope = examScopeOf(ref);
+    if (scope == null || scope.levelId.isEmpty) {
+      setState(() => _loading = false);
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -57,13 +66,23 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
         return;
       }
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
+      // ⭐ SCOPÉ niveau + piste — le registre d'un niveau ne montre QUE les
+      // notes validées de CE niveau (miroir web registre/page).
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
         _repo!.classes(year),
-        _repo!.evaluations(year, status: 'VALIDATED'),
+        _repo!.evaluations(year, status: 'VALIDATED',
+            schoolLevelId: scope.levelId, language: scope.language),
       ]);
       if (!mounted) return;
+      // ⭐ Isolation stricte niveau + piste (miroir filterClassesForLevel web).
+      final List<Map<String, dynamic>> levelClasses = filterClassesForLevel(
+        res[0] as List<Map<String, dynamic>>,
+        scope.levelId,
+        scope.language,
+      );
+      sortClassesPedagogically(levelClasses, isEN: scope.isEN);
       setState(() {
-        _classes = res[0] as List<Map<String, dynamic>>;
+        _classes = levelClasses;
         _validated = res[1] as List<ExamEvaluation>;
         if (_classId == null && _classes.isNotEmpty) _classId = '${_classes.first['id']}';
         _loading = false;
@@ -142,7 +161,8 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
             options: _classes,
             selectedId: _classId,
             idOf: (dynamic c) => '${(c as Map<String, dynamic>)['id']}',
-            labelOf: (dynamic c) => '${(c as Map<String, dynamic>)['name'] ?? 'Classe'}',
+            labelOf: (dynamic c) =>
+                    classNameForScope(c as Map<String, dynamic>, isEN: _scope?.isEN ?? false),
             onSelect: (String id) => setState(() => _classId = id),
           ),
         ),

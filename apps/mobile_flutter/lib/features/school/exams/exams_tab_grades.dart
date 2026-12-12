@@ -8,25 +8,35 @@ import '../../../shared/widgets/helm_widgets.dart';
 import '../../../shared/widgets/presence_by_subject_dialog.dart';
 import '../../../shared/widgets/student_record_edit_dialog.dart';
 import 'exams_repository.dart';
+import 'exams_scope.dart';
 import 'exams_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Examens — Onglet « Saisie des notes ».
-// Miroir de la GradingSheet web :
-//   1. Sélecteurs Classe → Période → Évaluation (statut ouvert à la saisie)
-//   2. Grille fluide des élèves : note /barème ou Absent (maternelle :
+// Miroir de la page web /app/exams/grades (navigation par ÉTAPES) :
+//   ÉTAPE 1 — grille des TRIMESTRES (sessions par période) ;
+//   ÉTAPE 2 — CLASSES du trimestre (TOUTES les classes du niveau, grisées
+//             si aucune session, recherche, effectifs) ;
+//   ÉTAPE 3 — FICHE de la classe : sessions groupées (classe × type ×
+//             période × dates) → grille de saisie des élèves (note /barème,
+//             présence [P][A][M][⚙], appréciation) — GradingSheet web.
+//   « Retour à la liste » (fiche) revient à l'étape 2 (MÊME trimestre) ;
+//   « Retour aux trimestres » (étape 2) revient à l'étape 1.
+//   1. Grille fluide des élèves : note /barème ou Absent (maternelle :
 //      TS/S/PS côté registre — la saisie reste numérique via le backend)
-//   3. Enregistrement EN MASSE : POST /institutional-exams/grades/evaluation/
+//   2. Enregistrement EN MASSE : POST /institutional-exams/grades/evaluation/
 //      :id/bulk (mêmes règles de validation que le web — ON CONFLICT update)
-//   4. « Soumettre » — PATCH /institutional-exams/evaluations/:id/submit :
+//   3. « Soumettre » — PATCH /institutional-exams/evaluations/:id/submit :
 //      la saisie ouverte (OPEN_FOR_GRADING) part à la direction pour
 //      validation (dialog de confirmation, traçé dans l'audit du module).
-//   5. ⭐ 2026-12-10 — Évaluations VERROUILLÉES (SUBMITTED / VALIDATED /
+//   4. ⭐ 2026-12-10 — Évaluations VERROUILLÉES (SUBMITTED / VALIDATED /
 //      LOCKED) : bandeau amber « Notes verrouillées » + bouton
 //      « Demander un déverrouillage » (POST …/evaluations/:id/unlock-request,
 //      même endpoint que le modal web UnlockRequestModal) — la demande
 //      apparaît ensuite dans l'onglet Déverrouillage du directeur (web +
 //      mobile). Saisie désactivée tant que la direction n'a pas approuvé.
+// ⭐ ISOLATION STRICTE : requêtes scopées schoolLevelId + language (piste
+//    déduite du niveau à l'ÉTAPE 1 du module) + classes filtrées côté client.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class ExamsGradesTab extends ConsumerStatefulWidget {
@@ -46,9 +56,16 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   List<ExamPeriod> _periods = const <ExamPeriod>[];
   List<ExamEvaluation> _evaluations = const <ExamEvaluation>[];
 
-  String? _classId;
-  String? _periodId;
+  // ⭐ NAVIGATION PAR ÉTAPES (miroir web grades/page.tsx) :
+  //   Étape 1 = _selectedPeriodId null ; Étape 2 = trimestre sélectionné ;
+  //   Étape 3 = classe ouverte (_openClassId) → sessions groupées → grille.
+  String? _selectedPeriodId;
+  String? _openClassId;
   ExamEvaluation? _selectedEval;
+  String _searchQuery = '';
+
+  ExamScope? get _scope => examScopeOf(ref);
+  bool get _isEN => _scope?.isEN ?? false;
 
   List<GradeRow> _grades = const <GradeRow>[];
   bool _gradesLoading = false;
@@ -71,6 +88,15 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   @override
   void initState() {
     super.initState();
+    ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
+      if (prev.scope?.levelId != next.scope?.levelId) {
+        _selectedPeriodId = null;
+        _openClassId = null;
+        _selectedEval = null;
+        _disposeScoreCtrls();
+        _load();
+      }
+    });
     _load();
   }
 
@@ -81,6 +107,11 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   }
 
   Future<void> _load() async {
+    final ExamScope? scope = _scope;
+    if (scope == null || scope.levelId.isEmpty) {
+      setState(() => _loading = false);
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -100,8 +131,10 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
         _repo!.periods(year),
         // ⭐ 2026-12-10 — VALIDATED/LOCKED inclus : l'enseignant doit voir ses
         // évaluations verrouillées pour pouvoir y demander un déverrouillage.
+        // ⭐ SCOPÉ niveau + piste — plus aucun mélange de données.
         _repo!.evaluations(year,
-            status: 'OPEN_FOR_GRADING,SUBMITTED,PLANNED,DRAFT,VALIDATED,LOCKED'),
+            status: 'OPEN_FOR_GRADING,SUBMITTED,PLANNED,DRAFT,VALIDATED,LOCKED',
+            schoolLevelId: scope.levelId, language: scope.language),
       ]);
       final List<ExamEvaluation> freshEvals = res[2] as List<ExamEvaluation>;
       // Rafraîchit l'évaluation sélectionnée (statut à jour après soumission).
@@ -115,14 +148,26 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
           }
         }
       }
+      // ⭐ Isolation stricte niveau + piste (miroir filterClassesForLevel web)
+      //    puis tri pédagogique.
+      final List<Map<String, dynamic>> levelClasses = filterClassesForLevel(
+        res[0] as List<Map<String, dynamic>>,
+        scope.levelId,
+        scope.language,
+      );
+      sortClassesPedagogically(levelClasses, isEN: scope.isEN);
+      final List<ExamPeriod> sortedPeriods = (res[1] as List<ExamPeriod>).toList()
+        ..sort((ExamPeriod a, ExamPeriod b) {
+          final int cmp = a.periodOrder - b.periodOrder;
+          if (cmp != 0) return cmp;
+          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        });
       if (!mounted) return;
       setState(() {
-        _classes = res[0] as List<Map<String, dynamic>>;
-        _periods = res[1] as List<ExamPeriod>;
+        _classes = levelClasses;
+        _periods = sortedPeriods;
         _evaluations = freshEvals;
         _selectedEval = refreshed;
-        if (_classId == null && _classes.isNotEmpty) _classId = '${_classes.first['id']}';
-        if (_periodId == null && _periods.isNotEmpty) _periodId = _periods.first.id;
         _loading = false;
         if (_classes.isEmpty && _evaluations.isEmpty) {
           _error = 'Impossible de charger la saisie des notes — vérifiez la connexion puis réessayez.';
@@ -141,8 +186,8 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
 
   List<ExamEvaluation> get _evalsForSelection => _evaluations
       .where((ExamEvaluation e) =>
-          e.classId == _classId &&
-          (_periodId == null || e.periodId == _periodId) &&
+          e.classId == _openClassId &&
+          (_selectedPeriodId == null || e.periodId == _selectedPeriodId) &&
           // ⭐ 2026-12-10 — les évaluations verrouillées restent sélectionnables
           // (lecture seule + demande de déverrouillage), comme le web.
           <String>[
@@ -532,84 +577,342 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
       );
     }
 
-    final List<ExamEvaluation> selectable = _evalsForSelection;
-    final num maxScore = _selectedEval?.maxScore ?? 20;
+    // ── NAVIGATION PAR ÉTAPES (miroir web) ──
+    // Étape 3a : fiche de la classe → grille de saisie d'une session ;
+    // Étape 3  : classe ouverte, pas d'évaluation choisie → sessions groupées ;
+    // Étape 2  : trimestre sélectionné → classes du niveau ;
+    // Étape 1  : grille des trimestres.
+    if (_openClassId != null) {
+      if (_selectedEval != null) {
+        return _buildGradingStep(); // Étape 3a — grille de saisie
+      }
+      return _buildClassSheetStep(); // Étape 3 — sessions de la classe
+    }
+    if (_selectedPeriodId != null) {
+      return _buildClassStep(); // Étape 2 — classes du trimestre
+    }
+    return _buildPeriodStep(); // Étape 1 — trimestres
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // ÉTAPE 1 — Trimestres (miroir web : liste des périodes + compteurs).
+  // ───────────────────────────────────────────────────────────────────────────
+  Widget _buildPeriodStep() {
+    final Map<String, String> L = examLabels(_scope?.language);
+    if (_periods.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: <Widget>[
+          EmptyState(
+            message: '${L['noPeriodsConfigured']} — ${L['noPeriodsHint']}',
+            icon: Icons.event_busy,
+          ),
+        ],
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: <Widget>[
+          SectionHeader(title: L['periodsTitle']!),
+          Text(
+            L['periodsSubtitle']!,
+            style: const TextStyle(fontSize: 11, color: HelmPalette.graphite500),
+          ),
+          const SizedBox(height: 10),
+          for (int i = 0; i < _periods.length; i++)
+            GradingPeriodCard(
+              period: _periods[i],
+              index: i + 1,
+              isEN: _isEN,
+              sessions: _evaluations
+                  .where((ExamEvaluation e) =>
+                      e.periodId == _periods[i].id &&
+                      e.status != 'CANCELLED')
+                  .length,
+              classes: _evaluations
+                  .where((ExamEvaluation e) =>
+                      e.periodId == _periods[i].id &&
+                      e.status != 'CANCELLED' &&
+                      e.classId != null)
+                  .map((ExamEvaluation e) => e.classId!)
+                  .toSet()
+                  .length,
+              periodName: translatePeriodName(_periods[i].name, _scope?.language),
+              onOpen: () => setState(() => _selectedPeriodId = _periods[i].id),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // ÉTAPE 2 — Classes du trimestre (TOUTES les classes du niveau, grisées si
+  // aucune session — miroir web « celles sans évaluation sont grisées »).
+  // ───────────────────────────────────────────────────────────────────────────
+  Widget _buildClassStep() {
+    final Map<String, String> L = examLabels(_scope?.language);
+    final ExamPeriod period =
+        _periods.firstWhere((ExamPeriod p) => p.id == _selectedPeriodId,
+            orElse: () => _periods.first);
+    final String periodName = translatePeriodName(period.name, _scope?.language);
+    final String q = _searchQuery.trim().toLowerCase();
+    final List<Map<String, dynamic>> visible = q.isEmpty
+        ? _classes
+        : _classes
+            .where((Map<String, dynamic> c) =>
+                classNameForScope(c, isEN: _isEN).toLowerCase().contains(q))
+            .toList();
 
     return Column(
       children: <Widget>[
-        // ── Sélecteurs (classe / période / évaluation) ──
+        // Fil d'Ariane (miroir web : Retour aux trimestres / trimestre).
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
             children: <Widget>[
-              FilterRow(
-                label: 'Classe',
-                options: _classes,
-                selectedId: _classId,
-                idOf: (dynamic c) => '${(c as Map<String, dynamic>)['id']}',
-                labelOf: (dynamic c) => '${(c as Map<String, dynamic>)['name'] ?? 'Classe'}',
-                onSelect: (String id) {
-                  setState(() {
-                    _classId = id;
-                    _selectedEval = null;
-                    _grades = const <GradeRow>[];
-                    _gradesError = null;
-                  });
-                },
+              MiniActionButton(
+                label: L['backToPeriods'] ?? 'Retour aux trimestres',
+                icon: Icons.arrow_back,
+                onPressed: () => setState(() => _selectedPeriodId = null),
               ),
-              const SizedBox(height: 8),
-              FilterRow(
-                label: 'Période',
-                options: _periods,
-                selectedId: _periodId,
-                idOf: (dynamic p) => (p as ExamPeriod).id,
-                labelOf: (dynamic p) => (p as ExamPeriod).name,
-                onSelect: (String id) {
-                  setState(() {
-                    _periodId = id;
-                    _selectedEval = null;
-                    _grades = const <GradeRow>[];
-                    _gradesError = null;
-                  });
-                },
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${L['grades']} — $periodName',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: HelmPalette.navy900,
+                  ),
+                ),
               ),
             ],
           ),
         ),
         const SizedBox(height: 8),
-
-        // ── Sélection de l'évaluation ──
-        if (selectable.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16),
-            child: EmptyState(
-              message:
-                  'Aucune évaluation ouverte à la saisie pour cette classe et cette période — ouvrez une évaluation dans l\u2019onglet Évaluations.',
-              icon: Icons.lock_outline,
-            ),
-          )
-        else
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: FilterRow(
-              // ⭐ 2026-12-10 — la liste contient aussi les évaluations
-              // verrouillées (demande de déverrouillage possible).
-              label: 'Évaluation (saisie / verrouillée)',
-              options: selectable,
-              selectedId: _selectedEval?.id,
-              idOf: (dynamic e) => (e as ExamEvaluation).id,
-              labelOf: (dynamic e) => (e as ExamEvaluation).displayTitle,
-              onSelect: (String id) {
-                setState(() {
-                  _selectedEval =
-                      selectable.firstWhere((ExamEvaluation e) => e.id == id);
-                  _gradesError = null;
-                });
-                _loadGrades();
-              },
+        // Recherche (miroir web input searchQuery).
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: TextField(
+            onChanged: (String v) => setState(() => _searchQuery = v),
+            decoration: InputDecoration(
+              isDense: true,
+              prefixIcon: const Icon(Icons.search, size: 16),
+              hintText: L['searchPlaceholderGrading'] ?? 'Rechercher une classe…',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
             ),
           ),
+        ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _load,
+            child: visible.isEmpty
+                ? ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                    children: const <Widget>[
+                      EmptyState(
+                        message: 'Aucune classe ne correspond à la recherche.',
+                        icon: Icons.search_off,
+                      ),
+                    ],
+                  )
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                    children: <Widget>[
+                      for (final Map<String, dynamic> cls in visible)
+                        GradingClassCard(
+                          className: classNameForScope(cls, isEN: _isEN),
+                          studentCount: _studentCountOf(cls),
+                          sessions: _evaluations
+                              .where((ExamEvaluation e) =>
+                                  e.classId == '${cls['id']}' &&
+                                  e.periodId == _selectedPeriodId &&
+                                  e.status != 'CANCELLED')
+                              .length,
+                          onOpen: () => setState(() => _openClassId = '${cls['id']}'),
+                        ),
+                    ],
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  int _studentCountOf(Map<String, dynamic> cls) {
+    final dynamic sc = cls['studentCount'] ?? cls['_count'];
+    if (sc is num) return sc.toInt();
+    if (sc is Map) return ((sc['students'] ?? sc['studentCount'] ?? 0) as num).toInt();
+    return 0;
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // ÉTAPE 3 — Fiche de la classe : sessions groupées (classe × type × période
+  // × dates) avec leurs matières ; clic sur une matière → grille de saisie.
+  // ───────────────────────────────────────────────────────────────────────────
+  Widget _buildClassSheetStep() {
+    final Map<String, String> L = examLabels(_scope?.language);
+    final List<ExamEvaluation> selectable = _evalsForSelection;
+    final Map<String, dynamic> cls =
+        _classes.firstWhere((Map<String, dynamic> c) => '${c['id']}' == _openClassId,
+            orElse: () => <String, dynamic>{'id': _openClassId, 'name': 'Classe'});
+    final String className = classNameForScope(cls, isEN: _isEN);
+    ExamPeriod? period;
+    for (final ExamPeriod p in _periods) {
+      if (p.id == _selectedPeriodId) {
+        period = p;
+        break;
+      }
+    }
+    final String periodName =
+        period != null ? translatePeriodName(period.name, _scope?.language) : '';
+
+    // Sessions groupées par (type × dates) — miroir GroupedEvaluation web.
+    final Map<String, List<ExamEvaluation>> sessions = <String, List<ExamEvaluation>>{};
+    for (final ExamEvaluation e in selectable) {
+      final String sd = e.startDate ?? e.evaluationDate;
+      final String ed = e.endDate ?? e.startDate ?? e.evaluationDate;
+      final String key = '${e.evaluationTypeId ?? '_no_type'}|$sd|$ed';
+      sessions.putIfAbsent(key, () => <ExamEvaluation>[]).add(e);
+    }
+    final List<List<ExamEvaluation>> sessionList = sessions.values.toList()
+      ..sort((List<ExamEvaluation> a, List<ExamEvaluation> b) {
+        final DateTime da =
+            DateTime.tryParse(a.first.startDate ?? a.first.evaluationDate) ?? DateTime(2000);
+        final DateTime db =
+            DateTime.tryParse(b.first.startDate ?? b.first.evaluationDate) ?? DateTime(2000);
+        return da.compareTo(db);
+      });
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: <Widget>[
+          // En-tête classe (miroir ClassDetailHeader web).
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: HelmPalette.borderLight),
+              boxShadow: HelmPalette.cardShadow,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    MiniActionButton(
+                      label: L['backToClasses'] ?? 'Toutes les classes',
+                      icon: Icons.arrow_back,
+                      onPressed: () => setState(() {
+                        _openClassId = null;
+                        _selectedEval = null;
+                        _grades = const <GradeRow>[];
+                        _gradesError = null;
+                        _disposeScoreCtrls();
+                      }),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '$className${periodName.isEmpty ? '' : ' · $periodName'}',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w900,
+                          color: HelmPalette.navy900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '${_studentCountOf(cls)} ${L['studentsLabel']} · '
+                  '${selectable.length} ${_isEN ? 'assessment(s)' : 'évaluation(s)'}',
+                  style: const TextStyle(
+                      fontSize: 10.5, color: Color(0xFF64748B)),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          SectionHeader(
+            title: _isEN ? 'Sessions to grade' : 'Sessions à saisir',
+          ),
+          if (sessionList.isEmpty)
+            EmptyState(
+              message:
+                  'Aucune évaluation à saisir pour cette classe et ce trimestre — programmez-en dans l\u2019onglet Évaluations.',
+              icon: Icons.lock_outline,
+            )
+          else
+            ...sessionList.map((List<ExamEvaluation> evs) {
+              final ExamEvaluation first = evs.first;
+              return GradingSessionCard(
+                typeName: evalTypeFullName(first.evaluationTypeCode, first.evaluationTypeName),
+                subjectEvaluations: evs,
+                isEN: _isEN,
+                isMaternelle: _scope?.isMaternelle ?? false,
+                statusOf: (String s) => s,
+                onOpenSubject: (ExamEvaluation ev) {
+                  setState(() {
+                    _selectedEval = ev;
+                    _gradesError = null;
+                  });
+                  _loadGrades();
+                },
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // ÉTAPE 3a — Grille de saisie d'une évaluation (GradingSheet web).
+  // ───────────────────────────────────────────────────────────────────────────
+  Widget _buildGradingStep() {
+    final List<ExamEvaluation> selectable = _evalsForSelection;
+    final num maxScore = _selectedEval?.maxScore ?? 20;
+    return Column(
+      children: <Widget>[
+        // ── Fil d'Ariane : retour à la fiche classe (MÊME trimestre) ──
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+          child: Row(
+            children: <Widget>[
+              MiniActionButton(
+                label: 'Retour à la liste',
+                icon: Icons.arrow_back,
+                onPressed: () => setState(() {
+                  _selectedEval = null;
+                  _grades = const <GradeRow>[];
+                  _gradesError = null;
+                  _disposeScoreCtrls();
+                }),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _selectedEval!.displayTitle,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: HelmPalette.navy900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
         const SizedBox(height: 8),
 
         // ── Statut + Soumettre (saisie ouverte → direction) ──

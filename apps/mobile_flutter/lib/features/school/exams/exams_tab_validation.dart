@@ -5,16 +5,20 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
+import 'exams_scope.dart';
 import 'exams_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Examens — Onglet « Validation ».
 // Réplique de la page Validation web : les évaluations SOUMISES
 // (SUBMITTED) attendent la validation de la direction.
-//   • GET  /institutional-exams/evaluations?status=SUBMITTED
+//   • GET  /institutional-exams/evaluations?status=SUBMITTED (scopé niveau+piste)
 //   • PATCH /institutional-exams/evaluations/:id/validate
 //   • POST  /institutional-exams/evaluations/:id/cancel { reason }
 // Une fois VALIDATED, les notes apparaissent au registre et aux bulletins.
+// ⭐ ISOLATION : requête scopée schoolLevelId + language (piste déduite du
+//    niveau sélectionné à l'ÉTAPE 1 du module) — maternelle ne voit QUE
+//    maternelle, nursery QUE nursery, etc.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class ExamsValidationTab extends ConsumerStatefulWidget {
@@ -34,10 +38,18 @@ class _ExamsValidationTabState extends ConsumerState<ExamsValidationTab> {
   @override
   void initState() {
     super.initState();
+    ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
+      if (prev.scope?.levelId != next.scope?.levelId) _load();
+    });
     _load();
   }
 
   Future<void> _load() async {
+    final ExamScope? scope = examScopeOf(ref);
+    if (scope == null || scope.levelId.isEmpty) {
+      setState(() => _loading = false);
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -52,8 +64,11 @@ class _ExamsValidationTabState extends ConsumerState<ExamsValidationTab> {
         return;
       }
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
-      final List<ExamEvaluation> rows =
-          await _repo!.evaluations(year, status: 'SUBMITTED');
+      // ⭐ SCOPÉ niveau + piste (miroir getPendingValidations web).
+      final List<ExamEvaluation> rows = await _repo!.evaluations(year,
+          status: 'SUBMITTED',
+          schoolLevelId: scope.levelId,
+          language: scope.language);
       if (!mounted) return;
       setState(() {
         _pending = rows;
@@ -196,7 +211,7 @@ class _ExamsValidationTabState extends ConsumerState<ExamsValidationTab> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${ev.className ?? 'Classe'} · ${ev.subjectName ?? 'Matière'} · '
+                      '${ev.className == null ? 'Classe' : translateClassName(ev.className)} · ${ev.subjectName ?? 'Matière'} · '
                       '${ev.evaluationTypeName ?? 'Évaluation'} · barème /${ev.maxScore % 1 == 0 ? ev.maxScore.toInt() : ev.maxScore}',
                       style: const TextStyle(fontSize: 10.5, color: HelmPalette.graphite500),
                     ),

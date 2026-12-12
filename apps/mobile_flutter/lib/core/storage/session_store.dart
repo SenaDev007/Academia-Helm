@@ -172,8 +172,19 @@ class SessionStore {
     await _secure.delete(key: _kTenant);
     await _secure.delete(key: _kPortalType);
     await _secure.delete(key: _kAcademicYear);
+    await _secure.delete(key: kExamsScopeKey);
   }
+
+  // ── Stockage clé/valeur générique sécurisé (module Examens : portée
+  //    « niveau scolaire sélectionné » — miroir sessionStorage web
+  //    « exams_selected_level »). Clé exportée pour la purge. ──
+  Future<String?> instanceRead(String key) => _secure.read(key: key);
+  Future<void> instanceWrite(String key, String value) => _secure.write(key: key, value: value);
+  Future<void> instanceDelete(String key) => _secure.delete(key: key);
 }
+
+/// Clé de la portée niveau du module Examens — purgée à la déconnexion.
+const String kExamsScopeKey = 'ah_exams_selected_level';
 
 String _randHex(int length) {
   const String hex = '0123456789abcdef';

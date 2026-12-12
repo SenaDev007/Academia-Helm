@@ -6,12 +6,15 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
+import 'exams_scope.dart';
 import 'exams_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Examens — Onglet « Tableau de bord ».
 // Réplique 1:1 de la page web /app/exams (Refonte professionnelle) :
-//   • Sélecteur de niveau scolaire (+ piste déduite Nursery/Primary → EN)
+//   • PORTÉE GLOBALE du module (examScopeProvider — niveau sélectionné à
+//     l'ÉTAPE 1 du module, piste déduite Nursery/Primary → EN) — plus AUCUN
+//     sélecteur local ici : le bandeau « Niveau actif » du module pilote tout ;
 //   • KPIs (Évaluations, Validées, En attente, Planifiées)
 //   • Répartition par statut        (VALIDATED / SUBMITTED / OPEN / PLANNED)
 //   • Répartition par type d'éval.  (codes + compteurs + %)
@@ -110,12 +113,6 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
   bool _loading = true;
   String? _error;
 
-  // ── Niveaux scolaires (sélecteur de portée) ──
-  List<({String id, String code, String label})> _levels =
-      const <({String id, String code, String label})>[];
-  String _levelId = '';
-  String _levelCode = '';
-
   // ── Données du dashboard ──
   Map<String, dynamic>? _kpi;
   List<_Completion> _completion = const <_Completion>[];
@@ -123,17 +120,33 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
   List<ExamEvaluation> _evals = const <ExamEvaluation>[];
   List<_OrionInsight> _orion = const <_OrionInsight>[];
 
-  /// Piste linguistique déduite du niveau (web V10 : Nursery/Primary → EN).
-  String get _language =>
-      (_levelCode == 'NURSERY' || _levelCode == 'PRIMARY') ? 'EN' : 'FR';
+  /// Portée du module — niveau sélectionné à l'ÉTAPE 1 (miroir useExamScope
+  /// web). Null = onglet non affiché (jamais le cas : la porte du module
+  /// garantit une portée avant l'arrivée ici).
+  ExamScope? get _scope => examScopeOf(ref);
 
   @override
   void initState() {
     super.initState();
+    // Rechargement automatique quand le niveau change (« Changer de niveau ») —
+    // miroir web : les queries sont invalidées au changement de niveau.
+    ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
+      final String? before = prev.scope?.levelId;
+      final String? after = next.scope?.levelId;
+      if (before != after) _load();
+    });
     _load();
   }
 
   Future<void> _load() async {
+    final ExamScope? scope = _scope;
+    if (scope == null || scope.levelId.isEmpty) {
+      setState(() {
+        _loading = false;
+        _error = null;
+      });
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -150,54 +163,14 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
       final ExamsRepository repo = _repo!;
 
-      // 1. Niveaux scolaires (sélecteur — comme l'en-tête du module web).
-      final List<Map<String, dynamic>> levelRows = await repo.schoolLevels();
-      final List<({String id, String code, String label})> levels =
-          <({String id, String code, String label})>[];
-      for (final Map<String, dynamic> l in levelRows) {
-        final String code =
-            '${l['code'] ?? l['levelCode'] ?? ''}'.toUpperCase().trim();
-        final String id = '${l['id'] ?? ''}';
-        if (code.isEmpty || id.isEmpty) continue;
-        levels.add((
-          id: id,
-          code: code,
-          label: '${l['name'] ?? l['label'] ?? code}',
-        ));
-      }
-      if (!mounted) return;
-      setState(() {
-        _levels = levels;
-        if (_levelId.isEmpty ||
-            !levels.any((l) => l.id == _levelId)) {
-          _levelId = levels.isNotEmpty ? levels.first.id : '';
-          _levelCode = levels.isNotEmpty ? levels.first.code : '';
-        } else {
-          _levelCode = levels
-              .where((l) => l.id == _levelId)
-              .map((l) => l.code)
-              .firstOrNull ??
-              _levelCode;
-        }
-      });
-
-      if (_levelId.isEmpty) {
-        setState(() {
-          _loading = false;
-          _error =
-              'Aucun niveau scolaire configuré — ajoutez la structure de l\u2019école dans Paramètres → Structure.';
-        });
-        return;
-      }
-
-      // 2. Données du niveau sélectionné (scope schoolLevelId + language).
+      // Données du niveau sélectionné (scope schoolLevelId + language —
+      // IDENTIQUE au web : getEvaluations reçoit schoolLevelId + language).
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
-        _repo!.dashboardKpi(year, schoolLevelId: _levelId, language: _language),
-        _repo!.completionByClass(year,
-            schoolLevelId: _levelId, language: _language),
-        _repo!.alerts(year, schoolLevelId: _levelId, language: _language),
-        _repo!.orionInsights(year, _levelId, language: _language),
-        _repo!.evaluations(year),
+        repo.dashboardKpi(year, schoolLevelId: scope.levelId, language: scope.language),
+        repo.completionByClass(year, schoolLevelId: scope.levelId, language: scope.language),
+        repo.alerts(year, schoolLevelId: scope.levelId, language: scope.language),
+        repo.orionInsights(year, scope.levelId, language: scope.language),
+        repo.evaluations(year, schoolLevelId: scope.levelId, language: scope.language),
       ]);
       if (!mounted) return;
       final List<_Completion> completion =
@@ -244,14 +217,16 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
   int get _plannedEvals => _evals.where((e) => e.status == 'PLANNED').length;
 
   /// Répartition par statut (VALIDATED / SUBMITTED / OPEN_FOR_GRADING /
-  /// PLANNED) — même découpage que le web.
-  List<(String label, int count, Color color)> get _statusBars =>
-      <(String, int, Color)>[
-        ('Validées', _validatedEvals, const Color(0xFF10B981)),
-        ('Soumises', _submittedEvals, const Color(0xFFF59E0B)),
-        ('En saisie', _openEvals, const Color(0xFF3B82F6)),
-        ('Planifiées', _plannedEvals, const Color(0xFF94A3B8)),
-      ];
+  /// PLANNED) — même découpage que le web, libellés de la piste.
+  List<(String label, int count, Color color)> get _statusBars {
+    final bool isEN = _scope?.isEN ?? false;
+    return <(String, int, Color)>[
+      (isEN ? 'Validated' : 'Validées', _validatedEvals, const Color(0xFF10B981)),
+      (isEN ? 'Submitted' : 'Soumises', _submittedEvals, const Color(0xFFF59E0B)),
+      (isEN ? 'In grading' : 'En saisie', _openEvals, const Color(0xFF3B82F6)),
+      (isEN ? 'Planned' : 'Planifiées', _plannedEvals, const Color(0xFF94A3B8)),
+    ];
+  }
 
   /// Répartition par type d'évaluation (code → count → %) — comme le web.
   List<(String code, int count, num pct, Color color)> get _typeBars {
@@ -284,6 +259,12 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
 
   @override
   Widget build(BuildContext context) {
+    // Portée garantie par la porte du module — garde-fou défensif.
+    final ExamScope? scope = _scope;
+    if (scope == null || scope.levelId.isEmpty) {
+      return const CenterLoader();
+    }
+    final Map<String, String> L = examLabels(scope.language);
     if (_loading) {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
@@ -294,7 +275,7 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
         ],
       );
     }
-    if (_error != null && _levels.isEmpty) {
+    if (_error != null) {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: <Widget>[ErrorPanel(message: _error!, onRetry: _load)],
@@ -322,16 +303,12 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
                         const SizedBox(height: 12),
                       ],
 
-                      // ── Sélecteur de niveau (portée du dashboard) ──
-                      _buildLevelScope(),
-                      const SizedBox(height: 12),
-
-                      // ── KPIs du dashboard (mapping web) ──
+                      // ── KPIs du dashboard (mapping web, libellés de la piste) ──
                       Row(
                         children: <Widget>[
                           Expanded(
                             child: StatCard(
-                              label: 'Évaluations totales',
+                              label: scope.isEN ? 'Total assessments' : 'Évaluations totales',
                               value: _kNum.format(_kpi?['totalEvaluations'] ?? _totalEvals),
                               icon: Icons.calendar_month,
                               bg: const Color(0xFFEFF6FF),
@@ -341,7 +318,7 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: StatCard(
-                              label: 'Évaluations validées',
+                              label: scope.isEN ? 'Validated assessments' : 'Évaluations validées',
                               value: _kNum.format(_validatedEvals),
                               icon: Icons.check_circle_outline,
                               bg: const Color(0xFFECFDF5),
@@ -355,7 +332,7 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
                         children: <Widget>[
                           Expanded(
                             child: StatCard(
-                              label: 'En attente',
+                              label: scope.isEN ? 'Pending' : 'En attente',
                               value: _kNum.format(_submittedEvals + _openEvals),
                               icon: Icons.hourglass_top,
                               bg: const Color(0xFFFEF3C7),
@@ -365,7 +342,7 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: StatCard(
-                              label: 'Planifiées',
+                              label: scope.isEN ? 'Planned' : 'Planifiées',
                               value: _kNum.format(_plannedEvals),
                               icon: Icons.event_outlined,
                               bg: const Color(0xFFF8FAFC),
@@ -393,15 +370,16 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
-                            const SectionHeader(title: 'Complétion par classe'),
+                            SectionHeader(
+                                title: scope.isEN ? 'Progress by class' : 'Complétion par classe'),
                             if (_completion.isEmpty)
-                              const EmptyState(
+                              EmptyState(
                                 message:
-                                    'Aucune donnée de complétion pour cette année.',
+                                    scope.isEN ? 'No completion data for this year.' : 'Aucune donnée de complétion pour cette année.',
                                 icon: Icons.checklist_outlined,
                               )
                             else
-                              ..._completion.map(_CompletionTile.new),
+                              ..._completion.map((c) => _CompletionTile(c, isEN: scope.isEN)),
                           ],
                         ),
                       ),
@@ -444,68 +422,16 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
     );
   }
 
-  // ── Sélecteur de niveau ──
-  Widget _buildLevelScope() {
-    return HelmCard(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              const Expanded(
-                child: SectionHeader(title: 'Niveau scolaire'),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEFF6FF),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  'Piste $_language',
-                  style: const TextStyle(
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w900,
-                    color: HelmPalette.navy700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: <Widget>[
-              for (final ({String id, String code, String label}) l in _levels)
-                _LevelChip(
-                  label: l.label,
-                  lang: (l.code == 'NURSERY' || l.code == 'PRIMARY') ? 'EN' : 'FR',
-                  active: l.id == _levelId,
-                  onTap: () {
-                    if (l.id == _levelId) return;
-                    setState(() {
-                      _levelId = l.id;
-                      _levelCode = l.code;
-                    });
-                    _load();
-                  },
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
   // ── Carte Répartition par statut ──
   Widget _buildStatusBarCard() {
+    final ExamScope? scope = _scope;
+    final bool isEN = scope?.isEN ?? false;
     return HelmCard(
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          const SectionHeader(title: 'Répartition par statut'),
+          SectionHeader(title: isEN ? 'Status distribution' : 'Répartition par statut'),
           if (_totalEvals == 0)
             const EmptyState(
                 message: 'Aucune évaluation sur la période.',
@@ -559,12 +485,14 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
   // ── Carte Répartition par type d'évaluation ──
   Widget _buildTypeBarCard() {
     final List<(String, int, num, Color)> types = _typeBars;
+    final ExamScope? scope = _scope;
+    final bool isEN = scope?.isEN ?? false;
     return HelmCard(
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          const SectionHeader(title: "Répartition par type d'évaluation"),
+          SectionHeader(title: isEN ? "Assessment type breakdown" : "Répartition par type d'évaluation"),
           if (types.isEmpty)
             const EmptyState(
                 message: 'Aucune donnée.', icon: Icons.pie_chart_outline)
@@ -775,75 +703,6 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
 // Widgets locaux
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _LevelChip extends StatelessWidget {
-  const _LevelChip({
-    required this.label,
-    required this.lang,
-    required this.active,
-    required this.onTap,
-  });
-
-  final String label;
-  final String lang;
-  final bool active;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: active ? HelmPalette.navySite : Colors.white,
-      borderRadius: BorderRadius.circular(17),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(17),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(17),
-            border: Border.all(
-              color: active
-                  ? HelmPalette.navySite
-                  : HelmPalette.navySite.withValues(alpha: 0.25),
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-                  color: active ? Colors.white : HelmPalette.graphite700,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                decoration: BoxDecoration(
-                  color: active
-                      ? Colors.white.withValues(alpha: 0.2)
-                      : const Color(0xFFEFF6FF),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  lang,
-                  style: TextStyle(
-                    fontSize: 9,
-                    fontWeight: FontWeight.w900,
-                    color: active ? Colors.white : HelmPalette.navy700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _NoticeBox extends StatelessWidget {
   const _NoticeBox({required this.text, this.error = false});
 
@@ -1027,9 +886,13 @@ class _QuickAction extends StatelessWidget {
 // ── Tuiles du tableau de bord (complétion + alertes) ────────────────────────
 
 class _CompletionTile extends StatelessWidget {
-  const _CompletionTile(this.c);
+  const _CompletionTile(this.c, {this.isEN = false});
 
   final _Completion c;
+  /// Piste EN → nom de classe traduit (Nursery 1, Primary 1…).
+  final bool isEN;
+
+  String get _displayName => isEN ? translateClassName(c.className) : c.className;
 
   @override
   Widget build(BuildContext context) {
@@ -1054,7 +917,7 @@ class _CompletionTile extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: <Widget>[
               Expanded(
-                child: Text(c.className,
+                child: Text(_displayName,
                     style: const TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w800,
@@ -1079,7 +942,9 @@ class _CompletionTile extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            '${c.evaluationsCount} évaluation(s) · ${c.validatedCount} validée(s)',
+            isEN
+                ? '${c.evaluationsCount} assessment(s) · ${c.validatedCount} validated'
+                : '${c.evaluationsCount} évaluation(s) · ${c.validatedCount} validée(s)',
             style: const TextStyle(
                 fontSize: 11.5, color: HelmPalette.graphite500),
           ),

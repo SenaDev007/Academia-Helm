@@ -11,6 +11,7 @@ import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_promo_repository.dart';
 import 'exams_repository.dart';
+import 'exams_scope.dart';
 import 'exams_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -91,6 +92,9 @@ class _ExamsPromotionTabState extends ConsumerState<ExamsPromotionTab> {
   @override
   void initState() {
     super.initState();
+    ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
+      if (prev.scope?.levelId != next.scope?.levelId) _load();
+    });
     _load();
   }
 
@@ -120,6 +124,12 @@ class _ExamsPromotionTabState extends ConsumerState<ExamsPromotionTab> {
       if (!mounted) return;
       setState(() {
         _classes = res[0] as List<Map<String, dynamic>>;
+      // ⭐ Isolation stricte niveau + piste (miroir filterClassesForLevel web).
+      final ExamScope? scope = examScopeOf(ref);
+      final List<Map<String, dynamic>> levelClasses =
+          filterClassesForLevel(_classes, scope?.levelId, scope?.language);
+      sortClassesPedagogically(levelClasses, isEN: scope?.isEN ?? false);
+      _classes = levelClasses;
         _levels = (res[1] as List<Map<String, dynamic>>)
             .map(_LevelPerformance.fromJson)
             .toList();

@@ -11,6 +11,7 @@ import '../../../core/notifications/whatsapp_link.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
+import 'exams_scope.dart';
 import 'exams_shared.dart';
 import 'exams_tab_bulletins_admin.dart';
 import 'exams_tab_bulletins_moyennes.dart';
@@ -96,10 +97,14 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
   @override
   void initState() {
     super.initState();
+    ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
+      if (prev.scope?.levelId != next.scope?.levelId) _load();
+    });
     _load();
   }
 
   Future<void> _load() async {
+    final ExamScope? scope = examScopeOf(ref);
     setState(() {
       _loading = true;
       _error = null;
@@ -119,8 +124,16 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
         _repo!.periods(year),
       ]);
       if (!mounted) return;
+      // ⭐ Isolation stricte niveau + piste (miroir filterClassesForLevel web)
+      // — les bulletins d'un niveau ne couvrent QUE les classes de CE niveau.
+      final List<Map<String, dynamic>> levelClasses = filterClassesForLevel(
+        res[0] as List<Map<String, dynamic>>,
+        scope?.levelId,
+        scope?.language,
+      );
+      sortClassesPedagogically(levelClasses, isEN: scope?.isEN ?? false);
       setState(() {
-        _classes = res[0] as List<Map<String, dynamic>>;
+        _classes = levelClasses;
         _periods = res[1] as List<ExamPeriod>;
         if (_periodId == null && _periods.isNotEmpty) _periodId = _periods.first.id;
         _loading = false;
@@ -552,7 +565,8 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
             options: _periods,
             selectedId: _periodId,
             idOf: (dynamic p) => (p as ExamPeriod).id,
-            labelOf: (dynamic p) => (p as ExamPeriod).name,
+            labelOf: (dynamic p) =>
+                translatePeriodName((p as ExamPeriod).name, examScopeOf(ref)?.language),
             onSelect: (String id) {
               setState(() => _periodId = id);
               _loadWorkflows();

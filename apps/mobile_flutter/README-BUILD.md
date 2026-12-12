@@ -187,6 +187,30 @@ flutter clean
 flutter build apk --release
 ```
 
+⚠️ **CMD ≠ PowerShell** : le bloc ci-dessus utilise la syntaxe CMD
+(`rmdir /S /Q`, `cd /d`). Dans une console **PowerShell** (invite `PS C:\…`),
+utiliser les équivalents natifs — `rmdir /S /Q` y échoue silencieusement :
+
+```powershell
+# 1. Tuer tous les JVM/daemons restants (« ERROR: not found » = bénin)
+taskkill /F /IM java.exe
+taskkill /F /IM dart.exe
+taskkill /F /PID 17296   # PID du Owner affiché dans l'erreur Gradle
+
+# 2. Supprimer les verrous locaux du projet (syntaxe PowerShell !)
+Remove-Item -Recurse -Force "C:\Users\<user>\AndroidStudioProjects\Academia-Helm\apps\mobile_flutter\android\.gradle"
+
+# 3. Nettoyer puis reconstruire
+Set-Location "C:\Users\<user>\AndroidStudioProjects\Academia-Helm\apps\mobile_flutter"
+flutter clean
+flutter build apk --release
+```
+
+**Plan B infaillible** : redémarrer Windows (tous les daemons zombies et
+verrous disparaissent), puis IMMÉDIATEMENT après le redémarrage, sans
+ouvrir Android Studio, exécuter dans PowerShell les étapes 2 et 3 du bloc
+PowerShell ci-dessus (Remove-Item puis flutter clean + build).
+
 À retenir :
 - `flutter clean` ne supprime PAS `android\.gradle` — l'étape 3 est
   nécessaire pour ce verrou-là.

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/auth/academic_year_controller.dart';
 import '../../core/auth/auth_controller.dart';
+import '../../core/auth/user_scope.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
@@ -205,9 +206,19 @@ class _ParentShellState extends ConsumerState<ParentShell> {
   @override
   Widget build(BuildContext context) {
     final AuthState auth = ref.watch(authControllerProvider);
-    final String schoolName = ref.watch(tenantBrandingProvider)?.name ??
-        auth.tenant?.name ??
-        'Academia Helm';
+    // ⭐ 2026-12-13 — IDENTITÉ PAR NIVEAU (Paramètres > Identité) : un parent
+    //    dont les enfants sont uniquement au secondaire voit le nom du
+    //    secondaire ; maternelle/primaire et comptes transverses voient
+    //    l'identité de l'établissement (résolu serveur, même règle web).
+    final String schoolName = ref
+            .watch(effectiveSchoolIdentityProvider)
+            .name
+            .isNotEmpty ==
+        true
+        ? ref.watch(effectiveSchoolIdentityProvider).name
+        : (ref.watch(tenantBrandingProvider)?.name ??
+            auth.tenant?.name ??
+            'Academia Helm');
     // ⭐ Année scolaire — chip d'en-tête alimentée par le CONTEXTE GLOBAL
     //    (année active résolue), repli sur l'année enrichie du tenant.
     final AcademicYearState yearState = ref.watch(academicYearProvider);

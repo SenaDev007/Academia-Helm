@@ -1,6 +1,7 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
 import { SettingsHistoryService } from './settings-history.service';
+import { CacheService } from '../../common/services/cache.service';
 import { prismaCreateDefaults, prismaUpdateDefaults } from '../../common/utils/prisma-helpers';
 import { invalidateLevelIdentityCache } from '../../common/context/resolve-level-identity';
 import { UpdateSecondaryIdentityDto } from '../dto/secondary-identity.dto';
@@ -32,7 +33,22 @@ export class LevelIdentityService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly historyService: SettingsHistoryService,
+    private readonly cacheService: CacheService,
   ) {}
+
+  /**
+   * ⭐ 2026-12-13 — Invalide aussi les bootstraps en cache (45 s) : le bloc
+   *    `identity` résolu par niveau du /context/bootstrap (consommé par les
+   *    shells web + mobile) doit refléter immédiatement un changement
+   *    d'identité secondaire.
+   */
+  private async invalidateContextCaches(tenantId: string): Promise<void> {
+    try {
+      await this.cacheService.invalidatePattern(`ctx:boot:${tenantId}:.*`);
+    } catch {
+      // non bloquant
+    }
+  }
 
   /** Niveau education_levels SECONDAIRE du tenant (FR d'abord, miroir EN ensuite). */
   private async findSecondaryEducationLevel(tenantId: string) {
@@ -153,6 +169,7 @@ export class LevelIdentityService {
     }
 
     invalidateLevelIdentityCache(tenantId);
+    await this.invalidateContextCaches(tenantId);
 
     // Audit (settingId = null : hors TenantSetting, cf. IdentityProfileService)
     try {
@@ -198,6 +215,7 @@ export class LevelIdentityService {
     }
     await this.prisma.tenantLevelIdentityProfile.delete({ where: { id: existing.id } });
     invalidateLevelIdentityCache(tenantId);
+    await this.invalidateContextCaches(tenantId);
     try {
       await this.historyService.logSettingChange(
         tenantId,

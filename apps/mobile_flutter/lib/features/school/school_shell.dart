@@ -274,7 +274,12 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
     final List<SchoolModule> modules = modulesForRole(role);
     final Color accent = portalAccentForRole(role);
     final TenantBranding? branding = ref.watch(tenantBrandingProvider);
-    final String? logoUrl = branding?.logoUrl;
+    // ⭐ 2026-12-13 — IDENTITÉ PAR NIVEAU (Paramètres > Identité) : un compte
+    //    restreint au secondaire voit le nom/logo du secondaire ; maternelle/
+    //    primaire et comptes transverses voient l'identité de l'établissement.
+    final EffectiveSchoolIdentity schoolIdentity =
+        ref.watch(effectiveSchoolIdentityProvider);
+    final String? logoUrl = schoolIdentity.logoUrl ?? branding?.logoUrl;
     // ⭐ Année scolaire — chip d'en-tête alimentée par le CONTEXTE GLOBAL
     //    (année active résolue), repli sur l'année enrichie du tenant.
     final AcademicYearState yearState = ref.watch(academicYearProvider);
@@ -333,9 +338,11 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: <Widget>[
                         Text(
-                          tenant?.name.isNotEmpty == true
-                              ? tenant!.name
-                              : (branding?.name ?? 'Academia Helm'),
+                          schoolIdentity.name.isNotEmpty == true
+                              ? schoolIdentity.name
+                              : (tenant?.name.isNotEmpty == true
+                                  ? tenant!.name
+                                  : (branding?.name ?? 'Academia Helm')),
                           style: const TextStyle(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w800,
@@ -614,9 +621,14 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
     final AuthState auth = ref.read(authControllerProvider);
     final TenantModel? tenant = auth.tenant;
     final TenantBranding? branding = ref.watch(tenantBrandingProvider);
-    final String schoolName = tenant?.name.isNotEmpty == true
-        ? tenant!.name
-        : (branding?.name ?? 'Academia Helm');
+    // ⭐ 2026-12-13 — identité par niveau (voir build) : nom affiché du tiroir.
+    final EffectiveSchoolIdentity schoolIdentity =
+        ref.watch(effectiveSchoolIdentityProvider);
+    final String schoolName = schoolIdentity.name.isNotEmpty == true
+        ? schoolIdentity.name
+        : (tenant?.name.isNotEmpty == true
+            ? tenant!.name
+            : (branding?.name ?? 'Academia Helm'));
     // Paramètres = entrée dédiée du bloc bas (comme le web), exclue des groupes.
     final int settingsIndex =
         modules.indexWhere((SchoolModule m) => m.route.endsWith('/settings'));

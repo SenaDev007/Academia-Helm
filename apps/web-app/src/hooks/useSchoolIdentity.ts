@@ -19,6 +19,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { getSecondaryIdentity } from "@/services/settings.service";
+import { useSecondaryOnlyUser } from "@/hooks/useSecondaryOnlyUser";
 
 export interface SchoolIdentity {
   schoolName: string;
@@ -74,6 +75,35 @@ export function useSchoolIdentity() {
   // ⭐ Premier rendu : cache instantané (null si absent/expiré)
   const [identity, setIdentity] = useState<SchoolIdentity | null>(() => readCache());
   const [loading, setLoading] = useState(true);
+
+  // ⭐ 2026-12-13 — IDENTITÉ PAR NIVEAU : les shells doivent afficher
+  //    l'identité correspondant au périmètre de l'utilisateur connecté
+  //    (exigence promoteur). Un compte restreint au SEUL secondaire (directeur
+  //    secondaire, enseignant du secondaire, parent dont les enfants sont au
+  //    secondaire) voit le nom/logo du secondaire défini dans Paramètres →
+  //    Identité ; maternelle/primaire et comptes transverses voient
+  //    l'identité globale de l'établissement.
+  const secondaryOnly = useSecondaryOnlyUser();
+  const [secondaryProfile, setSecondaryProfile] = useState<any | null>(null);
+  useEffect(() => {
+    if (!secondaryOnly) {
+      setSecondaryProfile(null);
+      return;
+    }
+    let cancelled = false;
+    getSecondaryIdentity()
+      .then((res: any) => {
+        if (!cancelled) {
+          setSecondaryProfile(res?.configured && res?.profile ? res.profile : null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSecondaryProfile(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [secondaryOnly]);
 
   const load = useCallback(async () => {
     try {
@@ -136,7 +166,45 @@ export function useSchoolIdentity() {
     };
   }, []);
 
-  return { identity, loading };
+  // ⭐ 2026-12-13 — fusion champ à champ du profil secondaire sur l'identité
+  //    de base (chaque champ non vide du secondaire remplace le global).
+  const effectiveIdentity = useMemo(
+    () => mergeSecondaryIdentity(identity, secondaryProfile),
+    [identity, secondaryProfile],
+  );
+
+  return { identity: effectiveIdentity, loading };
+}
+
+/**
+ * ⭐ 2026-12-13 — Fusion champ à champ du profil « identité secondaire »
+ * (Paramètres → Identité) sur une identité de base : chaque champ NON VIDE du
+ * secondaire remplace le champ global (override partiel autorisé).
+ * Partagé par useSchoolIdentity, useSchoolIdentityForLevel, PilotageTopBar et
+ * PilotageSidebar — une seule règle de fusion pour toute l'application.
+ */
+export function mergeSecondaryIdentity<
+  T extends Record<string, any> | null | undefined,
+>(base: T, secondaryProfile: any | null | undefined): T {
+  const sec = secondaryProfile as any;
+  if (!base || !sec) return base;
+  const merged: any = { ...base };
+  if (sec.schoolName) merged.schoolName = sec.schoolName;
+  if (sec.schoolAcronym) merged.schoolAcronym = sec.schoolAcronym;
+  if (sec.slogan) merged.slogan = sec.slogan;
+  if (sec.logoUrl) merged.logoUrl = sec.logoUrl;
+  if (sec.address) merged.address = sec.address;
+  if (sec.city) merged.city = sec.city;
+  if (sec.department) merged.department = sec.department;
+  if (sec.phonePrimary) {
+    merged.phonePrimary = sec.phonePrimary;
+    if ("phone" in merged || merged.phone !== undefined) merged.phone = sec.phonePrimary;
+  }
+  if (sec.phoneSecondary) merged.phoneSecondary = sec.phoneSecondary;
+  if (sec.whatsapp) merged.whatsapp = sec.whatsapp;
+  if (sec.email) merged.email = sec.email;
+  if (sec.website) merged.website = sec.website;
+  return merged as T;
 }
 
 /**
@@ -185,25 +253,7 @@ export function useSchoolIdentityForLevel(
   }, [isSecondaire, tenantId]);
 
   const identity = useMemo(() => {
-    const sec = secondaryProfile;
-    if (!isSecondaire || !sec || !baseIdentity) return baseIdentity;
-    const merged: any = { ...baseIdentity };
-    if (sec.schoolName) merged.schoolName = sec.schoolName;
-    if (sec.schoolAcronym) merged.schoolAcronym = sec.schoolAcronym;
-    if (sec.slogan) merged.slogan = sec.slogan;
-    if (sec.logoUrl) merged.logoUrl = sec.logoUrl;
-    if (sec.address) merged.address = sec.address;
-    if (sec.city) merged.city = sec.city;
-    if (sec.department) merged.department = sec.department;
-    if (sec.phonePrimary) {
-      merged.phonePrimary = sec.phonePrimary;
-      merged.phone = sec.phonePrimary;
-    }
-    if (sec.phoneSecondary) merged.phoneSecondary = sec.phoneSecondary;
-    if (sec.whatsapp) merged.whatsapp = sec.whatsapp;
-    if (sec.email) merged.email = sec.email;
-    if (sec.website) merged.website = sec.website;
-    return merged as SchoolIdentity;
+    return mergeSecondaryIdentity(baseIdentity, secondaryProfile);
   }, [baseIdentity, isSecondaire, secondaryProfile]);
 
   return {

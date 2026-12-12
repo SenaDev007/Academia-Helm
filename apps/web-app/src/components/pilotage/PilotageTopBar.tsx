@@ -48,6 +48,8 @@ import PortalSwitchButton from '@/components/auth/PortalSwitchButton';
 // import { SyncButton } from '@/components/header/SyncButton';
 import type { User, Tenant } from '@/types';
 import { cachedGet, invalidateApiCache } from '@/lib/api/get-cache';
+import { getSecondaryIdentity } from '@/services/settings.service';
+import { useSecondaryOnlyUser } from '@/hooks/useSecondaryOnlyUser';
 
 // ── Rôles promoteur : seuls à voir le bouton « Vue Groupe » (vue stratégique
 //    multi-écoles — miroir des rôles stratégiques du backend /analytics).
@@ -269,6 +271,12 @@ export default function PilotageTopBar({ user, tenant, onMenuClick, mobileDrawer
   const [schoolIdentity, setSchoolIdentity] = useState<SchoolIdentity | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
+  // ⭐ 2026-12-13 — IDENTITÉ PAR NIVEAU (exigence promoteur) : un compte
+  //    restreint au SEUL secondaire voit le nom/logo du secondaire (Paramètres
+  //    → Identité) dans la topbar ; maternelle/primaire et comptes transverses
+  //    voient l'identité globale de l'établissement.
+  const secondaryOnly = useSecondaryOnlyUser();
+
   const loadSchoolIdentity = useCallback(async () => {
     try {
       // ⭐ PERF (chantier GTMetrix — spéc. §7) : AVANT, TopBar ET Sidebar
@@ -287,16 +295,33 @@ export default function PilotageTopBar({ user, tenant, onMenuClick, mobileDrawer
         return response.json();
       });
       if (data) {
+        // ⭐ 2026-12-13 — override secondaire champ à champ (nom/acronyme/logo)
+        let effective: any = data;
+        if (secondaryOnly) {
+          try {
+            const sec = await getSecondaryIdentity();
+            if (sec?.configured && sec?.profile) {
+              effective = {
+                ...data,
+                schoolName: sec.profile.schoolName || data.schoolName,
+                schoolAcronym: sec.profile.schoolAcronym || data.schoolAcronym,
+                logoUrl: sec.profile.logoUrl || data.logoUrl,
+              };
+            }
+          } catch {
+            /* repli : identité globale */
+          }
+        }
         setSchoolIdentity({
-          schoolName: data.schoolName,
-          schoolAcronym: data.schoolAcronym,
-          logoUrl: data.logoUrl,
+          schoolName: effective.schoolName,
+          schoolAcronym: effective.schoolAcronym,
+          logoUrl: effective.logoUrl,
         });
       }
     } catch (error) {
       console.error('[PilotageTopBar] Failed to load school identity:', error);
     }
-  }, []);
+  }, [secondaryOnly]);
 
   useEffect(() => {
     // ⭐ Les admins platform n'ont pas de tenant — skip les appels tenant.

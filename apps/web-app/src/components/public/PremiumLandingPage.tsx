@@ -132,6 +132,8 @@ const features = [
     stat: '360°',
     statLabel: 'visibilité temps réel',
     accent: 'from-[#0b2f73] to-[#144798]',
+    avatar: '/images/hero/avatar-directrice.webp',
+    avatarLabel: 'Direction',
   },
   // 🗑️ 2026-10-15 — ORION masqué (non fonctionnel pour le moment)
   // {
@@ -149,6 +151,8 @@ const features = [
     stat: '24/7',
     statLabel: 'disponibilité réseau',
     accent: 'from-[#0b2f73] to-[#1d4fa5]',
+    avatar: '/images/hero/avatar-secretaire.webp',
+    avatarLabel: 'Secrétariat',
   },
   {
     title: 'Conformité & sécurité',
@@ -157,6 +161,8 @@ const features = [
     stat: 'RBAC',
     statLabel: '+ audit immuable',
     accent: 'from-[#0b2f73] to-[#071d49]',
+    avatar: '/images/hero/avatar-comptable.webp',
+    avatarLabel: 'Comptabilité',
   },
 ];
 
@@ -178,6 +184,11 @@ interface ModuleItem {
   tone: ModuleTone;
   span?: 'wide' | 'tall' | 'normal';
   featured?: boolean;
+  /**
+   * ⭐ 2026-12-13 — Avatar illustratif du rôle principal du module
+   * (exigence promoteur : une image avatar par section, alignée).
+   */
+  avatar?: string;
 }
 
 const moduleToneClasses: Record<ModuleTone, { bg: string; ring: string; text: string }> = {
@@ -199,6 +210,7 @@ const modules: ModuleItem[] = [
     tone: 'navy',
     span: 'wide',
     featured: true,
+    avatar: '/images/hero/avatar-secretaire.webp',
   },
   {
     title: 'Finances & Économat',
@@ -206,6 +218,7 @@ const modules: ModuleItem[] = [
     icon: Banknote,
     tone: 'gold',
     span: 'normal',
+    avatar: '/images/hero/avatar-comptable.webp',
   },
   {
     title: 'Examens & Bulletins',
@@ -213,6 +226,7 @@ const modules: ModuleItem[] = [
     icon: ClipboardCheck,
     tone: 'indigo',
     span: 'normal',
+    avatar: '/images/hero/avatar-enseignant.webp',
   },
   {
     title: 'Organisation pédagogique',
@@ -221,6 +235,7 @@ const modules: ModuleItem[] = [
     tone: 'emerald',
     span: 'tall',
     featured: true,
+    avatar: '/images/hero/avatar-enseignant.webp',
   },
   {
     title: 'RH & Personnel',
@@ -228,6 +243,7 @@ const modules: ModuleItem[] = [
     icon: UserCog,
     tone: 'rose',
     span: 'normal',
+    avatar: '/images/hero/avatar-directrice.webp',
   },
   {
     title: 'Helm Connect',
@@ -235,6 +251,7 @@ const modules: ModuleItem[] = [
     icon: MessageSquare,
     tone: 'sky',
     span: 'normal',
+    avatar: '/images/hero/avatar-parent.webp',
   },
   {
     title: 'Vie Scolaire',
@@ -242,6 +259,7 @@ const modules: ModuleItem[] = [
     icon: Shield,
     tone: 'amber',
     span: 'normal',
+    avatar: '/images/hero/avatar-directrice.webp',
   },
   {
     title: 'Cantine & Restauration',
@@ -249,6 +267,7 @@ const modules: ModuleItem[] = [
     icon: UtensilsCrossed,
     tone: 'emerald',
     span: 'normal',
+    avatar: '/images/hero/avatar-comptable.webp',
   },
   // 🗑️ 2026-10-15 — Modules non fonctionnels masqués :
   // Transport, Infirmerie, Bibliothèque, Laboratoire, QHSE, EduCast
@@ -781,10 +800,21 @@ export default function PremiumLandingPage() {
                 {/* Halo coloré au hover */}
                 <div className={`absolute -top-20 -right-20 w-48 h-48 rounded-full bg-gradient-to-br ${item.accent} opacity-0 group-hover:opacity-[0.12] blur-3xl transition-opacity duration-500`} />
 
-                {/* Numéro de carte (subtil) */}
-                <span className="absolute top-6 right-6 text-5xl font-black text-slate-100 group-hover:text-[#0b2f73]/8 transition-colors leading-none select-none">
-                  {String(idx + 1).padStart(2, '0')}
-                </span>
+                {/* ⭐ 2026-12-13 — Avatar illustratif du rôle associé à la
+                    fonctionnalité, aligné en haut à droite de chaque carte
+                    (exigence promoteur : une image avatar par section). */}
+                <div className="absolute top-6 right-6 flex flex-col items-center gap-1.5">
+                  <Image
+                    src={item.avatar}
+                    alt=""
+                    width={56}
+                    height={56}
+                    className="h-12 w-12 md:h-14 md:w-14 rounded-full object-cover ring-2 ring-[#f5b335]/60 shadow-md transition-transform duration-300 group-hover:scale-105"
+                  />
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 group-hover:text-[#0b2f73]/70 transition-colors">
+                    {item.avatarLabel}
+                  </span>
+                </div>
 
                 <div className="relative flex items-start gap-5">
                   {/* Pastille icône avec gradient */}
@@ -951,6 +981,18 @@ export default function PremiumLandingPage() {
                     Explorer
                     <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-1" />
                   </div>
+
+                  {/* ⭐ 2026-12-13 — Avatar illustratif du rôle principal du
+                      module (exigence promoteur : avatars alignés par section) */}
+                  {module.avatar && (
+                    <Image
+                      src={module.avatar}
+                      alt=""
+                      width={40}
+                      height={40}
+                      className="absolute bottom-3 right-3 h-9 w-9 md:h-10 md:w-10 rounded-full object-cover ring-2 ring-white/30 shadow-md"
+                    />
+                  )}
 
                   {/* Badge "Cœur" pour les modules featured */}
                   {module.featured && (
@@ -1470,6 +1512,27 @@ export default function PremiumLandingPage() {
                 Souscription initiale + abonnement évolutif
               </span>
             </div>
+
+            {/* ⭐ 2026-12-13 — Preuve sociale : avatars des rôles qui souscrivent,
+                alignés avec la section tarification (exigence promoteur) */}
+            <div className="flex items-center justify-center gap-4">
+              <div className="flex -space-x-3 shrink-0">
+                {heroAvatars.map((avatar) => (
+                  <Image
+                    key={avatar.src}
+                    src={avatar.src}
+                    alt=""
+                    width={40}
+                    height={40}
+                    className="h-10 w-10 rounded-full object-cover ring-2 ring-white/70 shadow-md"
+                  />
+                ))}
+              </div>
+              <p className="text-sm text-blue-100/85 leading-snug max-w-xs text-left">
+                Des <span className="font-semibold text-amber-200">directions</span>, enseignants,
+                comptables et parents pilotent déjà leur établissement avec Academia Helm.
+              </p>
+            </div>
           </motion.div>
         </div>
       </section>
@@ -1491,6 +1554,24 @@ export default function PremiumLandingPage() {
           <p className="mt-4 text-blue-100 text-lg">
             Équipez votre établissement d&apos;un système fiable, élégant et prêt pour la croissance.
           </p>
+
+          {/* ⭐ 2026-12-13 — Avatars illustratifs alignés avec la section CTA
+              (exigence promoteur) : les équipes qui vivent la plateforme */}
+          <div className="mt-7 flex justify-center">
+            <div className="flex -space-x-3">
+              {heroAvatars.map((avatar) => (
+                <Image
+                  key={avatar.src}
+                  src={avatar.src}
+                  alt=""
+                  width={44}
+                  height={44}
+                  className="h-11 w-11 rounded-full object-cover ring-2 ring-white/80 shadow-lg"
+                />
+              ))}
+            </div>
+          </div>
+
           <div className="mt-8 flex flex-col sm:flex-row gap-4 justify-center">
             <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }}>
               <Link

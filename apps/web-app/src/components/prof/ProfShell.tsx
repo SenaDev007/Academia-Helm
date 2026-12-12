@@ -53,6 +53,7 @@ import { SchoolLevelProvider } from '@/contexts/SchoolLevelContext';
 import { BilingualProvider } from '@/contexts/BilingualContext';
 import { I18nProvider } from '@/contexts/I18nContext';
 import { useModuleContext } from '@/hooks/useModuleContext';
+import { useSchoolIdentity } from '@/hooks/useSchoolIdentity';
 import { useAppSession } from '@/contexts/AppSessionContext';
 import { useSchoolLevel } from '@/hooks/useSchoolLevel';
 import type { User, Tenant } from '@/types';
@@ -363,6 +364,10 @@ function ProfLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { user, tenant } = useAppSession();
   const { academicYear } = useModuleContext();
+  // ⭐ 2026-12-13 — IDENTITÉ PAR NIVEAU : un enseignant restreint au secondaire
+  //    voit le nom du secondaire (Paramètres → Identité) dans sa sidebar ;
+  //    maternelle/primaire et comptes transverses voient l'identité globale.
+  const { identity: schoolIdentity } = useSchoolIdentity();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const displayName =
@@ -418,7 +423,7 @@ function ProfLayout({ children }: { children: ReactNode }) {
           <div className="min-w-0 leading-tight">
             <p className="truncate text-sm font-bold text-slate-900">Helm Enseignant</p>
             <p className="truncate text-xs text-slate-500">
-              {tenant?.name || 'Espace personnel'}
+              {schoolIdentity?.schoolName || tenant?.name || 'Espace personnel'}
             </p>
           </div>
         </div>

@@ -7,6 +7,12 @@ import '../constants/api_constants.dart';
 import '../models/models.dart';
 import '../storage/session_store.dart';
 import 'academic_year_controller.dart';
+import 'user_scope.dart'
+    show
+        SchoolIdentityNotifier,
+        UserScopeNotifier,
+        schoolIdentityProvider,
+        userScopeProvider;
 
 /// État d'authentification global de l'application.
 enum AuthStatus { unknown, authenticated, unauthenticated }
@@ -89,12 +95,20 @@ class AuthState {
 /// natif, 2FA TOTP éventuel, promoteur multi-écoles via
 /// `/auth/available-tenants` + `/auth/select-tenant`.
 class AuthController extends StateNotifier<AuthState> {
-  AuthController(this._api, this._store, this._year) : super(const AuthState.unknown()) {
+  AuthController(this._api, this._store, this._year,
+      {UserScopeNotifier? scopeNotifier, SchoolIdentityNotifier? identityNotifier})
+      : _scopeNotifier = scopeNotifier,
+        _identityNotifier = identityNotifier,
+        super(const AuthState.unknown()) {
     _api.onSessionExpired = () {
       // ⭐ Purge du contexte « année scolaire » (header global) — jamais de
       //    fuite de contexte d'une session à l'autre.
       ApiClient.academicYearHeaderId = null;
       ApiClient.schoolLevelHeaderId = null;
+      // ⭐ 2026-12-13 — purge du périmètre et de l'identité résolue par
+      //    niveau (jamais de fuite d'une session à l'autre).
+      _scopeNotifier?.clear();
+      _identityNotifier?.clear();
       if (mounted && state.status == AuthStatus.authenticated) {
         state = const AuthState.unauthenticated();
       }
@@ -108,6 +122,11 @@ class AuthController extends StateNotifier<AuthState> {
   //    résolu dès l'établissement de la session, purgé à la déconnexion et
   //    ré-amorcé à chaque changement d'établissement.
   final AcademicYearController _year;
+  // ⭐ 2026-12-13 — purge du périmètre (Rôles × Pistes × Niveaux) et de
+  //    l'identité résolue par niveau au logout / 401 — aucune fuite d'une
+  //    session à l'autre.
+  final UserScopeNotifier? _scopeNotifier;
+  final SchoolIdentityNotifier? _identityNotifier;
 
   // ─────────────────────────────────────────────────────────────────────────
   // Reprise de session à froid (équivalent du « session resume » natif web)
@@ -749,6 +768,14 @@ class AuthController extends StateNotifier<AuthState> {
     }
     // ⭐ Purge du contexte global « année scolaire » (session + header).
     await _year.clear();
+    // ⭐ 2026-12-13 — purge du périmètre (Rôles × Pistes × Niveaux) et de
+    //    l'identité résolue par niveau — aucune fuite d'une session à l'autre.
+    try {
+      _scopeNotifier?.clear();
+      _identityNotifier?.clear();
+    } catch (_) {
+      // purge best-effort
+    }
     await _store.clearSession();
     state = const AuthState.unauthenticated();
   }
@@ -766,6 +793,8 @@ final StateNotifierProvider<AuthController, AuthState> authControllerProvider =
     ref.watch(apiClientProvider),
     ref.watch(sessionStoreProvider),
     ref.watch(academicYearProvider.notifier),
+    scopeNotifier: ref.watch(userScopeProvider.notifier),
+    identityNotifier: ref.watch(schoolIdentityProvider.notifier),
   );
 });
 

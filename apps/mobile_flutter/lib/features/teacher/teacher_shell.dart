@@ -365,6 +365,12 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
         modules.indexWhere((TeacherModule m) => m.id == _moduleId).clamp(0, modules.length - 1);
     final TeacherModule active = modules[selected];
     final double topInset = MediaQuery.of(context).padding.top;
+    // ⭐ 2026-12-13 — IDENTITÉ PAR NIVEAU (Paramètres > Identité) : un
+    //    enseignant dont TOUTES les classes sont au secondaire voit le nom et
+    //    le logo du secondaire ; maternelle/primaire et comptes transverses
+    //    voient l'identité de l'établissement (résolu serveur, même règle web).
+    final EffectiveSchoolIdentity schoolIdentity =
+        ref.watch(effectiveSchoolIdentityProvider);
 
     // ⭐ 2026-12-13 — BARRE D'ÉTAT SYSTÈME (heure, batterie, réseau, Bluetooth)
     //    : le header enseignant est un dégradé navy sombre
@@ -411,7 +417,8 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
                 //    enseignant affiche school.logoUrl, PAS l'écusson
                 //    Academia Helm). Repli : endpoint public du logo tenant.
                 SchoolLogoAvatar(
-                  logoUrl: ref.watch(tenantBrandingProvider)?.logoUrl,
+                  logoUrl: schoolIdentity.logoUrl ??
+                      ref.watch(tenantBrandingProvider)?.logoUrl,
                   tenantId: tenant?.id ?? ref.watch(tenantBrandingProvider)?.slug,
                   size: 34,
                   radius: 10,
@@ -438,9 +445,12 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
                         children: <Widget>[
                           Flexible(
                             child: Text(
-                              tenant?.name.isNotEmpty == true
-                                  ? tenant!.name
-                                  : (ref.watch(tenantBrandingProvider)?.name ?? 'Academia Helm'),
+                              schoolIdentity.name.isNotEmpty == true
+                                  ? schoolIdentity.name
+                                  : (tenant?.name.isNotEmpty == true
+                                      ? tenant!.name
+                                      : (ref.watch(tenantBrandingProvider)?.name ??
+                                          'Academia Helm')),
                               style: TextStyle(
                                 fontSize: 10.5,
                                 color: Colors.white.withValues(alpha: 0.75),
@@ -559,6 +569,9 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
 
   Widget _buildDrawer(
       List<TeacherModule> modules, AuthState auth, TenantModel? tenant) {
+    // ⭐ 2026-12-13 — identité par niveau : nom/logo du tiroir (voir build).
+    final EffectiveSchoolIdentity schoolIdentity =
+        ref.watch(effectiveSchoolIdentityProvider);
     return Drawer(
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
@@ -582,18 +595,21 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
                   // ⭐ 2026-12-12 — LOGO DE L'ÉCOLE dans l'en-tête du tiroir
                   //    enseignant (parité web — même source que le header).
                   SchoolLogoAvatar(
-                    logoUrl: ref.watch(tenantBrandingProvider)?.logoUrl,
+                    logoUrl: schoolIdentity.logoUrl ??
+                        ref.watch(tenantBrandingProvider)?.logoUrl,
                     tenantId: tenant?.id ?? ref.watch(tenantBrandingProvider)?.slug,
                     size: 40,
                     radius: 12,
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    tenant?.name.isNotEmpty == true
-                        ? tenant!.name
-                        : (ref.watch(tenantBrandingProvider)?.name ??
-                            auth.tenant?.name ??
-                            'Academia Helm'),
+                    schoolIdentity.name.isNotEmpty == true
+                        ? schoolIdentity.name
+                        : (tenant?.name.isNotEmpty == true
+                            ? tenant!.name
+                            : (ref.watch(tenantBrandingProvider)?.name ??
+                                auth.tenant?.name ??
+                                'Academia Helm')),
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 15,

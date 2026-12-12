@@ -258,7 +258,11 @@ export function Header({
           prefetch={true}
           className="flex items-center space-x-2 group transition-transform duration-200 hover:scale-105 flex-shrink-0"
         >
-          <LogoCircle size={38} animated={false} logoUrl={tenantLogo || undefined} />
+          {/* ⭐ 2026-12-13 — framed=false : le logo s'affiche DIRECTEMENT sur la
+              navbar (fond navy), sans cadre circulaire ni fond blanc — exigence
+              promoteur. Le halo et le masque rond restent réservés aux pages
+              login / portail. */}
+          <LogoCircle size={38} animated={false} framed={false} logoUrl={tenantLogo || undefined} />
           <span className="font-bold text-base sm:text-lg md:text-xl text-white whitespace-nowrap">
             {tenantName || (<>Academia<span className="text-amber-300 ml-1">Helm</span></>)}
           </span>

@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_client.dart';
+import '../models/models.dart';
 import 'academic_year_controller.dart';
 import 'auth_controller.dart';
 
@@ -92,6 +93,81 @@ class UserScope {
   }
 }
 
+/// Identité de l'école résolue PAR NIVEAU (exigence promoteur 2026-12-13) —
+/// bloc `identity` du GET /context/bootstrap :
+///   • maternelle/primaire et comptes transverses → identité GLOBALE de
+///     l'établissement ;
+///   • compte restreint au SEUL secondaire (directeur secondaire, enseignant
+///     dont toutes les classes sont secondaires, parent avec enfants seulement
+///     au secondaire) → identité PROPRE du secondaire telle que configurée
+///     dans Paramètres > Identité (tenant_level_identity_profiles).
+/// Source serveur unique : même résolution pour web et mobile.
+class SchoolIdentity {
+  final String? name;
+  final String? logoUrl;
+  final String? source;
+
+  const SchoolIdentity({this.name, this.logoUrl, this.source});
+
+  factory SchoolIdentity.fromJson(Map<String, dynamic> json) {
+    String? str(dynamic v) =>
+        (v == null || '$v'.trim().isEmpty) ? null : '$v'.trim();
+    return SchoolIdentity(
+      name: str(json['schoolName']),
+      logoUrl: str(json['logoUrl']),
+      source: str(json['source']),
+    );
+  }
+}
+
+/// État global de l'identité résolue — alimenté par le bootstrap,
+/// purgé à la déconnexion.
+class SchoolIdentityNotifier extends StateNotifier<SchoolIdentity?> {
+  SchoolIdentityNotifier() : super(null);
+
+  void absorb(Map<String, dynamic>? json) {
+    state = json is Map<String, dynamic>
+        ? SchoolIdentity.fromJson(json)
+        : null;
+  }
+
+  void clear() => state = null;
+}
+
+final StateNotifierProvider<SchoolIdentityNotifier, SchoolIdentity?>
+    schoolIdentityProvider =
+    StateNotifierProvider<SchoolIdentityNotifier, SchoolIdentity?>((Ref ref) {
+  return SchoolIdentityNotifier();
+});
+
+/// Vue consolidée pour les SHELLS (école, enseignant, parent) : identité
+/// résolue par niveau (bootstrap), repli tenant sélectionné puis branding.
+/// Le nom peut rester vide (flux enseignant avant sélection) — le shell
+/// conserve sa propre chaîne de repli « Academia Helm ».
+class EffectiveSchoolIdentity {
+  final String name;
+  final String? logoUrl;
+
+  const EffectiveSchoolIdentity({required this.name, this.logoUrl});
+}
+
+final Provider<EffectiveSchoolIdentity> effectiveSchoolIdentityProvider =
+    Provider<EffectiveSchoolIdentity>((Ref ref) {
+  final SchoolIdentity? resolved = ref.watch(schoolIdentityProvider);
+  final TenantBranding? branding = ref.watch(tenantBrandingProvider);
+  final TenantModel? tenant = ref.watch(authControllerProvider).tenant;
+  final String tenantFallback = (tenant?.name.isNotEmpty ?? false)
+      ? tenant!.name
+      : (branding?.name ?? '');
+  final String name = (resolved?.name?.isNotEmpty ?? false)
+      ? resolved!.name!
+      : tenantFallback;
+  final String? logoUrl = (resolved?.logoUrl?.isNotEmpty ?? false)
+      ? resolved!.logoUrl
+      : branding?.logoUrl;
+  return EffectiveSchoolIdentity(name: name, logoUrl: logoUrl);
+});
+
 /// État global du scope — null tant que le bootstrap n'a pas répondu.
 /// Un échec réseau est SILENCIEUX (badge simplement masqué) : jamais bloquant.
 ///
@@ -103,10 +179,11 @@ class UserScope {
 ///    aucun header (le périmètre serveur s'applique) — mêmes règles que
 ///    l'intercepteur axios web (client.ts l.95-125).
 class UserScopeNotifier extends StateNotifier<UserScope?> {
-  UserScopeNotifier(this._api, this._year) : super(null);
+  UserScopeNotifier(this._api, this._year, this._identity) : super(null);
 
   final ApiClient _api;
   final AcademicYearController _year;
+  final SchoolIdentityNotifier _identity;
 
   /// GET /context/bootstrap — même appel que le TenantContext web.
   Future<void> refresh() async {
@@ -140,6 +217,12 @@ class UserScopeNotifier extends StateNotifier<UserScope?> {
         } else {
           ApiClient.schoolLevelHeaderId = null;
         }
+        // ⭐ 2026-12-13 — Identité de l'école résolue PAR NIVEAU (Paramètres
+        //    > Identité) : les shells (école, enseignant, parent) affichent le
+        //    nom/logo correspondant au périmètre de l'utilisateur connecté.
+        final dynamic identityNode = d['identity'];
+        _identity.absorb(
+            identityNode is Map<String, dynamic> ? identityNode : null);
       }
     } catch (_) {
       // Silencieux — le périmètre s'applique de toute façon côté serveur.
@@ -149,6 +232,7 @@ class UserScopeNotifier extends StateNotifier<UserScope?> {
   void clear() {
     state = null;
     ApiClient.schoolLevelHeaderId = null;
+    _identity.clear();
   }
 }
 
@@ -157,4 +241,5 @@ final StateNotifierProvider<UserScopeNotifier, UserScope?> userScopeProvider =
         (Ref ref) => UserScopeNotifier(
               ref.watch(apiClientProvider),
               ref.watch(academicYearProvider.notifier),
+              ref.watch(schoolIdentityProvider.notifier),
             ));

@@ -14,6 +14,7 @@ import { PrismaService } from '../database/prisma.service';
 import { ConfigService } from '@nestjs/config';
 import { AccessScopeService } from '../common/context/access-scope.service';
 import { CacheService } from '../common/services/cache.service';
+import { resolveLevelIdentityOverlay } from '../common/context/resolve-level-identity';
 
 @Injectable()
 export class ContextService {
@@ -159,6 +160,65 @@ export class ContextService {
       this.logger.warn(`Scope resolution failed for user ${user.id}: ${e.message}`);
     }
 
+    // ⭐ 2026-12-13 — IDENTITÉ DE L'ÉCOLE RÉSOLUE PAR NIVEAU (exigence
+    //    promoteur) : le nom/logo affiché par les shells (web + mobile) doit
+    //    refléter le module Paramètres > Identité. Maternelle/primaire →
+    //    identité GLOBALE de l'établissement ; secondaire → identité propre
+    //    du secondaire (tenant_level_identity_profiles) quand le périmètre de
+    //    l'utilisateur est restreint au secondaire. Résolution MÊME règle que
+    //    le web (useSecondaryOnlyUser) : périmètre serveur pour les comptes
+    //    scopés, CLASSES ASSIGNÉES pour les enseignants (scope.allLevels=true
+    //    pour eux — leurs classes font foi).
+    let identity: any = null;
+    try {
+      const school = (tenant as any).schools ?? null;
+      const globalName: string = school?.name || tenant.name;
+      const globalLogo: string | null = school?.logo ?? null;
+      const SECONDARY_RE = /SECOND/i;
+      let secondaryOnly = false;
+      if (scope) {
+        if (
+          scope.allLevels &&
+          scope.isTeacher &&
+          Array.isArray(scope.classIds) &&
+          scope.classIds.length > 0
+        ) {
+          // Enseignant : périmètre réel = SES classes assignées.
+          const classes = await this.prisma.class.findMany({
+            where: { id: { in: scope.classIds } },
+            select: { schoolLevel: { select: { code: true } } },
+          });
+          secondaryOnly =
+            classes.length > 0 &&
+            classes.every((c: any) =>
+              SECONDARY_RE.test(String(c?.schoolLevel?.code || '')),
+            );
+        } else if (
+          !scope.allLevels &&
+          Array.isArray(scope.levelCodes) &&
+          scope.levelCodes.length > 0
+        ) {
+          secondaryOnly = scope.levelCodes.every((c: string) =>
+            SECONDARY_RE.test(String(c)),
+          );
+        }
+      }
+      const overlay = secondaryOnly
+        ? await resolveLevelIdentityOverlay(this.prisma, tenantId, {
+            isSecondary: true,
+          })
+        : null;
+      identity = {
+        schoolName: overlay?.schoolName || globalName || '',
+        logoUrl: overlay?.logoUrl || globalLogo || null,
+        source: overlay ? 'secondary' : 'global',
+      };
+    } catch (e: any) {
+      this.logger.warn(
+        `Level identity resolution failed for tenant ${tenantId}: ${e.message}`,
+      );
+    }
+
     const result: any = {
       tenant: {
         id: tenant.id,
@@ -201,6 +261,7 @@ export class ContextService {
       permissions: permissions,
       orionSummary: orionSummary,
       scope,
+      identity,
       timestamp: new Date().toISOString(),
     };
 

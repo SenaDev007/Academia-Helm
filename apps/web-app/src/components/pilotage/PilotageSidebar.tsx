@@ -80,6 +80,8 @@ import { useModuleContext } from '@/hooks/useModuleContext';
 import { useAdminContext, hasModuleAccess } from '@/hooks/useAdminContext';
 import InAppReviewModal from '@/components/reviews/InAppReviewModal';
 import { cachedGet, invalidateApiCache } from '@/lib/api/get-cache';
+import { getSecondaryIdentity } from '@/services/settings.service';
+import { useSecondaryOnlyUser } from '@/hooks/useSecondaryOnlyUser';
 
 interface SidebarSchoolIdentity {
   schoolName: string;
@@ -420,6 +422,13 @@ export default function PilotageSidebar({
 
   // ── School identity (logo + acronym) ──
   const [schoolIdentity, setSchoolIdentity] = useState<SidebarSchoolIdentity | null>(null);
+
+  // ⭐ 2026-12-13 — IDENTITÉ PAR NIVEAU : un compte restreint au SEUL
+  //    secondaire voit le nom/logo du secondaire (Paramètres → Identité)
+  //    dans la sidebar ; maternelle/primaire et comptes transverses voient
+  //    l'identité globale de l'établissement.
+  const secondaryOnly = useSecondaryOnlyUser();
+
   const loadSchoolIdentity = useCallback(async () => {
     try {
       // ⭐ PERF (chantier GTMetrix — spéc. §7) : cache partagé avec
@@ -435,16 +444,33 @@ export default function PilotageSidebar({
         return response.json();
       });
       if (data) {
+        // ⭐ 2026-12-13 — override secondaire champ à champ (nom/acronyme/logo)
+        let effective: any = data;
+        if (secondaryOnly) {
+          try {
+            const sec = await getSecondaryIdentity();
+            if (sec?.configured && sec?.profile) {
+              effective = {
+                ...data,
+                schoolName: sec.profile.schoolName || data.schoolName,
+                schoolAcronym: sec.profile.schoolAcronym || data.schoolAcronym,
+                logoUrl: sec.profile.logoUrl || data.logoUrl,
+              };
+            }
+          } catch {
+            /* repli : identité globale */
+          }
+        }
         setSchoolIdentity({
-          schoolName: data.schoolName,
-          schoolAcronym: data.schoolAcronym,
-          logoUrl: data.logoUrl,
+          schoolName: effective.schoolName,
+          schoolAcronym: effective.schoolAcronym,
+          logoUrl: effective.logoUrl,
         });
       }
     } catch (error) {
       console.error('Failed to load school identity:', error);
     }
-  }, []);
+  }, [secondaryOnly]);
 
   useEffect(() => {
     loadSchoolIdentity();

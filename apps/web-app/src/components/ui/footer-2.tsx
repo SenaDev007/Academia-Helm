@@ -253,7 +253,9 @@ export function Footer2() {
         {/* Copyright + badges */}
         <div className="py-4 flex flex-col md:flex-row items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <LogoCircle size={28} animated={false} />
+            {/* ⭐ 2026-12-13 — framed=false : logo DIRECT sur le footer navy,
+                sans cadre circulaire ni fond blanc (exigence promoteur). */}
+            <LogoCircle size={28} animated={false} framed={false} />
             <p className="text-xs text-white/50">
               © {currentYear} Academia<span className="text-amber-300">Helm</span>. Tous droits réservés.
             </p>

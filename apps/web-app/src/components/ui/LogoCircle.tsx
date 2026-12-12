@@ -34,6 +34,11 @@ interface LogoCircleProps {
   animated?: boolean;
   /** Classe CSS supplémentaire sur le conteneur */
   className?: string;
+  /**
+   * Affiche le logo SANS cadre circulaire ni fond blanc (navbar + footer).
+   * Défaut : true (cadre historique des pages login / portail / institutionnel).
+   */
+  framed?: boolean;
 }
 
 export default function LogoCircle({
@@ -42,10 +47,35 @@ export default function LogoCircle({
   size = 80,
   animated = true,
   className = '',
+  /**
+   * ⭐ 2026-12-13 — Exigence promoteur : dans la NAVBAR et le FOOTER, le logo
+   * Academia Helm ne doit plus être enfermé dans un cadre circulaire à fond
+   * blanc — il s'affiche DIRECTEMENT sur la surface (transparent, sans
+   * arrière-plan, sans masque rond). framed=false désactive le halo, le fond
+   * blanc et le clipping circulaire ; framed=true (défaut) conserve le rendu
+   * historique des pages login / portail / site institutionnel.
+   */
+  framed = true,
 }: LogoCircleProps) {
   const hasLogo = !!logoUrl;
   const displayAlt = alt || BRAND.name;
   const logoSize = size;
+
+  // Rendu SANS cadre : le logo brut, transparent, directement sur la surface.
+  if (!framed) {
+    return (
+      <div className={`relative inline-flex ${className}`} style={{ width: size, height: size }}>
+        <Image
+          src={hasLogo ? logoUrl! : BRAND.logoPath}
+          alt={displayAlt}
+          width={logoSize}
+          height={logoSize}
+          className="object-contain"
+          priority
+        />
+      </div>
+    );
+  }
 
   return (
     <div className={`relative inline-flex ${className}`} style={{ width: size, height: size }}>

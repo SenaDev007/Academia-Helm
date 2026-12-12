@@ -24,8 +24,9 @@ import '../../../shared/widgets/helm_widgets.dart';
 //         (format officiel MEMP « Mes élèves » / Matricule EducMaster)
 //
 // Le web télécharge le blob xlsx côté navigateur ; sur mobile, le même
-// endpoint est appelé avec ResponseType.bytes puis le fichier est partagé via
-// la feuille de partage système (ExportService) — plus aucun « lien copiable ».
+// endpoint est appelé avec ResponseType.bytes puis le fichier est ENREGISTRÉ
+// dans Téléchargements publics (ExportService.saveToDownloads) — plus aucun
+// « lien copiable », plus de feuille de partage.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class StudentsEducmasterTab extends ConsumerStatefulWidget {
@@ -123,7 +124,8 @@ class _StudentsEducmasterTabState extends ConsumerState<StudentsEducmasterTab> {
     }
     setState(() => _syncingLevelId = level.id);
     await ExportService.runWithLoader(
-        context, 'Génération du fichier Excel…', 'Fichier partagé.', () async {
+        context, 'Génération du fichier Excel…', 'Enregistré dans Téléchargements.',
+        () async {
       final (Uint8List, String)? res = await _repo.exportExcel(
         academicYearId: _yearId,
         code: level.code,
@@ -132,10 +134,12 @@ class _StudentsEducmasterTabState extends ConsumerState<StudentsEducmasterTab> {
       if (res == null) return false;
       if (!mounted) return false;
       setState(() => _lastExport = '${level.label} — ${_nowStamp()}');
-      return ExportService.shareBytes(
+      // ⭐ 2026-12-13 (parité web) — « Exporter » = fichier SAUVEGARDÉ dans
+      //    Téléchargements publics (plus de feuille de partage).
+      return ExportService.saveToDownloads(
         bytes: res.$1,
         fileName: res.$2,
-        text: 'Export Educmaster ${level.label}',
+        shareText: 'Export Educmaster ${level.label}',
       );
     });
     if (!mounted) return;
@@ -152,7 +156,8 @@ class _StudentsEducmasterTabState extends ConsumerState<StudentsEducmasterTab> {
     if (secondaireClass.isEmpty) return;
     setState(() => _syncingSecondaire = true);
     await ExportService.runWithLoader(
-        context, 'Génération du fichier Excel…', 'Fichier partagé.', () async {
+        context, 'Génération du fichier Excel…', 'Enregistré dans Téléchargements.',
+        () async {
       final (Uint8List, String)? res = await _repo.exportSecondaireExcel(
         academicYearId: _yearId,
         className: secondaireClass,
@@ -162,10 +167,12 @@ class _StudentsEducmasterTabState extends ConsumerState<StudentsEducmasterTab> {
       if (!mounted) return false;
       setState(() =>
           _lastExport = 'Secondaire ($secondaireClass) — ${_nowStamp()}');
-      return ExportService.shareBytes(
+      // ⭐ 2026-12-13 (parité web) — « Exporter » = fichier SAUVEGARDÉ dans
+      //    Téléchargements publics (plus de feuille de partage).
+      return ExportService.saveToDownloads(
         bytes: res.$1,
         fileName: res.$2,
-        text: 'Export Educmaster Secondaire ($secondaireClass)',
+        shareText: 'Export Educmaster Secondaire ($secondaireClass)',
       );
     });
     if (!mounted) return;

@@ -47,26 +47,33 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
   PedagogyApi2? _api;
   bool _loading = true;
   bool _secondaryOnly = false;
+  // ⭐ 2026-12-12 — parité web (PedagogicalSpaceWorkspace) : accès global
+  //    (promoteur / rôles plateforme / SCHOOL_OWNER) — voit TOUS les onglets
+  //    et TOUTES les classes sans profil enseignant lié.
+  bool _globalAccess = false;
   String _subTab = 'classes';
   PedaProfileFull? _profile;
   List<PedaMyClass> _classes = const <PedaMyClass>[];
 
   List<(String, String)> get _tabs {
     final bool en = widget.isEnglishTrack;
-    // Conditions exactes du web : onglets mat/primaire masqués si secondaire
-    // uniquement ; les rôles globaux (promoteur…) voient tout.
+    // Conditions exactes du web (ALL_TABS + filtre :196-204) :
+    //   • onglets mat/primaire visibles si NIVEAU mat/prima OU accès global ;
+    //   • Cahier de Texte (secondaire-only) visible si secondaire OU global.
     // ⭐ 2026-12-11 — libellés EXACTS du web (PedagogicalSpaceWorkspace.tsx
     //    FR + PedagogicalSpaceWorkspaceEN.tsx EN) : parité 100 % des onglets.
+    final bool matPriVisible = !_secondaryOnly || _globalAccess;
+    final bool secondaryVisible = _secondaryOnly || _globalAccess;
     return <(String, String)>[
       ('classes', en ? 'My Classes' : 'Mes Classes'),
       ('attendance', en ? 'Attendance' : 'Appel'),
-      if (!_secondaryOnly) ('registre', en ? 'Attendance Register' : 'Registre d\u2019Appel'),
-      if (!_secondaryOnly) ('planning', en ? 'Scheme of Work' : 'Planification mensuelle'),
-      if (!_secondaryOnly)
+      if (matPriVisible) ('registre', en ? 'Attendance Register' : 'Registre d\u2019Appel'),
+      if (matPriVisible) ('planning', en ? 'Scheme of Work' : 'Planification mensuelle'),
+      if (matPriVisible)
         ('journal',
             en ? 'Weekly Record of Work' : 'Cahier Journal & Fiches Pédagogiques'),
-      if (!_secondaryOnly) ('weekly', en ? 'Weekly Log' : 'Cahier de Semaine'),
-      if (_secondaryOnly) ('cahier-texte', en ? 'Text Log' : 'Cahier de Texte'),
+      if (matPriVisible) ('weekly', en ? 'Weekly Log' : 'Cahier de Semaine'),
+      if (secondaryVisible) ('cahier-texte', en ? 'Text Log' : 'Cahier de Texte'),
       ('materiel', en ? 'Materials' : 'Matériel'),
     ];
   }
@@ -118,22 +125,29 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
           .where((PedaProfileFull p) =>
               p.teacherId != null && p.teacherId == pedaUserId(ref))
           .firstOrNull;
-      final List<PedaMyClass> classes = mine != null
-          ? await repo.myClasses(mine.teacherId ?? userId, yearId)
-          : await repo.myClasses(userId, yearId);
+      // ⭐ 2026-12-12 — parité web (hasGlobalAccess, PedagogicalSpaceWorkspace
+      //    :162-176 + backend resolveTeacherFilter) : un promoteur / directeur
+      //    / rôle plateforme N'A PAS BESOIN d'un profil enseignant. Sans profil
+      //    lié, on continue avec l'id USER : le backend /pedagogy-space/*
+      //    bascule en mode « all » et renvoie TOUTES les classes du tenant.
+      _globalAccess = pedaGlobalAccess(ref);
+      final List<PedaMyClass> classes =
+          await repo.myClasses(mine?.teacherId ?? userId, yearId);
       if (!mounted) return;
       setState(() {
-        _profile = mine;
+        _profile = mine; // peut rester null en accès global (parité web)
         _classes = classes;
         // Détection secondaire-only (parité du web) : niveau de l'enseignant.
+        // En accès global : le web voit TOUS les onglets → pas de condition.
         final String code =
             '${mine?.schoolLevelCode ?? ''} ${mine?.schoolLevelName ?? ''}'.toUpperCase();
-        _secondaryOnly = mine != null &&
+        _secondaryOnly = !_globalAccess &&
+            mine != null &&
             code.isNotEmpty &&
             !code.contains('MATERN') &&
             !code.contains('PRIMA');
-        if (_secondaryOnly && !_tabs.any(((String, String) t) => t.$1 == _subTab)) {
-          _subTab = 'cahier-texte';
+        if (!_tabs.any(((String, String) t) => t.$1 == _subTab)) {
+          _subTab = 'classes';
         }
         _loading = false;
       });
@@ -155,7 +169,10 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
         ],
       );
     }
-    if (_profile == null) {
+    // ⭐ 2026-12-12 — parité web (hasGlobalAccess) : le garde « Aucun profil
+    //    enseignant trouvé » ne s'applique QU'aux comptes non-globaux réellement
+    //    sans profil. Un promoteur/directeur global continue sans profil.
+    if (_profile == null && !_globalAccess) {
       return PedaEmptyState(
         message: widget.isEnglishTrack
             ? 'No teacher profile found. Your account is not linked to a '
@@ -202,13 +219,20 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
       case 'attendance':
         return _attendanceView();
       case 'registre':
-        return PedagogyRegistersView(api: _api!, profile: _profile!, reload: _load);
+        return PedagogyRegistersView(api: _api!, profile: _profile, reload: _load);
       case 'planning':
-        return PedagogyPlanningView(api: _api!, profile: _profile!, reload: _load);
+        return PedagogyPlanningView(
+          api: _api!,
+          profile: _profile,
+          reload: _load,
+          // ⭐ Parité web (:391 isDirector={hasGlobalAccess}) : en accès global
+          //    la planification mensuelle propose la liste complète des classes.
+          isDirector: _globalAccess,
+        );
       case 'journal':
-        return PedagogyJournalContainer(api: _api!, profile: _profile!, reload: _load);
+        return PedagogyJournalContainer(api: _api!, profile: _profile, reload: _load);
       case 'weekly':
-        return PedagogySemainierView(api: _api!, profile: _profile!, reload: _load);
+        return PedagogySemainierView(api: _api!, profile: _profile, reload: _load);
       case 'cahier-texte':
         return _cahierTextView();
       case 'materiel':

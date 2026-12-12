@@ -28,19 +28,28 @@ en conformité stricte avec `apps/web-app`.
 | Outil | Version |
 |---|---|
 | SDK Flutter / Dart | Flutter stable récent (validé avec **3.50.2 / Dart 3.14.2**) — Dart ≥ **3.12** exigé (pdf 3.13.x). Sinon : `flutter upgrade` |
-| Gradle (wrapper) | **8.14.3** — minimum exigé par les Flutter récents : 8.14.0 |
-| Android Gradle Plugin (AGP) | **8.11.1** (dernière combinaison validée avec KGP 2.2.20) |
+| Gradle (wrapper) | **9.5.0** — minimum exigé par Flutter 3.50.x (le plugin Flutter Gradle refuse ≤ 9.3.0) et par AGP 9.3.1 |
+| Android Gradle Plugin (AGP) | **9.3.1** — exigé par Flutter 3.50.x (outils compilés contre la DSL AGP 9) |
 | Kotlin Gradle Plugin | **2.2.20** |
-| JDK | **17 minimum** (requis par AGP 8.x et Flutter récent) |
+| JDK | **21** requis par Gradle 9.5 / AGP 9.3 (javac présent — JDK complet, pas un JRE) |
+| SDK Android | Platform **36** + Build-Tools **36** (compileSdk/targetSdk 36 : exigence Play Store depuis août 2026) |
 
+> ⭐ 2026-12-13 (build 1.0.49+57) — montée de chaîne imposée par Flutter
+> 3.50.x : Gradle 8.14.3 + AGP 8.11.1 n'ont PAS pu compiler (le plugin
+> Flutter Gradle exige Gradle ≥ 9.3.1 et plante sur la DSL AGP 8.x :
+> « ApplicationDefaultConfig / getDefaultConfig »). Nouvelle chaîne validée :
+> Gradle **9.5.0** + AGP **9.3.1** + JDK **21** + Platform/Build-Tools **36**.
+>
+> ⭐ Miroirs Maven : `android/settings.gradle` et `android/build.gradle`
+> déclarent les miroirs **Aliyun / Tencent** devant mavenCentral() — Maven
+> Central et le Gradle Plugin Portal répondent parfois **HTTP 429** sur les
+> IP partagées ; les miroirs reflètent exactement ces dépôts et Gradle essaie
+> google() puis les miroirs AVANT mavenCentral(). Sans risque pour les
+> machines locales : les artefacts sont identiques.
+>
 > Ces versions sont fixées dans `android/gradle/wrapper/gradle-wrapper.properties`
 > et `android/settings.gradle`. Ne pas descendre en dessous des minimums,
-> sinon le build échoue (« Gradle version lower than Flutter's minimum »).
-
-> Les avertissements « support for Gradle/AGP/Kotlin … will soon be dropped »
-> (suggestion Gradle ≥ 9.1.0 / AGP ≥ 9.0.1 / Kotlin ≥ 2.3.20) sont
-> **informatifs et non bloquants** avec la chaîne ci-dessus — ne pas y toucher
-> tant que le build passe.
+> sinon le build échoue (« Minimum supported Gradle version is 9.5.0 »).
 
 ## Mise en place (Windows, une seule fois)
 

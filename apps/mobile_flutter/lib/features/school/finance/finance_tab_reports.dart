@@ -13,10 +13,11 @@
 // Export comptable      → GET /finance/exports/compta/{fec|ohada|csv}
 // Les routes BFF web `/api/finance/*` sont des proxy purs vers NestJS : le
 // mobile appelle le NestJS direct (préfixe `/api` déjà porté par la base Dio).
-// Exports : l'export comptable (FEC/OHADA/CSV) est téléchargé puis partagé
-// (feuille système) ; les exports Excel côté client du web (Bilan périodique,
-// Journal de caisse, État des arriérés) sont répliqués en natif via
-// finance_excel_exports.dart.
+// Exports : l'export comptable (FEC/OHADA/CSV) et les exports Excel/PDF côté
+// client du web (Bilan périodique, Journal de caisse, État des arriérés) sont
+// répliqués en natif et ENREGISTRÉS dans Téléchargements (saveToDownloads,
+// ⭐ 2026-12-14 : plus de feuille de partage pour les générations) via
+// finance_excel_exports.dart / finance_pdf_exports.dart.
 // La courbe et le camembert recharts sont remplacés par des barres/jauges
 // Containers animés (sans package), les tableaux larges par cartes empilées.
 // ═══════════════════════════════════════════════════════════════════════════
@@ -849,11 +850,22 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
       _cashRegisters = regs ?? const <FinanceReportsFilterOption>[];
       _classes = cls ?? const <FinanceReportsFilterOption>[];
     });
+    // ⭐ 2026-12-14 — _loadSubTab se garde contre la réentrance via
+    //    _loading : le tout premier chargement (initState) part avec le
+    //    drapeau déjà levé → on le baisse ici pour autoriser l'appel.
+    _loading = false;
     await _loadSubTab();
   }
 
   // ── Chargement du sous-onglet courant (web : useEffect sur subTab) ────────
   Future<void> _loadSubTab() async {
+    // ⭐ 2026-12-14 — garde anti-réentrance : un rechargement lancé alors
+    //    qu'une requête est déjà en vol (double tap, pull-to-refresh,
+    //    « Appliquer » répété) entrelaçait les setState — la réponse d'une
+    //    ANCIENNE requête écrasait les données fraîches quelques secondes
+    //    après le chargement (« les données se chevauchent »). Une seule
+    //    requête à la fois.
+    if (_loading) return;
     setState(() {
       _loading = true;
       _error = false;
@@ -937,6 +949,10 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
 
   void _switchTab(String id) {
     if (id == _subTab) return;
+    // ⭐ 2026-12-14 — pas de bascule pendant un chargement en vol : le
+    //    setState du sous-onglet et celui du résultat qui arrivait ensuite
+    //    s'entrelaçaient (données d'un onglet rendues dans l'autre).
+    if (_loading) return;
     setState(() => _subTab = id);
     _loadSubTab();
   }
@@ -1021,14 +1037,19 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
             detail: 'Le fichier est vide ou indisponible.', error: true);
         return;
       }
-      final bool ok = await ExportService.shareBytes(
+      // ⭐ 2026-12-14 — « Exporter » = ENREGISTRER (fichier réel dans
+      //    Téléchargements, comme le navigateur web) — plus de feuille de
+      //    partage pour les générations.
+      final bool ok = await ExportService.saveToDownloads(
         bytes: res.$1,
         fileName: res.$2,
-        text: 'Export comptable ${_comptaLabel(format)}',
       );
       if (!mounted) return;
       _toast(
-        ok ? 'Export comptable partagé' : 'Partage impossible',
+        ok
+            ? 'Export comptable enregistré dans Téléchargements.'
+            : 'Enregistrement impossible — vérifiez la mémoire du téléphone '
+                'puis réessayez.',
         detail: 'Format ${_comptaLabel(format)} — ${res.$2}',
         error: !ok,
       );
@@ -1066,7 +1087,7 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
           return;
         }
         await ExportService.runWithLoader(
-            context, 'Génération du classeur Excel…', 'Fichier partagé.',
+            context, 'Génération du classeur Excel…', 'Enregistré dans Téléchargements.',
             () async {
           final String periode =
               'Du ${_shortDate(_dateFrom)} au ${_shortDate(_dateTo)}'
@@ -1102,7 +1123,7 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
           return;
         }
         await ExportService.runWithLoader(
-            context, 'Génération du classeur Excel…', 'Fichier partagé.',
+            context, 'Génération du classeur Excel…', 'Enregistré dans Téléchargements.',
             () async {
           final String periode =
               'Du ${_shortDate(_dateFrom)} au ${_shortDate(_dateTo)}'
@@ -1135,7 +1156,7 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
           return;
         }
         await ExportService.runWithLoader(
-            context, 'Génération du classeur Excel…', 'Fichier partagé.',
+            context, 'Génération du classeur Excel…', 'Enregistré dans Téléchargements.',
             () async {
           return FinanceExcelExports.arrears(
             rows: list
@@ -1171,7 +1192,7 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
           return;
         }
         await ExportService.runWithLoader(
-            context, 'Génération du PDF…', 'Fichier partagé.', () async {
+            context, 'Génération du PDF…', 'Enregistré dans Téléchargements.', () async {
           final String periode =
               'Du ${_shortDate(_dateFrom)} au ${_shortDate(_dateTo)}'
               '${_dateFrom.isEmpty && _dateTo.isEmpty ? 'Année en cours' : ''}';
@@ -1206,7 +1227,7 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
           return;
         }
         await ExportService.runWithLoader(
-            context, 'Génération du PDF…', 'Fichier partagé.', () async {
+            context, 'Génération du PDF…', 'Enregistré dans Téléchargements.', () async {
           final String periode =
               'Du ${_shortDate(_dateFrom)} au ${_shortDate(_dateTo)}'
               '${_dateFrom.isEmpty && _dateTo.isEmpty ? 'Année en cours' : ''}';
@@ -1238,7 +1259,7 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
           return;
         }
         await ExportService.runWithLoader(
-            context, 'Génération du PDF…', 'Fichier partagé.', () async {
+            context, 'Génération du PDF…', 'Enregistré dans Téléchargements.', () async {
           return FinancePdfExports.arrears(
             rows: list
                 .map((FinanceReportsArrear a) => (
@@ -2021,23 +2042,42 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
                 row.label,
                 style: const TextStyle(
                     fontSize: 11, fontWeight: FontWeight.w700, color: _kSlate700),
+                maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            Text(
-              _money(row.total),
-              style: const TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w800,
-                  color: _kSlate900),
+            // ⭐ 2026-12-14 — montant + pourcentage bornés (Flexible+
+            //    FittedBox) : sans bornes, un long « 12 345 678 F CFA »
+            //    débordait la ligne et peignait par-dessus le pourcentage
+            //    puis le bord de la carte (« chevauchement » rapporté).
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Text(
+                  _money(row.total),
+                  maxLines: 1,
+                  style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: _kSlate900),
+                ),
+              ),
             ),
             const SizedBox(width: 6),
-            Text(
-              '${_pct(pct)}%',
-              style: const TextStyle(
-                  fontSize: 9.5,
-                  fontWeight: FontWeight.w800,
-                  color: _kSlate400),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Text(
+                  '${_pct(pct)}%',
+                  maxLines: 1,
+                  style: const TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                      color: _kSlate400),
+                ),
+              ),
             ),
           ],
         ),
@@ -2113,15 +2153,27 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
                             color: _kSlate900),
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    Text(
-                      _money(r.total),
-                      style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w800,
-                          color: valueColor),
+                    // ⭐ 2026-12-14 — montant borné (Flexible+FittedBox) :
+                    //    à côté du badge « N tx », un long montant FCFA
+                    //    débordait la carte une fois les vraies données
+                    //    arrivées (chevauchement rapporté).
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          _money(r.total),
+                          maxLines: 1,
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: valueColor),
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 10),
                     Container(
@@ -2823,35 +2875,52 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
                   color: _kSlate900),
             ),
           ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: <Widget>[
-              Text(
-                fmt(current),
-                style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: _kSlate900),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                previous != null ? fmt(previous) : '—',
-                style: const TextStyle(fontSize: 11, color: _kSlate600),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                previous != null
-                    ? fmtDelta(delta ?? 0)
-                    : '—',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  color: previous == null
-                      ? _kSlate400
-                      : ((delta ?? 0) >= 0 ? _kEmerald700 : _kRose700),
+          // ⭐ 2026-12-14 — colonne montants bornée (Flexible + FittedBox
+          //    sur chaque ligne) : N vs N-1 vs Δ côte à côte débordaient
+          //    dès que de longs montants FCFA arrivaient (chevauchement).
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: <Widget>[
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    fmt(current),
+                    maxLines: 1,
+                    style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: _kSlate900),
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 3),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    previous != null ? fmt(previous) : '—',
+                    maxLines: 1,
+                    style: const TextStyle(fontSize: 11, color: _kSlate600),
+                  ),
+                ),
+                const SizedBox(height: 3),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    previous != null
+                        ? fmtDelta(delta ?? 0)
+                        : '—',
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: previous == null
+                          ? _kSlate400
+                          : ((delta ?? 0) >= 0 ? _kEmerald700 : _kRose700),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -2869,12 +2938,20 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
         children: <Widget>[
           Row(
             children: <Widget>[
-              Text(
-                c.code,
-                style: const TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    color: _kSlate500),
+              // ⭐ 2026-12-14 — code borné (Flexible+FittedBox) : un code
+              //    de caisse long débordait avant le nom (Expanded).
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    c.code,
+                    maxLines: 1,
+                    style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: _kSlate500),
+                  ),
+                ),
               ),
               const SizedBox(width: 6),
               Expanded(
@@ -2884,6 +2961,7 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
                       color: _kSlate900),
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -2898,10 +2976,20 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
           const SizedBox(height: 6),
           Row(
             children: <Widget>[
-              Text(
-                'Solde : ${_money(c.currentBalance)}',
-                style: const TextStyle(
-                    fontSize: 11, fontWeight: FontWeight.w800, color: _kSlate900),
+              // ⭐ 2026-12-14 — montants bornés : « Solde : … » était NUE
+              //    (non Flexible) et écrasait « Enc. : … » à droite.
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    'Solde : ${_money(c.currentBalance)}',
+                    maxLines: 1,
+                    style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: _kSlate900),
+                  ),
+                ),
               ),
               const SizedBox(width: 10),
               Flexible(
@@ -2925,9 +3013,15 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
                 ),
               ),
               const SizedBox(width: 10),
-              Text(
-                '${c.transactionCount} transaction(s)',
-                style: const TextStyle(fontSize: 10.5, color: _kSlate500),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    '${c.transactionCount} transaction(s)',
+                    maxLines: 1,
+                    style: const TextStyle(fontSize: 10.5, color: _kSlate500),
+                  ),
+                ),
               ),
             ],
           ),

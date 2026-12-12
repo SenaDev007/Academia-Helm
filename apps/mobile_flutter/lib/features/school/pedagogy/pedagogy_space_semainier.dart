@@ -27,7 +27,7 @@ class PedagogySemainierView extends ConsumerStatefulWidget {
   });
 
   final PedagogyApi2 api;
-  final PedaProfileFull profile;
+  final PedaProfileFull? profile;
   final VoidCallback reload;
 
   @override
@@ -70,7 +70,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
     //    — /seminar-config/my-teacher-id résout par userId OR email ; le
     //    profil résolu par le shell est plus fiable.
     final String? yearId = pedaAcademicYearId(ref);
-    final String? userId = widget.profile.teacherId ?? pedaUserId(ref);
+    final String? userId = widget.profile?.teacherId ?? pedaUserId(ref);
     if (yearId == null || userId == null) {
       setState(() => _loading = false);
       return;

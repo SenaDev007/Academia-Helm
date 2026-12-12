@@ -273,7 +273,7 @@ class _ExamsPromotionTabState extends ConsumerState<ExamsPromotionTab> {
           text: 'Promotion & Redoublement — ${_selectedClassName} — Academia Helm');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('PDF promotion généré — fichier prêt à être partagé.'),
+          content: Text('PDF promotion généré — enregistré dans Téléchargements.'),
           backgroundColor: HelmPalette.emeraldDeep,
           behavior: SnackBarBehavior.floating,
         ));

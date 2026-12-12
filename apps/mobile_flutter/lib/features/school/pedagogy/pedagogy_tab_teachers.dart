@@ -395,6 +395,13 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                   ),
                 ],
             ],
+            // ⭐ 2026-12-12 — parité web (TeachersAcademicWorkspace) : la ligne
+            //    entière est cliquable → sélection immédiate de l'enseignant
+            //    (le bouton « Voir » reste un indicateur visuel).
+            rowTaps: <VoidCallback?>[
+              for (final PedaTeacherFull t in list)
+                () => setState(() => _selectedId = t.id),
+            ],
           ),
         ],
       ),
@@ -411,9 +418,38 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
     final PedaProfileFull? p = t.profile;
     final bool isMatPri =
         PedagogyApi2.isMatPriLevel(t.schoolLevelCode, t.schoolLevelName);
-    return Column(
+    // ⭐ 2026-12-12 — parité web (TeachersAcademicWorkspace, fiche droite) :
+    //    la fiche est une VRAIE carte bordée, arrondie, paddée, avec son
+    //    petit en-tête « Fiche enseignant » (même style que le panneau
+    //    « Détail de la section » de l'onglet Affectations).
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
+        // ── Petit en-tête du panneau ──
+        Row(
+          children: <Widget>[
+            const Icon(Icons.badge_outlined,
+                size: 14, color: HelmPalette.navy700),
+            const SizedBox(width: 6),
+            const Text(
+              'Fiche enseignant',
+              style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.7,
+                  color: HelmPalette.graphite500),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
         // ── En-tête fiche ──
         Container(
           padding: const EdgeInsets.all(12),
@@ -625,6 +661,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
           _availabilitiesSection(context, p),
         ],
       ],
+      ),
     );
   }
 

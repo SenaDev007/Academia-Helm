@@ -23,7 +23,8 @@ import 'students_pdf_exports.dart';
 //   • POST /students/transfers/:id/approve | /reject | /confirm-exit | /execute
 //   • GET  /students/transfers/:id/dossier?level=FULL — carte de demande
 //   • GET  /settings/identity — directeur (fiche de transfert PDF native,
-//     miroir FicheTransfertModal.tsx — package:pdf, feuille de partage)
+//     miroir FicheTransfertModal.tsx — package:pdf, enregistrée dans
+//     Téléchargements publics)
 // ═══════════════════════════════════════════════════════════════════════════
 
 class StudentsTransfersTab extends ConsumerStatefulWidget {
@@ -188,15 +189,16 @@ class _StudentsTransfersTabState extends ConsumerState<StudentsTransfersTab> {
 
   /// Fiche de transfert PDF NATIVE (miroir FicheTransfertModal.tsx — modèle
   /// Educmaster, A4 paysage) : directeur via GET /settings/identity, données
-  /// de la demande de transfert sortante, feuille de partage système.
+  /// de la demande de transfert sortante, fichier enregistré dans
+  /// Téléchargements publics.
   Future<void> _generateTransferFiche(_TransferRec t) async {
     final String tenantName =
         ref.read(authControllerProvider).tenant?.name ?? '';
     final String yearLabel =
         ref.read(authControllerProvider).tenant?.academicYearName ?? '';
     await ExportService.runWithLoader(
-        context, 'Génération de la fiche de transfert…', 'Fichier partagé.',
-        () async {
+        context, 'Génération de la fiche de transfert…',
+        'Enregistré dans Téléchargements.', () async {
       final Map<String, dynamic> identity = await _repo.identity();
       return StudentsPdfExports.shareFicheTransfert(
         students: <TransfertStudentRow>[

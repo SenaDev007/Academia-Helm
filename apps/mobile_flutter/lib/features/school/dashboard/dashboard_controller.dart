@@ -183,10 +183,16 @@ class DashboardController extends StateNotifier<DashboardState> {
     Future<void> run(Future<dynamic> job, void Function(dynamic) assign) async {
       begin();
       try {
-        final dynamic value = await job;
+        // ⭐ 2026-12-13 (retour promoteur : « tout le reste de la page est
+        //    grise, ça n'affiche plus rien ») — un endpoint qui répond en
+        //    plusieurs minutes maintenait les squelettes gris pendant tout
+        //    ce temps. Timeout dur de 20 s par section : au-delà, la section
+        //    s'affiche vide/comme terminée et la page cesse de « charger ».
+        final dynamic value = await job.timeout(const Duration(seconds: 20));
         if (!_disposed) assign(value);
       } catch (_) {
-        // Échec silencieux — la section s'affiche vide (stratégie du web).
+        // Échec silencieux ou timeout — la section s'affiche vide
+        // (stratégie du web).
       } finally {
         end();
       }

@@ -1998,7 +1998,7 @@ class _StudentsDossiersDetailViewState
   /// academic-dossier?academicYearId=… — le backend renvoie un PDF, ou une
   /// ARCHIVE ZIP (dossier + documents joints) quand l'élève en a (parité web
   /// 1.0.18). Téléchargement binaire authentifié via l'API NestJS DIRECTE
-  /// (aucune dépendance au domaine web) + partage système.
+  /// (aucune dépendance au domaine web) + enregistrement dans Téléchargements.
   Future<void> _downloadDossierPdf() async {
     final String? yearId =
         ref.read(authControllerProvider).tenant?.academicYearId;
@@ -2006,7 +2006,7 @@ class _StudentsDossiersDetailViewState
     await ExportService.runWithLoader(
       context,
       'Génération du dossier complet…',
-      'Dossier complet partagé.',
+      'Dossier complet enregistré dans Téléchargements.',
       () async {
         final Response<List<int>> res = await dio.get<List<int>>(
           '/students/${widget.student.id}/academic-dossier',
@@ -2036,10 +2036,12 @@ class _StudentsDossiersDetailViewState
             '${slug(widget.student.lastName.isEmpty ? 'eleve' : widget.student.lastName)}-'
             '${slug(widget.student.firstName)}-'
             '${slug(widget.student.matricule ?? 'eleve')}';
-        return ExportService.shareBytes(
+        // ⭐ 2026-12-13 (parité web) — « Télécharger » = fichier SAUVEGARDÉ
+        //    dans Téléchargements publics (plus de feuille de partage).
+        return ExportService.saveToDownloads(
           bytes: bytes,
           fileName: isZip ? '$base.zip' : '$base.pdf',
-          text: 'Dossier complet de ${widget.student.firstName} '
+          shareText: 'Dossier complet de ${widget.student.firstName} '
               '${widget.student.lastName}',
         );
       },

@@ -229,14 +229,13 @@ class _HrCnssTabState extends ConsumerState<HrCnssTab> {
     await ExportService.runWithLoader(
       context,
       'Génération du PDF…',
-      'Déclaration partagée.',
+      'Déclaration enregistrée dans Téléchargements.',
       () async {
         final Uint8List? bytes = await _taxes.declarationPdfBytes(d.id);
         if (bytes == null) return false;
-        return ExportService.shareBytes(
+        return ExportService.saveToDownloads(
           bytes: bytes,
           fileName: 'declaration-${d.type.toLowerCase()}-${d.period ?? 'period'}.pdf',
-          text: '$label — ${d.period ?? ''} (Academia Helm)',
         );
       },
     );
@@ -291,7 +290,7 @@ class _HrCnssTabState extends ConsumerState<HrCnssTab> {
     await ExportService.runWithLoader(
       context,
       'Génération du fichier…',
-      'Export CNSS partagé.',
+      'Export CNSS enregistré dans Téléchargements.',
       () => ExportService.downloadAndShare(
         context,
         ref,
@@ -312,7 +311,7 @@ class _HrCnssTabState extends ConsumerState<HrCnssTab> {
     await ExportService.runWithLoader(
       context,
       'Génération du fichier Excel…',
-      'Export Excel partagé.',
+      'Export Excel enregistré dans Téléchargements.',
       () => ExportService.downloadAndShare(
         context,
         ref,
@@ -335,7 +334,7 @@ class _HrCnssTabState extends ConsumerState<HrCnssTab> {
     await ExportService.runWithLoader(
       context,
       'Génération du fichier Excel…',
-      'Export Excel partagé.',
+      'Export Excel enregistré dans Téléchargements.',
       () => ExportService.downloadAndShare(
         context,
         ref,
@@ -358,7 +357,7 @@ class _HrCnssTabState extends ConsumerState<HrCnssTab> {
     await ExportService.runWithLoader(
       context,
       'Génération du fichier Excel…',
-      'Export Excel partagé.',
+      'Export Excel enregistré dans Téléchargements.',
       () => ExportService.downloadAndShare(
         context,
         ref,
@@ -382,7 +381,7 @@ class _HrCnssTabState extends ConsumerState<HrCnssTab> {
     await ExportService.runWithLoader(
       context,
       'Génération du PDF…',
-      'État financier partagé.',
+      'État financier enregistré dans Téléchargements.',
       () => ExportService.downloadAndShare(
         context,
         ref,

@@ -142,7 +142,7 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
     });
   }
 
-  // ── Exports réels (téléchargement binaire authentifié + partage système) ──
+  // ── Exports réels (téléchargement binaire authentifié → Téléchargements) ──
   Future<void> _downloadExport(
     String path,
     Map<String, dynamic> query,
@@ -150,7 +150,8 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
     String shareText,
   ) async {
     await ExportService.runWithLoader(
-        context, 'Génération du fichier…', 'Fichier partagé.', () async {
+        context, 'Génération du fichier…', 'Enregistré dans Téléchargements.',
+        () async {
       final Response<List<int>> res =
           await ref.read(apiClientProvider).dio.get<List<int>>(
                 path,
@@ -159,10 +160,13 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
               );
       final List<int>? data = res.data;
       if (data == null || data.isEmpty) return false;
-      return ExportService.shareBytes(
+      // ⭐ 2026-12-13 (parité web) — « Télécharger » = fichier SAUVEGARDÉ dans
+      //    le dossier Téléchargements public du téléphone (plus de feuille de
+      //    partage interprétée comme un échec de téléchargement).
+      return ExportService.saveToDownloads(
         bytes: Uint8List.fromList(data),
         fileName: ExportService.fileNameFromHeaders(res.headers, fallbackFileName),
-        text: shareText,
+        shareText: shareText,
       );
     });
   }
@@ -547,6 +551,21 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
       tree.putIfAbsent(level, () => <String, List<Enrollment>>{})
           .putIfAbsent(key, () => <Enrollment>[])
           .add(e);
+    }
+    // ⭐ 2026-12-12 (retour promoteur) — ordre alphabétique dans chaque bloc
+    //    classe officielle : nom puis prénom (insensible à la casse).
+    for (final Map<String, List<Enrollment>> classes in tree.values) {
+      for (final List<Enrollment> list in classes.values) {
+        list.sort((Enrollment a, Enrollment b) {
+          final int cmp = a.studentLastName
+              .toLowerCase()
+              .compareTo(b.studentLastName.toLowerCase());
+          if (cmp != 0) return cmp;
+          return a.studentFirstName
+              .toLowerCase()
+              .compareTo(b.studentFirstName.toLowerCase());
+        });
+      }
     }
     final List<String> levelKeys = tree.keys.toList()
       ..sort((String a, String b) => a.toLowerCase().compareTo(b.toLowerCase()));
@@ -1032,11 +1051,14 @@ class _OfficialClassBlock extends StatelessWidget {
                             ),
                           ],
                         ),
+                        // ⭐ Nom centré dans sa colonne, comme Matricule,
+                        //    Sexe, Date… (retour promoteur).
                         Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: <Widget>[
                             Text(
                               students[i].studentName,
+                              textAlign: TextAlign.center,
                               style: const TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
@@ -1045,6 +1067,7 @@ class _OfficialClassBlock extends StatelessWidget {
                             if ((students[i].matricule ?? students[i].studentCode ?? '')
                                 .isEmpty)
                               const Text('— matricule non généré —',
+                                  textAlign: TextAlign.center,
                                   style: TextStyle(
                                       fontSize: 9,
                                       fontFamily: 'monospace',
@@ -1151,39 +1174,58 @@ class _RowActions extends StatelessWidget {
         (e.matricule ?? '').isEmpty && (e.studentCode ?? '').isEmpty;
     final bool deletable =
         e.status == 'PRE_REGISTERED' || e.status == 'ADMITTED';
-    return Wrap(
-      spacing: 2,
-      children: <Widget>[
-        if (validable)
-          _btn(Icons.check_circle_outline, 'Valider', const Color(0xFF059669),
-              () => onValidate(e)),
-        _btn(Icons.edit_outlined, 'Éditer / Compléter', const Color(0xFFD97706),
-            () => onEdit(e)),
-        if (noMatricule)
-          _btn(Icons.badge_outlined, 'Générer le matricule',
-              HelmPalette.navy600, () => onMatricule(e)),
-        _btn(Icons.restart_alt, 'Réinscrire', const Color(0xFF4F46E5),
-            () => onReEnroll(e)),
-        _btn(
-          e.enrollmentType == 'NEW'
-              ? Icons.refresh
-              : Icons.person_add_alt,
-          e.enrollmentType == 'NEW'
-              ? 'Marquer comme ancien élève (frais de réinscription)'
-              : 'Marquer comme nouvel élève (frais d\'inscription)',
-          e.enrollmentType == 'NEW'
-              ? const Color(0xFFD97706)
-              : HelmPalette.navy600,
-          () => onToggleType(e),
+    // ⭐ 2026-12-12 (retour promoteur) — les actions tiennent sur UNE ligne,
+    //    centrées dans la colonne, comme le web (w-44 whitespace-nowrap).
+    //    Le tableau scrolle déjà horizontalement : pas de Wrap multi-lignes.
+    //    Gap 2 entre les boutons (ex-spacing du Wrap, icônes compactes 30x30).
+    return SizedBox(
+      width: 232,
+      child: Center(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            if (validable) ...<Widget>[
+              _btn(Icons.check_circle_outline, 'Valider', const Color(0xFF059669),
+                  () => onValidate(e)),
+              const SizedBox(width: 2),
+            ],
+            _btn(Icons.edit_outlined, 'Éditer / Compléter', const Color(0xFFD97706),
+                () => onEdit(e)),
+            const SizedBox(width: 2),
+            if (noMatricule) ...<Widget>[
+              _btn(Icons.badge_outlined, 'Générer le matricule',
+                  HelmPalette.navy600, () => onMatricule(e)),
+              const SizedBox(width: 2),
+            ],
+            _btn(Icons.restart_alt, 'Réinscrire', const Color(0xFF4F46E5),
+                () => onReEnroll(e)),
+            const SizedBox(width: 2),
+            _btn(
+              e.enrollmentType == 'NEW'
+                  ? Icons.refresh
+                  : Icons.person_add_alt,
+              e.enrollmentType == 'NEW'
+                  ? 'Marquer comme ancien élève (frais de réinscription)'
+                  : 'Marquer comme nouvel élève (frais d\u2019inscription)',
+              e.enrollmentType == 'NEW'
+                  ? const Color(0xFFD97706)
+                  : HelmPalette.navy600,
+              () => onToggleType(e),
+            ),
+            const SizedBox(width: 2),
+            // « Régime & Finance » — navigation croisée vers Comptes élèves
+            // (/app/finance/accounts?studentId=…) avec pré-sélection du compte.
+            _btn(Icons.account_balance_wallet_outlined, 'Régime & Finance',
+                const Color(0xFF059669), () => onFinance(e)),
+            if (deletable) ...<Widget>[
+              const SizedBox(width: 2),
+              _btn(Icons.delete_outline, 'Supprimer définitivement',
+                  const Color(0xFFDC2626), () => onDelete(e)),
+            ],
+          ],
         ),
-        // « Régime & Finance » — navigation croisée vers Comptes élèves
-        // (/app/finance/accounts?studentId=…) avec pré-sélection du compte.
-        _btn(Icons.account_balance_wallet_outlined, 'Régime & Finance',
-            const Color(0xFF059669), () => onFinance(e)),
-        if (deletable)
-          _btn(Icons.delete_outline, 'Supprimer définitivement',
-              const Color(0xFFDC2626), () => onDelete(e)),
-      ],
+      ),
     );
   }
 }

@@ -74,7 +74,7 @@ class _MyPayslipsModuleScreenState
     await ExportService.runWithLoader(
       context,
       'Téléchargement du document…',
-      'Document partagé.',
+      'Document enregistré dans Téléchargements.',
       () => ExportService.downloadAndShare(
         context,
         ref,

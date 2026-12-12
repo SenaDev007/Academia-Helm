@@ -86,7 +86,21 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
     }
   }
 
-  List<PedaLinkFull> _sectionLinks = const <PedaLinkFull>[];
+  List<PedaLinkFull> _rawSectionLinks = const <PedaLinkFull>[];
+
+  // ⭐ 2026-12-12 — parité web (AssignmentsWorkspace.loadClassSubjects ~321-328)
+  //    : liens de la section filtrés par la piste linguistique (langue de la
+  //    matière liée) — EN → uniquement EN ; FR → tout sauf EN ; '' → tout.
+  List<PedaLinkFull> get _sectionLinks {
+    final String track = _language.toUpperCase();
+    if (track.isEmpty) return _rawSectionLinks;
+    return _rawSectionLinks.where((PedaLinkFull l) {
+      final String lang = (l.subjectLanguage ?? '').toUpperCase();
+      if (track == 'EN') return lang == 'EN';
+      if (track == 'FR') return lang != 'EN';
+      return true;
+    }).toList();
+  }
 
   Future<void> _loadSectionLinks(PedaSection s) async {
     if (s.officialClassId == null) return;
@@ -94,7 +108,7 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
         await _api!.classSubjectsFull(pedaAcademicYearId(ref) ?? '');
     if (!mounted) return;
     setState(() {
-      _sectionLinks = links
+      _rawSectionLinks = links
           .where((PedaLinkFull l) => l.classId == s.officialClassId)
           .toList();
     });
@@ -179,6 +193,16 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
               for (final PedaSection s in _filteredSections)
                 _sectionRowCells(context, s),
             ],
+            // ⭐ 2026-12-12 — parité web : le clic sur N'IMPORTE QUELLE ligne
+            //    de la section l'ouvre immédiatement (sélection + panneau de
+            //    détail), comme le bouton de liste cliquable du web.
+            rowTaps: <VoidCallback?>[
+              for (final PedaSection s in _filteredSections)
+                () {
+                  setState(() => _selected = s);
+                  _loadSectionLinks(s);
+                },
+            ],
           ),
         const SizedBox(height: 12),
         _detailPanel(context),
@@ -237,7 +261,7 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
         bg: homeroom ? const Color(0xFFFFFBEB) : const Color(0xFFF3E8FF),
         fg: homeroom ? const Color(0xFFB45309) : const Color(0xFF6D28D9),
       ),
-      // ── Action « Gérer » ──
+      // ── Action « Gérer » (indicateur visuel : « Ouvert » si sélectionnée) ──
       Align(
         alignment: Alignment.centerRight,
         child: PedaButton(
@@ -307,77 +331,110 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
 
   // ═════════════════════════════════════════════════════════════════════════
   // Panneau de détail (mode titulaire / spécialiste)
+  // ⭐ 2026-12-12 — parité web (AssignmentsWorkspace panneau droit) : le détail
+  //    est une VRAIE carte bordée, arrondie, paddée, avec son petit en-tête
+  //    « Détail de la section » — pas un simple empilement de widgets.
   // ═════════════════════════════════════════════════════════════════════════
   Widget _detailPanel(BuildContext context) {
     final PedaSection? s = _selected;
-    if (s == null) {
-      return const PedaEmptyState(
-        message: 'Sélectionnez une section physique à gauche',
-        icon: Icons.touch_app_outlined,
-      );
-    }
-    final bool homeroom = _isHomeroomSection(s);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        // ── Badge section + classe officielle ──
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF0FDF4),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFF86EFAC)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final bool homeroom = s != null && _isHomeroomSection(s);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          // ── Petit en-tête du panneau ──
+          Row(
             children: <Widget>[
-              Row(
-                children: <Widget>[
-                  const PedaStatusBadge(
-                    label: 'Section physique',
-                    bg: Color(0xFFDCFCE7),
-                    fg: Color(0xFF166534),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '${s.name ?? '—'} (classe officielle : ${s.officialClassName ?? '—'})',
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w900,
-                          color: HelmPalette.graphite900),
-                    ),
-                  ),
-                ],
+              Icon(
+                homeroom ? Icons.star_rounded : Icons.school_rounded,
+                size: 14,
+                color: HelmPalette.navy700,
               ),
-              const SizedBox(height: 6),
-              Text(
-                homeroom
-                    ? '★ Mode Titulaire + spécialistes itinérants (Anglais, Informatique)'
-                    : '🎓 Mode Spécialiste — 1 enseignant par matière',
-                style: const TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF166534)),
+              const SizedBox(width: 6),
+              const Text(
+                'Détail de la section',
+                style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.7,
+                    color: HelmPalette.graphite500),
               ),
             ],
           ),
-        ),
-        const SizedBox(height: 12),
+          const SizedBox(height: 10),
+          if (s == null)
+            const PedaEmptyState(
+              message: 'Sélectionnez une section physique à gauche',
+              icon: Icons.touch_app_outlined,
+            )
+          else ...<Widget>[
+            // ── Badge section + classe officielle ──
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDF4),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFF86EFAC)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      const PedaStatusBadge(
+                        label: 'Section physique',
+                        bg: Color(0xFFDCFCE7),
+                        fg: Color(0xFF166534),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${s.name ?? '—'} (classe officielle : ${s.officialClassName ?? '—'})',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w900,
+                              color: HelmPalette.graphite900),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    homeroom
+                        ? '★ Mode Titulaire + spécialistes itinérants (Anglais, Informatique)'
+                        : '🎓 Mode Spécialiste — 1 enseignant par matière',
+                    style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF166534)),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
 
-        if (homeroom) ...<Widget>[
-          _multigradeBanner(context, s),
-          const SizedBox(height: 10),
-          _titulaireCard(context, s),
-          const SizedBox(height: 10),
-          _itinerantBlock(context, s),
-        ] else ...<Widget>[
-          _profPrincipalCard(context, s),
-          const SizedBox(height: 10),
-          _specialistSubjectList(context, s),
+            if (homeroom) ...<Widget>[
+              _multigradeBanner(context, s),
+              const SizedBox(height: 10),
+              _titulaireCard(context, s),
+              const SizedBox(height: 10),
+              _itinerantBlock(context, s),
+            ] else ...<Widget>[
+              _profPrincipalCard(context, s),
+              const SizedBox(height: 10),
+              _specialistSubjectList(context, s),
+            ],
+          ],
         ],
-      ],
+      ),
     );
   }
 
@@ -773,6 +830,20 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
             if (matPriOnly) return matPri;
             return true;
           }).toList();
+          // ⭐ 2026-12-12 — parité web (eligibleTeachers ~1003-1004) :
+          //    filtrage des enseignants par piste linguistique selon leurs
+          //    langues assignées — EN → 1re langue = EN ; FR → 1re langue ≠ EN.
+          final String track = _language.toUpperCase();
+          if (track.isNotEmpty) {
+            list = list.where((PedaTeacher t) {
+              final List<String> langs = t.assignedLanguages;
+              final String teacherLang =
+                  langs.isNotEmpty ? langs.first.toUpperCase() : '';
+              if (track == 'EN' && teacherLang != 'EN') return false;
+              if (track == 'FR' && teacherLang == 'EN') return false;
+              return true;
+            }).toList();
+          }
           final String q = searchCtrl.text.trim().toLowerCase();
           if (q.isNotEmpty) {
             list = list

@@ -37,7 +37,9 @@ class FinancePdfExports {
 
   // ── Moteur générique ──────────────────────────────────────────────────────
 
-  /// Construit un document A4 multi-sections et le partage (feuille système).
+  /// Construit un document A4 multi-sections puis l'ENREGISTRE dans
+  /// Téléchargements (⭐ 2026-12-14 : plus de feuille de partage pour les
+  /// générations — même comportement que le navigateur web).
   static Future<bool> shareSections({
     required String fileName,
     required List<PdfReportSection> sections,
@@ -66,7 +68,10 @@ class FinancePdfExports {
       ));
 
       final Uint8List bytes = await doc.save();
-      return ExportService.shareBytes(
+      // ⭐ 2026-12-14 — « Exporter » = ENREGISTRER (fichier réel dans
+      // Téléchargements, comme le navigateur web) — plus de feuille de
+      // partage système pour les générations de PDF.
+      return ExportService.saveToDownloads(
         bytes: bytes,
         fileName: fileName,
       );

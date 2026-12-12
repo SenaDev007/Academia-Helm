@@ -2048,8 +2048,14 @@ class _FinanceRecoveryTabState extends ConsumerState<FinanceRecoveryTab> {
               ),
             )
           else ...<Widget>[
-            ...paged.map(_arrearCard),
+            // ⭐ 2026-12-14 — 10 px entre cartes : les fiches d'arriérés
+            //    étaient collées (HelmCard sans marge).
+            for (int i = 0; i < paged.length; i++) ...<Widget>[
+              if (i > 0) const SizedBox(height: 10),
+              _arrearCard(paged[i]),
+            ],
             // Pied de tableau — totaux A + B = C
+            const SizedBox(height: 10),
             _arrearTotals(totalDue: totalDue, totalPaid: totalPaid, balanceDue: balanceDue),
             if (totalPages > 1) ...<Widget>[
               const SizedBox(height: 10),

@@ -127,6 +127,22 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
     return _classes.where((PedaClassroom c) => c.levelId == _levelFilter).toList();
   }
 
+  // ⭐ 2026-12-12 — parité web (SubjectsWorkspace.loadClassSubjects ~559-564) :
+  //    en mode bilingue, filtrage CLIENT des liens classe↔matière par la langue
+  //    de la matière liée (link.subject.language) selon la piste courante :
+  //    EN → uniquement les matières EN ; FR → matières FR + sans langue
+  //    (rétro-compat) ; '' (Toutes) → tous les liens.
+  List<PedaLinkFull> get _filteredLinks {
+    final String track = _language.toUpperCase();
+    if (track.isEmpty) return _links;
+    return _links.where((PedaLinkFull l) {
+      final String linkLang = (l.subjectLanguage ?? '').toUpperCase();
+      if (track == 'EN' && linkLang != 'EN') return false;
+      if (track == 'FR' && linkLang == 'EN') return false;
+      return true;
+    }).toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -432,7 +448,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
 
         // ── Affectations des matières par classe (2e bloc du web) ──
         PedaSectionHeader(title: 'Affectation des matières par classe'),
-        if (_links.isEmpty)
+        if (_filteredLinks.isEmpty)
           const PedaEmptyState(
             message: 'Aucune classe disponible pour cette année scolaire.',
             icon: Icons.groups_outlined,
@@ -453,7 +469,8 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
 
   List<Widget> _classAssignmentBlocks(BuildContext context) {
     final Map<String, List<PedaLinkFull>> byClass = <String, List<PedaLinkFull>>{};
-    for (final PedaLinkFull l in _links) {
+    // ⭐ Parité web : liens filtrés par piste linguistique (loadClassSubjects).
+    for (final PedaLinkFull l in _filteredLinks) {
       final String k = l.className ?? 'Sans classe';
       byClass.putIfAbsent(k, () => <PedaLinkFull>[]).add(l);
     }
@@ -555,7 +572,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
   }
 
   List<Widget> _classRowCells(BuildContext context, PedaClassroom c) {
-    final List<PedaLinkFull> links = _links
+    final List<PedaLinkFull> links = _filteredLinks
         .where((PedaLinkFull l) => l.classId == c.id || l.className == c.name)
         .toList();
     final PedaSeries? serie = _series

@@ -509,7 +509,7 @@ class _FinanceTreasuryTabState extends ConsumerState<FinanceTreasuryTab> {
   Future<void> _exportExcel() async {
     setState(() => _exporting = true);
     await ExportService.runWithLoader(
-        context, 'Génération du classeur Excel…', 'Fichier partagé.',
+        context, 'Génération du classeur Excel…', 'Enregistré dans Téléchargements.',
         () async {
       return FinanceExcelExports.treasuryDailyClosures(
         rows: _rowsForExport(),
@@ -522,7 +522,7 @@ class _FinanceTreasuryTabState extends ConsumerState<FinanceTreasuryTab> {
   Future<void> _exportPdf() async {
     setState(() => _exporting = true);
     await ExportService.runWithLoader(
-        context, 'Génération du PDF…', 'Fichier partagé.', () async {
+        context, 'Génération du PDF…', 'Enregistré dans Téléchargements.', () async {
       return FinancePdfExports.treasuryDailyClosures(
         rows: _rowsForExport(),
         yearLabel: _yearLabel,

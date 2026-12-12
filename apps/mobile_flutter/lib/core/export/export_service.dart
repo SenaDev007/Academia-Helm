@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:pdf/pdf.dart' show PdfPageFormat;
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -36,8 +35,12 @@ class ExportService {
   /// Canal natif `app/storage` (MainActivity.kt) — MediaStore Downloads.
   static const MethodChannel _storage = MethodChannel('app/storage');
 
-  /// Télécharge un binaire via l'ApiClient (authentifié) et partage le
-  /// fichier. Retourne true si le fichier a été partagé.
+  /// Télécharge un binaire via l'ApiClient (authentifié) puis l'ENREGISTRE
+  /// dans Téléchargements publics.
+  /// ⭐ 2026-12-13 (retour promoteur : « après génération ça s'affiche comme
+  /// fichier partagé au lieu d'être téléchargé ») — plus de feuille de
+  /// partage sur les exports : le fichier est SAUVEGARDÉ dans le stockage du
+  /// téléphone, comme un navigateur. Retourne true si le fichier a été écrit.
   static Future<bool> downloadAndShare(
     BuildContext context,
     WidgetRef? ref, {
@@ -69,10 +72,10 @@ class ExportService {
               ? Uint8List.fromList(d)
               : null;
       if (bytes == null || bytes.isEmpty) return _fail(context, fileName);
-      return await shareBytes(
+      return await saveToDownloads(
         bytes: bytes,
         fileName: fileName,
-        text: shareText,
+        shareText: shareText,
       );
     } catch (_) {
       if (context.mounted) {
@@ -132,15 +135,27 @@ class ExportService {
   /// Android 10+, direct sur ≤ 9 après permission). Le fichier est ensuite
   /// visible dans l'explorateur de fichiers — comme un navigateur web.
   ///
-  /// Repli : si le canal natif échoue (canal indisponible, permission
-  /// refusée…), la feuille de partage système est ouverte avec le fichier
-  /// pré-enregistré (l'utilisateur peut alors « Enregistrer » manuellement).
+  /// ⭐ 2026-12-13 (retour promoteur : « ça dit enregistré mais rien dans
+  /// Téléchargements ») — le résultat est DÉSORMAIS HONNÊTE :
+  ///   • le canal natif est la voie principale ;
+  ///   • si le canal échoue, repli sur une écriture directe dans les dossiers
+  ///     accessibles (Download legacy → stockage externe propre à l'app) ;
+  ///   • plus AUCUN repli silencieux vers la feuille de partage qui
+  ///     renvoyait `true` sans rien écrire — la fonction ne retourne `true`
+  ///     que si le fichier a réellement été écrit sur la mémoire du
+  ///     téléphone. Un échec est visible côté utilisateur (toast d'erreur
+  ///     des appelants) au lieu d'un faux succès.
+  ///
+  /// [allowShareFallback] : les RARES flux où partager est l'intention
+  /// explicite peuvent réactiver l'ancien repli (feuille de partage).
   static Future<bool> saveToDownloads({
     required Uint8List bytes,
     required String fileName,
     String? shareText,
+    bool allowShareFallback = false,
   }) async {
     if (bytes.isEmpty) return false;
+    // 1) Voie principale — canal natif MediaStore « Téléchargements ».
     try {
       final String? result = await _storage.invokeMethod<String>(
         'saveToDownloads',
@@ -148,9 +163,75 @@ class ExportService {
       );
       if (result != null && result.isNotEmpty) return true;
     } catch (_) {
-      // canal indisponible / permission refusée → repli partage ci-dessous.
+      // canal indisponible (vieille APK) / permission refusée / OEM capricieux
+      // → replis Dart ci-dessous.
     }
-    return shareBytes(bytes: bytes, fileName: fileName, text: shareText);
+    // 2) Repli 1 — écriture directe dans « /Download » public (Android ≤ 9
+    //    avec permission déjà accordée, certains émulateurs…).
+    try {
+      final Directory? pub = Directory('/storage/emulated/0/Download');
+      if (pub != null && pub.existsSync()) {
+        final File f = File(
+            '${pub.path}/${_safeFileName(fileName)}');
+        await f.writeAsBytes(bytes, flush: true);
+        return true;
+      }
+    } catch (_) {
+      // pas accessible (scoped storage) → repli 2.
+    }
+    // 3) Repli 2 — stockage externe PROPRE à l'app (toujours accessible sans
+    //    permission, visible dans l'explorateur : Android/data/<paquet>/files).
+    try {
+      final List<Directory>? dirs =
+          await getExternalStorageDirectories(type: StorageDirectory.downloads);
+      Directory? target = dirs?.firstOrNull;
+      target ??= await getExternalStorageDirectory();
+      if (target != null) {
+        final File f = File(
+            '${target.path}/${_safeFileName(fileName)}');
+        await f.writeAsBytes(bytes, flush: true);
+        return true;
+      }
+    } catch (_) {
+      // rien n'a marché.
+    }
+    // 4) Dernier recours explicite — feuille de partage (uniquement pour les
+    //    flux qui la demandent) ; sinon échec honnête.
+    if (allowShareFallback) {
+      return shareBytes(bytes: bytes, fileName: fileName, text: shareText);
+    }
+    return false;
+  }
+
+  /// Nettoie un nom de fichier pour l'écriture disque (séparateurs, caractères
+  /// illégaux — évite les échecs MediaStore silencieux).
+  static String _safeFileName(String fileName) {
+    final String cleaned = fileName
+        .replaceAll(RegExp(r'[/\\]'), '_')
+        .replaceAll(RegExp(r'[<>:"|?*\x00-\x1f]'), '')
+        .trim();
+    return cleaned.isEmpty ? 'fichier_export' : cleaned;
+  }
+
+  /// ⭐ 2026-12-13 — Sauvegarde de fichiers GÉNÉRÉS côté client : chaque
+  /// fichier déjà écrit dans le répertoire temporaire ([saveBytesOnly]) est
+  /// copié dans Téléchargements PUBLIC. Retourne le nombre de fichiers
+  /// réellement enregistrés. (Remplace [shareGeneratedFiles] pour les
+  /// exports « télécharger » — plus aucune feuille de partage.)
+  static Future<int> saveGeneratedFiles(List<String> fileNames) async {
+    if (fileNames.isEmpty) return 0;
+    final Directory dir = await getTemporaryDirectory();
+    int saved = 0;
+    for (final String name in fileNames) {
+      final File f = File('${dir.path}/$name');
+      if (!f.existsSync()) continue;
+      final bool ok = await saveToDownloads(
+        bytes: await f.readAsBytes(),
+        fileName: name,
+      );
+      if (ok) saved++;
+    }
+    return saved;
   }
 
   /// Enchaîne requête authentifiée → [saveToDownloads] (pattern commun des
@@ -213,11 +294,29 @@ class ExportService {
 
   /// Ouvre un PDF en plein écran, rendu natif (pdfium) — même effet que le
   /// visualiseur web. Boutons « Visualiser le reçu » du module Finance.
+  /// ⭐ 2026-12-13 — validation du contenu : un corps non-PDF (erreur JSON/HTML
+  /// renvoyée avec un statut 200) est refusé avec un message clair au lieu de
+  /// produire « une image bizarre » dans le visualiseur.
   static Future<void> viewPdfBytes({
     required BuildContext context,
     required Uint8List bytes,
     required String fileName,
   }) async {
+    final bool looksLikePdf = bytes.length > 4 &&
+        bytes[0] == 0x25 && // %
+        bytes[1] == 0x50 && // P
+        bytes[2] == 0x44 && // D
+        bytes[3] == 0x46; // F
+    if (!looksLikePdf) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text(
+            'Ce document n\u2019est pas un PDF valide — il est peut-être '
+            'encore en cours de génération. Réessayez dans quelques '
+            'secondes.'),
+        backgroundColor: HelmPalette.crimson600,
+      ));
+      return;
+    }
     await showDialog<void>(
       context: context,
       useSafeArea: false,
@@ -285,7 +384,10 @@ class ExportService {
   }
 
   /// Écrit des octets dans le répertoire temporaire puis ouvre la feuille de
-  /// partage système.
+  /// partage système — RÉSERVÉ aux flux où l'utilisateur veut explicitement
+  /// ENVOYER le fichier (WhatsApp, e-mail…). Pour un export/téléchargement
+  /// utiliser [saveToDownloads] : le fichier doit être SAUVEGARDÉ, pas
+  /// partagé.
   static Future<bool> shareBytes({
     required Uint8List bytes,
     required String fileName,
@@ -344,16 +446,17 @@ class ExportService {
     }
   }
 
-  /// Variante texte (CSV construit côté client) — écrit un fichier puis partage.
+  /// Variante texte (CSV construit côté client) — ⭐ 2026-12-13 : le fichier
+  /// est enregistré dans Téléchargements publics (plus de feuille de partage).
   static Future<bool> shareTextFile({
     required String content,
     required String fileName,
     String? text,
   }) async {
-    return shareBytes(
+    return saveToDownloads(
       bytes: Uint8List.fromList(content.codeUnits),
       fileName: fileName,
-      text: text,
+      shareText: text,
     );
   }
 
@@ -474,12 +577,61 @@ class ExportLoadingOverlay extends StatelessWidget {
 // le package `printing` : aucune app externe requise, fonctionne toujours.
 // Barre supérieure : nom du fichier + « Enregistrer » (Téléchargements
 // publics) + fermeture.
+// ⭐ 2026-12-13 (retour promoteur : « c'est une image bizarre qui s'affiche,
+// pas la vraie aperçu du reçu ») — le widget PdfPreview est remplacé par un
+// rendu RASTER maîtrisé : chaque page est convertie en image nette via
+// `Printing.raster` (96 dpi) puis affichée dans un défilement vertical. Les
+// dégradés/figurations du reçu Puppeteer sont restitués fidèlement, avec
+// spinner de préparation et message d'erreur propre en cas d'échec.
 // ═══════════════════════════════════════════════════════════════════════════
-class _PdfViewerDialog extends StatelessWidget {
+class _PdfViewerDialog extends StatefulWidget {
   const _PdfViewerDialog({required this.bytes, required this.fileName});
 
   final Uint8List bytes;
   final String fileName;
+
+  @override
+  State<_PdfViewerDialog> createState() => _PdfViewerDialogState();
+}
+
+class _PdfViewerDialogState extends State<_PdfViewerDialog> {
+  /// Pages rastérisées (PNG) — vide tant que le rendu est en cours.
+  List<Uint8List> _pages = <Uint8List>[];
+  String? _error;
+  int _renderToken = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _render();
+  }
+
+  Future<void> _render() async {
+    final int token = ++_renderToken;
+    try {
+      final List<Uint8List> pages = <Uint8List>[];
+      // 96 dpi ≈ qualité écran (le PDF est vectoriel : texte net, dégradés OK).
+      await for (final PdfRaster page
+          in Printing.raster(widget.bytes, dpi: 96.0)) {
+        if (!mounted || token != _renderToken) return;
+        final Uint8List png = await page.toPng();
+        pages.add(png);
+        // Affichage progressif : la 1re page apparaît pendant que la suite
+        // est rastérisée.
+        if (mounted && pages.length == 1) setState(() => _pages = pages);
+      }
+      if (!mounted || token != _renderToken) return;
+      setState(() {
+        _pages = pages;
+        _error = pages.isEmpty ? 'Aucune page à afficher.' : null;
+      });
+    } catch (_) {
+      if (!mounted || token != _renderToken) return;
+      setState(() {
+        _error = 'Aperçu indisponible pour ce fichier.';
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -500,7 +652,7 @@ class _PdfViewerDialog extends StatelessWidget {
               children: <Widget>[
                 Expanded(
                   child: Text(
-                    fileName,
+                    widget.fileName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -514,14 +666,15 @@ class _PdfViewerDialog extends StatelessWidget {
                 TextButton.icon(
                   onPressed: () async {
                     final bool ok = await ExportService.saveToDownloads(
-                      bytes: bytes,
-                      fileName: fileName,
+                      bytes: widget.bytes,
+                      fileName: widget.fileName,
                     );
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                         content: Text(ok
                             ? 'Enregistré dans Téléchargements.'
-                            : 'Enregistrement impossible.'),
+                            : 'Enregistrement impossible — vérifiez la '
+                                'mémoire du téléphone puis réessayez.'),
                         backgroundColor:
                             ok ? null : HelmPalette.crimson600,
                       ));
@@ -539,38 +692,80 @@ class _PdfViewerDialog extends StatelessWidget {
               ],
             ),
           ),
-          // Rendu du PDF — pages défilables verticalement, zoom natif.
+          // Rendu du PDF — pages rastérisées, défilement vertical fluide.
           Expanded(
-            child: PdfPreview(
-              build: (PdfPageFormat format) async => bytes,
-              useActions: false,
-              allowPrinting: false,
-              allowSharing: false,
-              canChangePageFormat: false,
-              canChangeOrientation: false,
-              canDebug: false,
-              dpi: 1.5,
-              pdfFileName: fileName,
-              scrollViewDecoration:
-                  const BoxDecoration(color: Color(0xFFF1F5F9)),
-              pdfPreviewPageDecoration:
-                  const BoxDecoration(color: Color(0xFFF1F5F9)),
-              onError: (BuildContext _, Object __) => Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    const Icon(Icons.picture_as_pdf_outlined,
-                        size: 40, color: Colors.grey),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Aperçu indisponible pour ce fichier.',
-                      style: TextStyle(fontSize: 13),
+            child: _error != null
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        const Icon(Icons.picture_as_pdf_outlined,
+                            size: 40, color: Colors.grey),
+                        const SizedBox(height: 12),
+                        Text(
+                          _error!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                        const SizedBox(height: 16),
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            setState(() {
+                              _error = null;
+                              _pages = <Uint8List>[];
+                            });
+                            _render();
+                          },
+                          icon: const Icon(Icons.refresh, size: 16),
+                          label: const Text('Réessayer'),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
-            ),
+                  )
+                : _pages.isEmpty
+                    ? const Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            SizedBox(
+                              width: 30,
+                              height: 30,
+                              child: CircularProgressIndicator(strokeWidth: 2.6),
+                            ),
+                            SizedBox(height: 14),
+                            Text('Préparation de l\u2019aperçu…',
+                                style: TextStyle(fontSize: 12.5)),
+                          ],
+                        ),
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.all(12),
+                        itemCount: _pages.length,
+                        itemBuilder: (BuildContext _, int i) => Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(6),
+                              boxShadow: const <BoxShadow>[
+                                BoxShadow(
+                                  color: Color(0x1A0F172A),
+                                  blurRadius: 8,
+                                  offset: Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(6),
+                              child: Image.memory(
+                                _pages[i],
+                                fit: BoxFit.fitWidth,
+                                gaplessPlayback: true,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
           ),
         ],
       ),

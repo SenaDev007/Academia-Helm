@@ -13,14 +13,19 @@ import 'package:flutter/foundation.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Vie Scolaire — Onglet « Sanctions » (SanctionsTab web, CRUD complet).
-//   • GET /classes?academicYearId=&limit= → classes SECONDAIRE
-//     (tri pédagogique 6e → Terminale, comme le web)
+//   • GET /classes?academicYearId=&limit=&page= → classes SECONDAIRE
+//     (pagination complète toutes pages — parité /api/all-classes — puis
+//     tri pédagogique 6e → Terminale, comme le web)
 //   • GET /discipline/conduct/sanctions?academicYearId=
 //   • GET /discipline/conduct/rules?academicYearId= (pour le sheet sanction)
-// Élèves chargés AU DÉPLIAGE (lazy, 1 fois par classe, cache conservé) ;
+// Élèves chargés AU DÉPLIAGE (lazy, 1 fois par classe, cache conservé,
+// année scolaire attendue avant le fetch) ;
 // bouton « + Sanction » sur l'en-tête de classe et sur chaque élève
 // (pré-remplit le formulaire) ; « Annuler » sur sanction ACTIVE
 // (DELETE + motif obligatoire → les points sont remboursés au compteur).
+// ⭐ GET STRICTS : un échec réseau n'écrase jamais les données affichées
+//   (bandeau Réessayer, données collantes) — cartes à clé stable
+//   (ValueKey(classId)) pour préserver l'expansion après un refresh.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class DisciplineSanctionsTab extends ConsumerStatefulWidget {
@@ -74,16 +79,17 @@ class _DisciplineSanctionsTabState
   ///   • attend la résolution du contexte global d'année scolaire
   ///     (avant : un onglet monté pendant la résolution réseau restait
   ///     VIDE pour toujours — « la page devient grise ») ;
-  ///   • données COLLANTES : un rechargement ne vide plus l'écran — le
-  ///     squelette n'apparaît qu'à la toute première charge ;
-  ///   • en cas d'échec, les données déjà affichées sont CONSERVÉES et un
-  ///     bandeau de réessai discret apparaît ;
+  ///   • GET STRICTS (`*Strict`) : chaque liste n'est remplacée QUE si son
+  ///     fetch RÉUSSIT — avant, les GET silencieux renvoyaient [] au moindre
+  ///     échec réseau et écrasaient les classes/sanctions déjà affichées
+  ///     (c'est ça qui vidait l'écran) ; les données restent COLLANTES et un
+  ///     bandeau « Réessayer » ([_failed]) signale l'échec sans rien effacer ;
+  ///   • le squelette n'apparaît qu'à la toute première charge ;
   ///   • pull-to-refresh force le réseau (bypass du cache GET local).
   Future<void> _load({bool forceNetwork = false}) async {
     if (_inFlight) return;
     _inFlight = true;
     if (mounted) setState(() => _loading = true);
-    bool ok = false;
     try {
       final AcademicYearState ys =
           await ref.read(academicYearProvider.notifier).ensureResolved();
@@ -100,50 +106,90 @@ class _DisciplineSanctionsTabState
       _repo ??= DisciplineRepository(ref.read(apiClientProvider).dio);
       final DisciplineRepository repo = _repo!;
       if (forceNetwork) ApiClient.bypassCache = true;
+      // ⭐ Les 3 GET stricts partent en parallèle ; un échec renvoie null
+      //    via [_guard] au lieu d'une liste vide qui écraserait l'écran.
       final List<dynamic> results = await Future.wait(<Future<dynamic>>[
-        repo.secondaryClasses(yearId),
-        repo.sanctions(yearId),
-        repo.rules(yearId),
+        _guard<List<DiscClass>>(repo.secondaryClassesStrict(yearId)),
+        _guard<List<DiscSanction>>(repo.sanctionsStrict(yearId)),
+        _guard<List<DiscRule>>(repo.rulesStrict(yearId)),
       ]);
       if (!mounted) return;
+      final List<DiscClass>? classes = results[0] as List<DiscClass>?;
+      final List<DiscSanction>? sanctions = results[1] as List<DiscSanction>?;
+      final List<DiscRule>? rules = results[2] as List<DiscRule>?;
       setState(() {
-        _classes = discSortClassesPedagogically<DiscClass>(
-            results[0] as List<DiscClass>, (DiscClass c) => c.name);
-        _sanctions = results[1] as List<DiscSanction>;
-        _rules = results[2] as List<DiscRule>;
+        // Données COLLANTES : on ne remplace QUE ce qui a (re)chargé avec
+        // succès — jamais par une liste vide issue d'un échec réseau.
+        if (classes != null) {
+          _classes = discSortClassesPedagogically<DiscClass>(
+              classes, (DiscClass c) => c.name);
+        }
+        if (sanctions != null) _sanctions = sanctions;
+        if (rules != null) _rules = rules;
         _loading = false;
-        _failed = false;
+        _failed = classes == null || sanctions == null || rules == null;
       });
-      ok = true;
     } catch (_) {
-      // Les données déjà chargées restent affichées — jamais d'écran vide.
-      if (mounted) setState(() => _loading = false);
+      // Résolution d'année / préparation en échec — données conservées.
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _failed = _classes.isEmpty;
+        });
+      }
     } finally {
       _inFlight = false;
       if (forceNetwork) ApiClient.bypassCache = false;
-      if (mounted && !ok && !_loading) {
-        setState(() => _failed = _classes.isEmpty);
-      }
+    }
+  }
+
+  /// Exécute un fetch strict en neutralisant l'exception — null = échec
+  /// (l'appelant ne remplace ses données que si le résultat est non null).
+  Future<T?> _guard<T>(Future<T> future) async {
+    try {
+      return await future;
+    } catch (_) {
+      return null;
     }
   }
 
   /// Charge les élèves d'une classe (dépliage ou bouton « Réessayer »).
-  /// ⭐ FIX : en cas d'échec, les élèves DÉJÀ chargés sont conservés —
-  /// jamais de remplacement par une liste vide (retour promoteur : « après
-  /// quelques secondes, tout disparaît »).
+  /// ⭐ FIX :
+  ///   • l'année scolaire est ATTENDUE (ensureResolved) avant de lire son id —
+  ///     avant, un dépliage pendant la résolution lisait un id null et le
+  ///     fetch était annulé en silence (« Aucun élève inscrit ») ;
+  ///   • anti-réentrée par classe ([_loadingStudents]) ;
+  ///   • en cas d'échec, les élèves DÉJÀ chargés sont conservés — jamais de
+  ///     remplacement par une liste vide (retour promoteur : « après
+  ///     quelques secondes, tout disparaît ») — et une ligne de réessai
+  ///     par classe apparaît ([_failedStudents]).
   Future<void> _loadStudents(String classId) async {
-    final DisciplineRepository? repo = _repo;
-    final String? yearId = discAcademicYearId(ref);
-    if (repo == null || yearId == null || yearId.isEmpty) return;
     if (_loadingStudents.contains(classId)) return;
     setState(() {
       _loadingStudents.add(classId);
       _failedStudents.remove(classId);
     });
     try {
-      final List<DiscStudent> list = await repo.studentsByClass(classId, yearId);
+      // ⭐ Miroir de [_load] : année résolue AVANT de lire l'id (sinon fetch
+      //    silencieusement annulé et carte « Aucun élève inscrit »).
+      final AcademicYearState ys =
+          await ref.read(academicYearProvider.notifier).ensureResolved();
+      final String? yearId = ys.yearId;
+      if (yearId == null || yearId.isEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _loadingStudents.remove(classId);
+          _failedStudents.add(classId);
+        });
+        return;
+      }
+      _repo ??= DisciplineRepository(ref.read(apiClientProvider).dio);
+      final List<DiscStudent> list =
+          await _repo!.studentsByClassStrict(classId, yearId);
       if (!mounted) return;
       setState(() {
+        // Fusion par classe : seule l'entrée [classId] est remplacée — les
+        // caches des autres classes et l'état d'expansion sont préservés.
         _students[classId] = list;
         _failedStudents.remove(classId);
         _loadingStudents.remove(classId);
@@ -331,7 +377,11 @@ class _DisciplineSanctionsTabState
             )
           else
             ..._classes.map(
+              // ⭐ Clé stable par classe : la liste peut être reconstruite
+              //    après un refresh réussi sans perdre l'état d'expansion
+              //    (les cartes gardent leur élément, pas de réanimation).
               (DiscClass c) => _ClassCard(
+                key: ValueKey<String>(c.id),
                 cls: c,
                 expanded: _expanded.contains(c.id),
                 sanctions: _sanctionsOf(c),
@@ -393,6 +443,7 @@ class _MiniButton extends StatelessWidget {
 /// élèves (lazy) et sanctions au clic.
 class _ClassCard extends StatelessWidget {
   const _ClassCard({
+    super.key,
     required this.cls,
     required this.expanded,
     required this.sanctions,

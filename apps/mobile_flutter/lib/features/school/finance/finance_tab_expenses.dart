@@ -989,7 +989,7 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
   Future<void> _exportExcel() async {
     setState(() => _exporting = true);
     await ExportService.runWithLoader(
-        context, 'Génération du classeur Excel…', 'Fichier partagé.',
+        context, 'Génération du classeur Excel…', 'Enregistré dans Téléchargements.',
         () async {
       return FinanceExcelExports.expenses(rows: _rowsForExport(_filtered));
     });
@@ -999,7 +999,7 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
   Future<void> _exportPdf() async {
     setState(() => _exporting = true);
     await ExportService.runWithLoader(
-        context, 'Génération du PDF…', 'Fichier partagé.', () async {
+        context, 'Génération du PDF…', 'Enregistré dans Téléchargements.', () async {
       return FinancePdfExports.expenses(rows: _rowsForExport(_filtered));
     });
     if (mounted) setState(() => _exporting = false);
@@ -1008,7 +1008,7 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
   Future<void> _exportBudgetExcel() async {
     setState(() => _exporting = true);
     await ExportService.runWithLoader(
-        context, 'Génération du classeur Excel…', 'Fichier partagé.',
+        context, 'Génération du classeur Excel…', 'Enregistré dans Téléchargements.',
         () async {
       return FinanceExcelExports.expenseBudgets(
         rows: _budgetRows(),
@@ -1021,7 +1021,7 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
   Future<void> _exportBudgetPdf() async {
     setState(() => _exporting = true);
     await ExportService.runWithLoader(
-        context, 'Génération du PDF…', 'Fichier partagé.', () async {
+        context, 'Génération du PDF…', 'Enregistré dans Téléchargements.', () async {
       return FinancePdfExports.expenseBudgets(
         rows: _budgetRows(),
         yearLabel: _yearLabel ?? '',

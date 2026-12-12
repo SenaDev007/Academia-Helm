@@ -59,7 +59,7 @@ class _StudentsClassListsTabState extends ConsumerState<StudentsClassListsTab> {
     super.dispose();
   }
 
-  // ── Exports réels (téléchargement binaire authentifié + partage système) ──
+  // ── Exports réels (téléchargement binaire authentifié → Téléchargements) ──
   Future<void> _downloadExport(
     String path,
     Map<String, dynamic> query,
@@ -67,7 +67,8 @@ class _StudentsClassListsTabState extends ConsumerState<StudentsClassListsTab> {
     String shareText,
   ) async {
     await ExportService.runWithLoader(
-        context, 'Génération du fichier…', 'Fichier partagé.', () async {
+        context, 'Génération du fichier…', 'Enregistré dans Téléchargements.',
+        () async {
       final Response<List<int>> res =
           await ref.read(apiClientProvider).dio.get<List<int>>(
                 path,
@@ -76,10 +77,13 @@ class _StudentsClassListsTabState extends ConsumerState<StudentsClassListsTab> {
               );
       final List<int>? data = res.data;
       if (data == null || data.isEmpty) return false;
-      return ExportService.shareBytes(
+      // ⭐ 2026-12-13 (parité web) — « Télécharger » = fichier SAUVEGARDÉ dans
+      //    le dossier Téléchargements public du téléphone (plus de feuille de
+      //    partage interprétée comme un échec de téléchargement).
+      return ExportService.saveToDownloads(
         bytes: Uint8List.fromList(data),
         fileName: ExportService.fileNameFromHeaders(res.headers, fallbackFileName),
-        text: shareText,
+        shareText: shareText,
       );
     });
   }
@@ -182,7 +186,22 @@ class _StudentsClassListsTabState extends ConsumerState<StudentsClassListsTab> {
   Widget build(BuildContext context) {
     final StudentsState st = ref.watch(studentsModuleProvider);
     final StudentsController ctrl = ref.read(studentsModuleProvider.notifier);
-    final List<Enrollment> all = st.enrollments ?? const <Enrollment>[];
+    // ⭐ 2026-12-12 (retour promoteur) — ordre alphabétique : nom puis prénom
+    //    (insensible à la casse). Le GET /students/enrollments renvoie les
+    //    inscriptions par date d'inscription décroissante ; on trie UNE fois
+    //    à la source (copie — l'état du contrôleur reste inchangé) pour la
+    //    table des sections ET la liste « Non affectés ».
+    final List<Enrollment> all =
+        List<Enrollment>.from(st.enrollments ?? const <Enrollment>[])
+          ..sort((Enrollment a, Enrollment b) {
+            final int cmp = a.studentLastName
+                .toLowerCase()
+                .compareTo(b.studentLastName.toLowerCase());
+            if (cmp != 0) return cmp;
+            return a.studentFirstName
+                .toLowerCase()
+                .compareTo(b.studentFirstName.toLowerCase());
+          });
     final List<ClassNode> classes = st.classes ?? const <ClassNode>[];
     final String query = _searchCtrl.text.trim().toLowerCase();
 

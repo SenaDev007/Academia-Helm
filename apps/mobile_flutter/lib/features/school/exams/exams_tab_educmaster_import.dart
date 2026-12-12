@@ -66,6 +66,10 @@ class _ExamsEducmasterImportTabState
   String _busyClassId = '';
   String? _lastExport;
 
+  /// ⭐ FIX (EXAMS-A) — erreur de génération directe affichée dans un
+  /// panneau persistant (message EXACT du serveur) au lieu d'un simple toast.
+  String? _exportError;
+
   /// Mode du flux (miroir de la page web educmaster-import) :
   ///  • 'template' (DÉFAUT, recommandé) — remplissage du template EduMaster
   ///    téléchargé (élèves + matricules déjà présents), avec validation des
@@ -123,11 +127,13 @@ class _ExamsEducmasterImportTabState
       }
       _yearId = year;
       final _EduNotesRepository repo = _ensureRepo();
+      // ⭐ FIX (EXAMS-A) — squelette borné : timeout global sur les 3 requêtes
+      //    (sinon un appel qui traîne laissait le ShimmerBox à l'infini).
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
         repo.schoolLevels(),
         repo.classesAll(year),
         repo.periods(year),
-      ]);
+      ]).timeout(const Duration(seconds: 45));
       if (!mounted) return;
       final List<_EduLevelOption> levels =
           (res[0] as List<_EduLevelOption>?) ?? const <_EduLevelOption>[];
@@ -222,7 +228,7 @@ class _ExamsEducmasterImportTabState
     }
     setState(() => _busyClassId = classId);
     await ExportService.runWithLoader(
-        context, 'Génération du fichier Excel…', 'Fichier partagé.', () async {
+        context, 'Génération du fichier Excel…', 'Fichier enregistré dans Téléchargements.', () async {
       final (Uint8List, String)? res = await _ensureRepo().exportSecondaire(
         academicYearId: _yearId,
         classId: classId,
@@ -231,12 +237,18 @@ class _ExamsEducmasterImportTabState
             'notes-trimestre-${_slug(className)}.xlsx',
       );
       if (res == null) {
-        _toast('Échec de la génération — vérifiez la connexion puis réessayez.',
-            ok: false);
+        // ⭐ FIX (EXAMS-A) — message EXACT du serveur (panneau + toast).
+        final String serverMsg =
+            _ensureRepo().lastError ?? 'Échec de la génération.';
+        if (mounted) setState(() => _exportError = '$className : $serverMsg');
+        _toast(serverMsg, ok: false);
         return false;
       }
       if (!mounted) return false;
-      setState(() => _lastExport = '$className — $_nowStamp');
+      setState(() {
+        _lastExport = '$className — $_nowStamp';
+        _exportError = null; // succès → purge du panneau d'erreur
+      });
       _toast('Fichier généré : ${res.$2}');
       return ExportService.shareBytes(
         bytes: res.$1,
@@ -259,7 +271,7 @@ class _ExamsEducmasterImportTabState
     }
     setState(() => _busyClassId = classId);
     await ExportService.runWithLoader(
-        context, 'Génération du fichier Excel…', 'Fichier partagé.', () async {
+        context, 'Génération du fichier Excel…', 'Fichier enregistré dans Téléchargements.', () async {
       final (Uint8List, String)? res = await _ensureRepo().exportPrimaire(
         academicYearId: _yearId,
         classId: classId,
@@ -268,14 +280,20 @@ class _ExamsEducmasterImportTabState
             'note-evaluation-${kind.apiValue}-${_slug(className)}.xlsx',
       );
       if (res == null) {
-        _toast(
-            'Échec de la génération — vérifiez que l\'évaluation '
-            '${kind.label} est validée pour cette classe.',
-            ok: false);
+        // ⭐ FIX (EXAMS-A) — message EXACT du serveur (panneau + toast).
+        final String serverMsg =
+            _ensureRepo().lastError ??
+                'Échec de la génération — vérifiez que l\'évaluation '
+                    '${kind.label} est validée pour cette classe.';
+        if (mounted) setState(() => _exportError = '$className : $serverMsg');
+        _toast(serverMsg, ok: false);
         return false;
       }
       if (!mounted) return false;
-      setState(() => _lastExport = '$className · ${kind.label} — $_nowStamp');
+      setState(() {
+        _lastExport = '$className · ${kind.label} — $_nowStamp';
+        _exportError = null; // succès → purge du panneau d'erreur
+      });
       _toast('Fichier généré : ${res.$2}');
       return ExportService.shareBytes(
         bytes: res.$1,
@@ -479,6 +497,39 @@ class _ExamsEducmasterImportTabState
             child: _HeaderCard(lastExport: _lastExport),
           ),
           const SizedBox(height: 10),
+
+          // ⭐ FIX (EXAMS-A) — panneau d'erreur persistant : message EXACT du
+          //    serveur pour toute génération directe échouée (au lieu d'un
+          //    toast éphémère générique). Se ferme au bouton ou au succès.
+          if (_exportError != null) ...<Widget>[
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF2F2),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFECACA)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Icon(Icons.error_outline, size: 16, color: Color(0xFFB91C1C)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _exportError!,
+                      style: const TextStyle(
+                          fontSize: 11, color: Color(0xFF991B1B), height: 1.4),
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () => setState(() => _exportError = null),
+                    child: const Icon(Icons.close, size: 15, color: Color(0xFFB91C1C)),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
 
           // ── Bascule de mode (miroir de la page web educmaster-import) ──
           FadeSlideIn(
@@ -713,8 +764,14 @@ class _ExamsEducmasterImportTabState
                 className: '${c['name'] ?? 'Classe'}',
                 subtitle: _classSubtitle(c),
                 busy: _busyClassId == '${c['id']}',
-                disabled: _busyClassId.isNotEmpty,
-                onTap: () => _openPrimaireModal(c),
+                // ⭐ FIX (EXAMS-A) — plus d'opacité grise sur TOUTES les
+                //    cartes pendant un export : seule la carte occupée est
+                //    verrouillée (guard onTap ci-dessous) ; les autres
+                //    restent pleinement cliquables (page plus jamais « grise »).
+                disabled: false,
+                onTap: _busyClassId.isNotEmpty
+                    ? () {}
+                    : () => _openPrimaireModal(c),
                 hint: 'Touchez pour choisir l\'évaluation',
               ),
             ),
@@ -780,8 +837,12 @@ class _ExamsEducmasterImportTabState
                 className: '${c['name'] ?? 'Classe'}',
                 subtitle: _classSubtitle(c),
                 busy: _busyClassId == '${c['id']}',
-                disabled: _busyClassId.isNotEmpty,
-                onTap: () => _exportSecondaire(c),
+                // ⭐ FIX (EXAMS-A) — voir plus haut : plus d'assombrissement
+                //    global pendant un export, simple guard onTap.
+                disabled: false,
+                onTap: _busyClassId.isNotEmpty
+                    ? () {}
+                    : () => _exportSecondaire(c),
                 hint: 'Fichier : notes-<trimestre>-<classe>.xlsx',
               ),
             ),
@@ -1239,6 +1300,13 @@ class _EduNotesRepository {
 
   Dio? _dio;
 
+  /// ⭐ FIX (EXAMS-A) — dernier message d'erreur serveur (null si succès) :
+  /// l'ancien _export avalait TOUTE erreur → toast générique « Échec de la
+  /// génération » sans la cause réelle (400 période manquante, 404
+  /// évaluation non validée, 500, réseau…). Le panneau d'erreur de l'onglet
+  /// affiche désormais ce message exact (miroir BFF web : JSON {message}).
+  String? lastError;
+
   void attach(Dio dio) {
     _dio = dio;
   }
@@ -1385,11 +1453,15 @@ class _EduNotesRepository {
 
   /// GET binaire — renvoie les octets du fichier + le nom du
   /// Content-Disposition (fallback générique).
+  /// ⭐ FIX (EXAMS-A) — l'erreur n'est plus avalée : `lastError` porte le
+  /// message EXACT du backend (JSON {message|error} ou HTTP) pour le
+  /// panneau d'erreur de l'onglet ; retour null = échec.
   Future<(Uint8List, String)?> _export(
     String path, {
     required Map<String, dynamic> query,
     required String fallbackFilename,
   }) async {
+    lastError = null;
     try {
       final Response<List<int>> res = await dio.get<List<int>>(
         path,
@@ -1397,13 +1469,17 @@ class _EduNotesRepository {
         options: Options(responseType: ResponseType.bytes),
       );
       final List<int>? data = res.data;
-      if (data == null || data.isEmpty) return null;
+      if (data == null || data.isEmpty) {
+        lastError = 'Réponse vide du serveur.';
+        return null;
+      }
       return (
         Uint8List.fromList(data),
         ExportService.fileNameFromHeaders(res.headers, fallbackFilename),
       );
-    } catch (_) {
-      return null; // échec silencieux → loader + toast gérés par l'UI
+    } catch (e) {
+      lastError = messageOf(e);
+      return null; // échec → panneau d'erreur + toast gérés par l'UI
     }
   }
 

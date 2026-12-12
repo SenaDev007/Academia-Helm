@@ -30,7 +30,7 @@ class PedagogyJournalContainer extends ConsumerStatefulWidget {
   });
 
   final PedagogyApi2 api;
-  final PedaProfileFull profile;
+  final PedaProfileFull? profile;
   final VoidCallback reload;
 
   @override
@@ -78,7 +78,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
     try {
       final String? yearId = pedaAcademicYearId(ref);
       // ⭐ Parité web : teacherId du PROFIL prioritaire (User.id ≠ Teacher.id).
-      final String? userId = widget.profile.teacherId ?? pedaUserId(ref);
+      final String? userId = widget.profile?.teacherId ?? pedaUserId(ref);
       if (yearId == null || userId == null) {
         setState(() => _loading = false);
         return;
@@ -115,7 +115,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
       final Map<String, dynamic>? j = await widget.api.getOrCreateCahierJournal(
         <String, dynamic>{
           'academicYearId': yearId,
-          'teacherId': widget.profile.teacherId,
+          'teacherId': widget.profile?.teacherId ?? pedaUserId(ref),
           'classId': _classId,
           'weekStartDate': _weekIso,
           'className': _currentClass!.className,
@@ -125,7 +125,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
           ? await widget.api.cahierJournalFiches(j!['id'].toString())
           : null;
       final List<Map<String, dynamic>> subjects = await widget.api
-          .availableSubjects(yearId, _classId!, widget.profile.teacherId);
+          .availableSubjects(yearId, _classId!, widget.profile?.teacherId ?? pedaUserId(ref));
       final Map<String, dynamic>? tasks = j?['id'] != null
           ? await widget.api.cahierJournalTasks(j!['id'].toString())
           : null;
@@ -944,7 +944,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                       await widget.api.createHomework(<String, dynamic>{
                         'academicYearId': pedaAcademicYearId(ref),
                         'schoolLevelId': _journal?['schoolLevelId'],
-                        'teacherId': widget.profile.teacherId,
+                        'teacherId': widget.profile?.teacherId ?? pedaUserId(ref),
                         'classId': _classId,
                         'title': titleCtrl.text.trim(),
                         'description': descCtrl.text.trim(),
@@ -1150,7 +1150,7 @@ class PedagogyFichesTab extends ConsumerStatefulWidget {
   });
 
   final PedagogyApi2 api;
-  final PedaProfileFull profile;
+  final PedaProfileFull? profile;
   final String? journalId;
 
   @override
@@ -1193,7 +1193,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
     try {
       final List<PedaMyClass> classes = await widget.api
           .getRaw('/pedagogy-space/my-classes',
-              <String, dynamic>{'teacherId': widget.profile.teacherId, 'academicYearId': yearId})
+              <String, dynamic>{'teacherId': widget.profile?.teacherId ?? pedaUserId(ref), 'academicYearId': yearId})
           .then((dynamic d) => (d is List
               ? d.whereType<Map<String, dynamic>>().map(PedaMyClass.fromJson).toList()
               : const <PedaMyClass>[]));
@@ -1201,7 +1201,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
         yearId,
         _classId,
         _typeFilter.isEmpty ? null : _typeFilter,
-        teacherId: widget.profile.teacherId,
+        teacherId: widget.profile?.teacherId ?? pedaUserId(ref),
       );
       if (!mounted) return;
       setState(() {
@@ -1469,7 +1469,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
         source['id']?.toString() ?? '',
         <String, dynamic>{
           'targetAcademicYearId': yearId,
-          'targetTeacherId': widget.profile.teacherId,
+          'targetTeacherId': widget.profile?.teacherId ?? pedaUserId(ref),
           'targetClassId': _classId,
         },
       );
@@ -1656,7 +1656,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
                         await widget.api.createFiche(<String, dynamic>{
                           ...body,
                           'academicYearId': yearId,
-                          'teacherId': widget.profile.teacherId,
+                          'teacherId': widget.profile?.teacherId ?? pedaUserId(ref),
                           'classId': _classId,
                           'cahierJournalId': widget.journalId,
                         });

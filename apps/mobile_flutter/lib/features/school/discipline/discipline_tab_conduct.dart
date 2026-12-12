@@ -58,14 +58,17 @@ class _DisciplineConductTabState extends ConsumerState<DisciplineConductTab> {
     if (mounted && !_loading) _load();
   }
 
-  /// ⭐ FIX « les données disparaissent » — même contrat que l'onglet
-  /// Sanctions : année résolue, données collantes, échec non destructeur,
-  /// pull-to-refresh réseau forcé.
+  /// ⭐ FIX « compteur de conduite vide » — même contrat que l'onglet
+  /// Sanctions : année ATTENDUE (ensureResolved) avant de lire l'id, GET
+  /// STRICTS (`*Strict`) en parallèle — un échec réseau renvoie null via
+  /// [_guard] au lieu d'une liste vide qui écrasait les compteurs affichés
+  /// (avant : sanctions [] → tab « Aucune donnée » sans aucune erreur) ;
+  /// données collantes, échec non destructeur, bandeau Réessayer, réseau
+  /// forcé au pull-to-refresh.
   Future<void> _load({bool forceNetwork = false}) async {
     if (_inFlight) return;
     _inFlight = true;
     if (mounted) setState(() => _loading = true);
-    bool ok = false;
     try {
       final AcademicYearState ys =
           await ref.read(academicYearProvider.notifier).ensureResolved();
@@ -83,35 +86,52 @@ class _DisciplineConductTabState extends ConsumerState<DisciplineConductTab> {
       final DisciplineRepository repo = _repo!;
       if (forceNetwork) ApiClient.bypassCache = true;
       final List<dynamic> results = await Future.wait(<Future<dynamic>>[
-        repo.sanctions(yearId),
-        repo.conductSettings(yearId),
+        _guard<List<DiscSanction>>(repo.sanctionsStrict(yearId)),
+        _guard<DiscConductSettings>(repo.conductSettingsStrict(yearId)),
       ]);
       if (!mounted) return;
-      final List<DiscSanction> sanctions = results[0] as List<DiscSanction>;
-      final DiscConductSettings settings =
-          results[1] is DiscConductSettings
-              ? results[1] as DiscConductSettings
-              : const DiscConductSettings.defaults();
+      final List<DiscSanction>? sanctions = results[0] as List<DiscSanction>?;
+      final DiscConductSettings? settings =
+          results[1] as DiscConductSettings?;
       setState(() {
-        _settings = settings;
-        _rows = _aggregate(sanctions, settings.conductReference);
+        // Données COLLANTES : on ne remplace QUE ce qui a (re)chargé avec
+        // succès — les paramètres avant l'agrégation (référence à jour).
+        if (settings != null) _settings = settings;
+        if (sanctions != null) {
+          _rows = _aggregate(sanctions, _settings.conductReference);
+        }
         _loading = false;
-        _failed = false;
+        _failed = sanctions == null || settings == null;
       });
-      ok = true;
     } catch (_) {
-      // Les données déjà chargées restent affichées — jamais d'écran vide.
-      if (mounted) setState(() => _loading = false);
+      // Résolution d'année / préparation en échec — données conservées.
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _failed = _rows.isEmpty;
+        });
+      }
     } finally {
       _inFlight = false;
       if (forceNetwork) ApiClient.bypassCache = false;
-      if (mounted && !ok && !_loading) {
-        setState(() => _failed = _rows.isEmpty);
-      }
     }
   }
 
-  /// Agrégation par élève — même algorithme que le web (ConductTab).
+  /// Exécute un fetch strict en neutralisant l'exception — null = échec
+  /// (l'appelant ne remplace ses données que si le résultat est non null).
+  Future<T?> _guard<T>(Future<T> future) async {
+    try {
+      return await future;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Agrégation par élève — même algorithme que le web (ConductTab,
+  /// DisciplineWorkspace.tsx : sanctions ACTIVES uniquement,
+  /// conductFinal = max(0, référence − points déduits)). Le filtre
+  /// [DiscSanction.isActive] est insensible à la casse (normalisation
+  /// 'ACTIVE'/'active' à la désérialisation).
   List<DiscConductRow> _aggregate(List<DiscSanction> sanctions, int reference) {
     final Map<String, DiscConductRow> map = <String, DiscConductRow>{};
     for (final DiscSanction s in sanctions) {

@@ -106,15 +106,16 @@ class _StudentsMovementsTabState extends ConsumerState<StudentsMovementsTab> {
   // ── PDF Abandons (classe / global) — même protocole que le web ──
 
   /// ⭐ 2026-12-12 (indépendance Vercel) — téléchargement AUTHENTIFIÉ via
-  /// l'ApiClient (API Railway directe) + partage système, au lieu d'un lien
-  /// Vercel copiable exigeant la session web.
+  /// l'ApiClient (API Railway directe) + enregistrement dans Téléchargements
+  /// publics (ExportService.downloadAndShare → saveToDownloads), au lieu d'un
+  /// lien Vercel copiable exigeant la session web.
   Future<void> _downloadAbandonsPdf(
       String title, String path, String fallbackName, String yearId,
       {String? code}) async {
     await ExportService.runWithLoader(
       context,
       'Génération du PDF…',
-      'Document partagé.',
+      'Enregistré dans Téléchargements.',
       () => ExportService.downloadAndShare(
         context,
         ref,
@@ -355,6 +356,21 @@ class _StudentsMovementsTabState extends ConsumerState<StudentsMovementsTab> {
     final StudentPage? page = st.studentsPage;
     final StudentsController ctrl = ref.read(studentsModuleProvider.notifier);
     final String currentYear = st.studentsYearId;
+    // ⭐ 2026-12-12 (retour promoteur) — tri client alphabétique : nom puis
+    //    prénom (insensible à la casse), sur les champs BRUTS lastName /
+    //    firstName (l'affichage transforme en NOM MAJUSCULE — on ne trie pas
+    //    sur le libellé formaté). Copie : l'état du contrôleur reste inchangé.
+    final List<StudentListItem> sortedStudents =
+        List<StudentListItem>.from(page?.data ?? const <StudentListItem>[])
+          ..sort((StudentListItem a, StudentListItem b) {
+            final int cmp = a.lastName
+                .toLowerCase()
+                .compareTo(b.lastName.toLowerCase());
+            if (cmp != 0) return cmp;
+            return a.firstName
+                .toLowerCase()
+                .compareTo(b.firstName.toLowerCase());
+          });
 
     final int transferred =
         (s?.byStatus ?? const <StatusCount>[])
@@ -596,7 +612,7 @@ class _StudentsMovementsTabState extends ConsumerState<StudentsMovementsTab> {
               HelmColumn('Actions'),
             ],
             rows: <HelmRowData>[
-              for (final StudentListItem student in page?.data ?? const <StudentListItem>[])
+              for (final StudentListItem student in sortedStudents)
                 HelmRowData(
                   onTap: student.status == 'ACTIVE' && student.isActive
                       ? () => _openAction(student, 'withdraw')

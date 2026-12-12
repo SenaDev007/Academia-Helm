@@ -239,10 +239,18 @@ class HelmColumn {
 }
 
 class HelmRowData {
-  const HelmRowData({required this.cells, this.onTap});
+  const HelmRowData(
+      {required this.cells, this.onTap, this.showCheckbox = true});
   /// Un widget par colonne (même ordre que `columns`).
   final List<Widget> cells;
   final VoidCallback? onTap;
+
+  /// ⭐ 2026-12-12 (retour promoteur) — quand la ligne dessine déjà SA propre
+  ///    case à cocher manuelle (ex. colonne « Sélect. »), mettre false ici :
+  ///    la ligne n'utilise plus `onSelectChanged` (qui fait rendre un checkbox
+  ///    natif par DataTable → DEUX colonnes de checkboxes à l'écran), le tap
+  ///    est délégué aux DataCell.onTap.
+  final bool showCheckbox;
 }
 
 class WebTable extends StatelessWidget {
@@ -317,11 +325,19 @@ class WebTable extends StatelessWidget {
               ),
               columns: dataColumns,
               rows: rows.map((HelmRowData r) {
+                // ⭐ Ligne avec case à cocher MANUELLE (showCheckbox: false) :
+                //    pas de `onSelectChanged` (sinon DataTable ajoute SA
+                //    propre colonne checkbox) — le tap passe aux DataCell.
+                final bool useCellTap = r.onTap != null && !r.showCheckbox;
                 return DataRow(
-                  onSelectChanged:
-                      r.onTap == null ? null : (bool? _) => r.onTap!(),
+                  onSelectChanged: useCellTap
+                      ? null
+                      : (r.onTap == null ? null : (bool? _) => r.onTap!()),
                   cells: r.cells
-                      .map((Widget cell) => DataCell(cell))
+                      .map((Widget cell) => DataCell(
+                            cell,
+                            onTap: useCellTap ? r.onTap : null,
+                          ))
                       .toList(),
                 );
               }).toList(),

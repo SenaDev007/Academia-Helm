@@ -225,6 +225,12 @@ class _ParentShellState extends ConsumerState<ParentShell> {
     final String? year = (yearState.yearName?.isNotEmpty ?? false)
         ? yearState.yearName
         : auth.tenant?.academicYearName;
+    // ⭐ 2026-12-13 (retour promoteur) — UN SEUL logo dans l'app : celui de
+    //    l'école de l'enfant (identité par niveau, sinon branding tenant ou
+    //    endpoint public /tenants/:id/logo).
+    final String? logoUrl = ref.watch(effectiveSchoolIdentityProvider).logoUrl ??
+        ref.watch(tenantBrandingProvider)?.logoUrl;
+    final String? tenantId = auth.tenant?.id;
     final double topInset = MediaQuery.of(context).padding.top;
     final _ParentModule selected = _kModules[_index];
 
@@ -248,7 +254,7 @@ class _ParentShellState extends ConsumerState<ParentShell> {
         value: SystemUiOverlayStyle.light.copyWith(
           statusBarColor: Colors.transparent,
         ),
-        child: _buildDrawer(schoolName, auth),
+        child: _buildDrawer(schoolName, auth, logoUrl, tenantId),
       ),
       appBar: PreferredSize(
         preferredSize: Size.fromHeight(64 + topInset),
@@ -270,7 +276,14 @@ class _ParentShellState extends ConsumerState<ParentShell> {
                   icon: const Icon(Icons.menu, size: 22),
                   color: Colors.white,
                 ),
-                const HelmLogo(size: 34),
+                // ⭐ 2026-12-13 — logo de l'école uniquement (plus d'écusson
+                //    Academia Helm au sein de l'app).
+                SchoolLogoAvatar(
+                  logoUrl: logoUrl,
+                  tenantId: tenantId,
+                  size: 34,
+                  radius: 10,
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -442,7 +455,8 @@ class _ParentShellState extends ConsumerState<ParentShell> {
     }
   }
 
-  Widget _buildDrawer(String schoolName, AuthState auth) {
+  Widget _buildDrawer(
+      String schoolName, AuthState auth, String? logoUrl, String? tenantId) {
     final String parentName = auth.user?.fullName ?? 'Parent';
     return Drawer(
       backgroundColor: Colors.white,
@@ -466,7 +480,13 @@ class _ParentShellState extends ConsumerState<ParentShell> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  const HelmLogo(size: 40),
+                  // ⭐ 2026-12-13 — logo de l'école uniquement (drawer).
+                  SchoolLogoAvatar(
+                    logoUrl: logoUrl,
+                    tenantId: tenantId,
+                    size: 40,
+                    radius: 12,
+                  ),
                   const SizedBox(height: 12),
                   Text(
                     schoolName,

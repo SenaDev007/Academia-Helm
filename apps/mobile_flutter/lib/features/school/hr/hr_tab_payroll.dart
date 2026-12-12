@@ -708,7 +708,7 @@ class _PeriodDetailSheetState extends ConsumerState<_PeriodDetailSheet> {
     await ExportService.runWithLoader(
       context,
       'Génération du PDF…',
-      'Bulletin de paie partagé.',
+      'Bulletin de paie enregistré dans Téléchargements.',
       () => ExportService.downloadAndShare(
         context,
         ref,
@@ -813,7 +813,7 @@ class _PeriodDetailSheetState extends ConsumerState<_PeriodDetailSheet> {
     await ExportService.runWithLoader(
       context,
       'Génération du fichier Excel…',
-      'Export Excel partagé.',
+      'Export Excel enregistré dans Téléchargements.',
       () => ExportService.downloadAndShare(
         context,
         ref,
@@ -1241,19 +1241,17 @@ class _DocumentsRegisterSheetState extends ConsumerState<_DocumentsRegisterSheet
     await ExportService.runWithLoader(
       context,
       'Téléchargement du PDF…',
-      'Document partagé — intégrité SHA-256 vérifiée.',
+      'Document enregistré dans Téléchargements — intégrité SHA-256 vérifiée.',
       () async {
         final Uint8List? bytes =
             await widget.api.downloadDocumentBytes(widget.tenantId, doc.id);
         if (bytes == null) return false;
         final String typeLabel = doc.isEtatPaiement ? 'État de paiement' : 'Fiche de paie';
-        return ExportService.shareBytes(
+        return ExportService.saveToDownloads(
           bytes: bytes,
           fileName:
               '$typeLabel-${(doc.staffName ?? 'personnel').replaceAll(' ', '_')}-${doc.periodLabel ?? ''}.pdf'
                   .replaceAll(' ', '_'),
-          text: '$typeLabel ${doc.staffName ?? ''} — ${doc.periodLabel ?? ''} '
-              '(n° ${doc.documentNumber}, scellé SHA-256)',
         );
       },
     );

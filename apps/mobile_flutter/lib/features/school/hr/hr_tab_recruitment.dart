@@ -690,11 +690,13 @@ class _HrRecruitmentTabState extends ConsumerState<HrRecruitmentTab> {
         hrToast(context, 'Document introuvable ou vide.', error: true);
         return;
       }
-      await ExportService.shareBytes(
+      await ExportService.saveToDownloads(
         bytes: bytes,
         fileName: doc.fileName ?? 'document-candidat.pdf',
-        text: 'Document candidat — ${c.fullName}',
       );
+      if (mounted) {
+        hrToast(context, 'Document enregistré dans Téléchargements.');
+      }
     } on ApiException catch (e) {
       _fail(e);
     } catch (e) {

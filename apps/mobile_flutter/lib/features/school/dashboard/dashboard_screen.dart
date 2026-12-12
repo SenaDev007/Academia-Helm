@@ -2869,16 +2869,20 @@ class _HrSection extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 10),
-              GridView.count(
-                crossAxisCount: 2,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                mainAxisSpacing: 8,
-                crossAxisSpacing: 8,
-                childAspectRatio: 2.4,
+              // ⭐ 2026-12-13 (retour promoteur : « les cartes Maternelle,
+              //    Secondaire… chevauchent une carte ») — la GridView à
+              //    childAspectRatio fixe (2.4) écrasait les tuiles sur les
+              //    petits écrans : le texte « X% des enseignants » passait
+              //    sur 2 lignes et DÉBORDAIT sur la tuile voisine. Wrap à
+              //    hauteur intrinsèque : plus aucun chevauchement possible,
+              //    quelle que soit la taille de l'écran.
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
                 children: d.teachersByLevel
                     .map(
                       (TeachersByLevel lvl) => Container(
+                        width: 154,
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
                           color: _Tw.slate50,
@@ -2886,6 +2890,7 @@ class _HrSection extends StatelessWidget {
                           border: Border.all(color: _Tw.slate200),
                         ),
                         child: Column(
+                          mainAxisSize: MainAxisSize.min,
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: <Widget>[
                             Text(
@@ -2911,6 +2916,8 @@ class _HrSection extends StatelessWidget {
                               d.teachersCount > 0
                                   ? '${((lvl.count / d.teachersCount) * 100).round()}% des enseignants'
                                   : '—',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontSize: 8,
                                 color: _Tw.slate400,

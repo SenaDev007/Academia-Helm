@@ -23,10 +23,18 @@ class PedagogyPlanningView extends ConsumerStatefulWidget {
     required this.api,
     required this.profile,
     required this.reload,
+    this.isDirector = false,
   });
 
   final PedagogyApi2 api;
-  final PedaProfileFull profile;
+  // ⭐ 2026-12-13 — profil NULLABLE : un promoteur / directeur global ouvre
+  //    la planification sans profil enseignant (isDirector, parité web
+  //    PedagogicalSpaceWorkspace isDirector={hasGlobalAccess}).
+  final PedaProfileFull? profile;
+
+  /// Vue direction (accès global) : le sélecteur propose TOUTES les
+  /// classes Maternelle → CM2 quand le backend n'en renvoie aucune.
+  final bool isDirector;
   final VoidCallback reload;
 
   @override
@@ -52,6 +60,18 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
   ///    officielles (/pedagogy/teacher-class-assignments) fournissent la
   ///    correspondance classId → code académique.
   final Map<String, String> _officialCodeByClassId = <String, String>{};
+
+  // ⭐ Parité web (:226-234) — classes proposées à la direction (accès
+  // global sans profil enseignant) : Maternelle + CI à CM2.
+  static const List<(String, String)> _directorClassLevels = <(String, String)>[
+    ('MATERNELLE_GRANDS', 'Maternelle'),
+    ('CI', 'CI'),
+    ('CP', 'CP'),
+    ('CE1', 'CE1'),
+    ('CE2', 'CE2'),
+    ('CM1', 'CM1'),
+    ('CM2', 'CM2'),
+  ];
 
   static const List<String> _schoolMonths = <String>[
     'Septembre', 'Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février',
@@ -100,10 +120,18 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
     _load();
   }
 
-  bool get _isMaternelle =>
-      '${widget.profile.schoolLevelCode ?? ''} ${widget.profile.schoolLevelName ?? ''}'
-          .toUpperCase()
-          .contains('MATERN');
+  // teacherId effectif : profil enseignant si lié, sinon id USER (le
+  // backend resolveTeacherFilter bascule en mode « all » pour les rôles
+  // globaux — mode direction, miroir web).
+  String? get _effectiveTeacherId =>
+      widget.profile?.teacherId ?? pedaUserId(ref);
+
+  bool get _isMaternelle {
+    final String code = widget.profile != null
+        ? '${widget.profile!.schoolLevelCode ?? ''} ${widget.profile!.schoolLevelName ?? ''}'
+        : _classLevel;
+    return code.toUpperCase().contains('MATERN');
+  }
 
   List<(String, List<String>)> get _rows =>
       _isMaternelle ? _matRows : _standardRows;
@@ -115,7 +143,7 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
     try {
       final String? yearId = pedaAcademicYearId(ref);
       // ⭐ Parité web : teacherId du PROFIL prioritaire (User.id ≠ Teacher.id).
-      final String? userId = widget.profile.teacherId ?? pedaUserId(ref);
+      final String? userId = _effectiveTeacherId;
       if (yearId == null || userId == null) {
         setState(() => _loading = false);
         return;
@@ -166,9 +194,24 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
         // suffit dans la grande majorité des cas (CI A → CI).
       }
       if (!mounted) return;
+      // ⭐ Vue direction (accès global) : le backend renvoie TOUTES les
+      //    classes (resolveTeacherFilter mode « all »). S'il n'en renvoie
+      //    quand même aucune, la liste Maternelle → CM2 du web est proposée.
+      List<PedaMyClass> resolved = classes;
+      if (resolved.isEmpty && widget.isDirector) {
+        resolved = <PedaMyClass>[
+          for (final (String key, String label) in _directorClassLevels)
+            PedaMyClass(
+              id: key,
+              classId: key,
+              className: label,
+              schoolLevelName: key,
+            ),
+        ];
+      }
       setState(() {
-        _classes = classes;
-        _classId ??= classes.isNotEmpty ? classes.first.classId : null;
+        _classes = resolved;
+        _classId ??= resolved.isNotEmpty ? resolved.first.classId : null;
         _officialCodeByClassId
           ..clear()
           ..addAll(official);
@@ -209,7 +252,7 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
     final String? yearId = pedaAcademicYearId(ref);
     if (_classLevel.isEmpty || yearId == null) return;
     final Map<String, dynamic>? res = await widget.api.monthlyPlan(
-        yearId, _classLevel, _month, widget.profile.teacherId);
+        yearId, _classLevel, _month, _effectiveTeacherId);
     if (!mounted) return;
     setState(() {
       _plan = res != null ? PedaMonthlyPlan.fromJson(res) : const PedaMonthlyPlan();
@@ -677,7 +720,7 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
         'academicYearId': yearId,
         'classLevel': _classLevel,
         'month': _monthNumber,
-        'teacherId': widget.profile.teacherId,
+        'teacherId': widget.profile?.teacherId ?? pedaUserId(ref),
         'cells': <Map<String, dynamic>>[
           for (final MapEntry<String, String> e in _cellContent.entries)
             if (e.value.trim().isNotEmpty) ...<Map<String, dynamic>>[
@@ -751,7 +794,7 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
                         yearId: yearId,
                         classLevel: _classLevel,
                         month: _monthNumber.toString(),
-                        teacherId: widget.profile.teacherId,
+                        teacherId: widget.profile?.teacherId ?? pedaUserId(ref),
                       );
                       if (mounted) pedaToast(context, 'Planification soumise au directeur');
                       if (ctx.mounted) Navigator.of(ctx).pop();
@@ -776,7 +819,7 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
       'academicYearId': yearId,
       'classLevel': _classLevel,
       'month': _monthNumber,
-      'teacherId': widget.profile.teacherId,
+      'teacherId': widget.profile?.teacherId ?? pedaUserId(ref),
       'cells': <Map<String, dynamic>>[
         for (final MapEntry<String, String> e in _cellContent.entries)
           if (e.value.trim().isNotEmpty)
@@ -800,7 +843,7 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
       'Planification ${_classLevel} — $_month',
       '/pedagogy/monthly-plans/export-pdf'
           '?academicYearId=$yearId&classLevel=$_classLevel&month=$_monthNumber'
-          '&teacherId=${widget.profile.teacherId ?? ''}',
+          '&teacherId=${widget.profile?.teacherId ?? pedaUserId(ref) ?? ''}',
     );
   }
 }

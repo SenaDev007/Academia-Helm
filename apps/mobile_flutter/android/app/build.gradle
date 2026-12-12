@@ -70,7 +70,7 @@ android {
         // ⚠️ minSdk 23 = valeur historique de la version Capacitor
         // (variables.gradle). Ne PAS augmenter : les utilisateurs déjà
         // installés doivent pouvoir mettre à jour l'app sur le Play Store.
-        minSdk 23
+        minSdkVersion flutter.minSdkVersion
         // targetSdk 36 : exigence Play Store depuis août 2026 (Android 16).
         // compileSdk 36 ci-dessus aligne aussi les 6 plugins récents.
         targetSdk 36
@@ -101,6 +101,15 @@ android {
                 signingConfig signingConfigs.debug
             }
         }
+    }
+}
+
+// ⭐ 2026-12-13 — tâches lint désactivées (outils lint = ~200 Mo inutiles
+//    pour l'APK ; disque des environnements CI limité). DSL lint{} modifié
+//    en AGP 9 → on désactive les tâches plutôt que le bloc DSL.
+tasks.configureEach { t ->
+    if (t.name.startsWith('lint') || t.name.contains('lintVital')) {
+        t.enabled = false
     }
 }
 

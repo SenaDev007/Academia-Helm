@@ -904,7 +904,7 @@ class _FinanceAuditTabState extends ConsumerState<FinanceAuditTab> {
   Future<void> _exportAuditExcel() async {
     setState(() => _exportingExcel = true);
     await ExportService.runWithLoader(
-        context, 'Génération du rapport Excel…', 'Fichier partagé.',
+        context, 'Génération du rapport Excel…', 'Enregistré dans Téléchargements.',
         () async {
       final String yearId = _yearId ?? '';
       // ⭐ 2026-12-12 — les 4 jeux de données en PARALLÈLE.
@@ -1013,7 +1013,7 @@ class _FinanceAuditTabState extends ConsumerState<FinanceAuditTab> {
   Future<void> _exportAuditPdf() async {
     setState(() => _exportingPdf = true);
     await ExportService.runWithLoader(
-        context, 'Génération du PDF…', 'Fichier partagé.', () async {
+        context, 'Génération du PDF…', 'Enregistré dans Téléchargements.', () async {
       final String yearId = _yearId ?? '';
       // ⭐ 2026-12-12 — les 4 jeux de données en PARALLÈLE.
       final (List<FinanceAuditAnomaly>? anomalies,

@@ -395,6 +395,9 @@ class PedaAnnualPlan {
   final int trimester;
   final String? week;
   final String? domain;
+  // ⭐ 2026-12-12 — parité web (maternelle : cellule = domain + subDomain +
+  //    month + week) : sous-domaine « période d'activité » du seed officiel.
+  final String? subDomain;
   final String? theme;
   final String? content;
   final bool isCustom;
@@ -406,6 +409,7 @@ class PedaAnnualPlan {
     required this.trimester,
     this.week,
     this.domain,
+    this.subDomain,
     this.theme,
     this.content,
     this.isCustom = false,
@@ -419,6 +423,7 @@ class PedaAnnualPlan {
         trimester: _i(json['trimester']),
         week: _s(json['week'] ?? json['weekNumber']?.toString()),
         domain: _s(json['domain']),
+        subDomain: _s(json['subDomain']),
         theme: _s(json['theme'] ?? json['themeTitle']),
         content: _s(json['content'] ?? json['description']),
         isCustom: json['isCustom'] == true,

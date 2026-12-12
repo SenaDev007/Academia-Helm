@@ -1359,4 +1359,319 @@ class ExamsRepository {
     });
     return out;
   }
+
+  // ⭐ 2026-12-13 (EXAMS-B) — Saisie des notes MULTI-MATIÈRES + registre web.
+  /// ⭐ 2026-12-13 (EXAMS-B) — Grilles de notes BRUTES pour N évaluations en
+  /// un appel batché (GET /institutional-exams/grades/evaluations?ids=a,b,c,
+  /// chunké par 40 — même endpoint que gradesBatch). Contrairement à
+  /// gradesBatch, les lignes restent des Maps BRUTES : le service renvoie
+  /// score, cm, cp, qualitativeCode, isAbsent, absenceType, comment, gender —
+  /// indispensables aux variantes par niveau (primaire CM/CP, maternelle
+  /// TS/S/PS, broadsheet EN). null = échec API (erreur explicite côté UI).
+  Future<Map<String, List<Map<String, dynamic>>>?> gradingSheetsRaw(
+      List<String> evaluationIds) async {
+    final List<String> ids = evaluationIds
+        .toSet()
+        .where((String e) => e.isNotEmpty)
+        .toList();
+    if (ids.isEmpty) return const <String, List<Map<String, dynamic>>>{};
+    final Map<String, List<Map<String, dynamic>>> out =
+        <String, List<Map<String, dynamic>>>{};
+    for (int i = 0; i < ids.length; i += 40) {
+      final List<String> chunk =
+          ids.sublist(i, i + 40 > ids.length ? ids.length : i + 40);
+      final dynamic data = await _getRaw('/institutional-exams/grades/evaluations',
+          query: <String, dynamic>{'ids': chunk.join(',')});
+      if (data is Map<String, dynamic>) {
+        data.forEach((String key, dynamic value) {
+          out[key] = _asMapList(value);
+        });
+      } else {
+        return null; // chunk en échec → échec global (pas de fiche partielle)
+      }
+    }
+    return out;
+  }
+
+  // ⭐ 2026-12-13 (EXAMS-B) — Head Teacher's Report (page 2 du broadsheet EN).
+  /// ⭐ 2026-12-13 (EXAMS-B) — Lecture des commentaires par matière :
+  /// GET /institutional-exams/evaluations/broadsheet-remarks
+  /// ?classId=&periodId=&evaluationTypeId= → { remarks: { subjectId: texte } }.
+  Future<Map<String, dynamic>?> broadsheetRemarks(
+    String classId,
+    String periodId,
+    String evaluationTypeId,
+  ) async {
+    final dynamic data = await _getRaw(
+        '/institutional-exams/evaluations/broadsheet-remarks',
+        query: <String, dynamic>{
+          'classId': classId,
+          'periodId': periodId,
+          'evaluationTypeId': evaluationTypeId,
+        });
+    if (data is Map<String, dynamic>) {
+      return data['remarks'] is Map<String, dynamic>
+          ? data['remarks'] as Map<String, dynamic>
+          : const <String, dynamic>{};
+    }
+    return null;
+  }
+
+  // ⭐ 2026-12-13 (EXAMS-B) — Sauvegarde des commentaires par matière.
+  /// ⭐ 2026-12-13 (EXAMS-B) — PATCH /institutional-exams/evaluations/
+  /// broadsheet-remarks avec le corps { classId, periodId, evaluationTypeId,
+  /// remarks } (upsert d'une ligne par classe × période × type — même
+  /// endpoint que la page 2 du broadsheet web).
+  Future<bool> saveBroadsheetRemarks(
+    String classId,
+    String periodId,
+    String evaluationTypeId,
+    Map<String, dynamic> remarks,
+  ) async {
+    try {
+      await _dio.patch<dynamic>(
+        '/institutional-exams/evaluations/broadsheet-remarks',
+        data: <String, dynamic>{
+          'classId': classId,
+          'periodId': periodId,
+          'evaluationTypeId': evaluationTypeId,
+          'remarks': remarks,
+        },
+      ).timeout(const Duration(seconds: 30));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ⭐ 2026-12-13 (EXAMS-C) — VALIDATION : action détaillée (message EXACT).
+  /// ⭐ 2026-12-13 (EXAMS-C) — Valider une évaluation en renvoyant le message
+  /// d'erreur EXACT du backend (null = succès) — miroir handleApproveAll web
+  /// (PATCH /institutional-exams/evaluations/:id/validate). Le lot « Approuver
+  /// tout » de la fiche de validation collecte ces messages et les affiche
+  /// (fin des échecs silencieux 403 périmètre / 400 statut / réseau —
+  /// hotfix web 2026-11-18 répliqué sur mobile).
+  Future<String?> validateEvaluationDetailed(String id) async {
+    try {
+      await _dio
+          .patch<dynamic>('/institutional-exams/evaluations/$id/validate')
+          .timeout(const Duration(seconds: 30));
+      return null;
+    } on DioException catch (e) {
+      return _unlockErrorMessage(e,
+          fallback: 'Validation impossible — vérifiez la connexion puis réessayez.');
+    } catch (_) {
+      return 'Validation impossible — vérifiez la connexion puis réessayez.';
+    }
+  }
+
+  // ⭐ 2026-12-13 (EXAMS-C) — VALIDATION : renvoi détaillé (message EXACT).
+  /// ⭐ 2026-12-13 (EXAMS-C) — Renvoyer (annuler) une évaluation avec motif en
+  /// renvoyant le message d'erreur EXACT du backend (null = succès) — miroir
+  /// handleRejectAll web (POST /institutional-exams/evaluations/:id/cancel
+  /// { reason }). Utilisé par « Rejeter tout » et par l'action secondaire
+  /// « Renvoyer » de la fiche de validation.
+  Future<String?> cancelEvaluationDetailed(String id, String reason) async {
+    try {
+      await _dio
+          .post<dynamic>('/institutional-exams/evaluations/$id/cancel',
+              data: <String, dynamic>{'reason': reason})
+          .timeout(const Duration(seconds: 30));
+      return null;
+    } on DioException catch (e) {
+      return _unlockErrorMessage(e,
+          fallback: 'Renvoi impossible — vérifiez la connexion puis réessayez.');
+    } catch (_) {
+      return 'Renvoi impossible — vérifiez la connexion puis réessayez.';
+    }
+  }
+
+  // ⭐ 2026-12-13 (EXAMS-A) — Variante STRICTE de `evaluations` : renvoie
+  // null en cas d'échec réseau/serveur (liste vide réelle = [] non null).
+  // `evaluations` avale toute erreur (_getRaw → null → []) : le tableau de
+  // bord ne pouvait pas distinguer « aucune évaluation » d'un échec et
+  // affichait des KPI à zéro sans bannière. Mêmes filtres scopés que le web
+  // (getEvaluations : schoolLevelId + language).
+  Future<List<ExamEvaluation>?> evaluationsStrict(
+    String year, {
+    String? classId,
+    String? periodId,
+    String? status,
+    String? evaluationTypeId,
+    String? schoolLevelId,
+    String? language,
+  }) async {
+    try {
+      final Response<dynamic> res = await _dio.get<dynamic>(
+        '/institutional-exams/evaluations',
+        queryParameters: _clean(<String, dynamic>{
+          'academicYearId': year,
+          'classId': classId,
+          'periodId': periodId,
+          'status': status,
+          'evaluationTypeId': evaluationTypeId,
+          'schoolLevelId': schoolLevelId,
+          'language': language,
+        }),
+      ).timeout(const Duration(seconds: 30));
+      final List<Map<String, dynamic>> rows = _asMapList(res.data);
+      return rows.map(ExamEvaluation.fromJson).toList();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ⭐ 2026-12-13 (EXAMS-A) — Types d'évaluation SCOPÉS (miroir web
+  // academicSettingsService.getActive) : le modal web ne liste PAS tous les
+  // types de l'école, il lit le paramétrage ACTIF filtré par niveau + piste
+  // (GET /exams/settings/active?schoolYearId=…&levelCode=…&language=… →
+  // config.assessmentTypes) et retombe sur les types anglophones par défaut
+  // (First CA /20, Second CA /20, Examination /60) si la piste EN n'a aucune
+  // configuration. id = CODE (comme le web — le backend accepte le code).
+  // Retour null = échec API (l'appelant retombe sur evaluationTypes()).
+  Future<List<ExamEvaluationType>?> evaluationTypesScoped(
+    String year, {
+    String? levelCode,
+    String? language,
+  }) async {
+    try {
+      final Response<dynamic> res = await _dio.get<dynamic>(
+        '/exams/settings/active',
+        queryParameters: _clean(<String, dynamic>{
+          'schoolYearId': year,
+          'levelCode': levelCode,
+          'language': language,
+        }),
+      ).timeout(const Duration(seconds: 30));
+      final dynamic data = res.data;
+      if (data is! Map<String, dynamic>) return null;
+      final Map<String, dynamic> config = data['config'] is Map<String, dynamic>
+          ? data['config'] as Map<String, dynamic>
+          : const <String, dynamic>{};
+      final bool isEN = (language ?? '').toUpperCase() == 'EN';
+      final num fallbackMax = isEN ? 20 : _n(config['scoreMax'] ?? 20);
+      final List<dynamic> rawTypes =
+          (config['assessmentTypes'] as List<dynamic>?) ?? const <dynamic>[];
+      final List<ExamEvaluationType> types = <ExamEvaluationType>[];
+      for (final dynamic t in rawTypes) {
+        if (t is! Map) continue;
+        final String code = '${t['code'] ?? ''}'.trim();
+        if (code.isEmpty) continue;
+        types.add(ExamEvaluationType(
+          id: code, // ⭐ le CODE comme identifiant (miroir web)
+          name: '${t['label'] ?? t['name'] ?? code}',
+          code: code,
+          // Piste EN : barème PAR CODE (First CA 20 / Second CA 20 / Exam 60).
+          defaultMaxScore: _enMaxByCode(code) ?? fallbackMax,
+          defaultCoefficient: t['includedInAverage'] == false ? 0 : 1,
+        ));
+      }
+      // Repli piste anglophone sans configuration (miroir EN_EVALUATION_TYPES
+      // web — exam-anglophone-config.ts : FCA/SCA/EXAM, coef 1).
+      if (isEN && types.isEmpty) {
+        return const <ExamEvaluationType>[
+          ExamEvaluationType(
+              id: 'FCA', name: 'First CA', code: 'FCA',
+              defaultMaxScore: 20, defaultCoefficient: 1),
+          ExamEvaluationType(
+              id: 'SCA', name: 'Second CA', code: 'SCA',
+              defaultMaxScore: 20, defaultCoefficient: 1),
+          ExamEvaluationType(
+              id: 'EXAM', name: 'Examination', code: 'EXAM',
+              defaultMaxScore: 60, defaultCoefficient: 1),
+        ];
+      }
+      return types;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Barème par code de la piste EN (miroir enMaxByCode web) — null sinon.
+  static num? _enMaxByCode(String code) {
+    switch (code.toUpperCase()) {
+      case 'EXAM':
+      case 'EXAMINATION':
+        return 60;
+      case 'FIRST_CA':
+      case 'SECOND_CA':
+      case 'FCA':
+      case 'SCA':
+        return 20;
+      default:
+        return null;
+    }
+  }
+
+  // ⭐ 2026-12-13 (EXAMS-A) — Création BULK (miroir web createBulkEvaluations)
+  // POST /institutional-exams/evaluations/bulk — une évaluation par
+  // classe × matière (subjectsByClass = matières PROPRES à chaque classe,
+  // Pédagogie > Matières & Programmes), pour chaque type coché. Le backend
+  // résout l'année via le header (@AcademicYearId), comme pour le web.
+  // Retour : (succès, nombre créé, message d'erreur éventuel).
+  Future<(bool, int, String?)> createBulkEvaluations(
+      Map<String, dynamic> body) async {
+    try {
+      final Response<dynamic> res = await _dio
+          .post<dynamic>('/institutional-exams/evaluations/bulk', data: body)
+          .timeout(const Duration(seconds: 60));
+      final dynamic d = res.data;
+      final int created = d is Map<String, dynamic>
+          ? ((d['created'] ?? d['count'] ?? 0) as num?)?.toInt() ?? 0
+          : 0;
+      return (true, created, null);
+    } on DioException catch (e) {
+      return (
+        false,
+        0,
+        _unlockErrorMessage(e,
+            fallback: 'Création impossible — vérifiez la connexion puis réessayez.'),
+      );
+    } catch (_) {
+      return (
+        false,
+        0,
+        'Création impossible — vérifiez la connexion puis réessayez.',
+      );
+    }
+  }
+
+  // ⭐ 2026-12-13 (EXAMS-A) — Modification d'une évaluation (miroir web
+  // updateEvaluation) : PATCH /institutional-exams/evaluations/:id —
+  // métadonnées uniquement (titre, période, type, dates, barème,
+  // coefficient) : notes et statut préservés ; VALIDATED/LOCKED ignorées
+  // côté appelant. Retour : message d'erreur éventuel (null = succès).
+  Future<String?> updateEvaluation(String id, Map<String, dynamic> body) async {
+    try {
+      await _dio
+          .patch<dynamic>('/institutional-exams/evaluations/$id', data: body)
+          .timeout(const Duration(seconds: 30));
+      return null;
+    } on DioException catch (e) {
+      return _unlockErrorMessage(e,
+          fallback: 'Modification impossible — vérifiez la connexion puis réessayez.');
+    } catch (_) {
+      return 'Modification impossible — vérifiez la connexion puis réessayez.';
+    }
+  }
+
+  // ⭐ 2026-12-13 (EXAMS-A) — Suppression DÉFINITIVE d'une évaluation
+  // (miroir web deleteEvaluation) : DELETE /institutional-exams/evaluations/
+  // :id — remove() côté serveur : notes + lot de validation + déblocages
+  // supprimés, AUCUN résidu CANCELLED. Les VALIDATED portant des notes sont
+  // annulées puis supprimées par l'API (« annuler d'abord » automatisé) ;
+  // seul LOCKED (délibération) reste protégé. Retour : message (null = succès).
+  Future<String?> deleteEvaluation(String id) async {
+    try {
+      await _dio
+          .delete<dynamic>('/institutional-exams/evaluations/$id')
+          .timeout(const Duration(seconds: 30));
+      return null;
+    } on DioException catch (e) {
+      return _unlockErrorMessage(e,
+          fallback: 'Suppression impossible — vérifiez la connexion puis réessayez.');
+    } catch (_) {
+      return 'Suppression impossible — vérifiez la connexion puis réessayez.';
+    }
+  }
 }

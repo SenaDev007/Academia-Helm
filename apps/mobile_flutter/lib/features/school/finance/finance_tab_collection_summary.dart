@@ -646,7 +646,7 @@ class _FinanceCollectionSummaryTabState
       return;
     }
     await ExportService.runWithLoader(
-        context, 'Génération du classeur Excel…', 'Fichier partagé.',
+        context, 'Génération du classeur Excel…', 'Enregistré dans Téléchargements.',
         () async {
       final List<String> trancheLabels = (_data?.installments ??
               const <_Installment>[])
@@ -712,7 +712,7 @@ class _FinanceCollectionSummaryTabState
       return;
     }
     await ExportService.runWithLoader(
-        context, 'Génération du PDF…', 'Fichier partagé.', () async {
+        context, 'Génération du PDF…', 'Enregistré dans Téléchargements.', () async {
       final List<String> trancheLabels = (_data?.installments ??
               const <_Installment>[])
           .map((_Installment i) => i.label)
@@ -1111,6 +1111,7 @@ class _FinanceCollectionSummaryTabState
   // Sous-onglet « Bilan des encaissements » (détail élève)
   // ═════════════════════════════════════════════════════════════════════════
   Widget _buildDetail() {
+    final List<_SummaryStudent> students = _filteredStudents;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -1143,7 +1144,12 @@ class _FinanceCollectionSummaryTabState
           // Totaux de synthèse globaux (toutes classes) — 2 lignes web.
           _synthesisLines(),
           const SizedBox(height: 10),
-          ..._filteredStudents.map(_studentCard),
+          // ⭐ 2026-12-14 — 10 px entre cartes : les fiches élèves étaient
+          //    collées (HelmCard sans marge).
+          for (int i = 0; i < students.length; i++) ...<Widget>[
+            if (i > 0) const SizedBox(height: 10),
+            _studentCard(students[i]),
+          ],
           _buildPagination(),
         ],
       ],
@@ -1638,8 +1644,14 @@ class _FinanceCollectionSummaryTabState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        for (final _SummaryRecap r in recap) _recapCard(r),
+        // ⭐ 2026-12-14 — 10 px entre cartes : les cartes récapitulatives
+        //    étaient collées (HelmCard sans marge).
+        for (int i = 0; i < recap.length; i++) ...<Widget>[
+          if (i > 0) const SizedBox(height: 10),
+          _recapCard(recap[i]),
+        ],
         // Ligne TOTAL (bandeau bleu du web).
+        const SizedBox(height: 10),
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -2911,11 +2923,17 @@ class _ImportBilanSheetState extends State<_ImportBilanSheet> {
       _snack('Modèle indisponible pour le moment.', error: true);
       return;
     }
-    await ExportService.shareBytes(
+    // ⭐ 2026-12-14 — « Télécharger » = ENREGISTRER (fichier réel dans
+    //    Téléchargements, comme le navigateur web).
+    final bool ok = await ExportService.saveToDownloads(
       bytes: bytes,
       fileName: 'modele_bilan_encaissements.xlsx',
-      text: 'Modèle d\u2019import du bilan des encaissements — Academia Helm',
     );
+    if (!mounted) return;
+    _snack(ok
+        ? 'Modèle enregistré dans Téléchargements.'
+        : 'Enregistrement impossible — vérifiez la mémoire du téléphone '
+            'puis réessayez.', error: !ok);
   }
 
   // Sélection du fichier (même pattern que l'import de personnalisation).

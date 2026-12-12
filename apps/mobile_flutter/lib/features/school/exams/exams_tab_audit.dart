@@ -101,7 +101,7 @@ class _ExamsAuditTabState extends ConsumerState<ExamsAuditTab> {
       return;
     }
     await ExportService.runWithLoader(
-        context, 'Génération du CSV…', 'Fichier partagé.', () async {
+        context, 'Génération du CSV…', 'Fichier enregistré dans Téléchargements.', () async {
       String esc(String v) {
         const String quote = '"';
         if (v.contains(';') || v.contains(quote) || v.contains('\n')) {

@@ -317,14 +317,13 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
                     icon: const Icon(Icons.menu, size: 22),
                     color: HelmPalette.navy900,
                   ),
-                  // ⭐ 2026-12-12 — HEADER (retour direction) : l'icône de
-                  //    l'APPLICATION (écusson Academia Helm) ET le logo de
-                  //    l'ÉCOLE s'affichent côte à côte. Le logo école est
-                  //    résolu via /tenants/:id/logo (tenantId passé) — plus
-                  //    d'icône générique quand la liste publique n'a pas de
-                  //    logoUrl.
-                  const HelmLogo(size: 30),
-                  const SizedBox(width: 8),
+                  // ⭐ 2026-12-13 (retour promoteur) — UN SEUL logo dans
+                  //    l'application : le logo de l'ÉCOLE tenante. L'écusson
+                  //    Academia Helm ne doit plus apparaître au sein de l'app
+                  //    (il reste réservé au splash, au portail public et au
+                  //    back-office plateforme). Résolution via
+                  //    /tenants/:id/logo (tenantId passé) — plus d'icône
+                  //    générique quand la liste publique n'a pas de logoUrl.
                   SchoolLogoAvatar(
                     logoUrl: logoUrl,
                     tenantId: tenant?.id ?? branding?.slug,

@@ -158,14 +158,13 @@ class _HrCollaboratorsTabState extends ConsumerState<HrCollaboratorsTab> {
     await ExportService.runWithLoader(
       context,
       'Génération du PDF…',
-      'Liste du personnel partagée.',
+      'Liste du personnel enregistrée dans Téléchargements.',
       () async {
         final Uint8List bytes = await buildHrStaffListPdf(
             schoolName: schoolName, yearLabel: yearLabel, staff: snapshot);
-        return ExportService.shareBytes(
+        return ExportService.saveToDownloads(
           bytes: bytes,
           fileName: 'liste-personnel-${DateTime.now().toIso8601String().substring(0, 10)}.pdf',
-          text: 'Liste du personnel — $schoolName (Academia Helm)',
         );
       },
     );
@@ -328,16 +327,15 @@ class _HrCollaboratorsTabState extends ConsumerState<HrCollaboratorsTab> {
     await ExportService.runWithLoader(
       context,
       'Génération du PDF…',
-      'Contrat partagé.',
+      'Contrat enregistré dans Téléchargements.',
       () async {
         final Uint8List? bytes =
             await _collabApi.contractPdfBytes(hrTenantId(ref) ?? '', c.id);
         if (bytes == null) return false;
-        return ExportService.shareBytes(
+        return ExportService.saveToDownloads(
           bytes: bytes,
           fileName:
               'Contrat-${(c.staffName ?? 'personnel').replaceAll(' ', '_')}-${DateTime.now().toIso8601String().substring(0, 10)}.pdf',
-          text: 'Contrat de ${c.staffName ?? 'personnel'} (Academia Helm)',
         );
       },
     );
@@ -3103,7 +3101,7 @@ class _StaffDetailSheetState extends ConsumerState<_StaffDetailSheet> {
     await ExportService.runWithLoader(
       context,
       'Génération du PDF…',
-      'Contrat partagé.',
+      'Contrat enregistré dans Téléchargements.',
       () => ExportService.downloadAndShare(
         context,
         ref,
@@ -3179,7 +3177,7 @@ class _StaffDetailSheetState extends ConsumerState<_StaffDetailSheet> {
     await ExportService.runWithLoader(
       context,
       'Génération du PDF…',
-      'Document partagé.',
+      'Document enregistré dans Téléchargements.',
       () async {
         final Uint8List? bytes = await widget.repo.terminationDocumentBytes(
           widget.tenantId,
@@ -3187,10 +3185,9 @@ class _StaffDetailSheetState extends ConsumerState<_StaffDetailSheet> {
           type: type,
         );
         if (bytes == null) return false;
-        return ExportService.shareBytes(
+        return ExportService.saveToDownloads(
           bytes: bytes,
           fileName: 'rupture-$type-${widget.staff.fullName.replaceAll(' ', '_')}.pdf',
-          text: '${kTerminationDocLabels[type] ?? type} — ${widget.staff.fullName}',
         );
       },
     );

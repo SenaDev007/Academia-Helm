@@ -306,7 +306,9 @@ class PedagogyPdfExports {
         ],
       ));
       final Uint8List bytes = await doc.save();
-      return ExportService.shareBytes(bytes: bytes, fileName: fileName);
+      // ⭐ 2026-12-13 — sauvegarde dans Téléchargements publics (plus de
+      //    feuille de partage) — même comportement que tous les exports.
+      return ExportService.saveToDownloads(bytes: bytes, fileName: fileName);
     } catch (_) {
       return false;
     }

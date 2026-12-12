@@ -2510,12 +2510,14 @@ class _StudentsCardsTabState extends ConsumerState<StudentsCardsTab> {
     );
   }
 
-  // ── PDF — mêmes endpoints que le web : téléchargement réel + partage ─────
+  // ── PDF — mêmes endpoints que le web : téléchargement réel vers
+  //    Téléchargements publics (plus de feuille de partage) ─────────────────
 
   // GET /students/id-cards/:id/download — PDF individuel de la carte.
   Future<void> _openCardPdfSheet(StudentsCardsCardData card) async {
     await ExportService.runWithLoader(
-        context, 'Génération du PDF…', 'Fichier partagé.', () async {
+        context, 'Génération du PDF…', 'Enregistré dans Téléchargements.',
+        () async {
       final Response<List<int>> res =
           await ref.read(apiClientProvider).dio.get<List<int>>(
                 '/students/id-cards/${card.id}/download',
@@ -2523,11 +2525,12 @@ class _StudentsCardsTabState extends ConsumerState<StudentsCardsTab> {
               );
       final List<int>? data = res.data;
       if (data == null || data.isEmpty) return false;
-      return ExportService.shareBytes(
+      // ⭐ 2026-12-13 (parité web) — « Télécharger PDF » = fichier SAUVEGARDÉ.
+      return ExportService.saveToDownloads(
         bytes: Uint8List.fromList(data),
         fileName: ExportService.fileNameFromHeaders(res.headers,
             'Carte_scolaire_${card.cardNumber.isEmpty ? card.id : card.cardNumber}.pdf'),
-        text: 'Carte scolaire — ${card.cardNumber}',
+        shareText: 'Carte scolaire — ${card.cardNumber}',
       );
     });
   }
@@ -2535,7 +2538,8 @@ class _StudentsCardsTabState extends ConsumerState<StudentsCardsTab> {
   // GET /students/id-cards/class/:id/bundle-pdf — PDF groupé de la classe.
   Future<void> _openClassPdfSheet(StudentsCardsGroupedClass cls) async {
     await ExportService.runWithLoader(
-        context, 'Génération du PDF groupé…', 'Fichier partagé.', () async {
+        context, 'Génération du PDF groupé…', 'Enregistré dans Téléchargements.',
+        () async {
       final Response<List<int>> res =
           await ref.read(apiClientProvider).dio.get<List<int>>(
                 '/students/id-cards/class/${cls.classId}/bundle-pdf',
@@ -2544,11 +2548,12 @@ class _StudentsCardsTabState extends ConsumerState<StudentsCardsTab> {
               );
       final List<int>? data = res.data;
       if (data == null || data.isEmpty) return false;
-      return ExportService.shareBytes(
+      // ⭐ 2026-12-13 (parité web) — « Télécharger PDF » = fichier SAUVEGARDÉ.
+      return ExportService.saveToDownloads(
         bytes: Uint8List.fromList(data),
         fileName: ExportService.fileNameFromHeaders(res.headers,
             'Cartes_classe_${cls.className.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')}.pdf'),
-        text: 'Cartes scolaires — ${cls.className}',
+        shareText: 'Cartes scolaires — ${cls.className}',
       );
     });
   }

@@ -9,6 +9,7 @@ import '../../../core/export/export_service.dart';
 import '../../../core/notifications/whatsapp_link.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/official_icons.dart'; // ⭐ icônes officielles WhatsApp/Gmail/SMS/HelmConnect (miroir web)
 import 'exams_repository.dart';
 import 'exams_shared.dart';
 
@@ -23,10 +24,18 @@ import 'exams_shared.dart';
 //   • Vue globale / Vue par matière (maternelle + primaire) : la vue par
 //     matière donne, par élève × matière : EM1 / EM2 / Moy.EM / EC /
 //     Moyenne + moyenne générale + rang dense (ex æquo gérés).
-//   • Actions réelles par élève : « Générer PDF » (POST generate-pdf,
-//     payload complet isVueParMatiere — gabarit Puppeteer identique au web),
-//     WhatsApp lien wa.me, WhatsApp Cloud (API Meta directe) ;
-//     « Toute la classe » (vue annuelle, boucle PDF + partage groupé).
+//   • Actions réelles par élève : APERÇU (visualiseur PDF central — on voit
+//     le bulletin AVANT d'envoyer), « Générer PDF » (POST generate-pdf,
+//     payload complet isVueParMatiere — gabarit Puppeteer identique au web —
+//     ENREGISTRÉ dans Téléchargements, plus aucune feuille de partage),
+//     WhatsApp lien wa.me (logo WhatsApp OFFICIEL), WhatsApp Cloud (API Meta
+//     directe) ; « Toute la classe » (vue annuelle, boucle PDF puis
+//     ExportService.saveGeneratedFiles → Téléchargements).
+//   • ⭐ 2026-12-13 (EXAMS-C) — tables « professionnelles » : vraie Flutter
+//     Table, TableBorder.all fin, bandeau d'en-tête navy EN DÉGRADÉ uppercase,
+//     lignes zébrées Color(0xFFF8FAFC), ligne de TOTAUX « Moyenne de la
+//     classe » (retour promoteur : « pas un tableau professionnel comme le
+//     module finance »).
 //   • Envoi WhatsApp depuis la vue globale : un clic bascule en vue par
 //     matière et déclenche l'envoi du bulletin de CET élève (miroir web
 //     handleRowSendWhatsApp + autoSend).
@@ -1201,6 +1210,28 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
 
   bool get _isAnnual => _moyenneTab == 1;
 
+  /// Nom de fichier du bulletin d'un élève (Aperçu / Enregistrement).
+  String _pdfFileName(_VmStudent student) {
+    final String safeName =
+        student.studentName.replaceAll(' ', '_').replaceAll(RegExp(r'[^\w\-]'), '');
+    final String base = _isAnnual ? 'bulletin_annuel' : 'bulletin_par_matiere';
+    final String safePeriod = (_isAnnual
+            ? 'Annuel'
+            : (widget.periods
+                    .cast<ExamPeriod?>()
+                    .firstWhere((ExamPeriod? p) => p != null && p.id == _vmPeriodId,
+                        orElse: () => null)
+                    ?.name ??
+                '')
+                .replaceAll(' ', '_'))
+        .replaceAll(RegExp(r'[^\w\-]'), '');
+    return '${base}_${safeName}${_isAnnual ? '' : '_$safePeriod'}.pdf';
+  }
+
+  /// ⭐ 2026-12-13 (EXAMS-C) — « Générer PDF » d'un élève : le bulletin est
+  ///    enregistré dans Téléchargements PUBLIC (ExportService.saveToDownloads)
+  ///    — l'ancien flux ouvrait la feuille de partage système, interprétée par
+  ///    le promoteur comme « le téléchargement ne se fait pas ».
   Future<void> _generatePdf(_VmStudent student, {String? forcedName}) async {
     setState(() => _generatingPdf = student.id);
     final ExamsRepository repo = _repo();
@@ -1218,34 +1249,45 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
       ));
       return;
     }
-    final String safeName =
-        student.studentName.replaceAll(' ', '_').replaceAll(RegExp(r'[^\w\-]'), '');
-    final String base = forcedName ?? (_isAnnual ? 'bulletin_annuel' : 'bulletin_par_matiere');
-    final String safePeriod = (_isAnnual
-            ? 'Annuel'
-            : (widget.periods
-                    .cast<ExamPeriod?>()
-                    .firstWhere((ExamPeriod? p) => p != null && p.id == _vmPeriodId,
-                        orElse: () => null)
-                    ?.name ??
-                '')
-                .replaceAll(' ', '_'))
-        .replaceAll(RegExp(r'[^\w\-]'), '');
-    final String fileName =
-        '${base}_${safeName}${_isAnnual ? '' : '_$safePeriod'}.pdf';
+    final String fileName = forcedName ?? _pdfFileName(student);
     ExportService.showExportLoader(context, 'Génération du PDF…');
-    final bool ok = await ExportService.saveBytesOnly(
+    final bool ok = await ExportService.saveToDownloads(
         bytes: bytes, fileName: fileName);
     if (!mounted) return;
     ExportService.hideExportLoader(context);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(ok
-          ? 'Bulletin généré — $fileName'
+          ? 'Enregistré dans Téléchargements.'
           : 'Impossible d\u2019enregistrer le PDF.'),
       backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
       behavior: SnackBarBehavior.floating,
     ));
-    if (ok) await ExportService.shareGeneratedFiles(<String>[fileName]);
+  }
+
+  /// ⭐ 2026-12-13 (EXAMS-C) — APERÇU avant envoi (retour promoteur : « au
+  ///    niveau de la version web, on voit le bulletin avant de pouvoir
+  ///    envoyer ») : génère les octets puis ouvre le visualiseur PDF central
+  ///    (rendu raster + bouton « Enregistrer »), sans feuille de partage.
+  Future<void> _previewPdf(_VmStudent student) async {
+    setState(() => _generatingPdf = student.id);
+    final Map<String, dynamic> payload =
+        _isAnnual ? await _buildAnnualPayload(student) : await _buildVmPayload(student);
+    final Uint8List? bytes = await _repo().bulletinGeneratePdf(payload);
+    if (!mounted) return;
+    setState(() => _generatingPdf = null);
+    if (bytes == null || bytes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Génération impossible — vérifiez la connexion puis réessayez.'),
+        backgroundColor: HelmPalette.crimson500,
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+    await ExportService.viewPdfBytes(
+      context: context,
+      bytes: bytes,
+      fileName: _pdfFileName(student),
+    );
   }
 
   Future<void> _generateAllPdf() async {
@@ -1266,19 +1308,20 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
           await ExportService.saveBytesOnly(bytes: bytes, fileName: fileName);
       if (ok) paths.add(fileName);
     }
+    // ⭐ 2026-12-13 (EXAMS-C) — plus AUCUNE feuille de partage : les PDF
+    //    temporaires sont enregistrés dans Téléchargements PUBLIC.
+    final int saved = await ExportService.saveGeneratedFiles(paths);
     if (!mounted) return;
     setState(() => _generatingPdf = null);
     ExportService.hideExportLoader(context);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(paths.isEmpty
           ? 'Aucun bulletin généré.'
-          : '${paths.length} bulletin(s) généré(s) — sélectionnez l\u2019application '
-              'de partage dans la fenêtre suivante.'),
+          : '$saved bulletin(s) enregistré(s) dans Téléchargements.'),
       backgroundColor:
           paths.isEmpty ? HelmPalette.crimson500 : HelmPalette.emeraldDeep,
       behavior: SnackBarBehavior.floating,
     ));
-    if (paths.isNotEmpty) await ExportService.shareGeneratedFiles(paths);
   }
 
   Future<void> _sendWhatsApp(_VmStudent student, {required bool cloud}) async {
@@ -1861,8 +1904,17 @@ String _annualAppreciation(double? m) {
                   : 'Insuffisant';
 }
 
-/// Tableau trimestriel scrollable — miroir MoyennesTrimestrielTable web
-/// (nom + groupes de trimestres : EM1 | EM2 | Moy. EM | EC | Moyenne gén.).
+/// Tableau trimestriel — ⭐ 2026-12-13 (EXAMS-C) REFONTE « PROFESSIONNELLE »
+/// (retour promoteur : « pas un tableau professionnel comme le module
+/// finance ») : vraie Flutter `Table` avec TableBorder.all fin, bandeau
+/// d'en-tête NAVY EN DÉGRADÉ (libellés UPPERCASE blancs, un groupe de
+/// colonnes par trimestre — miroir web), lignes ZÉBRÉES Color(0xFFF8FAFC) et
+/// ligne de TOTAUX (« Moyenne de la classe » par colonne, fond bleu clair).
+/// Structure de colonnes identique au web « Bulletin trimestriel — moyennes
+/// détaillées » : Nom | [Éval. mensuelle 1 | Éval. mensuelle 2 | Moy. EM |
+/// Éval. certificative | Moyenne gén.] × trimestres — variante EN :
+/// First CA | Second CA | Exam | Total /100. Le défilement horizontal reste
+/// assuré par le SingleChildScrollView appelant.
 class _MoyTable extends StatelessWidget {
   const _MoyTable({
     required this.periodNames,
@@ -1881,210 +1933,310 @@ class _MoyTable extends StatelessWidget {
   final bool isEn;
   final void Function(String studentId)? onSendWhatsApp;
 
-  static const double _colW = 76;
+  static const Color _kBorder = Color(0xFFCBD5E1);
+  static const Color _kZebra = Color(0xFFF8FAFC);
+  static const Color _kTotalsBg = Color(0xFFDBEAFE);
   static const double _nameW = 150;
+  static const double _colW = 90;
 
-  Widget _th(String label, {double? w, TextAlign align = TextAlign.center}) =>
-      Container(
-        width: w ?? _colW,
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-        decoration: const BoxDecoration(
-          border: Border(
-            right: BorderSide(color: Colors.black26),
-            bottom: BorderSide(color: Colors.black26),
-          ),
-        ),
-        child: Text(
-          label.toUpperCase(),
-          textAlign: align,
-          style: const TextStyle(
-              fontSize: 8,
-              fontWeight: FontWeight.w900,
-              color: Color(0xFF0F172A)),
-        ),
-      );
+  int get _colsPerPeriod => isEn ? 4 : 5;
 
-  @override
-  Widget build(BuildContext context) {
-    final List<String> students = byStudent.keys.toList();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        // Row 1 : nom + groupes période (colspan 5)
-        Row(children: <Widget>[
-          Container(
-            width: _nameW,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            decoration: const BoxDecoration(
-              border: Border(
-                right: BorderSide(color: Colors.black26),
-                bottom: BorderSide(color: Colors.black26),
-              ),
-            ),
-            child: const Text('NOM ET PRÉNOM',
-                style: TextStyle(
-                    fontSize: 8,
-                    fontWeight: FontWeight.w900,
-                    color: Color(0xFF0F172A))),
-          ),
-          for (int p = 0; p < periodNames.length; p++)
-            Container(
-              width: _colW * (isEn ? 4 : 5),
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              decoration: BoxDecoration(
-                border: Border(
-                  right: p < periodNames.length - 1
-                      ? const BorderSide(color: Colors.black26)
-                      : BorderSide.none,
-                  bottom: const BorderSide(color: Colors.black26),
-                ),
-              ),
-              child: Text(
-                periodNames[p].toUpperCase(),
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                    fontSize: 8,
-                    fontWeight: FontWeight.w900,
-                    color: Color(0xFF0F172A)),
-              ),
-            ),
-        ]),
-        // Row 2 : sous-entêtes
-        Row(children: <Widget>[
-          Container(
-            width: _nameW,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            decoration: const BoxDecoration(
-              border: Border(
-                right: BorderSide(color: Colors.black26),
-                bottom: BorderSide(color: Colors.black26),
-              ),
-            ),
-            child: const Text('',
-                style: TextStyle(fontSize: 8)),
-          ),
-          for (final String _ in periodNames) ...<Widget>[
-            if (isEn) ...<Widget>[
-              _th('First CA', w: 96),
-              _th('Second CA', w: 96),
-              _th('Exam', w: 96),
-              _th('Total /100'),
-            ] else ...<Widget>[
-              _th('Éval. mensuelle 1', w: 96),
-              _th('Éval. mensuelle 2', w: 96),
-              _th('Moy. EM'),
-              _th('Éval. certificative', w: 96),
-              _th('Moyenne gén.'),
-            ],
-          ],
-        ]),
-        // Corps
-        for (int i = 0; i < students.length; i++)
-          Container(
-            color: Colors.white,
-            child: Row(children: <Widget>[
-              Container(
-                width: _nameW,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                decoration: const BoxDecoration(
-                  border: Border(
-                    right: BorderSide(color: Colors.black26),
-                    bottom: BorderSide(color: Color(0xFFE2E8F0)),
-                  ),
-                ),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        byStudent[students[i]]!.first.studentName,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF0F172A)),
-                      ),
-                    ),
-                    if (onSendWhatsApp != null)
-                      GestureDetector(
-                        onTap: () => onSendWhatsApp!(students[i]),
-                        child: Container(
-                          width: 22,
-                          height: 22,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF25D366),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(Icons.chat_bubble_outline,
-                              size: 12, color: Colors.white),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              for (int p = 0; p < periodNames.length; p++) ...<Widget>[
-                for (final _MoyPeriodRow row
-                    in _rowsFor(byStudent[students[i]]!, periodNames[p]))
-                  ...<Widget>[
-                    if (isEn) ...<Widget>[
-                      _td(_fmtAvg(row.em1, isMat), row.em1, isMat, w: 96),
-                      _td(_fmtAvg(row.em2, isMat), row.em2, isMat, w: 96),
-                      _td(_fmtAvg(row.ec, isMat), row.ec, isMat, w: 96),
-                      _td(_fmtAvg(row.trimesterAvg, isMat), row.trimesterAvg, isMat,
-                          bigBold: true),
-                    ] else ...<Widget>[
-                      _td(_fmtAvg(row.em1, isMat), row.em1, isMat, w: 96),
-                      _td(_fmtAvg(row.em2, isMat), row.em2, isMat, w: 96),
-                      _td(_fmtAvg(row.moyEm, isMat), row.moyEm, isMat, bold: true),
-                      _td(_fmtAvg(row.ec, isMat), row.ec, isMat, w: 96),
-                      _td(_fmtAvg(row.trimesterAvg, isMat), row.trimesterAvg, isMat,
-                          bigBold: true),
-                    ],
-                  ],
-                if (_rowsFor(byStudent[students[i]]!, periodNames[p]).isEmpty)
-                  for (int k = 0; k < (isEn ? 4 : 5); k++)
-                    _td('—', null, isMat,
-                        // Colonnes de largeur 96 : FR = EM1/EM2/EC (k=0,1,3) ·
-                        // EN = First CA/Second CA/Exam (k=0,1,2).
-                        w: k == 0 || k == 1 || k == (isEn ? 2 : 3) ? 96 : _colW),
-              ],
-            ]),
-          ),
-      ],
-    );
+  /// Valeur d'une sous-colonne (ordre web exact).
+  double? _val(_MoyPeriodRow r, int c) {
+    if (isEn) {
+      switch (c) {
+        case 0:
+          return r.em1;
+        case 1:
+          return r.em2;
+        case 2:
+          return r.ec;
+        default:
+          return r.trimesterAvg;
+      }
+    }
+    switch (c) {
+      case 0:
+        return r.em1;
+      case 1:
+        return r.em2;
+      case 2:
+        return r.moyEm;
+      case 3:
+        return r.ec;
+      default:
+        return r.trimesterAvg;
+    }
+  }
+
+  /// Libellé d'une sous-colonne (miroir web, uppercase appliqué au rendu).
+  String _label(int c) {
+    if (isEn) {
+      return const <String>['First CA', 'Second CA', 'Exam', 'Total /100'][c];
+    }
+    return const <String>[
+      'Éval. mensuelle 1',
+      'Éval. mensuelle 2',
+      'Moy. EM',
+      'Éval. certificative',
+      'Moyenne gén.',
+    ][c];
+  }
+
+  /// Moyenne de la classe pour une sous-colonne (ligne de totaux).
+  double? _colAvg(List<_MoyPeriodRow> rows, int c) {
+    final List<double> vals = rows
+        .map((_MoyPeriodRow r) => _val(r, c))
+        .whereType<double>()
+        .toList();
+    if (vals.isEmpty) return null;
+    return vals.reduce((double a, double b) => a + b) / vals.length;
   }
 
   List<_MoyPeriodRow> _rowsFor(List<_MoyPeriodRow> rows, String period) =>
       rows.where((_MoyPeriodRow r) => r.periodName == period).toList();
 
-  Widget _td(String text, double? v, bool isMat,
-      {bool bold = false, bool bigBold = false, double? w}) {
-    return Container(
-      width: w ?? _colW,
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-      decoration: const BoxDecoration(
-        border: Border(
-          right: BorderSide(color: Colors.black26),
-          bottom: BorderSide(color: Color(0xFFE2E8F0)),
+  BorderSide get _side => const BorderSide(color: _kBorder, width: 0.7);
+
+  /// Cellule d'en-tête du bandeau navy (blanc, uppercase).
+  Widget _bandCell(String label, double w, {bool left = false}) => Container(
+        width: w,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        alignment: left ? Alignment.centerLeft : Alignment.center,
+        child: Text(
+          label.toUpperCase(),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+              fontSize: 8.5,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.8,
+              color: Colors.white),
         ),
-      ),
+      );
+
+  /// Cellule d'en-tête de sous-colonne (fond slate, texte navy).
+  Widget _th(String label, double w) => Container(
+        width: w,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+        alignment: Alignment.center,
+        child: Text(
+          label.toUpperCase(),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+              fontSize: 7.5,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.4,
+              color: Color(0xFF0F172A)),
+        ),
+      );
+
+  /// Cellule de donnée (couleurs de moyenne identiques à l'ancien tableau).
+  Widget _td(double? v, int c, {required bool zebra, required bool isMat}) {
+    final bool isTotalCol = c == _colsPerPeriod - 1;
+    return Container(
+      width: _colW,
+      height: 30,
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      color: zebra ? _kZebra : Colors.white,
+      alignment: Alignment.center,
       child: Text(
-        text,
+        _fmtAvg(v, isMat),
         textAlign: TextAlign.center,
         style: TextStyle(
-          fontSize: bigBold ? 12 : 10,
-          fontWeight: bigBold
-              ? FontWeight.w900
-              : bold
-                  ? FontWeight.w800
-                  : FontWeight.w600,
-          color: _avgColor(v, isMat, isEn: isEn),
+          fontSize: isTotalCol ? 11 : 10,
+          fontWeight: isTotalCol ? FontWeight.w900 : FontWeight.w600,
+          color: v == null
+              ? const Color(0xFF94A3B8)
+              : _avgColor(v, isMat, isEn: isEn),
         ),
       ),
     );
   }
+
+  /// Cellule nom + pastille WhatsApp officielle.
+  Widget _nameCell(String studentId, String studentName, {required bool zebra, Color? bg}) {
+    return Container(
+      width: _nameW,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      color: bg ?? (zebra ? _kZebra : Colors.white),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              studentName,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF0F172A)),
+            ),
+          ),
+          if (onSendWhatsApp != null)
+            GestureDetector(
+              onTap: () => onSendWhatsApp!(studentId),
+              child: Container(
+                width: 22,
+                height: 22,
+                decoration: const BoxDecoration(
+                  color: Color(0xFF25D366),
+                  shape: BoxShape.circle,
+                ),
+                child: Center(
+                  // ⭐ 2026-12-13 (EXAMS-C) — logo WhatsApp OFFICIEL en blanc.
+                  child: OfficialIcons.whatsapp(size: 12, fill: Colors.white),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<String> students = byStudent.keys.toList();
+    final double periodW = _colsPerPeriod * _colW;
+    final double totalW = _nameW + periodNames.length * periodW;
+    final List<_MoyPeriodRow> allRows = <_MoyPeriodRow>[
+      for (final List<_MoyPeriodRow> l in byStudent.values) ...l,
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        // ── Bandeau NAVY — nom + groupes de trimestres (colspan simulé) ──
+        SizedBox(
+          width: totalW,
+          child: Table(
+            border: TableBorder(
+              top: _side,
+              bottom: BorderSide.none,
+              left: _side,
+              right: _side,
+              verticalInside: _side,
+            ),
+            columnWidths: <int, TableColumnWidth>{
+              0: const FixedColumnWidth(_nameW),
+              for (int p = 0; p < periodNames.length; p++)
+                1 + p: FixedColumnWidth(periodW),
+            },
+            children: <TableRow>[
+              TableRow(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: <Color>[HelmPalette.navy900, HelmPalette.navy800],
+                  ),
+                ),
+                children: <Widget>[
+                  _bandCell('Nom et prénom', _nameW, left: true),
+                  for (final String p in periodNames) _bandCell(p, periodW),
+                ],
+              ),
+            ],
+          ),
+        ),
+        // ── Corps — vraie Table (TableBorder.all fin, zebra, totaux) ──
+        SizedBox(
+          width: totalW,
+          child: Table(
+            border: TableBorder.all(color: _kBorder, width: 0.7),
+            defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+            columnWidths: <int, TableColumnWidth>{
+              0: const FixedColumnWidth(_nameW),
+              for (int i = 0; i < periodNames.length * _colsPerPeriod; i++)
+                1 + i: const FixedColumnWidth(_colW),
+            },
+            children: <TableRow>[
+              // Sous-en-têtes (fond slate-100, uppercase — miroir web).
+              TableRow(
+                decoration: const BoxDecoration(color: Color(0xFFF1F5F9)),
+                children: <Widget>[
+                  _th('', _nameW),
+                  for (int p = 0; p < periodNames.length; p++)
+                    for (int c = 0; c < _colsPerPeriod; c++)
+                      _th(_label(c), _colW),
+                ],
+              ),
+              // Lignes zébrées élèves.
+              for (int i = 0; i < students.length; i++)
+                TableRow(
+                  children: <Widget>[
+                    _nameCell(students[i],
+                        byStudent[students[i]]!.first.studentName,
+                        zebra: i % 2 == 1),
+                    for (int p = 0; p < periodNames.length; p++)
+                      for (int c = 0; c < _colsPerPeriod; c++)
+                        Builder(builder: (BuildContext _) {
+                          final List<_MoyPeriodRow> rows =
+                              _rowsFor(byStudent[students[i]]!, periodNames[p]);
+                          return _td(
+                            rows.isEmpty ? null : _val(rows.first, c),
+                            c,
+                            zebra: i % 2 == 1,
+                            isMat: isMat,
+                          );
+                        }),
+                  ],
+                ),
+              // ── Ligne de TOTAUX — « Moyenne de la classe » (miroir du
+              //    pied de table du module finance) ──
+              TableRow(
+                decoration: const BoxDecoration(color: _kTotalsBg),
+                children: <Widget>[
+                  Container(
+                    width: _nameW,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      isEn ? 'CLASS AVERAGE' : 'MOYENNE DE LA CLASSE',
+                      style: const TextStyle(
+                          fontSize: 8,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.6,
+                          color: HelmPalette.navy900),
+                    ),
+                  ),
+                  for (int p = 0; p < periodNames.length; p++)
+                    for (int c = 0; c < _colsPerPeriod; c++)
+                      Builder(builder: (BuildContext _) {
+                        final double? avg =
+                            _colAvg(_rowsFor(allRows, periodNames[p]), c);
+                        return Container(
+                          width: _colW,
+                          height: 30,
+                          alignment: Alignment.center,
+                          child: Text(
+                            _fmtAvg(avg, isMat),
+                            style: TextStyle(
+                              fontSize: c == _colsPerPeriod - 1 ? 11 : 10,
+                              fontWeight: FontWeight.w900,
+                              color: avg == null
+                                  ? const Color(0xFF94A3B8)
+                                  : _avgColor(avg, isMat, isEn: isEn),
+                            ),
+                          ),
+                        );
+                      }),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
-/// Tableau annuel scrollable — miroir MoyennesAnnuelTable web.
+/// Tableau annuel — ⭐ 2026-12-13 (EXAMS-C) même refonte « professionnelle »
+/// que le trimestriel : vraie `Table` TableBorder.all fin, bandeau d'en-tête
+/// NAVY EN DÉGRADÉ uppercase, lignes ZÉBRÉES Color(0xFFF8FAFC), ligne de
+/// TOTAUX « Moyenne de la classe ». Colonnes web (MoyennesAnnuelTable) :
+/// Nom | Éval. mens. (année) | Éval. cert. (année) | Éval. de passage |
+/// Moyenne annuelle | Appréciation — EN : First+Second CA | Exam | Annual
+/// Total /100 | Remark.
 class _AnnualTable extends StatelessWidget {
   const _AnnualTable({
     required this.rows,
@@ -2100,137 +2252,234 @@ class _AnnualTable extends StatelessWidget {
   final bool isEn;
   final void Function(String studentId)? onSendWhatsApp;
 
-  Widget _th(String label, {double w = 110}) => Container(
+  static const Color _kBorder = Color(0xFFCBD5E1);
+  static const Color _kZebra = Color(0xFFF8FAFC);
+  static const Color _kTotalsBg = Color(0xFFDBEAFE);
+  static const double _nameW = 150;
+
+  /// Libellés + largeurs de colonnes (miroir web exact).
+  List<(String, double)> get _columns => isEn
+      ? const <(String, double)>[
+          ('First + Second CA (year)', 130),
+          ('Exam (year)', 130),
+          ('Annual Total /100', 110),
+          ('Remark', 130),
+        ]
+      : const <(String, double)>[
+          ('Évaluations mensuelles (année)', 130),
+          ('Évaluation certificative (année)', 130),
+          ('Évaluation de passage', 110),
+          ('Moyenne annuelle', 110),
+          ('Appréciation', 130),
+        ];
+
+  /// Valeur numérique d'une colonne de données (les colonnes « Remark » /
+  /// « Appréciation » ne sont PAS sommées).
+  double? _val(_AnnualRow r, int c) {
+    final int valueCols = isEn ? 3 : 4;
+    if (c >= valueCols) return null;
+    switch (c) {
+      case 0:
+        return r.emAnnuel;
+      case 1:
+        return r.ecAnnuel;
+      case 2:
+        return isEn ? r.moyenneAnnuelle : r.epAnnuel;
+      default:
+        return r.moyenneAnnuelle;
+    }
+  }
+
+  /// Cellule d'en-tête du bandeau navy (blanc, uppercase).
+  Widget _bandCell(String label, double w, {bool left = false}) => Container(
         width: w,
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-        decoration: const BoxDecoration(
-          border: Border(
-            right: BorderSide(color: Colors.black26),
-            bottom: BorderSide(color: Colors.black26),
-          ),
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        alignment: left ? Alignment.centerLeft : Alignment.center,
         child: Text(
           label.toUpperCase(),
-          textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
           style: const TextStyle(
-              fontSize: 8,
+              fontSize: 8.5,
               fontWeight: FontWeight.w900,
-              color: Color(0xFF0F172A)),
+              letterSpacing: 0.8,
+              color: Colors.white),
         ),
       );
 
-  Widget _cell(double? v, {double w = 110, bool big = false}) => Container(
-        width: w,
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-        decoration: const BoxDecoration(
-          border: Border(
-            right: BorderSide(color: Colors.black26),
-            bottom: BorderSide(color: Color(0xFFE2E8F0)),
-          ),
+  /// Cellule de donnée numérique (l'appréciation passe par
+  /// [_appreciationCell] — jamais sommée).
+  Widget _td(double? v, int c, {required bool zebra}) {
+    final (String _, double w) = _columns[c];
+    final bool isTotalCol = c == (isEn ? 2 : 3);
+    return Container(
+      width: w,
+      height: 30,
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      color: zebra ? _kZebra : Colors.white,
+      alignment: Alignment.center,
+      child: Text(
+        _fmtAvg(v, isMat),
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: isTotalCol ? 11 : 10,
+          fontWeight: isTotalCol ? FontWeight.w900 : FontWeight.w600,
+          color: v == null
+              ? const Color(0xFF94A3B8)
+              : _avgColor(v, isMat, isEn: isEn),
         ),
-        alignment: Alignment.center,
-        child: Text(
-          _fmtAvg(v, isMat),
-          style: TextStyle(
-            fontSize: big ? 12 : 10,
-            fontWeight: FontWeight.w900,
-            color: _avgColor(v, isMat, isEn: isEn),
-          ),
-        ),
-      );
+      ),
+    );
+  }
+
+  /// Cellule « Appréciation » / « Remark » (jamais sommée).
+  Widget _appreciationCell(_AnnualRow row, {required bool zebra}) {
+    final (String _, double w) = _columns[_columns.length - 1];
+    return Container(
+      width: w,
+      height: 30,
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      color: zebra ? _kZebra : Colors.white,
+      alignment: Alignment.center,
+      child: Text(
+        (isMat || isEn) ? row.appreciation : _annualAppreciation(row.moyenneAnnuelle),
+        textAlign: TextAlign.center,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+            fontSize: 9,
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF0F172A)),
+      ),
+    );
+  }
+
+  /// Moyenne de la classe d'une colonne numérique.
+  double? _colAvg(int c) {
+    final List<double> vals = rows
+        .map((_AnnualRow r) => _val(r, c))
+        .whereType<double>()
+        .toList();
+    if (vals.isEmpty) return null;
+    return vals.reduce((double a, double b) => a + b) / vals.length;
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Row(children: <Widget>[
-          _th('Nom et prénom', w: 150),
-          if (isEn) ...<Widget>[
-            _th('First + Second CA (year)', w: 130),
-            _th('Exam (year)', w: 130),
-            _th('Annual Total /100', w: 110),
-            _th('Remark', w: 130),
-          ] else ...<Widget>[
-            _th('Évaluations mensuelles (année)', w: 130),
-            _th('Évaluation certificative (année)', w: 130),
-            _th('Évaluation de passage', w: 110),
-            _th('Moyenne annuelle', w: 110),
-            _th('Appréciation', w: 130),
-          ],
-        ]),
-        for (final _AnnualRow row in rows)
-          Row(children: <Widget>[
-            Container(
-              width: 150,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              decoration: const BoxDecoration(
-                border: Border(
-                  right: BorderSide(color: Colors.black26),
-                  bottom: BorderSide(color: Color(0xFFE2E8F0)),
+    final double totalW = _nameW + _columns.fold<double>(0, (double a, (String, double) c) => a + c.$2);
+    return SizedBox(
+      width: totalW,
+      child: Table(
+        border: TableBorder.all(color: _kBorder, width: 0.7),
+        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+        columnWidths: <int, TableColumnWidth>{
+          0: const FixedColumnWidth(_nameW),
+          for (int i = 0; i < _columns.length; i++)
+            1 + i: FixedColumnWidth(_columns[i].$2),
+        },
+        children: <TableRow>[
+          // ── Bandeau NAVY (libellés uppercase blancs) ──
+          TableRow(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: <Color>[HelmPalette.navy900, HelmPalette.navy800],
+              ),
+            ),
+            children: <Widget>[
+              _bandCell('Nom et prénom', _nameW, left: true),
+              for (final (String, double) c in _columns) _bandCell(c.$1, c.$2),
+            ],
+          ),
+          // ── Lignes zébrées élèves ──
+          for (int i = 0; i < rows.length; i++)
+            TableRow(
+              children: <Widget>[
+                Container(
+                  width: _nameW,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  color: i % 2 == 1 ? _kZebra : Colors.white,
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          rows[i].studentName,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF0F172A)),
+                        ),
+                      ),
+                      if (onSendWhatsApp != null)
+                        GestureDetector(
+                          onTap: () => onSendWhatsApp!(rows[i].studentId),
+                          child: Container(
+                            width: 22,
+                            height: 22,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF25D366),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Center(
+                              // ⭐ 2026-12-13 (EXAMS-C) — logo WhatsApp OFFICIEL.
+                              child: OfficialIcons.whatsapp(size: 12, fill: Colors.white),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                for (int c = 0; c < _columns.length; c++)
+                  (isEn ? c == 3 : c == 4)
+                      ? _appreciationCell(rows[i], zebra: i % 2 == 1)
+                      : _td(_val(rows[i], c), c, zebra: i % 2 == 1),
+              ],
+            ),
+          // ── Ligne de TOTAUX — « Moyenne de la classe » ──
+          TableRow(
+            decoration: const BoxDecoration(color: _kTotalsBg),
+            children: <Widget>[
+              Container(
+                width: _nameW,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  isEn ? 'CLASS AVERAGE' : 'MOYENNE DE LA CLASSE',
+                  style: const TextStyle(
+                      fontSize: 8,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.6,
+                      color: HelmPalette.navy900),
                 ),
               ),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
+              for (int c = 0; c < _columns.length; c++)
+                Builder(builder: (BuildContext _) {
+                  final bool isAppreciation = isEn ? c == 3 : c == 4;
+                  final (String _, double w) = _columns[c];
+                  if (isAppreciation) {
+                    return SizedBox(width: w);
+                  }
+                  final double? avg = _colAvg(c);
+                  return Container(
+                    width: w,
+                    height: 30,
+                    alignment: Alignment.center,
                     child: Text(
-                      row.studentName,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF0F172A)),
-                    ),
-                  ),
-                  if (onSendWhatsApp != null)
-                    GestureDetector(
-                      onTap: () => onSendWhatsApp!(row.studentId),
-                      child: Container(
-                        width: 22,
-                        height: 22,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFF25D366),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(Icons.chat_bubble_outline,
-                            size: 12, color: Colors.white),
+                      _fmtAvg(avg, isMat),
+                      style: TextStyle(
+                        fontSize: c == (isEn ? 2 : 3) ? 11 : 10,
+                        fontWeight: FontWeight.w900,
+                        color: avg == null
+                            ? const Color(0xFF94A3B8)
+                            : _avgColor(avg, isMat, isEn: isEn),
                       ),
                     ),
-                ],
-              ),
-            ),
-            if (isEn) ...<Widget>[
-              _cell(row.emAnnuel, w: 130),
-              _cell(row.ecAnnuel, w: 130),
-              _cell(row.moyenneAnnuelle, w: 110, big: true),
-            ] else ...<Widget>[
-              _cell(row.emAnnuel, w: 130),
-              _cell(row.ecAnnuel, w: 130),
-              _cell(row.epAnnuel, w: 110),
-              _cell(row.moyenneAnnuelle, w: 110, big: true),
+                  );
+                }),
             ],
-            Container(
-              width: 130,
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-              decoration: const BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(color: Color(0xFFE2E8F0)),
-                ),
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                (isMat || isEn)
-                    ? row.appreciation
-                    : _annualAppreciation(row.moyenneAnnuelle),
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF0F172A)),
-              ),
-            ),
-          ]),
-      ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -2321,7 +2570,10 @@ class _VmStudentCard extends StatelessWidget {
               isEn: parent._isEn,
             ),
           ),
-          // Actions (miroir web — cachées pour l'enseignant)
+          // Actions (miroir web — cachées pour l'enseignant) : ⭐ 2026-12-13
+          // (EXAMS-C) un bouton APERÇU (visualiseur PDF central) précède
+          // l'envoi — « on voit le bulletin avant de pouvoir envoyer » ; le
+          // logo WhatsApp est l'icône OFFICIELLE.
           if (!parent._isTeacher)
             Container(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
@@ -2329,8 +2581,22 @@ class _VmStudentCard extends StatelessWidget {
                 children: <Widget>[
                   Expanded(
                     child: _VmActionButton(
+                      label: 'Aperçu',
+                      icon: Icons.visibility_outlined,
+                      bg: const Color(0xFFF8FAFC),
+                      fg: HelmPalette.navySite,
+                      busy: busy,
+                      onTap: () => parent._previewPdf(student),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _VmActionButton(
                       label: 'WhatsApp',
-                      icon: Icons.chat_bubble_outline,
+                      // ⭐ 2026-12-13 (EXAMS-C) — logo WhatsApp OFFICIEL
+                      //    (miroir web OfficialIcons.tsx) ; plus aucune bulle
+                      //    générique.
+                      iconWidget: OfficialIcons.whatsapp(size: 13),
                       bg: const Color(0xFFECFDF5),
                       fg: const Color(0xFF047857),
                       busy: waBusy && parent._waBusy == '${student.id}',
@@ -2528,18 +2794,22 @@ class _VmSubjectTable extends StatelessWidget {
 }
 
 /// Bouton d'action de la carte élève (vue par matière).
+/// ⭐ 2026-12-13 (EXAMS-C) — [iconWidget] permet de rendre une icône
+/// personnalisée (ex. logo WhatsApp officiel) à la place de l'IconData.
 class _VmActionButton extends StatelessWidget {
   const _VmActionButton({
     required this.label,
-    required this.icon,
+    this.icon,
     required this.bg,
     required this.fg,
     required this.onTap,
     this.busy = false,
+    this.iconWidget,
   });
 
   final String label;
-  final IconData icon;
+  final IconData? icon;
+  final Widget? iconWidget;
   final Color bg;
   final Color fg;
   final VoidCallback onTap;
@@ -2559,14 +2829,17 @@ class _VmActionButton extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: <Widget>[
-              busy
-                  ? SizedBox(
-                      width: 12,
-                      height: 12,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 1.6, color: fg),
-                    )
-                  : Icon(icon, size: 13, color: fg),
+              if (busy)
+                SizedBox(
+                  width: 12,
+                  height: 12,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 1.6, color: fg),
+                )
+              else if (iconWidget != null)
+                iconWidget!
+              else if (icon != null)
+                Icon(icon, size: 13, color: fg),
               const SizedBox(width: 4),
               Flexible(
                 child: Text(

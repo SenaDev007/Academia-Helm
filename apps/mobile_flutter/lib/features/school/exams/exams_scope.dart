@@ -1017,8 +1017,18 @@ class _FlagIcon extends StatelessWidget {
         border: Border.all(color: Colors.black26, width: 0.5),
       ),
       child: gb
-          ? CustomPaint(painter: _GbFlagPainter())
+          ? SizedBox.expand(
+              // ⭐ FIX (EXAMS-A) : CustomPaint sans enfant se cale sur la
+              //    taille demandée — SizedBox.expand garantit le remplissage
+              //    du rectangle 16×11 (aucune marge vide).
+              child: CustomPaint(painter: _GbFlagPainter()),
+            )
           : Column(
+              // ⭐ FIX (EXAMS-A) : les ColoredBox sans enfant rétrécissaient à
+              //    LARGEUR 0 (crossAxisAlignment centre par défaut) — seul le
+              //    cadre noir restait visible (rectangle vide). « stretch »
+              //    force chaque bande à occuper toute la largeur du drapeau.
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: const <Widget>[
                 Expanded(child: ColoredBox(color: Color(0xFF0055A4))),
                 Expanded(child: ColoredBox(color: Colors.white)),

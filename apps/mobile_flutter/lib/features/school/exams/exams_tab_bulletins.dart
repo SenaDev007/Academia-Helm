@@ -10,6 +10,7 @@ import '../../../core/export/export_service.dart';
 import '../../../core/notifications/whatsapp_link.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/official_icons.dart'; // ⭐ icônes officielles WhatsApp/Gmail/SMS/HelmConnect (miroir web)
 import 'exams_repository.dart';
 import 'exams_scope.dart';
 import 'exams_shared.dart';
@@ -253,8 +254,12 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
 
   /// ⭐ Parité web 2026-12-11 — « Toute la classe » (bouton du workspace web) :
   ///    boucle POST /bulletins/generate-pdf sur chaque élève (même hydratation
-  ///    serveur que whatsapp-link), puis UNE feuille de partage avec tous les
-  ///    PDF (le web télécharge fichier par fichier dans le navigateur).
+  ///    serveur que whatsapp-link).
+  ///    ⭐ 2026-12-13 (EXAMS-C) — plus AUCUNE feuille de partage : chaque PDF
+  ///    temporaire est enregistré dans Téléchargements PUBLIC via
+  ///    ExportService.saveGeneratedFiles — snackbar « N bulletin(s)
+  ///    enregistré(s) dans Téléchargements. » (retour promoteur : le partage
+  ///    système était interprété comme « le téléchargement ne se fait pas »).
   Future<void> _generateAllPdf(
       BulletinWorkflow wf, List<Map<String, dynamic>> students) async {
     if (students.isEmpty) return;
@@ -280,17 +285,18 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
       );
       if (ok) paths.add('bulletin_${name.isEmpty ? 'eleve' : name}_$_periodId.pdf');
     }
+    // ⭐ 2026-12-13 (EXAMS-C) — enregistrement dans Téléchargements (comptage
+    //    honnête : saved = fichiers réellement écrits).
+    final int saved = await ExportService.saveGeneratedFiles(paths);
     if (!mounted) return;
     ExportService.hideExportLoader(context);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(paths.isEmpty
           ? "Aucun bulletin généré — lancez d'abord « Générer les bulletins »."
-          : '${paths.length} bulletin(s) généré(s) — sélectionnez l\'application '
-              'de partage dans la fenêtre suivante.'),
+          : '$saved bulletin(s) enregistré(s) dans Téléchargements.'),
       backgroundColor: paths.isEmpty ? HelmPalette.crimson500 : HelmPalette.emeraldDeep,
       behavior: SnackBarBehavior.floating,
     ));
-    if (paths.isNotEmpty) await ExportService.shareGeneratedFiles(paths);
   }
 
   /// ⭐ Parité web (LOT 225) — « Envoi groupé WhatsApp (API) » : POST
@@ -381,8 +387,9 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
               children: <Widget>[
                 Row(
                   children: <Widget>[
-                    const Icon(Icons.chat_bubble_outline,
-                        size: 18, color: Color(0xFF16A34A)),
+                    // ⭐ 2026-12-13 (EXAMS-C) — icône WhatsApp OFFICIELLE (miroir
+                    //    web OfficialIcons) — fin de la bulle générique Material.
+                    OfficialIcons.whatsapp(size: 18),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -660,23 +667,37 @@ class _StudentWhatsappRow extends ConsumerStatefulWidget {
 
 class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
   bool _sending = false;
-  bool _pdfBusy = false;
-  bool _cloudBusy = false;
+  bool _previewBusy = false;
+  bool _saveBusy = false;
 
-  /// ⭐ Parité web 2026-12-11 — bouton « Générer PDF » de la fiche bulletin
-  ///    (chaque élève, même bouton que le web) : POST /bulletins/generate-pdf
-  ///    avec le corps minimal { studentId, periodId, scopeLang } — hydratation
-  ///    serveur depuis la ReportCard persistée, PDF Puppeteer identique au
-  ///    web, partagé via la feuille système (ExportService).
-  Future<void> _generatePdf() async {
-    setState(() => _pdfBusy = true);
-    final Uint8List? bytes = await widget.repo.bulletinGeneratePdf(<String, dynamic>{
-      'studentId': '${widget.student['id']}',
-      'periodId': widget.periodId,
-      'scopeLang': widget.scopeLang.toUpperCase() == 'EN' ? 'EN' : 'FR',
-    });
+  /// Nom de fichier partagé Aperçu / Enregistrement :
+  /// « bulletin_<Nom>_<periodId>.pdf ».
+  String get _fileName {
+    final String name =
+        '${widget.student['lastName'] ?? ''} ${widget.student['firstName'] ?? ''}'
+            .trim()
+            .replaceAll(' ', '_');
+    return 'bulletin_${name.isEmpty ? 'eleve' : name}_${widget.periodId}.pdf';
+  }
+
+  /// Génération des octets du bulletin (POST /bulletins/generate-pdf,
+  /// corps minimal { studentId, periodId, scopeLang } — hydratation serveur
+  /// depuis la ReportCard persistée, PDF Puppeteer identique au web).
+  Future<Uint8List?> _fetchPdf() => widget.repo.bulletinGeneratePdf(<String, dynamic>{
+        'studentId': '${widget.student['id']}',
+        'periodId': widget.periodId,
+        'scopeLang': widget.scopeLang.toUpperCase() == 'EN' ? 'EN' : 'FR',
+      });
+
+  /// ⭐ 2026-12-13 (EXAMS-C) — APERÇU avant envoi (retour promoteur : « au
+  ///    niveau de la version web, on voit le bulletin avant de pouvoir
+  ///    envoyer ») : ouvre le visualiseur PDF central (rendu raster, bouton
+  ///    « Enregistrer »), sans aucune feuille de partage.
+  Future<void> _preview() async {
+    setState(() => _previewBusy = true);
+    final Uint8List? bytes = await _fetchPdf();
     if (!mounted) return;
-    setState(() => _pdfBusy = false);
+    setState(() => _previewBusy = false);
     if (bytes == null || bytes.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text(
@@ -688,15 +709,48 @@ class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
       ));
       return;
     }
-    final String name =
-        '${widget.student['lastName'] ?? ''} ${widget.student['firstName'] ?? ''}'
-            .trim()
-            .replaceAll(' ', '_');
-    await ExportService.shareBytes(
+    await ExportService.viewPdfBytes(
+      context: context,
       bytes: bytes,
-      fileName: 'bulletin_${name.isEmpty ? 'eleve' : name}_${widget.periodId}.pdf',
-      text: 'Bulletin — partagé depuis Academia Helm',
+      fileName: _fileName,
     );
+  }
+
+  /// ⭐ 2026-12-13 (EXAMS-C) — « Enregistrer PDF » : le bulletin part dans le
+  ///    dossier Téléchargements PUBLIC du téléphone (ExportService.
+  ///    saveToDownloads) — l'ANCIEN bouton « PDF » ouvrait la feuille de
+  ///    partage système, interprétée par le promoteur comme un échec de
+  ///    téléchargement.
+  Future<void> _savePdf() async {
+    setState(() => _saveBusy = true);
+    final Uint8List? bytes = await _fetchPdf();
+    if (!mounted) return;
+    if (bytes == null || bytes.isEmpty) {
+      setState(() => _saveBusy = false);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text(
+          "Génération impossible — générez d'abord les bulletins de la classe "
+          '(module Examens → Bulletins), puis réessayez.',
+        ),
+        backgroundColor: HelmPalette.crimson500,
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+    final bool ok = await ExportService.saveToDownloads(
+      bytes: bytes,
+      fileName: _fileName,
+    );
+    if (!mounted) return;
+    setState(() => _saveBusy = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Enregistré dans Téléchargements.'
+          : 'Enregistrement impossible — vérifiez la mémoire du téléphone '
+              'puis réessayez.'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+      behavior: SnackBarBehavior.floating,
+    ));
   }
 
   Future<void> _send() async {
@@ -753,62 +807,10 @@ class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
   /// ⭐ CDC YEHI OR Tech §5/§10 — envoi DIRECT du bulletin par l'API officielle
   ///    WhatsApp Cloud de Meta (miroir handleWhatsAppCloud web) : le parent
   ///    reçoit la notification SANS manipulation manuelle.
-  Future<void> _sendCloud() async {
-    setState(() => _cloudBusy = true);
-    final Map<String, dynamic>? data =
-        await widget.repo.bulletinWhatsAppSendCloud(<String, dynamic>{
-      'studentId': '${widget.student['id']}',
-      'periodId': widget.periodId,
-      'scopeLang': widget.scopeLang.toUpperCase() == 'EN' ? 'EN' : 'FR',
-    });
-    if (!mounted) return;
-    setState(() => _cloudBusy = false);
-    final String parent =
-        (data?['parentName'] as String?) ?? 'le parent';
-    final String status = '${data?['status'] ?? ''}';
-    if (status == 'NO_PHONE' || data?['hasPhone'] == false) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(
-          '$parent — aucun numéro de téléphone WhatsApp n\'est renseigné pour '
-          'le tuteur. Ajoutez-le dans Élèves et scolarité > Familles.',
-        ),
-        backgroundColor: HelmPalette.crimson500,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 5),
-      ));
-      return;
-    }
-    if (data?['success'] == true) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(
-          'Notification WhatsApp envoyée à $parent'
-          '${data?['phone'] != null ? ' (${data?['phone']})' : ''} — API '
-          'directe Meta, aucune manipulation requise.',
-        ),
-        backgroundColor: HelmPalette.emeraldDeep,
-        behavior: SnackBarBehavior.floating,
-      ));
-      return;
-    }
-    if (status == 'BLOCKED_QUOTA') {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(
-          'WhatsApp bloqué — quota ou plan. ${data?['error'] ?? ''} '
-          'Paramètres → WhatsApp pour activer un plan ou recharger.',
-        ),
-        backgroundColor: HelmPalette.crimson500,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 6),
-      ));
-      return;
-    }
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(
-          "Échec de l'envoi WhatsApp — ${data?['error'] ?? 'Erreur inconnue'}"),
-      backgroundColor: HelmPalette.crimson500,
-      behavior: SnackBarBehavior.floating,
-    ));
-  }
+  ///    ⭐ 2026-12-13 (EXAMS-C) — conservé au niveau CLASSE (bouton « Envoi
+  ///    groupé (API) » de la feuille, endpoint whatsapp-send-cloud-group) :
+  ///    l'action par élève de la rangée devient [Aperçu · Enregistrer PDF ·
+  ///    WhatsApp] (miroir web, demande promoteur).
 
   @override
   Widget build(BuildContext context) {
@@ -851,17 +853,53 @@ class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
               ],
             ),
           ),
+          // ── ⭐ 2026-12-13 (EXAMS-C) — actions de la rangée : [Aperçu ·
+          //    Enregistrer PDF · WhatsApp] (miroir web). L'ANCIEN bouton
+          //    « PDF » générait puis ouvrait la feuille de partage système :
+          //    l'aperçu passe par le visualiseur central, l'enregistrement par
+          //    saveToDownloads — plus AUCUNE feuille de partage nue.
+          Tooltip(
+            message: 'Aperçu du bulletin avant envoi',
+            child: Material(
+              color: _previewBusy
+                  ? HelmPalette.navySite.withValues(alpha: 0.12)
+                  : Colors.white,
+              borderRadius: BorderRadius.circular(HelmRadius.button),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(HelmRadius.button),
+                onTap: _previewBusy ? null : _preview,
+                child: Container(
+                  width: 34,
+                  height: 30,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(HelmRadius.button),
+                    border: Border.all(color: HelmPalette.borderInput),
+                  ),
+                  child: _previewBusy
+                      ? const SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.visibility_outlined,
+                          size: 15, color: HelmPalette.navySite),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
           Material(
-            color: _pdfBusy
+            color: _saveBusy
                 ? HelmPalette.navySite.withValues(alpha: 0.4)
                 : HelmPalette.navySite,
             borderRadius: BorderRadius.circular(HelmRadius.button),
             child: InkWell(
               borderRadius: BorderRadius.circular(HelmRadius.button),
-              onTap: _pdfBusy ? null : _generatePdf,
+              onTap: _saveBusy ? null : _savePdf,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                child: _pdfBusy
+                child: _saveBusy
                     ? const SizedBox(
                         width: 12,
                         height: 12,
@@ -872,11 +910,11 @@ class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
                       )
                     : const Row(
                         children: <Widget>[
-                          Icon(Icons.picture_as_pdf_outlined,
+                          Icon(Icons.download_outlined,
                               size: 13, color: Colors.white),
                           SizedBox(width: 5),
                           Text(
-                            'PDF',
+                            'Enregistrer PDF',
                             style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w800,
@@ -908,53 +946,14 @@ class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
                           valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
                         ),
                       )
-                    : const Row(
+                    : Row(
                         children: <Widget>[
-                          Icon(Icons.chat_bubble_outline,
-                              size: 13, color: Colors.white),
-                          SizedBox(width: 5),
-                          Text(
+                          // ⭐ 2026-12-13 (EXAMS-C) — logo WhatsApp OFFICIEL
+                          //    (miroir web OfficialIcons) en filigrane blanc.
+                          OfficialIcons.whatsapp(size: 13, fill: Colors.white),
+                          const SizedBox(width: 5),
+                          const Text(
                             'WhatsApp',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ],
-                      ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          // ⭐ CDC YEHI OR Tech — envoi DIRECT par l'API Meta (nuage), miroir
-          //    du bouton ciel du web (sans manipulation manuelle).
-          Material(
-            color: _cloudBusy
-                ? const Color(0xFF0369A1).withValues(alpha: 0.4)
-                : const Color(0xFF0369A1),
-            borderRadius: BorderRadius.circular(HelmRadius.button),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(HelmRadius.button),
-              onTap: _cloudBusy ? null : _sendCloud,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                child: _cloudBusy
-                    ? const SizedBox(
-                        width: 12,
-                        height: 12,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                        ),
-                      )
-                    : const Row(
-                        children: <Widget>[
-                          Icon(Icons.cloud_upload_outlined,
-                              size: 13, color: Colors.white),
-                          SizedBox(width: 5),
-                          Text(
-                            'Cloud',
                             style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w800,
@@ -1007,9 +1006,11 @@ class _BulletinClassCard extends StatelessWidget {
       actions.add(('send', 'Envoyer aux parents', Icons.outgoing_mail, true));
     }
     // ⭐ WhatsApp par élève — dès que des bulletins existent (parité web).
-    if (wf != null && wf.total > 0 && status != 'NONE' && status != 'DRAFT') {
-      actions.add(('whatsapp', 'WhatsApp par élève', Icons.chat_bubble_outline, false));
-    }
+    //    ⭐ 2026-12-13 (EXAMS-C) — rendu avec le logo WhatsApp OFFICIEL
+    //    (OfficialIcons.whatsapp, miroir web) via _WhatsappMiniButton : fin de
+    //    la bulle générique Icons.chat_bubble_outline.
+    final bool hasWhatsapp =
+        wf != null && wf.total > 0 && status != 'NONE' && status != 'DRAFT';
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -1052,22 +1053,75 @@ class _BulletinClassCard extends StatelessWidget {
               'Aucun bulletin pour cette période — générez-les pour lancer le workflow.',
               style: TextStyle(fontSize: 10, color: HelmPalette.graphite500),
             ),
-          if (actions.isNotEmpty) ...<Widget>[
+          if (actions.isNotEmpty || hasWhatsapp) ...<Widget>[
             const SizedBox(height: 10),
             Wrap(
               spacing: 6,
               runSpacing: 6,
-              children: actions
-                  .map(((String, String, IconData, bool) a) => MiniActionButton(
-                        label: a.$2,
-                        icon: a.$3,
-                        filled: a.$4,
-                        onPressed: busy ? null : () => onAction(a.$1),
-                      ))
-                  .toList(),
+              children: <Widget>[
+                for (final (String, String, IconData, bool) a in actions)
+                  MiniActionButton(
+                    label: a.$2,
+                    icon: a.$3,
+                    filled: a.$4,
+                    onPressed: busy ? null : () => onAction(a.$1),
+                  ),
+                // ⭐ 2026-12-13 (EXAMS-C) — bouton « WhatsApp par élève » avec
+                //    l'icône officielle (même gabarit que MiniActionButton).
+                if (hasWhatsapp)
+                  _WhatsappMiniButton(
+                    onPressed: busy ? null : () => onAction('whatsapp'),
+                  ),
+              ],
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// ⭐ 2026-12-13 (EXAMS-C) — Bouton « WhatsApp par élève » avec le logo
+/// WhatsApp OFFICIEL (OfficialIcons.whatsapp — miroir du composant web
+/// OfficialIcons.tsx), même gabarit que MiniActionButton (rayon 10, padding,
+/// bordure teintée) : la couleur reste le vert WhatsApp officiel.
+class _WhatsappMiniButton extends StatelessWidget {
+  const _WhatsappMiniButton({required this.onPressed});
+
+  final VoidCallback? onPressed;
+
+  static const Color _kWaGreen = Color(0xFF16A34A);
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: _kWaGreen.withValues(alpha: 0.45)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              OfficialIcons.whatsapp(size: 13),
+              const SizedBox(width: 5),
+              const Text(
+                'WhatsApp par élève',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: _kWaGreen,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

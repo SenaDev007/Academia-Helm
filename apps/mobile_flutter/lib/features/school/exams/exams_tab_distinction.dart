@@ -556,7 +556,7 @@ class _ExamsDistinctionTabState extends ConsumerState<ExamsDistinctionTab> {
           text: 'Tableau d\u2019honneur — ${_selectedClassName} — Academia Helm');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Tableau d\u2019honneur généré — fichier prêt à être partagé.'),
+          content: Text('Tableau d\u2019honneur généré — enregistré dans Téléchargements.'),
           backgroundColor: HelmPalette.emeraldDeep,
           behavior: SnackBarBehavior.floating,
         ));

@@ -58,6 +58,14 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
   //   Étape 1 : Trimestres → Étape 2 : Classes du trimestre → Étape 3 : Fiche.
   String _navStep = 'periods';
 
+  /// ⭐ 2026-12-13 (EXAMS-C) — Badges « rattrapages en attente » : comptes
+  /// d'élèves éligibles (ABSENT/SICK) PAR ÉVALUATION (endpoint identique au
+  /// web : GET /institutional-exams/retakes/eligible-counts?ids=…, chargé par
+  /// tranches de 200 ids comme la garde contrôleur). Affichage miroir web :
+  /// pastille violette par trimestre (étape 1), par classe (étape 2) et par
+  /// session (étape 3 — max des comptes des évaluations de la session).
+  Map<String, int> _retakeCounts = const <String, int>{};
+
   /// Portée du module (niveau sélectionné à l'ÉTAPE 1) — pilote la piste EN.
   ExamScope? get _scope => examScopeOf(ref);
 
@@ -97,7 +105,22 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
             style: const TextStyle(fontSize: 11, color: HelmPalette.graphite500),
           ),
           const SizedBox(height: 10),
-          for (int i = 0; i < _periods.length; i++)
+          for (int i = 0; i < _periods.length; i++) ...<Widget>[
+            // ⭐ 2026-12-13 (EXAMS-C) — badge « rattrapages en attente » du
+            //    trimestre (miroir RetakeEligibleBadge web, somme des sessions).
+            if (_periodRetakes(_periods[i].id) > 0)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
+                  children: <Widget>[
+                    const Spacer(),
+                    _RetakeBadge(
+                      count: _periodRetakes(_periods[i].id),
+                      isEN: _scope?.isEN ?? false,
+                    ),
+                  ],
+                ),
+              ),
             GradingPeriodCard(
               period: _periods[i],
               index: i + 1,
@@ -124,6 +147,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
                 _navStep = 'classes';
               }),
             ),
+          ],
         ],
       ),
     );
@@ -180,7 +204,23 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
                 : ListView(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                     children: <Widget>[
-                      for (final Map<String, dynamic> cls in _classes)
+                      for (final Map<String, dynamic> cls in _classes) ...<Widget>[
+                        // ⭐ 2026-12-13 (EXAMS-C) — badge « rattrapages en
+                        //    attente » de la classe (miroir web, somme des
+                        //    sessions de la classe pour le trimestre).
+                        if (_classRetakes('${cls['id']}') > 0)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Row(
+                              children: <Widget>[
+                                const Spacer(),
+                                _RetakeBadge(
+                                  count: _classRetakes('${cls['id']}'),
+                                  isEN: _scope?.isEN ?? false,
+                                ),
+                              ],
+                            ),
+                          ),
                         GradingClassCard(
                           className: classNameForScope(cls, isEN: _scope?.isEN ?? false),
                           studentCount: _classStudentCount(cls),
@@ -198,6 +238,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
                             _navStep = 'sheet';
                           }),
                         ),
+                      ],
                     ],
                   ),
           ),
@@ -371,6 +412,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
         }
       });
       await _loadSheet();
+      if (mounted) await _loadRetakeCounts();
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -387,6 +429,90 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
           (_periodId == null || e.periodId == _periodId) &&
           !<String>['CANCELLED'].contains(e.status))
       .toList();
+
+  // ── ⭐ 2026-12-13 (EXAMS-C) — Badges éligibles au rattrapage ────────────────
+
+  /// Clé de session (type × dates) — identique au groupement de l'étape 3.
+  String _sessionKey(ExamEvaluation e) {
+    final String sd = e.startDate ?? e.evaluationDate;
+    final String ed = e.endDate ?? e.startDate ?? e.evaluationDate;
+    return '${e.evaluationTypeId ?? '_no_type'}|$sd|$ed';
+  }
+
+  /// Compte d'une SESSION = MAX des comptes de ses évaluations (miroir web
+  /// retakesByGroup : un élève absent à toutes les matières compte une fois).
+  int _sessionRetakes(List<ExamEvaluation> session) {
+    int m = 0;
+    for (final ExamEvaluation e in session) {
+      final int v = _retakeCounts[e.id] ?? 0;
+      if (v > m) m = v;
+    }
+    return m;
+  }
+
+  /// Sessions d'un ensemble d'évaluations (groupées par type × dates), dans
+  /// l'ordre chronologique.
+  List<List<ExamEvaluation>> _groupSessions(Iterable<ExamEvaluation> evals) {
+    final Map<String, List<ExamEvaluation>> sessions =
+        <String, List<ExamEvaluation>>{};
+    for (final ExamEvaluation e in evals) {
+      sessions.putIfAbsent(_sessionKey(e), () => <ExamEvaluation>[]).add(e);
+    }
+    return sessions.values.toList();
+  }
+
+  /// Total d'une période (étape 1) : somme des comptes de sessions.
+  int _periodRetakes(String periodId) {
+    int total = 0;
+    for (final List<ExamEvaluation> s in _groupSessions(_evaluations
+        .where((ExamEvaluation e) =>
+            e.periodId == periodId && e.status != 'CANCELLED'))) {
+      total += _sessionRetakes(s);
+    }
+    return total;
+  }
+
+  /// Total d'une classe du trimestre (étape 2) : somme des comptes de sessions.
+  int _classRetakes(String classId) {
+    int total = 0;
+    for (final List<ExamEvaluation> s in _groupSessions(_evaluations
+        .where((ExamEvaluation e) =>
+            e.classId == classId &&
+            e.periodId == _periodId &&
+            e.status != 'CANCELLED'))) {
+      total += _sessionRetakes(s);
+    }
+    return total;
+  }
+
+  /// Compte d'une session de l'étape 3 (classe ouverte + période courante).
+  int _openSessionRetakes(List<ExamEvaluation> session) => _sessionRetakes(session);
+
+  /// Chargement des comptes éligibles (≤ 200 ids par appel — garde contrôleur,
+  /// miroir web). Badges OPTIONNELS : un échec n'affiche simplement pas les
+  /// pastilles (miroir web `catch → setRetakeCounts({})`).
+  Future<void> _loadRetakeCounts() async {
+    final ExamsRepository? repo = _repo;
+    if (repo == null) return;
+    final List<String> ids = _evaluations
+        .map((ExamEvaluation e) => e.id)
+        .where((String s) => s.isNotEmpty)
+        .toSet()
+        .toList();
+    final Map<String, int> out = <String, int>{};
+    for (int i = 0; i < ids.length; i += 200) {
+      final List<String> chunk =
+          ids.sublist(i, i + 200 > ids.length ? ids.length : i + 200);
+      try {
+        final Map<String, int>? counts = await repo.retakeEligibleCounts(chunk);
+        if (counts != null) out.addAll(counts);
+      } catch (_) {
+        // badges optionnels — ne jamais bloquer la page
+      }
+    }
+    if (!mounted) return;
+    setState(() => _retakeCounts = out);
+  }
 
   Future<void> _loadSheet() async {
     final ExamEvaluation? ev = _selectedEval;
@@ -829,20 +955,37 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
           else
             ...sessionList.map((List<ExamEvaluation> evs) {
               final ExamEvaluation first = evs.first;
-              return GradingSessionCard(
-                typeName: evalTypeFullName(
-                    first.evaluationTypeCode, first.evaluationTypeName),
-                subjectEvaluations: evs,
-                isEN: isEN,
-                isMaternelle: _scope?.isMaternelle ?? false,
-                statusOf: (String s) => s,
-                onOpenSubject: (ExamEvaluation ev) {
-                  setState(() {
-                    _selectedEval = ev;
-                    _sheetError = null;
-                  });
-                  _loadSheet();
-                },
+              final int retakes = _openSessionRetakes(evs);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: <Widget>[
+                  // ⭐ 2026-12-13 (EXAMS-C) — badge « rattrapages en attente »
+                  //    de la session (miroir web : MAX des comptes des
+                  //    évaluations de la session).
+                  if (retakes > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: _RetakeBadge(
+                        count: retakes,
+                        isEN: isEN,
+                      ),
+                    ),
+                  GradingSessionCard(
+                    typeName: evalTypeFullName(
+                        first.evaluationTypeCode, first.evaluationTypeName),
+                    subjectEvaluations: evs,
+                    isEN: isEN,
+                    isMaternelle: _scope?.isMaternelle ?? false,
+                    statusOf: (String s) => s,
+                    onOpenSubject: (ExamEvaluation ev) {
+                      setState(() {
+                        _selectedEval = ev;
+                        _sheetError = null;
+                      });
+                      _loadSheet();
+                    },
+                  ),
+                ],
               );
             }),
         ],
@@ -1591,6 +1734,48 @@ class _QualButton extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ⭐ 2026-12-13 (EXAMS-C) — Pastille « rattrapages en attente » (miroir EXACT
+// de RetakeEligibleBadge web : fond violet-100, texte violet-700, icône de
+// reprise, masquée si le compte est nul).
+// ─────────────────────────────────────────────────────────────────────────────
+class _RetakeBadge extends StatelessWidget {
+  const _RetakeBadge({required this.count, required this.isEN});
+
+  final int count;
+  final bool isEN;
+
+  @override
+  Widget build(BuildContext context) {
+    if (count <= 0) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF5F3FF),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: const Color(0xFFDDD6FE)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          const Icon(Icons.restart_alt, size: 11, color: Color(0xFF6D28D9)),
+          const SizedBox(width: 4),
+          Text(
+            isEN
+                ? '$count make-up${count > 1 ? 's' : ''}'
+                : '$count rattrapage${count > 1 ? 's' : ''}',
+            style: const TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFF6D28D9),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -23,7 +23,8 @@ import 'students_pdf_exports.dart';
 //   • VALIDER → PDF natif FORMAT A5 (students_pdf_exports.dart) : en-tête
 //     officiel République/Ministère/École + logo, champs manuscrits
 //     (Caveat) — bleu gras, observation en ROUGE — cachet + signature du
-//     directeur DU NIVEAU (même source que les bulletins), puis partage.
+//     directeur DU NIVEAU (même source que les bulletins), puis
+//     enregistrement dans Téléchargements publics.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class StudentsCertificatesTab extends ConsumerStatefulWidget {
@@ -823,7 +824,7 @@ class _CertificateSheetState extends State<_CertificateSheet> {
       await ExportService.runWithLoader(
         context,
         'Génération du certificat A5…',
-        '✅ Certificat validé — PDF A5 sauvegardé et partagé.',
+        'Certificat validé — PDF A5 enregistré dans Téléchargements.',
         () => StudentsPdfExports.shareCertificatScolarite(
           // ⭐ Standard national des noms — document officiel normalisé.
           studentName: helmFormatFullName(

@@ -3,8 +3,9 @@
 // Économat — remplace les exports Excel côté client du web (excel-exports.ts,
 // reports-exports.ts, xlsx de CollectionSummaryContent) qui ne peuvent pas
 // tourner en Dart. Chaque builder reçoit des lignes neutres (headers + rows)
-// construites à partir des modèles des onglets, puis le classeur est partagé
-// via ExportService.shareBytes (feuille de partage système).
+// construites à partir des modèles des onglets, puis le classeur est
+// ENREGISTRÉ dans Téléchargements via ExportService.saveToDownloads
+// (⭐ 2026-12-14 : « Exporter » = fichier réel, plus de feuille de partage).
 //
 // Correspondances web → mobile :
 //   • exportTransactionsToExcel      → onglet « Encaissements »
@@ -181,7 +182,10 @@ class FinanceExcelExports {
       }
       final List<int> bytes = wb.saveAsStream();
       wb.dispose();
-      return ExportService.shareBytes(
+      // ⭐ 2026-12-14 — « Exporter » = ENREGISTRER (fichier réel dans
+      // Téléchargements, comme le navigateur web) — plus de feuille de
+      // partage système pour les générations de classeurs.
+      return ExportService.saveToDownloads(
         bytes: Uint8List.fromList(bytes),
         fileName: fileName,
       );

@@ -141,10 +141,37 @@ class _StudentsAssignmentsTabState extends ConsumerState<StudentsAssignmentsTab>
         _repo.history(year),
       ]);
       if (!mounted) return;
+      // ⭐ 2026-12-12 (retour promoteur) — fallback miroir web
+      //    (AffectationVersClassePhysique.tsx) : si l'endpoint des classes
+      //    officielles ne renvoie rien, on déduit les classes officielles
+      //    DISTINCTES depuis le champ academicClass des élèves sans classe
+      //    physique (l'endpoint /students/students-without-physical-class
+      //    inclut academicClass {id, name, level…}).
+      List<_OfficialClass> official = res[2] as List<_OfficialClass>;
+      if (official.isEmpty) {
+        final Map<String, _OfficialClass> dedup =
+            <String, _OfficialClass>{};
+        for (final _NoPhysEnrollment e
+            in res[0] as List<_NoPhysEnrollment>) {
+          final String? id = e.academicClassId;
+          if (id == null || id.isEmpty || dedup.containsKey(id)) continue;
+          final String name = e.officialClassName ?? '';
+          if (name.isEmpty) continue;
+          dedup[id] = _OfficialClass(
+            id: id,
+            name: name,
+            levelName: e.officialClassLevel,
+          );
+        }
+        official = dedup.values.toList()
+          ..sort((_OfficialClass a, _OfficialClass b) => a.name
+              .toLowerCase()
+              .compareTo(b.name.toLowerCase()));
+      }
       setState(() {
         _withoutClass = res[0] as List<_NoPhysEnrollment>;
         _physClasses = res[1] as List<_PhysClass>;
-        _officialClasses = res[2] as List<_OfficialClass>;
+        _officialClasses = official;
         _enrollments = res[3] as List<_Enr>;
         _history = res[4] as List<_TransferHistory>;
         _loading = false;
@@ -706,6 +733,9 @@ class _StudentsAssignmentsTabState extends ConsumerState<StudentsAssignmentsTab>
           rows: <HelmRowData>[
             for (final _NoPhysEnrollment s in filtered)
               HelmRowData(
+                // ⭐ Case à cocher manuelle déjà dessinée → pas de checkbox
+                //    natif DataTable (sinon DEUX colonnes de checkboxes).
+                showCheckbox: false,
                 onTap: () => setState(() {
                   if (_selectedEnrIds.contains(s.id)) {
                     _selectedEnrIds.remove(s.id);
@@ -955,6 +985,9 @@ class _StudentsAssignmentsTabState extends ConsumerState<StudentsAssignmentsTab>
             rows: <HelmRowData>[
               for (final _Enr e in students)
                 HelmRowData(
+                  // ⭐ Case à cocher manuelle déjà dessinée → pas de checkbox
+                  //    natif DataTable (sinon DEUX colonnes de checkboxes).
+                  showCheckbox: false,
                   onTap: () => setState(() {
                     if (_selectedStudentIds.contains(e.studentId)) {
                       _selectedStudentIds.remove(e.studentId);
@@ -1514,14 +1547,27 @@ class _AssignmentsRepository {
     return list.whereType<Map<String, dynamic>>().map(_PhysClass.fromJson).toList();
   }
 
-  // GET /academic-classes?isActive=true&academicYearId=... (classes officielles)
+  // GET /pedagogy/academic-structure/classes?academicYearId=… — classes
+  // OFFICIELLES. ⭐ 2026-12-12 (retour promoteur) : l'ancien appel GET
+  // /academic-classes visait un endpoint qui N'EXISTE PAS dans le backend
+  // (d'où un filtre « Filtrer par classe officielle » cassé). Même endpoint
+  // que finance_tab_fees.dart. Réponse tolérante : liste brute ou enveloppée
+  // {data:[…]} / {classes:[…]} (comme le BFF web AffectationVersClassePhysique).
   Future<List<_OfficialClass>> officialClasses(String yearId) async {
     final dynamic data = await _getRaw(
-      '/academic-classes',
-      query: <String, dynamic>{'isActive': 'true', 'academicYearId': yearId},
+      '/pedagogy/academic-structure/classes',
+      query: <String, dynamic>{'academicYearId': yearId},
     );
-    final List<dynamic> list = _asList(data);
-    return list.whereType<Map<String, dynamic>>().map(_OfficialClass.fromJson).toList();
+    List<dynamic> list = _asList(data);
+    if (list.isEmpty && data is Map) {
+      final dynamic wrapped = data['classes'];
+      if (wrapped is List) list = wrapped;
+    }
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(_OfficialClass.fromJson)
+        .where((_OfficialClass c) => c.id.isNotEmpty && c.name.isNotEmpty)
+        .toList();
   }
 
   // GET /academic-classes?isActive=true (toutes — pour les séries)
@@ -1683,6 +1729,10 @@ class _NoPhysEnrollment {
   final String? academicClassId;
   final String? officialClassName;
 
+  /// Nom du niveau de la classe officielle (academicClass.level.name) — sert
+  /// au fallback « classes officielles déduites des élèves » (miroir web).
+  final String? officialClassLevel;
+
   const _NoPhysEnrollment({
     required this.id,
     required this.studentId,
@@ -1691,6 +1741,7 @@ class _NoPhysEnrollment {
     required this.matricule,
     this.academicClassId,
     this.officialClassName,
+    this.officialClassLevel,
   });
 
   String get displayName =>
@@ -1707,6 +1758,9 @@ class _NoPhysEnrollment {
     final Map<String, dynamic> ac = json['academicClass'] is Map<String, dynamic>
         ? json['academicClass'] as Map<String, dynamic>
         : const <String, dynamic>{};
+    final Map<String, dynamic> acLevel = ac['level'] is Map<String, dynamic>
+        ? ac['level'] as Map<String, dynamic>
+        : const <String, dynamic>{};
     return _NoPhysEnrollment(
       id: _s(json['id']) ?? '',
       studentId: _s(student['id']) ?? _s(json['studentId']) ?? '',
@@ -1715,6 +1769,7 @@ class _NoPhysEnrollment {
       matricule: _s(student['matricule']) ?? _s(student['studentCode']) ?? '',
       academicClassId: _s(ac['id'] ?? json['academicClassId']),
       officialClassName: _s(ac['name']),
+      officialClassLevel: _s(acLevel['name'] ?? acLevel['label']),
     );
   }
 }

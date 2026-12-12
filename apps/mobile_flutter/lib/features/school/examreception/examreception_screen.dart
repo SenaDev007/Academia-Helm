@@ -73,7 +73,7 @@ class _ExamReceptionModuleScreenState
     await ExportService.runWithLoader(
       context,
       'Génération du PDF…',
-      'Document partagé.',
+      'Document enregistré dans Téléchargements.',
       () => ExportService.downloadAndShare(
         context,
         ref,

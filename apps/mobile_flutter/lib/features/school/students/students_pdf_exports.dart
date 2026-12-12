@@ -11,8 +11,9 @@
 //     école) | Classe à suivre (nouvelle école), école d'accueil, motif,
 //     signature du directeur — A4 paysage comme le modèle Educmaster primaire).
 //
-// Les octets sont produits ici puis partagés via ExportService.shareBytes
-// (feuille de partage système). Couleurs : PdfColor.fromInt hex Academia.
+// Les octets sont produits ici puis ENREGISTRÉS dans Téléchargements via
+// ExportService.saveToDownloads (parité web « Télécharger » — plus de feuille
+// de partage sur les exports). Couleurs : PdfColor.fromInt hex Academia.
 // ═══════════════════════════════════════════════════════════════════════════
 import 'dart:typed_data';
 
@@ -53,7 +54,7 @@ class StudentsPdfExports {
   // CERTIFICAT DE SCOLARITÉ
   // ═══════════════════════════════════════════════════════════════════════════
 
-  /// ⭐ 2026-12-12 — Génère et partage le certificat de scolarité d'un élève.
+  /// ⭐ 2026-12-12 — Génère le certificat de scolarité d'un élève.
   /// FORMAT A5 OBLIGATOIRE (148 × 210 mm) — même structure officielle que le
   /// web : en-tête République/Ministère/École + logo, champs remplis en
   /// STYLE MANUSCRIT (police Caveat) — bleu gras pour assiduité/conduite/
@@ -401,10 +402,12 @@ class StudentsPdfExports {
       final Uint8List bytes = await doc.save();
       final String safeName = studentName.replaceAll(
           RegExp(r'[^A-Za-z0-9]+'), '_');
-      return ExportService.shareBytes(
+      // ⭐ 2026-12-13 (parité web) — « Générer le PDF » = fichier SAUVEGARDÉ
+      //    dans Téléchargements publics (plus de feuille de partage).
+      return ExportService.saveToDownloads(
         bytes: bytes,
         fileName: 'certificat_scolarite_$safeName.pdf',
-        text: 'Certificat de scolarité A5 — $studentName',
+        shareText: 'Certificat de scolarité A5 — $studentName',
       );
     } catch (e) {
       return false;
@@ -415,9 +418,9 @@ class StudentsPdfExports {
   // FICHE DE TRANSFERT (miroir FicheTransfertModal.tsx — modèle Educmaster)
   // ═══════════════════════════════════════════════════════════════════════════
 
-  /// Génère et partage une fiche de transfert (A4 paysage) pour une ou
-  /// plusieurs lignes élèves (N°, nom, matricule, classe suivie, classe à
-  /// suivre) — même tableau accumulateur que le web.
+  /// Génère une fiche de transfert (A4 paysage) pour une ou plusieurs lignes
+  /// élèves (N°, nom, matricule, classe suivie, classe à suivre) — même
+  /// tableau accumulateur que le web. Fichier enregistré dans Téléchargements.
   static Future<bool> shareFicheTransfert({
     required List<TransfertStudentRow> students,
     required String targetSchool,
@@ -543,10 +546,12 @@ class StudentsPdfExports {
       final String safeFirst = students.isNotEmpty
           ? students.first.name.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')
           : 'eleve';
-      return ExportService.shareBytes(
+      // ⭐ 2026-12-13 (parité web) — « Générer le PDF » = fichier SAUVEGARDÉ
+      //    dans Téléchargements publics (plus de feuille de partage).
+      return ExportService.saveToDownloads(
         bytes: bytes,
         fileName: 'fiche_transfert_educmaster_$safeFirst.pdf',
-        text: 'Fiche de transfert — '
+        shareText: 'Fiche de transfert — '
             '${students.length} élève${students.length > 1 ? 's' : ''}',
       );
     } catch (_) {

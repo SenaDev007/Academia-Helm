@@ -8,7 +8,15 @@ import '../../../shared/format/name_format.dart';
 // Repository du module Vie Scolaire — appelle les MÊMES endpoints NestJS que
 // le web (`discipline/conduct/rules`, `discipline/conduct/sanctions`,
 // `discipline/conduct/settings`, `classes`, `students`).
-// Lectures : GET — échec silencieux par appel (section vide), comme le web.
+// Lectures : deux familles —
+//   • variantes LENIENTES (rules / sanctions / conductSettings /
+//     secondaryClasses / studentsByClass) : échec silencieux par appel
+//     (section vide), comme le web ;
+//   • variantes STRICTES (*Strict) : lèvent en cas d'échec réseau — utilisées
+//     par les onglets pour l'UI « données collantes + bandeau Réessayer »
+//     (un GET en échec ne doit JAMAIS remplacer des données affichées par []).
+// Pagination (parité web /api/all-classes) : /classes et /students sont
+// paginés côté serveur — on boucle les pages au lieu de ne lire que la 1re.
 // Écritures (CRUD complet mobile) : POST/PUT rules, POST/DELETE sanctions,
 // PUT settings — via [_action], true si 200/201, false sinon (snackbar
 // générique côté UI, même contrat que les autres repositories).
@@ -81,7 +89,7 @@ class DiscSanction {
     this.notificationChannels = const <String, String?>{},
   });
 
-  bool get isActive => status == 'ACTIVE';
+  bool get isActive => status.toUpperCase() == 'ACTIVE';
 
   /// Résumé lisible des canaux de notification (miroir du tooltip web
   /// `NotificationBadge` : « WhatsApp: X | SMS: Y · Création/Annulation »).
@@ -115,7 +123,10 @@ class DiscSanction {
       pointsDeducted: _n(json['points_deducted'] ?? json['pointsDeducted']),
       sanctionDate:
           _s(json['sanction_date'] ?? json['sanctionDate'] ?? json['createdAt']),
-      status: _s(json['status']) ?? 'ACTIVE',
+      // ⭐ Normalisation de la casse (backend/web : 'ACTIVE' vs 'active') —
+      //    sinon les compteurs de conduite restent vides malgré des
+      //    sanctions présentes.
+      status: (_s(json['status']) ?? 'ACTIVE').toUpperCase(),
       comment: _s(json['comment']),
       notificationStatus: _s(json['notificationStatus']),
       parentNotifiedAt: _s(json['parentNotifiedAt']),
@@ -195,9 +206,11 @@ class DiscConductSettings {
     required this.criticalThreshold,
   });
 
-  /// Défauts du backend quand aucune configuration : 20 / 5.
+  /// Défauts quand aucune configuration — MÊMES VALEURS QUE LE WEB
+  /// (DisciplineWorkspace.tsx useDisciplineData : conduct_reference: 17,
+  /// critical_threshold: 5).
   const DiscConductSettings.defaults()
-      : conductReference = 20,
+      : conductReference = 17,
         criticalThreshold = 5;
 
   factory DiscConductSettings.fromJson(Map<String, dynamic> json) =>
@@ -262,9 +275,31 @@ class DisciplineRepository {
 
   final Dio _dio;
 
+  // ── Pagination (parité web /api/all-classes route.ts : PAGE_SIZE=100,
+  //    MAX_PAGES=20) ──
+  //    • /classes : PaginationDto backend (limit Max(100), page dès 1) →
+  //      réponse { data, pagination: { hasNext, totalPages… } }.
+  //    • /students : students-prisma.service.ts → pageSize =
+  //      Math.min(limit || 50, 200) — DÉFAUT 50 qui tronquait les grandes
+  //      classes ; on demande explicitement 200 (max serveur) et on pagine.
+  static const int _kClassesPageSize = 100;
+  static const int _kClassesMaxPages = 20;
+  static const int _kStudentsPageSize = 200;
+  static const int _kStudentsMaxPages = 10;
+
   // ── Barème des fautes ──
   Future<List<DiscRule>> rules(String yearId, {String? schoolLevelId}) async {
-    final List<Map<String, dynamic>> rows = _asMapList(await _getRaw(
+    try {
+      return await rulesStrict(yearId, schoolLevelId: schoolLevelId);
+    } catch (_) {
+      return const <DiscRule>[];
+    }
+  }
+
+  /// Variante STRICTE — lève en cas d'échec réseau (au lieu de renvoyer []).
+  Future<List<DiscRule>> rulesStrict(String yearId,
+      {String? schoolLevelId}) async {
+    final List<Map<String, dynamic>> rows = _asMapList(await _getRawStrict(
         '/discipline/conduct/rules',
         query: <String, dynamic>{
           'academicYearId': yearId,
@@ -276,7 +311,17 @@ class DisciplineRepository {
   // ── Sanctions ──
   Future<List<DiscSanction>> sanctions(String yearId,
       {String? schoolLevelId}) async {
-    final List<Map<String, dynamic>> rows = _asMapList(await _getRaw(
+    try {
+      return await sanctionsStrict(yearId, schoolLevelId: schoolLevelId);
+    } catch (_) {
+      return const <DiscSanction>[];
+    }
+  }
+
+  /// Variante STRICTE — lève en cas d'échec réseau (au lieu de renvoyer []).
+  Future<List<DiscSanction>> sanctionsStrict(String yearId,
+      {String? schoolLevelId}) async {
+    final List<Map<String, dynamic>> rows = _asMapList(await _getRawStrict(
         '/discipline/conduct/sanctions',
         query: <String, dynamic>{
           'academicYearId': yearId,
@@ -287,30 +332,106 @@ class DisciplineRepository {
 
   // ── Paramètres conduite ──
   Future<DiscConductSettings> conductSettings(String yearId) async {
-    final dynamic data = await _getRaw('/discipline/conduct/settings',
+    try {
+      return await conductSettingsStrict(yearId);
+    } catch (_) {
+      return const DiscConductSettings.defaults();
+    }
+  }
+
+  /// Variante STRICTE — lève en cas d'échec réseau (au lieu des défauts).
+  Future<DiscConductSettings> conductSettingsStrict(String yearId) async {
+    final dynamic data = await _getRawStrict('/discipline/conduct/settings',
         query: <String, dynamic>{'academicYearId': yearId});
     return data is Map<String, dynamic>
         ? DiscConductSettings.fromJson(data)
         : const DiscConductSettings.defaults();
   }
 
-  // ── Classes secondaires (pagination + filtre SECONDAIRE, comme le web) ──
+  // ── Classes secondaires (pagination complète + filtre SECONDAIRE) ──
+  //    ⭐ FIX : avant, un SEUL GET page 1 (limit=100 sans page) — les écoles
+  //    de plus de 100 classes perdaient toutes les classes au-delà (le web
+  //    BFF /api/all-classes pagine jusqu'à 20 pages). Même pagination ici.
   Future<List<DiscClass>> secondaryClasses(String yearId) async {
-    final List<Map<String, dynamic>> rows = _asMapList(await _getRaw(
-        '/classes',
-        query: <String, dynamic>{'academicYearId': yearId, 'limit': 100}));
+    try {
+      return await secondaryClassesStrict(yearId);
+    } catch (_) {
+      return const <DiscClass>[];
+    }
+  }
+
+  /// Variante STRICTE — lève en cas d'échec réseau (au lieu de renvoyer []).
+  Future<List<DiscClass>> secondaryClassesStrict(String yearId) async {
+    final List<Map<String, dynamic>> rows = await _allClassRows(yearId);
     return rows
         .map(DiscClass.fromJson)
         .where((DiscClass c) => c.levelCode == 'SECONDAIRE')
         .toList();
   }
 
+  /// Toutes les classes du tenant, TOUTES pages confondues (parité web
+  /// /api/all-classes route.ts : 20 pages max, dédoublonnage par id,
+  /// arrêt sur page incomplète ou pagination.hasNext=false).
+  Future<List<Map<String, dynamic>>> _allClassRows(String yearId) async {
+    final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
+    final Set<String> seen = <String>{};
+    for (int page = 1; page <= _kClassesMaxPages; page++) {
+      final dynamic data = await _getRawStrict('/classes',
+          query: <String, dynamic>{
+            'academicYearId': yearId,
+            'limit': _kClassesPageSize,
+            'page': page,
+          });
+      final List<Map<String, dynamic>> rows = _asMapList(data);
+      for (final Map<String, dynamic> r in rows) {
+        final String? id = _s(r['id']);
+        if (id == null || !seen.add(id)) continue;
+        out.add(r);
+      }
+      // Fin de liste : page incomplète ou enveloppe paginée sans suite.
+      if (rows.length < _kClassesPageSize || !_hasNextPage(data, page)) break;
+    }
+    return out;
+  }
+
   // ── Élèves d'une classe (chargés à la demande) ──
-  Future<List<DiscStudent>> studentsByClass(String classId, String yearId) async {
-    final List<Map<String, dynamic>> rows = _asMapList(await _getRaw(
-        '/students',
-        query: <String, dynamic>{'classId': classId, 'academicYearId': yearId}));
-    return rows.map(DiscStudent.fromJson).toList();
+  //    ⭐ FIX : sans `limit`, /students ne renvoie que 50 élèves (défaut
+  //    backend) — les grandes classes étaient TRONQUÉES silencieusement.
+  //    On demande 200 (max serveur Math.min(limit, 200)) et on pagine.
+  Future<List<DiscStudent>> studentsByClass(
+      String classId, String yearId) async {
+    try {
+      return await studentsByClassStrict(classId, yearId);
+    } catch (_) {
+      return const <DiscStudent>[];
+    }
+  }
+
+  /// Variante STRICTE — lève en cas d'échec réseau (au lieu de renvoyer []).
+  Future<List<DiscStudent>> studentsByClassStrict(
+      String classId, String yearId) async {
+    final List<DiscStudent> out = <DiscStudent>[];
+    final Set<String> seen = <String>{};
+    for (int page = 1; page <= _kStudentsMaxPages; page++) {
+      final dynamic data = await _getRawStrict('/students',
+          query: <String, dynamic>{
+            'classId': classId,
+            'academicYearId': yearId,
+            'limit': _kStudentsPageSize,
+            'page': page,
+          });
+      final List<Map<String, dynamic>> rows = _asMapList(data);
+      for (final Map<String, dynamic> r in rows) {
+        final String? id = _s(r['id']);
+        if (id == null || !seen.add(id)) continue;
+        out.add(DiscStudent.fromJson(r));
+      }
+      // Fin de liste : page incomplète ou enveloppe paginée sans suite.
+      if (rows.length < _kStudentsPageSize || !_hasNextPage(data, page)) {
+        break;
+      }
+    }
+    return out;
   }
 
   // ── Écritures (CRUD complet — mêmes endpoints que le web) ──
@@ -416,17 +537,30 @@ class DisciplineRepository {
     }
   }
 
-  Future<dynamic> _getRaw(String path,
+  /// GET strict — lève en cas d'échec (au lieu de renvoyer null) : les
+  /// variantes *Strict des lectures s'appuient dessus pour signaler l'erreur
+  /// à l'UI (bandeau Réessayer) sans jamais effacer les données affichées.
+  Future<dynamic> _getRawStrict(String path,
       {Map<String, dynamic> query = const <String, dynamic>{}}) async {
-    try {
-      final Response<dynamic> res = await _dio.get<dynamic>(
-        path,
-        queryParameters: _clean(query),
-      );
-      return res.data;
-    } catch (_) {
-      return null;
-    }
+    final Response<dynamic> res = await _dio.get<dynamic>(
+      path,
+      queryParameters: _clean(query),
+    );
+    return res.data;
+  }
+
+  /// true si l'enveloppe paginée backend annonce une page suivante
+  /// (hasNext booléen, sinon totalPages ; absence d'enveloppe → true —
+  /// l'arrêt « page incomplète » termine la boucle).
+  bool _hasNextPage(dynamic data, int page) {
+    if (data is! Map) return true;
+    final dynamic p = data['pagination'];
+    if (p is! Map) return true;
+    final dynamic hasNext = p['hasNext'];
+    if (hasNext is bool) return hasNext;
+    final dynamic totalPages = p['totalPages'];
+    if (totalPages is num) return page < totalPages.toInt();
+    return true;
   }
 
   Map<String, dynamic> _clean(Map<String, dynamic> query) {

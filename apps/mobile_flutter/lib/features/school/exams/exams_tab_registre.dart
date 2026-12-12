@@ -9,11 +9,31 @@ import 'exams_scope.dart';
 import 'exams_shared.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Module Examens — Onglet « Registre des notes » (refonte hiérarchique web).
-//   1. Sélection d'une classe (auto-première)
-//   2. Évaluations VALIDATED groupées par période (Trimestre → Type)
-//   3. Tap sur une évaluation → tableau de détails EN LECTURE SEULE
-//      (mêmes données que la GradingSheet web)
+// Module Examens — Onglet « Registre des notes » (LECTURE SEULE).
+// ⭐ 2026-12-13 (EXAMS-B) — PARITÉ TOTALE avec le registre web
+//    (apps/web-app/src/app/app/exams/registre/page.tsx + RegistreTable.tsx) :
+//      · SÉLECTION DE CLASSE (auto-première) — inchangée ;
+//      · SECONDAIRE — vue dédiée (miroir RegistreSecondaireView) : onglets
+//        TRIMESTRE + sélecteur MATIÈRE, et le modèle de tableau à 2 lignes
+//        d'en-tête — N° / Nom et prénom / INTERROGATION [IE1, IE2] /
+//        Moyenne d'interrogation / DEVOIR SURVEILLÉ [DS1, DS2] /
+//        Moyenne obtenue (6e-5e, sans coefficient) ou Moyenne + Coefficient
+//        + Note coefficient (4e → Terminale) / Rang / Appréciation /
+//        Signature du professeur. Formule officielle :
+//          Moyenne d'interrogation = (IE1 + IE2) / 2
+//          Moyenne = (Moy_interros + DS1 + DS2) / 3 — absents exclus
+//          Note coefficient = Moyenne × Coefficient.
+//        Évaluations ordonnées : Évaluation 1 (IE1) d'abord, puis 2…
+//      · MATERNELLE / PRIMAIRE / EN — hiérarchie Trimestre → Type d'évaluation
+//        (évaluations VALIDATED), puis la table du RegistreTable web :
+//        N° / Nom et prénom / Sexe / une colonne par matière —
+//        maternelle : code TS / S / PS ; primaire & EN : CM /18 | CP /2 |
+//        Total — puis Total gén. / Moyenne / Rang / Seuil fixé /
+//        Seuil atteint (Oui/Non) / Appréciation globale (maternelle),
+//        + tableau RÉCAPITULATIF (effectif, ayant composé, seuil atteint,
+//        % réussite, absents, malades — Garçons / Filles / Total).
+//    Données : GET /institutional-exams/grades/evaluations?ids=… (batch)
+//    via ExamsRepository.gradingSheetsRaw — aucune écriture : registre.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class ExamsRegistreTab extends ConsumerStatefulWidget {
@@ -26,18 +46,39 @@ class ExamsRegistreTab extends ConsumerStatefulWidget {
 class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
   ExamsRepository? _repo;
   bool _loading = true;
+  String? _error;
 
   /// Portée du module (niveau sélectionné à l'ÉTAPE 1).
   ExamScope? get _scope => examScopeOf(ref);
-  String? _error;
+  bool get _isEN => _scope?.isEN ?? false;
+  bool get _isMaternelle => _scope?.isMaternelle ?? false;
+  bool get _isSecondaire => _scope?.isSecondaire ?? false;
 
   List<Map<String, dynamic>> _classes = const <Map<String, dynamic>>[];
   List<ExamEvaluation> _validated = const <ExamEvaluation>[];
+  /// Coefficient par matière (class_subjects — colonne Coefficient du
+  /// registre secondaire 4e → Terminale).
+  Map<String, num> _coefBySubject = <String, num>{};
   String? _classId;
-  /// Évaluation ouverte en lecture seule (null = liste hiérarchique).
-  ExamEvaluation? _openEval;
-  List<GradeRow> _openGrades = const <GradeRow>[];
-  bool _gradesLoading = false;
+
+  // ── Vue dédiée SECONDAIRE ──
+  String? _regPeriodId;
+  String? _regSubjectId;
+  Map<String, List<Map<String, dynamic>>> _gradeCache = <String, List<Map<String, dynamic>>>{};
+  bool _sheetLoading = false;
+  String? _sheetError;
+
+  // ── Détail MATERNELLE / PRIMAIRE / EN (lecture seule) ──
+  String? _openGroupKey;
+  List<ExamEvaluation> _openEvals = const <ExamEvaluation>[];
+  List<_RegStudent> _openRows = const <_RegStudent>[];
+  bool _openLoading = false;
+
+  // Défilement horizontal synchronisé (en-tête collant + corps).
+  final ScrollController _headCtrl = ScrollController();
+  final ScrollController _bodyCtrl = ScrollController();
+  final ScrollController _vCtrl = ScrollController();
+  bool _syncingScroll = false;
 
   @override
   void initState() {
@@ -45,11 +86,29 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
     ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
       if (prev?.scope?.levelId != next.scope?.levelId) _load();
     });
+    _headCtrl.addListener(() => _syncScroll(_headCtrl, _bodyCtrl));
+    _bodyCtrl.addListener(() => _syncScroll(_bodyCtrl, _headCtrl));
     _load();
   }
 
+  @override
+  void dispose() {
+    _headCtrl.dispose();
+    _bodyCtrl.dispose();
+    _vCtrl.dispose();
+    super.dispose();
+  }
+
+  void _syncScroll(ScrollController from, ScrollController to) {
+    if (_syncingScroll || !from.hasClients || !to.hasClients) return;
+    if (from.offset == to.offset) return;
+    _syncingScroll = true;
+    to.jumpTo(from.offset.clamp(0.0, to.position.maxScrollExtent).toDouble());
+    _syncingScroll = false;
+  }
+
   Future<void> _load() async {
-    final ExamScope? scope = examScopeOf(ref);
+    final ExamScope? scope = _scope;
     if (scope == null || scope.levelId.isEmpty) {
       setState(() => _loading = false);
       return;
@@ -57,7 +116,7 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
     setState(() {
       _loading = true;
       _error = null;
-      _openEval = null;
+      _openGroupKey = null;
     });
     try {
       final String? year = examsAcademicYearId(ref);
@@ -75,6 +134,7 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
         _repo!.classes(year),
         _repo!.evaluations(year, status: 'VALIDATED',
             schoolLevelId: scope.levelId, language: scope.language),
+        _repo!.classSubjects(year),
       ]);
       if (!mounted) return;
       // ⭐ Isolation stricte niveau + piste (miroir filterClassesForLevel web).
@@ -84,10 +144,17 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
         scope.language,
       );
       sortClassesPedagogically(levelClasses, isEN: scope.isEN);
+      final Map<String, num> coefs = <String, num>{};
+      for (final ClassSubject cs in res[2] as List<ClassSubject>) {
+        if (cs.subjectId.isNotEmpty) coefs[cs.subjectId] = cs.coefficient;
+      }
       setState(() {
         _classes = levelClasses;
         _validated = res[1] as List<ExamEvaluation>;
+        _coefBySubject = coefs;
         if (_classId == null && _classes.isNotEmpty) _classId = '${_classes.first['id']}';
+        _regPeriodId = null;
+        _regSubjectId = null;
         _loading = false;
         if (_classes.isEmpty && _validated.isEmpty) {
           _error = 'Impossible de charger le registre — vérifiez la connexion puis réessayez.';
@@ -103,43 +170,241 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
     }
   }
 
+  // ── Évaluations validées de la classe sélectionnée ──
+  List<ExamEvaluation> get _classEvals =>
+      _validated.where((ExamEvaluation e) => e.classId == _classId).toList();
+
+  /// Trimestres présents dans les évaluations de la classe (triés par numéro).
+  List<ExamEvaluation> get _regPeriods {
+    final Map<String, ExamEvaluation> byPeriod = <String, ExamEvaluation>{};
+    for (final ExamEvaluation e in _classEvals) {
+      final String pid = e.periodId ?? '_no_period';
+      byPeriod.putIfAbsent(pid, () => e);
+    }
+    final List<ExamEvaluation> out = byPeriod.values.toList()
+      ..sort((ExamEvaluation a, ExamEvaluation b) {
+        final int na = _intIn(a.periodName);
+        final int nb = _intIn(b.periodName);
+        if (na != nb) return na - nb;
+        return (a.periodName ?? '').toLowerCase().compareTo((b.periodName ?? '').toLowerCase());
+      });
+    return out;
+  }
+
+  /// Matières présentes dans les évaluations de la classe (tri alphabétique
+  /// — miroir subjects web du RegistreSecondaireView).
+  List<ExamEvaluation> get _regSubjects {
+    final Map<String, ExamEvaluation> bySubject = <String, ExamEvaluation>{};
+    for (final ExamEvaluation e in _classEvals) {
+      final String sid = e.subjectId ?? '';
+      if (sid.isEmpty || bySubject.containsKey(sid)) continue;
+      bySubject[sid] = e;
+    }
+    final List<ExamEvaluation> out = bySubject.values.toList()
+      ..sort((ExamEvaluation a, ExamEvaluation b) => (a.subjectName ?? '')
+          .toLowerCase()
+          .compareTo((b.subjectName ?? '').toLowerCase()));
+    return out;
+  }
+
+  /// Les 4 évaluations typées (INT1/INT2/DS1/DS2) de CHAQUE matière du
+  /// trimestre — miroir typedEvalsBySubject web.
+  Map<String, Map<String, ExamEvaluation>> _typedEvalsFor(String periodId) {
+    final Map<String, Map<String, ExamEvaluation>> map =
+        <String, Map<String, ExamEvaluation>>{};
+    for (final ExamEvaluation ev in _classEvals) {
+      final String sid = ev.subjectId ?? '';
+      if (sid.isEmpty || (ev.periodId ?? '_no_period') != periodId) continue;
+      final Map<String, ExamEvaluation> rec =
+          map.putIfAbsent(sid, () => <String, ExamEvaluation>{});
+      final String? key = secondaryNoteKey(ev.evaluationTypeCode, ev.evaluationTypeName);
+      if (key != null && !rec.containsKey(key)) rec[key] = ev;
+    }
+    return map;
+  }
+
+  // ── Sélection classe / période / matière (vue secondaire) ──
+  void _selectClass(String id) {
+    setState(() {
+      _classId = id;
+      _regPeriodId = null;
+      _regSubjectId = null;
+      _openGroupKey = null;
+      _openRows = const <_RegStudent>[];
+    });
+  }
+
+  void _selectPeriod(String pid) {
+    setState(() {
+      _regPeriodId = pid;
+      _regSubjectId = null;
+    });
+    _loadSecondaryGrades();
+  }
+
+  void _selectSubject(String sid) => setState(() => _regSubjectId = sid);
+
+  /// ⭐ Notes du trimestre : UN appel batché pour toutes les évaluations
+  /// typées de toutes les matières (miroir getGradingSheetsBatch web).
+  Future<void> _loadSecondaryGrades() async {
+    final String pid = _regPeriodId ?? '';
+    if (pid.isEmpty || _repo == null) return;
+    final Map<String, Map<String, ExamEvaluation>> typed = _typedEvalsFor(pid);
+    final List<String> ids = <String>[];
+    typed.forEach((String _, Map<String, ExamEvaluation> rec) {
+      rec.forEach((String __, ExamEvaluation ev) => ids.add(ev.id));
+    });
+    if (ids.isEmpty) {
+      setState(() {
+        _gradeCache = <String, List<Map<String, dynamic>>>{};
+        _sheetLoading = false;
+      });
+      return;
+    }
+    setState(() => _sheetLoading = true);
+    final Map<String, List<Map<String, dynamic>>>? raw =
+        await _repo!.gradingSheetsRaw(ids);
+    if (!mounted) return;
+    setState(() {
+      _gradeCache = raw ?? const <String, List<Map<String, dynamic>>>{};
+      _sheetLoading = false;
+      if (raw == null) {
+        _sheetError = 'Impossible de charger les notes — vérifiez la connexion puis réessayez.';
+      } else {
+        _sheetError = null;
+      }
+    });
+  }
+
+  // ── Détail MATERNELLE / PRIMAIRE / EN ──
   /// Évaluations validées de la classe — groupées par période puis type.
   Map<String, List<ExamEvaluation>> get _groupedByPeriod {
     final Map<String, List<ExamEvaluation>> out = <String, List<ExamEvaluation>>{};
-    for (final ExamEvaluation e in _validated) {
-      if (e.classId != _classId) continue;
+    for (final ExamEvaluation e in _classEvals) {
       final String key = e.periodId ?? '—';
       out.putIfAbsent(key, () => <ExamEvaluation>[]).add(e);
     }
     return out;
   }
 
-  Future<void> _open(ExamEvaluation ev) async {
+  void _open(List<ExamEvaluation> evs) {
+    final ExamEvaluation first = evs.first;
+    final String key = '${first.periodId ?? ''}|${first.evaluationTypeId ?? ''}';
+    _headCtrl.jumpTo(0);
+    _bodyCtrl.jumpTo(0);
     setState(() {
-      _openEval = ev;
-      _gradesLoading = true;
-      _openGrades = const <GradeRow>[];
+      _openGroupKey = key;
+      _openEvals = evs;
+      _openRows = const <_RegStudent>[];
+      _openLoading = true;
     });
-    // ⭐ 2026-12-10 — grades() renvoie null si l'API a échoué : on traite ce
-    // cas comme une liste vide (lecture seule ici), sans planter le tab.
-    final List<GradeRow>? rows =
-        await (_repo ?? ExamsRepository(ref.read(apiClientProvider).dio)).grades(ev.id);
+    _loadDetailRows();
+  }
+
+  Future<void> _loadDetailRows() async {
+    final List<String> ids =
+        _openEvals.map((ExamEvaluation e) => e.id).where((String s) => s.isNotEmpty).toList();
+    if (ids.isEmpty || _repo == null) {
+      setState(() {
+        _openRows = const <_RegStudent>[];
+        _openLoading = false;
+      });
+      return;
+    }
+    final Map<String, List<Map<String, dynamic>>>? raw =
+        await _repo!.gradingSheetsRaw(ids);
     if (!mounted) return;
+    if (raw == null) {
+      setState(() {
+        _openRows = const <_RegStudent>[];
+        _openLoading = false;
+        _sheetError = 'Impossible de charger les notes — vérifiez la connexion puis réessayez.';
+      });
+      return;
+    }
+    final List<_RegStudent> rows = _buildRegStudents(_openEvals, raw);
     setState(() {
-      _openGrades = rows ?? const <GradeRow>[];
-      _gradesLoading = false;
+      _openRows = rows;
+      _openLoading = false;
+      _sheetError = null;
     });
   }
 
+  /// Fusion des grilles batchées par élève × matière (miroir loadSheet web :
+  /// première valeur non vide gagne en cas de doublon de session).
+  List<_RegStudent> _buildRegStudents(
+      List<ExamEvaluation> evals, Map<String, List<Map<String, dynamic>>> raw) {
+    final Map<String, _RegStudent> byId = <String, _RegStudent>{};
+    for (final ExamEvaluation ev in evals) {
+      final String sid = ev.subjectId ?? '';
+      if (sid.isEmpty) continue;
+      for (final Map<String, dynamic> g in raw[ev.id] ?? const <Map<String, dynamic>>[]) {
+        final String studentId = '${g['studentId'] ?? ''}';
+        if (studentId.isEmpty) continue;
+        final _RegStudent st = byId.putIfAbsent(
+          studentId,
+          () => _RegStudent(
+            id: studentId,
+            name: '${g['studentName'] ?? g['fullName'] ?? 'Élève'}',
+            gender: g['gender']?.toString(),
+          ),
+        );
+        final bool absent = g['isAbsent'] == true;
+        final _RegCell incoming = _RegCell(
+          score: _numOrNull(g['score']),
+          cm: _numOrNull(g['cm']),
+          cp: _numOrNull(g['cp']),
+          qualitative: g['qualitativeCode']?.toString(),
+          absent: absent,
+          absenceType: '${g['absenceType'] ?? ''}'.isNotEmpty
+              ? g['absenceType'].toString()
+              : (absent ? 'ABSENT' : null),
+        );
+        final _RegCell? existing = st.cells[sid];
+        if (existing == null || (!existing.hasValue && incoming.hasValue)) {
+          st.cells[sid] = incoming;
+        }
+      }
+    }
+    final List<_RegStudent> rows = byId.values.toList()
+      ..sort((_RegStudent a, _RegStudent b) =>
+          a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    for (final _RegStudent st in rows) {
+      for (final ExamEvaluation ev in evals) {
+        st.cells.putIfAbsent(ev.subjectId ?? '', () => _RegCell());
+      }
+    }
+    return rows;
+  }
+
+  // ── Matières du détail (ordre pédagogique du niveau — miroir
+  //    sortedSubjects web) ──
+  List<ExamEvaluation> get _openSubjects {
+    final Map<String, ExamEvaluation> bySubject = <String, ExamEvaluation>{};
+    for (final ExamEvaluation e in _openEvals) {
+      final String sid = e.subjectId ?? '';
+      if (sid.isEmpty || bySubject.containsKey(sid)) continue;
+      bySubject[sid] = e;
+    }
+    final List<ExamEvaluation> out = bySubject.values.toList()
+      ..sort((ExamEvaluation a, ExamEvaluation b) =>
+          _subjectOrderIndex(a.subjectName, _isMaternelle, !_isMaternelle && !_isSecondaire)
+              .compareTo(_subjectOrderIndex(b.subjectName, _isMaternelle, !_isMaternelle && !_isSecondaire)));
+    return out;
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // BUILD
+  // ═══════════════════════════════════════════════════════════════════════
   @override
   Widget build(BuildContext context) {
     if (_loading) {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-        children: <Widget>[
-          const ShimmerBox(width: double.infinity, height: 44, radius: 14),
-          const SizedBox(height: 12),
-          const ShimmerBox(width: double.infinity, height: 200, radius: 16),
+        children: const <Widget>[
+          ShimmerBox(width: double.infinity, height: 44, radius: 14),
+          SizedBox(height: 12),
+          ShimmerBox(width: double.infinity, height: 200, radius: 16),
         ],
       );
     }
@@ -148,11 +413,6 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: <Widget>[ErrorPanel(message: _error!, onRetry: _load)],
       );
-    }
-
-    // ── Vue détail (lecture seule) ──
-    if (_openEval != null) {
-      return _buildDetail();
     }
 
     return Column(
@@ -164,24 +424,676 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
             options: _classes,
             selectedId: _classId,
             idOf: (dynamic c) => '${(c as Map<String, dynamic>)['id']}',
-            labelOf: (dynamic c) =>
-                    classNameForScope(c as Map<String, dynamic>,
-                    isEN: examScopeOf(ref)?.isEN ?? false),
-            onSelect: (String id) => setState(() => _classId = id),
+            labelOf: (dynamic c) => classNameForScope(c as Map<String, dynamic>,
+                isEN: _scope?.isEN ?? false),
+            onSelect: _selectClass,
           ),
         ),
         const SizedBox(height: 8),
-        Expanded(child: _buildHierarchy()),
+        Expanded(
+          child: _isSecondaire
+              ? _buildSecondaryView() // ⭐ vue dédiée (miroir web)
+              : (_openGroupKey != null
+                  ? _buildDetail()
+                  : _buildHierarchy()),
+        ),
       ],
     );
   }
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // VUE SECONDAIRE — RegistreSecondaireView web (une matière × un trimestre).
+  // ═══════════════════════════════════════════════════════════════════════
+  String get _selectedClassName {
+    for (final Map<String, dynamic> c in _classes) {
+      if ('${c['id']}' == (_classId ?? '')) return '${c['name']}';
+    }
+    return 'Classe';
+  }
+
+  /// 6e / 5e = 1er cycle « junior » (SANS coefficient) ; 4e → Terminale =
+  /// « senior » (AVEC coefficient + note coefficient) — miroir
+  /// isJuniorSecondaryClass web.
+  bool get _isJunior {
+    final RegExpMatch? m =
+        RegExp(r'(\d+)').firstMatch(_selectedClassName.toUpperCase().trim());
+    final String? d = m?.group(1);
+    return d == '6' || d == '5';
+  }
+
+  List<ExamEvaluation> get _selectedPeriodEvals {
+    final String pid = _regPeriodId ?? '';
+    return _classEvals.where((ExamEvaluation e) => (e.periodId ?? '_no_period') == pid).toList();
+  }
+
+  Widget _buildSecondaryView() {
+    final List<ExamEvaluation> periods = _regPeriods;
+    // Auto-sélection trimestre / matière (garde-fou si la sélection disparaît).
+    if (periods.isNotEmpty && (periods.any((ExamEvaluation p) => p.periodId == _regPeriodId) == false)) {
+      _regPeriodId = periods.first.periodId;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadSecondaryGrades());
+    }
+    final Map<String, Map<String, ExamEvaluation>> typed =
+        _typedEvalsFor(_regPeriodId ?? '');
+    final List<ExamEvaluation> subjects = _regSubjects
+        .where((ExamEvaluation s) => typed.containsKey(s.subjectId ?? ''))
+        .toList();
+    if (subjects.isNotEmpty && !subjects.any((ExamEvaluation s) => s.subjectId == _regSubjectId)) {
+      _regSubjectId = subjects.first.subjectId;
+    }
+    ExamEvaluation? selectedSubject;
+    for (final ExamEvaluation s in subjects) {
+      if (s.subjectId == _regSubjectId) {
+        selectedSubject = s;
+        break;
+      }
+    }
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: <Widget>[
+          // ── Onglets trimestre (miroir web) ──
+          if (periods.isEmpty)
+            const EmptyState(
+              message:
+                  'Aucune note VALIDÉE pour cette classe — validez des évaluations dans l\u2019onglet Validation.',
+              icon: Icons.assignment_outlined,
+            )
+          else ...<Widget>[
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: HelmPalette.borderLight),
+              ),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  for (final ExamEvaluation p in periods)
+                    _periodChip(p),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+
+            // ── Sélecteur matière ──
+            FilterRow(
+              label: 'Matière',
+              options: subjects,
+              selectedId: _regSubjectId,
+              idOf: (dynamic s) => (s as ExamEvaluation).subjectId ?? '',
+              labelOf: (dynamic s) => (s as ExamEvaluation).subjectName ?? 'Matière',
+              onSelect: _selectSubject,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '${_selectedClassName} · '
+              '${selectedSubject?.periodName ?? 'Trimestre'} · '
+              '${_isJunior ? '1er cycle (sans coefficient)' : 'Coefficient appliqué'}',
+              style: const TextStyle(fontSize: 10.5, color: HelmPalette.graphite500),
+            ),
+            const SizedBox(height: 10),
+
+            // ── Tableau du registre (lecture seule) ──
+            if (_sheetError != null)
+              ErrorPanel(message: _sheetError!, onRetry: _loadSecondaryGrades)
+            else if (_sheetLoading)
+              const ShimmerBox(width: double.infinity, height: 220, radius: 12)
+            else if (selectedSubject == null)
+              const EmptyState(
+                message: 'Aucune matière avec des notes validées pour ce trimestre.',
+                icon: Icons.menu_book_outlined,
+              )
+            else
+              _buildSecondaryTable(selectedSubject),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _periodChip(ExamEvaluation p) {
+    final bool active = p.periodId == _regPeriodId;
+    return Material(
+      color: active ? HelmPalette.navySite : const Color(0xFFF1F5F9),
+      borderRadius: BorderRadius.circular(9),
+      child: InkWell(
+        onTap: () => _selectPeriod(p.periodId ?? ''),
+        borderRadius: BorderRadius.circular(9),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Text(
+            p.periodName ?? 'Période',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
+              color: active ? Colors.white : HelmPalette.graphite700,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── Modèle d'une matière : notes + moyennes + rangs (miroir
+  //    computeSubjectModel web) ──
+  ({List<_SecRow> perStudent, Map<String, int> rankMap}) _subjectModel(
+      Map<String, ExamEvaluation> rec) {
+    final Map<String, _SecRow> byId = <String, _SecRow>{};
+    rec.forEach((String key, ExamEvaluation ev) {
+      for (final Map<String, dynamic> g
+          in _gradeCache[ev.id] ?? const <Map<String, dynamic>>[]) {
+        final String studentId = '${g['studentId'] ?? ''}';
+        if (studentId.isEmpty) continue;
+        final _SecRow row = byId.putIfAbsent(
+          studentId,
+          () => _SecRow(
+            id: studentId,
+            name: '${g['studentName'] ?? 'Élève'}',
+            gender: g['gender']?.toString(),
+          ),
+        );
+        final bool absent = g['isAbsent'] == true;
+        row.notes[key] = (
+          score: _numOrNull(g['score']),
+          absent: absent,
+          absenceType: '${g['absenceType'] ?? ''}'.isNotEmpty
+              ? g['absenceType'].toString()
+              : (absent ? 'ABSENT' : null),
+        );
+      }
+    });
+    final List<_SecRow> perStudent = byId.values.toList()
+      ..sort((_SecRow a, _SecRow b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    for (final _SecRow row in perStudent) {
+      List<num> presentValues(List<String> keys) {
+        final List<num> vals = <num>[];
+        for (final String k in keys) {
+          final ({num? score, bool absent, String? absenceType})? n = row.notes[k];
+          if (n != null && !n.absent && n.score != null) vals.add(n.score!);
+        }
+        return vals;
+      }
+
+      final List<num> interVals = presentValues(<String>['INT1', 'INT2']);
+      final List<num> dsVals = presentValues(<String>['DS1', 'DS2']);
+      num? moyInter;
+      if (interVals.isNotEmpty) {
+        num s = 0;
+        for (final num v in interVals) {
+          s += v;
+        }
+        moyInter = s / interVals.length;
+      }
+      row.moyInter = moyInter;
+      // Formule officielle : (Moy_interros + DS1 + DS2) / 3 — chaque partie
+      // disponible compte pour 1 (élève absent à une évaluation exclu).
+      final List<num> parts = <num>[];
+      if (moyInter != null) parts.add(moyInter);
+      parts.addAll(dsVals);
+      if (parts.isNotEmpty) {
+        num s = 0;
+        for (final num v in parts) {
+          s += v;
+        }
+        row.moyenne = s / parts.length;
+      } else {
+        row.moyenne = null;
+      }
+    }
+    // Rang dense par moyenne obtenue (ex æquo gérés — miroir web).
+    final Map<String, int> rankMap = <String, int>{};
+    final List<_SecRow> ranked = perStudent
+        .where((_SecRow p) => p.moyenne != null)
+        .toList()
+      ..sort((_SecRow a, _SecRow b) => b.moyenne!.compareTo(a.moyenne!));
+    for (int i = 0; i < ranked.length; i++) {
+      if (i > 0 && ranked[i].moyenne == ranked[i - 1].moyenne) {
+        rankMap[ranked[i].id] = rankMap[ranked[i - 1].id]!;
+      } else {
+        rankMap[ranked[i].id] = i + 1;
+      }
+    }
+    return (perStudent: perStudent, rankMap: rankMap);
+  }
+
+  static const double _kSNo = 34;
+  static const double _kSName = 170;
+  static const double _kSNote = 56;
+  static const double _kSMoyInter = 66;
+  static const double _kSMoy = 64;
+  static const double _kSCoef = 56;
+  static const double _kSRank = 46;
+  static const double _kSAppr = 92;
+  static const double _kSSign = 110;
+
+  // ── En-tête de grille local (registre) — mêmes règles que la saisie ──
+  static const Color kGrid = Color(0xFFCBD5E1); // slate-300
+  static const Color kHeadBg = Color(0xFFF1F5F9); // slate-100
+  static const Color kHeadBg2 = Color(0xFFF8FAFC); // slate-50
+
+  Widget _gc(
+    double w,
+    Widget child, {
+    required bool lastCol,
+    bool top = true,
+    bool bottom = false,
+    Color bg = Colors.white,
+    Alignment align = Alignment.center,
+    EdgeInsets padding = const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+  }) {
+    return Container(
+      width: w,
+      alignment: align,
+      padding: padding,
+      decoration: BoxDecoration(
+        color: bg,
+        border: Border(
+          left: BorderSide(color: kGrid, width: 1),
+          top: top ? BorderSide(color: kGrid, width: 1) : BorderSide.none,
+          right: lastCol ? BorderSide(color: kGrid, width: 1) : BorderSide.none,
+          bottom: bottom ? BorderSide(color: kGrid, width: 1) : BorderSide.none,
+        ),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _gcSpan(
+    double w,
+    Widget child, {
+    required bool lastCol,
+    bool top = true,
+    bool bottom = false,
+    Color bg = Colors.white,
+    Alignment align = Alignment.center,
+  }) =>
+      _gc(w, child, lastCol: lastCol, top: top, bottom: bottom, bg: bg, align: align);
+
+  Widget _grow(List<Widget> cells, {double? height}) {
+    final Widget row = Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: cells,
+    );
+    if (height == null) return row;
+    return SizedBox(height: height, child: row);
+  }
+
+  Widget _headLabel(String text, {double fontSize = 8.5}) {
+    return Text(
+      text.toUpperCase(),
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        fontSize: fontSize,
+        fontWeight: FontWeight.w900,
+        letterSpacing: 0.3,
+        color: const Color(0xFF334155),
+      ),
+    );
+  }
+
+  Widget _sheetScroll(double totalW, List<Widget> headRows, List<Widget> bodyRows) {
+    return Column(
+      children: <Widget>[
+        SingleChildScrollView(
+          controller: _headCtrl,
+          scrollDirection: Axis.horizontal,
+          child: SizedBox(width: totalW, child: Column(children: headRows)),
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            controller: _vCtrl,
+            child: SingleChildScrollView(
+              controller: _bodyCtrl,
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: totalW,
+                child: Column(children: bodyRows),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSecondaryTable(ExamEvaluation subject) {
+    final Map<String, Map<String, ExamEvaluation>> typed =
+        _typedEvalsFor(_regPeriodId ?? '');
+    final Map<String, ExamEvaluation> rec =
+        typed[subject.subjectId ?? ''] ?? const <String, ExamEvaluation>{};
+    final ({List<_SecRow> perStudent, Map<String, int> rankMap}) model =
+        _subjectModel(rec);
+    final num coef = _coefBySubject[subject.subjectId ?? ''] ?? 1;
+    final bool junior = _isJunior;
+
+    final double totalW = _kSNo + _kSName + _kSNote * 2 + _kSMoyInter +
+        _kSNote * 2 +
+        (junior ? _kSMoy : (_kSMoy + _kSCoef + _kSMoy)) +
+        _kSRank + _kSAppr + _kSSign;
+
+    // ── En-tête 2 lignes (miroir thead web :1006-1031) — évaluations
+    //    ORDONNÉES : IE1 puis IE2 (Interrogation), DS1 puis DS2 (Devoir
+    //    surveillé). ──
+    final List<Widget> headRow1 = <Widget>[
+      _gcSpan(_kSNo, _headLabel('N°'), lastCol: false),
+      _gcSpan(_kSName, _headLabel('Nom et prénom'), lastCol: false,
+          align: Alignment.centerLeft),
+      _gcSpan(_kSNote * 2, _headLabel('Interrogation'), lastCol: false,
+          bottom: true, bg: const Color(0xFFEFF6FF)),
+      _gcSpan(_kSMoyInter, _headLabel('Moyenne d\u2019interrogation', fontSize: 7.5),
+          lastCol: false, bg: const Color(0xFFEFF6FF)),
+      _gcSpan(_kSNote * 2, _headLabel('Devoir surveillé'), lastCol: false,
+          bottom: true, bg: const Color(0xFFEEF2FF)),
+      if (junior)
+        _gcSpan(_kSMoy, _headLabel('Moyenne obtenue', fontSize: 7.5), lastCol: false,
+            bg: const Color(0xFFDCFCE7))
+      else ...<Widget>[
+        _gcSpan(_kSMoy, _headLabel('Moyenne', fontSize: 8), lastCol: false,
+            bg: const Color(0xFFDCFCE7)),
+        _gcSpan(_kSCoef, _headLabel('Coefficient', fontSize: 7.5), lastCol: false,
+            bg: const Color(0xFFFFFBEB)),
+        _gcSpan(_kSMoy, _headLabel('Note coefficient', fontSize: 7.5), lastCol: false,
+            bg: const Color(0xFFDCFCE7)),
+      ],
+      _gcSpan(_kSRank, _headLabel('Rang'), lastCol: false,
+          bg: const Color(0xFFF5F3FF)),
+      _gcSpan(_kSAppr, _headLabel('Appréciation', fontSize: 7.5), lastCol: false),
+      _gcSpan(_kSSign, _headLabel('Signature du professeur', fontSize: 7.5),
+          lastCol: true),
+    ];
+    final List<Widget> headRow2 = <Widget>[
+      _gcSpan(_kSNo, const SizedBox(), lastCol: false, top: false),
+      _gcSpan(_kSName, const SizedBox(), lastCol: false, top: false),
+      _gc(_kSNote, _headLabel('IE1', fontSize: 8), lastCol: false, top: false,
+          bg: kHeadBg2),
+      _gc(_kSNote, _headLabel('IE2', fontSize: 8), lastCol: false, top: false,
+          bg: kHeadBg2),
+      _gcSpan(_kSMoyInter, const SizedBox(), lastCol: false, top: false,
+          bg: const Color(0xFFEFF6FF)),
+      _gc(_kSNote, _headLabel('DS1', fontSize: 8), lastCol: false, top: false,
+          bg: kHeadBg2),
+      _gc(_kSNote, _headLabel('DS2', fontSize: 8), lastCol: false, top: false,
+          bg: kHeadBg2),
+      if (junior)
+        _gcSpan(_kSMoy, const SizedBox(), lastCol: false, top: false,
+            bg: const Color(0xFFDCFCE7))
+      else ...<Widget>[
+        _gcSpan(_kSMoy, const SizedBox(), lastCol: false, top: false,
+            bg: const Color(0xFFDCFCE7)),
+        _gcSpan(_kSCoef, const SizedBox(), lastCol: false, top: false,
+            bg: const Color(0xFFFFFBEB)),
+        _gcSpan(_kSMoy, const SizedBox(), lastCol: false, top: false,
+            bg: const Color(0xFFDCFCE7)),
+      ],
+      _gcSpan(_kSRank, const SizedBox(), lastCol: false, top: false,
+          bg: const Color(0xFFF5F3FF)),
+      _gcSpan(_kSAppr, const SizedBox(), lastCol: false, top: false),
+      _gcSpan(_kSSign, const SizedBox(), lastCol: true, top: false),
+    ];
+
+    final List<Widget> body = <Widget>[];
+    final List<_SecRow> students = model.perStudent;
+    for (int r = 0; r < students.length; r++) {
+      final _SecRow st = students[r];
+      final bool lastRow = r == students.length - 1;
+      final num? moyenne = st.moyenne;
+      final num? noteCoef = !junior && moyenne != null ? moyenne * coef : null;
+      final int rank = model.rankMap[st.id] ?? 0;
+      final String appreciation = _appreciationSecondaire(moyenne);
+      // Teinte de ligne (miroir secondaryRowPresence web) : violet malade
+      // partout, rouge absent partout.
+      final Color? tint = _secRowTint(st);
+      body.add(_grow(<Widget>[
+        _gc(_kSNo, Text('${r + 1}',
+            style: const TextStyle(
+                fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
+            lastCol: false, bottom: lastRow, bg: tint ?? Colors.white),
+        _gc(_kSName,
+            Row(children: <Widget>[
+              Flexible(
+                child: Text(st.name, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: HelmPalette.graphite900)),
+              ),
+              if (st.presence == 'SICK' || st.presence == 'ABSENT') ...<Widget>[
+                const SizedBox(width: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: st.presence == 'SICK'
+                        ? const Color(0xFFEDE9FE)
+                        : const Color(0xFFFFE4E6),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(st.presence == 'SICK' ? 'MALADE' : 'ABSENT',
+                      style: TextStyle(
+                          fontSize: 7,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.4,
+                          color: st.presence == 'SICK'
+                              ? const Color(0xFF6D28D9)
+                              : const Color(0xFF9F1239))),
+                ),
+              ],
+            ]),
+            lastCol: false, bottom: lastRow, align: Alignment.centerLeft,
+            bg: tint ?? Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3)),
+        _secNoteCell(st, 'INT1', _kSNote, lastCol: false, bottom: lastRow),
+        _secNoteCell(st, 'INT2', _kSNote, lastCol: false, bottom: lastRow),
+        _gc(_kSMoyInter, Text(st.moyInter != null ? _fmt2(st.moyInter!) : '—',
+            style: const TextStyle(
+                fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF1D4ED8))),
+            lastCol: false, bottom: lastRow, bg: const Color(0xFFEFF6FF)),
+        _secNoteCell(st, 'DS1', _kSNote, lastCol: false, bottom: lastRow),
+        _secNoteCell(st, 'DS2', _kSNote, lastCol: false, bottom: lastRow),
+        if (junior)
+          _gc(_kSMoy, Text(moyenne != null ? _fmt2(moyenne) : '—',
+              style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                  color: moyenne != null && moyenne >= 10
+                      ? const Color(0xFF047857)
+                      : const Color(0xFFBE123C))),
+              lastCol: false, bottom: lastRow, bg: const Color(0xFFDCFCE7))
+        else ...<Widget>[
+          _gc(_kSMoy, Text(moyenne != null ? _fmt2(moyenne) : '—',
+              style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                  color: moyenne != null && moyenne >= 10
+                      ? const Color(0xFF047857)
+                      : const Color(0xFFBE123C))),
+              lastCol: false, bottom: lastRow, bg: const Color(0xFFDCFCE7)),
+          _gc(_kSCoef, Text(_fmtPlain(coef),
+              style: const TextStyle(
+                  fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFFB45309))),
+              lastCol: false, bottom: lastRow, bg: const Color(0xFFFFFBEB)),
+          _gc(_kSMoy, Text(noteCoef != null ? _fmt2(noteCoef) : '—',
+              style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                  color: noteCoef != null && noteCoef >= 10
+                      ? const Color(0xFF047857)
+                      : const Color(0xFFBE123C))),
+              lastCol: false, bottom: lastRow, bg: const Color(0xFFDCFCE7)),
+        ],
+        _gc(_kSRank, Text(rank > 0 ? formatRang(rank, st.gender) : '—',
+            style: const TextStyle(
+                fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF334155))),
+            lastCol: false, bottom: lastRow, bg: const Color(0xFFF5F3FF)),
+        _gc(_kSAppr, Text(appreciation,
+            style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                color: _appreciationColor(appreciation))),
+            lastCol: false, bottom: lastRow),
+        // Signature du professeur (vide — signature manuscrite).
+        _gc(_kSSign, const SizedBox(), lastCol: true, bottom: lastRow),
+      ], height: 34));
+    }
+
+    return Column(
+      children: <Widget>[
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFFEFF6FF),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFFBFDBFE)),
+          ),
+          child: Row(
+            children: <Widget>[
+              const Icon(Icons.lock, size: 13, color: Color(0xFF1D4ED8)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Registre des notes validées — lecture seule · ${subject.subjectName ?? 'Matière'}',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1E40AF)),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 420,
+          child: _sheetScroll(totalW, <Widget>[
+            _grow(headRow1, height: 28),
+            _grow(headRow2, height: 24),
+          ], body),
+        ),
+        const SizedBox(height: 10),
+        _secondaryRecap(model, junior),
+        const SizedBox(height: 10),
+        const Text(
+          'Légende — Moyenne d\u2019interrogation = (IE1 + IE2) / 2 · Moyenne = '
+          '(Moyenne d\u2019interrogation + DS1 + DS2) / 3 (absents exclus) · '
+          'Note coefficient = Moyenne × Coefficient · Appréciation : ≥16 Très '
+          'Bien · 14-16 Bien · 12-14 Assez Bien · 10-12 Passable · 8-10 '
+          'Insuffisant · <8 Faible.',
+          style: TextStyle(fontSize: 10, color: HelmPalette.graphite500, height: 1.5),
+        ),
+      ],
+    );
+  }
+
+  /// Cellule de note secondaire IE1/IE2/DS1/DS2 (lecture seule) —
+  /// ABSENT/MALADE écrit dans la cellule (miroir web).
+  Widget _secNoteCell(_SecRow st, String key, double w,
+      {required bool lastCol, required bool bottom}) {
+    final ({num? score, bool absent, String? absenceType})? n = st.notes[key];
+    if (n != null && n.absent) {
+      final bool sick = n.absenceType == 'SICK';
+      return _gc(w,
+          Text(sick ? 'MALADE' : 'ABSENT',
+              style: TextStyle(
+                  fontSize: 8,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.4,
+                  color: sick ? const Color(0xFF6D28D9) : const Color(0xFFBE123C))),
+          lastCol: lastCol, bottom: bottom,
+          bg: sick ? const Color(0xFFF5F3FF) : const Color(0xFFFFF1F2));
+    }
+    return _gc(w,
+        Text(n?.score != null ? _fmt2(n!.score!) : '—',
+            style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w900,
+                color: n?.score != null && n!.score! < 10
+                    ? const Color(0xFFBE123C)
+                    : HelmPalette.graphite900)),
+        lastCol: lastCol, bottom: bottom);
+  }
+
+  /// Présence agrégée d'une ligne secondaire (INT1/INT2/DS1/DS2).
+  Color? _secRowTint(_SecRow st) {
+    final List<String> keys = <String>['INT1', 'INT2', 'DS1', 'DS2'];
+    int present = 0, sick = 0, away = 0;
+    for (final String k in keys) {
+      final ({num? score, bool absent, String? absenceType})? n = st.notes[k];
+      if (n == null || !n.absent) {
+        present++;
+      } else if (n.absenceType == 'SICK') {
+        sick++;
+      } else {
+        away++;
+      }
+    }
+    if (sick == keys.length) return const Color(0xFFF5F3FF);
+    if (sick + away == keys.length) return const Color(0xFFFFF1F2);
+    if (present == keys.length) return null;
+    return null; // MIXED — pas de teinte (miroir web)
+  }
+
+  /// Récapitulatif de la matière (miroir web vue par matière).
+  Widget _secondaryRecap(
+      ({List<_SecRow> perStudent, Map<String, int> rankMap}) model, bool junior) {
+    final int composed =
+        model.perStudent.where((_SecRow p) => p.moyenne != null).length;
+    final int reached = model.perStudent
+        .where((_SecRow p) => p.moyenne != null && p.moyenne! >= 10)
+        .length;
+    final double pct = composed > 0 ? (reached / composed) * 100 : 0;
+    Widget card(String label, String value, Color color) => Expanded(
+          child: Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: HelmPalette.borderLight),
+            ),
+            child: Column(
+              children: <Widget>[
+                Text(label,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.4,
+                        color: HelmPalette.graphite500)),
+                const SizedBox(height: 4),
+                Text(value,
+                    style: TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.w900, color: color)),
+              ],
+            ),
+          ),
+        );
+    return Row(
+      children: <Widget>[
+        card('Effectif inscrit', '${model.perStudent.length}', HelmPalette.graphite900),
+        const SizedBox(width: 6),
+        card('Ayant composé', '$composed', const Color(0xFF1D4ED8)),
+        const SizedBox(width: 6),
+        card('Ont atteint le seuil', '$reached', const Color(0xFF047857)),
+        const SizedBox(width: 6),
+        card('% de réussite',
+            composed > 0 ? '${pct.toStringAsFixed(1)} %' : '—',
+            const Color(0xFF6D28D9)),
+      ],
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // HIÉRARCHIE — MATERNELLE / PRIMAIRE / EN : Trimestre → Type d'évaluation.
+  // ═══════════════════════════════════════════════════════════════════════
   Widget _buildHierarchy() {
     final Map<String, List<ExamEvaluation>> groups = _groupedByPeriod;
-    final List<Map<String, dynamic>> cls = _classes
-        .where((Map<String, dynamic> c) => '${c['id']}' == _classId)
-        .toList();
-    final String className = cls.isNotEmpty ? '${cls.first['name']}' : 'Classe';
+    final String className = _selectedClassName;
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -199,10 +1111,12 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
             ...groups.entries.map((MapEntry<String, List<ExamEvaluation>> entry) {
               final List<ExamEvaluation> evals = entry.value;
               final String periodName = evals.first.periodName ?? 'Période';
-              // Sous-groupement par type d'évaluation (EM1, EM2, EC…).
-              final Map<String, List<ExamEvaluation>> byType = <String, List<ExamEvaluation>>{};
+              // Sous-groupement par TYPE (miroir HierarchicalEvaluationList
+              // web : Trimestre → type d'évaluation → table).
+              final Map<String, List<ExamEvaluation>> byType =
+                  <String, List<ExamEvaluation>>{};
               for (final ExamEvaluation e in evals) {
-                final String t = e.evaluationTypeName ?? 'Évaluation';
+                final String t = e.evaluationTypeId ?? e.evaluationTypeName ?? '—';
                 byType.putIfAbsent(t, () => <ExamEvaluation>[]).add(e);
               }
               return Column(
@@ -229,7 +1143,8 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
                         Padding(
                           padding: const EdgeInsets.only(left: 8, top: 4, bottom: 4),
                           child: Text(
-                            t.key,
+                            evalTypeFullName(evals.first.evaluationTypeCode,
+                                t.value.first.evaluationTypeName),
                             style: const TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w800,
@@ -238,7 +1153,7 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
                             ),
                           ),
                         ),
-                        ...t.value.map(_EvalTile),
+                        _EvalTile(evals: t.value, onOpen: () => _open(t.value)),
                       ]),
                   const SizedBox(height: 6),
                 ],
@@ -249,14 +1164,19 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
     );
   }
 
-  Widget _EvalTile(ExamEvaluation ev) {
+  Widget _EvalTile({required List<ExamEvaluation> evals, required VoidCallback onOpen}) {
+    final ExamEvaluation first = evals.first;
+    final List<String> subjects = <String>[
+      for (final ExamEvaluation e in evals)
+        if (e.subjectName != null) e.subjectName!
+    ];
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       child: Material(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
         child: InkWell(
-          onTap: () => _open(ev),
+          onTap: onOpen,
           borderRadius: BorderRadius.circular(12),
           child: Container(
             padding: const EdgeInsets.all(12),
@@ -273,7 +1193,7 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        ev.displayTitle,
+                        first.displayTitle,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontSize: 12,
@@ -282,8 +1202,10 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
                         ),
                       ),
                       Text(
-                        '${ev.subjectName ?? 'Matière'} · barème /${ev.maxScore % 1 == 0 ? ev.maxScore.toInt() : ev.maxScore} · ${ev.gradesCount} note(s)',
-                        style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
+                        '${subjects.length} matière(s) · '
+                        '${evals.fold<int>(0, (int n, ExamEvaluation e) => n + e.gradesCount)} note(s)',
+                        style: const TextStyle(
+                            fontSize: 10, color: HelmPalette.graphite500),
                       ),
                     ],
                   ),
@@ -297,179 +1219,952 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
     );
   }
 
-  // ─── Détail lecture seule (miroir GradingSheet read-only) ──────────────────
+  // ═══════════════════════════════════════════════════════════════════════
+  // DÉTAIL LECTURE SEULE — table RegistreTable web (maternelle/primaire/EN).
+  // ═══════════════════════════════════════════════════════════════════════
+  static const double _kRNo = 34;
+  static const double _kRName = 168;
+  static const double _kRSex = 38;
+  static const double _kRQual = 86; // colonne TS / S / PS (maternelle)
+  static const double _kRCm = 56;
+  static const double _kRCp = 46;
+  static const double _kRTot = 56;
+  static const double _kRTotal = 62;
+  static const double _kRMoy = 62;
+  static const double _kRRank = 46;
+  static const double _kRSeuil = 56;
+  static const double _kROuiNon = 36;
+  static const double _kRAppr = 100;
+
   Widget _buildDetail() {
-    final ExamEvaluation ev = _openEval!;
+    final List<ExamEvaluation> subjects = _openSubjects;
+    final ExamEvaluation first = _openEvals.first;
+    if (_openLoading) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: <Widget>[
+          for (int i = 0; i < 6; i++) ...<Widget>[
+            const ShimmerBox(width: double.infinity, height: 44, radius: 10),
+            const SizedBox(height: 8),
+          ],
+        ],
+      );
+    }
+    if (_sheetError != null) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: <Widget>[ErrorPanel(message: _sheetError!, onRetry: _loadDetailRows)],
+      );
+    }
+    if (subjects.isEmpty || _openRows.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: <Widget>[
+          // Fil d'Ariane retour.
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: MiniActionButton(
+                label: 'Retour à la liste',
+                icon: Icons.arrow_back,
+                onPressed: () => setState(() => _openGroupKey = null),
+              ),
+            ),
+          ),
+          const EmptyState(
+            message: 'Aucune note enregistrée pour cette évaluation.',
+            icon: Icons.grade_outlined,
+          ),
+        ],
+      );
+    }
     return Column(
       children: <Widget>[
+        // ── En-tête détail (retour + titre) ──
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-          child: HelmCard(
-            padding: const EdgeInsets.all(12),
+          child: Row(
+            children: <Widget>[
+              MiniActionButton(
+                label: 'Retour à la liste',
+                icon: Icons.arrow_back,
+                onPressed: () => setState(() => _openGroupKey = null),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${first.displayTitle} — $_selectedClassName',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: HelmPalette.navy900,
+                  ),
+                ),
+              ),
+              evalStatusBadge(first.status),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        // ── Bandeau lecture seule (miroir web showBanner) ──
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEFF6FF),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFBFDBFE)),
+            ),
             child: Row(
               children: <Widget>[
-                Material(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
-                    onTap: () => setState(() => _openEval = null),
-                    borderRadius: BorderRadius.circular(10),
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: HelmPalette.borderLight),
-                      ),
-                      child: const Icon(Icons.arrow_back, size: 16, color: HelmPalette.navySite),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
+                const Icon(Icons.lock, size: 13, color: Color(0xFF1D4ED8)),
+                const SizedBox(width: 8),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        ev.displayTitle,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                          color: HelmPalette.navy900,
-                        ),
-                      ),
-                      Text(
-                        '${ev.className ?? 'Classe'} · ${ev.subjectName ?? 'Matière'} · lecture seule',
-                        style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
-                      ),
-                    ],
+                  child: Text(
+                    'Registre des notes validées — lecture seule',
+                    style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF1E40AF)),
                   ),
                 ),
-                evalStatusBadge(ev.status),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         Expanded(
-          child: _gradesLoading
-              ? ListView(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  children: <Widget>[
-                    for (int i = 0; i < 6; i++) ...<Widget>[
-                      const ShimmerBox(width: double.infinity, height: 44, radius: 12),
-                      const SizedBox(height: 8),
-                    ],
-                  ],
-                )
-              : _openGrades.isEmpty
-                  ? ListView(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      children: const <Widget>[
-                        EmptyState(
-                          message: 'Aucune note enregistrée pour cette évaluation.',
-                          icon: Icons.grade_outlined,
-                        ),
-                      ],
-                    )
-                  : ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                      itemCount: _openGrades.length,
-                      itemBuilder: (BuildContext context, int i) {
-                        final GradeRow r = _openGrades[i];
-                        // ⭐ 2026-12-10 — Parité absent/malade (miroir web/saisie) :
-                        //    MALADE (violet) pour un élève malade, ABSENT (rouge) sinon.
-                        final bool sick = r.isAbsent && r.absenceType == 'SICK';
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 6),
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                          decoration: BoxDecoration(
-                            color: sick
-                                ? const Color(0xFFF5F3FF)
-                                : r.isAbsent
-                                    ? const Color(0xFFFFF1F2)
-                                    : Colors.white,
-                            borderRadius: BorderRadius.circular(11),
-                            border: Border.all(
-                              color: sick
-                                  ? const Color(0xFFDDD6FE)
-                                  : r.isAbsent
-                                      ? const Color(0xFFFECDD3)
-                                      : HelmPalette.borderLight,
-                            ),
-                          ),
-                          child: Column(
-                            children: <Widget>[
-                              Row(
-                                children: <Widget>[
-                                  Expanded(
-                                    child: Text(
-                                      r.studentName,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        color: r.isAbsent
-                                            ? HelmPalette.graphite500
-                                            : HelmPalette.graphite900,
-                                        decoration:
-                                            r.isAbsent ? TextDecoration.lineThrough : null,
-                                      ),
-                                    ),
-                                  ),
-                                  StatusBadge(
-                                    label: r.isAbsent
-                                        ? (sick ? 'MALADE' : 'ABSENT')
-                                        : (r.score == null
-                                            ? '—'
-                                            : '/${ev.maxScore % 1 == 0 ? ev.maxScore.toInt() : ev.maxScore} · ${r.score! % 1 == 0 ? r.score!.toInt() : r.score!}'),
-                                    bg: sick
-                                        ? const Color(0xFFEDE9FE)
-                                        : r.isAbsent
-                                            ? const Color(0xFFFFE4E6)
-                                            : const Color(0xFFDCFCE7),
-                                    fg: sick
-                                        ? const Color(0xFF6D28D9)
-                                        : r.isAbsent
-                                            ? const Color(0xFF9F1239)
-                                            : const Color(0xFF166534),
-                                  ),
-                                ],
-                              ),
-                              // ⭐ 2026-12-11 — Parité Saisie des notes : bandeau
-                              //    « MALADE » (violet) / « ABSENT » (rouge) sur TOUTE
-                              //    la ligne de l'élève — exactement comme l'onglet
-                              //    Saisie des notes (_GradeInputRow).
-                              if (r.isAbsent) ...<Widget>[
-                                const SizedBox(height: 6),
-                                Container(
-                                  width: double.infinity,
-                                  padding: const EdgeInsets.symmetric(vertical: 7),
-                                  decoration: BoxDecoration(
-                                    color: sick
-                                        ? const Color(0xFF7C3AED)
-                                        : const Color(0xFFB91C1C),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Text(
-                                    sick ? 'MALADE' : 'ABSENT',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w900,
-                                      letterSpacing: 2.2,
-                                      color: Colors.white.withValues(alpha: 0.96),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        );
-                      },
-                    ),
+          child: _isMaternelle
+              ? _buildDetailQualitative(subjects)
+              : _buildDetailNumeric(subjects),
         ),
       ],
     );
   }
+
+  // ── Variante MATERNELLE — une colonne TS / S / PS par matière ──
+  Widget _buildDetailQualitative(List<ExamEvaluation> subjects) {
+    final int n = subjects.length;
+    final double totalW = _kRNo + _kRName + _kRSex + _kRQual * n +
+        _kRRank + _kRSeuil + _kROuiNon * 2 + _kRAppr;
+    final Map<String, int> ranks =
+        _rankMapFor(_openRows, (_RegStudent st) => _qualPointsOf(st, subjects));
+
+    final List<Widget> headRow1 = <Widget>[
+      _gcSpan(_kRNo, _headLabel('N°'), lastCol: false),
+      _gcSpan(_kRName, _headLabel('Nom et prénom'), lastCol: false,
+          align: Alignment.centerLeft),
+      _gcSpan(_kRSex, _headLabel('Sexe'), lastCol: false),
+      for (int i = 0; i < n; i++)
+        _gcSpan(_kRQual,
+            Column(mainAxisAlignment: MainAxisAlignment.center, children: <Widget>[
+              Flexible(child: _headLabel(subjects[i].subjectName ?? '—', fontSize: 7.5)),
+              const Text('TS / S / PS',
+                  style: TextStyle(fontSize: 8, fontWeight: FontWeight.w600, color: Color(0xFF94A3B8))),
+            ]),
+            lastCol: i == n - 1, bg: const Color(0xFFEFF6FF)),
+      _gcSpan(_kRRank, _headLabel('Rang'), lastCol: false,
+          bg: const Color(0xFFF5F3FF)),
+      _gcSpan(_kRSeuil, _headLabel('Seuil fixé', fontSize: 7.5), lastCol: false),
+      _gcSpan(_kROuiNon * 2, _headLabel('Seuil atteint', fontSize: 7.5),
+          lastCol: false, bottom: true, bg: const Color(0xFFDCFCE7)),
+      _gcSpan(_kRAppr, _headLabel('Appréciation globale', fontSize: 7.5),
+          lastCol: true, bg: const Color(0xFFFFFBEB)),
+    ];
+    final List<Widget> headRow2 = <Widget>[
+      _gcSpan(_kRNo, const SizedBox(), lastCol: false, top: false),
+      _gcSpan(_kRName, const SizedBox(), lastCol: false, top: false),
+      _gcSpan(_kRSex, const SizedBox(), lastCol: false, top: false),
+      for (int i = 0; i < n; i++)
+        _gcSpan(_kRQual, const SizedBox(), lastCol: i == n - 1, top: false,
+            bg: const Color(0xFFEFF6FF)),
+      _gcSpan(_kRRank, const SizedBox(), lastCol: false, top: false,
+          bg: const Color(0xFFF5F3FF)),
+      _gcSpan(_kRSeuil, const SizedBox(), lastCol: false, top: false),
+      _gc(_kROuiNon, _headLabel('Oui', fontSize: 7.5), lastCol: false, top: false,
+          bg: const Color(0xFFDCFCE7)),
+      _gc(_kROuiNon, _headLabel('Non', fontSize: 7.5), lastCol: false, top: false,
+          bg: const Color(0xFFDCFCE7)),
+      _gcSpan(_kRAppr, const SizedBox(), lastCol: true, top: false,
+          bg: const Color(0xFFFFFBEB)),
+    ];
+
+    final List<Widget> body = <Widget>[];
+    for (int r = 0; r < _openRows.length; r++) {
+      final _RegStudent st = _openRows[r];
+      final bool lastRow = r == _openRows.length - 1;
+      final int rank = ranks[st.id] ?? 0;
+      final String appr = _appreciationGlobaleOf(st, subjects);
+      final bool reached = appr == 'Très Satisfaisant' || appr == 'Satisfaisant';
+      final bool notReached = !reached && appr != '—';
+      final Color apprColor = appr == 'Très Satisfaisant'
+          ? const Color(0xFF059669)
+          : appr == 'Satisfaisant'
+              ? const Color(0xFF2563EB)
+              : const Color(0xFFD97706);
+      final Color? tint = _regRowTint(st, subjects);
+      body.add(_grow(<Widget>[
+        _gc(_kRNo, Text('${r + 1}',
+            style: const TextStyle(
+                fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
+            lastCol: false, bottom: lastRow, bg: tint ?? Colors.white),
+        _gc(_kRName, Text(st.name, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+                fontSize: 10.5, fontWeight: FontWeight.w700, color: HelmPalette.graphite900)),
+            lastCol: false, bottom: lastRow, align: Alignment.centerLeft,
+            bg: tint ?? Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3)),
+        _gc(_kRSex,
+            Text(st.gender == 'M' || st.gender == 'F' ? st.gender! : '—',
+                style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w900,
+                    color: st.gender == 'M'
+                        ? const Color(0xFF0E7490)
+                        : (st.gender == 'F'
+                            ? const Color(0xFFDB2777)
+                            : const Color(0xFFCBD5E1)))),
+            lastCol: false, bottom: lastRow, bg: tint ?? Colors.white),
+        for (int i = 0; i < n; i++)
+          _qualBadgeCell(st, subjects[i], _kRQual,
+              lastCol: i == n - 1, bottom: lastRow),
+        _gc(_kRRank, Text(rank > 0 ? formatRang(rank, st.gender) : '—',
+            style: const TextStyle(
+                fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF334155))),
+            lastCol: false, bottom: lastRow, bg: const Color(0xFFF5F3FF)),
+        _gc(_kRSeuil, const Text('TS/S',
+            style: TextStyle(
+                fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFF475569))),
+            lastCol: false, bottom: lastRow),
+        _gc(_kROuiNon, Text(reached ? '✓' : '',
+            style: const TextStyle(
+                fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF059669))),
+            lastCol: false, bottom: lastRow, bg: const Color(0xFFDCFCE7)),
+        _gc(_kROuiNon, Text(notReached ? '✗' : '',
+            style: const TextStyle(
+                fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFFBE123C))),
+            lastCol: false, bottom: lastRow, bg: const Color(0xFFDCFCE7)),
+        _gc(_kRAppr, Text(appr, overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                fontSize: 9.5, fontWeight: FontWeight.w900, color: apprColor)),
+            lastCol: true, bottom: lastRow, bg: const Color(0xFFFFFBEB)),
+      ], height: 36));
+    }
+
+    return _registreScroll(totalW, <Widget>[
+      _grow(headRow1, height: 34),
+      _grow(headRow2, height: 20),
+    ], body, <Widget>[_detailRecap(subjects)]);
+  }
+
+  // ── Variante PRIMAIRE / EN — CM /18 | CP /2 | Total par matière +
+  //    Total gén. + Moyenne (miroir RegistreTable web) ──
+  Widget _buildDetailNumeric(List<ExamEvaluation> subjects) {
+    final int n = subjects.length;
+    final double totalW = _kRNo + _kRName + _kRSex +
+        (_kRCm + _kRCp + _kRTot) * n +
+        _kRTotal + _kRMoy + _kRRank + _kRSeuil + _kROuiNon * 2;
+    final Map<String, int> ranks =
+        _rankMapFor(_openRows, (_RegStudent st) => _scoreTotalOf(st, subjects));
+
+    final double subjW = _kRCm + _kRCp + _kRTot;
+    final List<Widget> headRow1 = <Widget>[
+      _gcSpan(_kRNo, _headLabel('N°'), lastCol: false),
+      _gcSpan(_kRName, _headLabel('Nom et prénom'), lastCol: false,
+          align: Alignment.centerLeft),
+      _gcSpan(_kRSex, _headLabel('Sexe'), lastCol: false),
+      for (int i = 0; i < n; i++)
+        _gcSpan(subjW, _headLabel(subjects[i].subjectName ?? '—', fontSize: 7.5),
+            lastCol: i == n - 1, bottom: true, bg: const Color(0xFFEFF6FF)),
+      _gcSpan(_kRTotal, _headLabel('Total gén.', fontSize: 7.5), lastCol: false,
+          bg: const Color(0xFFEFF6FF)),
+      _gcSpan(_kRMoy, _headLabel('Moyenne'), lastCol: false,
+          bg: const Color(0xFFEEF2FF)),
+      _gcSpan(_kRRank, _headLabel('Rang'), lastCol: false,
+          bg: const Color(0xFFF5F3FF)),
+      _gcSpan(_kRSeuil, _headLabel('Seuil fixé', fontSize: 7.5), lastCol: false),
+      _gcSpan(_kROuiNon * 2, _headLabel('Seuil atteint', fontSize: 7.5),
+          lastCol: false, bottom: true, bg: const Color(0xFFDCFCE7)),
+    ];
+    final List<Widget> headRow2 = <Widget>[
+      _gcSpan(_kRNo, const SizedBox(), lastCol: false, top: false),
+      _gcSpan(_kRName, const SizedBox(), lastCol: false, top: false),
+      _gcSpan(_kRSex, const SizedBox(), lastCol: false, top: false),
+      for (int i = 0; i < n; i++) ...<Widget>[
+        _gc(_kRCm, _headLabel('CM /18', fontSize: 7.5), lastCol: false, top: false,
+            bg: kHeadBg2),
+        _gc(_kRCp, _headLabel('CP /2', fontSize: 7.5), lastCol: false, top: false,
+            bg: kHeadBg2),
+        _gc(_kRTot, _headLabel('Total', fontSize: 7.5), lastCol: i == n - 1,
+            top: false, bg: kHeadBg2),
+      ],
+      _gcSpan(_kRTotal, const SizedBox(), lastCol: false, top: false,
+          bg: const Color(0xFFEFF6FF)),
+      _gcSpan(_kRMoy, const SizedBox(), lastCol: false, top: false,
+          bg: const Color(0xFFEEF2FF)),
+      _gcSpan(_kRRank, const SizedBox(), lastCol: false, top: false,
+          bg: const Color(0xFFF5F3FF)),
+      _gcSpan(_kRSeuil, const SizedBox(), lastCol: false, top: false),
+      _gc(_kROuiNon, _headLabel('Oui', fontSize: 7.5), lastCol: false, top: false,
+          bg: const Color(0xFFDCFCE7)),
+      _gc(_kROuiNon, _headLabel('Non', fontSize: 7.5), lastCol: false, top: false,
+          bg: const Color(0xFFDCFCE7)),
+    ];
+
+    final List<Widget> body = <Widget>[];
+    for (int r = 0; r < _openRows.length; r++) {
+      final _RegStudent st = _openRows[r];
+      final bool lastRow = r == _openRows.length - 1;
+      final num? totalGen = _scoreTotalOf(st, subjects);
+      final int rank = ranks[st.id] ?? 0;
+      // ⭐ Miroir RegistreTable web : seuil = total ≥ 10 × matières (⇔
+      // moyenne ≥ 10) — l'élève absent partout ne l'atteint jamais.
+      final bool allAbsent = subjects
+          .every((ExamEvaluation s) => st.cells[s.subjectId ?? '']?.absent ?? false);
+      final bool reached =
+          !allAbsent && totalGen != null && totalGen >= 10 * n;
+      final Color? tint = _regRowTint(st, subjects);
+      body.add(_grow(<Widget>[
+        _gc(_kRNo, Text('${r + 1}',
+            style: const TextStyle(
+                fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
+            lastCol: false, bottom: lastRow, bg: tint ?? Colors.white),
+        _gc(_kRName, Text(st.name, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+                fontSize: 10.5, fontWeight: FontWeight.w700, color: HelmPalette.graphite900)),
+            lastCol: false, bottom: lastRow, align: Alignment.centerLeft,
+            bg: tint ?? Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3)),
+        _gc(_kRSex,
+            Text(st.gender == 'M' || st.gender == 'F' ? st.gender! : '—',
+                style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w900,
+                    color: st.gender == 'M'
+                        ? const Color(0xFF0E7490)
+                        : (st.gender == 'F'
+                            ? const Color(0xFFDB2777)
+                            : const Color(0xFFCBD5E1)))),
+            lastCol: false, bottom: lastRow, bg: tint ?? Colors.white),
+        for (int i = 0; i < n; i++)
+          ..._detailCmCpCells(st, subjects[i], _kRCm, _kRCp, _kRTot,
+              lastCol: i == n - 1, bottom: lastRow),
+        _gc(_kRTotal, Text(totalGen != null ? _fmt2(totalGen) : '—',
+            style: const TextStyle(
+                fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF1D4ED8))),
+            lastCol: false, bottom: lastRow, bg: const Color(0xFFEFF6FF)),
+        _gc(_kRMoy, Text(_moyenneOf(st, subjects) != null ? _fmt2(_moyenneOf(st, subjects)!) : '—',
+            style: const TextStyle(
+                fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF4338CA))),
+            lastCol: false, bottom: lastRow, bg: const Color(0xFFEEF2FF)),
+        _gc(_kRRank, Text(rank > 0 ? formatRang(rank, st.gender) : '—',
+            style: const TextStyle(
+                fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF334155))),
+            lastCol: false, bottom: lastRow, bg: const Color(0xFFF5F3FF)),
+        _gc(_kRSeuil, const Text('10/20',
+            style: TextStyle(
+                fontSize: 9, fontWeight: FontWeight.w800, color: Color(0xFF475569))),
+            lastCol: false, bottom: lastRow),
+        _gc(_kROuiNon, Text(reached ? '✓' : '',
+            style: const TextStyle(
+                fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF059669))),
+            lastCol: false, bottom: lastRow, bg: const Color(0xFFDCFCE7)),
+        _gc(_kROuiNon, Text(!reached && !allAbsent ? '✗' : '',
+            style: const TextStyle(
+                fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFFBE123C))),
+            lastCol: false, bottom: lastRow, bg: const Color(0xFFDCFCE7)),
+      ], height: 34));
+    }
+
+    return _registreScroll(totalW, <Widget>[
+      _grow(headRow1, height: 30),
+      _grow(headRow2, height: 22),
+    ], body, <Widget>[_detailRecap(subjects)]);
+  }
+
+  /// CM | CP | Total en lecture seule (piste EN : cm/cp absents → '—',
+  /// Total gén. calcule sur score — miroir RegistreTable web).
+  List<Widget> _detailCmCpCells(
+      _RegStudent st, ExamEvaluation ev, double cmW, double cpW, double totW,
+      {required bool lastCol, required bool bottom}) {
+    final _RegCell? c = st.cells[ev.subjectId ?? ''];
+    if (c != null && c.absent) {
+      final bool sick = c.absenceType == 'SICK';
+      final Color faded = sick ? const Color(0xFFFAF5FF) : const Color(0xFFFFF8F9);
+      return <Widget>[
+        _gc(cmW,
+            Text(sick ? 'MALADE' : 'ABSENT',
+                style: TextStyle(
+                    fontSize: 7.5,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.3,
+                    color: sick ? const Color(0xFF6D28D9) : const Color(0xFFBE123C))),
+            lastCol: false, bottom: bottom, bg: faded),
+        _gc(cpW, const Text('—',
+            style: TextStyle(fontSize: 9, color: Color(0xFF94A3B8))),
+            lastCol: false, bottom: bottom, bg: faded),
+        _gc(totW, const Text('—',
+            style: TextStyle(fontSize: 9, color: Color(0xFF94A3B8))),
+            lastCol: lastCol, bottom: bottom, bg: faded),
+      ];
+    }
+    return <Widget>[
+      _gc(cmW, Text(c?.cm != null ? _fmtPlain(c!.cm!) : '—',
+          style: const TextStyle(
+              fontSize: 10, fontWeight: FontWeight.w800, color: HelmPalette.graphite900)),
+          lastCol: false, bottom: bottom),
+      _gc(cpW, Text(c?.cp != null ? _fmtPlain(c!.cp!) : '—',
+          style: const TextStyle(
+              fontSize: 10, fontWeight: FontWeight.w800, color: HelmPalette.graphite900)),
+          lastCol: false, bottom: bottom),
+      _gc(totW,
+          Text((c != null && (c.cm != null || c.cp != null))
+              ? _fmt2(c.score ?? ((c.cm ?? 0) + (c.cp ?? 0)))
+              : '—',
+          style: const TextStyle(
+              fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF334155))),
+          lastCol: lastCol, bottom: bottom, bg: kHeadBg2),
+    ];
+  }
+
+  /// Badge TS / S / PS en lecture seule (maternelle) — miroir RegistreTable.
+  Widget _qualBadgeCell(_RegStudent st, ExamEvaluation ev, double w,
+      {required bool lastCol, required bool bottom}) {
+    final _RegCell? c = st.cells[ev.subjectId ?? ''];
+    if (c != null && c.absent) {
+      final bool sick = c.absenceType == 'SICK';
+      return _gc(w,
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+            decoration: BoxDecoration(
+              color: sick ? const Color(0xFFEDE9FE) : const Color(0xFFFFE4E6),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(sick ? 'MALADE' : 'ABSENT',
+                style: TextStyle(
+                    fontSize: 7.5,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.4,
+                    color: sick ? const Color(0xFF6D28D9) : const Color(0xFF9F1239))),
+          ),
+          lastCol: lastCol, bottom: bottom);
+    }
+    final String code = c?.qualitative ?? '';
+    const Map<String, Color> bgMap = <String, Color>{
+      'TS': Color(0xFFDCFCE7),
+      'S': Color(0xFFDBEAFE),
+      'PS': Color(0xFFFEF3C7),
+    };
+    const Map<String, Color> fgMap = <String, Color>{
+      'TS': Color(0xFF15803D),
+      'S': Color(0xFF1D4ED8),
+      'PS': Color(0xFFB45309),
+    };
+    return _gc(w,
+        Text(code.isEmpty ? '—' : code,
+            style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w900,
+                color: code.isEmpty ? const Color(0xFFCBD5E1) : fgMap[code])),
+        lastCol: lastCol, bottom: bottom, bg: code.isEmpty ? Colors.white : bgMap[code]!);
+  }
+
+  // ── Défilement registre : en-tête collant + corps + récapitulatif ──
+  Widget _registreScroll(
+      double totalW, List<Widget> headRows, List<Widget> bodyRows, List<Widget> footers) {
+    return Column(
+      children: <Widget>[
+        SingleChildScrollView(
+          controller: _headCtrl,
+          scrollDirection: Axis.horizontal,
+          child: SizedBox(width: totalW, child: Column(children: headRows)),
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            controller: _vCtrl,
+            child: SingleChildScrollView(
+              controller: _bodyCtrl,
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: totalW,
+                child: Column(children: bodyRows),
+              ),
+            ),
+          ),
+        ),
+        ...footers,
+        const SizedBox(height: 12),
+      ],
+    );
+  }
+
+  // ── Récapitulatif (miroir showRecap web — Garçons / Filles / Total) ──
+  Widget _detailRecap(List<ExamEvaluation> subjects) {
+    int totalBoys = 0, totalGirls = 0;
+    int composedBoys = 0, composedGirls = 0;
+    int reachedBoys = 0, reachedGirls = 0;
+    int absentBoys = 0, absentGirls = 0;
+    int sickBoys = 0, sickGirls = 0;
+    for (final _RegStudent st in _openRows) {
+      final bool boy = st.gender == 'M';
+      final bool girl = st.gender == 'F';
+      if (boy) totalBoys++;
+      if (girl) totalGirls++;
+      final String presence = _regPresenceOf(st, subjects);
+      if (presence == 'ABSENT') {
+        if (boy) absentBoys++;
+        if (girl) absentGirls++;
+      } else if (presence == 'SICK') {
+        if (boy) sickBoys++;
+        if (girl) sickGirls++;
+      }
+      final bool hasScore = subjects.any((ExamEvaluation s) {
+        final _RegCell? c = st.cells[s.subjectId ?? ''];
+        if (c == null || c.absent) return false;
+        return _isMaternelle ? (c.qualitative != null) : (c.cm != null || c.score != null);
+      });
+      if (!hasScore) continue;
+      if (boy) composedBoys++;
+      if (girl) composedGirls++;
+      bool didReach;
+      if (_isMaternelle) {
+        final String appr = _appreciationGlobaleOf(st, subjects);
+        didReach = appr == 'Très Satisfaisant' || appr == 'Satisfaisant';
+      } else {
+        final num? total = _scoreTotalOf(st, subjects);
+        didReach = total != null && total >= 10 * subjects.length;
+      }
+      if (didReach) {
+        if (boy) reachedBoys++;
+        if (girl) reachedGirls++;
+      }
+    }
+    final int composed = composedBoys + composedGirls;
+    final int reached = reachedBoys + reachedGirls;
+    final double pct = composed > 0 ? (reached / composed) * 100 : 0;
+    TableRow row(String label, int b, int g, int t, {Color? color, bool bold = false}) {
+      return TableRow(children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Text(label,
+              style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: bold ? FontWeight.w900 : FontWeight.w700,
+                  color: color ?? HelmPalette.graphite700)),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Text('$b', textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: color ?? HelmPalette.graphite700)),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Text('$g', textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: color ?? HelmPalette.graphite700)),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Text('$t', textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w900,
+                  color: color ?? HelmPalette.graphite900)),
+        ),
+      ]);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFF94A3B8), width: 1.2),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const Text(
+              'RÉCAPITULATIF DE L\u2019ÉVALUATION',
+              style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.6,
+                  color: HelmPalette.graphite900),
+            ),
+            const SizedBox(height: 6),
+            Table(
+              border: TableBorder.all(color: kGrid, width: 1),
+              columnWidths: const <int, TableColumnWidth>{
+                0: FlexColumnWidth(4),
+                1: FlexColumnWidth(1.6),
+                2: FlexColumnWidth(1.6),
+                3: FlexColumnWidth(1.6),
+              },
+              children: <TableRow>[
+                TableRow(
+                  decoration: const BoxDecoration(color: kHeadBg),
+                  children: <Widget>[
+                    _recapHeadCell('Indicateur'),
+                    _recapHeadCell('Garçons'),
+                    _recapHeadCell('Filles'),
+                    _recapHeadCell('Total'),
+                  ],
+                ),
+                row('Effectif total de la classe', totalBoys, totalGirls,
+                    totalBoys + totalGirls),
+                row('Nombre d\u2019élèves ayant composé', composedBoys,
+                    composedGirls, composed),
+                row('Ont atteint le seuil de réussite', reachedBoys, reachedGirls,
+                    reached,
+                    color: const Color(0xFF047857)),
+                row('N\u2019ont pas atteint le seuil',
+                    composedBoys - reachedBoys, composedGirls - reachedGirls,
+                    composed - reached,
+                    color: const Color(0xFFBE123C)),
+                row('% de réussite',
+                    composedBoys > 0
+                        ? ((reachedBoys / composedBoys) * 100).round()
+                        : 0,
+                    composedGirls > 0
+                        ? ((reachedGirls / composedGirls) * 100).round()
+                        : 0,
+                    pct.round(),
+                    color: const Color(0xFF1D4ED8), bold: true),
+                row('Élèves absents (toutes matières)', absentBoys, absentGirls,
+                    absentBoys + absentGirls,
+                    color: const Color(0xFFBE123C)),
+                row('Élèves malades (toutes matières)', sickBoys, sickGirls,
+                    sickBoys + sickGirls,
+                    color: const Color(0xFF6D28D9)),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _recapHeadCell(String label) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: Text(
+        label.toUpperCase(),
+        style: const TextStyle(
+            fontSize: 9,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 0.4,
+            color: Color(0xFF334155)),
+      ),
+    );
+  }
+
+  // ── Calculs du registre (miroir RegistreTable web) ──
+
+  /// Rang par total décroissant — ex æquo = même rang (miroir getRang web :
+  /// findIndex → les ex æquo partagent le rang du premier).
+  Map<String, int> _rankMapFor(
+      List<_RegStudent> rows, num? Function(_RegStudent) scoreOf) {
+    final List<(_RegStudent, num)> entries = <(_RegStudent, num)>[];
+    for (final _RegStudent st in rows) {
+      final num? v = scoreOf(st);
+      if (v != null) entries.add((st, v));
+    }
+    entries.sort(((_RegStudent, num) a, (_RegStudent, num) b) => b.$2.compareTo(a.$2));
+    final Map<String, int> out = <String, int>{};
+    num? last;
+    int lastRank = 0;
+    for (int i = 0; i < entries.length; i++) {
+      final num v = entries[i].$2;
+      final int rank = (last != null && v == last) ? lastRank : i + 1;
+      out[entries[i].$1.id] = rank;
+      last = v;
+      lastRank = rank;
+    }
+    return out;
+  }
+
+  /// Total qualitatif TS=3 / S=2 / PS=1 (rang maternelle).
+  num? _qualPointsOf(_RegStudent st, List<ExamEvaluation> subjects) {
+    num sum = 0;
+    bool hasAny = false;
+    for (final ExamEvaluation s in subjects) {
+      final _RegCell? c = st.cells[s.subjectId ?? ''];
+      if (c == null || c.absent) continue;
+      if (c.qualitative == 'TS') { sum += 3; hasAny = true; }
+      if (c.qualitative == 'S') { sum += 2; hasAny = true; }
+      if (c.qualitative == 'PS') { sum += 1; hasAny = true; }
+    }
+    return hasAny ? sum : null;
+  }
+
+  /// Total général numérique (score ou cm+cp, absents exclus).
+  num? _scoreTotalOf(_RegStudent st, List<ExamEvaluation> subjects) {
+    num sum = 0;
+    bool hasAny = false;
+    for (final ExamEvaluation s in subjects) {
+      final _RegCell? c = st.cells[s.subjectId ?? ''];
+      if (c == null || c.absent) continue;
+      if (c.score != null || c.cm != null) hasAny = true;
+      sum += c.score ?? ((c.cm ?? 0) + (c.cp ?? 0));
+    }
+    return hasAny ? sum : null;
+  }
+
+  /// Moyenne = total / nombre de matières évaluées (miroir web).
+  num? _moyenneOf(_RegStudent st, List<ExamEvaluation> subjects) {
+    final num? total = _scoreTotalOf(st, subjects);
+    if (total == null) return null;
+    int scored = 0;
+    for (final ExamEvaluation s in subjects) {
+      final _RegCell? c = st.cells[s.subjectId ?? ''];
+      if (c != null && !c.absent && c.score != null) scored++;
+    }
+    return scored > 0 ? total / scored : null;
+  }
+
+  /// Appréciation globale maternelle (miroir computeAppreciationGlobale).
+  String _appreciationGlobaleOf(_RegStudent st, List<ExamEvaluation> subjects) {
+    int ts = 0, s = 0, ps = 0, total = 0;
+    for (final ExamEvaluation sub in subjects) {
+      final _RegCell? c = st.cells[sub.subjectId ?? ''];
+      if (c == null || c.absent || c.qualitative == null) continue;
+      total++;
+      if (c.qualitative == 'TS') ts++;
+      if (c.qualitative == 'S') s++;
+      if (c.qualitative == 'PS') ps++;
+    }
+    if (total == 0) return '—';
+    if (ts > total / 2) return 'Très Satisfaisant';
+    if ((ts + s) >= total / 2) return 'Satisfaisant';
+    return 'Peu Satisfaisant';
+  }
+
+  /// Présence agrégée d'une ligne (miroir rowPresenceState web).
+  String _regPresenceOf(_RegStudent st, List<ExamEvaluation> subjects) {
+    if (subjects.isEmpty) return 'PRESENT';
+    int present = 0, sick = 0, absent = 0;
+    for (final ExamEvaluation s in subjects) {
+      final _RegCell? c = st.cells[s.subjectId ?? ''];
+      if (c == null || !c.absent) {
+        present++;
+      } else if (c.absenceType == 'SICK') {
+        sick++;
+      } else {
+        absent++;
+      }
+    }
+    if (present == subjects.length) return 'PRESENT';
+    if (sick == subjects.length) return 'SICK';
+    if (sick + absent == subjects.length) return 'ABSENT';
+    return 'MIXED';
+  }
+
+  /// Teinte de ligne (violet malade partout, rouge absent partout).
+  Color? _regRowTint(_RegStudent st, List<ExamEvaluation> subjects) {
+    final String p = _regPresenceOf(st, subjects);
+    if (p == 'SICK') return const Color(0xFFF5F3FF);
+    if (p == 'ABSENT') return const Color(0xFFFFF1F2);
+    return null;
+  }
+
+  /// Mention automatique secondaire (miroir computeAppreciationSecondaire).
+  static String _appreciationSecondaire(num? avg) {
+    if (avg == null) return '—';
+    if (avg >= 16) return 'Très Bien';
+    if (avg >= 14) return 'Bien';
+    if (avg >= 12) return 'Assez Bien';
+    if (avg >= 10) return 'Passable';
+    if (avg >= 8) return 'Insuffisant';
+    return 'Faible';
+  }
+
+  static Color _appreciationColor(String a) {
+    switch (a) {
+      case 'Très Bien':
+        return const Color(0xFF059669);
+      case 'Bien':
+        return const Color(0xFF047857);
+      case 'Assez Bien':
+        return const Color(0xFF2563EB);
+      case 'Passable':
+        return const Color(0xFF475569);
+      case 'Insuffisant':
+        return const Color(0xFFD97706);
+      case 'Faible':
+        return const Color(0xFFBE123C);
+      default:
+        return const Color(0xFFCBD5E1);
+    }
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Modèles locaux du registre + helpers partagés (miroir des helpers web).
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Cellule d'une matière en lecture seule (score, cm/cp, TS/S/PS, absence).
+class _RegCell {
+  const _RegCell({
+    this.score,
+    this.cm,
+    this.cp,
+    this.qualitative,
+    this.absent = false,
+    this.absenceType,
+  });
+
+  final num? score;
+  final num? cm;
+  final num? cp;
+  final String? qualitative;
+  final bool absent;
+  final String? absenceType;
+
+  bool get hasValue =>
+      qualitative != null || score != null || cm != null || cp != null || absent;
+}
+
+/// Ligne élève du registre (miroir GradeRow web).
+class _RegStudent {
+  _RegStudent({required this.id, required this.name, this.gender});
+
+  final String id;
+  final String name;
+  final String? gender;
+  final Map<String, _RegCell> cells = <String, _RegCell>{};
+}
+
+/// Ligne élève du registre SECONDAIRE — notes typées INT1/INT2/DS1/DS2
+/// (miroir SecondaryRegRow web) + moyennes calculées.
+class _SecRow {
+  _SecRow({required this.id, required this.name, this.gender});
+
+  final String id;
+  final String name;
+  final String? gender;
+  final Map<String, ({num? score, bool absent, String? absenceType})> notes =
+      <String, ({num? score, bool absent, String? absenceType})>{};
+  num? moyInter;
+  num? moyenne;
+
+  /// 'PRESENT' · 'ABSENT' (aucune note composée) · 'SICK' · 'MIXED' —
+  /// miroir secondaryRowPresence web.
+  String get presence {
+    const List<String> keys = <String>['INT1', 'INT2', 'DS1', 'DS2'];
+    if (keys.isEmpty) return 'PRESENT';
+    int present = 0, sick = 0, away = 0;
+    for (final String k in keys) {
+      final ({num? score, bool absent, String? absenceType})? n = notes[k];
+      if (n == null || !n.absent) {
+        present++;
+      } else if (n.absenceType == 'SICK') {
+        sick++;
+      } else {
+        away++;
+      }
+    }
+    if (present == keys.length) return 'PRESENT';
+    if (sick == keys.length) return 'SICK';
+    if (sick + away == keys.length) return 'ABSENT';
+    return 'MIXED';
+  }
+}
+
+/// Mappe le type d'une évaluation vers sa clé de note secondaire
+/// (INT1 / INT2 / DS1 / DS2), par code OU par libellé — miroir
+/// secondaryNoteKey web (codes INT1/INT2/DS1/DS2 et libellés
+/// « Interrogation 1/2 », « Devoir surveillé 1/2 »).
+String? secondaryNoteKey(String? code, String? name) {
+  final String c = (code ?? '').toUpperCase().trim();
+  if (c == 'INT1' || c == 'IE1') return 'INT1';
+  if (c == 'INT2' || c == 'IE2') return 'INT2';
+  if (c == 'DS1') return 'DS1';
+  if (c == 'DS2') return 'DS2';
+  final String u = (name ?? '').toUpperCase().trim();
+  if (u.contains('INTERROGATION') && u.contains('1')) return 'INT1';
+  if (u.contains('INTERROGATION') && u.contains('2')) return 'INT2';
+  if (u.contains('DEVOIR SURVEILL') && u.contains('1')) return 'DS1';
+  if (u.contains('DEVOIR SURVEILL') && u.contains('2')) return 'DS2';
+  return null;
+}
+
+num? _numOrNull(dynamic v) {
+  if (v == null) return null;
+  if (v is num) return v;
+  return num.tryParse('$v'.replaceAll(',', '.'));
+}
+
+/// 15 → « 15 » · 12.5 → « 12.5 ».
+String _fmtIn(num v) => v % 1 == 0 ? v.toInt().toString() : v.toString();
+
+/// toFixed(2) tronqué — miroir fmtNote web.
+String _fmt2(num v) {
+  final String s = v.toStringAsFixed(2);
+  if (s.endsWith('.00')) return s.substring(0, s.length - 3);
+  if (s.endsWith('0')) return s.substring(0, s.length - 1);
+  return s;
+}
+
+String _fmtPlain(num v) => _fmtIn(v);
+
+/// Rang avec suffixe français (miroir formatRang web).
+String formatRang(int rank, String? gender) {
+  if (rank <= 0) return '—';
+  if (rank == 1) return gender == 'F' ? '1ère' : '1er';
+  return '${rank}ème';
+}
+
+int _intIn(String? text) {
+  final RegExpMatch? m = RegExp(r'(\d+)').firstMatch(text ?? '');
+  return m != null ? int.tryParse(m.group(1)!) ?? 99 : 99;
+}
+
+// Ordres pédagogiques des matières (miroir getSubjectOrderIndex web).
+const List<String> kPrimaireSubjectOrder = <String>[
+  'COMMUNICATION ORALE',
+  'DICTEE', 'DICTÉE',
+  "PRODUCTION D'ECRITS", "PRODUCTION D'ÉCRITS", 'EXPRESSION ECRITE', 'EXPRESSION ÉCRITE',
+  'LECTURE', "COMPREHENSION DE L'ECRIT", "COMPRÉHENSION DE L'ÉCRIT",
+  'MATHEMATIQUES', 'MATHÉMATIQUES', 'MATH',
+  'EDUCATION SCIENTIFIQUE ET TECHNOLOGIQUE', 'ÉDUCATION SCIENTIFIQUE ET TECHNOLOGIQUE',
+  'EDUCATION SOCIALE', 'ÉDUCATION SOCIALE',
+  'EDUCATION ARTISTIQUE ARTS PLASTIQUES', 'ÉDUCATION ARTISTIQUE ARTS PLASTIQUES', 'EA PLASTIQUE',
+  'EDUCATION ARTISTIQUE ARTS VIVANTS', 'ÉDUCATION ARTISTIQUE ARTS VIVANTS', 'EA VIVANT',
+  'EDUCATION PHYSIQUE ET SPORTIVE', 'ÉDUCATION PHYSIQUE ET SPORTIVE', 'EPS',
+];
+
+const List<String> kMaternelleSubjectOrder = <String>[
+  'EDUCATION POUR LA SANTE', 'ÉDUCATION POUR LA SANTÉ',
+  "EDUCATION POUR LA SANTE ET L'ENVIRONNEMENT",
+  'EDUCATION A DES REFLEXES DE SANTE', 'ÉDUCATION À DES RÉFLEXES DE SANTÉ',
+  'EXPRESSION ORALE', 'LANGAGE', 'POESIE', 'CHANT', 'COMPTINE', 'CONTE',
+  'EXPRESSION CORPORELLE',
+  'EXPRESSION PLASTIQUE', 'DESSIN', 'PEINTURE', 'COLORIAGE',
+  'EVEIL SCIENTIFIQUE', 'ÉVEIL SCIENTIFIQUE', 'EVEIL SCIENTIFIQUE ET TECHNOLOGIQUE',
+  'PRE-LECTURE', 'PRÉ-LECTURE', 'PRELECTURE', 'PRÉLECTURE',
+  'PRE-MATHEMATIQUE', 'PRÉ-MATHÉMATIQUE', 'PREMATHEMATIQUE', 'PRÉMATHÉMATIQUE',
+  'PRE-ECRITURE', 'PRÉ-ÉCRITURE', 'PREECRITURE', 'PRÉÉCRITURE',
+];
+
+int _subjectOrderIndex(String? name, bool isMaternelle, bool isPrimaire) {
+  final String upper = (name ?? '').toUpperCase().trim();
+  final List<String> order = isMaternelle
+      ? kMaternelleSubjectOrder
+      : (isPrimaire ? kPrimaireSubjectOrder : const <String>[]);
+  for (int i = 0; i < order.length; i++) {
+    if (upper == order[i] || upper.contains(order[i])) return i;
+  }
+  return order.length;
 }

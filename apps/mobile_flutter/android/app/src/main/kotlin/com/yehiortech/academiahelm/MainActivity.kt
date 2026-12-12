@@ -112,20 +112,42 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    /** Écrit [fileName] dans Téléchargements public ; retourne le chemin/URI. */
+    /** Écrit [fileName] dans Téléchargements public ; retourne le chemin/URI.
+     *  ⭐ 2026-12-13 — durcissement : nom de fichier nettoyé (séparateurs /
+     *  caractères illégaux qui faisaient échouer l'insert MediaStore),
+     *  pattern IS_PENDING conforme (écriture puis publication), et erreurs
+     *  explicites au lieu d'échecs silencieux. */
     private fun saveToDownloads(bytes: ByteArray, fileName: String): String? {
         return try {
+            val safeName = fileName
+                .replace("/", "_")
+                .replace("\\", "_")
+                .replace(Regex("[<>:\"|?*\\u0000-\\u001f]"), "")
+                .trim()
+                .ifBlank { "fichier_export" }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                    put(MediaStore.MediaColumns.MIME_TYPE, mimeFromName(fileName))
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mimeFromName(safeName))
                     put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 val resolver = applicationContext.contentResolver
                 val uri: Uri =
                     resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                         ?: return null
-                resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return null
+                val ok = resolver.openOutputStream(uri)?.use { out ->
+                    out.write(bytes)
+                    out.flush()
+                    true
+                } ?: false
+                if (!ok) {
+                    resolver.delete(uri, null, null)
+                    return null
+                }
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
                 uri.toString()
             } else {
                 @Suppress("DEPRECATION")
@@ -133,8 +155,8 @@ class MainActivity : FlutterActivity() {
                     Environment.DIRECTORY_DOWNLOADS
                 )
                 dir.mkdirs()
-                val base = File(fileName)
-                var target = File(dir, fileName)
+                val base = File(safeName)
+                var target = File(dir, safeName)
                 var i = 1
                 while (target.exists()) {
                     target = File(

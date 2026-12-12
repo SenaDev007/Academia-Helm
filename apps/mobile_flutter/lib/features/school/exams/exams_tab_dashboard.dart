@@ -114,7 +114,11 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
   String? _error;
 
   // ── Données du dashboard ──
-  Map<String, dynamic>? _kpi;
+  // ⭐ FIX (EXAMS-A) : plus de _kpi — le web ne dépend PAS de
+  //    /dashboard/kpi : il calcule TOUS les KPI côté client depuis
+  //    getEvaluations (kpis useMemo page.tsx ~136-165). Les évaluations sont
+  //    la source PRIMAIRE ; les endpoints dédiés ne servent qu'au
+  //    enrichissement (complétion par classe / alertes / ORION).
   List<_Completion> _completion = const <_Completion>[];
   List<_Alert> _alerts = const <_Alert>[];
   List<ExamEvaluation> _evals = const <ExamEvaluation>[];
@@ -141,6 +145,8 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
   Future<void> _load() async {
     final ExamScope? scope = _scope;
     if (scope == null || scope.levelId.isEmpty) {
+      // ⭐ FIX (EXAMS-A) : sortir SANS loader — build() affiche alors
+      //    l'invite « sélectionnez un niveau » au lieu d'un spinner éternel.
       setState(() {
         _loading = false;
         _error = null;
@@ -163,30 +169,41 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
       final ExamsRepository repo = _repo!;
 
-      // Données du niveau sélectionné (scope schoolLevelId + language —
-      // IDENTIQUE au web : getEvaluations reçoit schoolLevelId + language).
+      // ⭐ SOURCE PRIMAIRE (miroir web : getEvaluations + kpis useMemo) —
+      //    évaluations scopées (schoolLevelId + language), variante STRICTE :
+      //    null = échec réseau/serveur, [] = aucune évaluation réelle.
+      final List<ExamEvaluation>? evals = await repo.evaluationsStrict(
+        year,
+        schoolLevelId: scope.levelId,
+        language: scope.language,
+      );
+
+      // ⭐ ENRICHISSEMENT — endpoints dashboard dédiés, échecs tolérés
+      //    (_getRaw → null → []) : complétion par classe, alertes, ORION.
+      //    (dashboardKpi SUPPRIMÉ : le web ne l'appelle pas — les KPI sont
+      //    calculés côté client depuis les évaluations.)
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
-        repo.dashboardKpi(year, schoolLevelId: scope.levelId, language: scope.language),
         repo.completionByClass(year, schoolLevelId: scope.levelId, language: scope.language),
         repo.alerts(year, schoolLevelId: scope.levelId, language: scope.language),
         repo.orionInsights(year, scope.levelId, language: scope.language),
-        repo.evaluations(year, schoolLevelId: scope.levelId, language: scope.language),
       ]);
       if (!mounted) return;
       final List<_Completion> completion =
-          (res[1] as List<Map<String, dynamic>>).map(_Completion.fromJson).toList();
+          (res[0] as List<Map<String, dynamic>>).map(_Completion.fromJson).toList();
       final List<_Alert> alerts =
-          (res[2] as List<Map<String, dynamic>>).map(_Alert.fromJson).toList();
+          (res[1] as List<Map<String, dynamic>>).map(_Alert.fromJson).toList();
       final List<_OrionInsight> orion =
-          (res[3] as List<Map<String, dynamic>>).map(_OrionInsight.fromJson).toList();
+          (res[2] as List<Map<String, dynamic>>).map(_OrionInsight.fromJson).toList();
       setState(() {
-        _kpi = res[0] as Map<String, dynamic>?;
+        _evals = evals ?? const <ExamEvaluation>[];
         _completion = completion;
         _alerts = alerts;
         _orion = orion;
-        _evals = res[4] as List<ExamEvaluation>;
         _loading = false;
-        if (_kpi == null && completion.isEmpty && alerts.isEmpty) {
+        // Bannière d'erreur UNIQUEMENT si TOUT a échoué : évaluations en
+        // échec strict (null) ET aucun enrichissement disponible (miroir
+        // web — une liste vide réelle reste un dashboard légitime).
+        if (evals == null && completion.isEmpty && alerts.isEmpty) {
           _error = 'Impossible de charger les données examens — vérifiez la connexion puis réessayez.';
         }
       });
@@ -257,12 +274,61 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
     return out;
   }
 
+  /// ⭐ Complétion par classe CALCULÉE depuis les évaluations (miroir web
+  ///    classStats useMemo : groupe par classe, total / validées, tri
+  ///    pédagogique) — repli quand l'endpoint dédié ne renvoie rien, comme
+  ///    le web qui ne dépend d'aucun endpoint de complétion.
+  List<_Completion> get _computedCompletion {
+    final Map<String, ({String name, int total, int validated})> stats =
+        <String, ({String name, int total, int validated})>{};
+    for (final ExamEvaluation e in _evals) {
+      final String cid = e.classId ?? '_no_class';
+      final ({String name, int total, int validated}) cur = stats[cid] ??
+          (name: e.className ?? 'Classe', total: 0, validated: 0);
+      stats[cid] = (
+        name: cur.name,
+        total: cur.total + 1,
+        validated: cur.validated + (e.status == 'VALIDATED' ? 1 : 0),
+      );
+    }
+    final List<_Completion> out = <_Completion>[];
+    stats.forEach((String cid, ({String name, int total, int validated}) s) {
+      out.add(_Completion(
+        classId: cid,
+        className: s.name,
+        completionRate: s.total > 0 ? (s.validated / s.total) * 100 : 0,
+        evaluationsCount: s.total,
+        validatedCount: s.validated,
+      ));
+    });
+    out.sort((a, b) =>
+        classOrderIndex(a.className).compareTo(classOrderIndex(b.className)));
+    return out;
+  }
+
+  /// Lignes de la carte « Complétion par classe » : endpoint dédié en
+  /// priorité, repli calculé client-side (miroir web classStats).
+  List<_Completion> get _completionRows =>
+      _completion.isNotEmpty ? _completion : _computedCompletion;
+
   @override
   Widget build(BuildContext context) {
     // Portée garantie par la porte du module — garde-fou défensif.
     final ExamScope? scope = _scope;
     if (scope == null || scope.levelId.isEmpty) {
-      return const CenterLoader();
+      // ⭐ FIX (EXAMS-A) : portée absente → invite de sélection du niveau
+      //    (étape 1 du module) au lieu d'un CenterLoader éternel.
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: <Widget>[
+          const SectionHeader(title: 'Niveau actif'),
+          const EmptyState(
+            message:
+                'Sélectionnez un niveau scolaire pour afficher le tableau de bord — « Changer de niveau » dans le bandeau du module.',
+            icon: Icons.school_outlined,
+          ),
+        ],
+      );
     }
     if (_loading) {
       return ListView(
@@ -308,7 +374,10 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
                           Expanded(
                             child: StatCard(
                               label: scope.isEN ? 'Total assessments' : 'Évaluations totales',
-                              value: _kNum.format(_kpi?['totalEvaluations'] ?? _totalEvals),
+                              // ⭐ FIX (EXAMS-A) : KPI calculé client-side depuis
+                              //    les évaluations (miroir web kpis useMemo) —
+                              //    plus de dépendance à /dashboard/kpi.
+                              value: _kNum.format(_totalEvals),
                               icon: Icons.calendar_month,
                               bg: const Color(0xFFEFF6FF),
                               fg: HelmPalette.navy700,
@@ -371,14 +440,14 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
                           children: <Widget>[
                             SectionHeader(
                                 title: scope.isEN ? 'Progress by class' : 'Complétion par classe'),
-                            if (_completion.isEmpty)
+                            if (_completionRows.isEmpty)
                               EmptyState(
                                 message:
                                     scope.isEN ? 'No completion data for this year.' : 'Aucune donnée de complétion pour cette année.',
                                 icon: Icons.checklist_outlined,
                               )
                             else
-                              ..._completion.map((c) => _CompletionTile(c, isEN: scope.isEN)),
+                              ..._completionRows.map((c) => _CompletionTile(c, isEN: scope.isEN)),
                           ],
                         ),
                       ),

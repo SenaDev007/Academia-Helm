@@ -740,6 +740,8 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
     );
   }
 
+  /// ⭐ 2026-12-13 — le bulletin PDF est ENREGISTRÉ dans Téléchargements
+  /// publics (plus de feuille de partage).
   Future<void> _shareBulletinPdf(String url, String quarter) async {
     if (!mounted) return;
     await ExportService.downloadAndShare(

@@ -31,7 +31,7 @@ class PedagogyRegistersView extends ConsumerStatefulWidget {
   });
 
   final PedagogyApi2 api;
-  final PedaProfileFull profile;
+  final PedaProfileFull? profile;
   final VoidCallback reload;
 
   @override
@@ -77,7 +77,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
       final String? yearId = pedaAcademicYearId(ref);
       // ⭐ Parité web : teacherId du PROFIL prioritaire (User.id ≠ Teacher.id —
       //    le match email du shell résout le vrai profil enseignant).
-      final String? userId = widget.profile.teacherId ?? pedaUserId(ref);
+      final String? userId = widget.profile?.teacherId ?? pedaUserId(ref);
       if (yearId == null || userId == null) {
         setState(() => _loading = false);
         return;
@@ -109,7 +109,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
       final Map<String, dynamic>? reg = await widget.api.getOrCreateRegister(
         <String, dynamic>{
           'academicYearId': yearId,
-          'teacherId': widget.profile.teacherId,
+          'teacherId': widget.profile?.teacherId ?? pedaUserId(ref),
           'classId': _classId,
           'month': _month,
           'year': _year,
@@ -878,7 +878,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
     await ExportService.runWithLoader(
       context,
       'Génération du PDF de l\u2019évaluation…',
-      'PDF de l\u2019évaluation partagé.',
+      'PDF de l\u2019évaluation enregistré dans Téléchargements.',
       () async {
         final Map<String, dynamic>? grades =
             await widget.api.evaluationGrades(evalId);
@@ -1278,7 +1278,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
     try {
       await widget.api.submitUnified(<String, dynamic>{
         'academicYearId': pedaAcademicYearId(ref),
-        'teacherId': widget.profile.teacherId,
+        'teacherId': widget.profile?.teacherId ?? pedaUserId(ref),
         'classId': _classId,
         'month': _month,
         'year': _year,
@@ -1305,7 +1305,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
         'classId': _classId,
         'month': _month,
         'year': _year,
-        'teacherId': widget.profile.teacherId,
+        'teacherId': widget.profile?.teacherId ?? pedaUserId(ref),
         'channels': <String>['email', 'whatsapp', 'sms'],
       });
       if (mounted) pedaToast(context, 'Directeur notifié');

@@ -125,7 +125,7 @@ class _HrReportingTabState extends ConsumerState<HrReportingTab> {
 
   Future<void> _declarationPdf(HrTaxDeclaration d) => _download(
         loaderLabel: 'Génération du PDF…',
-        successLabel: 'Déclaration partagée.',
+        successLabel: 'Déclaration enregistrée dans Téléchargements.',
         path: '/hr/taxes/declarations/${d.id}/pdf',
         query: <String, dynamic>{},
         fallbackFileName: '${d.type}_${d.period ?? 'declaration'}.pdf',
@@ -135,7 +135,7 @@ class _HrReportingTabState extends ConsumerState<HrReportingTab> {
 
   Future<void> _statementPdf(String type, String label) => _download(
         loaderLabel: 'Génération du PDF…',
-        successLabel: 'État financier partagé.',
+        successLabel: 'État financier enregistré dans Téléchargements.',
         path: '/hr/taxes/financial-statements-pdf',
         query: <String, dynamic>{
           'academicYearId': hrAcademicYearId(ref) ?? '',
@@ -160,7 +160,7 @@ class _HrReportingTabState extends ConsumerState<HrReportingTab> {
           Navigator.of(context).pop();
           await _download(
             loaderLabel: 'Génération du fichier Excel…',
-            successLabel: 'Export Excel partagé.',
+            successLabel: 'Export Excel enregistré dans Téléchargements.',
             path: '/hr/taxes/export/payslips',
             query: <String, dynamic>{'academicYearId': yearId, 'period': period},
             fallbackFileName: 'paie_$period.xlsx',
@@ -175,7 +175,7 @@ class _HrReportingTabState extends ConsumerState<HrReportingTab> {
 
   Future<void> _exportStaffFiscalExcel() => _download(
         loaderLabel: 'Génération du fichier Excel…',
-        successLabel: 'Export Excel partagé.',
+        successLabel: 'Export Excel enregistré dans Téléchargements.',
         path: '/hr/taxes/export/staff-fiscal',
         query: <String, dynamic>{},
         fallbackFileName: 'personnel_fiscal.xlsx',
@@ -185,7 +185,7 @@ class _HrReportingTabState extends ConsumerState<HrReportingTab> {
   /// Excel d'un état financier (GET /hr/taxes/export/financial-statements).
   Future<void> _exportStatementExcel(String type, String label) => _download(
         loaderLabel: 'Génération du fichier Excel…',
-        successLabel: 'Export Excel partagé.',
+        successLabel: 'Export Excel enregistré dans Téléchargements.',
         path: '/hr/taxes/export/financial-statements',
         query: <String, dynamic>{
           'academicYearId': hrAcademicYearId(ref) ?? '',
@@ -198,7 +198,7 @@ class _HrReportingTabState extends ConsumerState<HrReportingTab> {
   /// Excel des notes annexes (GET /hr/taxes/export/financial-notes).
   Future<void> _exportFinancialNotesExcel() => _download(
         loaderLabel: 'Génération du fichier Excel…',
-        successLabel: 'Export Excel partagé.',
+        successLabel: 'Export Excel enregistré dans Téléchargements.',
         path: '/hr/taxes/export/financial-notes',
         query: <String, dynamic>{'academicYearId': hrAcademicYearId(ref) ?? ''},
         fallbackFileName: 'notes_annexes.xlsx',

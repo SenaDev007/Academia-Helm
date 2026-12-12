@@ -40,23 +40,29 @@ class _PedagogyAnnualPlanningTabState
   String? _selectedClass;
   int _matPage = 1; // pagination maternelle (1 mois par page)
 
-  // Colonnes du mode PRIMAIRE (exactes du web).
+  // Colonnes du mode PRIMAIRE (exactes du web — CLÉS = domaines du seed ;
+  // ⭐ 2026-12-12 : « Mathématiques » (et plus « Maths ») pour matcher les
+  //    données officielles, libellé affiché inchangé « Maths »).
   static const List<String> _primaryCols = <String>[
-    'Français', 'Maths', 'EST', 'EPS', 'Morale', 'Civisme', 'Histoire',
+    'Français', 'Mathématiques', 'EST', 'EPS', 'Morale', 'Civisme', 'Histoire',
     'Géographie', 'Chant', 'Poésie', 'Conte', 'Dessin', 'Couture',
   ];
+
+  static String _primaryColLabel(String key) =>
+      key == 'Mathématiques' ? 'Maths' : key;
   static const List<(int, List<String>)> _trimMonths = <(int, List<String>)>[
     (1, <String>['Septembre', 'Octobre', 'Novembre', 'Décembre']),
     (2, <String>['Janvier', 'Février', 'Mars']),
     (3, <String>['Avril', 'Mai', 'Juin']),
   ];
-  // Domaines maternelle (rowspan du web).
-  static const List<(String, String)> _matDomains = <(String, String)>[
-    ('I', 'Education pour la santé, Passage aux toilettes, Lavage des mains, Goûters'),
-    ('II', 'Expression corporelle'),
-    ('III', 'Pré-lecture, Pré-écriture, Pré-mathématique, Observation, Education sensorielle, Travaux manuels'),
-    ('IV', 'Expression plastique, Expression émotionnelle'),
-    ('V', 'Poésie, Chant, Contes, Comptine, Communication orale'),
+  // Domaines maternelle (rowspan du web) — sous-domaines = « périodes
+  // d'activité » (structure exacte du web et du seed officiel).
+  static const List<(String, List<String>)> _matDomains = <(String, List<String>)>[
+    ('I', <String>['Education pour la santé', 'Passage aux toilettes', 'Lavage des mains', 'Goûters']),
+    ('II', <String>['Expression corporelle']),
+    ('III', <String>['Pré-lecture', 'Pré-écriture', 'Pré-mathématique', 'Observation', 'Education sensorielle', 'Travaux manuels']),
+    ('IV', <String>['Expression plastique', 'Expression émotionnelle']),
+    ('V', <String>['Poésie', 'Chant', 'Contes', 'Comptine', 'Communication orale']),
   ];
   static const List<String> _matMonths = <String>[
     'Septembre', 'Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février',
@@ -100,14 +106,6 @@ class _PedagogyAnnualPlanningTabState
   bool get _isMaternelle =>
       (_selectedClass ?? '').toUpperCase().contains('MATERN') ||
       (_selectedClass ?? '').toUpperCase().contains('MAT');
-
-  PedaAnnualPlan? _planOf(String month, String domainOrSubject) {
-    return _plans
-        .where((PedaAnnualPlan p) =>
-            p.month == month &&
-            (p.theme ?? p.content ?? '') == domainOrSubject)
-        .firstOrNull;
-  }
 
   PedaAnnualPlan? _planByMonth(String month) {
     return _plans.where((PedaAnnualPlan p) => p.month == month).firstOrNull;
@@ -315,7 +313,7 @@ class _PedagogyAnnualPlanningTabState
                     SizedBox(
                       width: 64,
                       child: Text(
-                        c,
+                        _primaryColLabel(c),
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                             fontSize: 7,
@@ -383,7 +381,7 @@ class _PedagogyAnnualPlanningTabState
             ),
           ),
           for (final String subject in _primaryCols)
-            _planCell(month, subject, bg),
+            _planCell(trim, month, subject, bg),
         ],
       ),
     );
@@ -458,7 +456,7 @@ class _PedagogyAnnualPlanningTabState
                   children: <Widget>[
                     const SizedBox(
                       width: 110,
-                      child: Text('Domaine | Période',
+                      child: Text('Domaine | Période d\u2019activité',
                           style: TextStyle(
                               fontSize: 8.5,
                               fontWeight: FontWeight.w900,
@@ -477,8 +475,12 @@ class _PedagogyAnnualPlanningTabState
                   ],
                 ),
               ),
-              for (final (String num, String label) in _matDomains)
-                _maternelleDomainRow(month, num, label, trimColor(trim)),
+              // ⭐ Parité web : UNE ligne par domaine × sous-domaine (« période
+              //    d'activité »), numéro romain sur la 1ère ligne (rowspan).
+              for (final (String num, List<String> subs) in _matDomains)
+                for (int si = 0; si < subs.length; si++)
+                  _maternelleDomainRow(
+                      month, num, subs[si], si == 0, trimColor(trim)),
             ],
           ),
         ),
@@ -486,13 +488,30 @@ class _PedagogyAnnualPlanningTabState
     );
   }
 
-  List<String> _weeksOfMonth(String month) {
-    if (month == 'Décembre') return const <String>['Congés'];
-    if (month == 'Septembre') return const <String>['S3', 'S4'];
-    return const <String>['S1', 'S2', 'S3', 'S4'];
-  }
+  // ⭐ 2026-12-12 — parité web (MATERNELLE_MONTH_WEEKS) : libellés EXACTS des
+  //    semaines stockées par le seed ('3ème semaine', '1ère semaine', …) et
+  //    même nombre de semaines par mois (Octobre = 5, Décembre = Congés).
+  static const Map<String, List<String>> _matMonthWeeks = <String, List<String>>{
+    'Septembre': <String>['3ème semaine', '4ème semaine'],
+    'Octobre': <String>[
+      '1ère semaine', '2ème semaine', '3ème semaine', '4ème semaine', '5ème semaine',
+    ],
+    'Novembre': <String>['1ère semaine', '2ème semaine', '3ème semaine', '4ème semaine'],
+    'Décembre': <String>['Congés'],
+    'Janvier': <String>['1ère semaine', '2ème semaine', '3ème semaine', '4ème semaine'],
+    'Février': <String>['1ère semaine', '2ème semaine', '3ème semaine', '4ème semaine'],
+    'Mars': <String>['1ère semaine', '2ème semaine', '3ème semaine', '4ème semaine'],
+    'Avril': <String>['1ère semaine', '2ème semaine', '3ème semaine', '4ème semaine'],
+    'Mai': <String>['1ère semaine', '2ème semaine', '3ème semaine', '4ème semaine'],
+    'Juin': <String>['1ère semaine', '2ème semaine', '3ème semaine', '4ème semaine'],
+  };
 
-  Widget _maternelleDomainRow(String month, String num, String label, Color bg) {
+  List<String> _weeksOfMonth(String month) =>
+      _matMonthWeeks[month] ??
+      const <String>['1ère semaine', '2ème semaine', '3ème semaine', '4ème semaine'];
+
+  Widget _maternelleDomainRow(
+      String month, String num, String subDomain, bool showDomainCell, Color bg) {
     final List<String> weeks = _weeksOfMonth(month);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -503,29 +522,41 @@ class _PedagogyAnnualPlanningTabState
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: <Widget>[
+          // Colonne Domaine (numéro romain sur la 1ère ligne du domaine,
+          // rowspan du web) + colonne « Période d'activité ».
           SizedBox(
             width: 110,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text('Domaine $num',
-                    style: const TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w900,
-                        color: Color(0xFF3730A3))),
-                Text(label,
+            child: showDomainCell
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text('Domaine $num',
+                          style: const TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF3730A3))),
+                      Text(subDomain,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 7.5,
+                              height: 1.3,
+                              color: HelmPalette.graphite500)),
+                    ],
+                  )
+                : Text(subDomain,
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                        fontSize: 7.5, height: 1.3, color: HelmPalette.graphite500)),
-              ],
-            ),
+                        fontSize: 7.5,
+                        height: 1.3,
+                        color: HelmPalette.graphite500)),
           ),
           for (final String w in weeks)
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.all(2),
-                child: _matCell(month, 'Domaine $num — $w'),
+                child: _matCell(month, num, subDomain, w),
               ),
             ),
         ],
@@ -537,22 +568,34 @@ class _PedagogyAnnualPlanningTabState
   // Cellule éditable inline
   // ═════════════════════════════════════════════════════════════════════════
 
-  /// Recherche du plan correspondant (matière/mois ou domaine/semaine).
-  PedaAnnualPlan? _findPlan(String month, String key) {
-    return _plans.where((PedaAnnualPlan p) {
-      final String m = p.month ?? '';
-      if (m != month && !m.contains(month)) return false;
-      final String theme = p.theme ?? '';
-      final String content = p.content ?? '';
-      final String k = key.toLowerCase();
-      return theme.toLowerCase().contains(k) ||
-          content.toLowerCase().contains(k) ||
-          (p.week != null && key.toLowerCase().contains(p.week!.toLowerCase()));
-    }).firstOrNull;
+  /// ⭐ 2026-12-12 — parité web EXACTE (page.tsx getPrimaireContent ~301-306) :
+  ///    primaire → plan = trimester + month + (domain | subDomain) == clé.
+  ///    (Avant : fuzzy substring qui ne matchait jamais le seed structuré →
+  ///    cellules vides après initialisation.)
+  PedaAnnualPlan? _findPrimaryPlan(int trimester, String month, String domainKey) {
+    return _plans
+        .where((PedaAnnualPlan p) =>
+            p.trimester == trimester &&
+            p.month == month &&
+            (p.domain == domainKey || p.subDomain == domainKey))
+        .firstOrNull;
   }
 
-  Widget _planCell(String month, String subject, Color bg) {
-    final PedaAnnualPlan? plan = _findPlan(month, subject);
+  /// ⭐ Parité web (getMaternelleContent ~309-317) : maternelle → plan =
+  ///    domain + subDomain + month + week (labels exacts du seed).
+  PedaAnnualPlan? _findMatPlan(
+      String domain, String subDomain, String month, String week) {
+    return _plans
+        .where((PedaAnnualPlan p) =>
+            p.domain == domain &&
+            p.subDomain == subDomain &&
+            p.month == month &&
+            p.week == week)
+        .firstOrNull;
+  }
+
+  Widget _planCell(int trimester, String month, String subject, Color bg) {
+    final PedaAnnualPlan? plan = _findPrimaryPlan(trimester, month, subject);
     final String text = plan?.content ?? '';
     return _EditablePlanCell(
       initialText: text,
@@ -562,8 +605,8 @@ class _PedagogyAnnualPlanningTabState
     );
   }
 
-  Widget _matCell(String month, String domainKey) {
-    final PedaAnnualPlan? plan = _findPlan(month, domainKey);
+  Widget _matCell(String month, String domain, String subDomain, String week) {
+    final PedaAnnualPlan? plan = _findMatPlan(domain, subDomain, month, week);
     final String text = plan?.content ?? '';
     return _EditablePlanCell(
       initialText: text,

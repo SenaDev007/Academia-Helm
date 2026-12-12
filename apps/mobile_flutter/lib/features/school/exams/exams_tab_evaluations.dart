@@ -668,6 +668,16 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
       if (reason == null) return;
       ok = await _applyAllReason(repo.cancelEvaluation, targets, reason);
       msg = ok ? 'Évaluation annulée.' : 'Annulation impossible.';
+    } else if (action == 'edit') {
+      // ⭐ FIX (EXAMS-A) — Modifier : feuille en mode ÉDITION pré-remplie
+      //    depuis le groupe (miroir handleOpenEdit web).
+      await _openEditSheet(group);
+      return;
+    } else if (action == 'delete') {
+      // ⭐ FIX (EXAMS-A) — Supprimer : confirmation française puis DELETE
+      //    définitif par évaluation non LOCKED (miroir handleDelete web).
+      await _confirmDeleteGroup(group);
+      return;
     }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -729,16 +739,112 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
     return (reason == null || reason.isEmpty) ? null : reason;
   }
 
-  // ─── Création d'évaluation (bottom sheet, miroir du modal web) ──────────────
+  /// ⭐ FIX (EXAMS-A) — Suppression d'une session (miroir handleDelete web) :
+  /// confirmation française (notes rattachées annoncées), DELETE définitif
+  /// pour chaque évaluation non LOCKED, puis actualisation de la liste.
+  Future<void> _confirmDeleteGroup(_EvalGroup group) async {
+    final ExamsRepository repo =
+        _repo ?? ExamsRepository(ref.read(apiClientProvider).dio);
+    // LOCKED (délibération) protégé — miroir web (status !== 'LOCKED').
+    final List<ExamEvaluation> deletable = group.evaluations
+        .where((ExamEvaluation e) => e.status != 'LOCKED')
+        .toList();
+    if (deletable.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text(
+            'Session verrouillée (délibération) — suppression impossible.'),
+        backgroundColor: HelmPalette.crimson500,
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+    final int gradesTotal = deletable.fold<int>(
+        0, (int n, ExamEvaluation e) => n + e.gradesCount);
+    final String subjectNames =
+        group.subjects.map((({String id, String name}) s) => s.name).join(', ');
+    final bool confirmed = await showDialog<bool>(
+          context: context,
+          builder: (BuildContext ctx) => AlertDialog(
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: Text(
+              group.subjects.length > 1
+                  ? 'Supprimer ${group.subjects.length} évaluation(s) pour ${group.className} ?'
+                  : 'Supprimer l\u2019évaluation pour ${group.className} ?',
+              style: const TextStyle(
+                  fontSize: 15, fontWeight: FontWeight.w800),
+            ),
+            content: Text(
+              'Matières : $subjectNames\n\n'
+              '${gradesTotal > 0 ? '$gradesTotal note(s) rattachée(s) seront supprimée(s) définitivement.\n\n' : ''}'
+              'Cette action est irréversible.',
+              style: const TextStyle(fontSize: 12.5, height: 1.45),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Retour'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(
+                  'Supprimer',
+                  style: TextStyle(
+                    color: HelmPalette.crimson500,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+    if (!confirmed || !mounted) return;
+    final List<String> failures = <String>[];
+    for (final ExamEvaluation ev in deletable) {
+      final String? err = await repo.deleteEvaluation(ev.id);
+      if (err != null) failures.add('${ev.subjectName ?? '—'} : $err');
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(failures.isEmpty
+          ? (group.subjects.length > 1
+              ? '${deletable.length} évaluation(s) supprimée(s) pour ${group.className}'
+              : 'Évaluation supprimée.')
+          : 'Suppression échouée — ${failures.length} évaluation(s) NON '
+              'supprimée(s) : ${failures.take(2).join(' … ')}'),
+      backgroundColor: failures.isEmpty
+          ? HelmPalette.emeraldDeep
+          : HelmPalette.crimson500,
+      behavior: SnackBarBehavior.floating,
+    ));
+    await _load();
+  }
+
+  // ─── Création / édition d'évaluation (bottom sheet, miroir du modal web) ─
   Future<void> _openCreateSheet() async {
     final ExamsRepository repo =
         _repo ?? ExamsRepository(ref.read(apiClientProvider).dio);
     final String? year = examsAcademicYearId(ref);
     if (year == null || year.isEmpty) return;
+    final ExamScope? scope = _scope;
 
-    // Types d'évaluations + matières par classe chargés à la demande.
-    final List<ExamEvaluationType> types = await repo.evaluationTypes(year);
-    final List<ClassSubject> subjects = await repo.classSubjects(year);
+    // ⭐ FIX (EXAMS-A) — types SCOPÉS niveau + piste (miroir web
+    //    academicSettingsService.getActive : GET /exams/settings/active?
+    //    schoolYearId=&levelCode=&language= → config.assessmentTypes),
+    //    repli piste EN First CA / Second CA / Examination, puis ancien
+    //    endpoint (tous les types de l'école) si le paramétrage échoue.
+    final List<ExamEvaluationType> types =
+        await repo.evaluationTypesScoped(
+              year,
+              levelCode: scope?.levelCode,
+              language: scope?.language,
+            ) ??
+            await repo.evaluationTypes(year);
+    // Matières par classe (Pédagogie) — déjà chargées pour l'onglet.
+    final List<ClassSubject> subjects = _classSubjects.isNotEmpty
+        ? _classSubjects
+        : await repo.classSubjects(year);
     if (!mounted) return;
 
     await showModalBottomSheet<void>(
@@ -753,10 +859,60 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
         classes: _classes,
         periods: _periods,
         types: types,
-        subjects: subjects,
+        classSubjects: subjects,
         defaultClassId: _openClassId,
         defaultPeriodId: _selectedPeriodId,
         isEN: _isEN,
+        isMaternelle: scope?.isMaternelle ?? false,
+        scopeLanguage: scope?.language ?? 'FR',
+        onCreated: _load,
+      ),
+    );
+  }
+
+  /// ⭐ FIX (EXAMS-A) — ÉDITION d'une session (miroir handleOpenEdit web) :
+  /// même feuille pré-remplie depuis le groupe (type unique, matières
+  /// cochables, dates, barème) ; à l'enregistrement : DIFF matières —
+  /// retirées → DELETE définitif, conservées → PATCH, ajoutées → bulk.
+  Future<void> _openEditSheet(_EvalGroup group) async {
+    final ExamsRepository repo =
+        _repo ?? ExamsRepository(ref.read(apiClientProvider).dio);
+    final String? year = examsAcademicYearId(ref);
+    if (year == null || year.isEmpty) return;
+    final ExamScope? scope = _scope;
+
+    final List<ExamEvaluationType> types =
+        await repo.evaluationTypesScoped(
+              year,
+              levelCode: scope?.levelCode,
+              language: scope?.language,
+            ) ??
+            await repo.evaluationTypes(year);
+    final List<ClassSubject> subjects = _classSubjects.isNotEmpty
+        ? _classSubjects
+        : await repo.classSubjects(year);
+    if (!mounted) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (BuildContext ctx) => _CreateEvaluationSheet(
+        repo: repo,
+        yearId: year,
+        classes: _classes,
+        periods: _periods,
+        types: types,
+        classSubjects: subjects,
+        defaultClassId: group.classId == '_no_class' ? null : group.classId,
+        defaultPeriodId:
+            group.periodId == '_no_period' ? null : group.periodId,
+        isEN: _isEN,
+        isMaternelle: scope?.isMaternelle ?? false,
+        scopeLanguage: scope?.language ?? 'FR',
+        editGroup: group,
         onCreated: _load,
       ),
     );
@@ -1151,6 +1307,11 @@ class _EvaluationProgramCard extends StatelessWidget {
     final bool canCancel = ref1.status != 'VALIDATED' &&
         ref1.status != 'LOCKED' &&
         ref1.status != 'CANCELLED';
+    // ⭐ FIX (EXAMS-A) — actions manquantes (miroir getAvailableActions web) :
+    //    Modifier tant que non validée/verrouillée/annulée ; Supprimer tant
+    //    que non verrouillée (seul LOCKED — délibération — reste protégé).
+    final bool canEdit = canCancel;
+    final bool canDelete = ref1.status != 'LOCKED';
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -1355,14 +1516,29 @@ class _EvaluationProgramCard extends StatelessWidget {
                     color: HelmPalette.emeraldDeep,
                     onPressed: () => onAction('validate'),
                   ),
+                if (canEdit)
+                  MiniActionButton(
+                    label: isEN ? 'Edit' : 'Modifier',
+                    icon: Icons.edit_outlined,
+                    color: const Color(0xFF2563EB),
+                    onPressed: () => onAction('edit'),
+                  ),
                 if (canCancel)
                   MiniActionButton(
                     label: isEN ? 'Cancel' : 'Annuler',
                     icon: Icons.close,
-                    color: HelmPalette.crimson500,
+                    color: const Color(0xFFEA580C),
                     onPressed: () => onAction('cancel'),
                   ),
-                if (!canOpen && !canSubmit && !canValidate && !canCancel)
+                if (canDelete)
+                  MiniActionButton(
+                    label: isEN ? 'Delete' : 'Supprimer',
+                    icon: Icons.delete_outline,
+                    color: HelmPalette.crimson500,
+                    onPressed: () => onAction('delete'),
+                  ),
+                if (!canOpen && !canSubmit && !canValidate && !canEdit &&
+                    !canCancel && !canDelete)
                   Text(
                     isEN ? 'No action' : 'Aucune action',
                     style: const TextStyle(
@@ -1380,9 +1556,24 @@ class _EvaluationProgramCard extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Formulaire de création d'évaluation (miroir du modal web).
-// ⭐ SCOPÉ : classes du niveau/piste uniquement ; la piste linguistique de
-//    l'évaluation SUIT la classe sélectionnée (web : language du scope).
+// Formulaire de création / édition d'évaluation (miroir du modal web).
+// ⭐ FIX (EXAMS-A) — parité complète avec le modal web (réorganisation du
+//    2026-11-17) :
+//    • CRÉATION (modal simplifié) : CLASSES en MULTI-sélection (cases à
+//      cocher + Tout sélectionner / Tout désélectionner) + TRIMESTRE +
+//      TYPE(S) multi-sélection — les matières de CHAQUE classe (Pédagogie >
+//      Matières & Programmes) sont associées AUTOMATIQUEMENT (aperçu) ;
+//      types SCOPÉS niveau + piste (GET /exams/settings/active — repli EN :
+//      First CA / Second CA / Examination) ; envoi via le bulk create
+//      (POST /institutional-exams/evaluations/bulk) avec subjectsByClass
+//      (matières PROPRES à chaque classe) + language (piste) ;
+//    • MATERNELLE : qualitatif (TS/S/PS) — barème/coef masqués, 0/0 envoyés
+//      (miroir web ~1671-1684) ;
+//    • PISTE EN : pas de coefficient, barème par type (CA 20 / Exam 60) ;
+//    • ÉDITION d'une session : pré-remplissage complet (type unique, dates,
+//      barème, matières cochables) + DIFF matières à l'enregistrement
+//      (retirées → DELETE, conservées → PATCH, ajoutées → bulk) — miroir
+//      handleSave web (2026-11-19, notes des matières conservées préservées).
 // ─────────────────────────────────────────────────────────────────────────────
 class _CreateEvaluationSheet extends StatefulWidget {
   const _CreateEvaluationSheet({
@@ -1391,11 +1582,14 @@ class _CreateEvaluationSheet extends StatefulWidget {
     required this.classes,
     required this.periods,
     required this.types,
-    required this.subjects,
-    required this.defaultClassId,
-    required this.defaultPeriodId,
+    required this.classSubjects,
     required this.isEN,
+    required this.isMaternelle,
+    required this.scopeLanguage,
     required this.onCreated,
+    this.defaultClassId,
+    this.defaultPeriodId,
+    this.editGroup,
   });
 
   final ExamsRepository repo;
@@ -1403,10 +1597,21 @@ class _CreateEvaluationSheet extends StatefulWidget {
   final List<Map<String, dynamic>> classes;
   final List<ExamPeriod> periods;
   final List<ExamEvaluationType> types;
-  final List<ClassSubject> subjects;
+
+  /// Affectations matières × classes (Pédagogie > Matières & Programmes).
+  final List<ClassSubject> classSubjects;
   final String? defaultClassId;
   final String? defaultPeriodId;
   final bool isEN;
+
+  /// Niveau maternelle → évaluation qualitative (pas de barème numérique).
+  final bool isMaternelle;
+
+  /// Piste de la portée ('FR' | 'EN') — miroir web language: scopeLang||'FR'.
+  final String scopeLanguage;
+
+  /// Non null → mode ÉDITION (session existante — miroir handleOpenEdit web).
+  final _EvalGroup? editGroup;
   final Future<void> Function() onCreated;
 
   @override
@@ -1415,44 +1620,83 @@ class _CreateEvaluationSheet extends StatefulWidget {
 
 class _CreateEvaluationSheetState extends State<_CreateEvaluationSheet> {
   final TextEditingController _titleCtrl = TextEditingController();
+  final TextEditingController _descCtrl = TextEditingController();
   final TextEditingController _maxCtrl = TextEditingController();
   final TextEditingController _coefCtrl = TextEditingController(text: '1');
   final TextEditingController _dateCtrl = TextEditingController();
+  final TextEditingController _endDateCtrl = TextEditingController();
 
+  bool get _isEdit => widget.editGroup != null;
+
+  // CRÉATION — sélections multiples (miroir form.classIds / evaluationTypeIds).
+  final Set<String> _classIds = <String>{};
+  final Set<String> _typeIds = <String>{};
+
+  // ÉDITION — classe fixe, type unique, matières cochables (DIFF web).
   String? _classId;
-  String? _subjectId;
   String? _typeId;
+  final Set<String> _subjectIds = <String>{};
+
   String? _periodId;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
-    _classId = widget.defaultClassId ??
-        (widget.classes.isNotEmpty ? '${widget.classes.first['id']}' : null);
-    _periodId = widget.defaultPeriodId ??
-        (widget.periods.isNotEmpty ? widget.periods.first.id : null);
-    _maxCtrl.text = '20';
-    final DateTime now = DateTime.now();
-    _dateCtrl.text = DateFormat('yyyy-MM-dd').format(now);
+    final _EvalGroup? group = widget.editGroup;
+    if (group != null) {
+      // ⭐ Mode ÉDITION — pré-remplissage depuis la 1ère évaluation active
+      //    (miroir handleOpenEdit web : firstActiveEvaluation).
+      final ExamEvaluation first =
+          group.firstActiveEvaluation ?? group.firstEvaluation;
+      _classId = group.classId == '_no_class' ? null : group.classId;
+      _typeId =
+          group.evaluationTypeId == '_no_type' ? null : group.evaluationTypeId;
+      _periodId =
+          group.periodId == '_no_period' ? null : group.periodId;
+      _subjectIds.addAll(group.subjects.map((({String id, String name}) s) => s.id));
+      _titleCtrl.text = first.title ?? '';
+      _maxCtrl.text = _numText(first.maxScore, widget.isMaternelle ? 0 : 20);
+      _coefCtrl.text = _numText(first.coefficient, widget.isMaternelle ? 0 : 1);
+      final String today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      _dateCtrl.text =
+          _dayOf(first.startDate ?? first.evaluationDate) ?? today;
+      _endDateCtrl.text = _dayOf(
+              first.endDate ?? first.startDate ?? first.evaluationDate) ??
+          today;
+    } else {
+      // CRÉATION — miroir handleOpenCreate web : classe courante pré-cochée,
+      // trimestre courant présélectionné, dates par défaut = aujourd'hui.
+      _classId = widget.defaultClassId;
+      if (widget.defaultClassId != null) {
+        _classIds.add(widget.defaultClassId!);
+      }
+      _periodId = widget.defaultPeriodId ??
+          (widget.periods.isNotEmpty ? widget.periods.first.id : null);
+      _maxCtrl.text = widget.isMaternelle ? '0' : '20';
+      _coefCtrl.text = widget.isMaternelle ? '0' : '1';
+      final String today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      _dateCtrl.text = today;
+      _endDateCtrl.text = today;
+    }
   }
 
-  List<ClassSubject> get _subjectsForClass {
-    final List<ClassSubject> all = widget.subjects
-        .where((ClassSubject s) => s.classId == _classId)
+  /// Matières affectées d'une classe (Pédagogie) — piste linguistique
+  /// respectée (miroir matchesLevelLanguage web).
+  List<ClassSubject> _subjectsForClassId(String? classId) {
+    if (classId == null || classId.isEmpty) return const <ClassSubject>[];
+    final bool isEn = _langForClass(classId) == 'EN';
+    return widget.classSubjects
+        .where((ClassSubject s) => s.classId == classId)
+        .where((ClassSubject s) {
+          final String? lang = s.language?.toUpperCase();
+          if (isEn) return lang == 'EN';
+          return lang == null || lang.isEmpty || lang == 'FR';
+        })
         .toList();
-    // ⭐ Parité piste anglophone (miroir matchesLevelLanguage web) : une
-    //    classe EN (NURSERY/PRIMARY ou language=EN) ne propose que des
-    //    matières EN ; une classe FR accepte les matières sans langue ou FR.
-    final bool isEn = _langForClass(_classId ?? '') == 'EN';
-    return all.where((ClassSubject s) {
-      final String? lang = s.language?.toUpperCase();
-      if (isEn) return lang == 'EN';
-      return lang == null || lang.isEmpty || lang == 'FR';
-    }).toList();
   }
 
-  /// ⭐ Piste linguistique de la classe sélectionnée — miroir web
+  /// ⭐ Piste linguistique d'une classe — miroir web
   ///    languageForLevel (NURSERY/PRIMARY → EN, sinon class language, FR).
   String _langForClass(String classId) {
     for (final Map<String, dynamic> c in widget.classes) {
@@ -1480,8 +1724,39 @@ class _CreateEvaluationSheetState extends State<_CreateEvaluationSheet> {
     return 'FR';
   }
 
-  Future<void> _pickDate() async {
-    final DateTime initial = DateTime.tryParse(_dateCtrl.text) ?? DateTime.now();
+  /// subjectsByClass du payload bulk — matières PROPRES à chaque classe
+  /// (miroir web : une classe peut composer ses propres matières).
+  Map<String, List<String>> get _subjectsByClass {
+    final Map<String, List<String>> out = <String, List<String>>{};
+    for (final String cid in _classIds) {
+      out[cid] = _subjectsForClassId(cid)
+          .map((ClassSubject s) => s.subjectId)
+          .toSet()
+          .toList();
+    }
+    return out;
+  }
+
+  String _numText(num? v, num fallback) {
+    final num n = (v == null || v == 0) ? fallback : v;
+    return n % 1 == 0 ? n.toInt().toString() : '$n';
+  }
+
+  String? _dayOf(String? iso) {
+    final DateTime? d = DateTime.tryParse(iso ?? '');
+    return d == null ? null : DateFormat('yyyy-MM-dd').format(d);
+  }
+
+  void _err(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(message),
+      backgroundColor: HelmPalette.crimson500,
+      behavior: SnackBarBehavior.floating,
+    ));
+  }
+
+  Future<void> _pickDate(TextEditingController ctrl) async {
+    final DateTime initial = DateTime.tryParse(ctrl.text) ?? DateTime.now();
     final DateTime? picked = await showDatePicker(
       context: context,
       initialDate: initial,
@@ -1489,62 +1764,301 @@ class _CreateEvaluationSheetState extends State<_CreateEvaluationSheet> {
       lastDate: DateTime(initial.year + 3),
     );
     if (picked != null) {
-      setState(() => _dateCtrl.text = DateFormat('yyyy-MM-dd').format(picked));
+      setState(() => ctrl.text = DateFormat('yyyy-MM-dd').format(picked));
     }
   }
 
+  /// Payload de base commun (miroir basePayload web handleSave) : dates ISO,
+  /// langue de la piste, barème/coef (maternelle → 0/0 ; EN → pas de
+  /// coefficient ; FR → respectSubjectCoefficients).
+
+  Map<String, dynamic> _basePayload() {
+    final DateTime? start = DateTime.tryParse(_dateCtrl.text);
+    final DateTime? end =
+        DateTime.tryParse(_endDateCtrl.text) ?? start;
+    final String? startIso = start?.toIso8601String();
+    final String? endIso = end?.toIso8601String();
+    final Map<String, dynamic> payload = <String, dynamic>{
+      'description':
+          _descCtrl.text.trim().isEmpty ? null : _descCtrl.text.trim(),
+      'periodId': _periodId,
+      'evaluationDate': startIso,
+      'startDate': startIso,
+      'endDate': endIso,
+      // ⭐ Miroir web : language: scopeLang || 'FR' (piste de la portée).
+      'language': widget.scopeLanguage,
+    };
+    if (!widget.isMaternelle) {
+      payload['maxScore'] =
+          num.tryParse(_maxCtrl.text.replaceAll(',', '.')) ?? 20;
+      if (!widget.isEN) {
+        payload['coefficient'] =
+            num.tryParse(_coefCtrl.text.replaceAll(',', '.')) ?? 1;
+        // ⭐ Coefficient PAR MATIÈRE de Pédagogie appliqué par le backend.
+        payload['respectSubjectCoefficients'] = true;
+      }
+    } else {
+      // ⭐ Maternelle = qualitatif (TS/S/PS) — pas de barème ni coefficient.
+      payload['maxScore'] = 0;
+      payload['coefficient'] = 0;
+    }
+    return payload;
+  }
+
+  // ── CRÉATION — une programmation par classe × type (bulk, miroir web) ──
   Future<void> _submit() async {
-    if (_classId == null ||
-        _subjectId == null ||
-        _typeId == null ||
+    if (_classIds.isEmpty ||
+        _typeIds.isEmpty ||
         _periodId == null ||
-        _dateCtrl.text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Classe, matière, type, période et date sont obligatoires.'),
-        backgroundColor: HelmPalette.crimson500,
-        behavior: SnackBarBehavior.floating,
-      ));
+        _dateCtrl.text.isEmpty ||
+        _endDateCtrl.text.isEmpty) {
+      _err(widget.isEN
+          ? 'Select the class(es), the term and at least one assessment type.'
+          : 'Sélectionnez la/les classe(s), le trimestre et au moins un type d\u2019évaluation.');
+      return;
+    }
+    // Garde-fou web : chaque classe sélectionnée doit avoir SES matières
+    // configurées dans Pédagogie > Matières & Programmes.
+    final List<String> missing = <String>[];
+    for (final String cid in _classIds) {
+      if (_subjectsForClassId(cid).isEmpty) {
+        missing.add(classNameForScope(
+          widget.classes.firstWhere(
+            (Map<String, dynamic> c) => '${c['id']}' == cid,
+            orElse: () => <String, dynamic>{'name': cid},
+          ),
+          isEN: widget.isEN,
+        ));
+      }
+    }
+    if (missing.isNotEmpty) {
+      _err('Aucune matière configurée pour : ${missing.join(', ')} — '
+          'paramétrez les matières dans Pédagogie d\u2019abord.');
       return;
     }
     setState(() => _saving = true);
-    final ExamEvaluationType type =
-        widget.types.firstWhere((ExamEvaluationType t) => t.id == _typeId);
-    final num maxScore = num.tryParse(_maxCtrl.text.replaceAll(',', '.')) ?? type.defaultMaxScore;
-    final num coef = num.tryParse(_coefCtrl.text.replaceAll(',', '.')) ?? type.defaultCoefficient;
-
-    final bool ok = await widget.repo.createEvaluation(<String, dynamic>{
-      'title': _titleCtrl.text.trim().isEmpty ? null : _titleCtrl.text.trim(),
-      'classId': _classId,
-      'subjectId': _subjectId,
-      'evaluationTypeId': _typeId,
-      'periodId': _periodId,
-      'academicYearId': widget.yearId,
-      'evaluationDate': DateTime.tryParse(_dateCtrl.text)?.toIso8601String(),
-      'maxScore': maxScore,
-      'coefficient': coef,
-      'status': 'PLANNED',
-      // ⭐ Parité piste anglophone (web : language: scopeLang||'FR') — la
-      //    piste suit la CLASSE sélectionnée (NURSERY/PRIMARY → EN).
-      'language': _langForClass(_classId!),
-    });
+    final ExamPeriod period = widget.periods.firstWhere(
+      (ExamPeriod p) => p.id == _periodId,
+      orElse: () => ExamPeriod(id: _periodId!, name: ''),
+    );
+    final String periodLabel =
+        translatePeriodName(period.name, widget.scopeLanguage);
+    final Map<String, dynamic> base = _basePayload();
+    final Map<String, List<String>> subjectsByClass = _subjectsByClass;
+    int created = 0;
+    final List<String> failures = <String>[];
+    // ⭐ Un bulk create PAR type coché (une session d'évaluation par classe
+    //    et par type — miroir boucle for typeId web).
+    for (final String typeId in _typeIds) {
+      final ExamEvaluationType t = widget.types
+          .firstWhere((ExamEvaluationType x) => x.id == typeId);
+      final String custom = _titleCtrl.text.trim();
+      final String title = custom.isNotEmpty
+          ? custom
+          : (t.name.isNotEmpty ? '${t.name} - $periodLabel' : '');
+      final (bool ok, int n, String? err) =
+          await widget.repo.createBulkEvaluations(<String, dynamic>{
+        ...base,
+        'title': title.isEmpty ? null : title,
+        'evaluationTypeId': typeId,
+        'classIds': _classIds.toList(),
+        'subjectsByClass': subjectsByClass,
+      });
+      created += n;
+      if (!ok) failures.add('${t.name} : ${err ?? 'erreur inconnue'}');
+    }
     if (!mounted) return;
     setState(() => _saving = false);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(ok
-          ? 'Évaluation créée — programmée pour la période sélectionnée.'
-          : 'Création impossible — vérifiez les champs puis réessayez.'),
-      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+      content: Text(failures.isEmpty
+          ? (created > 0
+              ? '$created évaluation(s) programmée(s) — les matières de chaque classe ont été associées automatiquement.'
+              : 'Aucune évaluation créée — vérifiez les matières affectées (Pédagogie).')
+          : 'Création échouée — ${failures.length} type(s) en échec : ${failures.take(2).join(' … ')}'),
+      backgroundColor:
+          failures.isEmpty ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
       behavior: SnackBarBehavior.floating,
     ));
-    if (ok) {
+    if (failures.isEmpty) {
       Navigator.pop(context);
       await widget.onCreated();
     }
   }
 
+  // ── ÉDITION — DIFF matières (miroir handleSave web, garde-fou du
+  //    2026-11-19 : les notes des matières conservées ne sont jamais perdues) ─
+  Future<void> _submitEdit() async {
+    final _EvalGroup group = widget.editGroup!;
+    if (_subjectIds.isEmpty ||
+        _periodId == null ||
+        _typeId == null ||
+        _dateCtrl.text.isEmpty ||
+        _endDateCtrl.text.isEmpty) {
+      _err('Veuillez remplir tous les champs obligatoires.');
+      return;
+    }
+    // Évaluations actives (non annulées) du groupe indexées par matière.
+    final Map<String, ExamEvaluation> bySubject = <String, ExamEvaluation>{};
+    for (final ExamEvaluation ev in group.evaluations) {
+      if (ev.subjectId != null &&
+          ev.status != 'CANCELLED' &&
+          !bySubject.containsKey(ev.subjectId)) {
+        bySubject[ev.subjectId!] = ev;
+      }
+    }
+    final List<String> removed =
+        bySubject.keys.where((String sid) => !_subjectIds.contains(sid)).toList();
+    final List<String> added =
+        _subjectIds.where((String sid) => !bySubject.containsKey(sid)).toList();
+    final List<String> kept =
+        bySubject.keys.where(_subjectIds.contains).toList();
+    final List<ExamEvaluation> removalTargets =
+        removed.map((String sid) => bySubject[sid]!).toList();
+    // ⭐ Purge des zombies CANCELLED hérités d'anciennes reprogrammations
+    //    (miroir purgeTargets web — aucun résidu au back-office).
+    final Set<String> removalIds =
+        removalTargets.map((ExamEvaluation e) => e.id).toSet();
+    final List<ExamEvaluation> purgeTargets = group.evaluations
+        .where((ExamEvaluation ev) =>
+            ev.status == 'CANCELLED' &&
+            ev.subjectId != null &&
+            !_subjectIds.contains(ev.subjectId) &&
+            !removalIds.contains(ev.id))
+        .toList();
+
+    if (removalTargets.isNotEmpty || purgeTargets.isNotEmpty) {
+      final bool ok = await _confirmRemoval(removalTargets, purgeTargets);
+      if (!ok || !mounted) return;
+    }
+    setState(() => _saving = true);
+    final Map<String, dynamic> base = _basePayload();
+    final List<String> failures = <String>[];
+    int updated = 0;
+    int skipped = 0;
+    // 1. Matières retirées + purge → DELETE définitif (notes supprimées).
+    for (final ExamEvaluation ev in <ExamEvaluation>[...removalTargets, ...purgeTargets]) {
+      final String? err = await widget.repo.deleteEvaluation(ev.id);
+      if (err != null) failures.add('${ev.subjectName ?? '—'} : $err');
+    }
+    // 2. Matières conservées → PATCH des métadonnées (notes + statut
+    //    préservés ; VALIDATED/LOCKED protégées — miroir web).
+    for (final String sid in kept) {
+      final ExamEvaluation ev = bySubject[sid]!;
+      if (ev.status == 'VALIDATED' ||
+          ev.status == 'LOCKED' ||
+          ev.status == 'CANCELLED') {
+        skipped++;
+        continue;
+      }
+      final num maxScore =
+          num.tryParse(_maxCtrl.text.replaceAll(',', '.')) ?? 20;
+      final Map<String, dynamic> payload = <String, dynamic>{
+        'title': _titleCtrl.text.trim().isEmpty ? null : _titleCtrl.text.trim(),
+        'description':
+            _descCtrl.text.trim().isEmpty ? null : _descCtrl.text.trim(),
+        'periodId': _periodId,
+        'evaluationTypeId': _typeId,
+        'evaluationDate': base['evaluationDate'],
+        'startDate': base['startDate'],
+        'endDate': base['endDate'],
+        if (!widget.isMaternelle) ...<String, dynamic>{
+          'maxScore': maxScore,
+          'coefficient':
+              num.tryParse(_coefCtrl.text.replaceAll(',', '.')) ?? 1,
+        },
+      };
+      final String? err = await widget.repo.updateEvaluation(ev.id, payload);
+      if (err != null) {
+        failures.add('${ev.subjectName ?? '—'} : $err');
+      } else {
+        updated++;
+      }
+    }
+    // 3. Nouvelles matières → bulk create pour elles seules (miroir web).
+    if (added.isNotEmpty) {
+      final (bool ok, int n, String? err) =
+          await widget.repo.createBulkEvaluations(<String, dynamic>{
+        ...base,
+        'title':
+            _titleCtrl.text.trim().isEmpty ? null : _titleCtrl.text.trim(),
+        'evaluationTypeId': _typeId,
+        'classIds': <String>[_classId ?? group.classId],
+        'subjectIds': added,
+      });
+      if (!ok) failures.add('Ajout de matières : ${err ?? 'erreur inconnue'}');
+    }
+    if (!mounted) return;
+    setState(() => _saving = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(failures.isEmpty
+          ? 'Session modifiée'
+              '${updated > 0 ? ' · $updated mise(s) à jour' : ''}'
+              '${skipped > 0 ? ' · $skipped validée(s) conservée(s) telles quelles (notes protégées)' : ''}'
+              '${removalTargets.length + purgeTargets.length > 0 ? ' · ${removalTargets.length + purgeTargets.length} matière(s) retirée(s)' : ''}'
+              '${added.isNotEmpty ? ' · ${added.length} matière(s) ajoutée(s)' : ''}'
+          : 'Modification échouée — ${failures.length} évaluation(s) NON modifiée(s) : ${failures.take(2).join(' … ')}'),
+      backgroundColor:
+          failures.isEmpty ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+      behavior: SnackBarBehavior.floating,
+    ));
+    if (failures.isEmpty) {
+      Navigator.pop(context);
+      await widget.onCreated();
+    }
+  }
+
+  /// Garde-fou UX web : confirmation EXPLICITE quand on retire des matières
+  /// (surtout si elles portent déjà des notes saisies).
+  Future<bool> _confirmRemoval(
+    List<ExamEvaluation> removed,
+    List<ExamEvaluation> purge,
+  ) async {
+    final int grades = removed.fold<int>(0, (int n, ExamEvaluation e) => n + e.gradesCount) +
+        purge.fold<int>(0, (int n, ExamEvaluation e) => n + e.gradesCount);
+    final List<String> lines = <String>[
+      for (final ExamEvaluation ev in removed)
+        '• ${ev.subjectName ?? '—'}${ev.gradesCount > 0 ? ' (${ev.gradesCount} note(s))' : ''}',
+      for (final ExamEvaluation ev in purge)
+        '• ${ev.subjectName ?? '—'} (annulée)',
+    ];
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          'Retirer ${removed.length + purge.length} matière(s) de la session ?',
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+        ),
+        content: Text(
+          '${lines.join('\n')}\n\n'
+          '${grades > 0 ? '$grades note(s) déjà saisie(s) seront supprimée(s) définitivement.\n\n' : ''}'
+          'Les autres matières conservent leurs notes et leur statut.',
+          style: const TextStyle(fontSize: 12.5, height: 1.45),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Retour'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(
+              'Retirer',
+              style: TextStyle(
+                color: HelmPalette.crimson500,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final List<ClassSubject> subjects = _subjectsForClass;
+    final bool isMat = widget.isMaternelle;
     return Padding(
       padding: EdgeInsets.fromLTRB(
           16, 16, 16, MediaQuery.of(context).viewInsets.bottom + 20),
@@ -1553,101 +2067,103 @@ class _CreateEvaluationSheetState extends State<_CreateEvaluationSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            const Text(
-              'Nouvelle évaluation',
-              style: TextStyle(
+            Text(
+              _isEdit ? 'Modifier la session' : 'Nouvelle évaluation',
+              style: const TextStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w800,
                 color: HelmPalette.navy900,
               ),
             ),
             const SizedBox(height: 3),
-            const Text(
-              'Devoir, interrogation, composition ou examen blanc — programmez '
-              'l\u2019évaluation puis ouvrez la saisie des notes.',
-              style: TextStyle(fontSize: 11, color: HelmPalette.graphite500),
+            Text(
+              _isEdit
+                  ? 'Ajustez le type, le trimestre, les dates, le barème ou les '
+                      'matières — les notes des matières conservées sont préservées.'
+                  : 'Choisissez les classes, le trimestre et le(s) type(s) : les '
+                      'matières de chaque classe (Pédagogie) sont associées '
+                      'automatiquement.',
+              style: const TextStyle(fontSize: 11, color: HelmPalette.graphite500),
             ),
             const SizedBox(height: 14),
+
+            if (!_isEdit) ...<Widget>[
+              // ── 1. CLASSES (sélection multiple — miroir web) ──
+              _classCheckList(),
+              const SizedBox(height: 10),
+              _Dropdown<String>(
+                label: 'Période',
+                items: widget.periods
+                    .map((ExamPeriod p) => (
+                          id: p.id,
+                          label:
+                              '${translatePeriodName(p.name, widget.scopeLanguage)}'
+                              '${p.isClosed ? ' (clôturé)' : (p.isActive ? ' (en cours)' : '')}',
+                        ))
+                    .toList(),
+                value: _periodId,
+                onChange: (String? v) => setState(() => _periodId = v),
+              ),
+              const SizedBox(height: 10),
+              // ── 3. TYPE(S) d'évaluation (sélection multiple) ──
+              _typeCheckList(),
+              const SizedBox(height: 10),
+              // ── Aperçu : matières associées AUTOMATIQUEMENT par classe ──
+              _subjectsPreview(),
+              const SizedBox(height: 10),
+            ] else ...<Widget>[
+              // ── ÉDITION : type unique + période + matières cochables ──
+              _Dropdown<String>(
+                label: 'Type d\u2019évaluation',
+                items: widget.types
+                    .map((ExamEvaluationType t) => (
+                          id: t.id,
+                          label: evalTypeFullName(t.code, t.name),
+                        ))
+                    .toList(),
+                value: _typeId,
+                onChange: (String? v) => setState(() => _typeId = v),
+                emptyLabel: 'Aucun type configuré (Paramètres)',
+              ),
+              const SizedBox(height: 10),
+              _Dropdown<String>(
+                label: 'Période',
+                items: widget.periods
+                    .map((ExamPeriod p) => (
+                          id: p.id,
+                          label: translatePeriodName(p.name, widget.scopeLanguage),
+                        ))
+                    .toList(),
+                value: _periodId,
+                onChange: (String? v) => setState(() => _periodId = v),
+              ),
+              const SizedBox(height: 10),
+              _subjectCheckList(),
+              const SizedBox(height: 10),
+            ],
+
+            // ── Titre (optionnel — auto « Type - Période » sinon) ──
             TextField(
               controller: _titleCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Titre (optionnel)',
+              decoration: InputDecoration(
+                labelText: _isEdit ? 'Titre' : 'Titre (optionnel)',
                 hintText: 'Ex : Composition Trimestre 1',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
                 isDense: true,
               ),
             ),
             const SizedBox(height: 10),
-            _Dropdown<Map<String, dynamic>>(
-              label: 'Classe',
-              items: widget.classes
-                  .map((Map<String, dynamic> c) => (
-                        id: '${c['id']}',
-                        label: classNameForScope(c, isEN: widget.isEN),
-                      ))
-                  .toList(),
-              value: _classId,
-              onChange: (String? v) => setState(() {
-                _classId = v;
-                _subjectId = null;
-              }),
-            ),
-            const SizedBox(height: 10),
-            _Dropdown<String>(
-              label: 'Matière',
-              items: subjects
-                  .map((ClassSubject s) => (id: s.subjectId, label: s.subjectName))
-                  .toList(),
-              value: _subjectId,
-              onChange: (String? v) => setState(() => _subjectId = v),
-              emptyLabel: _classId == null
-                  ? 'Choisissez d\u2019abord une classe'
-                  : 'Aucune matière affectée à cette classe',
-            ),
-            const SizedBox(height: 10),
-            _Dropdown<String>(
-              label: 'Type d\u2019évaluation',
-              items: widget.types
-                  .map((ExamEvaluationType t) => (
-                        id: t.id,
-                        label: evalTypeFullName(t.code, t.name),
-                      ))
-                  .toList(),
-              value: _typeId,
-              onChange: (String? v) {
-                setState(() {
-                  _typeId = v;
-                  final ExamEvaluationType t =
-                      widget.types.firstWhere((ExamEvaluationType x) => x.id == v);
-                  _maxCtrl.text = t.defaultMaxScore % 1 == 0
-                      ? t.defaultMaxScore.toInt().toString()
-                      : t.defaultMaxScore.toString();
-                });
-              },
-              emptyLabel: 'Aucun type configuré (Paramètres)',
-            ),
-            const SizedBox(height: 10),
-            _Dropdown<String>(
-              label: 'Période',
-              items: widget.periods
-                  .map((ExamPeriod p) => (
-                        id: p.id,
-                        label: translatePeriodName(p.name, widget.isEN ? 'EN' : 'FR'),
-                      ))
-                  .toList(),
-              value: _periodId,
-              onChange: (String? v) => setState(() => _periodId = v),
-            ),
-            const SizedBox(height: 10),
+
+            // ── Dates + barème (options avancées web) ──
             Row(
               children: <Widget>[
                 Expanded(
                   child: TextField(
                     controller: _dateCtrl,
                     readOnly: true,
-                    onTap: _pickDate,
+                    onTap: () => _pickDate(_dateCtrl),
                     decoration: const InputDecoration(
-                      labelText: 'Date',
+                      labelText: 'Début',
                       border: OutlineInputBorder(),
                       isDense: true,
                       suffixIcon: Icon(Icons.calendar_today, size: 16),
@@ -1657,40 +2173,453 @@ class _CreateEvaluationSheetState extends State<_CreateEvaluationSheet> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: TextField(
-                    controller: _maxCtrl,
-                    keyboardType: TextInputType.number,
+                    controller: _endDateCtrl,
+                    readOnly: true,
+                    onTap: () => _pickDate(_endDateCtrl),
                     decoration: const InputDecoration(
-                      labelText: 'Barème',
+                      labelText: 'Fin',
                       border: OutlineInputBorder(),
                       isDense: true,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextField(
-                    controller: _coefCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Coef.',
-                      border: OutlineInputBorder(),
-                      isDense: true,
+                      suffixIcon: Icon(Icons.calendar_today, size: 16),
                     ),
                   ),
                 ),
               ],
             ),
+            const SizedBox(height: 10),
+            if (isMat)
+              // ⭐ Maternelle — qualitatif (TS/S/PS) : ni barème ni coefficient.
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFDF2F8),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFFBCFE8)),
+                ),
+                child: const Text(
+                  'Évaluation qualitative (TS / S / PS) — pas de barème ni de '
+                  'coefficient.',
+                  style: TextStyle(fontSize: 11, color: Color(0xFF9D174D)),
+                ),
+              )
+            else
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: TextField(
+                      controller: _maxCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Barème',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  if (!widget.isEN) ...<Widget>[
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: _coefCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Coef.',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            if (!isMat && widget.isEN)
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  'CA : sur 40 · Examination : sur 60 — les coefficients ne '
+                  's\u2019appliquent pas à la piste anglophone.',
+                  style: TextStyle(fontSize: 10, color: HelmPalette.graphite500),
+                ),
+              )
+            else if (!isMat)
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  'Les coefficients par matière définis dans Pédagogie sont '
+                  'appliqués automatiquement — cette valeur ne sert que de repli.',
+                  style: TextStyle(fontSize: 10, color: HelmPalette.graphite500),
+                ),
+              ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _descCtrl,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Description (optionnelle)',
+                hintText: 'Chapitres abordés, consignes particulières…',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
             const SizedBox(height: 16),
             GradientButton(
-              label: 'Créer l\u2019évaluation',
-              icon: Icons.add,
+              label: _isEdit ? 'Enregistrer les modifications' : 'Créer l\u2019évaluation',
+              icon: _isEdit ? Icons.save_outlined : Icons.add,
               loading: _saving,
-              onPressed: _saving ? null : _submit,
+              onPressed: _saving
+                  ? null
+                  : (_isEdit ? _submitEdit : _submit),
             ),
           ],
         ),
       ),
     );
+  }
+
+  // ── Listes à cases à cocher (miroir web : classes / types multi-select) ──
+
+  Widget _checkListBox({required Widget child}) {
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 190),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        border: Border.all(color: HelmPalette.borderInput),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  Widget _checkRow({
+    required bool checked,
+    required String title,
+    String? trailing,
+    required ValueChanged<bool?> onChanged,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => onChanged(!checked),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          children: <Widget>[
+            Checkbox(
+              value: checked,
+              onChanged: onChanged,
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            const SizedBox(width: 2),
+            Expanded(
+              child: Text(
+                title,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: 12.5, color: HelmPalette.graphite700),
+              ),
+            ),
+            if (trailing != null)
+              Text(
+                trailing,
+                style: const TextStyle(
+                    fontSize: 10, color: HelmPalette.graphite500),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _classCheckList() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          'Classes ($_classIds sélectionnée${_classIds.length > 1 ? 's' : ''})',
+          style: const TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w800,
+            color: HelmPalette.graphite500,
+            letterSpacing: 0.4,
+          ),
+        ),
+        const SizedBox(height: 4),
+        if (widget.classes.isEmpty)
+          const Text(
+            'Aucune classe disponible pour ce niveau.',
+            style: TextStyle(fontSize: 11.5, color: HelmPalette.graphite500),
+          )
+        else ...<Widget>[
+          _checkListBox(
+            child: Column(
+              children: widget.classes.map((Map<String, dynamic> c) {
+                final String cid = '${c['id']}';
+                final int subjects =
+                    _subjectsForClassId(cid).length;
+                return _checkRow(
+                  checked: _classIds.contains(cid),
+                  title: classNameForScope(c, isEN: widget.isEN),
+                  trailing:
+                      '${_studentCount(c)} élèves · $subjects matière(s)',
+                  onChanged: (bool? v) => setState(() {
+                    if (v == true) {
+                      _classIds.add(cid);
+                    } else {
+                      _classIds.remove(cid);
+                    }
+                  }),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: <Widget>[
+              if (_classIds.length < widget.classes.length)
+                GestureDetector(
+                  onTap: () => setState(() => _classIds
+                    ..clear()
+                    ..addAll(widget.classes.map((Map<String, dynamic> c) => '${c['id']}'))),
+                  child: const Text(
+                    'Tout sélectionner',
+                    style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF2563EB)),
+                  ),
+                ),
+              if (_classIds.isNotEmpty) ...<Widget>[
+                const SizedBox(width: 14),
+                GestureDetector(
+                  onTap: () => setState(() => _classIds.clear()),
+                  child: const Text(
+                    'Tout désélectionner',
+                    style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.graphite500),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _typeCheckList() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          'Types d\u2019évaluation (${_typeIds.length} sélectionné${_typeIds.length > 1 ? 's' : ''})',
+          style: const TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w800,
+            color: HelmPalette.graphite500,
+            letterSpacing: 0.4,
+          ),
+        ),
+        const SizedBox(height: 2),
+        const Text(
+          'Cochez un ou plusieurs types — une session d\u2019évaluation sera '
+          'créée par classe et par type.',
+          style: TextStyle(fontSize: 10, color: HelmPalette.graphite500),
+        ),
+        const SizedBox(height: 4),
+        if (widget.types.isEmpty)
+          const Text(
+            'Aucun type configuré (Paramètres académiques).',
+            style: TextStyle(fontSize: 11.5, color: HelmPalette.graphite500),
+          )
+        else ...<Widget>[
+          _checkListBox(
+            child: Column(
+              children: widget.types.map((ExamEvaluationType t) {
+                return _checkRow(
+                  checked: _typeIds.contains(t.id),
+                  title: evalTypeFullName(t.code, t.name),
+                  onChanged: (bool? v) => setState(() {
+                    if (v == true) {
+                      _typeIds.add(t.id);
+                    } else {
+                      _typeIds.remove(t.id);
+                    }
+                  }),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: <Widget>[
+              if (_typeIds.length < widget.types.length)
+                GestureDetector(
+                  onTap: () => setState(() =>
+                      _typeIds..addAll(widget.types.map((ExamEvaluationType t) => t.id))),
+                  child: const Text(
+                    'Tout sélectionner',
+                    style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF2563EB)),
+                  ),
+                ),
+              if (_typeIds.isNotEmpty) ...<Widget>[
+                const SizedBox(width: 14),
+                GestureDetector(
+                  onTap: () => setState(() => _typeIds.clear()),
+                  child: const Text(
+                    'Tout désélectionner',
+                    style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.graphite500),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// Aperçu — matières associées automatiquement par classe (miroir web).
+  Widget _subjectsPreview() {
+    if (_classIds.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        const Text(
+          'MATIÈRES ASSOCIÉES AUTOMATIQUEMENT PAR CLASSE',
+          style: TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w900,
+            color: Color(0xFF94A3B8),
+            letterSpacing: 0.8,
+          ),
+        ),
+        const SizedBox(height: 6),
+        ..._classIds.map((String cid) {
+          final List<ClassSubject> subjects = _subjectsForClassId(cid);
+          final Map<String, dynamic> cls = widget.classes.firstWhere(
+            (Map<String, dynamic> c) => '${c['id']}' == cid,
+            orElse: () => <String, dynamic>{'name': cid},
+          );
+          return Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: subjects.isEmpty
+                    ? const Color(0xFFFCD34D)
+                    : HelmPalette.borderLight,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  '${classNameForScope(cls, isEN: widget.isEN)} — '
+                  '${subjects.length} matière(s)',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: HelmPalette.graphite700,
+                  ),
+                ),
+                if (subjects.isEmpty)
+                  const Text(
+                    'Aucune matière affectée — configurez-la dans Pédagogie.',
+                    style: TextStyle(
+                        fontSize: 10.5, color: Color(0xFFB45309)),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Wrap(
+                      spacing: 5,
+                      runSpacing: 5,
+                      children: subjects
+                          .map((ClassSubject s) => _SubjectChip(
+                                label: widget.isMaternelle || widget.isEN
+                                    ? s.subjectName
+                                    : '${s.subjectName} · coef ${s.coefficient % 1 == 0 ? s.coefficient.toInt() : s.coefficient}',
+                              ))
+                          .toList(),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  /// ÉDITION — matières cochables de la classe (DIFF : retirées → DELETE,
+  /// ajoutées → bulk create).
+  Widget _subjectCheckList() {
+    final List<ClassSubject> subjects = _subjectsForClassId(_classId);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          'Matières de la session (${_subjectIds.length} sélectionnée${_subjectIds.length > 1 ? 's' : ''})',
+          style: const TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w800,
+            color: HelmPalette.graphite500,
+            letterSpacing: 0.4,
+          ),
+        ),
+        const SizedBox(height: 4),
+        if (subjects.isEmpty)
+          const Text(
+            'Aucune matière affectée à cette classe (Pédagogie).',
+            style: TextStyle(fontSize: 11.5, color: HelmPalette.graphite500),
+          )
+        else
+          _checkListBox(
+            child: Column(
+              children: subjects.map((ClassSubject s) {
+                return _checkRow(
+                  checked: _subjectIds.contains(s.subjectId),
+                  title: s.subjectName,
+                  trailing: (widget.isMaternelle || widget.isEN)
+                      ? null
+                      : 'coef ${s.coefficient % 1 == 0 ? s.coefficient.toInt() : s.coefficient}',
+                  onChanged: (bool? v) => setState(() {
+                    if (v == true) {
+                      _subjectIds.add(s.subjectId);
+                    } else {
+                      _subjectIds.remove(s.subjectId);
+                    }
+                  }),
+                );
+              }).toList(),
+            ),
+          ),
+      ],
+    );
+  }
+
+  int _studentCount(Map<String, dynamic> cls) {
+    final dynamic sc = cls['studentCount'] ?? cls['_count'];
+    if (sc is num) return sc.toInt();
+    if (sc is Map) return ((sc['students'] ?? sc['studentCount'] ?? 0) as num).toInt();
+    return 0;
   }
 }
 

@@ -47,12 +47,17 @@ String? pedaUserId(WidgetRef ref) =>
 ///     LYCEE → onglets maternellePrimaireOnly masqués (Planification
 ///     annuelle, sous-onglets mat/prima de la Validation Direction…).
 /// L'ENFORCEMENT réel reste serveur (AccessScopeGuard), comme le web.
+/// ⭐ 2026-12-12 — Espace pédagogique : ensemble EXACT du web
+///    PedagogicalSpaceWorkspace.GLOBAL_ACCESS_ROLES (variantes FR incluses :
+///    PROMOTEUR, SCHOOL_OWNER) → accès complet sans profil enseignant.
 const Set<String> kPedaGlobalRoles = <String>{
   'PROMOTER',
+  'PROMOTEUR',
   'PLATFORM_OWNER',
   'PLATFORM_SUPER_ADMIN',
   'PLATFORM_ADMIN',
   'SUPER_ADMIN',
+  'SCHOOL_OWNER',
 };
 
 bool pedaGlobalAccess(WidgetRef ref) {
@@ -1222,8 +1227,17 @@ class PedaSignatureImage extends StatelessWidget {
   }
 }
 
-/// Tableau aéré et responsif — colonnes fixes en tête, largeur min puis
-/// scroll horizontal sur petits écrans (parité des tableaux du web).
+/// ⭐ 2026-12-12 (parité web stricte, retour promoteur « Je veux de vrais
+///    tableaux, exactement comme au niveau de la version web ») — VRAI
+///    DataTable, même pattern que `WebTable` (module Élèves) :
+///   • bordures sur CHAQUE cellule (traits verticaux ET horizontaux) ;
+///   • en-tête gris slate-50 uppercase 10px w800, hauteur 42 ;
+///   • lignes aérées (min 44) sans espace vide au-dessus du contenu ;
+///   • colonnes proportionnelles aux flex `widths` (fixées en px) →
+///     l'en-tête et les cellules restent alignés, plus aucune colonne
+///     « écrasée » sous scroll horizontal ;
+///   • taps de ligne optionnels (`rowTaps`) → sélection immédiate comme
+///     sur le web (sans case à cocher).
 class PedaTable extends StatelessWidget {
   const PedaTable({
     super.key,
@@ -1232,6 +1246,7 @@ class PedaTable extends StatelessWidget {
     this.widths = const <int>[],
     this.alignments,
     this.minTableWidth = 420,
+    this.rowTaps,
   });
 
   final List<String> headers;
@@ -1240,9 +1255,42 @@ class PedaTable extends StatelessWidget {
   final List<TextAlign>? alignments;
   final double minTableWidth;
 
+  /// Tap par ligne (même index que `rows`) — sélection immédiate.
+  final List<VoidCallback?>? rowTaps;
+
+  // Dimensionnement (miroir WebTable + unité par flex du web).
+  static const double _kColumnUnit = 110; // px logiques par unité de flex
+  static const double _kMinTotal = 640; // largeur minimale du tableau
+  static const double _kHeadingRowHeight = 42;
+  static const double _kDataRowMinHeight = 44;
+  static const double _kColumnSpacing = 18;
+  static const double _kHorizontalMargin = 12;
+
   @override
   Widget build(BuildContext context) {
     assert(widths.isEmpty || widths.length == headers.length);
+    final int n = headers.length;
+    final List<int> flexes = widths.isEmpty
+        ? List<int>.filled(n, 1)
+        : widths.map((int w) => w > 0 ? w : 1).toList();
+    final int sumFlex =
+        flexes.fold<int>(0, (int a, int b) => a + b);
+    // Largeur du tableau : max(largeur demandée, Σflex × 110, 640).
+    final double computed = sumFlex * _kColumnUnit;
+    final double tableWidth =
+        minTableWidth > computed ? minTableWidth : (computed > _kMinTotal ? computed : _kMinTotal);
+    // Colonnes proportionnelles aux flex : la place restante après les
+    // marges/espaces du DataTable est répartie au prorata des flex.
+    final double spacingTotal = n > 1 ? _kColumnSpacing * (n - 1) : 0.0;
+    final double contentTotal =
+        (tableWidth - _kHorizontalMargin * 2 - spacingTotal).clamp(120.0, double.infinity).toDouble();
+    final double unit = sumFlex > 0 ? contentTotal / sumFlex : contentTotal;
+
+    TextAlign alignFor(int col) {
+      if (alignments == null || col >= alignments!.length) return TextAlign.left;
+      return alignments![col];
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -1252,75 +1300,74 @@ class PedaTable extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minWidth: minTableWidth),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              // En-tête
-              Container(
-                color: const Color(0xFFF8FAFC),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                child: Row(
-                  children: <Widget>[
-                    for (int i = 0; i < headers.length; i++)
-                      _cell(
-                        Text(
-                          headers[i],
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w900,
-                            color: HelmPalette.graphite700,
-                            letterSpacing: 0.4,
+        child: SizedBox(
+          width: tableWidth,
+          child: DataTable(
+            showCheckboxColumn: false,
+            headingRowColor: WidgetStateProperty.all(const Color(0xFFF8FAFC)),
+            headingRowHeight: _kHeadingRowHeight,
+            dataRowMinHeight: _kDataRowMinHeight,
+            // ⭐ Hauteur max ILLIMITÉE : sinon le défaut (48) écraserait les
+            //    cellules riches (chips matières, badges multi-lignes).
+            dataRowMaxHeight: double.infinity,
+            columnSpacing: _kColumnSpacing,
+            horizontalMargin: _kHorizontalMargin,
+            dividerThickness: 0.6,
+            border: TableBorder.all(
+              color: HelmPalette.borderLight.withValues(alpha: 0.55),
+              width: 0.6,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            columns: <DataColumn>[
+              for (int i = 0; i < n; i++)
+                DataColumn(
+                  label: SizedBox(
+                    width: flexes[i] * unit,
+                    child: Text(
+                      headers[i].toUpperCase(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.graphite500,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+            rows: <DataRow>[
+              for (int r = 0; r < rows.length; r++)
+                DataRow(
+                  onSelectChanged:
+                      (rowTaps != null && r < rowTaps!.length && rowTaps![r] != null)
+                          ? (bool? _) => rowTaps![r]!.call()
+                          : null,
+                  cells: <DataCell>[
+                    for (int i = 0; i < rows[r].length; i++)
+                      DataCell(
+                        SizedBox(
+                          width: i < n ? flexes[i] * unit : flexes.last * unit,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Align(
+                              alignment:
+                                  alignFor(i) == TextAlign.center
+                                      ? Alignment.center
+                                      : alignFor(i) == TextAlign.right
+                                          ? Alignment.centerRight
+                                          : Alignment.centerLeft,
+                              child: rows[r][i],
+                            ),
                           ),
                         ),
-                        i,
                       ),
                   ],
-                ),
-              ),
-              // Lignes
-              for (int r = 0; r < rows.length; r++)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      top: BorderSide(color: HelmPalette.borderLight),
-                    ),
-                    color: r.isOdd ? const Color(0xFFFBFDFF) : Colors.white,
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: <Widget>[
-                      for (int i = 0; i < rows[r].length; i++) _cell(rows[r][i], i),
-                    ],
-                  ),
                 ),
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _cell(Widget child, int col) {
-    final List<int> w = widths.isEmpty
-        ? List<int>.filled(headers.length, 1)
-        : widths;
-    final TextAlign a = (alignments != null && col < alignments!.length)
-        ? alignments![col]
-        : TextAlign.left;
-    return Expanded(
-      flex: col < w.length ? w[col] : 1,
-      child: Align(
-        alignment: a == TextAlign.center
-            ? Alignment.center
-            : a == TextAlign.right
-                ? Alignment.centerRight
-                : Alignment.centerLeft,
-        child: child,
       ),
     );
   }

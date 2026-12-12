@@ -100,18 +100,20 @@ const Map<String, String> _kMethodLabels = <String, String>{
 // Helpers partagés de l'onglet — reçu PDF réel + ouverture externe wa.me.
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// Télécharge le reçu PDF d'une transaction puis ouvre la feuille de partage
-/// système (feuille de progression pendant la génération).
-Future<void> shareTxnReceipt(BuildContext context, _PaymentsRepo repo,
+/// Télécharge le reçu PDF d'une transaction puis l'ENREGISTRE dans le
+/// dossier Téléchargements public du téléphone — ⭐ 2026-12-14
+/// « Télécharger » = fichier réel (ExportService.saveToDownloads).
+Future<void> saveTxnReceipt(BuildContext context, _PaymentsRepo repo,
     String transactionId, String label) async {
   await ExportService.runWithLoader(
-      context, 'Téléchargement du reçu…', 'Fichier partagé.', () async {
+      context, 'Téléchargement du reçu…', 'Enregistré dans Téléchargements.',
+      () async {
     final (Uint8List, String)? res = await repo.receiptBytes(transactionId);
     if (res == null) return false;
-    return ExportService.shareBytes(
+    return ExportService.saveToDownloads(
       bytes: res.$1,
       fileName: res.$2,
-      text: label,
+      shareText: label,
     );
   });
 }
@@ -125,7 +127,11 @@ Future<void> viewTxnReceipt(
   if (res == null || res.$1.isEmpty) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Le reçu est vide ou indisponible.'),
+        // ⭐ 2026-12-14 — message précis : receiptBytes ne renvoie que des
+        //    octets validés « %PDF » ; null = serveur sans PDF exploitable.
+        content: Text(
+            'Reçu indisponible — le serveur n\'a pas renvoyé un PDF valide. '
+            'Réessayez.'),
         backgroundColor: HelmPalette.crimson600,
       ));
     }
@@ -158,7 +164,8 @@ Future<void> downloadTxnReceipt(BuildContext context, _PaymentsRepo repo,
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(ok
           ? 'Reçu enregistré dans Téléchargements.'
-          : "La génération n'a pas abouti."),
+          : 'Enregistrement impossible — vérifiez la mémoire du téléphone '
+              'puis réessayez.'),
       backgroundColor: ok ? null : HelmPalette.crimson600,
     ));
   }
@@ -682,7 +689,7 @@ class _FinancePaymentsTabState extends ConsumerState<FinancePaymentsTab> {
       return;
     }
     await ExportService.runWithLoader(
-        context, 'Génération du classeur Excel…', 'Fichier partagé.',
+        context, 'Génération du classeur Excel…', 'Enregistré dans Téléchargements.',
         () async {
       return FinanceExcelExports.transactions(
         rows: rows
@@ -708,7 +715,7 @@ class _FinancePaymentsTabState extends ConsumerState<FinancePaymentsTab> {
       return;
     }
     await ExportService.runWithLoader(
-        context, 'Génération du PDF…', 'Fichier partagé.', () async {
+        context, 'Génération du PDF…', 'Enregistré dans Téléchargements.', () async {
       return FinancePdfExports.transactions(
         rows: rows
             .map((_PayTxn t) => (
@@ -4370,6 +4377,13 @@ class _PaymentsRepo {
 
   /// Reçu PDF d'une transaction — octets + nom de fichier du
   /// Content-Disposition (téléchargement réel + partage mobile).
+  /// ⭐ 2026-12-14 — durcissement (retour promoteur : « une image bizarre ») :
+  ///   • HTTP 200 exigé — un corps d'erreur JSON/HTML en 4xx/5xx ne doit pas
+  ///     être interprété comme un document ;
+  ///   • signature « %PDF » (0x25 0x50 0x44 0x46) vérifiée sur les premiers
+  ///     octets — tout contenu non PDF (image, HTML, JSON) → null ; les
+  ///     appelants affichent alors un message clair au lieu d'ouvrir un
+  ///     visuel inexploitable dans le visualiseur.
   Future<(Uint8List, String)?> receiptBytes(String transactionId) async {
     final Dio? dio = _dio;
     if (dio == null) return null;
@@ -4378,13 +4392,21 @@ class _PaymentsRepo {
         '/finance/transactions/$transactionId/receipt.pdf',
         options: Options(responseType: ResponseType.bytes),
       );
+      if (res.statusCode != 200) return null;
       final List<int>? data = res.data;
       if (data == null || data.isEmpty) return null;
+      final Uint8List bytes = Uint8List.fromList(data);
+      const List<int> kPdfMagic = <int>[0x25, 0x50, 0x44, 0x46]; // %PDF
+      bool isPdf = bytes.length > 4;
+      for (int i = 0; isPdf && i < kPdfMagic.length; i++) {
+        if (bytes[i] != kPdfMagic[i]) isPdf = false;
+      }
+      if (!isPdf) return null;
       final String short = transactionId.length > 8
           ? transactionId.substring(0, 8)
           : transactionId;
       return (
-        Uint8List.fromList(data),
+        bytes,
         ExportService.fileNameFromHeaders(res.headers, 'Recu_$short.pdf'),
       );
     } on DioException {

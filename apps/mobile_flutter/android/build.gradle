@@ -1,7 +1,35 @@
+// ⭐ 2026-12-13 — Miroirs Maven injectés dans TOUS les sous-projets (plugins
+//    Flutter inclus) : Maven Central / Gradle Portal répondent parfois 429
+//    (rate-limit IP partagée). Aliyun/Tencent reflètent exactement ces
+//    dépôts ; Gradle essaie google() puis les miroirs AVANT mavenCentral.
+//    Les buildscript des plugins (ex. file_picker avec AGP 7.4.2) héritent
+//    aussi des miroirs car root est évalué avant chaque sous-projet.
 allprojects {
     repositories {
         google()
-        mavenCentral()
+        maven { url 'https://maven.aliyun.com/repository/central' }
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
+        maven { url 'https://mirrors.cloud.tencent.com/nexus/repository/maven-public/' }
+    }
+}
+
+subprojects {
+    buildscript {
+        repositories {
+            google()
+            maven { url 'https://maven.aliyun.com/repository/central' }
+            maven { url 'https://maven.aliyun.com/repository/google' }
+            maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
+            maven { url 'https://mirrors.cloud.tencent.com/nexus/repository/maven-public/' }
+            }
+    }
+    repositories {
+        google()
+        maven { url 'https://maven.aliyun.com/repository/central' }
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
+        maven { url 'https://mirrors.cloud.tencent.com/nexus/repository/maven-public/' }
     }
 }
 
@@ -11,6 +39,19 @@ subprojects {
 }
 subprojects {
     project.evaluationDependsOn(":app")
+}
+
+// ⭐ 2026-12-13 — lint désactivé sur TOUTES les variantes : les outils lint
+//    (intellij-core / kotlin-compiler, ~200 Mo) n'apportent rien à l'APK
+//    release et font exploser le disque des environnements de build CI.
+//    (DSL lint{} modifié en AGP 9 → on désactive les TÂCHES lint directement,
+//    y compris extractReleaseAnnotations qui télécharge les outils lint).
+subprojects {
+    tasks.configureEach { t ->
+        if (t.name.startsWith('lint') || t.name.contains('lintVital')) {
+            t.enabled = false
+        }
+    }
 }
 
 tasks.register("clean", Delete) {

@@ -331,35 +331,52 @@ class _ExamsEducmasterTemplateFlowState
   // ════════════════════════════════════════════════════════════════════════
 
   Future<void> _pickFile() async {
+    FilePickerResult? result;
     try {
-      final FilePickerResult? result = await FilePicker.platform.pickFiles(
+      // ⭐ FIX (EXAMS-A) — robustesse : withData:true pour recevoir les octets
+      //    DANS le résultat (certains gestionnaires de fichiers OEM ne
+      //    renseignent pas le chemin, surtout Android 13+/iOS document picker).
+      result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: const <String>['xlsx', 'xls'],
-        withData: false,
+        withData: true,
       );
-      if (result == null || result.files.isEmpty) return;
-      final PlatformFile pf = result.files.single;
-      String? path = pf.path;
-      List<int> bytes = <int>[];
-      if (path != null && path.isNotEmpty) {
-        bytes = await File(path).readAsBytes();
-      } else if (pf.bytes != null) {
-        bytes = pf.bytes!;
-      }
-      if (bytes.isEmpty) {
-        _toast('Fichier vide ou illisible.', ok: false);
+    } catch (_) {
+      // Certains OEM / anciens pickers lèvent sur FileType.custom → repli
+      // FileType.any (le serveur valide lui-même le format du classeur).
+      try {
+        result = await FilePicker.platform.pickFiles(
+          type: FileType.any,
+          withData: true,
+        );
+      } catch (e) {
+        _toast('Sélection impossible : $e', ok: false);
         return;
       }
-      if (!mounted) return;
-      setState(() {
-        _fileName = pf.name;
-        _fileSize = bytes.length;
-        _fileBase64 = base64Encode(bytes);
-        _error = null;
-      });
-    } catch (e) {
-      _toast('Sélection impossible : $e', ok: false);
     }
+    // Annulation utilisateur → aucun toast d'erreur (retour silencieux).
+    if (result == null || result.files.isEmpty) return;
+    final PlatformFile pf = result.files.single;
+    List<int> bytes = <int>[];
+    if (pf.bytes != null && pf.bytes!.isNotEmpty) {
+      bytes = pf.bytes!;
+    } else {
+      final String? path = pf.path;
+      if (path != null && path.isNotEmpty) {
+        bytes = await File(path).readAsBytes();
+      }
+    }
+    if (bytes.isEmpty) {
+      _toast('Fichier vide ou illisible.', ok: false);
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _fileName = pf.name;
+      _fileSize = bytes.length;
+      _fileBase64 = base64Encode(bytes);
+      _error = null;
+    });
   }
 
   Future<void> _analyze() async {
@@ -376,8 +393,15 @@ class _ExamsEducmasterTemplateFlowState
         classId: _clsId,
         academicYearId: widget.yearId,
       );
+      // ⭐ FIX (EXAMS-A) — dépliement IDENTIQUE au web (top-level `students`
+      // — EducMasterImportWorkspace parseUploadedFile : response.data
+      // .students) ; repli tolérant sur un éventuel enveloppe {data:{…}}
+      // ajouté par un proxy, sans jamais masquer une liste vide réelle.
       final List<dynamic> rawStudents =
-          (parsed['students'] as List<dynamic>?) ?? const <dynamic>[];
+          (parsed['students'] as List<dynamic>?) ??
+              ((parsed['data'] as Map<String, dynamic>?)?['students']
+                      as List<dynamic>?) ??
+              const <dynamic>[];
       if (rawStudents.isEmpty) {
         if (!mounted) return;
         setState(() {
@@ -394,14 +418,23 @@ class _ExamsEducmasterTemplateFlowState
         academicYearId: widget.yearId,
         excelStudents: rawStudents,
       );
-      final List<_TplMatchResult> matches = ((matched['matches'] as List<dynamic>?) ??
-              const <dynamic>[])
-          .whereType<Map<String, dynamic>>()
-          .map(_TplMatchResult.fromJson)
-          .whereType<_TplMatchResult>()
-          .toList();
+      // ⭐ FIX (EXAMS-A) — dépliement IDENTIQUE au web (top-level `matches` /
+      // `ourStudents` — EducMasterImportWorkspace matchStudents :
+      // response.data.matches), repli tolérant sur un éventuel enveloppe
+      // {data:{…}} sans jamais masquer une liste vide réelle.
+      Map<String, dynamic>? nested;
+      final dynamic md = matched['data'];
+      if (md is Map<String, dynamic>) nested = md;
+      final List<_TplMatchResult> matches =
+          (((matched['matches'] ?? nested?['matches']) as List<dynamic>?) ??
+                  const <dynamic>[])
+              .whereType<Map<String, dynamic>>()
+              .map(_TplMatchResult.fromJson)
+              .whereType<_TplMatchResult>()
+              .toList();
       final List<_TplOurStudent> ours =
-          ((matched['ourStudents'] as List<dynamic>?) ?? const <dynamic>[])
+          (((matched['ourStudents'] ?? nested?['ourStudents']) as List<dynamic>?) ??
+                  const <dynamic>[])
               .whereType<Map<String, dynamic>>()
               .map(_TplOurStudent.fromJson)
               .whereType<_TplOurStudent>()

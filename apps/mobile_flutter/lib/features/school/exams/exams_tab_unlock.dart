@@ -89,6 +89,12 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
   /// par défaut toutes les classes sont DÉPLIÉES).
   final Set<String> _collapsedClasses = <String>{};
 
+  /// ⭐ 2026-12-13 (EXAMS-C) — Filtre de statut (miroir web
+  /// unlock-requests/page.tsx :125, chips PENDING/ALL/APPROVED/REJECTED) —
+  /// appliqué CÔTÉ CLIENT (le mobile charge déjà toutes les demandes scopées
+  /// niveau + piste : aucun appel supplémentaire nécessaire).
+  String _statusFilter = 'PENDING';
+
   @override
   void initState() {
     super.initState();
@@ -428,18 +434,41 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
         ],
       );
     }
-    final List<UnlockRequest> pending = _requests
+    // ⭐ 2026-12-13 (EXAMS-C) — Filtre de statut côté client (miroir web :
+    //    chips PENDING / ALL / APPROVED / REJECTED). 'En attente' = vue de
+    //    travail (sections par classe) ; 'Approuvées' / 'Rejetées' = historique
+    //    filtré ; 'Toutes' = les deux blocs.
+    final List<UnlockRequest> filtered = _statusFilter == 'ALL'
+        ? _requests
+        : _requests
+            .where((UnlockRequest r) => r.status.toUpperCase() == _statusFilter)
+            .toList();
+    final List<UnlockRequest> pending = filtered
         .where((UnlockRequest r) => r.status.toUpperCase() == 'PENDING')
         .toList();
-    final List<UnlockRequest> done = _requests
+    final List<UnlockRequest> done = filtered
         .where((UnlockRequest r) => r.status.toUpperCase() != 'PENDING')
         .toList();
+    final bool showPendingSections =
+        _statusFilter == 'PENDING' || _statusFilter == 'ALL';
+    // Noms des classes en attente (pour « Tout déplier / Tout replier »).
+    final List<String> pendingClassNames = <String>{
+      for (final UnlockRequest r in pending)
+        (r.className != null && r.className!.isNotEmpty) ? r.className! : 'Sans classe',
+    }.toList()
+      ..sort((String a, String b) => a.compareTo(b));
 
     return RefreshIndicator(
       onRefresh: () => _load(),
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: <Widget>[
+          // ⭐ 2026-12-13 (EXAMS-C) — Chips de filtre (libellés web exacts).
+          _StatusFilterChips(
+            current: _statusFilter,
+            onSelect: (String f) => setState(() => _statusFilter = f),
+          ),
+          const SizedBox(height: 8),
           // ⭐ 2026-12-10 (ter) — Barre d'actions GLOBALES : « Tout déverrouiller »
           //    et « Tout rejeter » (traitement séquentiel côté backend).
           if (pending.isNotEmpty)
@@ -450,20 +479,51 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
               onApproveAll: () => _approveAll(pending),
               onRejectAll: () => _rejectAll(pending),
             ),
-          const SizedBox(height: 8),
-          const SectionHeader(title: 'Demandes en attente — regroupées par classe'),
-          if (pending.isEmpty)
-            const EmptyState(
-              message: 'Aucune demande de déverrouillage en attente.',
-              icon: Icons.lock_open_outlined,
-            )
-          else
-            ..._buildClassSections(pending),
+          if (showPendingSections) ...<Widget>[
+            const SizedBox(height: 8),
+            SectionHeader(
+              title: 'Demandes en attente — regroupées par classe',
+              // ⭐ 2026-12-13 (EXAMS-C) — Tout déplier / Tout replier (miroir
+              //    web : bouton du bandeau du tableau).
+              trailing: pendingClassNames.length > 1
+                  ? GestureDetector(
+                      onTap: () => setState(() {
+                        final bool allCollapsed = pendingClassNames
+                            .every((String n) => _collapsedClasses.contains(n));
+                        _collapsedClasses
+                          ..clear()
+                          ..addAll(allCollapsed ? const <String>[] : pendingClassNames);
+                      }),
+                      child: Text(
+                        pendingClassNames.every((String n) =>
+                                _collapsedClasses.contains(n))
+                            ? 'Tout déplier'
+                            : 'Tout replier',
+                        style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF2563EB)),
+                      ),
+                    )
+                  : null,
+            ),
+            if (pending.isEmpty)
+              const EmptyState(
+                message: 'Aucune demande de déverrouillage en attente.',
+                icon: Icons.lock_open_outlined,
+              )
+            else
+              ..._buildClassSections(pending),
+          ],
           if (done.isNotEmpty) ...<Widget>[
             const SizedBox(height: 14),
             const SectionHeader(title: 'Historique — tableau'),
             _buildHistoryTable(done),
-          ],
+          ] else if (!showPendingSections)
+            const EmptyState(
+              message: 'Aucune demande dans cette catégorie.',
+              icon: Icons.filter_alt_outlined,
+            ),
         ],
       ),
     );
@@ -1491,6 +1551,68 @@ class _RequestDetailSheetState extends State<_RequestDetailSheet> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⭐ 2026-12-13 (EXAMS-C) — Chips de filtre de statut (miroir web
+// unlock-requests/page.tsx :125 : PENDING / ALL / APPROVED / REJECTED,
+// libellés « En attente / Toutes / Approuvées / Rejetées », chip active bleue).
+// ═══════════════════════════════════════════════════════════════════════════
+class _StatusFilterChips extends StatelessWidget {
+  const _StatusFilterChips({required this.current, required this.onSelect});
+
+  final String current;
+  final ValueChanged<String> onSelect;
+
+  static const List<(String, String)> _chips = <(String, String)>[
+    ('PENDING', 'En attente'),
+    ('ALL', 'Toutes'),
+    ('APPROVED', 'Approuvées'),
+    ('REJECTED', 'Rejetées'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 34,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: _chips.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 6),
+        itemBuilder: (BuildContext context, int i) {
+          final (String value, String label) = _chips[i];
+          final bool active = current == value;
+          return Material(
+            color: active ? const Color(0xFF2563EB) : Colors.white,
+            borderRadius: BorderRadius.circular(9),
+            child: InkWell(
+              onTap: () => onSelect(value),
+              borderRadius: BorderRadius.circular(9),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(
+                    color: active ? const Color(0xFF2563EB) : const Color(0xFFE2E8F0),
+                  ),
+                ),
+                child: Center(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                      color: active ? Colors.white : const Color(0xFF4B5563),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }

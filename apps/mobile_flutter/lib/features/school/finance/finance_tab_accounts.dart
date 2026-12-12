@@ -80,17 +80,20 @@ String _fmtDateTime(String? iso) {
 }
 
 /// Télécharge le reçu PDF d'une transaction (endpoint NestJS authentifié)
-/// puis ouvre la feuille de partage système — remplace le lien copiable.
-Future<void> shareTransactionReceipt(BuildContext context, _AccountsRepo repo,
+/// puis l'ENREGISTRE dans le dossier Téléchargements public du téléphone —
+/// ⭐ 2026-12-14 « Télécharger » = fichier réel, pas une feuille de partage
+/// (ExportService.saveToDownloads, résultat honnête).
+Future<void> saveTransactionReceipt(BuildContext context, _AccountsRepo repo,
     String transactionId, String label) async {
   await ExportService.runWithLoader(
-      context, 'Téléchargement du reçu…', 'Fichier partagé.', () async {
+      context, 'Téléchargement du reçu…', 'Enregistré dans Téléchargements.',
+      () async {
     final (Uint8List, String)? res = await repo.receiptBytes(transactionId);
     if (res == null) return false;
-    return ExportService.shareBytes(
+    return ExportService.saveToDownloads(
       bytes: res.$1,
       fileName: res.$2,
-      text: label,
+      shareText: label,
     );
   });
 }
@@ -106,7 +109,11 @@ Future<void> viewTransactionReceipt(
   if (res == null || res.$1.isEmpty) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Le reçu est vide ou indisponible.'),
+        // ⭐ 2026-12-14 — message précis : receiptBytes ne renvoie que des
+        //    octets validés « %PDF » ; null = serveur sans PDF exploitable.
+        content: Text(
+            'Reçu indisponible — le serveur n\'a pas renvoyé un PDF valide. '
+            'Réessayez.'),
         backgroundColor: HelmPalette.crimson600,
       ));
     }
@@ -142,7 +149,8 @@ Future<void> downloadTransactionReceipt(BuildContext context,
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(ok
           ? 'Reçu enregistré dans Téléchargements.'
-          : "La génération n'a pas abouti."),
+          : 'Enregistrement impossible — vérifiez la mémoire du téléphone '
+              'puis réessayez.'),
       backgroundColor: ok ? null : HelmPalette.crimson600,
     ));
   }
@@ -191,6 +199,27 @@ const Map<String, ({Color bg, Color fg})> _kStatusColors =
   'ACTIVE': (bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
   'CLOSED': (bg: Color(0xFFF3F4F6), fg: Color(0xFF1F2937)),
 };
+
+// ── Normalisation wa.me (repli client de whatsapp-link) ────────────────────
+/// Normalise un numéro de téléphone pour wa.me (format international sans +)
+/// — miroir exact de la normalisation NestJS de whatsapp-link :
+/// séparateurs retirés, 01XXXXXXXX → 229XXXXXXXX, 8 chiffres → 229 + numéro,
+/// préfixes internationaux « + » / « 00 » retirés.
+String _waIntlPhone(String raw) {
+  String cleaned = raw.replaceAll(RegExp(r'[\s\-().]'), '').trim();
+  if (cleaned.isEmpty) return '';
+  if (RegExp(r'^01\d{8}$').hasMatch(cleaned)) {
+    cleaned = '229${cleaned.substring(2)}';
+  } else if (RegExp(r'^\d{8}$').hasMatch(cleaned) &&
+      !cleaned.startsWith('00')) {
+    cleaned = '229$cleaned';
+  } else if (cleaned.startsWith('+')) {
+    cleaned = cleaned.substring(1);
+  } else if (cleaned.startsWith('00')) {
+    cleaned = cleaned.substring(2);
+  }
+  return cleaned;
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Widget public
@@ -587,7 +616,7 @@ class _FinanceAccountsTabState extends ConsumerState<FinanceAccountsTab> {
   // ── Export Excel natif (miroir exportStudentAccountsToExcel web) ─────────
   Future<void> _exportAccountsExcel() async {
     await ExportService.runWithLoader(
-        context, 'Génération du classeur Excel…', 'Fichier partagé.',
+        context, 'Génération du classeur Excel…', 'Enregistré dans Téléchargements.',
         () async {
       final String yearLabel =
           ref.read(authControllerProvider).tenant?.academicYearName ?? '';
@@ -612,7 +641,7 @@ class _FinanceAccountsTabState extends ConsumerState<FinanceAccountsTab> {
   // ── Export PDF natif (miroir exportStudentAccountsToPdf web) ─────────────
   Future<void> _exportAccountsPdf() async {
     await ExportService.runWithLoader(
-        context, 'Génération du PDF…', 'Fichier partagé.', () async {
+        context, 'Génération du PDF…', 'Enregistré dans Téléchargements.', () async {
       final String yearLabel =
           ref.read(authControllerProvider).tenant?.academicYearName ?? '';
       return FinancePdfExports.studentAccounts(
@@ -1595,30 +1624,57 @@ class _AccountDetailSheetState extends ConsumerState<_AccountDetailSheet> {
             color: const Color(0xFF059669),
             onTap: () async {
               Navigator.of(ctx).pop();
+              // Voie API — lien wa.me prêt par le backend.
+              Map<String, dynamic> data = const <String, dynamic>{};
               try {
-                final Map<String, dynamic> data =
-                    await widget.repo.whatsappLink(t.id);
-                final String url = _s(data['url']);
-                if (url.isEmpty) {
+                data = await widget.repo.whatsappLink(t.id);
+              } catch (_) {
+                // ⭐ 2026-12-14 — l'endpoint peut échouer (réseau, _getRaw
+                //    avale l'erreur → _ApiError) : ne PAS rester dans une
+                //    impasse, repli 100 % client ci-dessous.
+              }
+              String url = _s(data['url']);
+              String message = _s(data['message']);
+              String phone = _s(data['phone']);
+              if (url.isEmpty) {
+                // Repli client : téléphone du responsable (GET
+                // /students/:id/guardians) + lien wa.me reconstruit
+                // localement (montant, élève, date) — l'envoi rapide ne
+                // doit jamais mourir sur une erreur d'endpoint.
+                final String? localPhone = await widget.repo
+                    .primaryParentPhone(widget.account.studentId);
+                if (localPhone == null || localPhone.isEmpty) {
                   _toast('Pas de téléphone',
-                      desc: 'Aucun numéro de parent trouvé.', error: true);
+                      desc: 'Aucun numéro de parent trouvé pour cet élève — '
+                          'ajoutez un responsable dans sa fiche.',
+                      error: true);
                   return;
                 }
-                if (!mounted) return;
-                // Ouverture directe de WhatsApp (app native) — le message
-                // pré-rempli est porté par l'URL wa.me.
-                final bool opened = await launchExternalUrl(url);
-                if (!mounted) return;
-                if (!opened) {
-                  _showLinkSheet(
-                    title: 'WhatsApp — message pré-rempli',
-                    url: url,
-                    message: _s(data['message']),
-                    phone: _s(data['phone']),
-                  );
+                phone = localPhone;
+                message = _waReceiptMessage(t);
+                final String intl = _waIntlPhone(localPhone);
+                if (intl.isEmpty) {
+                  _toast('Pas de téléphone',
+                      desc: 'Le numéro du parent n\'est pas exploitable '
+                          '(${localPhone}).',
+                      error: true);
+                  return;
                 }
-              } catch (e) {
-                _toast('Erreur', desc: _ApiError.messageOf(e), error: true);
+                url =
+                    'https://wa.me/$intl?text=${Uri.encodeComponent(message)}';
+              }
+              if (!mounted) return;
+              // Ouverture directe de WhatsApp (app native) — le message
+              // pré-rempli est porté par l'URL wa.me.
+              final bool opened = await launchExternalUrl(url);
+              if (!mounted) return;
+              if (!opened) {
+                _showLinkSheet(
+                  title: 'WhatsApp — message pré-rempli',
+                  url: url,
+                  message: message,
+                  phone: phone,
+                );
               }
             },
           ),
@@ -1675,6 +1731,27 @@ class _AccountDetailSheetState extends ConsumerState<_AccountDetailSheet> {
         phone: phone,
       ),
     );
+  }
+
+  /// Message WhatsApp de reçu construit LOCALEMENT (repli quand l'endpoint
+  /// wa.me est indisponible) — mêmes lignes que le message backend :
+  /// montant, élève, classe, n° reçu, date.
+  String _waReceiptMessage(_Txn t) {
+    final String school = ref.read(authControllerProvider).tenant?.name ?? '';
+    final String schoolName =
+        school.isEmpty ? 'l\'établissement' : school;
+    final String classe = widget.account.className.isEmpty
+        ? '—'
+        : widget.account.className;
+    final String receipt =
+        t.receiptNumber.isEmpty ? '—' : t.receiptNumber;
+    return 'Bonjour Monsieur/Madame,\n\n'
+        'Nous confirmons la réception du paiement pour '
+        '${widget.account.name} (Classe: $classe) auprès de $schoolName.\n\n'
+        'Reçu n° : $receipt\n'
+        'Montant : ${_fmtMoney(t.amount)}\n'
+        'Date : ${_fmtDate(t.createdAt)}\n\n'
+        'Cordialement,\nLe Service Comptable — $schoolName';
   }
 
   // ── Édition / suppression (promoteur uniquement) ────────────────────────
@@ -5461,6 +5538,13 @@ class _AccountsRepo {
 
   /// Reçu PDF d'une transaction — octets + nom de fichier du
   /// Content-Disposition (téléchargement réel + partage mobile).
+  /// ⭐ 2026-12-14 — durcissement (retour promoteur : « une image bizarre ») :
+  ///   • HTTP 200 exigé — un corps d'erreur JSON/HTML en 4xx/5xx ne doit pas
+  ///     être interprété comme un document ;
+  ///   • signature « %PDF » (0x25 0x50 0x44 0x46) vérifiée sur les premiers
+  ///     octets — tout contenu non PDF (image, HTML, JSON) → null ; les
+  ///     appelants affichent alors un message clair au lieu d'ouvrir un
+  ///     visuel inexploitable dans le visualiseur.
   Future<(Uint8List, String)?> receiptBytes(String transactionId) async {
     final Dio? dio = _dio;
     if (dio == null) return null;
@@ -5469,13 +5553,21 @@ class _AccountsRepo {
         '/finance/transactions/$transactionId/receipt.pdf',
         options: Options(responseType: ResponseType.bytes),
       );
+      if (res.statusCode != 200) return null;
       final List<int>? data = res.data;
       if (data == null || data.isEmpty) return null;
+      final Uint8List bytes = Uint8List.fromList(data);
+      const List<int> kPdfMagic = <int>[0x25, 0x50, 0x44, 0x46]; // %PDF
+      bool isPdf = bytes.length > 4;
+      for (int i = 0; isPdf && i < kPdfMagic.length; i++) {
+        if (bytes[i] != kPdfMagic[i]) isPdf = false;
+      }
+      if (!isPdf) return null;
       final String short = transactionId.length > 8
           ? transactionId.substring(0, 8)
           : transactionId;
       return (
-        Uint8List.fromList(data),
+        bytes,
         ExportService.fileNameFromHeaders(res.headers, 'Recu_$short.pdf'),
       );
     } on DioException {
@@ -5521,6 +5613,25 @@ class _AccountsRepo {
         '/finance/transactions/$transactionId/whatsapp-link');
     if (data is Map<String, dynamic>) return data;
     throw const _ApiError('Impossible de générer le lien WhatsApp.');
+  }
+
+  /// ⭐ 2026-12-14 — téléphone du responsable principal d'un élève (repli
+  /// CLIENT de whatsapp-link quand l'endpoint wa.me échoue) — miroir de
+  /// ReceiptFinanceService.getParentContacts : isPrimary d'abord, sinon le
+  /// premier responsable trouvé. Retourne null si aucun téléphone.
+  Future<String?> primaryParentPhone(String studentId) async {
+    final dynamic data = await _getRaw('/students/$studentId/guardians');
+    final List<dynamic> list = data is List ? data : const <dynamic>[];
+    String? best;
+    for (final dynamic raw in list) {
+      final Map<String, dynamic> sg = _m(raw);
+      final Map<String, dynamic> g = _m(sg['guardian']);
+      final String phone = _s(g['phone']);
+      if (phone.isEmpty) continue;
+      if (_bo(sg['isPrimary'])) return phone; // responsable prioritaire
+      best ??= phone;
+    }
+    return best;
   }
 
   Future<void> activateFounderEligibility({

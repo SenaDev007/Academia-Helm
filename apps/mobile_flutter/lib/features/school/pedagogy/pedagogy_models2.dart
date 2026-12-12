@@ -398,6 +398,9 @@ class PedaLinkFull {
   final String? subjectId;
   final String? subjectName;
   final String? subjectCode;
+  // ⭐ 2026-12-12 — parité web (SubjectsWorkspace loadClassSubjects) :
+  //    langue de la matière liée (link.subject.language) → filtrage piste FR/EN.
+  final String? subjectLanguage;
   final num coefficient;
   final num weeklyHours; // minutes
   final int assignmentsCount;
@@ -410,6 +413,7 @@ class PedaLinkFull {
     this.subjectId,
     this.subjectName,
     this.subjectCode,
+    this.subjectLanguage,
     required this.coefficient,
     required this.weeklyHours,
     this.assignmentsCount = 0,
@@ -431,6 +435,7 @@ class PedaLinkFull {
       subjectId: pedaStr(sub['id'] ?? json['subjectId']),
       subjectName: pedaStr(sub['name'] ?? json['subjectName']),
       subjectCode: pedaStr(sub['code']),
+      subjectLanguage: pedaStr(sub['language']),
       coefficient: pedaNum(json['coefficient'] ?? 1),
       weeklyHours: pedaNum(json['weeklyHours'] ?? 0),
       assignmentsCount: asg.length,

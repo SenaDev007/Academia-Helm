@@ -1220,24 +1220,22 @@ class _FinanceCashRegistersTabState
     }
   }
 
-  // Export PDF — téléchargement réel (octets + feuille de partage système).
+  // Export PDF — téléchargement réel (octets écrits dans Téléchargements,
+  // ⭐ 2026-12-14 : plus de feuille de partage pour les générations).
   Future<void> _exportPdf({bool all = false}) async {
     final FinanceCashRegistersRegister? sel = _selected;
     if (!all && sel == null) return;
     await ExportService.runWithLoader(context, 'Génération du PDF…',
-        'Fichier partagé.', () async {
+        'Enregistré dans Téléchargements.', () async {
       final (Uint8List, String)? res = all
           ? await _repo.exportPdfBytes('/finance/exports/cash-registers/pdf',
               const <String, dynamic>{})
           : await _repo.exportPdfBytes('/finance/exports/cash-register/pdf',
               <String, dynamic>{'registerId': sel!.id});
       if (res == null) return false;
-      return ExportService.shareBytes(
+      return ExportService.saveToDownloads(
         bytes: res.$1,
         fileName: res.$2,
-        text: all
-            ? 'PDF de toutes les caisses'
-            : 'PDF de la caisse ${sel?.name}',
       );
     });
   }
@@ -1247,7 +1245,7 @@ class _FinanceCashRegistersTabState
   Future<void> _exportExcel() async {
     if (_registers.isEmpty) return;
     await ExportService.runWithLoader(context, 'Génération du classeur Excel…',
-        'Fichier partagé.', () async {
+        'Enregistré dans Téléchargements.', () async {
       final Map<String,
               List<({DateTime? date, String receipt, String student, num amount,
                   String method})>> txs = <String,
@@ -1288,7 +1286,7 @@ class _FinanceCashRegistersTabState
   Future<void> _exportRegistersPdf() async {
     if (_registers.isEmpty) return;
     await ExportService.runWithLoader(context, 'Génération du PDF…',
-        'Fichier partagé.', () async {
+        'Enregistré dans Téléchargements.', () async {
       final Map<String,
               List<({DateTime? date, String receipt, String student, num amount,
                   String method})>> txs = <String,

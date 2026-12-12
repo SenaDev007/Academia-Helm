@@ -44,6 +44,15 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
   // Contenu éditable : clé « domain|subDomain|week » → texte
   final Map<String, String> _cellContent = <String, String>{};
 
+  /// ⭐ FIX « planification mensuelle vide » (retour direction 2026-12-12,
+  ///    parité web PedagogicalSpaceWorkspace l.262-278) : l'API
+  ///    /pedagogy/monthly-plans attend le CODE OFFICIEL de la classe
+  ///    (CI | CP | CE1 | CE2 | CM1 | CM2 | MATERNELLE_GRANDS) — le mobile
+  ///    envoyait le nom COMPLET (« CI A ») → 0 résultat. Les affectations
+  ///    officielles (/pedagogy/teacher-class-assignments) fournissent la
+  ///    correspondance classId → code académique.
+  final Map<String, String> _officialCodeByClassId = <String, String>{};
+
   static const List<String> _schoolMonths = <String>[
     'Septembre', 'Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février',
     'Mars', 'Avril', 'Mai', 'Juin',
@@ -105,7 +114,8 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
     setState(() => _loading = true);
     try {
       final String? yearId = pedaAcademicYearId(ref);
-      final String? userId = pedaUserId(ref);
+      // ⭐ Parité web : teacherId du PROFIL prioritaire (User.id ≠ Teacher.id).
+      final String? userId = widget.profile.teacherId ?? pedaUserId(ref);
       if (yearId == null || userId == null) {
         setState(() => _loading = false);
         return;
@@ -116,10 +126,52 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
           .then((dynamic d) => (d is List
               ? d.whereType<Map<String, dynamic>>().map(PedaMyClass.fromJson).toList()
               : const <PedaMyClass>[]));
+      // ⭐ Correspondance officielle classId → code (miroir de l'extraction
+      //    web : classSubject.academicClass.officialClassId || .name).
+      final Map<String, String> official = <String, String>{};
+      try {
+        final dynamic res = await widget.api
+            .getRaw('/pedagogy/teacher-class-assignments', <String, dynamic>{
+          'teacherId': userId,
+          'academicYearId': yearId,
+        });
+        final List<dynamic> list = res is List
+            ? res
+            : (res is Map<String, dynamic> && res['data'] is List
+                ? res['data'] as List<dynamic>
+                : const <dynamic>[]);
+        for (final dynamic a in list) {
+          if (a is! Map<String, dynamic>) continue;
+          final dynamic ac = (a['classSubject'] is Map<String, dynamic>
+                  ? (a['classSubject'] as Map<String, dynamic>)['academicClass']
+                  : null) ??
+              a['academicClass'];
+          final dynamic codeNode = ac is Map<String, dynamic>
+              ? (ac['officialClassId'] ?? ac['name'])
+              : null;
+          final String? code = codeNode?.toString().toUpperCase();
+          const List<String> valid = <String>[
+            'CI', 'CP', 'CE1', 'CE2', 'CM1', 'CM2'
+          ];
+          if (code != null && valid.contains(code)) {
+            final dynamic pc = a['physicalClass'];
+            final String? classKey = pc is Map<String, dynamic>
+                ? (pc['id'] ?? pc['name'])?.toString()
+                : null;
+            if (classKey != null) official[classKey] = code;
+          }
+        }
+      } catch (_) {
+        // Silencieux — le repli par expression régulière sur le nom de classe
+        // suffit dans la grande majorité des cas (CI A → CI).
+      }
       if (!mounted) return;
       setState(() {
         _classes = classes;
         _classId ??= classes.isNotEmpty ? classes.first.classId : null;
+        _officialCodeByClassId
+          ..clear()
+          ..addAll(official);
         _loading = false;
       });
       await _loadPlan();
@@ -129,8 +181,25 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
   }
 
   String get _classLevel {
-    final String name =
-        _classes.where((PedaMyClass c) => (c.classId ?? c.id) == _classId).firstOrNull?.className ?? '';
+    final PedaMyClass? selected = _classes
+        .where((PedaMyClass c) => (c.classId ?? c.id) == _classId)
+        .firstOrNull;
+    if (selected == null) return '';
+    final String name = (selected.className ?? '').toUpperCase();
+    // 1) Code officiel explicite dans le nom (« CI A » → CI).
+    final RegExpMatch? m =
+        RegExp(r'\b(CI|CP|CE1|CE2|CM1|CM2)\b').firstMatch(name);
+    if (m != null) return m.group(1)!;
+    // 2) Maternelle (nom du niveau ou noms PS/MS/GS/TPS).
+    final String level = (selected.schoolLevelName ?? '').toUpperCase();
+    if (level.contains('MATERN') ||
+        RegExp(r'\b(TPS|PS|MS|GS)\b').hasMatch(name.trim())) {
+      return 'MATERNELLE_GRANDS';
+    }
+    // 3) Correspondance officielle classe physique → code académique.
+    final String? viaAssign =
+        _officialCodeByClassId[(selected.classId ?? selected.id)];
+    if (viaAssign != null) return viaAssign;
     return name;
   }
 

@@ -3,8 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/auth/academic_year_controller.dart';
+import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/year_helpers.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../students/students_widgets.dart' show WebTable, HelmColumn, HelmRowData;
 import 'pedagogy_models2.dart';
 import 'pedagogy_repository.dart';
 import 'pedagogy_repository2.dart';
@@ -13,6 +17,7 @@ import 'pedagogy_space_journal.dart';
 import 'pedagogy_space_planning.dart';
 import 'pedagogy_space_registers.dart';
 import 'pedagogy_space_semainier.dart';
+import '../../../core/api/api_client.dart';
 import '../../../core/auth/auth_controller.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -75,7 +80,13 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final String? yearId = pedaAcademicYearId(ref);
+      // ⭐ FIX « aucune classe assignée » / onglets vides (retour direction
+      //    2026-12-12) : l'année scolaire était lue de façon SYNCHRONE —
+      //    si la résolution réseau n'était pas terminée, yearId valait null
+      //    et tous les onglets s'affichaient vides sans message. On ATTEND
+      //    maintenant la résolution (miroir AcademicYearContext web).
+      final AcademicYearState ys = await ensureAcademicYearFrom(ref);
+      final String? yearId = ys.yearId ?? pedaAcademicYearId(ref);
       final String? userId = pedaUserId(ref);
       if (yearId == null || yearId.isEmpty || userId == null || userId.isEmpty) {
         setState(() => _loading = false);
@@ -170,7 +181,22 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
   }
 
   Widget _content() {
-    switch (_subTab) {
+    // ⭐ FIX « ça n'affiche rien après un changement d'onglet » (retour
+    //    direction 2026-12-12) : les sous-vues étaient RECRÉÉES à chaque
+    //    switch (un `switch` au lieu d'un IndexedStack) — chaque onglet
+    //    repartait de son chargement (parfois vide pendant le fetch). Le
+    //    pattern éprouvé (commit vie scolaire 64a72fae6) : IndexedStack
+    //    conserve l'état de CHAQUE onglet et rend le contenu instantané.
+    final List<Widget> children = <Widget>[
+      for (final (String, String) t in _tabs) _buildTabBody(t.$1),
+    ];
+    final int index =
+        _tabs.indexWhere(((String, String) t) => t.$1 == _subTab);
+    return IndexedStack(index: index < 0 ? 0 : index, children: children);
+  }
+
+  Widget _buildTabBody(String id) {
+    switch (id) {
       case 'classes':
         return _classesView();
       case 'attendance':
@@ -193,7 +219,12 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
   }
 
   // ═════════════════════════════════════════════════════════════════════════
-  // 1. MES CLASSES
+  // 1. MES CLASSES — VRAI TABLEAU PROFESSIONNEL (retour direction
+  //    2026-12-12 : « un vrai tableau professionnel avec des séparations
+  //    claires et nettes, tout est fait par colonne comme le web »).
+  //    Miroir MyClassesTab.tsx : tableau colonne (Classe, Niveau, Effectif,
+  //    Garçons, Filles, Matières) → fiche détail (stats + matières +
+  //    tableau élèves N°/Nom/Matricule/Sexe — mêmes colonnes que le web).
   // ═════════════════════════════════════════════════════════════════════════
   Widget _classesView() {
     final bool en = widget.isEnglishTrack;
@@ -231,126 +262,313 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
               icon: Icons.class_outlined,
             )
           else
-            ..._classes.map((PedaMyClass c) => _classCard(c)),
+            WebTable(
+              columns: <HelmColumn>[
+                HelmColumn(en ? 'Class' : 'Classe'),
+                HelmColumn(en ? 'Level' : 'Niveau'),
+                HelmColumn(en ? 'Students' : 'Effectif', numeric: true),
+                HelmColumn(en ? 'Boys' : 'Garçons', numeric: true),
+                HelmColumn(en ? 'Girls' : 'Filles', numeric: true),
+                HelmColumn(en ? 'Subjects' : 'Matières', numeric: true),
+                HelmColumn(en ? 'Detail' : 'Détail'),
+              ],
+              rows: <HelmRowData>[
+                for (final PedaMyClass c in _classes)
+                  HelmRowData(
+                    onTap: () => _showClassDetail(c),
+                    cells: <Widget>[
+                      // Classe — colonne principale, libellé complet (jamais tronqué)
+                      Text(
+                        c.className ?? '—',
+                        style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: HelmPalette.graphite900),
+                      ),
+                      // Niveau — pastille douce (miroir badge web schoolLevelName)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEFF6FF),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          (c.schoolLevelName?.isNotEmpty ?? false)
+                              ? c.schoolLevelName!
+                              : '—',
+                          style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: HelmPalette.navy700),
+                        ),
+                      ),
+                      // Effectif / Garçons / Filles — colonnes numériques
+                      Text(
+                        '${c.studentsCount}',
+                        style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: HelmPalette.graphite900),
+                      ),
+                      Text(
+                        '${c.boys}',
+                        style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF0E7490)),
+                      ),
+                      Text(
+                        '${c.girls}',
+                        style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF9F1239)),
+                      ),
+                      // Matières — même règle que le web : premières puces + « +N »
+                      Text(
+                        c.subjects.isEmpty
+                            ? '—'
+                            : c.subjects.length <= 3
+                                ? c.subjects.map((PedaMyClassSubject s) => s.name).join(', ')
+                                : '${c.subjects.take(3).map((PedaMyClassSubject s) => s.name).join(', ')} +${c.subjects.length - 3}',
+                        style: const TextStyle(
+                            fontSize: 10.5, color: HelmPalette.graphite700),
+                      ),
+                      // Détail — même affordance que la carte web (clic)
+                      const Icon(Icons.chevron_right,
+                          size: 18, color: HelmPalette.graphite500),
+                    ],
+                  ),
+              ],
+            ),
         ],
       ),
     );
   }
 
-  Widget _classCard(PedaMyClass c) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: HelmPalette.borderLight),
+  /// Fiche détail d'une classe (miroir vue détail MyClassesTab web) :
+  /// stats effectifs + matières + TABLEAU ÉLÈVES (N°, Nom, Matricule, Sexe).
+  void _showClassDetail(PedaMyClass c) {
+    final bool en = widget.isEnglishTrack;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
+      builder: (BuildContext ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.92,
+        minChildSize: 0.6,
+        maxChildSize: 0.95,
+        builder: (BuildContext bctx, ScrollController scroll) => Container(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEFF6FF),
-                  borderRadius: BorderRadius.circular(11),
+              // ── Poignée + en-tête (comme la carte détail web) ──
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: HelmPalette.borderInput,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
                 ),
-                child: const Icon(Icons.groups_outlined,
-                    size: 18, color: HelmPalette.navy700),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      c.className ?? 'Classe',
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w900,
-                          color: HelmPalette.graphite900),
+              const SizedBox(height: 12),
+              Row(
+                children: <Widget>[
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEFF6FF),
+                      borderRadius: BorderRadius.circular(11),
                     ),
-                    Text(
-                      '${c.studentsCount} élèves · ${c.boys} G · ${c.girls} F',
-                      style: const TextStyle(
-                          fontSize: 10.5, color: HelmPalette.graphite500),
+                    child: const Icon(Icons.groups_outlined,
+                        size: 19, color: HelmPalette.navy700),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          c.className ?? 'Classe',
+                          style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w900,
+                              color: HelmPalette.graphite900),
+                        ),
+                        Text(
+                          c.schoolLevelName ?? '',
+                          style: const TextStyle(
+                              fontSize: 11, color: HelmPalette.graphite500),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, size: 20),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              // ── 3 cartes effectifs (Total / Garçons / Filles) — miroir web ──
+              Row(
+                children: <Widget>[
+                  _statCell(en ? 'Total' : 'Total',
+                      '${c.studentsCount}', HelmPalette.navy700),
+                  const SizedBox(width: 8),
+                  _statCell(en ? 'Boys' : 'Garçons', '${c.boys}',
+                      const Color(0xFF0E7490)),
+                  const SizedBox(width: 8),
+                  _statCell(en ? 'Girls' : 'Filles', '${c.girls}',
+                      const Color(0xFF9F1239)),
+                ],
+              ),
+              // ── Matières (puces complètes — miroir web) ──
+              if (c.subjects.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 12),
+                Text(
+                  en ? 'Subjects' : 'Matières enseignées',
+                  style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.6,
+                      color: HelmPalette.graphite500),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: <Widget>[
+                    for (final PedaMyClassSubject s in c.subjects)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '${s.name} (${s.weeklyHours}h/sem)',
+                          style: const TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              color: HelmPalette.graphite700),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 12),
+              // ── Tableau élèves (WebTable — séparations nettes, scroll
+              //    horizontal natif, mêmes colonnes que le web) ──
+              Text(
+                '${en ? 'Students' : 'Élèves'} (${c.students.length})',
+                style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.6,
+                    color: HelmPalette.graphite500),
+              ),
+              const SizedBox(height: 6),
+              Expanded(
+                child: ListView(
+                  controller: scroll,
+                  padding: const EdgeInsets.only(bottom: 24),
+                  children: <Widget>[
+                    WebTable(
+                      emptyMessage:
+                          en ? 'No student in this class' : 'Aucun élève dans cette classe',
+                      columns: const <HelmColumn>[
+                        HelmColumn('N°', numeric: true),
+                        HelmColumn('Nom'),
+                        HelmColumn('Matricule'),
+                        HelmColumn('Sexe'),
+                      ],
+                      rows: <HelmRowData>[
+                        for (int i = 0; i < c.students.length; i++)
+                          HelmRowData(
+                            cells: <Widget>[
+                              Text(
+                                '${i + 1}',
+                                style: const TextStyle(
+                                    fontSize: 11, color: HelmPalette.graphite500),
+                              ),
+                              Text(
+                                c.students[i].name ?? '—',
+                                style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: HelmPalette.graphite900),
+                              ),
+                              Text(
+                                c.students[i].matricule ?? '—',
+                                style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontFamily: 'monospace',
+                                    color: HelmPalette.graphite500),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: (c.students[i].gender ?? '') == 'F'
+                                      ? const Color(0xFFFCE7F3)
+                                      : const Color(0xFFCFFAFE),
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: Text(
+                                  c.students[i].gender ?? '—',
+                                  style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      color: (c.students[i].gender ?? '') == 'F'
+                                          ? const Color(0xFF9F1239)
+                                          : const Color(0xFF0E7490)),
+                                ),
+                              ),
+                            ],
+                          ),
+                      ],
                     ),
                   ],
                 ),
               ),
             ],
           ),
-          if (c.subjects.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: <Widget>[
-                for (final PedaMyClassSubject s in c.subjects.take(4))
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF1F5F9),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      '${s.name} (${s.weeklyHours}h/sem)',
-                      style: const TextStyle(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w700,
-                          color: HelmPalette.graphite700),
-                    ),
-                  ),
-                if (c.subjects.length > 4)
-                  PedaStatusBadge(
-                    label: '+${c.subjects.length - 4}',
-                    bg: const Color(0xFFEFF6FF),
-                    fg: HelmPalette.navy700,
-                  ),
-              ],
-            ),
+        ),
+      ),
+    );
+  }
+
+  Widget _statCell(String label, String value, Color fg) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: HelmPalette.borderLight),
+        ),
+        child: Column(
+          children: <Widget>[
+            Text(value,
+                style: TextStyle(
+                    fontSize: 15, fontWeight: FontWeight.w900, color: fg)),
+            const SizedBox(height: 2),
+            Text(label,
+                style: const TextStyle(
+                    fontSize: 9.5, color: HelmPalette.graphite500)),
           ],
-          if (c.students.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 10),
-            Text(
-              'Élèves (${c.students.length})',
-              style: const TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.6,
-                  color: HelmPalette.graphite500),
-            ),
-            const SizedBox(height: 6),
-            PedaTable(
-              headers: const <String>['N°', 'Nom', 'Matricule', 'Sexe'],
-              widths: const <int>[1, 4, 3, 1],
-              minTableWidth: 340,
-              rows: <List<Widget>>[
-                for (int i = 0; i < c.students.length; i++)
-                  <Widget>[
-                    pedaCellText('${i + 1}'),
-                    pedaCellText(c.students[i].name ?? '—', size: 10.5),
-                    pedaCellText(c.students[i].matricule ?? '—',
-                        size: 10.5, bold: false, color: HelmPalette.graphite700),
-                    PedaStatusBadge(
-                      label: c.students[i].gender ?? '—',
-                      bg: (c.students[i].gender ?? '') == 'F'
-                          ? const Color(0xFFFCE7F3)
-                          : const Color(0xFFCFFAFE),
-                      fg: (c.students[i].gender ?? '') == 'F'
-                          ? const Color(0xFF9F1239)
-                          : const Color(0xFF0E7490),
-                    ),
-                  ],
-              ],
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }
@@ -359,21 +577,28 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
   // 2. APPEL — appel journalier avec auto-save 5 s (parité exacte du web)
   // ═════════════════════════════════════════════════════════════════════════
   Widget _attendanceView() {
-    return PedagogyAttendanceView(api: _api!, reload: _load);
+    // ⭐ FIX « aucune classe assignée » (onglet Appel) : le teacherId RÉSOLU
+    //    du profil (match email — parité web) est transmis ; l'ancien code
+    //    envoyait user.id (User ≠ Teacher) → /pedagogy-space/my-classes
+    //    répondait vide.
+    return PedagogyAttendanceView(
+        api: _api!, teacherId: _profile?.teacherId, reload: _load);
   }
 
   // ═════════════════════════════════════════════════════════════════════════
   // 7. CAHIER DE TEXTE (secondaire)
   // ═════════════════════════════════════════════════════════════════════════
   Widget _cahierTextView() {
-    return PedagogyCahierTexteView(api: _api!, reload: _load);
+    return PedagogyCahierTexteView(
+        api: _api!, teacherId: _profile?.teacherId, reload: _load);
   }
 
   // ═════════════════════════════════════════════════════════════════════════
   // 8. MATÉRIEL — vue enseignant (TeacherMaterialsWorkspace.tsx)
   // ═════════════════════════════════════════════════════════════════════════
   Widget _materialsView() {
-    return PedagogyTeacherMaterialsView(api: _api!);
+    return PedagogyTeacherMaterialsView(
+        api: _api!, teacherId: _profile?.teacherId);
   }
 }
 
@@ -383,9 +608,18 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
 // ═══════════════════════════════════════════════════════════════════════════
 
 class PedagogyAttendanceView extends ConsumerStatefulWidget {
-  const PedagogyAttendanceView({super.key, required this.api, required this.reload});
+  const PedagogyAttendanceView({
+    super.key,
+    required this.api,
+    this.teacherId,
+    required this.reload,
+  });
 
   final PedagogyApi2 api;
+
+  /// Teacher.id résolu par le shell (match email/matrice — parité web).
+  /// null → repli sur user.id (comportement historique).
+  final String? teacherId;
   final VoidCallback reload;
 
   @override
@@ -422,8 +656,12 @@ class _PedagogyAttendanceViewState extends ConsumerState<PedagogyAttendanceView>
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    final String? yearId = pedaAcademicYearId(ref);
-    final String? userId = pedaUserId(ref);
+    // ⭐ FIX « aucune classe assignée » : teacherId du PROFIL prioritaire
+    //    (parité web AttendanceTab) + attente de l'année scolaire résolue
+    //    (miroir AcademicYearContext web).
+    final AcademicYearState ys = await ensureAcademicYearFrom(ref);
+    final String? yearId = ys.yearId ?? pedaAcademicYearId(ref);
+    final String? userId = widget.teacherId ?? pedaUserId(ref);
     if (yearId == null || userId == null) {
       setState(() => _loading = false);
       return;
@@ -814,9 +1052,17 @@ class _PedagogyAttendanceViewState extends ConsumerState<PedagogyAttendanceView>
 // ═══════════════════════════════════════════════════════════════════════════
 
 class PedagogyCahierTexteView extends ConsumerStatefulWidget {
-  const PedagogyCahierTexteView({super.key, required this.api, required this.reload});
+  const PedagogyCahierTexteView({
+    super.key,
+    required this.api,
+    this.teacherId,
+    required this.reload,
+  });
 
   final PedagogyApi2 api;
+
+  /// Teacher.id résolu par le shell (parité web — User.id ≠ Teacher.id).
+  final String? teacherId;
   final VoidCallback reload;
 
   @override
@@ -845,8 +1091,11 @@ class _PedagogyCahierTexteViewState extends ConsumerState<PedagogyCahierTexteVie
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    final String? yearId = pedaAcademicYearId(ref);
-    final String? userId = pedaUserId(ref);
+    // ⭐ Parité web : teacherId du profil prioritaire + année scolaire
+    //    attendue (miroir AcademicYearContext web).
+    final AcademicYearState ys = await ensureAcademicYearFrom(ref);
+    final String? yearId = ys.yearId ?? pedaAcademicYearId(ref);
+    final String? userId = widget.teacherId ?? pedaUserId(ref);
     if (yearId == null || userId == null) {
       setState(() => _loading = false);
       return;
@@ -1332,9 +1581,12 @@ class _PedagogyCahierTexteViewState extends ConsumerState<PedagogyCahierTexteVie
 // ═══════════════════════════════════════════════════════════════════════════
 
 class PedagogyTeacherMaterialsView extends ConsumerStatefulWidget {
-  const PedagogyTeacherMaterialsView({super.key, required this.api});
+  const PedagogyTeacherMaterialsView({super.key, required this.api, this.teacherId});
 
   final PedagogyApi2 api;
+
+  /// Teacher.id résolu par le shell (parité web — User.id ≠ Teacher.id).
+  final String? teacherId;
 
   @override
   ConsumerState<PedagogyTeacherMaterialsView> createState() =>
@@ -1356,8 +1608,11 @@ class _PedagogyTeacherMaterialsViewState
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    final String? yearId = pedaAcademicYearId(ref);
-    final String? userId = pedaUserId(ref);
+    // ⭐ Parité web : teacherId du profil prioritaire + année scolaire
+    //    attendue (miroir AcademicYearContext web).
+    final AcademicYearState ys = await ensureAcademicYearFrom(ref);
+    final String? yearId = ys.yearId ?? pedaAcademicYearId(ref);
+    final String? userId = widget.teacherId ?? pedaUserId(ref);
     if (yearId == null || userId == null) {
       setState(() => _loading = false);
       return;

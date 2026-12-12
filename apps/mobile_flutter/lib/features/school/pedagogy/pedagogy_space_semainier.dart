@@ -66,8 +66,11 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
+    // ⭐ Parité web : teacherId du PROFIL prioritaire (User.id ≠ Teacher.id)
+    //    — /seminar-config/my-teacher-id résout par userId OR email ; le
+    //    profil résolu par le shell est plus fiable.
     final String? yearId = pedaAcademicYearId(ref);
-    final String? userId = pedaUserId(ref);
+    final String? userId = widget.profile.teacherId ?? pedaUserId(ref);
     if (yearId == null || userId == null) {
       setState(() => _loading = false);
       return;

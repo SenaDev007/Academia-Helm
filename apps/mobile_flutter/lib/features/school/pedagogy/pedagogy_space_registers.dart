@@ -75,7 +75,9 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
     setState(() => _loading = true);
     try {
       final String? yearId = pedaAcademicYearId(ref);
-      final String? userId = pedaUserId(ref);
+      // ⭐ Parité web : teacherId du PROFIL prioritaire (User.id ≠ Teacher.id —
+      //    le match email du shell résout le vrai profil enseignant).
+      final String? userId = widget.profile.teacherId ?? pedaUserId(ref);
       if (yearId == null || userId == null) {
         setState(() => _loading = false);
         return;

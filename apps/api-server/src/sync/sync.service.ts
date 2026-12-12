@@ -3,6 +3,21 @@ import { PrismaService } from '../database/prisma.service';
 import { SyncPullDto, SyncPushDto } from './dto/sync-pull-push.dto';
 
 /**
+ * ⭐ PERF 2026-12 — Colonnes PHOTOS retirées du pull offline, par table.
+ *    Les vignettes base64 (même compressées à ~10-20 Ko) représentent encore
+ *    des Mo sur une école de plusieurs centaines d'élèves — pour un usage
+ *    hors ligne qui retombe de toute façon sur les initiales en cas d'absence
+ *    de photo. Les photos restent visibles EN LIGNE via les endpoints métier
+ *    (elles y sont servies en vignette compressée par le serveur).
+ */
+const SYNC_STRIP_PHOTO_COLUMNS: Record<string, string[]> = {
+  students: ['photoUrl'],
+  teachers: ['photoUrl'],
+  staff: ['photoUrl'],
+  guardians: ['photoUrl'],
+};
+
+/**
  * ============================================================================
  * SYNC SERVICE — Synchronisation Neon ↔ SQLite (app desktop + mobile + web)
  * ============================================================================
@@ -100,6 +115,15 @@ export class SyncService implements OnModuleInit {
     'webauthn_credentials',
     'backup_code',
     'backup_codes',
+    // ─── ⭐ PERF 2026-12 : tables de PHOTOS (base64 plein format) ───
+    //    Chaque ligne porte 3 copies de la photo (originalUrl/hdUrl/
+    //    thumbnailUrl — jusqu'à plusieurs Mo). Aucune utilité hors ligne
+    //    (avatars → initiales) et elles transformaient le bootstrap offline
+    //    en téléchargement de la bibliothèque photo entière (plainte
+    //    « sync / chargement > plusieurs minutes »). Photos consultables
+    //    EN LIGNE via les endpoints métier.
+    'student_photos',
+    'staff_photos',
     // ─── Données d'infrastructure (pas métier) ───
     'app_release',
     'app_releases',
@@ -230,6 +254,18 @@ export class SyncService implements OnModuleInit {
     const serializedResults: Record<string, any[]> = {};
     for (const [tableName, records] of Object.entries(results)) {
       serializedResults[tableName] = records.map((r) => serializeForJson(r));
+    }
+
+    // ⭐ PERF 2026-12 — STRIP des colonnes photos des tables de liste
+    //    (voir SYNC_STRIP_PHOTO_COLUMNS) : bootstrap offline allégé.
+    for (const [tbl, cols] of Object.entries(SYNC_STRIP_PHOTO_COLUMNS)) {
+      const rows = serializedResults[tbl];
+      if (!rows?.length) continue;
+      for (const row of rows) {
+        for (const c of cols) {
+          if (c in row) row[c] = null;
+        }
+      }
     }
 
     return {

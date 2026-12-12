@@ -547,7 +547,14 @@ function isConnectionTooSlowForPrecache(): boolean {
     if (!conn) return false;
     if (conn.saveData === true) return true;
     const type = String(conn.effectiveType || '');
-    if (type === 'slow-2g' || type === '2g') return true;
+    // ⭐ PERF 2026-12 — '3g' inclus (avant : 2g seulement). Plainte terrain
+    //    « les données mettent plusieurs minutes à charger » : sur 3G / ADSL
+    //    école partagé (≤ ~1 Mbps effectifs), les 112 routes + ~230 endpoints
+    //    du pré-cache saturaient la bande passante pendant des MINUTES après
+    //    le login et affamaient les données réellement regardées. Sur 3G le
+    //    pré-cache est différé ; la préparation hors ligne reprendra sur une
+    //    connexion 4g/wifi (garde 24 h non posé en cas de skip).
+    if (type === 'slow-2g' || type === '2g' || type === '3g') return true;
     return false;
   } catch {
     return false;

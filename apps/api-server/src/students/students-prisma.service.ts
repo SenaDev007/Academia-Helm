@@ -17,6 +17,11 @@ import { levelWhere, studentTrackRelation, assertLevelInScope } from '../common/
 import { resolveSchoolLevelFilter } from '../common/context/resolve-school-level';
 import { PublicVerificationService } from './services/public-verification.service';
 import { StudentCountVerifierService } from '../billing/services/student-count-verifier.service';
+// ⭐ PERF 2026-12 — compression serveur des photos (plainte « chargement > minutes ») :
+//    les photos étaient stockées en base64 PLEINE TAILLE dans photoUrl et
+//    StudentPhoto (original/hd/thumbnail identiques) → chaque liste d'élèves
+//    transportait des Mo de photos. Désormais : hd ≤ 1024px + vignette ≤ 256px.
+import { ImageOptimizationService } from '../media/image-optimization.service';
 // ⭐ 1.0.17 — liste officielle partagée (mêmes statuts que les exports
 //    EducMaster / PDF et l'onglet « Liste des Élèves »)
 import {
@@ -30,6 +35,7 @@ export class StudentsPrismaService {
     private readonly matriculeService: MatriculeService,
     private readonly publicVerificationService: PublicVerificationService,
     private readonly studentCountVerifier: StudentCountVerifierService,
+    private readonly imageOptimization: ImageOptimizationService,
   ) {}
 
   /**
@@ -909,8 +915,18 @@ export class StudentsPrismaService {
    * Upload photo d'élève depuis un data URL (base64) — pattern identique au RH (staff).
    *
    * Le frontend compresse l'image côté navigateur (compressImageFileToDataUrl)
-   * et envoie le résultat comme JSON string. On stocke directement le data URL
-   * dans StudentPhoto (originalUrl, hdUrl, thumbnailUrl).
+   * et envoie le résultat comme JSON string.
+   *
+   * ⭐ PERF 2026-12 — COMPRESSION SERVEUR OBLIGATOIRE (plainte « chargement >
+   *    minutes ») : certains chemins d'upload contournent la compression
+   *    client (anciens clients, imports, API directe) → une photo de 2,1 Mo
+   *    partait dans CHAQUE réponse de liste et CHAQUE pull de sync. Désormais
+   *    le serveur garantit :
+   *      - originalUrl / hdUrl : redimensionnées ≤ 1024px (qualité 80) ;
+   *      - thumbnailUrl : ≤ 256px (qualité 72) — c'est CETTE vignette qui est
+   *        copiée dans Student.photoUrl et donc servie par les listes et la
+   *        sync (~10-20 Ko au lieu de plusieurs Mo).
+   *    La fiche détaillée qui veut la haute résolution lit StudentPhoto.hdUrl.
    */
   async uploadStudentPhotoDataUrl(
     studentId: string,
@@ -944,10 +960,20 @@ export class StudentsPrismaService {
       throw new BadRequestException('Image trop volumineuse (max 5 Mo décodés).');
     }
 
-    // Stocker le data URL directement (même pattern que StaffPhoto)
-    const originalUrl = trimmed;
-    const hdUrl = trimmed;
-    const thumbnailUrl = trimmed;
+    // ⭐ PERF 2026-12 — compression serveur (voir docstring) :
+    //    hd ≤ 1024px / vignette ≤ 256px. Fail-open : en cas d'erreur sharp,
+    //    resizeDataUrl renvoie l'original — l'upload ne casse jamais.
+    const originalUrl = await this.imageOptimization.resizeDataUrl(trimmed, {
+      maxEdge: 1024,
+      quality: 80,
+      maxBytes: 150 * 1024,
+    });
+    const hdUrl = originalUrl;
+    const thumbnailUrl = await this.imageOptimization.resizeDataUrl(trimmed, {
+      maxEdge: 256,
+      quality: 72,
+      maxBytes: 40 * 1024,
+    });
 
     // Upsert photo (one per student)
     const photo = await this.prisma.studentPhoto.upsert({

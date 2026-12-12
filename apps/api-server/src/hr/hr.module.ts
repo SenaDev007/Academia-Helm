@@ -71,10 +71,14 @@ import { BillingModule } from '../billing/billing.module';
 import { ContractSettingsService } from './services/contract-settings.service';
 import { InternshipsService } from './internships.service';
 import { InternshipsController } from './internships.controller';
+// ⭐ PERF 2026-12 — compression serveur des photos du personnel (upload-photo)
+import { ImageOptimizationService } from '../media/image-optimization.service';
 
 @Module({
   imports: [PrismaModule, OrionModule, CommunicationModule, TaxesModule, BillingModule],
   providers: [
+    // ⭐ PERF 2026-12 — compression serveur des photos du personnel
+    ImageOptimizationService,
     StaffPrismaService,
     StaffMatriculeService,
     // StorageService fourni par CommonModule (singleton global)

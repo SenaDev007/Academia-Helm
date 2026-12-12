@@ -21,6 +21,10 @@ import { StorageService } from '../common/services/storage.service';
 import { StaffCredentialService } from './services/staff-credential.service';
 import { prismaCreateDefaults, prismaUpdateDefaults, prismaCreateNoUpdatedAt } from '../common/utils/prisma-helpers';
 import { BatchAssignLevelDto } from './dto/index';
+// ⭐ PERF 2026-12 — compression serveur des photos du personnel (plainte
+//    « chargement > minutes ») : StaffPhoto original/hd/thumbnail valaient la
+//    photo PLEINE TAILLE (382 Ko pour 13 lignes en prod) → liste RH lourde.
+import { ImageOptimizationService } from '../media/image-optimization.service';
 import { deriveDocumentPaieType, isValidStatutContractuel, STATUT_CONTRACTUEL_LABELS } from './services/employment-contract-templates';
 
 // Mapping catégorie UI → roleType Prisma
@@ -72,6 +76,7 @@ export class StaffPrismaService {
     private readonly matriculeService: StaffMatriculeService,
     private readonly storageService: StorageService,
     private readonly credentialService: StaffCredentialService,
+    private readonly imageOptimization: ImageOptimizationService,
   ) {}
 
   /**
@@ -1255,10 +1260,21 @@ export class StaffPrismaService {
       throw new BadRequestException('Image trop volumineuse (max 5 Mo décodés).');
     }
 
-    // Stocker le data URL directement (même pattern que logoUrl dans tenant_identity_profile)
-    const originalUrl = trimmed;
-    const hdUrl = trimmed;
-    const thumbnailUrl = trimmed;
+    // ⭐ PERF 2026-12 — compression serveur : hd ≤ 1024px / vignette ≤ 256px
+    //    (avant : les 3 colonnes contenaient la MÊME photo pleine taille — la
+    //    liste RH servait ~70-400 Ko par ligne). La liste ne lit que
+    //    thumbnailUrl → ~10-20 Ko par ligne après compression.
+    const originalUrl = await this.imageOptimization.resizeDataUrl(trimmed, {
+      maxEdge: 1024,
+      quality: 80,
+      maxBytes: 150 * 1024,
+    });
+    const hdUrl = originalUrl;
+    const thumbnailUrl = await this.imageOptimization.resizeDataUrl(trimmed, {
+      maxEdge: 256,
+      quality: 72,
+      maxBytes: 40 * 1024,
+    });
 
     // Upsert photo (one per staff) — StaffPhoto n'a pas de champ updatedAt
     const photo = await this.prisma.staffPhoto.upsert({

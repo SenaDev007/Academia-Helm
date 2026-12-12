@@ -63,6 +63,8 @@ import { StorageService } from '../common/services/storage.service';
 import { CommunicationModule } from '../communication/communication.module';
 // ⭐ 2026-11-27 — DocumentSealsService (signature + cachet directeur cartes)
 import { SettingsModule } from '../settings/settings.module';
+// ⭐ PERF 2026-12 — compression serveur des photos (voir students-prisma.service)
+import { ImageOptimizationService } from '../media/image-optimization.service';
 
 @Module({
   imports: [
@@ -115,6 +117,8 @@ import { SettingsModule } from '../settings/settings.module';
     BulkSetupController,
   ],
   providers: [
+    // ⭐ PERF 2026-12 — compression serveur des photos élèves (upload-photo)
+    ImageOptimizationService,
     StudentsService,
     StudentsRepository,
     StudentsPrismaService,

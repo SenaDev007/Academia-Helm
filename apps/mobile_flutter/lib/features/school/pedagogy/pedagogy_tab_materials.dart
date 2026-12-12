@@ -285,135 +285,135 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
             icon: Icons.inventory_2_outlined,
           )
         else
-          ...list.map((PedaMaterialFull m) => _materialCard(context, m)),
+          // ⭐ 2026-12-12 — VRAI TABLEAU (retour direction : « Matériel
+          //    pédagogique : que les choses s'affichent exactement comme dans
+          //    la version web, bien branchées ») — colonnes : Matériel |
+          //    Catégorie | Niveau | Stock | Dispo. | Statut | Actions.
+          PedaTable(
+            headers: const <String>[
+              'Matériel', 'Catégorie', 'Niveau', 'Stock', 'Dispo.', 'Statut', 'Actions',
+            ],
+            widths: const <int>[4, 2, 2, 1, 1, 2, 3],
+            minTableWidth: 760,
+            rows: <List<Widget>>[
+              for (final PedaMaterialFull m in list)
+                _materialRowCells(context, m),
+            ],
+          ),
       ],
     );
   }
 
-  Widget _materialCard(BuildContext context, PedaMaterialFull m) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: HelmPalette.borderLight),
-      ),
-      child: Column(
+  List<Widget> _materialRowCells(BuildContext context, PedaMaterialFull m) {
+    return <Widget>[
+      // ── Matériel (nom + code) ──
+      Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Row(
             children: <Widget>[
               Container(
-                width: 34,
-                height: 34,
+                width: 28,
+                height: 28,
                 decoration: BoxDecoration(
                   color: const Color(0xFFEFF6FF),
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(8),
                 ),
                 child: const Icon(Icons.inventory_2_outlined,
-                    size: 16, color: HelmPalette.navy700),
+                    size: 14, color: HelmPalette.navy700),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      m.name ?? 'Matériel',
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w900,
-                          color: HelmPalette.graphite900),
-                    ),
-                    if (m.description != null && m.description!.isNotEmpty)
-                      Text(
-                        m.description!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 9.5, color: HelmPalette.graphite500),
-                      ),
-                  ],
-                ),
-              ),
-              PedaStatusBadge(
-                label: kPedaMaterialCategoryLabels[m.category] ?? m.category,
-                bg: const Color(0xFFF5F3FF),
-                fg: const Color(0xFF6D28D9),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 4,
-            children: <Widget>[
-              if (m.code != null)
-                PedaStatusBadge(
-                  label: m.code!,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: const Color(0xFF475569),
-                ),
-              if (m.schoolLevelName != null)
-                PedaStatusBadge(
-                  label: m.schoolLevelName!,
-                  bg: const Color(0xFFEFF6FF),
-                  fg: HelmPalette.navy700,
-                ),
-              if (m.subjectName != null)
-                PedaStatusBadge(
-                  label: m.subjectName!,
-                  bg: const Color(0xFFECFDF5),
-                  fg: const Color(0xFF047857),
-                ),
-              PedaStatusBadge(
-                label: m.isActive ? 'Actif ✓' : 'Inactif ✕',
-                bg: m.isActive ? const Color(0xFFDCFCE7) : const Color(0xFFFFE4E6),
-                fg: m.isActive ? const Color(0xFF166534) : const Color(0xFF9F1239),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: <Widget>[
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Stock total : ${m.stockTotal.toStringAsFixed(0)} · Dispo. : '
-                  '${m.stockAvailable.toStringAsFixed(0)}',
+                  m.name ?? 'Matériel',
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: 2,
                   style: const TextStyle(
-                      fontSize: 11,
+                      fontSize: 11.5,
                       fontWeight: FontWeight.w800,
-                      color: Color(0xFF047857)),
+                      color: HelmPalette.graphite900),
                 ),
               ),
-              PedaIconBtn(
-                icon: Icons.arrow_upward_rounded,
-                tooltip: 'Ajouter du stock',
-                color: HelmPalette.navy700,
-                bg: const Color(0xFFEFF6FF),
-                onPressed: () => _addStockModal(context, m),
-              ),
-              const SizedBox(width: 6),
-              PedaIconBtn(
-                icon: Icons.edit_outlined,
-                tooltip: 'Modifier',
-                onPressed: () => _materialModal(context, m),
-              ),
-              const SizedBox(width: 6),
-              PedaIconBtn(
-                icon: Icons.delete_outline_rounded,
-                tooltip: 'Supprimer',
-                color: const Color(0xFFE11D48),
-                bg: const Color(0xFFFFF1F2),
-                onPressed: () => _deleteMaterial(context, m),
-              ),
             ],
+          ),
+          if (m.code != null) ...<Widget>[
+            const SizedBox(height: 3),
+            Text(
+              m.code!,
+              style: const TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.4,
+                  color: HelmPalette.graphite500),
+            ),
+          ],
+        ],
+      ),
+      // ── Catégorie ──
+      PedaStatusBadge(
+        label: kPedaMaterialCategoryLabels[m.category] ?? m.category ?? '—',
+        bg: const Color(0xFFF5F3FF),
+        fg: const Color(0xFF6D28D9),
+      ),
+      // ── Niveau ──
+      pedaCellText(m.schoolLevelName ?? '—',
+          bold: false, color: HelmPalette.graphite700, size: 10.5),
+      // ── Stock total ──
+      Align(
+        alignment: Alignment.center,
+        child: Text(
+          m.stockTotal.toStringAsFixed(0),
+          style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: HelmPalette.graphite900),
+        ),
+      ),
+      // ── Disponible ──
+      Align(
+        alignment: Alignment.center,
+        child: Text(
+          m.stockAvailable.toStringAsFixed(0),
+          style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFF047857)),
+        ),
+      ),
+      // ── Statut ──
+      PedaStatusBadge(
+        label: m.isActive ? 'Actif ✓' : 'Inactif ✕',
+        bg: m.isActive ? const Color(0xFFDCFCE7) : const Color(0xFFFFE4E6),
+        fg: m.isActive ? const Color(0xFF166534) : const Color(0xFF9F1239),
+      ),
+      // ── Actions ──
+      Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaIconBtn(
+            icon: Icons.arrow_upward_rounded,
+            tooltip: 'Ajouter du stock',
+            color: HelmPalette.navy700,
+            bg: const Color(0xFFEFF6FF),
+            onPressed: () => _addStockModal(context, m),
+          ),
+          const SizedBox(width: 4),
+          PedaIconBtn(
+            icon: Icons.edit_outlined,
+            tooltip: 'Modifier',
+            onPressed: () => _materialModal(context, m),
+          ),
+          const SizedBox(width: 4),
+          PedaIconBtn(
+            icon: Icons.delete_outline_rounded,
+            tooltip: 'Supprimer',
+            color: const Color(0xFFE11D48),
+            bg: const Color(0xFFFFF1F2),
+            onPressed: () => _deleteMaterial(context, m),
           ),
         ],
       ),
-    );
+    ];
   }
 
   /// Modal « Nouveau matériel pédagogique » / « Modifier le matériel ».

@@ -114,9 +114,13 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                     delay: const Duration(milliseconds: 300),
                     child: Text(
                       'Plateforme de pilotage éducatif',
+                      // ⭐ 2026-12-12 — TEXTE BIEN VISIBLE (retour direction :
+                      //    « le texte semble être transparent ») — blanc quasi
+                      //    plein + graisse renforcée, plus d'alpha 0.65.
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.65),
+                        color: Colors.white.withValues(alpha: 0.95),
                         fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
                         letterSpacing: 0.4,
                       ),
                     ),
@@ -143,9 +147,13 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
               child: Center(
                 child: Text(
                   'Portail officiel sécurisé',
+                  // ⭐ 2026-12-12 — PIED DE PAGE LISIBLE (retour direction) :
+                  //    alpha 0.35 → 0.95 + w700 — le texte est désormais
+                  //    nettement ressorti sur le fond navy.
                   style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.35),
+                    color: Colors.white.withValues(alpha: 0.95),
                     fontSize: 11,
+                    fontWeight: FontWeight.w700,
                     letterSpacing: 0.5,
                   ),
                 ),

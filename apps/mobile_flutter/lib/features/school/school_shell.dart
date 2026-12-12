@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -271,7 +272,8 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
     final String role = auth.user?.role ?? '';
     final List<SchoolModule> modules = modulesForRole(role);
     final Color accent = portalAccentForRole(role);
-    final String? logoUrl = ref.watch(tenantBrandingProvider)?.logoUrl;
+    final TenantBranding? branding = ref.watch(tenantBrandingProvider);
+    final String? logoUrl = branding?.logoUrl;
     // ⭐ Année scolaire — chip d'en-tête alimentée par le CONTEXTE GLOBAL
     //    (année active résolue), repli sur l'année enrichie du tenant.
     final AcademicYearState yearState = ref.watch(academicYearProvider);
@@ -309,7 +311,20 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
                     icon: const Icon(Icons.menu, size: 22),
                     color: HelmPalette.navy900,
                   ),
-                  SchoolLogoAvatar(logoUrl: logoUrl, size: 36, radius: 10),
+                  // ⭐ 2026-12-12 — HEADER (retour direction) : l'icône de
+                  //    l'APPLICATION (écusson Academia Helm) ET le logo de
+                  //    l'ÉCOLE s'affichent côte à côte. Le logo école est
+                  //    résolu via /tenants/:id/logo (tenantId passé) — plus
+                  //    d'icône générique quand la liste publique n'a pas de
+                  //    logoUrl.
+                  const HelmLogo(size: 30),
+                  const SizedBox(width: 8),
+                  SchoolLogoAvatar(
+                    logoUrl: logoUrl,
+                    tenantId: tenant?.id ?? branding?.slug,
+                    size: 36,
+                    radius: 10,
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
@@ -319,8 +334,7 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
                         Text(
                           tenant?.name.isNotEmpty == true
                               ? tenant!.name
-                              : (ref.watch(tenantBrandingProvider)?.name ??
-                                  'Academia Helm'),
+                              : (branding?.name ?? 'Academia Helm'),
                           style: const TextStyle(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w800,
@@ -331,9 +345,17 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
                           overflow: TextOverflow.ellipsis,
                         ),
                         const SizedBox(height: 2),
-                        Row(
+                        // ⭐ 2026-12-12 — ANTI-CHEVAUCHEMENT (retour promoteur :
+                        //    « des chevauchements de sections et de cartes ») :
+                        //    la ligne de métadonnées de l'en-tête (année +
+                        //    badges de niveau + rôle) déborde sur les petits
+                        //    écrans → Wrap horizontale, jamais de collision.
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 6,
+                          runSpacing: 3,
                           children: <Widget>[
-                            if (year != null && year.isNotEmpty) ...<Widget>[
+                            if (year != null && year.isNotEmpty)
                               // ⭐ CHIP ANNÉE SCOLAIRE INTERACTIVE — miroir du
                               //    sélecteur d'année d'en-tête web
                               //    (AcademicYearSelector) : tap → feuille de
@@ -369,13 +391,10 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 6),
-                            ],
                             // ⭐ BADGE DE NIVEAU DU PÉRIMÈTRE (exigence promoteur)
                             //    — « Niveau maternel et primaire », « Niveau
                             //    secondaire »… masqué pour un compte transverse.
                             ..._scopeBadges(ref.watch(userScopeProvider), role),
-                            const SizedBox(width: 6),
                             Text(
                               roleDisplayLabel(role),
                               style: TextStyle(
@@ -392,28 +411,17 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
                     iconColor: HelmPalette.graphite700,
                   ),
                   const SizedBox(width: 6),
+                  // ⭐ 2026-12-12 — AVATAR UTILISATEUR (parité web) : la PHOTO
+                  //    réelle (users.avatarUrl) s'affiche quand l'utilisateur
+                  //    en a déposé une ; sinon repli sur les initiales.
                   GestureDetector(
-                    onTap: () => _scaffoldKey.currentState?.openDrawer(),
+                    onTap: () => showProfileSheet(context),
                     child: Padding(
                       padding: const EdgeInsets.only(right: 12),
-                      child: Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: LinearGradient(
-                            colors: <Color>[accent, accent.withValues(alpha: 0.75)],
-                          ),
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          auth.user?.initials ?? 'AH',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
+                      child: _UserAvatar(
+                        photoUrl: auth.user?.avatarUrl,
+                        initials: auth.user?.initials ?? 'AH',
+                        accent: accent,
                       ),
                     ),
                   ),
@@ -594,8 +602,107 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
     }
   }
 
+  /// ⭐ 2026-12-12 — TIRET GROUPÉ (parité web PilotageSidebar) :
+  ///   • en-tête = logo de l'ÉCOLE (plus le logo Academia Helm) ;
+  ///   • « Modules principaux » puis « Modules supplémentaires » (Cantine,
+  ///     Academia Shop) dans DEUX sections séparées avec titres ;
+  ///   • en bas, à part : Page d'accueil · Mon profil · Paramètres ·
+  ///     Donner mon avis · Se déconnecter — comme la sidebar web.
   Widget _buildDrawer(
       List<SchoolModule> modules, String role, Color accent, String? logoUrl) {
+    final AuthState auth = ref.read(authControllerProvider);
+    final TenantModel? tenant = auth.tenant;
+    final TenantBranding? branding = ref.watch(tenantBrandingProvider);
+    final String schoolName = tenant?.name.isNotEmpty == true
+        ? tenant!.name
+        : (branding?.name ?? 'Academia Helm');
+    // Paramètres = entrée dédiée du bloc bas (comme le web), exclue des groupes.
+    final int settingsIndex =
+        modules.indexWhere((SchoolModule m) => m.route.endsWith('/settings'));
+    final List<(int, SchoolModule)> mainEntries = <(int, SchoolModule)>[];
+    final List<(int, SchoolModule)> supplEntries = <(int, SchoolModule)>[];
+    for (int i = 0; i < modules.length; i++) {
+      final SchoolModule m = modules[i];
+      if (i == settingsIndex) continue;
+      (m.isSupplementary ? supplEntries : mainEntries).add((i, m));
+    }
+
+    Widget drawerItem((int, SchoolModule) entry) {
+      final (int i, SchoolModule m) = entry;
+      final bool active = i == _index;
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Material(
+          color: active
+              ? accent.withValues(alpha: 0.10)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () {
+              setState(() => _index = i);
+              Navigator.of(context).pop();
+            },
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border(
+                  left: BorderSide(
+                    color: active ? accent : Colors.transparent,
+                    width: 3,
+                  ),
+                ),
+              ),
+              padding: const EdgeInsets.symmetric(
+                  horizontal: 12, vertical: 11),
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    m.icon,
+                    size: 19,
+                    color: active ? accent : HelmPalette.graphite500,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      m.label,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: active
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: active
+                            ? HelmPalette.navy900
+                            : HelmPalette.graphite700,
+                      ),
+                    ),
+                  ),
+                  if (i != _index)
+                    const Icon(Icons.chevron_right,
+                        size: 15, color: HelmPalette.borderInput),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget sectionTitle(String label) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 16, 4),
+        child: Text(
+          label.toUpperCase(),
+          style: const TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1.1,
+            color: HelmPalette.graphite500,
+          ),
+        ),
+      );
+    }
+
     return Drawer(
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
@@ -604,6 +711,8 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
       child: SafeArea(
         child: Column(
           children: <Widget>[
+            // ── En-tête : LOGO DE L'ÉCOLE (retour direction — plus le logo
+            //    Academia Family/Helm) + nom de l'école + rôle ──
             Container(
               width: double.infinity,
               padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
@@ -616,12 +725,28 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  const HelmLogo(size: 40),
+                  Container(
+                    width: 52,
+                    height: 52,
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(13),
+                      border: Border.all(
+                        color: HelmPalette.goldSite.withValues(alpha: 0.55),
+                        width: 1.4,
+                      ),
+                    ),
+                    child: SchoolLogoAvatar(
+                      logoUrl: logoUrl,
+                      tenantId: tenant?.id ?? branding?.slug,
+                      size: 44,
+                      radius: 9,
+                    ),
+                  ),
                   const SizedBox(height: 12),
                   Text(
-                    ref.watch(tenantBrandingProvider)?.name ??
-                        ref.read(authControllerProvider).tenant?.name ??
-                        'Academia Helm',
+                    schoolName,
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 15,
@@ -652,78 +777,25 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
               ),
             ),
             Expanded(
-              child: ListView.builder(
+              child: ListView(
                 padding: const EdgeInsets.symmetric(vertical: 8),
-                itemCount: modules.length,
-                itemBuilder: (BuildContext context, int i) {
-                  final SchoolModule m = modules[i];
-                  final bool active = i == _index;
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Material(
-                      color: active
-                          ? accent.withValues(alpha: 0.10)
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(12),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () {
-                          setState(() => _index = i);
-                          Navigator.of(context).pop();
-                        },
-                        child: Container(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border(
-                              left: BorderSide(
-                                color: active ? accent : Colors.transparent,
-                                width: 3,
-                              ),
-                            ),
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 11),
-                          child: Row(
-                            children: <Widget>[
-                              Icon(
-                                m.icon,
-                                size: 19,
-                                color: active
-                                    ? accent
-                                    : HelmPalette.graphite500,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  m.label,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: active
-                                        ? FontWeight.w700
-                                        : FontWeight.w500,
-                                    color: active
-                                        ? HelmPalette.navy900
-                                        : HelmPalette.graphite700,
-                                  ),
-                                ),
-                              ),
-                              if (i != _index)
-                                const Icon(Icons.chevron_right,
-                                    size: 15, color: HelmPalette.borderInput),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                },
+                children: <Widget>[
+                  // ── Section 1 — Modules principaux ──
+                  sectionTitle('Modules principaux'),
+                  ...mainEntries.map(drawerItem),
+                  // ── Section 2 — Modules supplémentaires ──
+                  if (supplEntries.isNotEmpty) ...<Widget>[
+                    sectionTitle('Modules supplémentaires'),
+                    ...supplEntries.map(drawerItem),
+                  ],
+                ],
               ),
             ),
             const Divider(height: 1),
-            // ⭐ 2026-12-12 — PAGE D'ACCUEIL (retour direction) : depuis
-            //    l'application, l'utilisateur peut toujours revenir à la
-            //    vitrine d'accueil puis REVENIR dans son espace (session
-            //    conservée — le routeur laisse /home accessible connecté).
+            // ── Bloc bas — À PART (comme la sidebar web) ──
+            // ⭐ 2026-12-12 — PAGE D'ACCUEIL : depuis l'application,
+            //    l'utilisateur peut toujours revenir à la vitrine d'accueil
+            //    puis REVENIR dans son espace (session conservée).
             ListTile(
               leading: const Icon(Icons.home_outlined, size: 20),
               iconColor: HelmPalette.graphite700,
@@ -744,6 +816,49 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
                 showProfileSheet(context);
               },
             ),
+            if (settingsIndex >= 0)
+              ListTile(
+                leading: Icon(
+                  modules[settingsIndex].icon,
+                  size: 20,
+                  color: _index == settingsIndex
+                      ? HelmPalette.goldSite
+                      : HelmPalette.graphite700,
+                ),
+                title: Text(
+                  'Paramètres',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight:
+                        _index == settingsIndex ? FontWeight.w800 : FontWeight.w600,
+                    color: _index == settingsIndex
+                        ? HelmPalette.navy900
+                        : HelmPalette.graphite700,
+                  ),
+                ),
+                onTap: () {
+                  setState(() => _index = settingsIndex);
+                  Navigator.of(context).pop();
+                },
+              ),
+            // ⭐ 2026-12-12 — DONNER MON AVIS (parité web InAppReviewModal) :
+            //    en tout dernier avant la déconnexion, style or.
+            ListTile(
+              leading: const Icon(Icons.star_rounded, size: 20),
+              iconColor: HelmPalette.goldText,
+              title: const Text('Donner mon avis',
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: HelmPalette.goldText)),
+              subtitle: const Text('Partagez votre expérience',
+                  style: TextStyle(
+                      fontSize: 10, color: HelmPalette.goldText)),
+              onTap: () {
+                Navigator.of(context).pop();
+                _showReviewDialog(context);
+              },
+            ),
             ListTile(
               leading: const Icon(Icons.logout, size: 20),
               iconColor: HelmPalette.crimson500,
@@ -759,4 +874,236 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
       ),
     );
   }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // « Donner mon avis » — parité web InAppReviewModal
+  // POST /api/public/reviews {authorName, authorRole, schoolName, city,
+  // rating, comment, tenantId} → auto-approuvé, visible sur la landing.
+  // ═════════════════════════════════════════════════════════════════════════
+
+  void _snack(BuildContext context, String message, {bool error = false}) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message,
+            style: const TextStyle(fontSize: 12.5)),
+        backgroundColor: error
+            ? HelmPalette.crimson600
+            : HelmPalette.emeraldDeep,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10)),
+      ),
+    );
+  }
+
+  Future<void> _showReviewDialog(BuildContext context) async {
+    final AuthState auth = ref.read(authControllerProvider);
+    final TenantModel? tenant = ref.read(authControllerProvider).tenant;
+    final TenantBranding? branding = ref.read(tenantBrandingProvider);
+    final TextEditingController commentCtrl = TextEditingController();
+    int rating = 5;
+    bool sending = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext ctx, void Function(void Function()) setD) =>
+            AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            children: <Widget>[
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: HelmPalette.gold500.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.star_rounded,
+                    size: 20, color: HelmPalette.goldText),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text('Donner mon avis',
+                    style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.navy900)),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 340,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Text('Votre note',
+                    style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.graphite700)),
+                const SizedBox(height: 6),
+                Row(
+                  children: <Widget>[
+                    for (int i = 1; i <= 5; i++)
+                      InkWell(
+                        onTap: () => setD(() => rating = i),
+                        child: Icon(
+                          i <= rating
+                              ? Icons.star_rounded
+                              : Icons.star_outline_rounded,
+                          size: 30,
+                          color: HelmPalette.goldSite,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: commentCtrl,
+                  maxLines: 4,
+                  decoration: InputDecoration(
+                    hintText:
+                        'Partagez votre expérience avec Academia Helm…',
+                    hintStyle: const TextStyle(
+                        fontSize: 11.5, color: HelmPalette.borderInput),
+                    filled: true,
+                    fillColor: Colors.white,
+                    contentPadding: const EdgeInsets.all(12),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide:
+                          BorderSide(color: HelmPalette.borderLight),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide:
+                          BorderSide(color: HelmPalette.borderLight),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Avis soumis au nom de ${auth.user?.fullName ?? '—'}'
+                  '${branding?.name != null ? ' — ${branding!.name}' : ''}.',
+                  style: const TextStyle(
+                      fontSize: 10, color: HelmPalette.graphite500),
+                ),
+              ],
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Annuler'),
+            ),
+            TextButton(
+              onPressed: sending
+                  ? null
+                  : () async {
+                      if (commentCtrl.text.trim().isEmpty) return;
+                      setD(() => sending = true);
+                      try {
+                        final Dio dio =
+                            ref.read(apiClientProvider).dio;
+                        await dio.post<dynamic>('/public/reviews',
+                            data: <String, dynamic>{
+                              'authorName': auth.user?.fullName ?? 'Utilisateur',
+                              'authorRole': roleDisplayLabel(
+                                  auth.user?.role ?? ''),
+                              'schoolName':
+                                  branding?.name ?? tenant?.name ?? 'École',
+                              if ((branding?.city ?? '').isNotEmpty)
+                                'city': branding!.city,
+                              'rating': rating,
+                              'comment': commentCtrl.text.trim(),
+                              if (tenant?.id?.isNotEmpty ?? false)
+                                'tenantId': tenant!.id,
+                            });
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                        _snack(context,
+                            'Merci ! Votre avis a été soumis et sera publié après validation.');
+                      } catch (_) {
+                        if (ctx.mounted) {
+                          Navigator.of(ctx).pop();
+                        }
+                        _snack(context,
+                            'Impossible de soumettre l\u2019avis — réessayez plus tard.',
+                            error: true);
+                      }
+                    },
+              child: const Text('Soumettre',
+                  style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: HelmPalette.navy700)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// ⭐ 2026-12-12 — AVATAR UTILISATEUR (parité web) : affiche la PHOTO de
+/// profil (users.avatarUrl) quand elle existe, sinon les initiales sur la
+/// couleur d'accent du portail. Utilisé dans l'en-tête de la coque école.
+class _UserAvatar extends StatelessWidget {
+  const _UserAvatar({
+    required this.photoUrl,
+    required this.initials,
+    required this.accent,
+  });
+
+  final String? photoUrl;
+  final String initials;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final String? url = (photoUrl != null && photoUrl!.isNotEmpty)
+        ? photoUrl
+        : null;
+    if (url != null) {
+      return ClipOval(
+        child: Container(
+          width: 34,
+          height: 34,
+          color: accent.withValues(alpha: 0.15),
+          child: Image.network(
+            url,
+            width: 34,
+            height: 34,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => _initials(),
+            loadingBuilder: (BuildContext c, Widget child, ImageChunkEvent? p) =>
+                p == null ? child : _initials(),
+          ),
+        ),
+      );
+    }
+    return _initials();
+  }
+
+  Widget _initials() => Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: LinearGradient(
+            colors: <Color>[accent, accent.withValues(alpha: 0.75)],
+          ),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          initials,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      );
 }

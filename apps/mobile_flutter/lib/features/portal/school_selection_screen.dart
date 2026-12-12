@@ -489,7 +489,9 @@ class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 12, vertical: 8),
                               decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.8),
+                                // ⭐ 2026-12-12 — fond blanc SOLIDE (retour
+                                //    direction : plus d'alpha 0.8).
+                                color: Colors.white,
                                 borderRadius: BorderRadius.circular(10),
                                 border: Border.all(
                                   color: HelmPalette.navySite
@@ -504,9 +506,12 @@ class _SchoolSelectionScreenState extends ConsumerState<SchoolSelectionScreen> {
                                   SizedBox(width: 7),
                                   Text(
                                     'Portail officiel sécurisé Academia Helm',
+                                    // ⭐ 2026-12-12 — TEXTE BIEN VISIBLE : plein
+                                    //    graphite700 + w700 (retour direction).
                                     style: TextStyle(
                                       fontSize: 11,
-                                      color: HelmPalette.graphite500,
+                                      fontWeight: FontWeight.w700,
+                                      color: HelmPalette.graphite700,
                                     ),
                                   ),
                                 ],

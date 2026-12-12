@@ -1,7 +1,7 @@
 name: academia_helm
 description: "Academia Helm — Application mobile native Flutter (réplique du portail web, multi-tenant)."
 publish_to: "none"
-version: 1.0.43+51
+version: 1.0.44+52
 
 environment:
   # pdf 3.13.x exige Dart ≥ 3.12 (chaîne image 4.13 / archive 4.7).

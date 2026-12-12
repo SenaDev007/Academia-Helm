@@ -309,9 +309,13 @@ class _PortalEntryState extends ConsumerState<PortalEntry> {
                                   SizedBox(width: 7),
                                   Text(
                                     'Portail officiel sécurisé Academia Helm',
+                                    // ⭐ 2026-12-12 — TEXTE BIEN VISIBLE (retour
+                                    //    direction) : graphite700 plein + w700,
+                                    //    fond blanc SOLIDE (plus d'alpha).
                                     style: TextStyle(
                                       fontSize: 11,
-                                      color: HelmPalette.graphite500,
+                                      fontWeight: FontWeight.w700,
+                                      color: HelmPalette.graphite700,
                                     ),
                                   ),
                                 ],

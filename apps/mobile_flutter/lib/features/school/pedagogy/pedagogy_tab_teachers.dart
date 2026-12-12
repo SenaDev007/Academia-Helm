@@ -282,112 +282,120 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
   Widget _teacherGroup(
       BuildContext context, String label, List<PedaTeacherFull> list, Color color) {
     if (list.isEmpty) return const SizedBox.shrink();
+    // ⭐ 2026-12-12 — VRAI TABLEAU (retour direction : « je veux de vrais
+    //    tableaux dans tous les sous-onglets ») : la liste de puces est
+    //    remplacée par un tableau à colonnes — Enseignant | Matricule |
+    //    Niveau | Profil | Action — un tableau par groupe (même hiérarchie
+    //    que le web : Maternelle & Primaire / Secondaire / Non renseigné).
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: HelmPalette.borderLight),
-      ),
+      margin: const EdgeInsets.only(bottom: 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.08),
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(12)),
-            ),
-            child: Row(
-              children: <Widget>[
-                Container(
-                  width: 10,
-                  height: 10,
-                  decoration:
-                      BoxDecoration(color: color, shape: BoxShape.circle),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    label,
-                    style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w900,
-                        color: HelmPalette.graphite700),
-                  ),
-                ),
-                PedaStatusBadge(
-                  label: '${list.length}',
-                  bg: Colors.white,
-                  fg: color,
-                ),
-              ],
-            ),
-          ),
-          ...list.map((PedaTeacherFull t) {
-            final bool sel = t.id == _selectedId;
-            return InkWell(
-              onTap: () => setState(() => _selectedId = t.id),
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                decoration: BoxDecoration(
-                  border: Border(
-                      top: BorderSide(color: HelmPalette.borderLight),
-                      left: BorderSide(
-                          width: 3,
-                          color: sel ? HelmPalette.navy700 : Colors.transparent)),
-                  color: sel ? const Color(0xFFEFF6FF) : Colors.white,
-                ),
-                child: Row(
-                  children: <Widget>[
-                    Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEFF6FF),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        _initials(t),
-                        style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                            color: HelmPalette.navy700),
-                      ),
-                    ),
-                    const SizedBox(width: 9),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(
-                            t.fullName.isEmpty ? 'Enseignant' : t.fullName,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w800,
-                                color: HelmPalette.graphite900),
-                          ),
-                          if (t.matricule != null)
-                            Text(
-                              t.matricule!.toUpperCase(),
-                              style: const TextStyle(
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w700,
-                                  color: HelmPalette.graphite500,
-                                  letterSpacing: 0.5),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
+          Row(
+            children: <Widget>[
+              Container(
+                width: 10,
+                height: 10,
+                decoration:
+                    BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                      color: HelmPalette.graphite700),
                 ),
               ),
-            );
-          }),
+              PedaStatusBadge(
+                label: '${list.length}',
+                bg: color.withValues(alpha: 0.08),
+                fg: color,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          PedaTable(
+            headers: const <String>[
+              'Enseignant', 'Matricule', 'Niveau', 'Profil', 'Action',
+            ],
+            widths: const <int>[4, 2, 2, 2, 2],
+            minTableWidth: 620,
+            rows: <List<Widget>>[
+              for (final PedaTeacherFull t in list)
+                <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEFF6FF),
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          _initials(t),
+                          style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w900,
+                              color: HelmPalette.navy700),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          t.fullName.isEmpty ? 'Enseignant' : t.fullName,
+                          overflow: TextOverflow.ellipsis,
+                          maxLines: 2,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: t.id == _selectedId
+                                ? HelmPalette.navy700
+                                : HelmPalette.graphite900,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  pedaCellText((t.matricule ?? '—').toUpperCase(),
+                      bold: false, color: HelmPalette.graphite500, size: 10),
+                  pedaCellText(t.schoolLevelName ?? '—',
+                      bold: false, color: HelmPalette.graphite700, size: 10.5),
+                  t.profile != null
+                      ? const PedaStatusBadge(
+                          label: 'Initialisé',
+                          bg: Color(0xFFDCFCE7),
+                          fg: Color(0xFF166534),
+                        )
+                      : const PedaStatusBadge(
+                          label: 'À initialiser',
+                          bg: Color(0xFFFFF1F2),
+                          fg: Color(0xFF9F1239),
+                        ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: PedaButton(
+                      label: t.id == _selectedId ? 'Affiché' : 'Voir',
+                      small: true,
+                      bg: t.id == _selectedId
+                          ? HelmPalette.navySite
+                          : Colors.white,
+                      fg: t.id == _selectedId
+                          ? Colors.white
+                          : HelmPalette.navy700,
+                      onPressed: t.id == _selectedId
+                          ? null
+                          : () => setState(() => _selectedId = t.id),
+                    ),
+                  ),
+                ],
+            ],
+          ),
         ],
       ),
     );
@@ -954,18 +962,25 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
             icon: Icons.people_outline_rounded,
           )
         else
-          ...rows.map(((_WorkloadRow, int) r) => _workloadCard(context, r.$1, r.$2)),
+          // ⭐ 2026-12-12 — VRAI TABLEAU (retour direction) : la liste de
+          //    cartes devient un tableau à colonnes — Enseignant | Matières |
+          //    Charge | Capacité | Taux | Statut — mêmes données que le web.
+          PedaTable(
+            headers: const <String>[
+              'Enseignant', 'Matières', 'Charge', 'Capacité', 'Taux', 'Statut',
+            ],
+            widths: const <int>[4, 1, 2, 2, 2, 3],
+            minTableWidth: 640,
+            rows: <List<Widget>>[
+              for (final (_WorkloadRow, int) r in rows)
+                _workloadRowCells(r.$1, r.$2),
+            ],
+          ),
       ],
     );
   }
 
-  String _fmtMinutes(num minutes) {
-    final int h = (minutes / 60).floor();
-    final int m = minutes.toInt() % 60;
-    return m == 0 ? '${h}h' : '${h}h${m.toString().padLeft(2, '0')}';
-  }
-
-  Widget _workloadCard(BuildContext context, _WorkloadRow r, int courseCount) {
+  List<Widget> _workloadRowCells(_WorkloadRow r, int courseCount) {
     final Color statusBg = r.status == 'OPTIMAL'
         ? const Color(0xFFDCFCE7)
         : r.status == 'SURCHARGE'
@@ -976,117 +991,101 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
         : r.status == 'SURCHARGE'
             ? const Color(0xFF9F1239)
             : const Color(0xFF3730A3);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: HelmPalette.borderLight),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    final String statusLabel = r.status == 'OPTIMAL'
+        ? 'Optimal'
+        : r.status == 'SURCHARGE'
+            ? 'Surcharge'
+            : 'Sous-charge';
+    return <Widget>[
+      // ── Enseignant ──
+      Row(
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEFF6FF),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  _initials(r.t),
-                  style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w900,
-                      color: HelmPalette.navy700),
-                ),
-              ),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Flexible(
-                          child: Text(
-                            r.t.fullName.isEmpty ? 'Enseignant' : r.t.fullName,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                color: HelmPalette.graphite900),
-                          ),
-                        ),
-                        if (r.t.isSemainier) ...<Widget>[
-                          const SizedBox(width: 5),
-                          const PedaStatusBadge(
-                            label: '★ Titulaire',
-                            bg: Color(0xFFFEF3C7),
-                            fg: Color(0xFFB45309),
-                          ),
-                        ],
-                      ],
-                    ),
-                    Text(
-                      '${r.t.matricule ?? '—'} · ${r.t.schoolLevelName ?? 'Non défini'}',
-                      style: const TextStyle(
-                          fontSize: 9.5, color: HelmPalette.graphite500),
-                    ),
-                  ],
-                ),
-              ),
-              PedaStatusBadge(label: _statusLabel(r.status), bg: statusBg, fg: statusFg),
-            ],
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: const Color(0xFFEFF6FF),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              _initials(r.t),
+              style: const TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                  color: HelmPalette.navy700),
+            ),
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    value: (r.pct / 100).clamp(0.0, 1.0).toDouble(),
-                    minHeight: 8,
-                    backgroundColor: HelmPalette.mist,
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                        r.status == 'SURCHARGE'
-                            ? const Color(0xFFE11D48)
-                            : const Color(0xFF16A34A)),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Text(
-                '${_fmtMinutes(r.minutes)} / ${r.cap}h · ${r.pct}%',
-                style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w900,
-                    color: r.status == 'SURCHARGE'
-                        ? const Color(0xFF9F1239)
-                        : const Color(0xFF166534)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            courseCount == 0
-                ? 'Aucun cours affecté'
-                : '$courseCount cours affecté(s)',
-            style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w700,
-                color: courseCount == 0
-                    ? HelmPalette.graphite500
-                    : const Color(0xFFB45309)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              r.t.fullName.isEmpty ? 'Enseignant' : r.t.fullName,
+              overflow: TextOverflow.ellipsis,
+              maxLines: 2,
+              style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: HelmPalette.graphite900),
+            ),
           ),
         ],
       ),
-    );
+      // ── Matières affectées ──
+      Align(
+        alignment: Alignment.center,
+        child: Text(
+          '$courseCount',
+          style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: HelmPalette.graphite900),
+        ),
+      ),
+      // ── Charge ──
+      Align(
+        alignment: Alignment.center,
+        child: Text(
+          _fmtMinutes(r.minutes),
+          style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: HelmPalette.navy700),
+        ),
+      ),
+      // ── Capacité ──
+      Align(
+        alignment: Alignment.center,
+        child: Text(
+          _fmtMinutes(r.cap),
+          style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: HelmPalette.graphite700),
+        ),
+      ),
+      // ── Taux ──
+      Align(
+        alignment: Alignment.center,
+        child: Text(
+          '${r.pct}%',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+            color: r.status == 'SURCHARGE'
+                ? const Color(0xFF9F1239)
+                : HelmPalette.graphite900,
+          ),
+        ),
+      ),
+      // ── Statut ──
+      PedaStatusBadge(label: statusLabel, bg: statusBg, fg: statusFg),
+    ];
+  }
+
+  String _fmtMinutes(num minutes) {
+    final int h = (minutes / 60).floor();
+    final int m = minutes.toInt() % 60;
+    return m == 0 ? '${h}h' : '${h}h${m.toString().padLeft(2, '0')}';
   }
 
   String _statusLabel(String status) {

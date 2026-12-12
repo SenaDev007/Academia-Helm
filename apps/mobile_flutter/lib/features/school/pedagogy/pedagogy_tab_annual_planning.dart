@@ -597,8 +597,32 @@ class _PedagogyAnnualPlanningTabState
     if (yearId == null) return;
     setState(() => _busy = true);
     try {
+      // ⭐ 2026-12-12 — CORRECTION DU BUG « lorsqu'on initialise, rien ne
+      //    s'affiche » : le backend EXIGE schoolLevelId
+      //    (annual-plan.controller.ts : si absent → {error: '… required'}
+      //    avec HTTP 200 → aucun seed !). Le web envoie TOUJOURS un
+      //    schoolLevelId (page.tsx ligne 274). Le mobile passe désormais le
+      //    premier niveau du tenant (le service seedForTenant résout de
+      //    toute façon TOUS les niveaux du tenant via SELECT school_levels).
+      String? schoolLevelId;
+      try {
+        _api ??= PedagogyApi2(ref.read(apiClientProvider).dio);
+        final List<PedaSchoolLevel> levels = await _api!.schoolLevels();
+        schoolLevelId = levels.isNotEmpty ? levels.first.id : null;
+      } catch (_) {
+        schoolLevelId = null;
+      }
+      if (schoolLevelId == null || schoolLevelId.isEmpty) {
+        if (mounted) {
+          pedaToast(context,
+              'Niveaux scolaires introuvables — vérifiez Paramètres > Structure.',
+              error: true);
+        }
+        return;
+      }
       await _api!.seedAnnualPlans(<String, dynamic>{
         'academicYearId': yearId,
+        'schoolLevelId': schoolLevelId,
         'force': force,
       });
       if (mounted) {

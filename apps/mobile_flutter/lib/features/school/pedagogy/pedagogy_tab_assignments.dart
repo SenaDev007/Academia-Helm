@@ -107,16 +107,6 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
         .toList();
   }
 
-  /// Classes officielles regroupées (ordre du nom).
-  Map<String, List<PedaSection>> get _sectionsByClass {
-    final Map<String, List<PedaSection>> map = <String, List<PedaSection>>{};
-    for (final PedaSection s in _filteredSections) {
-      map.putIfAbsent(s.officialClassName ?? 'Sans classe', () => <PedaSection>[]).add(s);
-    }
-    final List<String> keys = map.keys.toList()..sort();
-    return {for (final String k in keys) k: map[k]!};
-  }
-
   bool get _isHomeroomMode {
     final PedaSection? s = _selected;
     if (s == null) return false;
@@ -128,6 +118,16 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
     if (_loading) {
       return const Column(children: <Widget>[PedaCenterLoader(message: 'Chargement des affectations...')]);
     }
+    // ⭐ 2026-12-12 — VRAI TABLEAU + DÉTAIL VISIBLE (retour direction :
+    //    « dans sous-onglet affectation par classe, on clique sur la classe,
+    //    on ne voit rien. Il y a une section verte en bas mais on ne la voit
+    //    pas, le scroll finit à ce niveau ») :
+    //   • la liste fixe de 330 dp avec son scroll interne PIÉGEANT est
+    //     remplacée par un VRAI TABLEAU (parité web AssignmentsWorkspace) :
+     //    Section | Classe officielle | Titulaire | Mode | Action « Gérer » ;
+    //   • le panneau de détail (bandeau vert « Section physique », carte
+    //     Titulaire, spécialistes) reste DIRECTEMENT SOUS le tableau, dans le
+    //     flux vertical de la page — toujours visible et accessible au scroll.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -162,39 +162,98 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
           ],
         ),
         const SizedBox(height: 10),
-        SizedBox(
-          height: 330,
-          child: _sections.isEmpty
-              ? const PedaEmptyState(
-                  message: 'Aucune section physique trouvée. Créez des sections '
-                      'dans Paramètres > Structure.',
-                  icon: Icons.layers_outlined,
-                )
-              : ListView(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  children: <Widget>[
-                    for (final MapEntry<String, List<PedaSection>> e
-                        in _sectionsByClass.entries) ...<Widget>[
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6, bottom: 4, left: 2),
-                        child: Text(
-                          e.key,
-                          style: const TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 0.6,
-                              color: HelmPalette.graphite500),
-                        ),
-                      ),
-                      ...e.value.map(_sectionBtn),
-                    ],
-                  ],
-                ),
-        ),
+        if (_sections.isEmpty)
+          const PedaEmptyState(
+            message: 'Aucune section physique trouvée. Créez des sections '
+                'dans Paramètres > Structure.',
+            icon: Icons.layers_outlined,
+          )
+        else
+          PedaTable(
+            headers: const <String>[
+              'Section', 'Classe officielle', 'Titulaire', 'Mode', 'Action',
+            ],
+            widths: const <int>[3, 3, 4, 4, 3],
+            minTableWidth: 640,
+            rows: <List<Widget>>[
+              for (final PedaSection s in _filteredSections)
+                _sectionRowCells(context, s),
+            ],
+          ),
         const SizedBox(height: 12),
         _detailPanel(context),
       ],
     );
+  }
+
+  /// Ligne du tableau des sections (5 colonnes, parité web).
+  List<Widget> _sectionRowCells(BuildContext context, PedaSection s) {
+    final bool sel = _selected?.id == s.id;
+    final PedaTeachAssign? tit = _titulaireOf(s);
+    final bool homeroom = _isHomeroomSection(s);
+    return <Widget>[
+      // ── Section ──
+      Row(
+        children: <Widget>[
+          Icon(
+            homeroom ? Icons.star_rounded : Icons.school_rounded,
+            size: 13,
+            color: homeroom ? const Color(0xFFB45309) : const Color(0xFF6D28D9),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              s.name ?? 'Section',
+              overflow: TextOverflow.ellipsis,
+              maxLines: 2,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: sel ? HelmPalette.navy700 : HelmPalette.graphite900,
+              ),
+            ),
+          ),
+        ],
+      ),
+      // ── Classe officielle ──
+      pedaCellText(s.officialClassName ?? '—',
+          bold: false, color: HelmPalette.graphite700),
+      // ── Titulaire ──
+      Text(
+        tit?.teacherName ?? (s.mainTeacherName ?? 'Non désigné'),
+        overflow: TextOverflow.ellipsis,
+        maxLines: 2,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: (tit?.teacherName ?? s.mainTeacherName) != null
+              ? const Color(0xFF166534)
+              : HelmPalette.graphite500,
+        ),
+      ),
+      // ── Mode ──
+      PedaStatusBadge(
+        label: homeroom ? '★ Titulaire' : '🎓 Spécialiste',
+        bg: homeroom ? const Color(0xFFFFFBEB) : const Color(0xFFF3E8FF),
+        fg: homeroom ? const Color(0xFFB45309) : const Color(0xFF6D28D9),
+      ),
+      // ── Action « Gérer » ──
+      Align(
+        alignment: Alignment.centerRight,
+        child: PedaButton(
+          label: sel ? 'Ouvert' : 'Gérer',
+          small: true,
+          bg: sel ? HelmPalette.navySite : Colors.white,
+          fg: sel ? Colors.white : HelmPalette.navy700,
+          onPressed: sel
+              ? null
+              : () {
+                  setState(() => _selected = s);
+                  _loadSectionLinks(s);
+                },
+        ),
+      ),
+    ];
   }
 
   bool get _isBilingual {
@@ -239,48 +298,6 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
               ),
             ),
         ],
-      ),
-    );
-  }
-
-  Widget _sectionBtn(PedaSection s) {
-    final bool sel = _selected?.id == s.id;
-    return InkWell(
-      onTap: () {
-        setState(() => _selected = s);
-        _loadSectionLinks(s);
-      },
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
-        decoration: BoxDecoration(
-          color: sel ? const Color(0xFFEFF6FF) : Colors.white,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-              color: sel ? HelmPalette.navy700 : HelmPalette.borderLight),
-        ),
-        child: Row(
-          children: <Widget>[
-            Icon(
-              _isHomeroomSection(s) ? Icons.star_rounded : Icons.school_rounded,
-              size: 14,
-              color: _isHomeroomSection(s)
-                  ? const Color(0xFFB45309)
-                  : const Color(0xFF6D28D9),
-            ),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Text(
-                s.name ?? 'Section',
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: HelmPalette.graphite900),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

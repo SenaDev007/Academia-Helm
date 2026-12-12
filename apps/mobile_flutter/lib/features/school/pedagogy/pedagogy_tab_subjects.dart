@@ -480,6 +480,12 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
 
   // ═════════════════════════════════════════════════════════════════════════
   // SOUS-ONGLET 2 — Affectation Classes
+  // ⭐ 2026-12-12 — VRAI TABLEAU (retour direction : « je veux de vrais
+  //    tableaux dans tous les sous-onglets, avec des colonnes exactement
+  //    comme au niveau de la version web ») — mêmes 5 colonnes que le web
+  //    (SubjectsWorkspace « Table Classes Assignments ») : Classe | Série |
+  //    Matières affectées | Volume Hebdo Total | Actions. Scroll horizontal
+  //    du tableau (PedaTable) + vertical de la page.
   // ═════════════════════════════════════════════════════════════════════════
   Widget _classesView(BuildContext context) {
     final List<PedaClassroom> classes = _filteredClasses;
@@ -534,80 +540,67 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
             icon: Icons.groups_outlined,
           )
         else
-          ...classes.map((PedaClassroom c) => _classRow(context, c)),
+          PedaTable(
+            headers: const <String>[
+              'Classe', 'Série', 'Matières affectées', 'Volume Hebdo Total', 'Actions',
+            ],
+            widths: const <int>[2, 2, 6, 2, 3],
+            minTableWidth: 680,
+            rows: <List<Widget>>[
+              for (final PedaClassroom c in classes) _classRowCells(context, c),
+            ],
+          ),
       ],
     );
   }
 
-  Widget _classRow(BuildContext context, PedaClassroom c) {
+  List<Widget> _classRowCells(BuildContext context, PedaClassroom c) {
     final List<PedaLinkFull> links = _links
         .where((PedaLinkFull l) => l.classId == c.id || l.className == c.name)
         .toList();
     final PedaSeries? serie = _series
-        .where((PedaSeries s) => s.name != null && (c.name ?? '').contains(s.name!))
+        .where((PedaSeries s) =>
+            s.name != null && (c.name ?? '').contains(s.name!))
         .firstOrNull;
-    final num totalHours =
-        links.isEmpty ? 0 : links.map((PedaLinkFull l) => l.weeklyHours).reduce((num a, num b) => a > b ? a : b);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: HelmPalette.borderLight),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: pedaCellText(c.name ?? 'Classe', size: 12),
-              ),
-              if (serie != null)
-                PedaStatusBadge(
-                  label: serie.name!,
-                  bg: const Color(0xFFE0E7FF),
-                  fg: const Color(0xFF3730A3),
-                ),
-              const SizedBox(width: 6),
-              PedaIconBtn(
-                icon: Icons.person_add_alt_1_outlined,
-                tooltip: 'Affecter des matières',
-                color: HelmPalette.navy700,
-                bg: const Color(0xFFEFF6FF),
-                onPressed: () => _openAssignWizard(context, presetClassId: c.id),
-              ),
-              const SizedBox(width: 6),
-              PedaIconBtn(
-                icon: Icons.cleaning_services_outlined,
-                tooltip: 'Supprimer toutes les affectations',
-                color: links.isEmpty ? const Color(0xFFCBD5E1) : const Color(0xFFE11D48),
-                onPressed: links.isEmpty
-                    ? null
-                    : () => _clearClassAssignments(context, c, links),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          if (links.isEmpty)
-            Text(
+    // ⚠️ Parité web : weeklyHours = volume TOTAL de la classe (identique pour
+    //    toutes les matières d'une classe) → on prend le MAX, pas la somme.
+    final num totalHours = links.isEmpty
+        ? 0
+        : links
+            .map((PedaLinkFull l) => l.weeklyHours)
+            .reduce((num a, num b) => a > b ? a : b);
+    return <Widget>[
+      // ── Classe ──
+      pedaCellText(c.name ?? 'Classe', size: 12),
+      // ── Série ──
+      serie != null
+          ? PedaStatusBadge(
+              label: serie.name!,
+              bg: const Color(0xFFE0E7FF),
+              fg: const Color(0xFF3730A3),
+            )
+          : pedaCellText('—', bold: false, color: HelmPalette.graphite500),
+      // ── Matières affectées (chips avec coefficient + retrait) ──
+      links.isEmpty
+          ? Text(
               'Aucune matière affectée',
               style: const TextStyle(
-                  fontSize: 11, fontStyle: FontStyle.italic, color: HelmPalette.graphite500),
+                  fontSize: 10.5,
+                  fontStyle: FontStyle.italic,
+                  color: HelmPalette.graphite500),
             )
-          else
-            Wrap(
+          : Wrap(
               spacing: 6,
               runSpacing: 6,
               children: <Widget>[
                 for (final PedaLinkFull l in links)
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 9, vertical: 5),
                     decoration: BoxDecoration(
                       color: const Color(0xFFF1F5F9),
                       borderRadius: BorderRadius.circular(9),
+                      border: Border.all(color: HelmPalette.borderLight),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -630,17 +623,66 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
                   ),
               ],
             ),
-          const SizedBox(height: 6),
-          Text(
-            'Volume hebdo total : ${_fmtHours(totalHours)}',
-            style: const TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w700,
-                color: HelmPalette.navy700),
+      // ── Volume Hebdo Total ──
+      Align(
+        alignment: Alignment.center,
+        child: Text(
+          totalHours > 0 ? _fmtHours(totalHours) : '—',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+            color: totalHours > 0
+                ? HelmPalette.graphite900
+                : HelmPalette.graphite500,
+          ),
+        ),
+      ),
+      // ── Actions (parité web : affecter · modifier · tout supprimer) ──
+      Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaIconBtn(
+            icon: Icons.person_add_alt_1_outlined,
+            tooltip: 'Affecter des matières',
+            color: HelmPalette.navy700,
+            bg: const Color(0xFFEFF6FF),
+            onPressed: () => _openAssignWizard(context, presetClassId: c.id),
+          ),
+          const SizedBox(width: 4),
+          PedaIconBtn(
+            icon: Icons.edit_outlined,
+            tooltip: links.isEmpty
+                ? 'Aucune matière à modifier'
+                : 'Modifier les affectations',
+            color: links.isEmpty
+                ? const Color(0xFFCBD5E1)
+                : const Color(0xFFB45309),
+            bg: links.isEmpty ? Colors.white : const Color(0xFFFFFBEB),
+            onPressed: links.isEmpty
+                ? null
+                : () => _openAssignWizard(
+                      context,
+                      presetClassId: c.id,
+                      presetSubjectIds: links
+                          .map((PedaLinkFull l) => l.subjectId)
+                          .whereType<String>()
+                          .toSet(),
+                    ),
+          ),
+          const SizedBox(width: 4),
+          PedaIconBtn(
+            icon: Icons.cleaning_services_outlined,
+            tooltip: 'Supprimer toutes les affectations',
+            color: links.isEmpty
+                ? const Color(0xFFCBD5E1)
+                : const Color(0xFFE11D48),
+            onPressed: links.isEmpty
+                ? null
+                : () => _clearClassAssignments(context, c, links),
           ),
         ],
       ),
-    );
+    ];
   }
 
   String _fmtHours(num minutes) {
@@ -1199,11 +1241,18 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
   }
 
   /// Assistant d'affectation en masse (POST /pedagogy/class-subjects/bulk).
-  Future<void> _openAssignWizard(BuildContext context, {String? presetClassId}) async {
+  Future<void> _openAssignWizard(
+      BuildContext context, {
+      String? presetClassId,
+      // ⭐ 2026-12-12 — parité web : bouton « Modifier les affectations » d'une
+      //    ligne du tableau Classes → pré-sélection des matières déjà liées.
+      Set<String> presetSubjectIds = const <String>{},
+      }) async {
     _wizLevel = null;
     _wizClasses.clear();
     _wizSubjects.clear();
     if (presetClassId != null) _wizClasses.add(presetClassId);
+    _wizSubjects.addAll(presetSubjectIds);
     _wizUseSubjectCoef = true;
     await pedaSheet<void>(
       context,

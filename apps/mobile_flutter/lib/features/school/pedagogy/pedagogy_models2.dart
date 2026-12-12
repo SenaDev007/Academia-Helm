@@ -31,6 +31,11 @@ class PedaProfileFull {
   final String? teacherId;
   final String? teacherName;
   final String? teacherMatricule;
+
+  /// ⭐ 2026-12-12 — EMAIL de l'enseignant (teacher.email) — sert à retrouver
+  ///    « MON » profil comme le web (PedagogicalSpaceWorkspace : match
+  ///    teacher.email === user.email || teacher.matricule === user.matricule).
+  final String? teacherEmail;
   final String? schoolLevelName;
   final String? schoolLevelCode;
   final num maxWeeklyHours;
@@ -45,6 +50,7 @@ class PedaProfileFull {
     this.teacherId,
     this.teacherName,
     this.teacherMatricule,
+    this.teacherEmail,
     this.schoolLevelName,
     this.schoolLevelCode,
     required this.maxWeeklyHours,
@@ -74,6 +80,9 @@ class PedaProfileFull {
           ? '${teacher['lastName']} ${teacher['firstName'] ?? ''}'.trim()
           : null),
       teacherMatricule: pedaStr(teacher['matricule']),
+      // ⭐ 2026-12-12 — email de l'enseignant inclus par l'API (profileInclude
+      //    teacher.select email: true) — utilisé par l'Espace Pédagogie.
+      teacherEmail: pedaStr(teacher['email']),
       schoolLevelName: pedaStr(level['name'] ?? teacher['schoolLevelName']),
       schoolLevelCode: pedaStr(level['code']),
       maxWeeklyHours: pedaNum(json['maxWeeklyHours'] ?? 18),

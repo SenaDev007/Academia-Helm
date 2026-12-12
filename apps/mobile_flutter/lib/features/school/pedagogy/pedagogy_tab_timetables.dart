@@ -1014,11 +1014,17 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
             .contains('lecture') ||
         (existing?.subjectName ?? '').toLowerCase().contains('écriture');
     return Container(
-      padding: const EdgeInsets.all(6),
+      // ⭐ 2026-12-12 — SÉLECTEURS (retour direction : « les sélecteurs ne
+      //    sont pas un vrai border radius, et ils sont dans un autre
+      //    conteneur ») : la cellule devient une CARTE blanche propre et
+      //    arrondie (radius 12), les champs internes partagent le MÊME rayon
+      //    (6 px, token HelmRadius.field) — plus de doubles cadres bleus.
+      padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: const Color(0xFFEFF6FF),
-        border: Border.all(color: HelmPalette.navy700, width: 1.4),
-        borderRadius: BorderRadius.circular(8),
+        color: Colors.white,
+        border: Border.all(color: HelmPalette.navy700, width: 1.2),
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: HelmPalette.cardShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1036,11 +1042,18 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                     value: subjectId,
                     isExpanded: true,
                     style: const TextStyle(fontSize: 9.5, color: HelmPalette.graphite900),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       isDense: true,
                       filled: true,
                       fillColor: Colors.white,
-                      border: OutlineInputBorder(),
+                      hintText: 'Matière',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(HelmRadius.field),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(HelmRadius.field),
+                        borderSide: BorderSide(color: HelmPalette.borderLight),
+                      ),
                       contentPadding:
                           EdgeInsets.symmetric(vertical: 4, horizontal: 6),
                     ),
@@ -1058,12 +1071,18 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                       child: TextFormField(
                         controller: customCtrl,
                         style: const TextStyle(fontSize: 9.5),
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           isDense: true,
                           filled: true,
                           fillColor: Colors.white,
                           hintText: 'Nom de la matière',
-                          border: OutlineInputBorder(),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(HelmRadius.field),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(HelmRadius.field),
+                            borderSide: BorderSide(color: HelmPalette.borderLight),
+                          ),
                           contentPadding:
                               EdgeInsets.symmetric(vertical: 4, horizontal: 6),
                         ),
@@ -1077,12 +1096,18 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                           controller: durCtrl,
                           keyboardType: TextInputType.number,
                           style: const TextStyle(fontSize: 9.5),
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             isDense: true,
                             filled: true,
                             fillColor: Colors.white,
                             hintText: 'Durée (min)',
-                            border: OutlineInputBorder(),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(HelmRadius.field),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(HelmRadius.field),
+                              borderSide: BorderSide(color: HelmPalette.borderLight),
+                            ),
                             contentPadding:
                                 EdgeInsets.symmetric(vertical: 4, horizontal: 6),
                           ),
@@ -1097,11 +1122,17 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                         value: step,
                         isExpanded: true,
                         style: const TextStyle(fontSize: 9, color: HelmPalette.graphite900),
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           isDense: true,
                           filled: true,
                           fillColor: Colors.white,
-                          border: OutlineInputBorder(),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(HelmRadius.field),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(HelmRadius.field),
+                            borderSide: BorderSide(color: HelmPalette.borderLight),
+                          ),
                           contentPadding:
                               EdgeInsets.symmetric(vertical: 4, horizontal: 6),
                         ),

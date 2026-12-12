@@ -34,8 +34,8 @@ const List<SchoolModule> _kFullAccessModules = <SchoolModule>[
   SchoolModule('Patronats & Examens', '/app/federis', Icons.hub),
   SchoolModule('Site Institutionnel', '/app/cms', Icons.public),
   SchoolModule('Paramètres', '/app/settings', Icons.settings_outlined),
-  SchoolModule('Cantine', '/app/canteen', Icons.restaurant_outlined),
-  SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined),
+  SchoolModule('Cantine', '/app/canteen', Icons.restaurant_outlined, isSupplementary: true),
+  SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined, isSupplementary: true),
 ];
 
 const List<SchoolModule> _kDirecteurModules = <SchoolModule>[
@@ -51,8 +51,8 @@ const List<SchoolModule> _kDirecteurModules = <SchoolModule>[
   SchoolModule('Helm Connect', '/app/communication', Icons.chat_bubble_outline),
   SchoolModule('Patronats & Examens fédérés', '/app/federis', Icons.hub),
   SchoolModule('Paramètres', '/app/director/settings', Icons.settings_outlined),
-  SchoolModule('Cantine', '/app/canteen', Icons.restaurant_outlined),
-  SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined),
+  SchoolModule('Cantine', '/app/canteen', Icons.restaurant_outlined, isSupplementary: true),
+  SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined, isSupplementary: true),
   SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
   SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
 ];
@@ -92,8 +92,8 @@ const List<SchoolModule> _kComptableModules = <SchoolModule>[
   SchoolModule('Élèves & Scolarité', '/app/students', Icons.groups),
   SchoolModule('Examens, Notes & Bulletins', '/app/exams', Icons.assignment),
   SchoolModule('Helm Connect', '/app/communication', Icons.chat_bubble_outline),
-  SchoolModule('Cantine', '/app/canteen', Icons.restaurant_outlined),
-  SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined),
+  SchoolModule('Cantine', '/app/canteen', Icons.restaurant_outlined, isSupplementary: true),
+  SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined, isSupplementary: true),
   SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
   SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
   // ⭐ Parité web : Paramètres « Ma signature de comptable » (reçus)

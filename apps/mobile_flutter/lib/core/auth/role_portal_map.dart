@@ -83,11 +83,17 @@ class SchoolModule {
   final IconData icon;
   final bool secondaryOnly;
 
+  /// ⭐ 2026-12-12 — regroupement de la sidebar (parité web PilotageSidebar) :
+  ///    true → section « Modules supplémentaires » (Cantine, Academia Shop) ;
+  ///    false → section « Modules principaux ».
+  final bool isSupplementary;
+
   const SchoolModule(
     this.label,
     this.route,
     this.icon, {
     this.secondaryOnly = false,
+    this.isSupplementary = false,
   });
 }
 

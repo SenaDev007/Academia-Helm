@@ -76,9 +76,25 @@ class SchoolPilotageDashboard extends ConsumerWidget {
         : (kpi.totalEncaissement > 0
             ? kpi.totalEncaissement
             : (kpi.totalPaid > 0 ? kpi.totalPaid : 0));
-    final num unpaid = (kpi.totalDue - kpi.totalPaid) > 0
-        ? kpi.totalDue - kpi.totalPaid
-        : 0;
+    // ⭐ 2026-12-12 — PARITÉ WEB (PilotageDashboardV2 lignes 1907-1919) :
+    //    unpaidAmount = financeKpis.unpaidAmount || totalUnpaid ||
+    //    consolidated.revenue.unpaid || (totalDue - totalPaid) || 0.
+    final num unpaid = kpi.unpaidAmount > 0
+        ? kpi.unpaidAmount
+        : (cons.revenueUnpaid > 0
+            ? cons.revenueUnpaid
+            : ((kpi.totalDue - kpi.totalPaid) > 0
+                ? kpi.totalDue - kpi.totalPaid
+                : 0));
+    // ⭐ 2026-12-12 — CARTE EFFECTIFS (retour promoteur : « la carte effectif
+    //    n'affiche pas de données ») : PARITÉ WEB ligne 1920 —
+    //    totalStudents = consolidated.enrollment.total || studentsStats.total
+    //    || 0. Le mobile s'arrêtait au seul rapport consolidé : si
+    //    /general/consolidated-report ne renvoie pas enrollment.total, la
+    //    carte restait vide alors que les statistiques élèves ont le total.
+    final num enrollmentTotal = cons.enrollmentTotal > 0
+        ? cons.enrollmentTotal
+        : (st.studentsStats?.total ?? 0);
     final int alertsCount = cons.alertsCount;
 
     return RefreshIndicator(
@@ -104,11 +120,13 @@ class SchoolPilotageDashboard extends ConsumerWidget {
           ] else ...<Widget>[
             // ── 2. KPI Cards principales ──
             _KpiCards(
-              enrollment: cons.enrollmentTotal,
+              enrollment: enrollmentTotal,
               attendance: cons.attendanceRate,
               revenue: totalRevenue,
               alerts: alertsCount,
-              loading: st.initialLoading,
+              loading: st.initialLoading &&
+                  st.consolidated == null &&
+                  st.studentsStats == null,
             ),
             const SizedBox(height: 14),
 
@@ -120,7 +138,7 @@ class SchoolPilotageDashboard extends ConsumerWidget {
               color: _Tw.green600,
               bg: _Tw.green50,
               subtitle: 'Paiements encaissés aujourd\u2019hui',
-              loading: st.initialLoading,
+              loading: st.initialLoading && st.todayRevenue == null,
             ),
             const SizedBox(height: 10),
             _MiniKpi(
@@ -130,7 +148,7 @@ class SchoolPilotageDashboard extends ConsumerWidget {
               color: _Tw.red600,
               bg: _Tw.red50,
               subtitle: 'Scolarités à recouvrer',
-              loading: st.initialLoading,
+              loading: st.initialLoading && st.financeKpis == null,
             ),
             const SizedBox(height: 10),
             _MiniKpi(
@@ -140,7 +158,7 @@ class SchoolPilotageDashboard extends ConsumerWidget {
               color: _Tw.amber600,
               bg: _Tw.amber50,
               subtitle: 'Total des paiements reçus (année en cours)',
-              loading: st.initialLoading,
+              loading: st.initialLoading && st.consolidated == null && st.financeKpis == null,
             ),
             const SizedBox(height: 16),
 

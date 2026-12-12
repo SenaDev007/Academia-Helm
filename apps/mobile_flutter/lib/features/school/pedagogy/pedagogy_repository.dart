@@ -171,15 +171,26 @@ class PedaClassroom {
   });
 
   factory PedaClassroom.fromJson(Map<String, dynamic> json) {
+    // ⭐ 2026-12-12 — CORRECTION MAJEURE (bug « les classes ne s'affichent
+    //    pas ») : l'API renvoie la relation sous la clé `level`
+    //    (pedagogy_academic_levels, service findAllClasses inclut
+    //    `level: true`) — le mobile ne lisait que `schoolLevel` (inexistant)
+    //    → levelId TOUJOURS null → filtres par niveau vides : assistant
+    //    « Nouvelle EDT » sans classes, sous-onglet Affectation Classes vide,
+    //    matériels sans classes… Les deux clés sont désormais acceptées.
     final Map<String, dynamic> level =
-        json['schoolLevel'] is Map<String, dynamic> ? json['schoolLevel'] as Map<String, dynamic> : const {};
+        json['level'] is Map<String, dynamic>
+            ? json['level'] as Map<String, dynamic>
+            : (json['schoolLevel'] is Map<String, dynamic>
+                ? json['schoolLevel'] as Map<String, dynamic>
+                : const <String, dynamic>{});
     final Map<String, dynamic> serie =
         json['series'] is Map<String, dynamic> ? json['series'] as Map<String, dynamic> : const {};
     return PedaClassroom(
       id: _s(json['id']) ?? '',
       name: _s(json['name'] ?? json['label']),
       levelName: _s(level['name'] ?? json['levelName'] ?? json['schoolLevelName']),
-      levelId: _s(level['id'] ?? json['schoolLevelId']),
+      levelId: _s(level['id'] ?? json['levelId'] ?? json['schoolLevelId']),
       seriesName: _s(serie['name'] ?? json['seriesName']),
       studentsCount: _i(json['studentsCount'] ?? json['_count']?['students'] ?? json['_count']?['enrollments']),
     );

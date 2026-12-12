@@ -14,12 +14,14 @@ class ConsolidatedReport {
   final num enrollmentTotal;
   final num attendanceRate;
   final num revenueTotal;
+  final num revenueUnpaid;
   final num weightedAverage;
   final int alertsCount;
   final List<DashboardAlert> alerts;
 
   const ConsolidatedReport({
     required this.enrollmentTotal,
+    this.revenueUnpaid = 0,
     required this.attendanceRate,
     required this.revenueTotal,
     required this.weightedAverage,
@@ -35,7 +37,10 @@ class ConsolidatedReport {
     final Map<String, dynamic> weighted = _map(json['weightedAverage']);
     final List<dynamic> items = alertsNode['items'] as List<dynamic>? ?? const [];
     return ConsolidatedReport(
-      enrollmentTotal: _n(enrollment['total']) ?? 0,
+      // ⭐ 2026-12-12 — PARITÉ WEB : repli effectifs par niveau si
+      //    « total » absent (le web enchaîne sur studentsStats.total).
+      enrollmentTotal: _n(enrollment['total']) ?? _n(enrollment['count']) ?? 0,
+      revenueUnpaid: _n(revenue['unpaid'] ?? revenue['unpaidAmount']) ?? 0,
       attendanceRate: _n(attendance['rate']) ?? 0,
       revenueTotal: _n(revenue['total']) ?? 0,
       weightedAverage: _n(weighted['value']) ?? 0,
@@ -138,6 +143,10 @@ class FinanceKpis {
   final num soldeNet;
   final num tauxRecouvrement;
 
+  /// ⭐ 2026-12-12 — PARITÉ WEB : impayés bruts renvoyés par le backend
+  ///    quand ils existent (financeKpis?.unpaidAmount || totalUnpaid).
+  final num unpaidAmount;
+
   const FinanceKpis({
     required this.totalDue,
     required this.totalPaid,
@@ -145,15 +154,21 @@ class FinanceKpis {
     required this.totalDepenses,
     required this.soldeNet,
     required this.tauxRecouvrement,
+    this.unpaidAmount = 0,
   });
 
   factory FinanceKpis.fromJson(Map<String, dynamic> json) => FinanceKpis(
         totalDue: _n(json['totalDue']) ?? 0,
         totalPaid: _n(json['totalPaid']) ?? 0,
-        totalEncaissement: _n(json['totalEncaissement']) ?? 0,
+        // ⭐ 2026-12-12 — le backend renvoie parfois totalRevenue /
+        //    totalCollected selon la version — acceptés comme replis.
+        totalEncaissement:
+            _n(json['totalEncaissement'] ?? json['totalRevenue'] ?? json['totalCollected']) ?? 0,
         totalDepenses: _n(json['totalDepenses']) ?? 0,
         soldeNet: _n(json['soldeNet']) ?? 0,
         tauxRecouvrement: _n(json['tauxRecouvrement']) ?? 0,
+        unpaidAmount:
+            _n(json['unpaidAmount'] ?? json['totalUnpaid']) ?? 0,
       );
 }
 

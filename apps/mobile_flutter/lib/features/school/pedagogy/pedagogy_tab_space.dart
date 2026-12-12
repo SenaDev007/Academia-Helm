@@ -86,8 +86,26 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
       final PedagogyRepository repo = _repo!;
       final PedagogyApi2 api = _api!;
       final List<PedaProfileFull> profiles = await api.teacherProfilesFull(yearId);
-      final PedaProfileFull? mine = profiles
-          .where((PedaProfileFull p) => p.teacherId == userId)
+      // ⭐ 2026-12-12 — CORRECTION DU BUG « Aucun profil enseignant trouvé »
+      //    (gros nœud du module Pédagogie) : le mobile comparait
+      //    p.teacherId == users.id — deux tables DIFFÉRENTES (Teacher ≠ User),
+      //    le match échouait systématiquement. PARITÉ WEB exacte
+      //    (PedagogicalSpaceWorkspace lignes 245-250) :
+      //    p.userId === user.id (non exposé par l'API) ||
+      //    teacher.email === user.email (comparaison insensible à la casse) ||
+      //    teacher.matricule === user.matricule.
+      final AuthState authState = ref.read(authControllerProvider);
+      final String userEmail = (authState.user?.email ?? '').trim().toLowerCase();
+      PedaProfileFull? mine;
+      if (userEmail.isNotEmpty) {
+        mine = profiles
+            .where((PedaProfileFull p) =>
+                (p.teacherEmail ?? '').trim().toLowerCase() == userEmail)
+            .firstOrNull;
+      }
+      mine ??= profiles
+          .where((PedaProfileFull p) =>
+              p.teacherId != null && p.teacherId == pedaUserId(ref))
           .firstOrNull;
       final List<PedaMyClass> classes = mine != null
           ? await repo.myClasses(mine.teacherId ?? userId, yearId)

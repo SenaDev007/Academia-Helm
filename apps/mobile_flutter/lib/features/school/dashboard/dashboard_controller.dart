@@ -161,38 +161,59 @@ class DashboardController extends StateNotifier<DashboardState> {
       academicYearName: yearName,
     );
 
-    // ── Les 9 requêtes partent en parallèle, comme le web (React Query) ──
-    final List<dynamic> results = await Future.wait(<Future<dynamic>>[
-      _repo.consolidatedReport(yearId),
-      _repo.studentsStatistics(yearId),
-      _repo.financeKpis(yearId),
-      _repo.todayRevenue(),
-      _repo.overview(yearId),
-      _repo.hrOverview(tenant.id, yearId),
-      _repo.ageDistribution(tenant.id, yearId),
-      _repo.gradeAnalytics(tenant.id, yearId),
-      _repo.tuitionPersonalizations(yearId),
-      _repo.orionAlerts(yearId),
-    ]);
-    if (_disposed) return;
+    // ── ⭐ 2026-12-12 — CHARGEMENT PROGRESSIF (retour promoteur : « les
+    //    données prennent quelques secondes avant de s'afficher, si ça
+    //    pouvait être plus fluide ») : les 10 requêtes partent EN
+    //    PARALLÈLE (comme les 10 hooks React Query du web) mais chaque
+    //    section se peint DÈS SA PROPRE RÉPONSE — plus d'attente du plus
+    //    lent avant d'afficher quoi que ce soit. La bannière « chargement »
+    //    reste tant qu'au moins une requête est en vol.
+    int pending = 0;
+    void begin() {
+      pending++;
+    }
 
-    state = state.copyWith(
-      initialLoading: false,
-      refreshing: false,
-      noAcademicYear: false,
-      academicYearId: yearId,
-      academicYearName: yearName,
-      consolidated: results[0] as ConsolidatedReport?,
-      studentsStats: results[1] as StudentsStatistics?,
-      financeKpis: results[2] as FinanceKpis?,
-      todayRevenue: results[3] as TodayRevenue?,
-      overview: results[4] as OverviewData?,
-      hrOverview: results[5] as HROverviewData?,
-      ageDistribution: results[6] as AgeDistributionData?,
-      gradeAnalytics: results[7] as GradeAnalyticsData?,
-      tuition: results[8] as TuitionPersonalizationsData?,
-      orionAlerts: results[9] as List<DashboardAlert>?,
-    );
+    void end() {
+      pending--;
+      if (!_disposed && pending <= 0) {
+        state = state.copyWith(initialLoading: false, refreshing: false);
+      }
+    }
+
+    Future<void> run(Future<dynamic> job, void Function(dynamic) assign) async {
+      begin();
+      try {
+        final dynamic value = await job;
+        if (!_disposed) assign(value);
+      } catch (_) {
+        // Échec silencieux — la section s'affiche vide (stratégie du web).
+      } finally {
+        end();
+      }
+    }
+
+    // Les requêtes démarrent toutes immédiatement (l'await est à
+    // l'intérieur de run, pas séquentiel ici).
+    run(_repo.consolidatedReport(yearId),
+        (dynamic v) => state = state.copyWith(consolidated: v as ConsolidatedReport?));
+    run(_repo.studentsStatistics(yearId),
+        (dynamic v) => state = state.copyWith(studentsStats: v as StudentsStatistics?));
+    run(_repo.financeKpis(yearId),
+        (dynamic v) => state = state.copyWith(financeKpis: v as FinanceKpis?));
+    run(_repo.todayRevenue(),
+        (dynamic v) => state = state.copyWith(todayRevenue: v as TodayRevenue?));
+    run(_repo.overview(yearId),
+        (dynamic v) => state = state.copyWith(overview: v as OverviewData?));
+    run(_repo.hrOverview(tenant.id, yearId),
+        (dynamic v) => state = state.copyWith(hrOverview: v as HROverviewData?));
+    run(_repo.ageDistribution(tenant.id, yearId),
+        (dynamic v) => state = state.copyWith(ageDistribution: v as AgeDistributionData?));
+    run(_repo.gradeAnalytics(tenant.id, yearId),
+        (dynamic v) => state = state.copyWith(gradeAnalytics: v as GradeAnalyticsData?));
+    run(_repo.tuitionPersonalizations(yearId),
+        (dynamic v) => state = state.copyWith(tuition: v as TuitionPersonalizationsData?));
+    run(_repo.orionAlerts(yearId),
+        (dynamic v) => state = state.copyWith(orionAlerts: v as List<DashboardAlert>?));
   }
 
   /// Bouton « Actualiser » — relance tout en gardant les données visibles.

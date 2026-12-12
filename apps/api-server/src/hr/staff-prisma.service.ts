@@ -425,8 +425,28 @@ export class StaffPrismaService {
           orderBy: { startDate: 'desc' },
           take: 1,
         },
+        // ⭐ PERF 2026-12 — la LISTE ne lit que documentType (badges UI) :
+        //    filePath transportait le PDF ENTIER en base64 (117 Ko constaté
+        //    pour une CNI) dans chaque ligne de liste → des centaines de Ko
+        //    par réponse. La fiche détaillée + l'endpoint dédié
+        //    /hr/staff/:id/documents continuent de servir le contenu.
         documents: {
           orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            staffId: true,
+            tenantId: true,
+            academicYearId: true,
+            schoolLevelId: true,
+            documentType: true,
+            fileName: true,
+            fileSize: true,
+            mimeType: true,
+            validated: true,
+            uploadedBy: true,
+            createdAt: true,
+            updatedAt: true,
+          },
         },
         // ⭐ FIX PERF 2026-09-21 : ne sélectionner QUE la vignette — la liste
         //    renvoyait originalUrl + hdUrl + thumbnailUrl (3 copies base64 de

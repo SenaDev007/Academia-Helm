@@ -424,6 +424,42 @@ export class StaffPrismaService {
           where: { status: { in: ['ACTIVE', 'PENDING'] } },
           orderBy: { startDate: 'desc' },
           take: 1,
+          // ⭐ PERF 2026-12 — `terms` exclu de la LISTE : blob JSON du contrat
+          //    complet (28 Ko/contrat constaté — 173 Ko pour 13 lignes). La
+          //    liste n'expose que les métadonnées (type, statuts, dates,
+          //    signature) ; le détail du contrat reste sur les endpoints
+          //    contrats (fiche + PDF).
+          select: {
+            id: true,
+            tenantId: true,
+            academicYearId: true,
+            schoolLevelId: true,
+            staffId: true,
+            templateId: true,
+            contractType: true,
+            statutContractuel: true,
+            documentPaieType: true,
+            prestationPaymentMode: true,
+            prestationAmount: true,
+            cddMotif: true,
+            cddRenouvellements: true,
+            cddChainId: true,
+            periodeEssaiMois: true,
+            justificationStatut: true,
+            needsRequalification: true,
+            requalifieDepuis: true,
+            startDate: true,
+            endDate: true,
+            baseSalary: true,
+            paymentMode: true,
+            status: true,
+            signedAt: true,
+            signedBy: true,
+            terminatedAt: true,
+            terminationReason: true,
+            createdAt: true,
+            updatedAt: true,
+          },
         },
         // ⭐ PERF 2026-12 — la LISTE ne lit que documentType (badges UI) :
         //    filePath transportait le PDF ENTIER en base64 (117 Ko constaté

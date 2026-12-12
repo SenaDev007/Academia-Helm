@@ -555,10 +555,88 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
           if (docs.isEmpty)
             _emptyFor(kind)
           else
-            ...docs.map((PedaPendingDoc d) => _docCard(context, d, kind)),
+            // ⭐ 2026-12-12 — VRAI TABLEAU (retour direction : « la validation
+            //    direction, gros nœud du module, exactement comme le web ») :
+            //    Document | Enseignant | Classe | Soumis le | Statut | Actions.
+            PedaTable(
+              headers: <String>[
+                'Document', 'Enseignant', 'Classe', 'Soumis le', 'Statut', 'Actions',
+              ],
+              widths: const <int>[4, 3, 2, 2, 2, 3],
+              minTableWidth: 760,
+              rows: <List<Widget>>[
+                for (final PedaPendingDoc d in docs)
+                  _docRowCells(context, d, kind),
+              ],
+            ),
         ],
       ),
     );
+  }
+
+  List<Widget> _docRowCells(BuildContext context, PedaPendingDoc d, String kind) {
+    final bool pending = d.status == 'SUBMITTED';
+    return <Widget>[
+      // ── Document ──
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            d.title ?? 'Document — ${d.className ?? '—'}',
+            overflow: TextOverflow.ellipsis,
+            maxLines: 2,
+            style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: HelmPalette.graphite900),
+          ),
+          if (d.rejectionReason != null && d.rejectionReason!.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 3),
+            Text(
+              'Motif : ${d.rejectionReason}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF9F1239)),
+            ),
+          ],
+        ],
+      ),
+      // ── Enseignant ──
+      pedaCellText(d.teacherName ?? '—',
+          bold: false, color: HelmPalette.graphite700, size: 10.5),
+      // ── Classe ──
+      pedaCellText(d.className ?? '—',
+          bold: false, color: HelmPalette.graphite700, size: 10.5),
+      // ── Soumis le ──
+      pedaCellText(pedaDate(d.submittedAt),
+          bold: false, color: HelmPalette.graphite500, size: 10),
+      // ── Statut ──
+      pedaBadge(kPedaDocStatusBadges, d.status),
+      // ── Actions ──
+      Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Voir',
+            icon: Icons.visibility_outlined,
+            small: true,
+            onPressed: () => _docDetailModal(context, d, kind),
+          ),
+          const SizedBox(width: 4),
+          if (pending)
+            PedaButton(
+              label: 'Traiter',
+              small: true,
+              bg: const Color(0xFF0E9F6E),
+              busy: _busy,
+              onPressed: () => _validationModal(context, d, kind),
+            ),
+        ],
+      ),
+    ];
   }
 
   Widget _emptyFor(String kind) {
@@ -572,90 +650,6 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
     return PedaEmptyState(
       message: 'Aucun $docName — Les nouvelles soumissions apparaîtront ici.',
       icon: Icons.inbox_outlined,
-    );
-  }
-
-  Widget _docCard(BuildContext context, PedaPendingDoc d, String kind) {
-    final bool pending = d.status == 'SUBMITTED';
-    return Container(
-      margin: const EdgeInsets.only(bottom: 9),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(
-            color: pending
-                ? HelmPalette.navy800.withValues(alpha: 0.3)
-                : d.status == 'REJECTED'
-                    ? const Color(0xFF9F1239).withValues(alpha: 0.3)
-                    : const Color(0xFF166534).withValues(alpha: 0.3)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              PedaStatusBadge(
-                label: kPedaDocTypeLabels[kind] ?? kind,
-                bg: const Color(0xFFF1F5F9),
-                fg: const Color(0xFF475569),
-              ),
-              const SizedBox(width: 6),
-              pedaBadge(kPedaDocStatusBadges, d.status),
-              const Spacer(),
-              if (pending)
-                PedaButton(
-                  label: 'Traiter',
-                  small: true,
-                  bg: const Color(0xFF0E9F6E),
-                  busy: _busy,
-                  onPressed: () => _validationModal(context, d, kind),
-                ),
-            ],
-          ),
-          const SizedBox(height: 7),
-          Text(
-            d.title ?? 'Document — ${d.className ?? '—'}',
-            overflow: TextOverflow.ellipsis,
-            maxLines: 2,
-            style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w900,
-                color: HelmPalette.graphite900),
-          ),
-          Text(
-            'Enseignant : ${d.teacherName ?? '—'} · '
-            '${d.className != null ? '${d.className} · ' : ''}'
-            'Soumis le ${pedaDate(d.submittedAt)}',
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
-          ),
-          if (d.rejectionReason != null && d.rejectionReason!.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 5),
-            Text(
-              'Motif : ${d.rejectionReason}',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF9F1239)),
-            ),
-          ],
-          const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: <Widget>[
-              PedaButton(
-                label: 'Voir',
-                icon: Icons.visibility_outlined,
-                small: true,
-                onPressed: () => _docDetailModal(context, d, kind),
-              ),
-            ],
-          ),
-        ],
-      ),
     );
   }
 
@@ -942,94 +936,95 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
               icon: Icons.calendar_month_outlined,
             )
           else
-            ..._plans.map((PedaMonthlyPlanPending p) => _planCard(context, p)),
+            // ⭐ 2026-12-12 — VRAI TABLEAU (retour direction) : Classe | Mois |
+            //    Enseignant | Cellules | Soumis le | Statut | Actions.
+            PedaTable(
+              headers: const <String>[
+                'Classe', 'Mois', 'Enseignant', 'Cellules', 'Soumis le', 'Statut', 'Actions',
+              ],
+              widths: const <int>[2, 2, 3, 2, 2, 2, 4],
+              minTableWidth: 780,
+              rows: <List<Widget>>[
+                for (final PedaMonthlyPlanPending p in _plans)
+                  _planRowCells(context, p),
+              ],
+            ),
         ],
       ),
     );
   }
 
-  Widget _planCard(BuildContext context, PedaMonthlyPlanPending p) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 9),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: HelmPalette.borderLight),
+  List<Widget> _planRowCells(BuildContext context, PedaMonthlyPlanPending p) {
+    return <Widget>[
+      // ── Classe ──
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+        decoration: BoxDecoration(
+          color: const Color(0xFFDBEAFE),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          p.classLevel ?? '—',
+          style: const TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w900,
+              color: HelmPalette.navy800),
+        ),
       ),
-      child: Column(
+      // ── Mois ──
+      pedaCellText(p.month ?? '—', size: 11.5),
+      // ── Enseignant ──
+      pedaCellText(p.teacherName ?? '—',
+          bold: false, color: HelmPalette.graphite700, size: 10.5),
+      // ── Cellules ──
+      Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFDBEAFE),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  p.classLevel ?? '—',
-                  style: const TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w900,
-                      color: HelmPalette.navy800),
-                ),
-              ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(
-                  '${p.month ?? '—'}',
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w900,
-                      color: HelmPalette.graphite900),
-                ),
-              ),
-              pedaBadge(kPedaDocStatusBadges, p.status ?? 'SUBMITTED'),
-            ],
-          ),
-          const SizedBox(height: 5),
           Text(
-            'Enseignant : ${p.teacherName ?? '—'} · Soumis le ${pedaDate(p.submittedAt)}',
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
-          ),
-          Text(
-            '${p.cellCount} cellule(s) — ${p.customCount} personnalisée(s)',
+            '${p.cellCount}',
             style: const TextStyle(
-                fontSize: 10,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: HelmPalette.graphite900),
+          ),
+          Text(
+            '${p.customCount} personnalisée(s)',
+            style: const TextStyle(
+                fontSize: 8.5,
                 fontWeight: FontWeight.w700,
                 color: Color(0xFF6D28D9)),
           ),
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: <Widget>[
-              if (p.status == 'SUBMITTED') ...<Widget>[
-                PedaButton(
-                  label: 'Valider',
-                  small: true,
-                  bg: const Color(0xFF0E9F6E),
-                  busy: _busy,
-                  onPressed: () => _validatePlan(context, p, 'VALIDATE'),
-                ),
-                const SizedBox(width: 6),
-                PedaButton(
-                  label: 'Rejeter',
-                  small: true,
-                  bg: const Color(0xFFE11D48),
-                  busy: _busy,
-                  onPressed: () => _validatePlan(context, p, 'REJECT'),
-                ),
-              ],
-            ],
-          ),
         ],
       ),
-    );
+      // ── Soumis le ──
+      pedaCellText(pedaDate(p.submittedAt),
+          bold: false, color: HelmPalette.graphite500, size: 10),
+      // ── Statut ──
+      pedaBadge(kPedaDocStatusBadges, p.status ?? 'SUBMITTED'),
+      // ── Actions ──
+      Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          if (p.status == 'SUBMITTED') ...<Widget>[
+            PedaButton(
+              label: 'Valider',
+              small: true,
+              bg: const Color(0xFF0E9F6E),
+              busy: _busy,
+              onPressed: () => _validatePlan(context, p, 'VALIDATE'),
+            ),
+            const SizedBox(width: 4),
+            PedaButton(
+              label: 'Rejeter',
+              small: true,
+              bg: const Color(0xFFE11D48),
+              busy: _busy,
+              onPressed: () => _validatePlan(context, p, 'REJECT'),
+            ),
+          ],
+        ],
+      ),
+    ];
   }
 
   Future<void> _validatePlan(
@@ -1182,13 +1177,25 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
               icon: Icons.quiz_outlined,
             )
           else
-            ..._epreuves.map((PedaExamBlock b) => _epreuveCard(context, b)),
+            // ⭐ 2026-12-12 — VRAI TABLEAU (retour direction) : Évaluation |
+            //    Classe | Enseignant | Période | Épreuves | Statut | Actions.
+            PedaTable(
+              headers: const <String>[
+                'Évaluation', 'Classe', 'Enseignant', 'Période', 'Épreuves', 'Statut', 'Actions',
+              ],
+              widths: const <int>[4, 2, 3, 3, 1, 2, 3],
+              minTableWidth: 820,
+              rows: <List<Widget>>[
+                for (final PedaExamBlock b in _epreuves)
+                  _epreuveRowCells(context, b),
+              ],
+            ),
         ],
       ),
     );
   }
 
-  Widget _epreuveCard(BuildContext context, PedaExamBlock b) {
+  List<Widget> _epreuveRowCells(BuildContext context, PedaExamBlock b) {
     const Map<String, (String, Color, Color)> statusMap =
         <String, (String, Color, Color)>{
       'DRAFT': ('Brouillon', Color(0xFFF1F5F9), Color(0xFF64748B)),
@@ -1199,92 +1206,98 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
     };
     final (String label, Color bg, Color fg) =
         statusMap[b.status] ?? (b.status, const Color(0xFFF1F5F9), const Color(0xFF64748B));
-    return Container(
-      margin: const EdgeInsets.only(bottom: 9),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: HelmPalette.borderLight),
-      ),
-      child: Column(
+    return <Widget>[
+      // ── Évaluation (titre + motif rejet) ──
+      Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFDBEAFE),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  b.className ?? '—',
-                  style: const TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w900,
-                      color: HelmPalette.navy800),
-                ),
-              ),
-              const SizedBox(width: 6),
-              PedaStatusBadge(label: label, bg: bg, fg: fg),
-              const Spacer(),
-              if (b.status == 'SUBMITTED')
-                PedaButton(
-                  label: 'Traiter',
-                  small: true,
-                  bg: const Color(0xFF0E9F6E),
-                  busy: _busy,
-                  onPressed: () => _epreuveValidateModal(context, b),
-                ),
-            ],
-          ),
-          const SizedBox(height: 6),
           Text(
             b.title ?? 'Évaluation',
             overflow: TextOverflow.ellipsis,
+            maxLines: 2,
             style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w900,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
                 color: HelmPalette.graphite900),
           ),
-          Text(
-            '${b.monthLabel ?? '—'} • ${b.trimesterLabel ?? '—'} • '
-            'Évaluation du ${pedaDate(b.examDate)} • ${b.sheetsCount} épreuve(s)',
-            style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
-          ),
-          Text(
-            'Enseignant : ${b.teacherName ?? '—'}',
-            style: const TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-                color: HelmPalette.graphite700),
-          ),
           if (b.rejectionReason != null && b.rejectionReason!.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 5),
+            const SizedBox(height: 3),
             Text('Motif : ${b.rejectionReason}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                    fontSize: 10,
+                    fontSize: 9,
                     fontWeight: FontWeight.w700,
                     color: Color(0xFF9F1239))),
           ],
-          const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: <Widget>[
-              PedaButton(
-                label: 'Aperçu PDF',
-                icon: Icons.picture_as_pdf_outlined,
-                small: true,
-                bg: const Color(0xFFDC2626),
-                onPressed: () => pedaPdfShare(context, 'Bloc d\u2019épreuves', '/exam-preparation/blocks/${b.id}/export-pdf'),
-              ),
-            ],
+        ],
+      ),
+      // ── Classe ──
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+        decoration: BoxDecoration(
+          color: const Color(0xFFDBEAFE),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          b.className ?? '—',
+          style: const TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w900,
+              color: HelmPalette.navy800),
+        ),
+      ),
+      // ── Enseignant ──
+      pedaCellText(b.teacherName ?? '—',
+          bold: false, color: HelmPalette.graphite700, size: 10.5),
+      // ── Période ──
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          pedaCellText(b.monthLabel ?? '—', bold: false, size: 10),
+          Text(
+            '${b.trimesterLabel ?? '—'} • ${pedaDate(b.examDate)}',
+            style: const TextStyle(
+                fontSize: 8.5, color: HelmPalette.graphite500),
           ),
         ],
       ),
-    );
+      // ── Épreuves ──
+      Align(
+        alignment: Alignment.center,
+        child: Text(
+          '${b.sheetsCount}',
+          style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: HelmPalette.graphite900),
+        ),
+      ),
+      // ── Statut ──
+      PedaStatusBadge(label: label, bg: bg, fg: fg),
+      // ── Actions ──
+      Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'PDF',
+            icon: Icons.picture_as_pdf_outlined,
+            small: true,
+            bg: const Color(0xFFDC2626),
+            onPressed: () => pedaPdfShare(context, 'Bloc d\u2019épreuves', '/exam-preparation/blocks/${b.id}/export-pdf'),
+          ),
+          const SizedBox(width: 4),
+          if (b.status == 'SUBMITTED')
+            PedaButton(
+              label: 'Traiter',
+              small: true,
+              bg: const Color(0xFF0E9F6E),
+              busy: _busy,
+              onPressed: () => _epreuveValidateModal(context, b),
+            ),
+        ],
+      ),
+    ];
   }
 
   Future<void> _epreuveValidateModal(BuildContext context, PedaExamBlock b) async {
@@ -1487,106 +1500,93 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
               icon: Icons.event_note_outlined,
             )
           else
-            ...list.map((PedaSeminarConfig c) => _semainierCard(context, c)),
+            // ⭐ 2026-12-12 — VRAI TABLEAU (retour direction) : Semaine |
+            //    Enseignant | Classes | Période | Statut | Actions.
+            PedaTable(
+              headers: const <String>[
+                'Semaine', 'Enseignant', 'Classes', 'Période', 'Statut', 'Actions',
+              ],
+              widths: const <int>[2, 3, 3, 3, 2, 5],
+              minTableWidth: 780,
+              rows: <List<Widget>>[
+                for (final PedaSeminarConfig c in list)
+                  _semainierRowCells(context, c),
+              ],
+            ),
         ],
       ),
     );
   }
 
-  Widget _semainierCard(BuildContext context, PedaSeminarConfig c) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 9),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: HelmPalette.borderLight),
+  List<Widget> _semainierRowCells(BuildContext context, PedaSeminarConfig c) {
+    return <Widget>[
+      // ── Semaine ──
+      Container(
+        width: 42,
+        height: 30,
+        decoration: BoxDecoration(
+          color: const Color(0xFFEDE9FE),
+          borderRadius: BorderRadius.circular(9),
+        ),
+        alignment: Alignment.center,
+        child: Text('S${c.weekNumber}',
+            style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w900,
+                color: Color(0xFF5B21B6))),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      // ── Enseignant ──
+      pedaCellText(c.teacherName ?? 'Enseignant non assigné', size: 11),
+      // ── Classes ──
+      pedaCellText(
+          c.classNames.isEmpty ? '—' : c.classNames.join(', '),
+          bold: false,
+          color: HelmPalette.graphite700,
+          size: 10),
+      // ── Période ──
+      pedaCellText('${pedaDate(c.weekStartDate)} → ${pedaDate(c.weekEndDate)}',
+          bold: false, color: HelmPalette.graphite500, size: 9.5),
+      // ── Statut ──
+      _semBadge(c.status),
+      // ── Actions ──
+      Row(
+        mainAxisAlignment: MainAxisAlignment.end,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEDE9FE),
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                alignment: Alignment.center,
-                child: Text('S${c.weekNumber}',
-                    style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w900,
-                        color: Color(0xFF5B21B6))),
-              ),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      c.teacherName ?? 'Enseignant non assigné',
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w900,
-                          color: HelmPalette.graphite900),
-                    ),
-                    Text(
-                      '${pedaDate(c.weekStartDate)} → ${pedaDate(c.weekEndDate)} · '
-                      '${c.classNames.isEmpty ? '—' : c.classNames.join(', ')}',
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 9.5, color: HelmPalette.graphite500),
-                    ),
-                  ],
-                ),
-              ),
-              _semBadge(c.status),
-            ],
+          PedaButton(
+            label: 'Voir',
+            icon: Icons.visibility_outlined,
+            small: true,
+            onPressed: () => _semainierDetailModal(context, c),
           ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            alignment: WrapAlignment.end,
-            children: <Widget>[
-              PedaButton(
-                label: 'Voir',
-                icon: Icons.visibility_outlined,
-                small: true,
-                onPressed: () => _semainierDetailModal(context, c),
-              ),
-              PedaButton(
-                label: 'PDF',
-                icon: Icons.picture_as_pdf_outlined,
-                small: true,
-                bg: const Color(0xFF7C3AED),
-                onPressed: () => pedaPdfShare(context, 'Cahier du Semainier', '/pedagogy-space/seminar-config/${c.id}/export?format=pdf'),
-              ),
-              if (c.status == 'SUBMITTED') ...<Widget>[
-                PedaButton(
-                  label: 'Signer / Valider',
-                  small: true,
-                  bg: const Color(0xFF0E9F6E),
-                  busy: _busy,
-                  onPressed: () => _validateSemainier(context, c, 'VALIDATED'),
-                ),
-                PedaButton(
-                  label: 'Rejeter',
-                  small: true,
-                  bg: const Color(0xFFE11D48),
-                  busy: _busy,
-                  onPressed: () => _validateSemainier(context, c, 'REJECTED'),
-                ),
-              ],
-            ],
+          const SizedBox(width: 4),
+          PedaButton(
+            label: 'PDF',
+            icon: Icons.picture_as_pdf_outlined,
+            small: true,
+            bg: const Color(0xFF7C3AED),
+            onPressed: () => pedaPdfShare(context, 'Cahier du Semainier', '/pedagogy-space/seminar-config/${c.id}/export?format=pdf'),
           ),
+          if (c.status == 'SUBMITTED') ...<Widget>[
+            const SizedBox(width: 4),
+            PedaButton(
+              label: 'Signer / Valider',
+              small: true,
+              bg: const Color(0xFF0E9F6E),
+              busy: _busy,
+              onPressed: () => _validateSemainier(context, c, 'VALIDATED'),
+            ),
+            const SizedBox(width: 4),
+            PedaButton(
+              label: 'Rejeter',
+              small: true,
+              bg: const Color(0xFFE11D48),
+              busy: _busy,
+              onPressed: () => _validateSemainier(context, c, 'REJECTED'),
+            ),
+          ],
         ],
       ),
-    );
+    ];
   }
 
   Widget _semBadge(String status) {

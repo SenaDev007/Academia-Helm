@@ -60,10 +60,10 @@ export interface EnrollmentSubmitData {
    * s'il faut créer en même temps le compte du parent avec ses identifiants » :
    * true (défaut) = compte parent créé à l'inscription ET identifiants de
    * connexion (portail + identifiant + mot de passe simple) envoyés au
-   * parent par SMS + email (le parent se connecte par téléphone/email +
-   * mot de passe — cf. portal-auth.service.ts). false = étape skippée — le
-   * compte restera créable depuis l'onglet Famille → sous-onglet
-   * « Création de compte ».
+   * parent par WhatsApp Business (API Cloud) + email de l'école (le parent
+   * se connecte par téléphone/email + mot de passe — cf.
+   * portal-auth.service.ts). false = étape skippée — le compte restera
+   * créable depuis l'onglet Famille → sous-onglet « Création de compte ».
    */
   createParentAccounts?: boolean;
 }
@@ -833,10 +833,11 @@ export default function StudentEnrollmentForm({
               s'il faut créer en même temps le compte du parent avec ses
               identifiants » : la question est posée ICI, en même temps que la
               saisie des parents. Si cochée : compte créé + identifiants envoyés
-              au parent par SMS et email (téléphone/email + mot de passe simple
-              pour se connecter au portail parent). Si décochée :
-              skip — le compte restera créable dans l'onglet Famille →
-              sous-onglet « Création de compte » (voir StudentFamiliesContent). */}
+              au parent par WhatsApp Business (API Cloud) et email de l'école
+              (téléphone/email + mot de passe simple pour se connecter au
+              portail parent). Si décochée : skip — le compte restera créable
+              dans l'onglet Famille → sous-onglet « Création de compte »
+              (voir StudentFamiliesContent). */}
           {showParentAccountStep && (
           <div className={`rounded-xl border p-4 transition-all ${
             createParentAccounts
@@ -857,7 +858,8 @@ export default function StudentEnrollmentForm({
                 <span className="block mt-1 text-xs text-slate-600 leading-relaxed">
                   Les informations de connexion (adresse du portail + numéro de
                   téléphone ou email, avec un mot de passe simple) seront envoyées
-                  automatiquement au parent par <strong>SMS</strong> et{' '}<strong>email</strong>.
+                  automatiquement au parent par <strong>WhatsApp Business</strong> (API
+                  Cloud) et <strong>email</strong> (boîte de l'école).
                 </span>
                 {!createParentAccounts && (
                   <span className="block mt-2 text-[11px] text-amber-700">

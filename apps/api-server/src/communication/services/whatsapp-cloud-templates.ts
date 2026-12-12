@@ -222,6 +222,50 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     ),
   },
   {
+    // ⭐ déc. 2026 (demande promoteur) — IDENTIFIANTS DU COMPTE PARENT :
+    //    l'onglet Famille → « Création de compte » envoie les informations de
+    //    connexion (portail + identifiant + mot de passe) par l'API Cloud
+    //    WhatsApp Business (canal PREMIER, remplace le SMS Termii devenu
+    //    inopérant) — même chaîne que bulletin_disponible.
+    templateKey: 'compte_parent_identifiants',
+    metaName: 'compte_parent_identifiants',
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText:
+      "Bonjour, {{1}} informe que le compte parent de {{2}} est actif. Portail : {{3}}. Identifiant : {{4}}. Mot de passe : {{5}}. Contact de l'école : {{6}}. Merci.",
+    bodyVariables: extractVariables(
+      "Bonjour, {{1}} informe que le compte parent de {{2}} est actif. Portail : {{3}}. Identifiant : {{4}}. Mot de passe : {{5}}. Contact de l'école : {{6}}. Merci.",
+    ),
+    variableNames: ['school_name', 'eleve', 'portail', 'identifiant', 'mot_de_passe', 'contact_ecole'],
+    buttonUrl: 'https://wa.me/{{1}}',
+    buttonText: "Répondre à l'école",
+    example: [
+      'École Les Étoiles',
+      'Aïcha K.',
+      'https://demo.academiahelm.com/login?portal=parent',
+      '01 97 00 00 00',
+      'soleil42',
+      EXAMPLE_SCHOOL_PHONE_DISPLAY,
+    ],
+    metaCreationPayload: buildMetaPayload(
+      'compte_parent_identifiants',
+      'fr',
+      'UTILITY',
+      "Bonjour, {{1}} informe que le compte parent de {{2}} est actif. Portail : {{3}}. Identifiant : {{4}}. Mot de passe : {{5}}. Contact de l'école : {{6}}. Merci.",
+      [
+        'École Les Étoiles',
+        'Aïcha K.',
+        'https://demo.academiahelm.com/login?portal=parent',
+        '01 97 00 00 00',
+        'soleil42',
+        EXAMPLE_SCHOOL_PHONE_DISPLAY,
+      ],
+      'https://wa.me/{{1}}',
+      "Répondre à l'école",
+    ),
+  },
+  {
     templateKey: 'note_publiee',
     metaName: 'note_publiee',
     language: 'fr',

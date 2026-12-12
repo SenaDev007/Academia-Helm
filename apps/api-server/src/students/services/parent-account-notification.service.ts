@@ -11,19 +11,27 @@
  * d'encaissement (pattern receipt-notification-finance.service.ts).
  *
  * ⭐ Canaux (même architecture que le modal d'encaissement) :
- *   - 'sms'          — ⭐ nov. 2026 (demande promoteur) : VRAI SMS via Termii
- *                      (https://developers.termii.com — provider du
- *                      SmsService, activé par SMS_PROVIDER=termii +
- *                      TERMII_API_KEY). Canal de PREMIER contact pour les
- *                      identifiants : le parent sans email ne peut pas
- *                      recevoir l'email, et le message Helm Connect suppose
- *                      déjà un compte connecté — le SMS sur son numéro est
- *                      le seul canal qui fonctionne AVANT toute connexion.
- *   - 'email'        — email HTML avec branding + URL du portail + identifiant
+ *   - 'whatsapp'     — ⭐ déc. 2026 (demande promoteur) : CANAL PREMIER —
+ *                      envoi AUTO par l'API Cloud WhatsApp Business de Meta
+ *                      (WhatsAppCloudService, modèle approuvé
+ *                      `compte_parent_identifiants`, crédits du plan de
+ *                      l'école — même chaîne que bulletin_disponible). Le
+ *                      parent reçoit portail + identifiant + mot de passe
+ *                      SANS intervention manuelle. Repli : lien wa.me
+ *                      pré-rempli (côté UI) si l'API est indisponible.
+ *   - 'email'        — email HTML avec branding + URL du portail +
+ *                      identifiant — transporté par la BOÎTE DE L'ÉCOLE
+ *                      (CentralEmailService : SMTP/Gmail OAuth au nom de
+ *                      l'école, même chaîne que le module RH).
+ *   - 'sms'          — DÉPRÉCIÉ (déc. 2026, demande promoteur) : le SMS
+ *                      Termii n'est plus fonctionnel et le canal est GRISÉ
+ *                      dans les UI — conservé côté backend pour compat
+ *                      (renvoi explicite channels:['sms'] toujours possible).
  *   - 'helm_connect' — message chat au compte parent (visible une fois
- *                      connecté — garde-fou anti « œuf et poule » du SMS)
- *   - 'whatsapp'     — conservé pour compat (envoi API ; le bouton UI
- *                      « WhatsApp » utilise le lien wa.me — envoi manuel)
+ *                      connecté — garde-fou anti « œuf et poule »)
+ *
+ * ⭐ déc. 2026 — CANAUX PAR DÉFAUT : ['whatsapp', 'email'] (WhatsApp
+ *    Business d'abord + email de l'école) — le SMS est retiré du défaut.
  *
  * ⭐ nov. 2026 (demande promoteur) — MOT DE PASSE OBLIGATOIRE : le portail
  *    parent se connecte désormais par (téléphone OU email) + MOT DE PASSE.
@@ -45,6 +53,7 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../database/prisma.service';
 import { EmailService } from '../../communication/services/email.service';
 import { WhatsAppService } from '../../communication/services/whatsapp.service';
+import { WhatsAppCloudService } from '../../communication/services/whatsapp-cloud.service';
 import { SmsService } from '../../communication/services/sms.service';
 import { ChatService } from '../../communication/services/chat.service';
 import { ParentUserProvisioningService } from './parent-user-provisioning.service';
@@ -76,6 +85,7 @@ export class ParentAccountNotificationService {
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
     private readonly whatsappService: WhatsAppService,
+    private readonly whatsappCloudService: WhatsAppCloudService,
     private readonly smsService: SmsService,
     private readonly chatService: ChatService,
     private readonly configService: ConfigService,
@@ -293,9 +303,19 @@ export class ParentAccountNotificationService {
   }
 
   /**
-   * WhatsApp — conservé pour compatibilité (message texte libre, pas de
-   * template Meta dédié). Non appelé par défaut : Helm Connect remplace
-   * WhatsApp+SMS (même décision que le module Finance).
+   * ⭐ déc. 2026 (demande promoteur) — CANAL PREMIER des identifiants :
+   * envoi AUTO par l'API Cloud WhatsApp Business (WhatsAppCloudService —
+   * modèle approuvé `compte_parent_identifiants`, crédits du plan WhatsApp
+   * de l'école, quota/consentement/journal traçés dans Paramètres →
+   * WhatsApp → Historique — EXACTEMENT la même chaîne que
+   * `bulletin_disponible` du module Examens).
+   *
+   * Statuts renvoyés (mappés sur le rapport UI) :
+   *   QUEUED            → sent (file d'attente, worker Meta)
+   *   BLOCKED_QUOTA     → failed (« plan WhatsApp » — activer un plan)
+   *   BLOCKED_OPTOUT    → failed (parent désinscrit STOP)
+   *   INVALID_NUMBER    → failed (numéro invalide)
+   *   FAILED / DISABLED → failed (repli UI : lien wa.me pré-rempli)
    */
   private async sendByWhatsApp(params: {
     tenantId: string;
@@ -310,25 +330,56 @@ export class ParentAccountNotificationService {
       return { status: 'skipped', error: 'Aucun téléphone parent disponible' };
     }
 
-    const message = this.buildPlainText(params.parentName, params.studentName, params.credentials, params.branding);
-
-    const result = await this.whatsappService.sendCategorized({
+    // Variables du modèle `compte_parent_identifiants` — school_name et
+    // contact_ecole sont injectées automatiquement par le service central.
+    const cloud = await this.whatsappCloudService.send({
       tenantId: params.tenantId,
-      category: 'ADMINISTRATIF',
       module: 'students',
+      templateKey: 'compte_parent_identifiants',
       to: params.to,
-      toName: params.parentName,
+      variables: {
+        eleve: params.studentName || params.parentName || 'votre enfant',
+        portail: params.credentials.portalUrl,
+        identifiant: params.credentials.identifier,
+        mot_de_passe: params.credentials.password || 'contactez l\'administration',
+      },
+      recipientName: params.parentName,
       recipientType: 'PARENT',
-      message,
-      triggeredBy: 'SYSTEM',
+      recipientId: params.guardianId,
       relatedEntityId: params.guardianId,
       relatedEntityType: 'Guardian',
-    } as any);
+      triggeredBy: 'STAFF',
+    });
 
-    if (result.success) {
+    if (cloud.success) {
       return { status: 'sent', to: params.to };
     }
-    return { status: 'failed', to: params.to, error: result.error };
+
+    // Filet : si le service Cloud est volontairement désactivé côté
+    // école/plateforme (WHATSAPP_CLOUD_ENABLED=false), repli sur l'ancien
+    // service WhatsApp multi-providers (texte libre) — sinon rapport failed
+    // honnête (jamais de faux ✓).
+    if (cloud.status === 'DISABLED') {
+      const message = this.buildPlainText(params.parentName, params.studentName, params.credentials, params.branding);
+      const result = await this.whatsappService.sendCategorized({
+        tenantId: params.tenantId,
+        category: 'ADMINISTRATIF',
+        module: 'students',
+        to: params.to,
+        toName: params.parentName,
+        recipientType: 'PARENT',
+        message,
+        triggeredBy: 'SYSTEM',
+        relatedEntityId: params.guardianId,
+        relatedEntityType: 'Guardian',
+      } as any);
+      if (result.success) {
+        return { status: 'sent', to: params.to };
+      }
+      return { status: 'failed', to: params.to, error: result.error };
+    }
+
+    return { status: 'failed', to: params.to, error: cloud.error };
   }
 
   /**

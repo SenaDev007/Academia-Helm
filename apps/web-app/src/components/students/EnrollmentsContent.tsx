@@ -433,8 +433,8 @@ export default function EnrollmentsContent() {
 
       // ⭐ Retour explicite « identifiants envoyés » (le backend
       //    renvoie parentAccount + rapport par canal sur chaque
-      //    guardian créé — 15/11/2026 : canaux RÉELS envoyés, y
-      //    compris SMS Termii).
+      //    guardian créé — ⭐ déc. 2026 : canaux WhatsApp Business (API
+      //    Cloud) + email de l'école ; SMS déprécié/grisé).
       if (data.createParentAccounts !== false) {
         // ⭐ FIX 16/11/2026 (bug 4) : ne pas compter les échecs comme
         // des créations ; alerter explicitement sur les échecs restants.
@@ -450,10 +450,18 @@ export default function EnrollmentsContent() {
         if (createdCount > 0) {
           // Agréger les canaux réellement envoyés (sent) sur tous les parents
           const channelLabel = (ch: string) =>
-            ch === 'helm_connect' ? 'Helm Connect' : ch === 'sms' ? 'SMS' : ch;
+            ch === 'helm_connect'
+              ? 'Helm Connect'
+              : ch === 'sms'
+                ? 'SMS'
+                : ch === 'whatsapp'
+                  ? 'WhatsApp'
+                  : ch === 'email'
+                    ? 'email'
+                    : ch;
           const sentSet = new Set<string>();
-          const skippedSms = [guardianResults].flat().some(
-            (r: any) => r?.parentAccount?.notification?.sms?.status === 'skipped',
+          const skippedWhatsapp = [guardianResults].flat().some(
+            (r: any) => r?.parentAccount?.notification?.whatsapp?.status === 'skipped',
           );
           for (const r of [guardianResults].flat()) {
             const notif = (r as any)?.parentAccount?.notification ?? {};
@@ -465,7 +473,7 @@ export default function EnrollmentsContent() {
           toast({
             title: 'Comptes parents créés',
             description: sentList.length > 0
-              ? `Identifiants de connexion envoyés aux ${createdCount} parent(s) par ${sentList.join(', ')}${skippedSms ? ' (SMS non configuré — activez Termii : SMS_PROVIDER=termii + TERMII_API_KEY)' : ''}.`
+              ? `Identifiants de connexion envoyés aux ${createdCount} parent(s) par ${sentList.join(', ')}${skippedWhatsapp ? ' (WhatsApp indisponible pour un parent sans téléphone — complétez sa fiche dans Familles → Responsables)' : ''}.`
               : `Comptes créés — identifiants envoyables depuis Familles → Création de compte.`,
             variant: 'success',
           });

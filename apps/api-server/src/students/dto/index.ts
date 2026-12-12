@@ -175,6 +175,16 @@ export class BulkProvisionParentAccountDto {
   @IsIn(['create', 'resend'])
   action?: 'create' | 'resend';
 
+  /**
+   * ⭐ déc. 2026 (demande promoteur) — canaux d'envoi explicites :
+   * ['whatsapp'] = « Envoi groupé par API Cloud WhatsApp » pour les parents
+   * sans identifiant ; défaut = WhatsApp Business + email de l'école.
+   */
+  @IsOptional()
+  @IsArray()
+  @IsIn(['email', 'whatsapp', 'sms', 'helm_connect'], { each: true })
+  channels?: ('email' | 'whatsapp' | 'sms' | 'helm_connect')[];
+
   /** Frontend may send tenantId — ignored */
   @IsOptional() @IsString() tenantId?: string;
 }

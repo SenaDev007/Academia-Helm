@@ -183,6 +183,9 @@ export class ParentAccountsBulkController {
       tenantId,
       guardianIds: dto.guardianIds,
       action: dto.action || 'create',
+      // ⭐ déc. 2026 — canaux explicites (ex. ['whatsapp'] = Envoi groupé
+      //    par API Cloud WhatsApp) ; défaut WhatsApp Business + email école.
+      channels: dto.channels,
       senderUserId: user?.id, // expéditeur des messages Helm Connect (repli : directeur)
     });
   }

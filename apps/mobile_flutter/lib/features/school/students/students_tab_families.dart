@@ -409,7 +409,8 @@ class StudentsFamiliesRepository {
   }
 
   /// POST /students/:sid/guardians/:gid/account — crée (ou garantit) le
-  /// compte parent + renvoie les identifiants (défaut backend : SMS + email).
+  /// compte parent + renvoie les identifiants (⭐ déc. 2026 défaut backend :
+  /// WhatsApp Business API Cloud + email de l'école — SMS déprécié).
   Future<Map<String, dynamic>> provisionAccount(
     String studentId,
     String guardianId,
@@ -434,14 +435,21 @@ class StudentsFamiliesRepository {
 
   /// POST /students/guardians/account/bulk — génération multiple
   /// (timeout 5 min côté web : 20 parents × multi-canaux).
+  /// ⭐ déc. 2026 — `channels` explicites (ex. ['whatsapp'] = Envoi groupé
+  /// par API Cloud WhatsApp pour les parents sans identifiant).
   Future<Map<String, dynamic>> bulkProvision(
     List<String> guardianIds,
-    String action,
-  ) async {
+    String action, {
+    List<String>? channels,
+  }) async {
     try {
       final Response<dynamic> res = await _dio.post<dynamic>(
         '/students/guardians/account/bulk',
-        data: <String, dynamic>{'guardianIds': guardianIds, 'action': action},
+        data: <String, dynamic>{
+          'guardianIds': guardianIds,
+          'action': action,
+          if (channels != null && channels.isNotEmpty) 'channels': channels,
+        },
         options: Options(
           sendTimeout: const Duration(minutes: 5),
           receiveTimeout: const Duration(minutes: 5),
@@ -805,9 +813,13 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
         'helm_connect' => 'Helm Connect',
         'sms' => 'SMS',
         'email' => 'email',
+        'whatsapp' => 'WhatsApp',
         _ => ch,
       };
 
+  /// ⭐ déc. 2026 (miroir web handleProvisionAccount) — le bouton « Envoyer
+  /// identifiant » envoie AUTOMATIQUEMENT par WhatsApp Business (API Cloud)
+  /// + email de l'école — le SMS est grisé (canal devenu inopérant).
   Future<void> _provisionAccount(StudentsFamiliesStudent student, StudentsFamiliesGuardian g) async {
     final String key = _accountKey(student.id, g.guardianId);
     setState(() => _provisioningKey = key);
@@ -816,6 +828,7 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
           .read(studentsFamiliesRepositoryProvider)
           .provisionAccount(student.id, g.guardianId, <String, dynamic>{
         'sendCredentials': true,
+        'channels': <String>['whatsapp', 'email'],
       });
       setState(() => _accountResults[key] = result);
       final bool wasCreated =
@@ -922,10 +935,67 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
     }
   }
 
+  /// ⭐ déc. 2026 (miroir web handleWhatsAppCloudSend) — ENVOI AUTO par API
+  /// Cloud WhatsApp Business (même chaîne que le module Examens → bulletin
+  /// `whatsapp-send-cloud`) : le bouton « WhatsApp API » du bandeau
+  /// d'identifiants déclenche l'envoi réellement par l'API officielle Meta —
+  /// modèle `compte_parent_identifiants`, crédits du plan WhatsApp de
+  /// l'école, trace dans Paramètres → WhatsApp → Historique. Le compte est
+  /// créé au passage si le parent n'en avait pas (identifiants auto-porteurs).
+  Future<void> _whatsappCloudSend(StudentsFamiliesStudent student, StudentsFamiliesGuardian g) async {
+    final String key = _accountKey(student.id, g.guardianId);
+    if ((g.phone ?? '').trim().isEmpty) {
+      _snack(
+        'Numéro manquant — Ce parent n\'a pas de téléphone — complétez sa fiche (sous-onglet Responsables) ou utilisez le lien wa.me.',
+        error: true,
+      );
+      return;
+    }
+    setState(() => _provisioningKey = key);
+    try {
+      final Map<String, dynamic> result = await ref
+          .read(studentsFamiliesRepositoryProvider)
+          .provisionAccount(student.id, g.guardianId, <String, dynamic>{
+        'sendCredentials': true,
+        'channels': <String>['whatsapp'],
+      });
+      setState(() => _accountResults[key] = result);
+      final Map<String, dynamic> notif = result['notification'] is Map<String, dynamic>
+          ? result['notification'] as Map<String, dynamic>
+          : const <String, dynamic>{};
+      final Map<String, dynamic> st = notif['whatsapp'] is Map<String, dynamic>
+          ? notif['whatsapp'] as Map<String, dynamic>
+          : const <String, dynamic>{};
+      if (st['status'] == 'sent') {
+        _snack(
+          '✅ Envoyé par API Cloud WhatsApp — Identifiants délivrés à ${st['to'] ?? g.phone} par l\'API officielle Meta (suivi : Paramètres → WhatsApp → Historique).',
+        );
+        await _reloadAll();
+      } else if (st['status'] == 'skipped') {
+        _snack(
+          'Contact manquant — ${st['error'] ?? 'Aucun téléphone disponible pour ce parent.'}',
+          error: true,
+        );
+      } else {
+        _snack(
+          'Échec de l\'envoi WhatsApp — ${st['error'] ?? 'Erreur inconnue — utilisez l\'« Envoi rapide (lien) » en attendant.'}',
+          error: true,
+        );
+      }
+    } on _FamiliesApiException catch (e) {
+      _snack(e.message, error: true);
+    } catch (_) {
+      _snack('Échec de l\'envoi par API Cloud WhatsApp.', error: true);
+    } finally {
+      if (mounted) setState(() => _provisioningKey = null);
+    }
+  }
+
   /// ⭐ Envoi WhatsApp par LIEN wa.me pré-rempli — miroir EXACT du web
   /// (StudentFamiliesContent.handleWhatsAppSend, formule polie
   /// « Bonjour Monsieur/Madame » du 09/12/2026). Ouvre WhatsApp avec le
-  /// numéro du parent et les identifiants pré-remplis.
+  /// numéro du parent et les identifiants pré-remplis. ⭐ déc. 2026 : devenu
+  /// l'option de REPLI derrière l'envoi auto par API Cloud.
   Future<void> _whatsappSend(StudentsFamiliesStudent student, StudentsFamiliesGuardian g) async {
     final String key = _accountKey(student.id, g.guardianId);
     final String rawPhone = (g.phone ?? '').trim();
@@ -954,7 +1024,7 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
             '',
             'Portail : ${credentials['portalUrl']}',
             'Identifiant : ${credentials['identifier']}',
-            'Mot de passe : ${credentials['password'] ?? "contactez l\'administration"}',
+            'Mot de passe : ${credentials['password'] ?? "contactez l'administration"}',
             '',
             'Onglet « Parent », puis connexion avec votre identifiant et votre mot de passe.',
             '',
@@ -986,7 +1056,10 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
     );
   }
 
-  Future<void> _bulkProvision(String action) async {
+  /// ⭐ déc. 2026 — `channels` : ['whatsapp'] = ENVOI GROUPÉ par API Cloud
+  /// WhatsApp pour les parents SANS identifiant (miroir web).
+  Future<void> _bulkProvision(String action, {List<String>? channels}) async {
+    final bool whatsappOnly = channels != null && channels.length == 1 && channels.first == 'whatsapp';
     final List<String> ids = _filteredAccountsStudents
         .expand((StudentsFamiliesStudent s) => s.guardians)
         .where((StudentsFamiliesGuardian g) =>
@@ -1008,13 +1081,15 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Text(
           action == 'create'
-              ? 'Création multiple des comptes parents'
+              ? (whatsappOnly ? 'Envoi groupé WhatsApp (API)' : 'Création multiple des comptes parents')
               : 'Envoi multiple des identifiants',
           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _kSlate900),
         ),
         content: Text(
           action == 'create'
-              ? 'Créer ${ids.length} compte(s) parent et envoyer les identifiants (SMS et email) ?'
+              ? (whatsappOnly
+                  ? 'Créer ${ids.length} compte(s) parent et envoyer les identifiants par API Cloud WhatsApp ?'
+                  : 'Créer ${ids.length} compte(s) parent et envoyer les identifiants (WhatsApp Business et email) ?')
               : 'Renvoyer les identifiants (mot de passe régénéré) à ${ids.length} parent(s) ?',
           style: const TextStyle(fontSize: 12.5, color: _kSlate500),
         ),
@@ -1041,12 +1116,12 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
     try {
       final Map<String, dynamic> result = await ref
           .read(studentsFamiliesRepositoryProvider)
-          .bulkProvision(ids, action);
+          .bulkProvision(ids, action, channels: channels);
       setState(() {
         _bulkResult = StudentsFamiliesBulkOutcome.fromJson(action, result);
       });
       _snack(
-        '${action == 'create' ? 'Création multiple terminée' : 'Envoi multiple terminé'} — ${_bulkResult!.summaryText}',
+        '${action == 'create' ? (whatsappOnly ? 'Envoi groupé WhatsApp (API) terminé' : 'Création multiple terminée') : 'Envoi multiple terminé'} — ${_bulkResult!.summaryText}',
         warn: _bulkResult!.failed > 0,
       );
       await _reloadAll();
@@ -1340,7 +1415,7 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
               ),
               SizedBox(height: 4),
               Text(
-                'Les informations de connexion (adresse du portail + numéro de téléphone ou email, avec un mot de passe simple) seront envoyées au parent par SMS (premier canal : le parent n\u2019a pas forcément d\u2019email) et email.',
+                'Les informations de connexion (adresse du portail + numéro de téléphone ou email, avec un mot de passe simple) sont envoyées au parent par WhatsApp Business (API Cloud — envoi automatique) et email (boîte de l\'école). Le canal SMS est désactivé.',
                 style: TextStyle(
                   fontSize: 11,
                   height: 1.5,
@@ -1388,6 +1463,21 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              // ⭐ déc. 2026 (demande promoteur) — ENVOI GROUPÉ par API Cloud
+              //     WhatsApp pour les parents SANS identifiant : crée les
+              //     comptes manquants puis déclenche l'envoi automatique par
+              //     l'API officielle Meta (miroir web).
+              _BulkButton(
+                label: _bulkAction == 'create'
+                    ? 'Envoi groupé WhatsApp en cours…'
+                    : 'Envoi groupé WhatsApp (API) — $_bulkCreateCount sans identifiant',
+                loading: _bulkAction == 'create',
+                disabled: _bulkAction != null || _bulkCreateCount == 0,
+                color: const Color(0xFF25D366),
+                icon: Icons.chat_bubble_rounded,
+                onTap: () => _bulkProvision('create', channels: <String>['whatsapp']),
               ),
               const SizedBox(height: 8),
               Row(
@@ -1489,6 +1579,8 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
                     _provisionAccount(targets[i], g),
                 onResendChannel: (StudentsFamiliesGuardian g, String channel) =>
                     _resendChannel(targets[i], g, channel),
+                onWhatsAppApiSend: (StudentsFamiliesGuardian g) =>
+                    _whatsappCloudSend(targets[i], g),
                 onWhatsAppSend: (StudentsFamiliesGuardian g) =>
                     _whatsappSend(targets[i], g),
                 accountKey: _accountKey,
@@ -2142,6 +2234,7 @@ class _AccountStudentCard extends StatelessWidget {
     required this.provisioningKey,
     required this.onProvision,
     required this.onResendChannel,
+    required this.onWhatsAppApiSend,
     required this.onWhatsAppSend,
     required this.accountKey,
   });
@@ -2151,6 +2244,7 @@ class _AccountStudentCard extends StatelessWidget {
   final String? provisioningKey;
   final ValueChanged<StudentsFamiliesGuardian> onProvision;
   final void Function(StudentsFamiliesGuardian g, String channel) onResendChannel;
+  final ValueChanged<StudentsFamiliesGuardian> onWhatsAppApiSend;
   final ValueChanged<StudentsFamiliesGuardian> onWhatsAppSend;
   final String Function(String studentId, String guardianId) accountKey;
 
@@ -2236,6 +2330,7 @@ class _AccountStudentCard extends StatelessWidget {
                         provisioningKey == accountKey(student.id, g.guardianId),
                     onProvision: () => onProvision(g),
                     onResendChannel: (String channel) => onResendChannel(g, channel),
+                    onWhatsAppApiSend: () => onWhatsAppApiSend(g),
                     onWhatsAppSend: () => onWhatsAppSend(g),
                   ),
               ],
@@ -2254,6 +2349,7 @@ class _GuardianAccountBlock extends StatelessWidget {
     required this.working,
     required this.onProvision,
     required this.onResendChannel,
+    required this.onWhatsAppApiSend,
     required this.onWhatsAppSend,
   });
 
@@ -2262,6 +2358,7 @@ class _GuardianAccountBlock extends StatelessWidget {
   final bool working;
   final VoidCallback onProvision;
   final ValueChanged<String> onResendChannel;
+  final VoidCallback onWhatsAppApiSend;
   final VoidCallback onWhatsAppSend;
 
   bool get hasAccount =>
@@ -2510,15 +2607,31 @@ class _GuardianAccountBlock extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  // Statuts par canal + renvoi unitaire (SMS Termii / Email /
-                  // ⭐ WhatsApp lien wa.me — parité web 09/12/2026).
+                  // Statuts par canal + renvoi unitaire — ⭐ déc. 2026
+                  // (miroir web) : SMS GRISÉ (canal devenu inopérant —
+                  // demande promoteur), WhatsApp = ENVOI AUTO par API Cloud
+                  // Business (Meta) + « lien » wa.me pré-rempli en repli,
+                  // Email = boîte de l'école (SMTP au nom de l'école).
                   Row(
                     children: <Widget>[
                       Expanded(
                         child: _ChannelButton(
                           label: 'SMS',
                           status: _statusOf(notif, 'sms'),
-                          onTap: working ? null : () => onResendChannel('sms'),
+                          disabled: true,
+                          tooltip:
+                              'SMS désactivé — canal non fonctionnel. L\'envoi se fait automatiquement par WhatsApp Business (API Cloud) et email.',
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _ChannelButton(
+                          label: 'WhatsApp API',
+                          status: _statusOf(notif, 'whatsapp'),
+                          accent: true,
+                          tooltip:
+                              'Envoyer automatiquement les identifiants par API Cloud WhatsApp Business (Meta) — suivi dans Paramètres → WhatsApp → Historique',
+                          onTap: working ? null : onWhatsAppApiSend,
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -2526,18 +2639,50 @@ class _GuardianAccountBlock extends StatelessWidget {
                         child: _ChannelButton(
                           label: 'Email',
                           status: _statusOf(notif, 'email'),
+                          tooltip:
+                              'Envoyer les identifiants par email — boîte de l\'école (SMTP au nom de l\'école)',
                           onTap: working ? null : () => onResendChannel('email'),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _ChannelButton(
-                          label: 'WhatsApp',
-                          status: _statusOf(notif, 'whatsapp'),
-                          onTap: working ? null : onWhatsAppSend,
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  // Repli : envoi rapide par lien wa.me pré-rempli (miroir
+                  // web « lien » — pattern Finance « Envoi rapide (lien) »).
+                  Material(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(9),
+                    child: InkWell(
+                      onTap: working ? null : onWhatsAppSend,
+                      borderRadius: BorderRadius.circular(9),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(color: _kSlate200),
+                        ),
+                        child: const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: <Widget>[
+                            Icon(Icons.link, size: 13, color: _kSlate500),
+                            SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                'Envoi rapide (lien) — ouvre WhatsApp avec le message pré-rempli',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: _kSlate500,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ],
               ),
@@ -2556,53 +2701,121 @@ class _GuardianAccountBlock extends StatelessWidget {
 }
 
 class _ChannelButton extends StatelessWidget {
-  const _ChannelButton({required this.label, required this.status, required this.onTap});
+  const _ChannelButton({
+    required this.label,
+    required this.status,
+    this.onTap,
+    this.disabled = false,
+    this.accent = false,
+    this.tooltip,
+  });
 
   final String label;
   final String status; // sent | failed | skipped | ''
   final VoidCallback? onTap;
+  /// ⭐ déc. 2026 — bouton GRISÉ (SMS désactivé, canal non fonctionnel).
+  final bool disabled;
+  /// ⭐ déc. 2026 — accent WhatsApp (vert API Cloud, bouton principal).
+  final bool accent;
+  final String? tooltip;
 
   @override
   Widget build(BuildContext context) {
-    final Color bg = status == 'sent' ? _kEmerald100 : Colors.white;
-    final Color border = status == 'sent' ? _kEmerald200 : _kSlate200;
-    final Color fg = status == 'sent' ? _kEmerald700 : _kSlate700;
-    return Material(
-      color: bg,
-      borderRadius: BorderRadius.circular(9),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(9),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(9),
-            border: Border.all(color: border),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              Text(
-                label,
-                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: fg),
+    Widget button;
+    if (disabled) {
+      button = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: _kSlate100,
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(color: _kSlate200),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            Flexible(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const Icon(Icons.block, size: 11, color: _kSlate400),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 10.5, fontWeight: FontWeight.w800, color: _kSlate400),
+                    ),
+                  ),
+                ],
               ),
-              if (status == 'sent') ...<Widget>[
-                const SizedBox(width: 4),
-                const Text('✓', style: TextStyle(fontSize: 10, color: _kEmerald600)),
+            ),
+          ],
+        ),
+      );
+    } else {
+      final Color bg = status == 'sent'
+          ? _kEmerald100
+          : accent
+              ? const Color(0xFF25D366).withValues(alpha: 0.10)
+              : Colors.white;
+      final Color border = status == 'sent'
+          ? _kEmerald200
+          : accent
+              ? const Color(0xFF25D366).withValues(alpha: 0.50)
+              : _kSlate200;
+      final Color fg = status == 'sent'
+          ? _kEmerald700
+          : accent
+              ? const Color(0xFF128C4A)
+              : _kSlate700;
+      button = Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(9),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(9),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(color: border),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: fg),
+                  ),
+                ),
+                if (status == 'sent') ...<Widget>[
+                  const SizedBox(width: 4),
+                  const Text('✓', style: TextStyle(fontSize: 10, color: _kEmerald600)),
+                ],
+                if (status == 'failed') ...<Widget>[
+                  const SizedBox(width: 4),
+                  const Text('✗', style: TextStyle(fontSize: 10, color: _kRose700)),
+                ],
+                if (status == 'skipped') ...<Widget>[
+                  const SizedBox(width: 4),
+                  Text('—', style: TextStyle(fontSize: 10, color: _kAmber700.withValues(alpha: 0.8))),
+                ],
               ],
-              if (status == 'failed') ...<Widget>[
-                const SizedBox(width: 4),
-                const Text('✗', style: TextStyle(fontSize: 10, color: _kRose700)),
-              ],
-              if (status == 'skipped') ...<Widget>[
-                const SizedBox(width: 4),
-                Text('—', style: TextStyle(fontSize: 10, color: _kAmber700.withValues(alpha: 0.8))),
-              ],
-            ],
+            ),
           ),
         ),
-      ),
-    );
+      );
+    }
+    if (tooltip != null) {
+      return Tooltip(message: tooltip!, triggerMode: TooltipTriggerMode.longPress, child: button);
+    }
+    return button;
   }
 }
 

@@ -676,10 +676,17 @@ class StudentsService {
   async bulkProvisionParentAccounts(
     guardianIds: string[],
     action: 'create' | 'resend',
+    channels?: ('email' | 'whatsapp' | 'sms' | 'helm_connect')[],
   ): Promise<any> {
     return apiFetch(`${BASE_URL}/guardians/account/bulk`, {
       method: "POST",
-      body: { guardianIds, action },
+      body: {
+        guardianIds,
+        action,
+        // ⭐ déc. 2026 — canaux explicites (ex. ['whatsapp'] = Envoi groupé
+        //    par API Cloud WhatsApp) ; défaut WhatsApp Business + email école.
+        ...(channels?.length ? { channels } : {}),
+      },
       timeout: 300000,
     });
   }

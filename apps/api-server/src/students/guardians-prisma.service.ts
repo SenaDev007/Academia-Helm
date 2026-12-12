@@ -117,11 +117,11 @@ export class GuardiansPrismaService {
       // ⭐ nov. 2026 (demande promoteur « envoyer les identifiants ») : envoi
       //    des informations de connexion (portail + identifiant + MOT DE PASSE
       //    SIMPLE — obligatoire depuis nov. 2026).
-      //    Canaux « SMS + email » (le SMS via Termii est le premier canal : le
-      //    parent sans email ne peut rien recevoir par email ; Helm Connect
-      //    suppose déjà un compte connecté — inutile AVANT la 1re connexion).
-      //    Si le service SMS n'est pas configuré, le canal est « skipped » avec
-      //    un message explicite (jamais de faux succès).
+      //    ⭐ déc. 2026 (demande promoteur) — canaux « WhatsApp Business +
+      //    email » : l'API Cloud WhatsApp (compte_parent_identifiants) est le
+      //    canal PREMIER (le SMS Termii n'est plus fonctionnel — grisé dans
+      //    les UI) et l'email part de la BOÎTE DE L'ÉCOLE (SMTP/Gmail au nom
+      //    de l'école — même chaîne que le module RH).
       if (data.sendCredentials === true && parentAccount) {
         try {
           // ⭐ Mot de passe simple (régénéré à chaque envoi — auto-porteur)
@@ -137,7 +137,8 @@ export class GuardiansPrismaService {
             tenantId: data.tenantId,
             guardianId: guardian.id,
             studentId: data.studentId,
-            channels: ['sms', 'email'],
+            // ⭐ déc. 2026 — défaut WhatsApp Business (API Cloud) + email école.
+            channels: ['whatsapp', 'email'],
             senderUserId: data.senderUserId,
             password: passwordResult?.password ?? null,
           });
@@ -180,7 +181,8 @@ export class GuardiansPrismaService {
    * « Création de compte » : crée (ou garantit) le compte parent pour un
    * responsable qui n'en avait pas (wizard avec étape skippée), et envoie
    * les informations de connexion au parent par les canaux demandés
-   * (défaut SMS + email — ⭐ 16/11/2026 fix 1.0.8 : Helm Connect retiré des
+   * (défaut ⭐ déc. 2026 : WhatsApp Business API Cloud + email de l'école —
+   * le SMS Termii est déprécié/grisé ; fix 1.0.8 : Helm Connect retiré des
    * canaux d'identifiants, le message chat suppose déjà un compte connecté).
    *
    * ⭐ nov. 2026 — MOT DE PASSE : les identifiants incluent un mot de passe
@@ -263,7 +265,8 @@ export class GuardiansPrismaService {
         tenantId: params.tenantId,
         guardianId: params.guardianId,
         studentId: params.studentId,
-        channels: params.channels?.length ? params.channels : ['sms', 'email'],
+        // ⭐ déc. 2026 — défaut WhatsApp Business (API Cloud) + email école.
+        channels: params.channels?.length ? params.channels : ['whatsapp', 'email'],
         senderUserId: params.senderUserId,
         password,
       });
@@ -298,6 +301,10 @@ export class GuardiansPrismaService {
     guardianIds: string[];
     action: 'create' | 'resend';
     senderUserId?: string;
+    /** ⭐ déc. 2026 — canaux d'envoi explicites (ex. ['whatsapp'] pour
+     *  l'« Envoi groupé par API Cloud WhatsApp » des parents sans
+     *  identifiant). Défaut : WhatsApp Business + email de l'école. */
+    channels?: ('email' | 'whatsapp' | 'sms' | 'helm_connect')[];
   }) {
     const uniqueIds = [...new Set((params.guardianIds || []).filter(Boolean))].slice(0, 100); // garde-fou
     if (uniqueIds.length === 0) {
@@ -347,6 +354,7 @@ export class GuardiansPrismaService {
         createAccount: params.action === 'create',
         sendCredentials: true,
         senderUserId: params.senderUserId,
+        channels: params.channels,
       });
 
       const notif: Record<string, any> = r?.notification ?? {};

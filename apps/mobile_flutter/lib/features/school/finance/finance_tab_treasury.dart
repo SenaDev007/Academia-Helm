@@ -804,26 +804,36 @@ class _FinanceTreasuryTabState extends ConsumerState<FinanceTreasuryTab> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
+              // ⭐ 2026-12-12 — VRAI TABLEAU scrollable horizontalement :
+              //    plus de colonnes comprimées/débordantes (retour promoteur
+              //    « le tableau est fixe, les éléments débordent, tout est
+              //    collé ») — largeurs minimales garanties, tout sur UNE
+              //    ligne, miroir du <table> web.
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: 880,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
               Container(
                 color: _kSlate50,
                 padding: const EdgeInsets.symmetric(
                     horizontal: 12, vertical: 8),
                 child: Row(
                   children: <Widget>[
-                    const Expanded(
-                        flex: 4,
-                        child: _Head('Date')),
-                    const Expanded(flex: 2, child: _Head('Type')),
-                    const Expanded(
-                        flex: 4,
+                    const SizedBox(width: 92, child: _Head('Date')),
+                    const SizedBox(width: 86, child: _Head('Type')),
+                    const SizedBox(
+                        width: 136,
                         child: _Head('Encaissements', right: true)),
-                    const Expanded(
-                        flex: 4,
+                    const SizedBox(
+                        width: 136,
                         child: _Head('Dépenses', right: true)),
-                    const Expanded(
-                        flex: 4, child: _Head('Solde', right: true)),
-                    Expanded(flex: 3, child: _Head('Statut', center: true)),
-                    Expanded(flex: 3, child: _Head('Actions', center: true)),
+                    const SizedBox(
+                        width: 136, child: _Head('Solde', right: true)),
+                    SizedBox(width: 112, child: _Head('Statut', center: true)),
+                    SizedBox(width: 152, child: _Head('Actions', center: true)),
                   ],
                 ),
               ),
@@ -856,8 +866,8 @@ class _FinanceTreasuryTabState extends ConsumerState<FinanceTreasuryTab> {
                       horizontal: 12, vertical: 10),
                   child: Row(
                     children: <Widget>[
-                      const Expanded(
-                        flex: 6,
+                      const SizedBox(
+                        width: 178,
                         child: Text(
                           'TOTAUX',
                           textAlign: TextAlign.right,
@@ -868,11 +878,12 @@ class _FinanceTreasuryTabState extends ConsumerState<FinanceTreasuryTab> {
                           ),
                         ),
                       ),
-                      Expanded(
-                        flex: 4,
+                      SizedBox(
+                        width: 136,
                         child: Text(
                           _money(_totalIncome),
                           textAlign: TextAlign.right,
+                          maxLines: 1,
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w800,
@@ -880,11 +891,12 @@ class _FinanceTreasuryTabState extends ConsumerState<FinanceTreasuryTab> {
                           ),
                         ),
                       ),
-                      Expanded(
-                        flex: 4,
+                      SizedBox(
+                        width: 136,
                         child: Text(
                           _money(_totalExpense),
                           textAlign: TextAlign.right,
+                          maxLines: 1,
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w800,
@@ -892,11 +904,12 @@ class _FinanceTreasuryTabState extends ConsumerState<FinanceTreasuryTab> {
                           ),
                         ),
                       ),
-                      Expanded(
-                        flex: 4,
+                      SizedBox(
+                        width: 136,
                         child: Text(
                           _money(_totalNet),
                           textAlign: TextAlign.right,
+                          maxLines: 1,
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w800,
@@ -905,10 +918,15 @@ class _FinanceTreasuryTabState extends ConsumerState<FinanceTreasuryTab> {
                           ),
                         ),
                       ),
-                      const Expanded(flex: 6, child: SizedBox()),
+                      const SizedBox(width: 112),
+                      const SizedBox(width: 152),
                     ],
                   ),
                 ),
+            ],
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -927,14 +945,15 @@ class _FinanceTreasuryTabState extends ConsumerState<FinanceTreasuryTab> {
               ? null
               : Border(bottom: BorderSide(color: _kSlate100, width: 1)),
         ),
-        child: Column(
-          children: <Widget>[
-            Row(
+        // ⭐ 2026-12-12 — UNE seule ligne à largeurs fixes (scroll
+        //    horizontal), montants jamais coupés.
+        child: Row(
               children: <Widget>[
-                Expanded(
-                  flex: 4,
+                SizedBox(
+                  width: 92,
                   child: Text(
                     _shortDate(c.date),
+                    maxLines: 1,
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
@@ -942,12 +961,13 @@ class _FinanceTreasuryTabState extends ConsumerState<FinanceTreasuryTab> {
                     ),
                   ),
                 ),
-                Expanded(flex: 2, child: _typeBadge(c)),
-                Expanded(
-                  flex: 4,
+                SizedBox(width: 86, child: _typeBadge(c)),
+                SizedBox(
+                  width: 136,
                   child: Text(
                     _money(c.totalIncome),
                     textAlign: TextAlign.right,
+                    maxLines: 1,
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w700,
@@ -955,11 +975,12 @@ class _FinanceTreasuryTabState extends ConsumerState<FinanceTreasuryTab> {
                     ),
                   ),
                 ),
-                Expanded(
-                  flex: 4,
+                SizedBox(
+                  width: 136,
                   child: Text(
                     _money(c.totalExpense),
                     textAlign: TextAlign.right,
+                    maxLines: 1,
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w700,
@@ -967,11 +988,12 @@ class _FinanceTreasuryTabState extends ConsumerState<FinanceTreasuryTab> {
                     ),
                   ),
                 ),
-                Expanded(
-                  flex: 4,
+                SizedBox(
+                  width: 136,
                   child: Text(
                     _money(c.netBalance),
                     textAlign: TextAlign.right,
+                    maxLines: 1,
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w800,
@@ -979,9 +1001,9 @@ class _FinanceTreasuryTabState extends ConsumerState<FinanceTreasuryTab> {
                     ),
                   ),
                 ),
-                Expanded(flex: 3, child: Center(child: _statusBadge(c))),
-                Expanded(
-                  flex: 3,
+                SizedBox(width: 112, child: Center(child: _statusBadge(c))),
+                SizedBox(
+                  width: 152,
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: <Widget>[
@@ -1006,8 +1028,6 @@ class _FinanceTreasuryTabState extends ConsumerState<FinanceTreasuryTab> {
                   ),
                 ),
               ],
-            ),
-          ],
         ),
       ),
     );
@@ -1126,14 +1146,17 @@ class _SubTabBar extends StatelessWidget {
           bottom: BorderSide(color: _kSlate200, width: 1),
         ),
       ),
-      child: Row(
+      // ⭐ 2026-12-12 — Wrap au lieu de Row : jamais de débordement sur
+      //    petits écrans (« Clôture journalière » reste sur UNE ligne).
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
         children: <Widget>[
           _chip(
             id: 'dashboard',
             label: 'Tableau de bord',
             icon: Icons.insert_chart_outlined,
           ),
-          const SizedBox(width: 8),
           _chip(
             id: 'cloture',
             label: 'Clôture journalière',
@@ -1274,8 +1297,12 @@ class _Head extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // ⭐ 2026-12-12 — UNE ligne obligatoire (scroll horizontal porte
+    //    l'espace nécessaire).
     return Text(
       label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       textAlign: right
           ? TextAlign.right
           : (center ? TextAlign.center : TextAlign.left),

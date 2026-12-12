@@ -879,8 +879,10 @@ class _FinanceRecoveryTabState extends ConsumerState<FinanceRecoveryTab> {
       yearId = _s(node['id']);
       yearName = _s(node['name'] ?? node['label']);
     }
-    final List<RecoveryYearOpt> years = await _repo.years();
-    final List<RecoveryLevel> levels = await _repo.schoolLevels();
+    // ⭐ 2026-12-12 — années + niveaux en PARALLÈLE (Future.wait) : avant,
+    //    deux GETs séquentiels allongeaient le shimmer à chaque ouverture.
+    final (List<RecoveryYearOpt> years, List<RecoveryLevel> levels) =
+        await (_repo.years(), _repo.schoolLevels()).wait;
     if (!mounted) return;
     setState(() {
       _yearId = (yearId != null && yearId.isNotEmpty) ? yearId : null;
@@ -891,24 +893,37 @@ class _FinanceRecoveryTabState extends ConsumerState<FinanceRecoveryTab> {
       // du contexte au premier chargement.
       _yearFilterId = _yearId ?? 'ALL';
     });
-    if (_yearId != null) {
-      final List<RecoveryClassOpt> cls = await _repo.classes(_yearId!);
-      if (mounted) setState(() => _classes = cls);
-    }
+    // Les classes et la charge principale partent immédiatement, en
+    // parallèle (le tableau ne dépend pas des listes de classes).
+    final Future<void> clsF = _yearId != null
+        ? _repo
+            .classes(_yearId!)
+            .then((List<RecoveryClassOpt>? cls) {
+            if (mounted) setState(() => _classes = cls ?? const <RecoveryClassOpt>[]);
+          })
+        : Future<void>.value();
     _load();
+    await clsF;
   }
 
   Future<void> _load() async {
     setState(() { _loading = true; _error = false; });
+    // ⭐ 2026-12-12 — les 4 requêtes indépendantes en PARALLÈLE (avant :
+    //    4 awaits séquentiels = le tableau s'affichait au ralenti à chaque
+    //    pull-to-refresh et après chaque mutation).
     final List<RecoveryArrear> arrears = await _repo.arrears();
     RecoveryStats? stats;
     List<RecoveryReminder> reminders = const <RecoveryReminder>[];
     RecoverySettings? settings;
     if (_yearId != null) {
-      stats = await _repo.statistics(_yearId!);
-      reminders = await _repo.reminders(_yearId!);
+      final (RecoveryStats? st, List<RecoveryReminder> rem) =
+          await (_repo.statistics(_yearId!), _repo.reminders(_yearId!)).wait;
+      stats = st;
+      reminders = rem;
+      settings = await _repo.settings();
+    } else {
+      settings = await _repo.settings();
     }
-    settings = await _repo.settings();
     if (!mounted) return;
     setState(() {
       _arrears = arrears;
@@ -1513,37 +1528,39 @@ class _FinanceRecoveryTabState extends ConsumerState<FinanceRecoveryTab> {
       (id: 'reminders', label: 'Relances'),
       (id: 'settings', label: 'Paramétrage'),
     ];
+    // ⭐ 2026-12-12 — Wrap à largeur naturelle au lieu de 4 Expanded
+    //    égaux : plus de libellés tronqués (« Tableau de b… ») sur
+    //    téléphone — miroir des chips scrollables du web.
     return HelmCard(
       padding: const EdgeInsets.all(6),
-      child: Row(
+      child: Wrap(
+        spacing: 4,
+        runSpacing: 4,
         children: <Widget>[
           for (int i = 0; i < tabs.length; i++)
-            Expanded(
-              child: GestureDetector(
-                onTap: () => setState(() => _subTab = tabs[i].id),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 9),
-                  decoration: BoxDecoration(
-                    color: _subTab == tabs[i].id
-                        ? HelmPalette.navySite
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    tabs[i].label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: _subTab == tabs[i].id
-                            ? FontWeight.w800
-                            : FontWeight.w600,
-                        color: _subTab == tabs[i].id
-                            ? Colors.white
-                            : _kSlate600),
-                  ),
+            GestureDetector(
+              onTap: () => setState(() => _subTab = tabs[i].id),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                decoration: BoxDecoration(
+                  color: _subTab == tabs[i].id
+                      ? HelmPalette.navySite
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  tabs[i].label,
+                  maxLines: 1,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: _subTab == tabs[i].id
+                          ? FontWeight.w800
+                          : FontWeight.w600,
+                      color: _subTab == tabs[i].id
+                          ? Colors.white
+                          : _kSlate600),
                 ),
               ),
             ),
@@ -1614,7 +1631,8 @@ class _FinanceRecoveryTabState extends ConsumerState<FinanceRecoveryTab> {
                             j++)
                           Expanded(
                             child: Padding(
-                              padding: EdgeInsets.only(left: j == i ? 0 : 8),
+                              // ⭐ 2026-12-12 — 8 → 12 : cartes collées.
+                              padding: EdgeInsets.only(left: j == i ? 0 : 12),
                               child: _dashKpiCard(kpiCards[j]),
                             ),
                           ),
@@ -1655,7 +1673,8 @@ class _FinanceRecoveryTabState extends ConsumerState<FinanceRecoveryTab> {
                                 Expanded(
                                   child: Padding(
                                     padding:
-                                        EdgeInsets.only(left: j == i ? 0 : 8),
+                                        // ⭐ 2026-12-12 — 8 → 12 : aération.
+                                        EdgeInsets.only(left: j == i ? 0 : 12),
                                     child: _severityCard(_kLevelOrder[j], kpis),
                                   ),
                                 ),
@@ -3466,27 +3485,32 @@ class _FinanceRecoveryTabState extends ConsumerState<FinanceRecoveryTab> {
 
   Widget _amountCell(String label, String value,
       {required Color color, bool bold = false}) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Text(
-          label.toUpperCase(),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 8.5, fontWeight: FontWeight.w800,
-              color: _kSlate400, letterSpacing: 0.5),
-        ),
-        const SizedBox(height: 3),
-        Text(
-          value,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: bold ? FontWeight.w900 : FontWeight.w800,
-              color: color),
-        ),
-      ],
+    // ⭐ 2026-12-12 — padding horizontal interne : cellules côte à côte
+    //    collées (0 px) → aération sur tous les sous-onglets.
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 9),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            label.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 8.5, fontWeight: FontWeight.w800,
+                color: _kSlate400, letterSpacing: 0.5),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: bold ? FontWeight.w900 : FontWeight.w800,
+                color: color),
+          ),
+        ],
+      ),
     );
   }
 }

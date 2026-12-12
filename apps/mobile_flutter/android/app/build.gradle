@@ -107,3 +107,9 @@ android {
 flutter {
     source "../.."
 }
+
+// ⭐ 2026-12-12 — canal natif « Téléchargements » (MainActivity) :
+//    ActivityCompat/ContextCompat nécessitent androidx.core explicite.
+dependencies {
+    implementation "androidx.core:core-ktx:1.13.1"
+}

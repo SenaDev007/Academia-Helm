@@ -834,8 +834,12 @@ class _FinanceCashRegistersTabState
       _loading = true;
       _error = false;
     });
-    await _resolveYear();
-    final List<FinanceCashRegistersRegister>? list = await _repo.registers();
+    // ⭐ 2026-12-12 — resolveYear + caisses en PARALLÈLE (registers() ne
+    //    dépend pas de l'année) : la liste s'affiche plus vite.
+    final (_, List<FinanceCashRegistersRegister>? list) = await (
+      _resolveYear(),
+      _repo.registers(),
+    ).wait;
     if (!mounted) return;
     setState(() {
       _registers = list ?? const <FinanceCashRegistersRegister>[];
@@ -857,8 +861,14 @@ class _FinanceCashRegistersTabState
   }
 
   Future<void> _loadStaff() async {
-    final List<FinanceCashRegistersStaff>? admin = await _repo.staff('ADMIN');
-    final List<FinanceCashRegistersStaff>? support = await _repo.staff('SUPPORT');
+    // ⭐ 2026-12-12 — les deux rôles en PARALLÈLE (Future.wait) au lieu de
+    //    deux awaits séquentiels.
+    final (List<FinanceCashRegistersStaff>? admin,
+            List<FinanceCashRegistersStaff>? support) =
+        await (
+      _repo.staff('ADMIN'),
+      _repo.staff('SUPPORT'),
+    ).wait;
     if (!mounted) return;
     setState(() {
       _staff = <FinanceCashRegistersStaff>[
@@ -1360,10 +1370,17 @@ class _FinanceCashRegistersTabState
       .length;
 
   FinanceCashRegistersRegister? get _mainRegister {
+    // ⭐ 2026-12-12 — UNIQUEMENT la caisse de code « MAIN » est la caisse
+    //    principale. Avant, SANS caisse MAIN, `_registers.first` était
+    //    consommée comme coffre-fort puis RETIRÉE de la grille
+    //    (`_secondaryRegisters`) → une caisse disparaissait de l'onglet
+    //    Caisses (« toutes les caisses ne s'affichent pas » — retour
+    //    promoteur). Désormais : pas de MAIN → aucune carte coffre, la
+    //    grille liste TOUTES les caisses.
     for (final FinanceCashRegistersRegister r in _registers) {
       if (r.code.toUpperCase() == 'MAIN') return r;
     }
-    return _registers.isEmpty ? null : _registers.first;
+    return null;
   }
 
   List<FinanceCashRegistersRegister> get _secondaryRegisters {

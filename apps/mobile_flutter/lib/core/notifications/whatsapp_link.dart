@@ -27,16 +27,17 @@ String? buildWhatsAppLink(String rawPhone, String message) {
 
 /// Ouvre WhatsApp (app native ou web) avec le message pré-rempli.
 /// Retourne false si le numéro est vide ou WhatsApp indisponible.
+///
+/// ⭐ 2026-12-12 — PLUS de gate `canLaunchUrl` : sur Android 11+ (API 30),
+/// `canLaunchUrl` échoue pour wa.me tant que le manifest ne déclare pas de
+/// `<queries>` — l'app renvoyait alors false et affichait un second modal
+/// (« Ouvrir le lien ») qui lui-même n'ouvrait rien. On lance DIRECTEMENT
+/// via `launchUrl` (lancement implicite, non filtré par la visibilité des
+/// paquets) et on attrape l'exception en repli.
 Future<bool> openWhatsApp(String rawPhone, String message) async {
   final String? url = buildWhatsAppLink(rawPhone, message);
   if (url == null) return false;
-  try {
-    final Uri uri = Uri.parse(url);
-    if (!await canLaunchUrl(uri)) return false;
-    return launchUrl(uri, mode: LaunchMode.externalApplication);
-  } catch (_) {
-    return false;
-  }
+  return openExternalLink(url);
 }
 
 /// Ouvre un lien externe quelconque (wa.me déjà construit par le backend,
@@ -45,9 +46,13 @@ Future<bool> openExternalLink(String url) async {
   if (url.isEmpty) return false;
   try {
     final Uri uri = Uri.parse(url);
-    if (!await canLaunchUrl(uri)) return false;
-    return launchUrl(uri, mode: LaunchMode.externalApplication);
+    return await launchUrl(uri, mode: LaunchMode.externalApplication);
   } catch (_) {
-    return false;
+    // Repli : mode plateforme (navigateur par défaut) avant d'abandonner.
+    try {
+      return await launchUrl(Uri.parse(url), mode: LaunchMode.platformDefault);
+    } catch (_) {
+      return false;
+    }
   }
 }

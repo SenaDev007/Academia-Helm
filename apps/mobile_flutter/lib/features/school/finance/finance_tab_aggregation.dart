@@ -382,26 +382,38 @@ class _FinanceAggregationTabState
                     ),
                   ),
                 ),
+                // ⭐ 2026-12-12 — VRAI TABLEAU scrollable horizontalement :
+                //    plus de cellules Expanded comprimées (« tests tronqués,
+                //    sur 2 lignes » — retour promoteur) : largeurs fixes par
+                //    colonne, textes complets sur UNE ligne, bien espacés.
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: SizedBox(
+                    width: 780,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
                 Container(
                   color: _kSlate50,
                   padding: const EdgeInsets.symmetric(
                       horizontal: 14, vertical: 9),
                   child: const Row(
                     children: <Widget>[
-                      Expanded(flex: 3, child: _Head('Niveau')),
-                      Expanded(
-                          flex: 4,
+                      SizedBox(width: 150, child: _Head('Niveau')),
+                      SizedBox(
+                          width: 126,
                           child: _Head('Encaissements', right: true)),
-                      Expanded(
-                          flex: 4,
+                      SizedBox(
+                          width: 126,
                           child: _Head('Recouvrements', right: true)),
-                      Expanded(
-                          flex: 4,
+                      SizedBox(
+                          width: 126,
                           child: _Head('Décaissements', right: true)),
-                      Expanded(
-                          flex: 4, child: _Head('Trésorerie', right: true)),
-                      Expanded(
-                          flex: 4, child: _Head('Impayés', right: true)),
+                      SizedBox(
+                          width: 126,
+                          child: _Head('Trésorerie', right: true)),
+                      SizedBox(
+                          width: 126, child: _Head('Impayés', right: true)),
                     ],
                   ),
                 ),
@@ -432,10 +444,11 @@ class _FinanceAggregationTabState
                         horizontal: 14, vertical: 12),
                     child: Row(
                       children: <Widget>[
-                        const Expanded(
-                          flex: 3,
+                        const SizedBox(
+                          width: 150,
                           child: Text(
                             'TOTAL TOUS NIVEAUX',
+                            maxLines: 1,
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w900,
@@ -458,6 +471,10 @@ class _FinanceAggregationTabState
                     ),
                   ),
                 ],
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -478,10 +495,11 @@ class _FinanceAggregationTabState
       ),
       child: Row(
         children: <Widget>[
-          Expanded(
-            flex: 3,
+          SizedBox(
+            width: 150,
             child: Text(
               s.levelLabel,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12,
@@ -513,8 +531,11 @@ class _Head extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // ⭐ 2026-12-12 — UNE ligne obligatoire.
     return Text(
       label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       textAlign: right ? TextAlign.right : TextAlign.left,
       style: const TextStyle(
         fontSize: 9,
@@ -535,11 +556,13 @@ class _Cell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      flex: 4,
+    // ⭐ 2026-12-12 — largeur fixe + UNE ligne (scroll horizontal).
+    return SizedBox(
+      width: 126,
       child: Text(
         text,
         textAlign: TextAlign.right,
+        maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           fontSize: 10.5,
@@ -559,11 +582,13 @@ class _TotalCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      flex: 4,
+    // ⭐ 2026-12-12 — largeur fixe + UNE ligne (scroll horizontal).
+    return SizedBox(
+      width: 126,
       child: Text(
         text,
         textAlign: TextAlign.right,
+        maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           fontSize: 10.5,

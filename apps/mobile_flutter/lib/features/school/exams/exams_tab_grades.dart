@@ -89,7 +89,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   void initState() {
     super.initState();
     ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
-      if (prev.scope?.levelId != next.scope?.levelId) {
+      if (prev?.scope?.levelId != next.scope?.levelId) {
         _selectedPeriodId = null;
         _openClassId = null;
         _selectedEval = null;

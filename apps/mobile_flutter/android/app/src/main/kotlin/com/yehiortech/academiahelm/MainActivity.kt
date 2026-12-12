@@ -1,9 +1,19 @@
 package com.yehiortech.academiahelm
 
 import android.content.Intent
+import android.content.ContentValues
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 /**
  * ⭐ 2026-12-10 — Pont DEEP LINK « Continuer avec Google » (portail École).
@@ -17,16 +27,30 @@ import io.flutter.plugin.common.EventChannel
  *   – démarrage à froid : intent de onCreate → bufferisé dans
  *     pendingDeeplink jusqu'à l'écoute Flutter (onListen) ;
  *   – app vivante : onNewIntent → émission immédiate sur le sink.
+ *
+ * ⭐ 2026-12-12 — Canal `app/storage` : TÉLÉCHARGEMENT NATIF. Le bouton
+ * « Télécharger » des reçus PDF/exports doit écrire le fichier dans le
+ * dossier Téléchargements PUBLIC du téléphone (visible dans l'explorateur
+ * de fichiers), comme un navigateur web :
+ *   – API 29+ : MediaStore.Downloads (aucune permission requise) ;
+ *   – API ≤ 28 : écriture directe dans Environment.DIRECTORY_DOWNLOADS
+ *     après demande de WRITE_EXTERNAL_STORAGE (maxSdkVersion 28).
  */
 class MainActivity : FlutterActivity() {
 
     companion object {
         const val CHANNEL = "app/deeplink"
+        const val STORAGE_CHANNEL = "app/storage"
         const val SCHEME = "academiahelm://"
+        const val REQ_WRITE_STORAGE = 4242
     }
 
     private var deeplinkSink: EventChannel.EventSink? = null
     private var pendingDeeplink: String? = null
+
+    /** Réponse différée du canal storage pendant la demande de permission. */
+    private var pendingSaveResult: MethodChannel.Result? = null
+    private var pendingSaveArgs: Map<*, *>? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -50,6 +74,121 @@ class MainActivity : FlutterActivity() {
         // deep link (consentement Google terminé avant l'ouverture complète).
         intent?.dataString?.let { url ->
             if (url.startsWith(SCHEME)) pendingDeeplink = url
+        }
+
+        // ── Canal stockage : enregistrement dans « Téléchargements » ──
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, STORAGE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "saveToDownloads" -> {
+                        val args = call.arguments as? Map<*, *>
+                        val bytes = args?.get("bytes") as? ByteArray
+                        val fileName = args?.get("fileName") as? String
+                        if (bytes == null || fileName.isNullOrBlank()) {
+                            result.error("INVALID_ARGS", "bytes/fileName requis", null)
+                            return@setMethodCallHandler
+                        }
+                        // Android ≤ 9 : permission WRITE_EXTERNAL_STORAGE requise.
+                        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+                            ContextCompat.checkSelfPermission(
+                                this, android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            pendingSaveResult = result
+                            pendingSaveArgs = args
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                                REQ_WRITE_STORAGE
+                            )
+                            return@setMethodCallHandler
+                        }
+                        val path = saveToDownloads(bytes, fileName)
+                        if (path != null) result.success(path)
+                        else result.error("SAVE_FAILED", "Écriture impossible", null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    /** Écrit [fileName] dans Téléchargements public ; retourne le chemin/URI. */
+    private fun saveToDownloads(bytes: ByteArray, fileName: String): String? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mimeFromName(fileName))
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val resolver = applicationContext.contentResolver
+                val uri: Uri =
+                    resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: return null
+                resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return null
+                uri.toString()
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS
+                )
+                dir.mkdirs()
+                val base = File(fileName)
+                var target = File(dir, fileName)
+                var i = 1
+                while (target.exists()) {
+                    target = File(
+                        dir,
+                        base.nameWithoutExtension + "($i)." + base.extension
+                    )
+                    i++
+                }
+                target.writeBytes(bytes)
+                target.absolutePath
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun mimeFromName(name: String): String {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return when (ext) {
+            "pdf" -> "application/pdf"
+            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            "xls" -> "application/vnd.ms-excel"
+            "csv" -> "text/csv"
+            "zip" -> "application/zip"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            else -> "application/octet-stream"
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_WRITE_STORAGE) {
+            val result = pendingSaveResult
+            pendingSaveResult = null
+            if (result == null) return
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            val args = pendingSaveArgs
+            pendingSaveArgs = null
+            if (granted && args != null) {
+                val path = saveToDownloads(
+                    args["bytes"] as ByteArray,
+                    args["fileName"] as String
+                )
+                if (path != null) result.success(path)
+                else result.error("SAVE_FAILED", "Écriture impossible", null)
+            } else {
+                result.error("PERMISSION_DENIED", "Stockage refusé", null)
+            }
         }
     }
 

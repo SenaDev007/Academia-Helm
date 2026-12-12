@@ -50,9 +50,15 @@ class _EvalGroup {
   final List<({String id, String name})> subjects;
   final List<ExamEvaluation> evaluations;
   final ExamEvaluation firstEvaluation;
-  final ExamEvaluation? firstActiveEvaluation;
 
-  const _EvalGroup({
+  /// ⭐ FIX 2026-12-12 — le champ est MUTÉ pendant le groupage
+  ///    (g.firstActiveEvaluation = ev) → ne peut pas être `final`.
+  ExamEvaluation? firstActiveEvaluation;
+
+  // ⭐ FIX 2026-12-12 — plus de `const` : firstActiveEvaluation est muté
+  //    pendant le groupage (champ non final).
+  // ignore: constructor_is_not_const
+  _EvalGroup({
     required this.key,
     required this.classId,
     required this.className,
@@ -135,7 +141,7 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
   void initState() {
     super.initState();
     ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
-      if (prev.scope?.levelId != next.scope?.levelId) {
+      if (prev?.scope?.levelId != next.scope?.levelId) {
         _openClassId = null;
         _selectedPeriodId = null;
         _load();
@@ -1130,7 +1136,7 @@ class _EvaluationProgramCard extends StatelessWidget {
     if (sd == null) return isEN ? 'Date not set' : 'Date non définie';
     final bool sameDay = ed != null &&
         sd.year == ed.year && sd.month == ed.month && sd.day == ed.day;
-    final String f(DateTime d) => isEN
+    String f(DateTime d) => isEN
         ? DateFormat('MMM d, yyyy', 'en_US').format(d)
         : _fmtDay.format(d);
     if (sameDay || ed == null) {

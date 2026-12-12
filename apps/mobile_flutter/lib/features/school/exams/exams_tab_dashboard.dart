@@ -131,7 +131,7 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
     // Rechargement automatique quand le niveau change (« Changer de niveau ») —
     // miroir web : les queries sont invalidées au changement de niveau.
     ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
-      final String? before = prev.scope?.levelId;
+      final String? before = prev?.scope?.levelId;
       final String? after = next.scope?.levelId;
       if (before != after) _load();
     });

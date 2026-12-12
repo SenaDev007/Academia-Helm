@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
+import 'exams_repository.dart'; // ⭐ FIX 2026-12-12 : ExamEvaluation/ExamPeriod (analyse bloquée)
 
 // ⭐ Portée du module (niveau scolaire + piste) — utilisée par les cartes
 //    d'étapes partagées GradingPeriodCard / GradingClassCard.

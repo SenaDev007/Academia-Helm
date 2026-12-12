@@ -93,7 +93,7 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
   void initState() {
     super.initState();
     ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
-      if (prev.scope?.levelId != next.scope?.levelId) _load(silent: true);
+      if (prev?.scope?.levelId != next.scope?.levelId) _load(silent: true);
     });
     _load();
     // ⭐ Auto-refresh 30 s SILENCIEUX — la demande d'un enseignant arrive ici

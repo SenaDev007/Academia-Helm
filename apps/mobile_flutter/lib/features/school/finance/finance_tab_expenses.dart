@@ -1844,7 +1844,9 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
                     style: OutlinedButton.styleFrom(
                       foregroundColor: _kIndigo600,
                       side: const BorderSide(color: _kIndigo600),
-                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      // ⭐ 2026-12-12 — padding complet (h+v) : libellés jamais collés.
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 8),
                     ),
                     onPressed: () => _openExpenseSheet(editing: exp),
                     icon: const Icon(Icons.edit_outlined, size: 15),
@@ -1859,7 +1861,9 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
                     style: OutlinedButton.styleFrom(
                       foregroundColor: _kEmerald600,
                       side: const BorderSide(color: _kEmerald600),
-                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      // ⭐ 2026-12-12 — padding complet (h+v) : libellés jamais collés.
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 8),
                     ),
                     onPressed: () => _approveExpense(exp),
                     icon: const Icon(Icons.check_circle_outline, size: 15),
@@ -1874,7 +1878,9 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
                     style: OutlinedButton.styleFrom(
                       foregroundColor: _kAmber600,
                       side: const BorderSide(color: _kAmber600),
-                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      // ⭐ 2026-12-12 — padding complet (h+v) : libellés jamais collés.
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 8),
                     ),
                     onPressed: () => _rejectExpense(exp),
                     icon: const Icon(Icons.cancel_outlined, size: 15),
@@ -1889,7 +1895,9 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
                     style: OutlinedButton.styleFrom(
                       foregroundColor: _kRose600,
                       side: const BorderSide(color: _kRose600),
-                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      // ⭐ 2026-12-12 — padding complet (h+v) : libellés jamais collés.
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 8),
                     ),
                     onPressed: () => _deleteExpense(exp),
                     icon: const Icon(Icons.delete_outline, size: 15),
@@ -1909,7 +1917,9 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
                     style: OutlinedButton.styleFrom(
                       foregroundColor: _kSlate600,
                       side: BorderSide(color: _kSlate300),
-                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      // ⭐ 2026-12-12 — padding complet (h+v) : libellés jamais collés.
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 8),
                     ),
                     onPressed: () => _openDetailSheet(exp),
                     icon: const Icon(Icons.visibility_outlined, size: 15),
@@ -2047,21 +2057,32 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
+              // ⭐ 2026-12-12 — VRAI TABLEAU scrollable horizontalement
+              //    (colonnes à largeur fixe, tout visible sans troncature).
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: 842,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
               Container(
                 color: _kSlate100,
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 child: const Row(
                   children: <Widget>[
-                    Expanded(flex: 4, child: _Head('Catégorie')),
-                    Expanded(
-                        flex: 4,
+                    SizedBox(width: 150, child: _Head('Catégorie')),
+                    SizedBox(
+                        width: 118,
                         child: _Head('Budget alloué', right: true)),
-                    Expanded(flex: 4, child: _Head('Dépensé', right: true)),
-                    Expanded(flex: 4, child: _Head('Restant', right: true)),
-                    Expanded(flex: 5, child: _Head('Utilisation')),
-                    Expanded(flex: 3, child: _Head('Statut', center: true)),
-                    Expanded(flex: 3, child: _Head('Actions', center: true)),
+                    SizedBox(
+                        width: 118, child: _Head('Dépensé', right: true)),
+                    SizedBox(
+                        width: 118, child: _Head('Restant', right: true)),
+                    SizedBox(width: 158, child: _Head('Utilisation')),
+                    SizedBox(width: 92, child: _Head('Statut', center: true)),
+                    SizedBox(width: 88, child: _Head('Actions', center: true)),
                   ],
                 ),
               ),
@@ -2094,8 +2115,8 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
                       horizontal: 12, vertical: 10),
                   child: Row(
                     children: <Widget>[
-                      const Expanded(
-                        flex: 4,
+                      const SizedBox(
+                        width: 150,
                         child: Text(
                           'TOTAL',
                           style: TextStyle(
@@ -2105,8 +2126,8 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
                           ),
                         ),
                       ),
-                      Expanded(
-                        flex: 4,
+                      SizedBox(
+                        width: 118,
                         child: Text(
                           _money(totalAllocated),
                           textAlign: TextAlign.right,
@@ -2117,8 +2138,8 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
                           ),
                         ),
                       ),
-                      Expanded(
-                        flex: 4,
+                      SizedBox(
+                        width: 118,
                         child: Text(
                           _money(_budgets.fold<num>(
                               0, (num s, _Budget b) => s + b.spent)),
@@ -2130,8 +2151,8 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
                           ),
                         ),
                       ),
-                      Expanded(
-                        flex: 4,
+                      SizedBox(
+                        width: 118,
                         child: Text(
                           _money(_budgets.fold<num>(
                               0, (num s, _Budget b) => s + b.remaining)),
@@ -2143,10 +2164,16 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
                           ),
                         ),
                       ),
-                      const Expanded(flex: 11, child: SizedBox()),
+                      const SizedBox(width: 158),
+                      const SizedBox(width: 92),
+                      const SizedBox(width: 88),
                     ],
                   ),
                 ),
+            ],
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -2155,6 +2182,8 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
   }
 
   Widget _budgetRow(_Budget b, bool last) {
+    // ⭐ 2026-12-12 — ligne UNIQUE à largeurs fixes (alignée sur l'en-tête,
+    //    scroll horizontal) : plus de textes coupés ni de colonnes collées.
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
@@ -2162,78 +2191,74 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
             ? null
             : Border(bottom: BorderSide(color: _kSlate100, width: 1)),
       ),
-      child: Column(
+      child: Row(
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                flex: 4,
-                child: Row(
-                  children: <Widget>[
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: const BoxDecoration(
-                        color: _kIndigo600,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        b.categoryName,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: _kSlate900,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                flex: 4,
-                child: Text(
-                  _money(b.allocatedAmount),
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: _kSlate700,
+          SizedBox(
+            width: 150,
+            child: Row(
+              children: <Widget>[
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: const BoxDecoration(
+                    color: _kIndigo600,
+                    shape: BoxShape.circle,
                   ),
                 ),
-              ),
-              Expanded(
-                flex: 4,
-                child: Text(
-                  _money(b.spent),
-                  textAlign: TextAlign.right,
-                  style: TextStyle(fontSize: 11, color: _kSlate600),
-                ),
-              ),
-              Expanded(
-                flex: 4,
-                child: Text(
-                  _money(b.remaining),
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: b.remaining < 0 ? _kRose600 : _kEmerald700,
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    b.categoryName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: _kSlate900,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-          const SizedBox(height: 6),
-          Row(
-            children: <Widget>[
-              const Expanded(flex: 4, child: SizedBox()),
-              Expanded(
-                flex: 13,
-                child: Row(
+          SizedBox(
+            width: 118,
+            child: Text(
+              _money(b.allocatedAmount),
+              textAlign: TextAlign.right,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: _kSlate700,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 118,
+            child: Text(
+              _money(b.spent),
+              textAlign: TextAlign.right,
+              maxLines: 1,
+              style: TextStyle(fontSize: 11, color: _kSlate600),
+            ),
+          ),
+          SizedBox(
+            width: 118,
+            child: Text(
+              _money(b.remaining),
+              textAlign: TextAlign.right,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: b.remaining < 0 ? _kRose600 : _kEmerald700,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 158,
+            child: Row(
                   children: <Widget>[
                     Expanded(
                       child: ClipRRect(
@@ -2281,51 +2306,50 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
                   ],
                 ),
               ),
-              Expanded(
-                flex: 3,
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: _budgetStatusColor(b.percentUsed)
-                          .withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: Text(
-                      _budgetStatusLabel(b.percentUsed),
-                      style: TextStyle(
-                        fontSize: 8.5,
-                        fontWeight: FontWeight.w800,
-                        color: _budgetStatusColor(b.percentUsed),
-                      ),
-                    ),
+          SizedBox(
+            width: 92,
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: _budgetStatusColor(b.percentUsed)
+                      .withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                  _budgetStatusLabel(b.percentUsed),
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 8.5,
+                    fontWeight: FontWeight.w800,
+                    color: _budgetStatusColor(b.percentUsed),
                   ),
                 ),
               ),
-              Expanded(
-                flex: 3,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: <Widget>[
-                    IconButton(
-                      onPressed: () => _openBudgetSheet(editing: b),
-                      icon: Icon(Icons.edit_outlined,
-                          size: 16, color: _kIndigo600),
-                      tooltip: 'Modifier le budget',
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    IconButton(
-                      onPressed: () => _deleteBudget(b),
-                      icon: Icon(Icons.delete_outline,
-                          size: 16, color: _kRose600),
-                      tooltip: 'Supprimer le budget',
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ],
+            ),
+          ),
+          SizedBox(
+            width: 88,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                IconButton(
+                  onPressed: () => _openBudgetSheet(editing: b),
+                  icon: Icon(Icons.edit_outlined,
+                      size: 16, color: _kIndigo600),
+                  tooltip: 'Modifier le budget',
+                  visualDensity: VisualDensity.compact,
                 ),
-              ),
-            ],
+                IconButton(
+                  onPressed: () => _deleteBudget(b),
+                  icon: Icon(Icons.delete_outline,
+                      size: 16, color: _kRose600),
+                  tooltip: 'Supprimer le budget',
+                  visualDensity: VisualDensity.compact,
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -2376,43 +2400,64 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              Container(
-                color: _kSlate100,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: const Row(
-                  children: <Widget>[
-                    Expanded(flex: 4, child: _Head('Nom')),
-                    Expanded(flex: 2, child: _Head('Code')),
-                    Expanded(flex: 4, child: _Head('Compte OHADA')),
-                    Expanded(flex: 5, child: _Head('Description')),
-                    Expanded(flex: 2, child: _Head('Statut', center: true)),
-                    Expanded(flex: 3, child: _Head('Actions', center: true)),
-                  ],
-                ),
-              ),
-              if (_categories.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                      vertical: 44, horizontal: 16),
+              // ⭐ 2026-12-12 — VRAI TABLEAU scrollable horizontalement :
+              //    colonnes à largeur fixe, libellés complets sur UNE ligne
+              //    (plus de « Compte OHA… » sur 2 lignes, plus de colonnes
+              //    collées — miroir du <table> web).
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: 812,
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Icon(Icons.grid_on_outlined,
-                          size: 44, color: _kSlate300),
-                      const SizedBox(height: 10),
-                      Text(
-                        'Aucune catégorie. Cliquez sur « Nouvelle catégorie » pour commencer.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                            fontSize: 12.5, color: _kSlate400),
+                      Container(
+                        color: _kSlate100,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        child: const Row(
+                          children: <Widget>[
+                            SizedBox(width: 150, child: _Head('Nom')),
+                            SizedBox(width: 72, child: _Head('Code')),
+                            SizedBox(
+                                width: 172,
+                                child: _Head('Compte OHADA')),
+                            SizedBox(width: 190, child: _Head('Description')),
+                            SizedBox(
+                                width: 92,
+                                child: _Head('Statut', center: true)),
+                            SizedBox(
+                                width: 96,
+                                child: _Head('Actions', center: true)),
+                          ],
+                        ),
                       ),
+                      if (_categories.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                              vertical: 44, horizontal: 16),
+                          child: Column(
+                            children: <Widget>[
+                              Icon(Icons.grid_on_outlined,
+                                  size: 44, color: _kSlate300),
+                              const SizedBox(height: 10),
+                              Text(
+                                'Aucune catégorie. Cliquez sur « Nouvelle catégorie » pour commencer.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                    fontSize: 12.5, color: _kSlate400),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        for (int i = 0; i < _categories.length; i++)
+                          _categoryRow(
+                              _categories[i], i == _categories.length - 1),
                     ],
                   ),
-                )
-              else
-                for (int i = 0; i < _categories.length; i++)
-                  _categoryRow(
-                      _categories[i], i == _categories.length - 1),
+                ),
+              ),
             ],
           ),
         ),
@@ -2421,6 +2466,8 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
   }
 
   Widget _categoryRow(_ExpenseCategory cat, bool last) {
+    // ⭐ 2026-12-12 — largeurs fixes alignées sur l'en-tête (scroll
+    //    horizontal), libellés sur une seule ligne.
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
@@ -2430,10 +2477,11 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
       ),
       child: Row(
         children: <Widget>[
-          Expanded(
-            flex: 4,
+          SizedBox(
+            width: 150,
             child: Text(
               cat.name,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 11.5,
@@ -2442,9 +2490,10 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
               ),
             ),
           ),
-          Expanded(
-            flex: 2,
+          SizedBox(
+            width: 72,
             child: Container(
+              margin: const EdgeInsets.only(right: 8),
               padding:
                   const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
@@ -2459,8 +2508,8 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
               ),
             ),
           ),
-          Expanded(
-            flex: 4,
+          SizedBox(
+            width: 172,
             child: cat.compteOhada.isEmpty
                 ? Text(
                     'Non mappé',
@@ -2481,6 +2530,7 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
                         ),
                         child: Text(
                           cat.compteOhada,
+                          maxLines: 1,
                           style: TextStyle(
                             fontSize: 9.5,
                             fontWeight: FontWeight.w800,
@@ -2492,6 +2542,7 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
                       Expanded(
                         child: Text(
                           cat.compteOhadaLib,
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                               fontSize: 9, color: _kSlate500),
@@ -2500,16 +2551,17 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
                     ],
                   ),
           ),
-          Expanded(
-            flex: 5,
+          SizedBox(
+            width: 190,
             child: Text(
               cat.description.isEmpty ? '—' : cat.description,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 10.5, color: _kSlate600),
             ),
           ),
-          Expanded(
-            flex: 2,
+          SizedBox(
+            width: 92,
             child: Center(
               child: Container(
                 padding: const EdgeInsets.symmetric(
@@ -2520,6 +2572,7 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
                 ),
                 child: Text(
                   cat.isActive ? 'Active' : 'Inactive',
+                  maxLines: 1,
                   style: TextStyle(
                     fontSize: 8.5,
                     fontWeight: FontWeight.w800,
@@ -2529,8 +2582,8 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
               ),
             ),
           ),
-          Expanded(
-            flex: 3,
+          SizedBox(
+            width: 96,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: <Widget>[
@@ -2711,8 +2764,12 @@ class _Head extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // ⭐ 2026-12-12 — UNE ligne obligatoire (plus de « Compte OHA… » sur
+    //    deux lignes) ; le scroll horizontal porte l'espace nécessaire.
     return Text(
       label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       textAlign: right
           ? TextAlign.right
           : (center ? TextAlign.center : TextAlign.left),

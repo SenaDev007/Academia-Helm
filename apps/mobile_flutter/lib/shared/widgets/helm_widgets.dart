@@ -172,44 +172,52 @@ class GradientButton extends StatelessWidget {
           child: InkWell(
             onTap: disabled ? null : onPressed,
             borderRadius: BorderRadius.circular(12),
-            child: Center(
-              child: loading
-                  ? SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.4,
-                        valueColor: AlwaysStoppedAnimation<Color>(foregroundColor),
-                      ),
-                    )
-                  : Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        if (icon != null) ...<Widget>[
-                          Icon(icon, size: 16, color: foregroundColor),
-                          const SizedBox(width: 6),
-                        ],
-                        // ⭐ 2026-12-11 — libellé TOUJOURS lisible : Flexible +
-                        // maxLines 1 + ellipsis. Avant, un libellé long
-                        // (« Valider le rattrapage », « Valider la saisie »)
-                        // débordait d'un bouton demi-largeur et était rogné
-                        // des DEUX côtés (Row centré) → bouton apparemment
-                        // sans libellé (retour promoteur).
-                        Flexible(
-                          child: Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: foregroundColor,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13.5,
-                              letterSpacing: 0.1,
+            // ⭐ 2026-12-12 — PADDING HORIZONTAL obligatoire : sans lui,
+            //    icône + libellé venaient TOUCHER le bord arrondi du bouton
+            //    (« Nouvel encaissement », « Enregistrer », « Télécharger
+            //    PDF »… retour promoteur : « le libellé est collé jusqu'au
+            //    bord du bouton »). Miroir web : px-3/py-2 des <button>.
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Center(
+                child: loading
+                    ? SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.4,
+                          valueColor: AlwaysStoppedAnimation<Color>(foregroundColor),
+                        ),
+                      )
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          if (icon != null) ...<Widget>[
+                            Icon(icon, size: 16, color: foregroundColor),
+                            const SizedBox(width: 6),
+                          ],
+                          // ⭐ 2026-12-11 — libellé TOUJOURS lisible : Flexible +
+                          // maxLines 1 + ellipsis. Avant, un libellé long
+                          // (« Valider le rattrapage », « Valider la saisie »)
+                          // débordait d'un bouton demi-largeur et était rogné
+                          // des DEUX côtés (Row centré) → bouton apparemment
+                          // sans libellé (retour promoteur).
+                          Flexible(
+                            child: Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: foregroundColor,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13.5,
+                                letterSpacing: 0.1,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
+              ),
             ),
           ),
         ),

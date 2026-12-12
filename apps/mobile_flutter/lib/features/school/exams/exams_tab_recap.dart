@@ -46,7 +46,7 @@ class _ExamsRecapTabState extends ConsumerState<ExamsRecapTab> {
   void initState() {
     super.initState();
     ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
-      if (prev.scope?.levelId != next.scope?.levelId) _load();
+      if (prev?.scope?.levelId != next.scope?.levelId) _load();
     });
     _load();
   }
@@ -217,7 +217,8 @@ class _ExamsRecapTabState extends ConsumerState<ExamsRecapTab> {
                 selectedId: _classId,
                 idOf: (dynamic c) => '${(c as Map<String, dynamic>)['id']}',
                 labelOf: (dynamic c) =>
-                    classNameForScope(c as Map<String, dynamic>, isEN: _scope?.isEN ?? false),
+                    classNameForScope(c as Map<String, dynamic>,
+                    isEN: examScopeOf(ref)?.isEN ?? false),
                 onSelect: (String id) {
                   setState(() => _classId = id);
                   _computeRows();

@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/official_icons.dart'; // ⭐ icône WhatsApp officielle (miroir web)
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Finances & Économat — Onglet « Paramétrage ».
@@ -1196,8 +1197,11 @@ class _FinanceSettingsTabState extends ConsumerState<FinanceSettingsTab> {
               onChanged: (bool v) => setState(() => _chEmail = v),
             ),
             const SizedBox(height: 7),
+            // ⭐ 2026-12-12 — VRAIE icône WhatsApp officielle (miroir web
+            // OfficialIcons.tsx) au lieu du Material générique.
             _channelBox(
               icon: Icons.chat_bubble_outline,
+              customIcon: OfficialIcons.whatsapp(size: 18),
               title: 'WhatsApp',
               subtitle: 'Message WhatsApp au parent',
               value: _chWhatsapp,
@@ -2206,6 +2210,7 @@ class _FinanceSettingsTabState extends ConsumerState<FinanceSettingsTab> {
     required String subtitle,
     required bool value,
     required ValueChanged<bool> onChanged,
+    Widget? customIcon,
   }) {
     return InkWell(
       onTap: () => onChanged(!value),
@@ -2225,7 +2230,11 @@ class _FinanceSettingsTabState extends ConsumerState<FinanceSettingsTab> {
               color: value ? _Tw.indigo600 : Colors.grey.shade400,
             ),
             const SizedBox(width: 10),
-            Icon(icon, size: 18, color: _Tw.slate600),
+            // ⭐ 2026-12-12 — icône officielle SVG (WhatsApp…) si fournie.
+            if (customIcon != null)
+              customIcon
+            else
+              Icon(icon, size: 18, color: _Tw.slate600),
             const SizedBox(width: 9),
             Expanded(
               child: Column(

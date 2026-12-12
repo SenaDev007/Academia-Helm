@@ -683,73 +683,89 @@ class _EvolutionCard extends StatelessWidget {
           const SizedBox(height: 16),
           if (loading)
             const ShimmerBox(width: double.infinity, height: 180, radius: 12)
+          else if (monthly.isEmpty)
+            const SizedBox(
+              height: 170,
+              child: Center(
+                child: Text('Aucune donnée mensuelle',
+                    style: TextStyle(fontSize: 12, color: _Tw.slate400)),
+              ),
+            )
           else
+            // ⭐ 2026-12-12 — 12 barres avec Expanded = écrasées sur la
+            //    largeur téléphone ; désormais SCROLLABLE HORIZONTALEMENT
+            //    avec largeur fixe par barre (miroir _EvolutionChartCard
+            //    trésorerie) — étiquettes et mois entièrement lisibles.
             SizedBox(
               height: 170,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: <Widget>[
-                  for (final _MonthlyPoint m in monthly)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 2),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: <Widget>[
-                            Text(
-                              m.amount > 0
-                                  ? '${(m.amount / 1000).round()}k'
-                                  : '',
-                              style: const TextStyle(
-                                fontSize: 8,
-                                fontWeight: FontWeight.w800,
-                                color: _Tw.slate500,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Expanded(
-                              child: Align(
-                                alignment: Alignment.bottomCenter,
-                                child: TweenAnimationBuilder<double>(
-                                  tween: Tween<double>(
-                                      begin: 0,
-                                      end: (m.amount / maxV).clamp(0.02, 1.0).toDouble()),
-                                  duration: HelmMotion.slow,
-                                  curve: HelmMotion.ease,
-                                  builder: (BuildContext c, double t, _) =>
-                                      FractionallySizedBox(
-                                    heightFactor: t,
-                                    child: Container(
-                                      decoration: const BoxDecoration(
-                                        gradient: LinearGradient(
-                                          begin: Alignment.bottomCenter,
-                                          end: Alignment.topCenter,
-                                          colors: <Color>[
-                                            _Tw.emerald500,
-                                            _Tw.emerald400,
-                                          ],
-                                        ),
-                                        borderRadius: BorderRadius.vertical(
-                                            top: Radius.circular(4)),
-                                      ),
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                itemCount: monthly.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 14),
+                itemBuilder: (BuildContext c, int i) {
+                  final _MonthlyPoint m = monthly[i];
+                  return SizedBox(
+                    width: 46,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: <Widget>[
+                        Text(
+                          m.amount > 0 ? '${(m.amount / 1000).round()}k' : '',
+                          style: const TextStyle(
+                            fontSize: 8,
+                            fontWeight: FontWeight.w800,
+                            color: _Tw.slate500,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.bottomCenter,
+                            child: TweenAnimationBuilder<double>(
+                              tween: Tween<double>(
+                                  begin: 0,
+                                  end: (m.amount / maxV)
+                                      .clamp(0.02, 1.0)
+                                      .toDouble()),
+                              duration: HelmMotion.slow,
+                              curve: HelmMotion.ease,
+                              builder: (BuildContext c, double t, _) =>
+                                  FractionallySizedBox(
+                                heightFactor: t,
+                                child: Container(
+                                  width: 26,
+                                  decoration: const BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.bottomCenter,
+                                      end: Alignment.topCenter,
+                                      colors: <Color>[
+                                        _Tw.emerald500,
+                                        _Tw.emerald400,
+                                      ],
                                     ),
+                                    borderRadius: BorderRadius.vertical(
+                                        top: Radius.circular(4)),
                                   ),
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              m.month,
-                              style: const TextStyle(
-                                fontSize: 8,
-                                color: _Tw.slate400,
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
-                      ),
+                        const SizedBox(height: 4),
+                        Text(
+                          m.month,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 8,
+                            color: _Tw.slate400,
+                          ),
+                        ),
+                      ],
                     ),
-                ],
+                  );
+                },
               ),
             ),
         ],
@@ -823,6 +839,8 @@ class _ComparisonCard extends StatelessWidget {
                       Expanded(
                         child: Text(
                           l.levelLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w800,
@@ -830,10 +848,17 @@ class _ComparisonCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                      Text(
-                        '${(l.montantPercu / 1000).round()}k / ${(l.montantPersonnalise / 1000).round()}k',
-                        style: const TextStyle(
-                            fontSize: 10, color: _Tw.slate500),
+                      // ⭐ 2026-12-12 — Flexible : le texte débordait
+                      //    (bandes jaunes « chevauchées ») quand les
+                      //    montants étaient longs.
+                      Flexible(
+                        child: Text(
+                          '${(l.montantPercu / 1000).round()}k / ${(l.montantPersonnalise / 1000).round()}k',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 10, color: _Tw.slate500),
+                        ),
                       ),
                     ],
                   ),
@@ -1202,6 +1227,15 @@ class _DonutPainter extends CustomPainter {
 // Niveau | Élèves | Dû (standard) | Personnalisé | Réduction | Perçu |
 // Restant | Taux | Classes — lignes de classes dépliables + TOTAL.
 // ─────────────────────────────────────────────────────────────────────────────
+// ─────────────────────────────────────────────────────────────────────────────
+// Tableau « Récapitulatif par niveau scolaire » (web L331-444) — VRAI tableau
+// à colonnes réelles, SCROLLABLE HORIZONTALEMENT (miroir du table web) :
+// Niveau | Élèves | Dû (standard) | Personnalisé | Réduction | Perçu |
+// Restant | Taux | Classes — une ligne par niveau, lignes de classes
+// dépliables + ligne TOTAL. ⭐ 2026-12-12 — plus AUCUN `Expanded` qui
+// comprimait les libellés (« Maternelle » → « ma… ») : largeurs minimales
+// garanties par colonne, textes complets sur une ligne.
+// ─────────────────────────────────────────────────────────────────────────────
 class _LevelTableCard extends StatelessWidget {
   const _LevelTableCard({
     required this.levels,
@@ -1216,6 +1250,21 @@ class _LevelTableCard extends StatelessWidget {
   final int classCount;
   final String? expanded;
   final ValueChanged<String> onToggle;
+
+  // Largeurs minimales par colonne (px) — colonnales « réelles » comme le
+  // tableau web ; le tableau total (~920 px) défile horizontalement.
+  static const double _wLevel = 148;
+  static const double _wEleves = 62;
+  static const double _wDu = 130;
+  static const double _wPerso = 122;
+  static const double _wRed = 112;
+  static const double _wPercu = 128;
+  static const double _wRestant = 128;
+  static const double _wTaux = 64;
+  static const double _wClasses = 62;
+
+  static const double _totalW = _wLevel + _wEleves + _wDu + _wPerso + _wRed +
+      _wPercu + _wRestant + _wTaux + _wClasses;
 
   @override
   Widget build(BuildContext context) {
@@ -1252,306 +1301,278 @@ class _LevelTableCard extends StatelessWidget {
                     ),
                   ),
                 ),
+                // Indicateur de défilement horizontal.
+                const Icon(Icons.swap_horiz, size: 14, color: Colors.white70),
               ],
             ),
           ),
-          // Ligne d'en-têtes de colonnes.
-          Container(
-            color: _Tw.slate50,
-            padding:
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: const Row(
-              children: <Widget>[
-                Expanded(flex: 3, child: _HeadCell('Niveau')),
-                Expanded(flex: 2, child: _HeadCell('Élèves', right: true)),
-                Expanded(flex: 4, child: _HeadCell('Dû (standard)', right: true)),
-                Expanded(flex: 4, child: _HeadCell('Personnalisé', right: true)),
-                Expanded(flex: 4, child: _HeadCell('Réduction', right: true)),
-              ],
-            ),
-          ),
-          Container(
-            color: _Tw.slate50,
-            padding:
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: const Row(
-              children: <Widget>[
-                Expanded(flex: 3, child: _HeadCell('')),
-                Expanded(flex: 2, child: _HeadCell('')),
-                Expanded(flex: 4, child: _HeadCell('Perçu', right: true)),
-                Expanded(flex: 4, child: _HeadCell('Restant', right: true)),
-                Expanded(flex: 4, child: _HeadCell('Taux', right: true)),
-                Expanded(flex: 2, child: _HeadCell('Classes', center: true)),
-              ],
-            ),
-          ),
-          if (levels.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 32, horizontal: 16),
+          // ⭐ VRAI TABLEAU — défilement horizontal (toutes les colonnes
+          //    visibles en entier, textes complets, lignes bien espacées).
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: _totalW,
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Icon(Icons.school, size: 40, color: _Tw.slate400),
-                  SizedBox(height: 10),
-                  Text(
-                    'Aucune donnée financière disponible.',
-                    style: TextStyle(fontSize: 12.5, color: _Tw.slate500),
-                  ),
+                  _headerRow(),
+                  if (levels.isEmpty)
+                    const Padding(
+                      padding:
+                          EdgeInsets.symmetric(vertical: 32, horizontal: 16),
+                      child: Column(
+                        children: <Widget>[
+                          Icon(Icons.school,
+                              size: 40, color: _Tw.slate400),
+                          SizedBox(height: 10),
+                          Text(
+                            'Aucune donnée financière disponible.',
+                            style: TextStyle(
+                                fontSize: 12.5, color: _Tw.slate500),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    for (final _LevelAgg lvl in levels) ...<Widget>[
+                      _levelRow(lvl),
+                      // Lignes de classes dépliables (web L375-389).
+                      if (expanded == lvl.levelCode)
+                        for (final _ClassAgg cls in lvl.classes)
+                          _classRow(cls),
+                    ],
+                  _totalRow(),
                 ],
               ),
-            )
-          else
-            for (final _LevelAgg lvl in levels) ...<Widget>[
-              InkWell(
-                onTap: () => onToggle(lvl.levelCode),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 12, vertical: 10),
-                  decoration: const BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(color: _Tw.slate100),
-                    ),
-                  ),
-                  child: Column(
-                    children: <Widget>[
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                            flex: 3,
-                            child: Row(
-                              children: <Widget>[
-                                Icon(
-                                  expanded == lvl.levelCode
-                                      ? Icons.expand_more
-                                      : Icons.chevron_right,
-                                  size: 15,
-                                  color: _Tw.slate600,
-                                ),
-                                const SizedBox(width: 4),
-                                Container(
-                                  width: 10,
-                                  height: 10,
-                                  decoration: BoxDecoration(
-                                    color: _kLevelColors[lvl.levelCode] ??
-                                        _Tw.slate400,
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                                const SizedBox(width: 5),
-                                Expanded(
-                                  child: Text(
-                                    lvl.levelLabel,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: _Tw.slate900,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          _Cell(_kNum.format(lvl.nombreEleves), flex: 2),
-                          _Cell(_fmtMoney(lvl.montantTotalDu),
-                              flex: 4, color: _Tw.indigo600),
-                          _Cell(_fmtMoney(lvl.montantPersonnalise),
-                              flex: 4, color: _Tw.purple600),
-                          _Cell(_fmtMoney(lvl.totalReduction),
-                              flex: 4, color: _Tw.red600),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: <Widget>[
-                          const Spacer(flex: 5),
-                          _Cell(_fmtMoney(lvl.montantPercu),
-                              flex: 4, color: _Tw.emerald600, bold: true),
-                          _Cell(_fmtMoney(lvl.montantRestant),
-                              flex: 4, color: _Tw.orange600, bold: true),
-                          Expanded(
-                            flex: 4,
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: _TauxBadge(taux: lvl.tauxRecouvrement),
-                            ),
-                          ),
-                          Expanded(
-                            flex: 2,
-                            child: Text(
-                              '${lvl.classes.length}',
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: _Tw.slate500,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              // Lignes de classes dépliables (web L375-389).
-              if (expanded == lvl.levelCode)
-                for (final _ClassAgg cls in lvl.classes)
-                  Container(
-                    color: _Tw.slate50,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 7),
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(
-                          flex: 4,
-                          child: Padding(
-                            padding: const EdgeInsets.only(left: 26),
-                            child: Text(
-                              '↳ ${cls.className}',
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: _Tw.slate600,
-                              ),
-                            ),
-                          ),
-                        ),
-                        _Cell('${cls.effectif}', flex: 2, dim: true),
-                        _Cell(_fmtMoney(cls.montantPercu),
-                            flex: 4, dim: true),
-                        _Cell(_fmtMoney(cls.montantRestant),
-                            flex: 4, dim: true),
-                        Expanded(
-                          flex: 4,
-                          child: Align(
-                            alignment: Alignment.centerRight,
-                            child: Text(
-                              cls.nombrePersonnalisations > 0
-                                  ? '${cls.nombrePersonnalisations} perso.'
-                                  : '',
-                              style: const TextStyle(
-                                fontSize: 9,
-                                color: _Tw.purple600,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const Expanded(flex: 2, child: SizedBox()),
-                      ],
-                    ),
-                  ),
-            ],
-          // Ligne TOTAL (web tfoot L394-406).
-          Container(
-            color: _Tw.slate50,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-            child: Column(
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    const Expanded(
-                      flex: 3,
-                      child: Text(
-                        'TOTAL',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w800,
-                          color: _Tw.slate900,
-                        ),
-                      ),
-                    ),
-                    _Cell(_kNum.format(totals.nombreEleves),
-                        flex: 2, bold: true),
-                    _Cell(_fmtMoney(totals.montantTotalDu),
-                        flex: 4, color: _Tw.indigo600, bold: true),
-                    _Cell(_fmtMoney(totals.montantPersonnalise),
-                        flex: 4, color: _Tw.purple600, bold: true),
-                    _Cell(_fmtMoney(totals.totalReduction),
-                        flex: 4, color: _Tw.red600, bold: true),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: <Widget>[
-                    const Spacer(flex: 5),
-                    _Cell(_fmtMoney(totals.montantPercu),
-                        flex: 4, color: _Tw.emerald600, bold: true),
-                    _Cell(_fmtMoney(totals.montantRestant),
-                        flex: 4, color: _Tw.orange600, bold: true),
-                    Expanded(
-                      flex: 4,
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: Text(
-                          '${totals.tauxRecouvrement}%',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: _Tw.slate900,
-                          ),
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      flex: 2,
-                      child: Text(
-                        '$classCount',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: _Tw.slate500,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
             ),
           ),
         ],
       ),
     );
   }
-}
 
-class _HeadCell extends StatelessWidget {
-  const _HeadCell(this.label, {this.right = false, this.center = false});
-
-  final String label;
-  final bool right;
-  final bool center;
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      label,
-      textAlign: right ? TextAlign.right : (center ? TextAlign.center : TextAlign.left),
-      style: const TextStyle(
-        fontSize: 9.5,
-        fontWeight: FontWeight.w700,
-        color: _Tw.slate600,
+  Widget _headerRow() {
+    return Container(
+      color: _Tw.slate50,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      child: Row(
+        children: <Widget>[
+          _head(_wLevel, 'Niveau'),
+          _head(_wEleves, 'Élèves', right: true),
+          _head(_wDu, 'Dû (standard)', right: true),
+          _head(_wPerso, 'Personnalisé', right: true),
+          _head(_wRed, 'Réduction', right: true),
+          _head(_wPercu, 'Perçu', right: true),
+          _head(_wRestant, 'Restant', right: true),
+          _head(_wTaux, 'Taux', center: true),
+          _head(_wClasses, 'Classes', center: true),
+        ],
       ),
     );
   }
-}
 
-class _Cell extends StatelessWidget {
-  const _Cell(this.text, {required this.flex, this.color, this.bold = false, this.dim = false});
+  Widget _levelRow(_LevelAgg lvl) {
+    return InkWell(
+      onTap: () => onToggle(lvl.levelCode),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: _Tw.slate100)),
+        ),
+        child: Row(
+          children: <Widget>[
+            // Colonne Niveau — libellé COMPLET (plus de « ma… »).
+            SizedBox(
+              width: _wLevel,
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    expanded == lvl.levelCode
+                        ? Icons.expand_more
+                        : Icons.chevron_right,
+                    size: 15,
+                    color: _Tw.slate600,
+                  ),
+                  const SizedBox(width: 4),
+                  Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color:
+                          _kLevelColors[lvl.levelCode] ?? _Tw.slate400,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      lvl.levelLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: _Tw.slate900,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            _cell(_wEleves, _kNum.format(lvl.nombreEleves)),
+            _cell(_wDu, _fmtMoney(lvl.montantTotalDu), color: _Tw.indigo600),
+            _cell(_wPerso, _fmtMoney(lvl.montantPersonnalise),
+                color: _Tw.purple600),
+            _cell(_wRed, _fmtMoney(lvl.totalReduction), color: _Tw.red600),
+            _cell(_wPercu, _fmtMoney(lvl.montantPercu),
+                color: _Tw.emerald600, bold: true),
+            _cell(_wRestant, _fmtMoney(lvl.montantRestant),
+                color: _Tw.orange600, bold: true),
+            SizedBox(
+              width: _wTaux,
+              child: Center(child: _TauxBadge(taux: lvl.tauxRecouvrement)),
+            ),
+            SizedBox(
+              width: _wClasses,
+              child: Text(
+                '${lvl.classes.length}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: _Tw.slate500,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
-  final String text;
-  final int flex;
-  final Color? color;
-  final bool bold;
-  final bool dim;
+  Widget _classRow(_ClassAgg cls) {
+    return Container(
+      color: _Tw.slate50,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      child: Row(
+        children: <Widget>[
+          SizedBox(
+            width: _wLevel,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 26),
+              child: Text(
+                '↳ ${cls.className}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: _Tw.slate600,
+                ),
+              ),
+            ),
+          ),
+          _cell(_wEleves, '${cls.effectif}', dim: true),
+          _cell(_wDu, '', dim: true),
+          _cell(_wPerso,
+              cls.nombrePersonnalisations > 0
+                  ? '${cls.nombrePersonnalisations} perso.'
+                  : '',
+              dim: true, color: _Tw.purple600),
+          _cell(_wRed, '', dim: true),
+          _cell(_wPercu, _fmtMoney(cls.montantPercu), dim: true),
+          _cell(_wRestant, _fmtMoney(cls.montantRestant), dim: true),
+          SizedBox(width: _wTaux, child: const SizedBox()),
+          SizedBox(width: _wClasses, child: const SizedBox()),
+        ],
+      ),
+    );
+  }
 
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      flex: flex,
+  Widget _totalRow() {
+    return Container(
+      color: _Tw.slate50,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+      child: Row(
+        children: <Widget>[
+          const SizedBox(
+            width: _wLevel,
+            child: Text(
+              'TOTAL',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: _Tw.slate900,
+              ),
+            ),
+          ),
+          _cell(_wEleves, _kNum.format(totals.nombreEleves), bold: true),
+          _cell(_wDu, _fmtMoney(totals.montantTotalDu),
+              color: _Tw.indigo600, bold: true),
+          _cell(_wPerso, _fmtMoney(totals.montantPersonnalise),
+              color: _Tw.purple600, bold: true),
+          _cell(_wRed, _fmtMoney(totals.totalReduction),
+              color: _Tw.red600, bold: true),
+          _cell(_wPercu, _fmtMoney(totals.montantPercu),
+              color: _Tw.emerald600, bold: true),
+          _cell(_wRestant, _fmtMoney(totals.montantRestant),
+              color: _Tw.orange600, bold: true),
+          SizedBox(
+            width: _wTaux,
+            child: Text(
+              '${totals.tauxRecouvrement}%',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: _Tw.slate900,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: _wClasses,
+            child: Text(
+              '$classCount',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: _Tw.slate500,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _head(double w, String label,
+      {bool right = false, bool center = false}) {
+    return SizedBox(
+      width: w,
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        textAlign: right
+            ? TextAlign.right
+            : (center ? TextAlign.center : TextAlign.left),
+        style: const TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: _Tw.slate600,
+        ),
+      ),
+    );
+  }
+
+  Widget _cell(double w, String text,
+      {Color? color, bool bold = false, bool dim = false}) {
+    return SizedBox(
+      width: w,
       child: Text(
         text,
-        textAlign: TextAlign.right,
+        maxLines: 1,
         overflow: TextOverflow.ellipsis,
+        textAlign: TextAlign.right,
         style: TextStyle(
           fontSize: dim ? 10.5 : 11,
           fontWeight: bold ? FontWeight.w800 : FontWeight.w500,

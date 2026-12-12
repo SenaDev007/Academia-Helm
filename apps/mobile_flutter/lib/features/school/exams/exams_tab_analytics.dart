@@ -89,7 +89,7 @@ class _ExamsAnalyticsTabState extends ConsumerState<ExamsAnalyticsTab> {
   void initState() {
     super.initState();
     ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
-      if (prev.scope?.levelId != next.scope?.levelId) _load();
+      if (prev?.scope?.levelId != next.scope?.levelId) _load();
     });
     _load();
     _initExport();

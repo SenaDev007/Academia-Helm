@@ -870,14 +870,18 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
     }
     switch (_subTab) {
       case 'bilan':
-        final FinanceReportsBilan? b = await _repo.bilan(
-          yearId,
-          dateFrom: _dateFrom,
-          dateTo: _dateTo,
-          classId: _classId,
-          cashRegisterId: _cashRegisterId,
-        );
-        final List<FinanceReportsMonthlyPoint>? m = await _repo.monthly(yearId);
+        // ⭐ 2026-12-12 — bilan + graphique mensuel en PARALLÈLE.
+        final (FinanceReportsBilan? b, List<FinanceReportsMonthlyPoint>? m) =
+            await (
+          _repo.bilan(
+            yearId,
+            dateFrom: _dateFrom,
+            dateTo: _dateTo,
+            classId: _classId,
+            cashRegisterId: _cashRegisterId,
+          ),
+          _repo.monthly(yearId),
+        ).wait;
         if (!mounted) return;
         setState(() {
           _bilan = b;
@@ -911,10 +915,14 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
         });
         break;
       case 'comparatif':
-        // Chaque appel peut échouer indépendamment (web : .catch(() => …)).
-        final FinanceReportsComparative? c = await _repo.comparative(yearId);
-        final FinanceReportsProjection? p = await _repo.projection(yearId);
-        final List<FinanceReportsCashComp>? cc = await _repo.cashComparative(yearId);
+        // ⭐ 2026-12-12 — les 3 appels indépendants en PARALLÈLE.
+        final (FinanceReportsComparative? c, FinanceReportsProjection? p,
+                List<FinanceReportsCashComp>? cc) =
+            await (
+          _repo.comparative(yearId),
+          _repo.projection(yearId),
+          _repo.cashComparative(yearId),
+        ).wait;
         if (!mounted) return;
         setState(() {
           _comparative = c;
@@ -1474,13 +1482,19 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
             ),
           ],
           const SizedBox(height: 10),
-          Row(
+          // ⭐ 2026-12-12 — Wrap à largeur naturelle : les 4 Expanded
+          //    « Appliquer / Export comptable / Excel / PDF »wrappaient
+          //    leur libellé sur 2 lignes (retour promoteur). Chaque
+          //    bouton garde sa largeur intrinsèque — libellés sur UNE
+          //    ligne, rangée aérée et scrollable horizontalement.
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
             children: <Widget>[
-              Expanded(
-                child: OutlinedButton.icon(
+              OutlinedButton.icon(
                   onPressed: _loadSubTab,
                   style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
                     side: const BorderSide(color: _kBlue300),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
@@ -1490,6 +1504,7 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
                       size: 16, color: _kBlue700),
                   label: const Text(
                     'Appliquer',
+                    maxLines: 1,
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
@@ -1497,14 +1512,12 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
                     ),
                   ),
                 ),
-              ),
               if (_subTab == 'bilan') ...<Widget>[
                 const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
+                OutlinedButton.icon(
                     onPressed: _exporting == null ? _openComptaMenu : null,
                     style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
                       side: const BorderSide(color: _kViolet200),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
@@ -1521,6 +1534,7 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
                             size: 16, color: _kViolet700),
                     label: const Text(
                       'Export comptable',
+                      maxLines: 1,
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -1528,16 +1542,14 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
                       ),
                     ),
                   ),
-                ),
               ],
               if (_subTab == 'bilan' || _subTab == 'journal' ||
                   _subTab == 'arrieres') ...<Widget>[
                 const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
+                OutlinedButton.icon(
                     onPressed: _exportSubTabExcel,
                     style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
                       side: BorderSide(
                           color: _kEmerald600.withValues(alpha: 0.4)),
                       shape: RoundedRectangleBorder(
@@ -1548,6 +1560,7 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
                         size: 16, color: _kEmerald700),
                     label: const Text(
                       'Exporter Excel',
+                      maxLines: 1,
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -1555,13 +1568,11 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
                       ),
                     ),
                   ),
-                ),
                 const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
+                OutlinedButton.icon(
                     onPressed: _exportSubTabPdf,
                     style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
                       side: const BorderSide(color: Color(0xFFFECACA)),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
@@ -1571,6 +1582,7 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
                         size: 16, color: Color(0xFFB91C1C)),
                     label: const Text(
                       'Exporter PDF',
+                      maxLines: 1,
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -1578,9 +1590,9 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
                       ),
                     ),
                   ),
-                ),
               ],
             ],
+            ),
           ),
         ],
       ),
@@ -2283,12 +2295,21 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              Text(
-                _money(a.balanceDue),
-                style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w900,
-                    color: _kRose700),
+              // ⭐ 2026-12-12 — montant borné (Flexible+FittedBox) : sans
+              //    lui, un long « 12 345 678 F CFA » débordait la ligne
+              //    (« chevauche » rapporté sur l'état arriéré).
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    _money(a.balanceDue),
+                    maxLines: 1,
+                    style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w900,
+                        color: _kRose700),
+                  ),
+                ),
               ),
             ],
           ),
@@ -2299,21 +2320,27 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
             overflow: TextOverflow.ellipsis,
           ),
           const SizedBox(height: 6),
-          Row(
-            children: <Widget>[
-              Text(
-                'Total dû : ${_money(a.totalDue)}',
-                style: const TextStyle(fontSize: 10.5, color: _kSlate600),
-              ),
-              const SizedBox(width: 10),
-              Text(
-                'Payé : ${_money(a.totalPaid)}',
-                style: const TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    color: _kEmerald700),
-              ),
-            ],
+          // ⭐ 2026-12-12 — scroll horizontal : les deux montants ne
+          //    débordent plus sur petits écrans.
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            clipBehavior: Clip.none,
+            child: Row(
+              children: <Widget>[
+                Text(
+                  'Total dû : ${_money(a.totalDue)}',
+                  style: const TextStyle(fontSize: 10.5, color: _kSlate600),
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  'Payé : ${_money(a.totalPaid)}',
+                  style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: _kEmerald700),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 8),
           Row(
@@ -2491,25 +2518,34 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
                 ),
               ),
               const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: <Widget>[
-                  Text(
-                    '${r.isReversal ? '-' : ''}${_money(r.amount)}',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w900,
-                      color: r.isReversal ? _kRose700 : _kEmerald700,
+              // ⭐ 2026-12-12 — Flexible + FittedBox : la colonne montant
+              //    n'était PAS bornée (RenderFlex overflow = bandes
+              //    jaunes/chevauchement dans « Détail des opérations »).
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: <Widget>[
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '${r.isReversal ? '-' : ''}${_money(r.amount)}',
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w900,
+                          color: r.isReversal ? _kRose700 : _kEmerald700,
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 5),
-                  _badge(
-                    label: method,
-                    bg: Colors.white,
-                    fg: _kSlate700,
-                    border: _kSlate300,
-                  ),
-                ],
+                    const SizedBox(height: 5),
+                    _badge(
+                      label: method,
+                      bg: Colors.white,
+                      fg: _kSlate700,
+                      border: _kSlate300,
+                    ),
+                  ],
+                ),
               ),
             ],
           ),

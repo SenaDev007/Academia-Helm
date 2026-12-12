@@ -6,6 +6,43 @@
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
 
+    <!-- ⭐ 2026-12-12 — Téléchargement natif « Télécharger » (reçus PDF,
+         exports) : écriture dans le dossier Téléchargements public via
+         MediaStore (API 29+, sans permission) ; pour Android ≤ 9 la
+         permission legacy est requise (demandée à l'exécution). -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28"/>
+
+    <!-- ⭐ 2026-12-12 — VISIBILITÉ DES PAQUETS (Android 11+ / API 30) :
+         sans ces déclarations, `launchUrl(wa.me)` est filtré et WhatsApp
+         ne s'ouvre jamais depuis les reçus (boutons WhatsApp du module
+         Finance et du module Élèves). -->
+    <queries>
+        <!-- Ouvrir n'importe quel lien https (WhatsApp web, navigateur). -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="https"/>
+        </intent>
+        <!-- Applications WhatsApp (messagerie + Business) : intent explicite. -->
+        <package android:name="com.whatsapp"/>
+        <package android:name="com.whatsapp.w4b"/>
+        <!-- Partage de fichiers (feuille de partage système, exports PDF/Excel). -->
+        <intent>
+            <action android:name="android.intent.action.SEND"/>
+            <data android:mimeType="*/*"/>
+        </intent>
+        <!-- Envoi e-mail (reçus par mail). -->
+        <intent>
+            <action android:name="android.intent.action.SENDTO"/>
+            <data android:scheme="mailto"/>
+        </intent>
+        <!-- Envoi SMS (relances). -->
+        <intent>
+            <action android:name="android.intent.action.SENDTO"/>
+            <data android:scheme="smsto"/>
+        </intent>
+    </queries>
+
     <application
         android:label="Academia Helm"
         android:name="${applicationName}"

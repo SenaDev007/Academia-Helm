@@ -568,14 +568,20 @@ class _FinanceCollectionSummaryTabState
           _m(cur is Map ? _m(cur)['year'] ?? cur : cur);
       yearId = _s(node['id']);
     }
-    final List<_CSLevel> levels = await _repo.schoolLevels();
-    if (!mounted) return;
     setState(() {
       _yearId = (yearId != null && yearId.isNotEmpty) ? yearId : null;
+    });
+    // ⭐ 2026-12-12 — données des listes en PARALLÈLE + le bilan principal
+    //    démarre SANS attendre les listes (avant : 3 awaits séquentiels qui
+    //    allongeaient visiblement le shimmer à chaque ouverture).
+    final List<_CSLevel> levels = await _repo.schoolLevels();
+    final Future<void> classesF = _loadClasses();
+    _load();
+    await classesF;
+    if (!mounted) return;
+    setState(() {
       _levels = levels;
     });
-    await _loadClasses();
-    _load();
   }
 
   Future<void> _loadClasses() async {
@@ -1534,7 +1540,7 @@ class _FinanceCollectionSummaryTabState
                                 j++)
                               Expanded(
                                 child: Padding(
-                                  padding: EdgeInsets.only(left: j == i ? 0 : 6),
+                                  padding: EdgeInsets.only(left: j == i ? 0 : 12),
                                   child: _installmentCell(insts[j], edits, row),
                                 ),
                               ),
@@ -2163,28 +2169,35 @@ class _FinanceCollectionSummaryTabState
 
   Widget _amountCell(String label, String value,
       {required Color color, bool bold = false, bool small = false}) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Text(
-          label.toUpperCase(),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-              fontSize: small ? 8 : 8.5, fontWeight: FontWeight.w800,
-              color: _kSlate400, letterSpacing: 0.5),
-        ),
-        const SizedBox(height: 3),
-        Text(
-          value,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-              fontSize: small ? 10.5 : 11.5,
-              fontWeight: bold ? FontWeight.w900 : FontWeight.w800,
-              color: color),
-        ),
-      ],
+    // ⭐ 2026-12-12 — padding horizontal interne : les cellules côte à côte
+    //    étaient collées (0 px entre « cartes », retour promoteur « cartes
+    //    trop serrées, pas d'espace ») — aération uniforme sur tous les
+    //    sous-onglets (Bilan / Récapitulatif / Reçu fondateur).
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 9),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            label.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                fontSize: small ? 8 : 8.5, fontWeight: FontWeight.w800,
+                color: _kSlate400, letterSpacing: 0.5),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                fontSize: small ? 10.5 : 11.5,
+                fontWeight: bold ? FontWeight.w900 : FontWeight.w800,
+                color: color),
+          ),
+        ],
+      ),
     );
   }
 

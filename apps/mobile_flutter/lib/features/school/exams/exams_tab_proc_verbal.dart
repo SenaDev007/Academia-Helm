@@ -59,7 +59,7 @@ class _ExamsProcVerbalTabState extends ConsumerState<ExamsProcVerbalTab> {
   void initState() {
     super.initState();
     ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
-      if (prev.scope?.levelId != next.scope?.levelId) _bootstrap();
+      if (prev?.scope?.levelId != next.scope?.levelId) _bootstrap();
     });
     _bootstrap();
   }

@@ -13,6 +13,7 @@ import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/official_icons.dart'; // ⭐ icônes officielles WhatsApp/Gmail/SMS/HelmConnect (miroir web)
 import 'finance_excel_exports.dart';
 import 'finance_pdf_exports.dart';
 
@@ -115,14 +116,67 @@ Future<void> shareTxnReceipt(BuildContext context, _PaymentsRepo repo,
   });
 }
 
+/// ⭐ 2026-12-12 — « VISUALISER » : aperçu PDF DANS l'app (miroir web).
+Future<void> viewTxnReceipt(
+    BuildContext context, _PaymentsRepo repo, String transactionId) async {
+  ExportService.showExportLoader(context, 'Préparation de l\'aperçu…');
+  final (Uint8List, String)? res = await repo.receiptBytes(transactionId);
+  if (context.mounted) ExportService.hideExportLoader(context);
+  if (res == null || res.$1.isEmpty) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Le reçu est vide ou indisponible.'),
+        backgroundColor: HelmPalette.crimson600,
+      ));
+    }
+    return;
+  }
+  await ExportService.viewPdfBytes(
+      context: context, bytes: res.$1, fileName: res.$2);
+}
+
+/// ⭐ 2026-12-12 — « TÉLÉCHARGER » : fichier RÉEL dans Téléchargements
+/// publics (explorateur de fichiers), miroir du navigateur web.
+Future<void> downloadTxnReceipt(BuildContext context, _PaymentsRepo repo,
+    String transactionId, String label) async {
+  ExportService.showExportLoader(context, 'Téléchargement du reçu…');
+  bool ok = false;
+  try {
+    final (Uint8List, String)? res = await repo.receiptBytes(transactionId);
+    if (res != null && res.$1.isNotEmpty) {
+      ok = await ExportService.saveToDownloads(
+        bytes: res.$1,
+        fileName: res.$2,
+        shareText: label,
+      );
+    }
+  } catch (_) {
+    ok = false;
+  }
+  if (context.mounted) ExportService.hideExportLoader(context);
+  if (context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Reçu enregistré dans Téléchargements.'
+          : "La génération n'a pas abouti."),
+      backgroundColor: ok ? null : HelmPalette.crimson600,
+    ));
+  }
+}
+
 /// Ouvre un lien externe (wa.me…) dans l'app cible — false si impossible.
+/// ⭐ 2026-12-12 — PLUS de gate `canLaunchUrl` (échouait sur Android 11+
+/// sans `<queries>` → WhatsApp ne s'ouvrait jamais) : lancement direct.
 Future<bool> launchExternalLink(String url) async {
   try {
     final Uri uri = Uri.parse(url);
-    if (!await canLaunchUrl(uri)) return false;
-    return launchUrl(uri, mode: LaunchMode.externalApplication);
+    return await launchUrl(uri, mode: LaunchMode.externalApplication);
   } catch (_) {
-    return false;
+    try {
+      return await launchUrl(Uri.parse(url), mode: LaunchMode.platformDefault);
+    } catch (_) {
+      return false;
+    }
   }
 }
 
@@ -348,6 +402,8 @@ class _FinancePaymentsTabState extends ConsumerState<FinancePaymentsTab> {
         options: <_SheetOption>[
           _SheetOption(
             icon: Icons.chat_bubble_outline,
+            // ⭐ 2026-12-12 — VRAIE icône WhatsApp officielle (miroir web).
+            customIcon: OfficialIcons.whatsapp(size: 17),
             label: 'Envoi rapide (lien)',
             color: const Color(0xFF059669),
             onTap: () async {
@@ -567,7 +623,13 @@ class _FinancePaymentsTabState extends ConsumerState<FinancePaymentsTab> {
                     child: _TxnCard(
                       txn: e.value,
                       generalTab: _generalTab,
-                      onViewReceipt: () => shareTxnReceipt(context, _repo,
+                      // ⭐ 2026-12-12 — VISUALISER = aperçu dans l'app ;
+                      //    TÉLÉCHARGER = fichier dans Téléchargements publics.
+                      onViewReceipt: () =>
+                          viewTxnReceipt(context, _repo, e.value.id),
+                      onDownloadReceipt: () => downloadTxnReceipt(
+                          context,
+                          _repo,
                           e.value.id,
                           'Reçu ${e.value.receiptNumber.isEmpty ? e.value.id : e.value.receiptNumber}'),
                       onEmail: () =>
@@ -1083,6 +1145,7 @@ class _TxnCard extends StatelessWidget {
     required this.txn,
     required this.generalTab,
     required this.onViewReceipt,
+    required this.onDownloadReceipt,
     required this.onEmail,
     required this.onSms,
     required this.onWhatsApp,
@@ -1092,6 +1155,9 @@ class _TxnCard extends StatelessWidget {
   final _PayTxn txn;
   final bool generalTab;
   final VoidCallback onViewReceipt;
+
+  /// ⭐ 2026-12-12 — « Télécharger » DISTINCT de « Visualiser ».
+  final VoidCallback onDownloadReceipt;
   final VoidCallback onEmail;
   final VoidCallback onSms;
   final VoidCallback onWhatsApp;
@@ -1211,20 +1277,23 @@ class _TxnCard extends StatelessWidget {
               spacing: 6,
               runSpacing: 6,
               children: <Widget>[
+                // ⭐ 2026-12-12 — Visualiser = aperçu PDF dans l'app ;
+                //    Télécharger = fichier dans Téléchargements publics.
                 _iconAction(Icons.visibility, 'Visualiser le reçu',
                     onTap: onViewReceipt),
                 _iconAction(
                     Icons.download_outlined, 'Télécharger le reçu PDF',
-                    onTap: onViewReceipt),
-                _iconAction(Icons.mail_outline, 'Envoyer par email',
-                    onTap: onEmail),
-                _iconAction(Icons.sms_outlined, 'Envoyer par SMS (Termii)',
+                    onTap: onDownloadReceipt),
+                _iconActionWith(OfficialIcons.gmail(size: 15),
+                    'Envoyer par email', onTap: onEmail),
+                _iconActionWith(
+                    OfficialIcons.sms(size: 15), 'Envoyer par SMS (Termii)',
                     onTap: onSms),
-                _iconAction(Icons.chat_bubble_outline,
+                _iconActionWith(OfficialIcons.whatsapp(size: 15),
                     'Envoyer par WhatsApp',
                     onTap: onWhatsApp),
-                _iconAction(
-                    Icons.support_agent, 'Envoyer par Helm Connect',
+                _iconActionWith(OfficialIcons.helmConnect(size: 15),
+                    'Envoyer par Helm Connect',
                     onTap: onHelmConnect),
               ],
             ),
@@ -1249,6 +1318,29 @@ class _TxnCard extends StatelessWidget {
             border: Border.all(color: HelmPalette.borderLight),
           ),
           child: Icon(icon, size: 15, color: color),
+        ),
+      ),
+    );
+  }
+
+  /// ⭐ 2026-12-12 — variante à icône OFFICIELLE (SVG WhatsApp/Gmail/SMS/
+  /// Helm Connect, miroir web OfficialIcons.tsx).
+  Widget _iconActionWith(Widget icon, String tooltip,
+      {VoidCallback? onTap, Color color = const Color(0xFF475569)}) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          width: 30,
+          height: 30,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: HelmPalette.borderLight),
+          ),
+          child: icon,
         ),
       ),
     );
@@ -1922,7 +2014,7 @@ class _NewPaymentSheetState extends ConsumerState<_NewPaymentSheet> {
                     height: 36,
                     onPressed: receiptId.isEmpty
                         ? null
-                        : () => shareTxnReceipt(context, widget.repo,
+                        : () => downloadTxnReceipt(context, widget.repo,
                             receiptId,
                             'Reçu ${receiptNumber.isEmpty ? receiptId : receiptNumber}'),
                   ),
@@ -1930,7 +2022,9 @@ class _NewPaymentSheetState extends ConsumerState<_NewPaymentSheet> {
                       receiptId.isEmpty ? null : () => _resendChannel(receiptId, 'email')),
                   _chipAction('SMS', Icons.sms_outlined,
                       receiptId.isEmpty ? null : () => _resendChannel(receiptId, 'sms')),
-                  _chipAction('WhatsApp', Icons.chat_bubble_outline,
+                  // ⭐ 2026-12-12 — VRAIE icône WhatsApp officielle.
+                  _chipAction('WhatsApp', null,
+                      customIcon: OfficialIcons.whatsapp(size: 13),
                       receiptId.isEmpty ? null : () => _whatsappLink(receiptId)),
                   _chipAction('Helm Connect', Icons.support_agent,
                       receiptId.isEmpty ? null : () => _resendChannel(receiptId, 'helm_connect')),
@@ -2018,7 +2112,8 @@ class _NewPaymentSheetState extends ConsumerState<_NewPaymentSheet> {
     );
   }
 
-  Widget _chipAction(String label, IconData icon, VoidCallback? onTap) {
+  Widget _chipAction(String label, IconData? icon, VoidCallback? onTap,
+      {Widget? customIcon}) {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(10),
@@ -2032,7 +2127,11 @@ class _NewPaymentSheetState extends ConsumerState<_NewPaymentSheet> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Icon(icon, size: 13, color: const Color(0xFF047857)),
+            // ⭐ 2026-12-12 — icône officielle SVG (WhatsApp) ou Material.
+            if (customIcon != null)
+              customIcon
+            else if (icon != null)
+              Icon(icon, size: 13, color: const Color(0xFF047857)),
             const SizedBox(width: 5),
             Text(label,
                 style: const TextStyle(
@@ -3114,7 +3213,7 @@ class _GeneralFeeSheetState extends ConsumerState<_GeneralFeeSheet> {
                     height: 36,
                     onPressed: receiptId.isEmpty
                         ? null
-                        : () => shareTxnReceipt(context, widget.repo,
+                        : () => downloadTxnReceipt(context, widget.repo,
                             receiptId,
                             'Reçu ${receiptNumber.isEmpty ? receiptId : receiptNumber}'),
                   ),
@@ -3122,7 +3221,9 @@ class _GeneralFeeSheetState extends ConsumerState<_GeneralFeeSheet> {
                       receiptId.isEmpty ? null : () => _resendChannel(receiptId, 'email')),
                   _chipAction('SMS', Icons.sms_outlined,
                       receiptId.isEmpty ? null : () => _resendChannel(receiptId, 'sms')),
-                  _chipAction('WhatsApp', Icons.chat_bubble_outline,
+                  // ⭐ 2026-12-12 — VRAIE icône WhatsApp officielle.
+                  _chipAction('WhatsApp', null,
+                      customIcon: OfficialIcons.whatsapp(size: 13),
                       receiptId.isEmpty ? null : () => _whatsappLink(receiptId)),
                   _chipAction('Helm Connect', Icons.support_agent,
                       receiptId.isEmpty
@@ -3212,7 +3313,8 @@ class _GeneralFeeSheetState extends ConsumerState<_GeneralFeeSheet> {
     );
   }
 
-  Widget _chipAction(String label, IconData icon, VoidCallback? onTap) {
+  Widget _chipAction(String label, IconData? icon, VoidCallback? onTap,
+      {Widget? customIcon}) {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(10),
@@ -3226,7 +3328,11 @@ class _GeneralFeeSheetState extends ConsumerState<_GeneralFeeSheet> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Icon(icon, size: 13, color: const Color(0xFF047857)),
+            // ⭐ 2026-12-12 — icône officielle SVG (WhatsApp) ou Material.
+            if (customIcon != null)
+              customIcon
+            else if (icon != null)
+              Icon(icon, size: 13, color: const Color(0xFF047857)),
             const SizedBox(width: 5),
             Text(label,
                 style: const TextStyle(
@@ -3450,12 +3556,16 @@ class _SheetOption {
     required this.label,
     required this.color,
     required this.onTap,
+    this.customIcon,
   });
 
   final IconData icon;
   final String label;
   final Color color;
   final VoidCallback onTap;
+
+  /// ⭐ 2026-12-12 — icône officielle SVG (WhatsApp…) miroir web.
+  final Widget? customIcon;
 }
 
 class _ActionSheet extends StatelessWidget {
@@ -3497,7 +3607,10 @@ class _ActionSheet extends StatelessWidget {
                       const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                   child: Row(
                     children: <Widget>[
-                      Icon(o.icon, size: 17, color: o.color),
+                      if (o.customIcon != null)
+                        o.customIcon!
+                      else
+                        Icon(o.icon, size: 17, color: o.color),
                       const SizedBox(width: 10),
                       Text(o.label,
                           style: TextStyle(

@@ -636,10 +636,16 @@ class _FinanceAuditTabState extends ConsumerState<FinanceAuditTab> {
     switch (_subTab) {
       case 'dashboard':
         // Comme le web : clôtures manquées + top comptables + derniers logs.
-        final FinanceAuditMissedClosures? mc = await _repo.missedClosures(_yearId ?? '');
-        final List<FinanceAuditTopAccountant>? ta =
-            await _repo.topAccountants(_yearId ?? '');
-        final List<FinanceAuditLog>? al = await _repo.auditLogs(50);
+        // ⭐ 2026-12-12 — les 3 appels en PARALLÈLE (avant : 3 awaits
+        //    séquentiels → le tableau de bord « met du temps à charger »).
+        final (FinanceAuditMissedClosures? mc,
+                List<FinanceAuditTopAccountant>? ta,
+                List<FinanceAuditLog>? al) =
+            await (
+          _repo.missedClosures(_yearId ?? ''),
+          _repo.topAccountants(_yearId ?? ''),
+          _repo.auditLogs(50),
+        ).wait;
         if (!mounted) return;
         setState(() {
           _missed = mc;
@@ -901,13 +907,17 @@ class _FinanceAuditTabState extends ConsumerState<FinanceAuditTab> {
         context, 'Génération du rapport Excel…', 'Fichier partagé.',
         () async {
       final String yearId = _yearId ?? '';
-      final List<FinanceAuditAnomaly>? anomalies =
-          await _repo.anomalies(yearId);
-      final FinanceAuditSuspicious? suspicious = await _repo.suspicious(yearId);
-      final List<FinanceAuditMismatch>? mismatches =
-          await _repo.cashMismatches(yearId);
-      final FinanceAuditMissedClosures? missed =
-          await _repo.missedClosures(yearId);
+      // ⭐ 2026-12-12 — les 4 jeux de données en PARALLÈLE.
+      final (List<FinanceAuditAnomaly>? anomalies,
+              FinanceAuditSuspicious? suspicious,
+              List<FinanceAuditMismatch>? mismatches,
+              FinanceAuditMissedClosures? missed) =
+          await (
+        _repo.anomalies(yearId),
+        _repo.suspicious(yearId),
+        _repo.cashMismatches(yearId),
+        _repo.missedClosures(yearId),
+      ).wait;
       if (!mounted) return false;
       final List<FinanceAuditAnomaly> listAnomalies =
           anomalies ?? const <FinanceAuditAnomaly>[];
@@ -1005,13 +1015,17 @@ class _FinanceAuditTabState extends ConsumerState<FinanceAuditTab> {
     await ExportService.runWithLoader(
         context, 'Génération du PDF…', 'Fichier partagé.', () async {
       final String yearId = _yearId ?? '';
-      final List<FinanceAuditAnomaly>? anomalies =
-          await _repo.anomalies(yearId);
-      final FinanceAuditSuspicious? suspicious = await _repo.suspicious(yearId);
-      final List<FinanceAuditMismatch>? mismatches =
-          await _repo.cashMismatches(yearId);
-      final FinanceAuditMissedClosures? missed =
-          await _repo.missedClosures(yearId);
+      // ⭐ 2026-12-12 — les 4 jeux de données en PARALLÈLE.
+      final (List<FinanceAuditAnomaly>? anomalies,
+              FinanceAuditSuspicious? suspicious,
+              List<FinanceAuditMismatch>? mismatches,
+              FinanceAuditMissedClosures? missed) =
+          await (
+        _repo.anomalies(yearId),
+        _repo.suspicious(yearId),
+        _repo.cashMismatches(yearId),
+        _repo.missedClosures(yearId),
+      ).wait;
       if (!mounted) return false;
       final List<FinanceAuditAnomaly> listAnomalies =
           anomalies ?? const <FinanceAuditAnomaly>[];
@@ -1496,11 +1510,15 @@ class _FinanceAuditTabState extends ConsumerState<FinanceAuditTab> {
             ),
           ),
           const SizedBox(width: 8),
-          _badge(
-            label: value,
-            bg: alert ? _kRed600 : _kSlate50,
-            fg: alert ? Colors.white : _kSlate700,
-            border: alert ? _kRed600 : _kSlate200,
+          // ⭐ 2026-12-12 — badge borné (Flexible) : valeur longues ne
+          //    débordent plus (« Audit Control chevauche »).
+          Flexible(
+            child: _badge(
+              label: value,
+              bg: alert ? _kRed600 : _kSlate50,
+              fg: alert ? Colors.white : _kSlate700,
+              border: alert ? _kRed600 : _kSlate200,
+            ),
           ),
         ],
       ),
@@ -1556,25 +1574,35 @@ class _FinanceAuditTabState extends ConsumerState<FinanceAuditTab> {
             ),
           ),
           const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: <Widget>[
-              Text(
-                '${a.transactionCount} tx',
-                style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w800,
-                    color: _kSlate700),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                _money(a.paymentTotal),
-                style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    color: _kEmerald700),
-              ),
-            ],
+          // ⭐ 2026-12-12 — Flexible + FittedBox : la colonne montant du
+          //    « Top 5 comptables actifs » n'était PAS bornée → overflow
+          //    horizontal (bandes jaunes / « chevauchement » rapporté).
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: <Widget>[
+                Text(
+                  '${a.transactionCount} tx',
+                  maxLines: 1,
+                  style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: _kSlate700),
+                ),
+                const SizedBox(height: 2),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    _money(a.paymentTotal),
+                    maxLines: 1,
+                    style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: _kEmerald700),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -1930,12 +1958,19 @@ class _FinanceAuditTabState extends ConsumerState<FinanceAuditTab> {
             ),
           ),
           const SizedBox(width: 8),
-          Text(
-            '${negative ? '-' : ''}${_money(tx.amount)}',
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w900,
-              color: amountColor,
+          // ⭐ 2026-12-12 — montant borné (Flexible + FittedBox).
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                '${negative ? '-' : ''}${_money(tx.amount)}',
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w900,
+                  color: amountColor,
+                ),
+              ),
             ),
           ),
         ],
@@ -2026,17 +2061,23 @@ class _FinanceAuditTabState extends ConsumerState<FinanceAuditTab> {
             ),
           ),
           const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: <Widget>[
-              Text(
-                _money(m.ecart),
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w900,
-                  color: ecartColor,
+          // ⭐ 2026-12-12 — colonne écart bornée (Flexible+FittedBox).
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: <Widget>[
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    _money(m.ecart),
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w900,
+                      color: ecartColor,
+                    ),
+                  ),
                 ),
-              ),
               const SizedBox(height: 5),
               _badge(
                 label: m.isCritical
@@ -2052,7 +2093,8 @@ class _FinanceAuditTabState extends ConsumerState<FinanceAuditTab> {
                     ? _kRed600
                     : (m.isWarning ? _kSlate900 : _kSlate300),
               ),
-            ],
+              ],
+            ),
           ),
         ],
       ),
@@ -2188,11 +2230,14 @@ class _FinanceAuditTabState extends ConsumerState<FinanceAuditTab> {
             ),
           ),
           const SizedBox(width: 8),
-          _badge(
-            label: l.action.isEmpty ? '—' : l.action,
-            bg: Colors.white,
-            fg: _kSlate700,
-            border: _kSlate300,
+          // ⭐ 2026-12-12 — badge borné (Flexible).
+          Flexible(
+            child: _badge(
+              label: l.action.isEmpty ? '—' : l.action,
+              bg: Colors.white,
+              fg: _kSlate700,
+              border: _kSlate300,
+            ),
           ),
         ],
       ),

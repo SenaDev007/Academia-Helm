@@ -9,7 +9,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import dynamic from 'next/dynamic';
 import { motion, useScroll, useSpring, useTransform } from 'framer-motion';
-import { useMemo, useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import {
   ShieldCheck,
   Shield,
@@ -66,6 +66,19 @@ const staggerContainer = {
     },
   },
 };
+
+/**
+ * Preuve sociale du hero — avatars des rôles qui vivent la plateforme
+ * (direction, enseignants, comptabilité, parents, secrétariat).
+ * Images locales générées aux couleurs de la marque.
+ */
+const heroAvatars = [
+  { src: '/images/hero/avatar-directrice.webp' },
+  { src: '/images/hero/avatar-enseignant.webp' },
+  { src: '/images/hero/avatar-comptable.webp' },
+  { src: '/images/hero/avatar-parent.webp' },
+  { src: '/images/hero/avatar-secretaire.webp' },
+];
 
 // Note: les anciennes constantes de motion (featureCardMotion, moduleCardMotion,
 // pricingCardMotion) ont été inlinées dans les composants lors de la refonte 2026.
@@ -436,22 +449,6 @@ function RecruitmentBanner() {
           0% { transform: translateX(0); }
           100% { transform: translateX(-50%); }
         }
-        @keyframes heroPortalPulse {
-          0%, 100% {
-            box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.3), 0 0 0 0 rgba(245, 179, 53, 0.4);
-          }
-          50% {
-            box-shadow: 0 0 16px 4px rgba(255, 255, 255, 0.15), 0 0 24px 6px rgba(245, 179, 53, 0.3);
-          }
-        }
-        @keyframes heroPortalGlow {
-          0%, 100% {
-            filter: drop-shadow(0 0 2px rgba(245, 179, 53, 0.4));
-          }
-          50% {
-            filter: drop-shadow(0 0 10px rgba(245, 179, 53, 0.8));
-          }
-        }
       `}</style>
     </div>
   );
@@ -510,24 +507,9 @@ export default function PremiumLandingPage() {
     damping: 24,
     mass: 0.2,
   });
-  const heroY = useTransform(scrollYProgress, [0, 0.2], [0, -36]);
-  const heroOpacity = useTransform(scrollYProgress, [0, 0.25], [1, 0.68]);
   const cinemaBlueOpacity = useTransform(scrollYProgress, [0.05, 0.35], [0, 0.26]);
   const cinemaGoldOpacity = useTransform(scrollYProgress, [0.3, 0.7], [0, 0.2]);
   const cinemaNavyOpacity = useTransform(scrollYProgress, [0.62, 0.98], [0, 0.24]);
-  const heroParticles = useMemo(
-    () =>
-      Array.from({ length: 18 }).map((_, index) => {
-        const x = (index * 37) % 100;
-        const y = (index * 17) % 100;
-        const size = 4 + (index % 4) * 2;
-        const duration = 7 + (index % 5);
-        const delay = (index % 6) * 0.35;
-        return { id: index, x, y, size, duration, delay };
-      }),
-    []
-  );
-
   // Afficher le loading screen brièvement (600 ms)
   // Sur mobile : LoadingScreenMobile (CSS-only, léger)
   // Sur desktop : LoadingScreen (framer-motion, animations riches)
@@ -585,75 +567,15 @@ export default function PremiumLandingPage() {
       </div>
 
       <section className="relative overflow-hidden bg-gradient-to-br from-[#0b2f73] via-[#103e91] to-[#1d4fa5]">
-        <Image
-          src="/images/AH background.webp"
-          alt="Fond hero Academia Helm"
-          fill
-          className="object-cover opacity-45 scale-102"
-          priority
-          sizes="100vw"
-        />
-        <div className="absolute inset-0 bg-[#0b2f73]/64 mix-blend-multiply" />
-        <div className="absolute inset-0 opacity-12 bg-[radial-gradient(circle_at_top_right,#f5b335_0%,transparent_45%)]" />
+        {/* Décor épuré et professionnel — un seul halo doré d'ambiance */}
+        <div className="absolute -top-40 right-[-8%] w-[560px] h-[560px] rounded-full bg-[#f5b335]/10 blur-[140px] pointer-events-none" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(245,179,53,0.07),transparent_45%)] pointer-events-none" />
 
-        {/* Glowing floating decorative circles (signature Win Agro) */}
-        <div className="absolute -top-40 -left-40 w-96 h-96 rounded-full blur-[100px] animate-float" style={{ background: '#1d4fa533' }} />
-        <div className="absolute bottom-10 right-10 w-[500px] h-[500px] rounded-full blur-[150px] animate-float" style={{ background: '#f5b33514', animationDelay: '2s' }} />
-
-        {/* SVG Noise Grain Filter (texture premium Win Agro) */}
-        <svg
-          viewBox="0 0 200 200"
-          xmlns="http://www.w3.org/2000/svg"
-          className="absolute inset-0 w-full h-full opacity-[0.035] pointer-events-none mix-blend-overlay"
-        >
-          <filter id="noiseFilter-ah-premium-hero">
-            <feTurbulence type="fractalNoise" baseFrequency="0.65" numOctaves="3" stitchTiles="stitch" />
-          </filter>
-          <rect width="100%" height="100%" filter="url(#noiseFilter-ah-premium-hero)" />
-        </svg>
-
-        {/* Decorative Grid Patterns (grain Win Agro) */}
-        <div className="absolute inset-0 bg-grain opacity-[0.08] mix-blend-overlay" />
-
-        <motion.div
-          animate={{ y: [0, -12, 0], opacity: [0.35, 0.75, 0.35] }}
-          transition={{ duration: 7.5, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute -top-10 -left-8 w-56 h-56 rounded-full bg-amber-300/20 blur-3xl"
-        />
-        <div className="absolute inset-0 pointer-events-none">
-          {heroParticles.map((particle) => (
-            <motion.span
-              key={particle.id}
-              className="absolute rounded-full bg-white/55"
-              style={{
-                left: `${particle.x}%`,
-                top: `${particle.y}%`,
-                width: particle.size,
-                height: particle.size,
-              }}
-              animate={{
-                y: [0, -18, 0],
-                opacity: [0.25, 0.75, 0.25],
-                scale: [1, 1.08, 1],
-              }}
-              transition={{
-                duration: particle.duration,
-                repeat: Infinity,
-                ease: 'easeInOut',
-                delay: particle.delay,
-              }}
-            />
-          ))}
-        </div>
-
-        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20 md:py-28">
-          <motion.div
-            style={{ y: heroY, opacity: heroOpacity }}
-            className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center"
-          >
+        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 md:py-24">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-16 items-center">
             <motion.div variants={staggerContainer} initial={false} animate="show">
               {/* Badge avec ping pulse (signature Win Agro) */}
-              <p className="inline-flex items-center gap-2 rounded-full bg-amber-400/20 border border-amber-300/50 text-amber-200 px-4 py-1 text-sm font-semibold mb-6 animate-pulse-slow">
+              <p className="inline-flex items-center gap-2 rounded-full bg-amber-400/15 border border-amber-300/40 text-amber-200 px-4 py-1.5 text-sm font-semibold mb-6">
                 <span className="flex h-2 w-2 relative">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75" />
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-300" />
@@ -701,6 +623,27 @@ export default function PremiumLandingPage() {
                   </Link>
                 </motion.div>
               </motion.div>
+
+              {/* Preuve sociale — avatars des équipes qui pilotent l'école */}
+              <motion.div variants={fadeUp} className="mt-10 flex items-center gap-4">
+                <div className="flex -space-x-3 shrink-0">
+                  {heroAvatars.map((avatar) => (
+                    <Image
+                      key={avatar.src}
+                      src={avatar.src}
+                      alt=""
+                      width={44}
+                      height={44}
+                      className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-white/80 shadow-md"
+                    />
+                  ))}
+                </div>
+                <p className="min-w-0 text-sm text-blue-100/85 leading-snug max-w-[280px]">
+                  Pensé pour les{' '}
+                  <span className="font-semibold text-amber-200">directions</span>, enseignants,
+                  comptables et parents.
+                </p>
+              </motion.div>
             </motion.div>
 
             <motion.div
@@ -710,43 +653,58 @@ export default function PremiumLandingPage() {
               transition={{ duration: 0.6, delay: 0.15 }}
               className="relative"
             >
+              {/* Illustration professionnelle — le cockpit Academia Helm en action */}
+              <div className="rounded-[1.75rem] border border-white/25 bg-white/10 backdrop-blur-sm p-2.5 shadow-[0_32px_80px_-24px_rgba(7,29,73,0.7)]">
+                <Image
+                  src="/images/hero/hero-illustration.webp"
+                  alt="Illustration — une directrice et son équipe devant le tableau de bord Academia Helm"
+                  width={1200}
+                  height={686}
+                  priority
+                  sizes="(max-width: 1024px) 100vw, 50vw"
+                  className="w-full h-auto rounded-[1.25rem]"
+                />
+              </div>
+
+              {/* Chips flottants — avatars des rôles clés de la plateforme */}
               <motion.div
-                animate={{ rotateZ: [0, -0.8, 0, 0.8, 0], y: [0, -3, 0] }}
-                transition={{ duration: 8, repeat: Infinity, ease: 'easeInOut' }}
-                className="rounded-3xl border border-white/20 bg-white/10 backdrop-blur-md p-4 md:p-6 shadow-2xl"
+                animate={{ y: [0, -8, 0] }}
+                transition={{ duration: 5, repeat: Infinity, ease: 'easeInOut' }}
+                className="absolute -top-5 -left-3 sm:-left-6 flex items-center gap-3 rounded-2xl bg-white shadow-xl border border-white/60 px-3.5 py-2.5"
               >
-                <div className="rounded-2xl border border-white/15 overflow-hidden">
-                  <video
-                    className="w-full h-72 md:h-80 object-cover bg-[#071d49]"
-                    controls
-                    preload="none"
-                    playsInline
-                    poster="/images/Miniature Présentation Academia Hub.webp"
-                  >
-                    <source src="/videos/academia-hub-presentation.mp4" type="video/mp4" />
-                    Votre navigateur ne supporte pas la lecture video.
-                  </video>
+                <Image
+                  src="/images/hero/avatar-directrice.webp"
+                  alt=""
+                  width={40}
+                  height={40}
+                  className="h-10 w-10 rounded-full object-cover ring-2 ring-[#f5b335]/40"
+                />
+                <div className="leading-tight">
+                  <p className="text-[13px] font-bold text-[#0b2f73]">Direction</p>
+                  <p className="text-[11px] text-slate-500">Pilotage temps réel</p>
                 </div>
-                <div className="mt-5 grid grid-cols-2 gap-3 text-white">
-                  <motion.div whileHover={{ scale: 1.03 }} className="rounded-xl bg-[#0b2f73]/72 border border-white/18 p-3">
-                    <p className="text-xs text-blue-50">Taux de recouvrement</p>
-                    <p className="text-xl font-extrabold text-white">+12%</p>
-                  </motion.div>
-                  <motion.div whileHover={{ scale: 1.03 }} className="rounded-xl bg-[#0b2f73]/72 border border-white/18 p-3">
-                    <p className="text-xs text-blue-50">Absentéisme</p>
-                    <p className="text-xl font-extrabold text-white">-8%</p>
-                  </motion.div>
+              </motion.div>
+
+              <motion.div
+                animate={{ y: [0, 8, 0] }}
+                transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut', delay: 0.8 }}
+                className="absolute -bottom-5 right-4 sm:-right-4 flex items-center gap-3 rounded-2xl bg-white shadow-xl border border-white/60 px-3.5 py-2.5"
+              >
+                <Image
+                  src="/images/hero/avatar-comptable.webp"
+                  alt=""
+                  width={40}
+                  height={40}
+                  className="h-10 w-10 rounded-full object-cover ring-2 ring-[#0b2f73]/20"
+                />
+                <div className="leading-tight">
+                  <p className="text-[13px] font-bold text-[#0b2f73]">Finances</p>
+                  <p className="text-[11px] text-slate-500">Encaissements suivis</p>
                 </div>
               </motion.div>
             </motion.div>
-          </motion.div>
+          </div>
         </div>
-
-        {/* Elegant Slanted Section Divider (signature Win Agro) */}
-        <div
-          className="absolute bottom-0 left-0 right-0 h-8 bg-white"
-          style={{ clipPath: "polygon(0 100%, 100% 100%, 100% 0)" }}
-        />
       </section>
 
       {/* ===================================================================== */}

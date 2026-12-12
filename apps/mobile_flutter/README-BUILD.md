@@ -47,6 +47,16 @@ en conformité stricte avec `apps/web-app`.
 > google() puis les miroirs AVANT mavenCentral(). Sans risque pour les
 > machines locales : les artefacts sont identiques.
 >
+> ⭐ Miroir de la distribution Gradle (2026-12-13) : le zip du wrapper
+> (`gradle-9.5.0-bin.zip`, ~140 Mo) est téléchargé depuis le **miroir
+> Tencent** (`mirrors.cloud.tencent.com/gradle/`). Raison : depuis fin 2026,
+> `services.gradle.org` redirige le zip vers **GitHub Releases** (HTTP 307)
+> ; sur les réseaux lents cette redirection stalle et chaque tentative de
+> build attend 120 s puis échoue (« Timeout of 120000 reached waiting for
+> exclusive access to file …gradle-9.5.0-bin.zip »). Le miroir Tencent sert
+> le même fichier en direct, sans redirection. `networkTimeout=120000`
+> tolère en plus les connexions lentes pendant ce téléchargement.
+>
 > Ces versions sont fixées dans `android/gradle/wrapper/gradle-wrapper.properties`
 > et `android/settings.gradle`. Ne pas descendre en dessous des minimums,
 > sinon le build échoue (« Minimum supported Gradle version is 9.5.0 »).
@@ -90,6 +100,53 @@ Installer sur un appareil branché (test) :
 ```powershell
 flutter install --release
 ```
+
+## Dépannage build — « Timeout of 120000 reached waiting for exclusive access »
+
+Erreur type lors du build :
+
+```
+Exception in thread "main" java.lang.RuntimeException: Timeout of 120000
+reached waiting for exclusive access to file:
+C:\Users\<user>\.gradle\wrapper\dists\gradle-9.5.0-bin\…\gradle-9.5.0-bin.zip
+[!] Gradle threw an error while downloading artifacts from the network.
+```
+
+Ce n'est **pas un bug du code** : un téléchargement précédent du zip Gradle
+s'est interrompu (réseau lent + redirection GitHub Releases) et chaque
+nouvelle tentative attend la libération du verrou sur le fichier, puis
+abandonne après 120 s. Le message « error while downloading artifacts » de
+Flutter est générique — la vraie cause est ce verrou.
+
+Procédure de déblocage (CMD Windows, une seule fois) :
+
+```bat
+:: 1. Fermer Android Studio, puis tuer tout processus Java/Gradle restant
+taskkill /F /IM java.exe
+
+:: 2. Supprimer le téléchargement incomplet (~140 Mo, il se re-télécharge)
+rmdir /S /Q "C:\Users\USER\.gradle\wrapper\dists\gradle-9.5.0-bin"
+
+:: 3. Nettoyer le projet puis reconstruire UNE seule fois
+cd /d <chemin_du_dépôt>\apps\mobile_flutter
+flutter clean
+flutter build apk --release
+```
+
+Règles d'or :
+- **Un seul build à la fois** — ne pas relancer pendant que le premier
+  télécharge (c'est exactement ce qui déclenche le verrou).
+- Ne pas interrompre le premier build : le téléchargement du zip Gradle via
+  le miroir Tencent peut prendre plusieurs minutes en connexion lente ;
+  ensuite il est mis en cache dans `C:\Users\<user>\.gradle\wrapper\dists\`
+  et tous les builds suivants démarrent instantanément.
+- Si un ancien dossier `gradle-9.5.0-bin` (source du verrou) traîne encore,
+  l'étape 2 le supprime et libère l'espace disque.
+
+Si malgré tout le téléchargement échouait depuis le miroir Tencent,
+remettre temporairement l'URL officielle dans
+`android/gradle/wrapper/gradle-wrapper.properties` :
+`distributionUrl=https\://services.gradle.org/distributions/gradle-9.5.0-bin.zip`
 
 ## Architecture du projet
 

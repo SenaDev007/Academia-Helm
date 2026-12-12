@@ -162,6 +162,20 @@ class AuthController extends StateNotifier<AuthState> {
     required String tenantId,
     required String portalType,
   }) async {
+    // ⭐ déc. 2026 (fix audit parité) — PORTAIL PARENT : le backend ne
+    //    résout PAS les parents par téléphone via /auth/login (lookup email/
+    //    matricule staff seulement) → « Identifiant introuvable » pour la
+    //    majorité des parents (provisionnés par téléphone). Miroir EXACT du
+    //    web (LoginPage.handleParentLogin) : POST /portal/auth/parent avec
+    //    identifierType PHONE|EMAIL + mot de passe (PARENT_OTP_ENABLED off
+    //    par défaut — mot de passe reçu à la création du compte).
+    if (portalType.toUpperCase() == 'PARENT') {
+      return _loginParentPortal(
+        identifier: identifier,
+        password: password,
+        tenantId: tenantId,
+      );
+    }
     try {
       final Response<dynamic> res = await _api.dio.post<dynamic>(
         ApiConstants.login,
@@ -204,6 +218,84 @@ class AuthController extends StateNotifier<AuthState> {
     } catch (_) {
       state = state.copyWith(
         lastError: 'Une erreur est survenue. Veuillez réessayer.',
+      );
+      return LoginOutcome.failure;
+    }
+  }
+
+  /// ⭐ déc. 2026 — Connexion PARENT via /portal/auth/parent (même flux que
+  ///   le web LoginPage.handleParentLogin) : téléphone OU email + mot de
+  ///   passe. Réponse backend brute : `{ user, guardian, token, sessionId,
+  ///   portalType }` (token portal 24 h, SANS refresh token). Si
+  ///   `requiresOtp` (PARENT_OTP_ENABLED côté école) : message clair — le
+  ///   flux OTP à 2 étapes reste web-only.
+  Future<LoginOutcome> _loginParentPortal({
+    required String identifier,
+    required String password,
+    required String tenantId,
+  }) async {
+    try {
+      if (password.trim().isEmpty) {
+        state = state.copyWith(
+          lastError:
+              'Mot de passe requis — utilisez celui reçu lors de la création de votre compte.',
+          clearError: false,
+        );
+        return LoginOutcome.failure;
+      }
+      final String id = identifier.trim();
+      final bool isEmail = id.contains('@');
+      final Response<dynamic> res = await _api.dio.post<dynamic>(
+        '/portal/auth/parent',
+        data: <String, dynamic>{
+          'tenantId': tenantId,
+          'identifierType': isEmail ? 'EMAIL' : 'PHONE',
+          'portal_type': 'PARENT',
+          'password': password,
+          if (isEmail) 'email': id else 'phone': id,
+        },
+      );
+      final Map<String, dynamic> data =
+          res.data is Map<String, dynamic> ? res.data as Map<String, dynamic> : const {};
+      if (data['requiresOtp'] == true) {
+        state = state.copyWith(
+          lastError:
+              'Un code de vérification (OTP) supplémentaire est exigé pour cet établissement — connectez-vous une première fois depuis la version web.',
+          clearError: false,
+        );
+        return LoginOutcome.failure;
+      }
+      final String? token = data['token']?.toString();
+      if (token == null || token.isEmpty) {
+        throw const ApiException(
+          message: 'Réponse de connexion parent incomplète du serveur.',
+        );
+      }
+      // Adapter à la forme attendue par _applyLoginResponse — portail parent :
+      // access token 24 h SANS refresh (la reprise à froid revalide l'access).
+      await _applyLoginResponse(
+        <String, dynamic>{
+          'accessToken': token,
+          'user': data['user'] is Map<String, dynamic>
+              ? data['user'] as Map<String, dynamic>
+              : const <String, dynamic>{},
+          'serverSessionId': data['sessionId']?.toString(),
+        },
+        portalType: 'PARENT',
+        allowMissingRefresh: true,
+      );
+      return LoginOutcome.success;
+    } on ApiException catch (e) {
+      state = state.copyWith(lastError: e.message, clearError: false);
+      return LoginOutcome.failure;
+    } on DioException catch (e) {
+      final ApiException api = ApiException.fromDio(e);
+      state = state.copyWith(lastError: api.message, clearError: false);
+      return LoginOutcome.failure;
+    } catch (_) {
+      state = state.copyWith(
+        lastError: 'Une erreur est survenue. Veuillez réessayer.',
+        clearError: false,
       );
       return LoginOutcome.failure;
     }
@@ -546,10 +638,16 @@ class AuthController extends StateNotifier<AuthState> {
   Future<void> _applyLoginResponse(
     Map<String, dynamic> data, {
     required String portalType,
+    bool allowMissingRefresh = false,
   }) async {
     final String? access = data['accessToken'] as String?;
     final String? refresh = data['refreshToken'] as String?;
-    if (access == null || refresh == null) {
+    if (access == null || access.isEmpty) {
+      throw const ApiException(
+        message: 'Réponse de connexion incomplète du serveur.',
+      );
+    }
+    if ((refresh == null || refresh.isEmpty) && !allowMissingRefresh) {
       throw const ApiException(
         message: 'Réponse de connexion incomplète du serveur.',
       );

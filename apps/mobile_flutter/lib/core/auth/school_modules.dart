@@ -51,8 +51,8 @@ const List<SchoolModule> _kDirecteurModules = <SchoolModule>[
   SchoolModule('Helm Connect', '/app/communication', Icons.chat_bubble_outline),
   SchoolModule('Patronats & Examens fédérés', '/app/federis', Icons.hub),
   SchoolModule('Paramètres', '/app/director/settings', Icons.settings_outlined),
-  SchoolModule('Cantine', '/app/canteen', Icons.restaurant_outlined, isSupplementary: true),
-  SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined, isSupplementary: true),
+  // ⭐ déc. 2026 (parité web) — Cantine/Academia Shop ABSENTS du portail
+  //    directeur web (ADMIN_PORTALS.directeur) → retirés du shell mobile.
   SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
   SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
 ];
@@ -92,8 +92,8 @@ const List<SchoolModule> _kComptableModules = <SchoolModule>[
   SchoolModule('Élèves & Scolarité', '/app/students', Icons.groups),
   SchoolModule('Examens, Notes & Bulletins', '/app/exams', Icons.assignment),
   SchoolModule('Helm Connect', '/app/communication', Icons.chat_bubble_outline),
-  SchoolModule('Cantine', '/app/canteen', Icons.restaurant_outlined, isSupplementary: true),
-  SchoolModule('Academia Shop', '/app/shop', Icons.shopping_bag_outlined, isSupplementary: true),
+  // ⭐ déc. 2026 (parité web) — Cantine/Academia Shop ABSENTS du portail
+  //    comptable web (ADMIN_PORTALS.comptable) → retirés du shell mobile.
   SchoolModule('Ma Présence & Congés', '/app/my-presence', Icons.fact_check_outlined),
   SchoolModule('Ma Paie', '/app/my-paie', Icons.wallet_outlined),
   // ⭐ Parité web : Paramètres « Ma signature de comptable » (reçus)
@@ -159,8 +159,110 @@ List<SchoolModule> modulesForRole(String role, {bool secondary = true}) {
   } else if (r.startsWith('CENSEUR') || r.startsWith('CENSOR')) {
     base = _kCenseurModules;
   } else {
-    // Promoteur / full-access / rôles auxiliaires non migrés → UI complète.
-    base = _kFullAccessModules;
+    // ⭐ déc. 2026 (fix audit parité — FIN du fail-open) — rôles auxiliaires
+    //    NON migrés vers un portail dédié (HR_MANAGER, PAYROLL_MANAGER,
+    //    SCOLARITE, RESP_SCOLARITE, IT_MANAGER, SETTINGS_MANAGER,
+    //    COMMUNICATION_*, EXAM_MANAGER, PEDAGOGIC_*, BOARD_PRESIDENT,
+    //    AUTRE/OTHER…) : au lieu d'ouvrir l'UI promoteur COMPLÈTE (finance,
+    //    RH/paie, paramètres, CMS… qui 403 → « données qui ne s'affichent
+    //    pas »), on applique le MÊME filtrage que le web
+    //    (role-portal-map.ts getModuleVisibility) :
+    //    • Élèves & Scolarité + tableau de pilotage : TOUS les rôles école ;
+    //    • Direction (discipline/pédagogie) : DIRECTION_ROLES ;
+    //    • Finance : FINANCE_ROLES ; RH : HR_ROLES (HR_MANAGER,
+    //      PAYROLL_MANAGER, SECRETAIRE_COMPTABLE) ;
+    //    • Examens : EXAM_ROLES ; Communication : COMMUNICATION_ROLES ;
+    //    • Paramètres : SETTINGS_ACCESS_ROLES (IT_MANAGER, SETTINGS_MANAGER) ;
+    //    • Cantine/Shop : FINANCE_ROLES ∪ COMMUNICATION_ROLES ;
+    //    • Federis/CMS : accès complet uniquement (comme le web).
+    final String baseRole = r.replaceAll(
+        RegExp(r'_(MAT_PRI|MATERNELLE|PRIMAIRE|SECONDAIRE|MAT|PRI|SEC|GEN|EN)$'),
+        '');
+    const Set<String> fullAccess = <String>{
+      'PROMOTER', 'PROMOTEUR', 'SCHOOL_OWNER', 'SCHOOL_ADMIN',
+      'PLATFORM_OWNER', 'PLATFORM_SUPER_ADMIN', 'PLATFORM_ADMIN',
+      'SUPER_ADMIN', 'SUPER_DIRECTOR', 'ADMIN',
+    };
+    const Set<String> direction = <String>{
+      'BOARD_PRESIDENT', 'DIRECTOR_GENERAL', 'SCHOOL_DIRECTOR',
+      'DEPUTY_DIRECTOR', 'CENSEUR', 'CENSOR', 'SURVEILLANT',
+      'SURVEILLANT_GENERAL', 'GENERAL_MONITOR', 'RESP_SECONDAIRE',
+      'RESP_PRIMAIRE', 'RESP_MATERNELLE', 'PEDAGOGIC_DIRECTOR',
+      'PEDAGOGIC_COORDINATOR', 'SUPER_DIRECTOR', 'DIRECTOR', 'DIRECTEUR',
+      'SCOLARITE',
+    };
+    const Set<String> finance = <String>{
+      'CFO', 'FINANCE_MANAGER', 'ACCOUNTANT', 'CASHIER', 'RECOVERY_MANAGER',
+      'SECRETAIRE_COMPTABLE', 'ECONOME', 'INTENDANT', 'COMPTABLE',
+      'SECRETAIRE', 'CAISSIER',
+    };
+    const Set<String> hr = <String>{
+      'HR_MANAGER', 'PAYROLL_MANAGER', 'SECRETAIRE_COMPTABLE',
+    };
+    const Set<String> communication = <String>{
+      'COMMUNICATION_MANAGER', 'COMMUNICATION_AGENT', 'SCHOOL_LIFE_MANAGER',
+      'SECRETAIRE', 'SURVEILLANT', 'SURVEILLANT_GENERAL', 'GENERAL_MONITOR',
+    };
+    const Set<String> exams = <String>{
+      'CENSOR', 'CENSEUR', 'EXAM_MANAGER', 'RESP_SECONDAIRE',
+      'RESP_PRIMAIRE', 'RESP_MATERNELLE', 'PEDAGOGIC_COORDINATOR',
+      'PEDAGOGIC_DIRECTOR', 'SECRETAIRE', 'SECRETAIRE_COMPTABLE',
+      'COMPTABLE', 'SCOLARITE', 'RESP_SCOLARITE', 'SURVEILLANT',
+      'SURVEILLANT_GENERAL', 'GENERAL_MONITOR', 'DIRECTOR', 'DIRECTEUR',
+    };
+    const Set<String> settingsRoles = <String>{'IT_MANAGER', 'SETTINGS_MANAGER'};
+    final bool isFull =
+        fullAccess.contains(r) || fullAccess.contains(baseRole);
+    if (isFull) {
+      base = _kFullAccessModules;
+    } else {
+      final bool isDirection = direction.contains(r) || direction.contains(baseRole);
+      final bool isFinance = finance.contains(r) || finance.contains(baseRole);
+      final bool isHr = hr.contains(r) || hr.contains(baseRole);
+      final bool isComm = communication.contains(r) || communication.contains(baseRole);
+      final bool isExams = exams.contains(r) || exams.contains(baseRole);
+      final bool isSettings =
+          settingsRoles.contains(r) || settingsRoles.contains(baseRole);
+      base = <SchoolModule>[
+        // Tableau de pilotage + Élèves : visibles pour tous les rôles école.
+        const SchoolModule('Tableau de pilotage', '/app', Icons.dashboard),
+        const SchoolModule('Élèves & Scolarité', '/app/students', Icons.groups),
+        if (isDirection || isFull)
+          const SchoolModule('Organisation Pédagogique', '/app/pedagogy', Icons.school),
+        if (isDirection || isFull)
+          const SchoolModule('Vie Scolaire', '/app/discipline', Icons.shield,
+              secondaryOnly: true),
+        if (isFinance || isFull)
+          const SchoolModule('Finances & Économat', '/app/finance',
+              Icons.account_balance_wallet),
+        if (isExams || isFull)
+          const SchoolModule('Examens, Notes & Bulletins', '/app/exams',
+              Icons.assignment),
+        if (isHr || isFull)
+          const SchoolModule('Personnel, RH & Paie', '/app/hr',
+              Icons.manage_accounts),
+        if (isComm || isFull)
+          const SchoolModule('Helm Connect', '/app/communication',
+              Icons.chat_bubble_outline),
+        if (isFull) ...<SchoolModule>[
+          const SchoolModule('Patronats & Examens', '/app/federis', Icons.hub),
+          const SchoolModule('Site Institutionnel', '/app/cms', Icons.public),
+        ],
+        if (isSettings || isFull)
+          const SchoolModule('Paramètres', '/app/settings',
+              Icons.settings_outlined),
+        // Cantine/Shop : finance ∪ communication (miroir web
+        // showSupplementaryModules) — sinon masqués.
+        if (isFinance || isComm || isFull) ...<SchoolModule>[
+          const SchoolModule('Cantine', '/app/canteen',
+              Icons.restaurant_outlined,
+              isSupplementary: true),
+          const SchoolModule('Academia Shop', '/app/shop',
+              Icons.shopping_bag_outlined,
+              isSupplementary: true),
+        ],
+      ];
+    }
   }
   return base
       .where((SchoolModule m) => secondary || !m.secondaryOnly)

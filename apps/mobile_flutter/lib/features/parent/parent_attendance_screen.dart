@@ -99,19 +99,18 @@ class _ParentAttendanceScreenState extends ConsumerState<ParentAttendanceScreen>
     int present = 0;
     int absent = 0;
     int late = 0;
+    // ⭐ déc. 2026 (parité web EXACTE — stats reduce de la page parent) :
+    //    le décompte passe par getAttendanceDisplay — demi-journées
+    //    (ABSENT_HALF / notes matin-après-midi) comptées dans « retards »,
+    //    jamais perdues (avant : case manquant → KPIs faux).
     for (final Map<String, dynamic> r in _records) {
-      switch ((r['status'] ?? '').toString()) {
-        case 'PRESENT':
-          present++;
-          break;
-        case 'ABSENT':
-          absent++;
-          break;
-        case 'LATE':
-          late++;
-          break;
-        default:
-          break;
+      final String label = attendanceDisplay(r).label;
+      if (label == 'Présent') {
+        present++;
+      } else if (label == 'Absent') {
+        absent++;
+      } else if (label == 'Demi-journée' || label == 'En retard') {
+        late++;
       }
     }
 
@@ -292,64 +291,68 @@ class _ParentAttendanceScreenState extends ConsumerState<ParentAttendanceScreen>
                     Padding(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 9),
-                      child: Row(
-                        children: <Widget>[
-                          Container(
-                            width: 36,
-                            height: 36,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: attendanceColor(
-                                      _records[i]['status']?.toString())
-                                  .withValues(alpha: 0.10),
-                              borderRadius:
-                                  BorderRadius.circular(HelmRadius.chip),
-                            ),
-                            child: Text(
-                              _dayNum(_records[i]['date']?.toString()),
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: attendanceColor(
-                                    _records[i]['status']?.toString()),
+                      child: Builder(builder: (BuildContext ctx) {
+                        // ⭐ déc. 2026 (parité web) — libellé/couleur/détail
+                        //    calculés comme le web (demi-journées incluses).
+                        final ({String label, Color color, String detail})
+                            disp = attendanceDisplay(_records[i]);
+                        return Row(
+                          children: <Widget>[
+                            Container(
+                              width: 36,
+                              height: 36,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: disp.color.withValues(alpha: 0.10),
+                                borderRadius:
+                                    BorderRadius.circular(HelmRadius.chip),
+                              ),
+                              child: Text(
+                                _dayNum(_records[i]['date']?.toString()),
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: disp.color,
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Text(
-                                  fmtDateShort(_records[i]['date']?.toString()),
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: HelmPalette.navy900,
-                                  ),
-                                ),
-                                if ((_records[i]['notes'] ?? '').toString().isNotEmpty)
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
                                   Text(
-                                    (_records[i]['notes'] ?? '').toString(),
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: HelmPalette.graphite500
-                                          .withValues(alpha: 0.95),
+                                    fmtDateShort(
+                                        _records[i]['date']?.toString()),
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: HelmPalette.navy900,
                                     ),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
                                   ),
-                              ],
+                                  if (disp.detail.isNotEmpty)
+                                    Text(
+                                      disp.detail,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: HelmPalette.graphite500
+                                            .withValues(alpha: 0.95),
+                                      ),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                ],
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          statusBadge(
-                            attendanceLabel(_records[i]['status']?.toString()),
-                            attendanceColor(_records[i]['status']?.toString()),
-                            fontSize: 10.5,
-                          ),
-                        ],
-                      ),
+                            const SizedBox(width: 8),
+                            statusBadge(
+                              disp.label,
+                              disp.color,
+                              fontSize: 10.5,
+                            ),
+                          ],
+                        );
+                      }),
                     ),
                     if (i < _records.length - 1)
                       const Divider(height: 1, indent: 12, endIndent: 12),

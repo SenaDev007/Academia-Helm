@@ -99,12 +99,51 @@ class _SettingsModuleScreenState extends ConsumerState<SettingsModuleScreen> {
   /// Onglets visibles — l'onglet signature entre pour un directeur affecté
   /// (RH → Administration) OU quand le périmètre est indéterminé (erreur
   /// réseau) : la section dédiée affiche alors le bandeau explicatif.
-  List<({String id, String label, IconData icon})> get _visibleTabs =>
-      kSettingsTabs
-          .where((({String id, String label, IconData icon}) t) =>
-              t.id != 'director-signature' ||
-              _directorSignatureAllowed != false)
-          .toList();
+  /// ⭐ déc. 2026 (fix audit parité) — gating de RÔLE comme le web :
+  ///   • « Écoles & Groupe » : PROMOTER_GROUP_SETTINGS_ROLES uniquement
+  ///     (PROMOTER, PROMOTEUR, SCHOOL_OWNER, SUPER_DIRECTOR) ;
+  ///   • « E-mail » / « WhatsApp » : PLATFORM_OWNER/ADMIN, PROMOTEUR/PROMOTER,
+  ///     DIRECTOR/DIRECTEUR, ADMIN (+ permission PARAMETRES_email/whatsapp
+  ///     côté web — la liste de rôles couvre le bypass) ;
+  ///   • « Appareils autorisés » : PLATFORM_OWNER/ADMIN, PROMOTEUR/PROMOTER,
+  ///     DIRECTOR, ADMIN.
+  ///     Sans ce filtre, les rôles non éligibles ouvrent des onglets dont les
+  ///     données répondent 403 → « onglets vides ».
+  List<({String id, String label, IconData icon})> get _visibleTabs {
+    final String role =
+        (ref.read(authControllerProvider).user?.role ?? '').trim().toUpperCase();
+    const Set<String> promoterGroup = <String>{
+      'PROMOTER', 'PROMOTEUR', 'SCHOOL_OWNER', 'SUPER_DIRECTOR',
+    };
+    const Set<String> emailWhatsapp = <String>{
+      'PLATFORM_OWNER', 'PLATFORM_ADMIN', 'PROMOTEUR', 'PROMOTER',
+      'DIRECTOR', 'DIRECTEUR', 'ADMIN',
+    };
+    const Set<String> devices = <String>{
+      'PLATFORM_OWNER', 'PLATFORM_ADMIN', 'PROMOTEUR', 'PROMOTER',
+      'DIRECTOR', 'ADMIN',
+    };
+    bool canSee(String id) {
+      switch (id) {
+        case 'group':
+          return promoterGroup.contains(role);
+        case 'email':
+        case 'whatsapp':
+          return emailWhatsapp.contains(role);
+        case 'appareils':
+          return devices.contains(role);
+        default:
+          return true;
+      }
+    }
+
+    return kSettingsTabs
+        .where((({String id, String label, IconData icon}) t) =>
+            canSee(t.id) &&
+            (t.id != 'director-signature' ||
+                _directorSignatureAllowed != false))
+        .toList();
+  }
 
   @override
   Widget build(BuildContext context) {

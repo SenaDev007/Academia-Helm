@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -327,6 +329,9 @@ String attendanceLabel(String? status) {
       return 'Présent';
     case 'ABSENT':
       return 'Absent';
+    case 'ABSENT_HALF':
+      // ⭐ déc. 2026 (parité web) — demi-journée (avant : brut 'ABSENT_HALF').
+      return 'Demi-journée';
     case 'LATE':
       return 'En retard';
     case 'EXCUSED':
@@ -343,6 +348,9 @@ Color attendanceColor(String? status) {
       return HelmPalette.emeraldDeep;
     case 'ABSENT':
       return HelmPalette.crimson600;
+    case 'ABSENT_HALF':
+      // ⭐ déc. 2026 (parité web) — ambre comme « En retard ».
+      return HelmPalette.amber;
     case 'LATE':
       return HelmPalette.amber;
     case 'EXCUSED':
@@ -350,6 +358,72 @@ Color attendanceColor(String? status) {
     default:
       return HelmPalette.graphite500;
   }
+}
+
+/// ⭐ déc. 2026 (parité web EXACTE — parent/attendance/page.tsx
+/// getAttendanceDisplay) — notes de pointage : JSON { morning, afternoon }
+/// (demi-journée matin/après-midi) OU texte brut. Renvoie
+/// { label, color, detail } :
+///   • morning == afternoon → libellé du statut commun, détail vide ;
+///   • morning != afternoon → « Demi-journée » + détail « Matin: X ·
+///     Après-midi: Y » (le décompte web range ce cas dans « retards »).
+({String label, Color color, String detail}) attendanceDisplay(
+    Map<String, dynamic> record) {
+  final String status = (record['status'] ?? '').toString();
+  final String halfLabel = attendanceLabel('ABSENT_HALF');
+  final Color halfColor = attendanceColor('ABSENT_HALF');
+
+  // ── parseAttendanceNotes (web) : objet / JSON string / texte brut ──
+  final dynamic notes = record['notes'];
+  String? morning;
+  String? afternoon;
+  String? raw;
+  if (notes is Map) {
+    morning = notes['morning']?.toString();
+    afternoon = notes['afternoon']?.toString();
+    raw = notes['raw']?.toString();
+  } else if (notes is String && notes.trim().isNotEmpty) {
+    try {
+      final dynamic parsed = jsonDecode(notes);
+      if (parsed is Map) {
+        morning = parsed['morning']?.toString();
+        afternoon = parsed['afternoon']?.toString();
+      } else {
+        raw = notes;
+      }
+    } catch (_) {
+      raw = notes;
+    }
+  }
+
+  String subLabel(String? s) => switch (s) {
+        'PRESENT' => 'Présent',
+        'ABSENT' => 'Absent',
+        'LATE' => 'En retard',
+        null || '' => '—',
+        _ => s,
+      };
+
+  if ((morning != null && morning.isNotEmpty) &&
+      (afternoon != null && afternoon.isNotEmpty)) {
+    if (morning == afternoon) {
+      return (
+        label: attendanceLabel(status),
+        color: attendanceColor(status),
+        detail: '',
+      );
+    }
+    return (
+      label: halfLabel,
+      color: halfColor,
+      detail: 'Matin: ${subLabel(morning)} · Après-midi: ${subLabel(afternoon)}',
+    );
+  }
+  return (
+    label: attendanceLabel(status),
+    color: attendanceColor(status),
+    detail: (raw ?? '').trim(),
+  );
 }
 
 /// Badge générique — fond coloré à 12 %, texte plein.

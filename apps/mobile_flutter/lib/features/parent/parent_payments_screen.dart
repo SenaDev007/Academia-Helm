@@ -758,10 +758,9 @@ class _ParentPaymentsScreenState extends ConsumerState<ParentPaymentsScreen> {
                   _row('Email', (school['email'] ?? '').toString()),
               ],
               const SizedBox(height: 16),
-              // Le backend ne renvoie pas d'URL PDF dans le payload du reçu :
-              // partage texte réel du récapitulatif (WhatsApp, mail, etc.).
-              // Si une URL PDF est un jour ajoutée au payload, elle est
-              // téléchargée et partagée via ExportService.downloadAndShare.
+              // ⭐ déc. 2026 (parité web) — « Partager le reçu » envoie le
+              //    VRAI PDF (GET /finance/transactions/:id/receipt.pdf, même
+              //    route que le web parent) ; repli : récapitulatif texte.
               GradientButton(
                 label: 'Partager le reçu',
                 icon: Icons.share_outlined,
@@ -794,7 +793,26 @@ class _ParentPaymentsScreenState extends ConsumerState<ParentPaymentsScreen> {
       );
       return;
     }
-    // 2. Sinon → partage texte du récapitulatif.
+    // 2. ⭐ déc. 2026 (parité web — ParentPaymentHistory) — VRAI PDF du reçu :
+    //    GET /finance/transactions/:paymentId/receipt.pdf (même route que le
+    //    portail parent web), téléchargé authentifié puis partagé. Avant, le
+    //    mobile ne partageait qu'un récapitulatif TEXTE.
+    final String paymentId = paymentIdOf(receipt);
+    if (paymentId.isNotEmpty) {
+      if (!mounted) return;
+      final bool shared = await ExportService.downloadAndShare(
+        context,
+        null,
+        client: ref.read(apiClientProvider),
+        method: 'GET',
+        path: '/finance/transactions/$paymentId/receipt.pdf',
+        fallbackFileName:
+            'recu-${(receipt['receiptNumber'] ?? paymentId).toString()}.pdf',
+        shareText: shareText,
+      );
+      if (shared) return;
+    }
+    // 3. Repli → partage texte du récapitulatif.
     await Share.share(shareText, subject: 'Reçu de paiement');
   }
 

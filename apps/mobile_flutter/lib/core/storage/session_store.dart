@@ -36,12 +36,20 @@ class SessionStore {
   }
 
   // ── Tokens ──
+  /// ⭐ déc. 2026 — portail parent : `refreshToken` peut être ABSENT (token
+  ///   portal 24 h sans refresh — miroir web `portalSessionId`). Un appel
+  ///   sans refresh SUPPRIME tout refresh résiduel d'une session précédente
+  ///   (jamais de refresh croisé staff ↔ parent).
   Future<void> saveTokens({
     required String accessToken,
-    required String refreshToken,
+    String? refreshToken,
   }) async {
     await _secure.write(key: _kAccess, value: accessToken);
-    await _secure.write(key: _kRefresh, value: refreshToken);
+    if (refreshToken == null || refreshToken.isEmpty) {
+      await _secure.delete(key: _kRefresh);
+    } else {
+      await _secure.write(key: _kRefresh, value: refreshToken);
+    }
   }
 
   Future<String?> readAccessToken() => _secure.read(key: _kAccess);

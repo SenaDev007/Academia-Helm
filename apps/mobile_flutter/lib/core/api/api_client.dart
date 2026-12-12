@@ -434,7 +434,31 @@ class ApiClient {
   /// repasser par sélection école → portail → login à chaque démarrage.
   Future<String> resumeSession() async {
     final String? refresh = await _store.readRefreshToken();
-    if (refresh == null || refresh.isEmpty) return 'invalid';
+    if (refresh == null || refresh.isEmpty) {
+      // ⭐ déc. 2026 — Portail PARENT : token portal 24 h SANS refresh token
+      //    (miroir web portalSessionId). Avant : « invalid » systématique →
+      //    le parent était déconnecté À CHAQUE démarrage froid. Maintenant :
+      //    revalidation de l'access token par un appel léger authentifié
+      //    (/notifications/unread-count — tous portails). 401 → purge
+      //    (token expiré, reconnexion) ; réseau absent → session conservée.
+      final String? access = await _store.readAccessToken();
+      if (access == null || access.isEmpty) return 'invalid';
+      try {
+        final Response<dynamic> res = await _dio.get<dynamic>(
+          '/notifications/unread-count',
+        );
+        return res.statusCode == 200 ? 'valid' : 'invalid';
+      } on DioException catch (e) {
+        final int? status = e.response?.statusCode;
+        if (status == 401 || status == 403) {
+          await _store.clearSession();
+          return 'invalid';
+        }
+        return 'offline-kept';
+      } catch (_) {
+        return 'offline-kept';
+      }
+    }
     try {
       final String? access = await _ensureRefreshed();
       return (access != null && access.isNotEmpty) ? 'valid' : 'invalid';

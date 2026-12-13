@@ -385,6 +385,52 @@ Interprétation :
   persiste encore, envoyer le journal de
   `.\gradlew.bat assembleRelease --stacktrace` (depuis `apps\mobile_flutter\android`).
 
+### Cas 4 — « Could not initialize native services / Could not extract native JNI library » (bibliothèque JNI non extraite)
+
+Échec quasi immédiat (~2 s), avant même la configuration des projets :
+
+```
+Gradle could not start your build.
+> Could not initialize native services.
+   > Could not extract native JNI library.
+```
+
+Cause : le répertoire où Gradle décompresse sa bibliothèque JNI
+(`$GRADLE_USER_HOME\native\<version>\`) contient une extraction interrompue
+(fichier tronqué après Ctrl+C ou coupure pendant un premier démarrage,
+disque plein, antivirus) et chaque démarrage suivant échoue sur ce résidu.
+Ce répertoire est un simple cache : il peut être supprimé sans condition,
+Gradle le reconstruit au prochain lancement.
+
+Procédure (PowerShell) :
+
+```powershell
+# 1. Tuer les JVM restants
+taskkill /F /IM java.exe -ErrorAction SilentlyContinue
+
+# 2. Supprimer l'extraction native corrompue — emplacement standard ET
+#    .gradle-neuf si l'essai « Cas 3-bis (c) » a été fait dans cette session
+Remove-Item -Recurse -Force "$env:USERPROFILE\.gradle\native" -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force "C:\Users\<user>\.gradle-neuf\native" -ErrorAction SilentlyContinue
+
+# 3. Contrôler l'espace disque (une extraction échoue sur un disque plein)
+Get-PSDrive C | Select-Object Used,Free
+
+# 4. Reconstruire UNE seule fois
+cd C:\Users\<user>\AndroidStudioProjects\Academia-Helm\apps\mobile_flutter
+flutter clean
+flutter build apk --release
+```
+
+À retenir :
+- `$env:GRADLE_USER_HOME` n'existe que dans la session PowerShell où il a
+  été posé : ouvrir une NOUVELLE fenêtre PowerShell suffit à retrouver le
+  cache standard `%USERPROFILE%\.gradle` (et supprime la variable).
+- Ce Cas 4 et le verrou « Unexpected lock protocol » du Cas 3 sont les deux
+  visages d'un même contexte — des builds interrompus brutalement. Ne pas
+  tuer java.exe pendant un build en cours ; arrêter proprement via
+  `cd android ; .\gradlew.bat --stop`.
+
 ## Architecture du projet
 
 ```

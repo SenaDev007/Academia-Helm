@@ -317,6 +317,74 @@ Remove-Item -Recurse -Force "$env:USERPROFILE\.gradle\caches" -ErrorAction Silen
   `android.newDsl=false` et `android.builtInKotlin=true` (commit 1544c389).
   La cause racine de l'échec reste le verrou corrompu.
 
+#### Cas 3-bis — la purge ci-dessus n'a rien changé
+
+Si l'erreur « Expected 3, found 0 » réapparaît après la purge complète, il
+reste trois explications possibles, à éliminer dans l'ordre :
+
+**(a) Le verrou n'était PAS de taille 0** — le filtre `{ $_.Length -eq 0 }`
+ne vise que les fichiers vides, or un verrou interrompu en cours d'écriture
+peut contenir des octets parasites (protocole lu = 0 quand même). Purger
+sans filtre, avec retour visuel pour repérer ce qui refuse d'être supprimé :
+
+```powershell
+# Tous les .lock du cache Gradle, sans condition de taille (recréés par Gradle)
+Get-ChildItem "$env:USERPROFILE\.gradle" -Recurse -Filter *.lock -ErrorAction SilentlyContinue |
+  ForEach-Object {
+    try { Remove-Item $_.FullName -Force -ErrorAction Stop; "OK : $($_.FullName)" }
+    catch { "REFUS : $($_.FullName)" }   # REFUS = fichier occupé / antivirus / droits
+  }
+```
+
+**(b) Les caches ne sont pas là où on purge** — deux redirections sont à
+vérifier ; une valeur non vide fait chercher les verrous au mauvais endroit :
+
+```powershell
+"GRADLE_USER_HOME = [$env:GRADLE_USER_HOME]"
+"PUB_CACHE = [$env:PUB_CACHE]"
+```
+
+De même, le cache pub Windows a DEUX emplacements possibles — le
+`%LOCALAPPDATA%` (par défaut aujourd'hui) et l'ancien `%APPDATA%`. Purger
+les `.gradle` des plugins pub aux deux :
+
+```powershell
+"$env:LOCALAPPDATA\Pub\Cache\hosted","$env:APPDATA\Pub\Cache\hosted" | ForEach-Object {
+  Get-ChildItem $_ -Recurse -Directory -Filter ".gradle" -ErrorAction SilentlyContinue |
+    ForEach-Object {
+      try { Remove-Item $_.FullName -Recurse -Force -ErrorAction Stop; "OK : $($_.FullName)" }
+      catch { "REFUS : $($_.FullName)" }
+    }
+}
+```
+
+**(c) Le cache lui-même est irrécupérable** (secteur disque faillible,
+antivirus qui réinjecte du contenu, droits dégradés). Test décisif sans rien
+détruire : pointer Gradle vers un répertoire utilisateur NEUF — variable de
+session uniquement, la machine n'est pas modifiée. Gradle y re-télécharge
+distribution (~140 Mo via le miroir Tencent) et dépendances : prévoir 10 à
+20 minutes.
+
+```powershell
+taskkill /F /IM java.exe -ErrorAction SilentlyContinue
+$env:GRADLE_USER_HOME = "C:\Users\<user>\.gradle-neuf"   # session courante seulement
+cd C:\Users\<user>\AndroidStudioProjects\Academia-Helm\apps\mobile_flutter
+flutter clean
+flutter build apk --release
+```
+
+Interprétation :
+- Build RÉUSSI → l'ancien cache était la cause : fermer toutes les consoles,
+  **supprimer l'ancien cache** (`Remove-Item -Recurse -Force
+  "$env:USERPROFILE\.gradle\caches"`), ouvrir une console NEUVE sans la
+  variable `$env:GRADLE_USER_HOME` (sinon le build reste sur `.gradle-neuf`),
+  puis relancer `flutter build apk --release` sur le cache re-téléchargé.
+- Même échec sous `.gradle-neuf` → le problème n'est PAS le cache : couper
+  temporairement l'antivirus tiers (Defender en exclusions : dossiers
+  `AndroidStudioProjects` + `.gradle`), redémarrer Windows, et si l'erreur
+  persiste encore, envoyer le journal de
+  `.\gradlew.bat assembleRelease --stacktrace` (depuis `apps\mobile_flutter\android`).
+
 ## Architecture du projet
 
 ```

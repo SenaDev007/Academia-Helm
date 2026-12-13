@@ -785,6 +785,13 @@ class PedagogyApi2 {
           query: <String, dynamic>{'userId': userId, 'academicYearId': yearId});
 
   /// Chargeur générique public (listes brutes), comme dioGetRaw du compl.
+  /// ⭐ FIX « aucune classe assignée » (retour terrain 2026-12-14) : cette
+  /// méthode doit tolérer les réponses JSON **tableau** — `GET
+  /// /pedagogy-space/my-classes` renvoie un List, l'ancien cast
+  /// `as Map<String, dynamic>?` levait un TypeError avalé par les vues
+  /// (Appel, Cahier journal, Cahier de texte, Registres, Planning) qui
+  /// affichaient alors « Aucune classe assignée ». On renvoie le corps
+  /// brut (Map OU List) ; les appelants testent déjà `d is List`.
   Future<dynamic> getRaw(String path, Map<String, dynamic> query) =>
-      _getMap(path, query);
+      _get(path, query);
 }

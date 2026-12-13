@@ -158,6 +158,17 @@ class _TeacherDashboardScreenState extends ConsumerState<TeacherDashboardScreen>
         _classes.fold<int>(0, (int s, TeacherClass c) => s + c.girls);
     final bool secondaryOnly =
         _classes.isNotEmpty && _classes.every((TeacherClass c) => c.isSecondary);
+    // ⭐ Demande direction (2026-12-14) : afficher sous le nom la (les)
+    //    matière(s) enseignée(s) au SECONDaire — lues dynamiquement depuis
+    //    GET /pedagogy-space/my-classes (champ `subjects` par classe,
+    //    alim. par class-subject). Union sans doublon, ordre d'assignation.
+    final List<String> secondarySubjects = _classes
+        .where((TeacherClass c) => c.isSecondary)
+        .expand((TeacherClass c) => c.subjects)
+        .map((({String id, String name}) s) => s.name)
+        .where((String n) => n.trim().isNotEmpty)
+        .toSet()
+        .toList();
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
@@ -218,6 +229,32 @@ class _TeacherDashboardScreenState extends ConsumerState<TeacherDashboardScreen>
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
+                            // ⭐ Matières enseignées (secondaire) — juste
+                            //    sous le nom, masqué si aucune (mat/prim).
+                            if (secondarySubjects.isNotEmpty) ...<Widget>[
+                              const SizedBox(height: 4),
+                              Row(
+                                children: <Widget>[
+                                  Icon(Icons.menu_book_rounded,
+                                      size: 13,
+                                      color: Colors.white.withValues(alpha: 0.85)),
+                                  const SizedBox(width: 5),
+                                  Expanded(
+                                    child: Text(
+                                      'Matières : ${secondarySubjects.join(', ')}',
+                                      style: TextStyle(
+                                        color:
+                                            Colors.white.withValues(alpha: 0.9),
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                             const SizedBox(height: 3),
                             Text(
                               year == null || year.isEmpty

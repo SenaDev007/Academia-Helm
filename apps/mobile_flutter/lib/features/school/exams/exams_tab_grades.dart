@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/year_helpers.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import '../../../shared/widgets/presence_by_subject_dialog.dart';
@@ -158,7 +161,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
       _error = null;
     });
     try {
-      final String? year = examsAcademicYearId(ref);
+      final String? year = (await ensureAcademicYearFrom(ref)).yearId ?? examsAcademicYearId(ref);
       if (year == null || year.isEmpty) {
         setState(() {
           _loading = false;
@@ -176,7 +179,9 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
         _repo!.evaluations(year,
             status: 'OPEN_FOR_GRADING,SUBMITTED,PLANNED,DRAFT,VALIDATED,LOCKED',
             schoolLevelId: scope.levelId, language: scope.language),
-      ]);
+        // ⌛ Garde-fou 45 s (2026-12-14) : TimeoutException → panneau
+        //    d'erreur + Réessayer, jamais de squelette gris infini.
+      ]).timeout(const Duration(seconds: 45));
       final List<ExamEvaluation> freshEvals = res[2] as List<ExamEvaluation>;
       // Rafraîchit la session ouverte (statuts à jour après soumission).
       if (_groupEvals.isNotEmpty) {
@@ -216,6 +221,13 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
         }
       });
       if (_groupEvals.isNotEmpty) await _loadGrades();
+    } on TimeoutException {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Chargement trop long — vérifiez la connexion puis réessayez.';
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {

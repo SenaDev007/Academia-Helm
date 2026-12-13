@@ -375,6 +375,12 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
   /// stats effectifs + matières + TABLEAU ÉLÈVES (N°, Nom, Matricule, Sexe).
   void _showClassDetail(PedaMyClass c) {
     final bool en = widget.isEnglishTrack;
+    // ⭐ Demande direction (2026-12-14) : élèves en ordre alphabétique —
+    //    parité web MyClassesTab (`lastName firstName`, tri client, pli
+    //    accentuel pour é/è/ï… comme localeCompare('fr')).
+    final List<PedaMyClassStudent> sortedStudents = c.students.toList()
+      ..sort((PedaMyClassStudent a, PedaMyClassStudent b) => _foldFr(a.name)
+          .compareTo(_foldFr(b.name)));
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -496,7 +502,7 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
               //    horizontal natif, mêmes colonnes que le web) ──
               Text(
                 '${en ? 'Students' : 'Élèves'} (${c.students.length})',
-                style: const TextStyle(
+                style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w900,
                     letterSpacing: 0.6,
@@ -508,6 +514,9 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
                   controller: scroll,
                   padding: const EdgeInsets.only(bottom: 24),
                   children: <Widget>[
+                    // ⭐ Demande direction (2026-12-14) : élèves listés par
+                    //    ordre ALPHABÉTIQUE — parité web MyClassesTab
+                    //    (`lastName firstName`, pli accentuel type fr).
                     WebTable(
                       emptyMessage:
                           en ? 'No student in this class' : 'Aucun élève dans cette classe',
@@ -527,14 +536,14 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
                                     fontSize: 11, color: HelmPalette.graphite500),
                               ),
                               Text(
-                                c.students[i].name ?? '—',
+                                sortedStudents[i].name ?? '—',
                                 style: const TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
                                     color: HelmPalette.graphite900),
                               ),
                               Text(
-                                c.students[i].matricule ?? '—',
+                                sortedStudents[i].matricule ?? '—',
                                 style: const TextStyle(
                                     fontSize: 10.5,
                                     fontFamily: 'monospace',
@@ -544,17 +553,17 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 8, vertical: 3),
                                 decoration: BoxDecoration(
-                                  color: (c.students[i].gender ?? '') == 'F'
+                                  color: (sortedStudents[i].gender ?? '') == 'F'
                                       ? const Color(0xFFFCE7F3)
                                       : const Color(0xFFCFFAFE),
                                   borderRadius: BorderRadius.circular(7),
                                 ),
                                 child: Text(
-                                  c.students[i].gender ?? '—',
+                                  sortedStudents[i].gender ?? '—',
                                   style: TextStyle(
                                       fontSize: 10,
                                       fontWeight: FontWeight.w800,
-                                      color: (c.students[i].gender ?? '') == 'F'
+                                      color: (sortedStudents[i].gender ?? '') == 'F'
                                           ? const Color(0xFF9F1239)
                                           : const Color(0xFF0E7490)),
                                 ),
@@ -2065,4 +2074,20 @@ class _PedagogyTeacherMaterialsViewState
       ),
     );
   }
+}
+
+/// Pli accentuel minimal pour le tri alphabétique FR (é→e, ï→i…), miroir
+/// de `localeCompare('fr')` du web sans dépendance supplémentaire.
+String _foldFr(String? s) {
+  const Map<String, String> accents = <String, String>{
+    'à': 'a', 'á': 'a', 'â': 'a', 'ä': 'a', 'ã': 'a', 'å': 'a', 'ç': 'c',
+    'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e', 'ì': 'i', 'í': 'i', 'î': 'i',
+    'ï': 'i', 'ò': 'o', 'ó': 'o', 'ô': 'o', 'ö': 'o', 'õ': 'o', 'ù': 'u',
+    'ú': 'u', 'û': 'u', 'ü': 'u', 'ý': 'y', 'ÿ': 'y', 'ñ': 'n',
+  };
+  final StringBuffer out = StringBuffer();
+  for (final int rune in (s ?? '').toLowerCase().runes) {
+    out.write(accents[String.fromCharCode(rune)] ?? String.fromCharCode(rune));
+  }
+  return out.toString();
 }

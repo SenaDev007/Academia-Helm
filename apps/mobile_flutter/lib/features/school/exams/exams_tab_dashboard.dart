@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/year_helpers.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
@@ -158,7 +159,7 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
       _error = null;
     });
     try {
-      final String? year = examsAcademicYearId(ref);
+      final String? year = (await ensureAcademicYearFrom(ref)).yearId ?? examsAcademicYearId(ref);
       if (year == null || year.isEmpty) {
         setState(() {
           _loading = false;

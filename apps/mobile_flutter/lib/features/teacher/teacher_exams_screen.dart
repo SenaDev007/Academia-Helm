@@ -288,13 +288,21 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
     return primaireFr.hasMatch(name.trim());
   }
 
-  /// Lecture seule si l'évaluation n'est plus PLANNED/DRAFT (hors CANCELLED).
+  /// ⭐ FIX « saisie terminée » à tort (retour terrain 2026-12-14) — parité
+  ///    web TeacherGradingSheet l.691-693 : la fiche n'est verrouillée que si
+  ///    une évaluation du groupe est SUBMITTED / VALIDATED / LOCKED.
+  ///    OPEN_FOR_GRADING = saisie OUVERTE (modifiable) ; PLANNED / DRAFT =
+  ///    saisissable aussi. L'ancienne condition
+  ///    `!active.every(PLANNED|DRAFT)` verrouillait dès qu'une évaluation
+  ///    passait en OPEN_FOR_GRADING → « les notes ne sont plus modifiables »
+  ///    alors qu'aucune validation direction n'avait eu lieu.
   bool _isReadOnly(_SessionGroup group) {
     final List<String> active = group.statuses
         .where((String s) => s != 'CANCELLED')
         .toList();
-    if (active.isEmpty) return true;
-    return !active.every((String s) => s == 'PLANNED' || s == 'DRAFT');
+    final bool locked = active
+        .any((String s) => s == 'SUBMITTED' || s == 'VALIDATED' || s == 'LOCKED');
+    return locked || active.isEmpty;
   }
 
   @override
@@ -1315,7 +1323,11 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
     //    normal : verrouillage par statut d'évaluation (comportement inchangé).
     final bool readOnly =
         widget.retakeMode ? _retakeLocked : widget.isReadOnly;
-    return ListView(
+    // ⭐ FIX demande direction (2026-12-14) : « Enregistrer / Valider la
+    //    saisie » doit rester VISIBLE sans scroller jusqu'en bas de la fiche
+    //    (classes de 40+ élèves). La liste défile, la barre d'actions est
+    //    épinglée sous la fiche (comportement demandé, UX web).
+    final Widget list = ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
       children: <Widget>[
         HelmCard(
@@ -1482,58 +1494,96 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
               ),
             );
           }),
-          if (!readOnly) ...<Widget>[
-            const SizedBox(height: 6),
-            if (_actionError != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                  _tEn(widget.isEnglishTrack,
-                      'Enregistrement impossible : $_actionError',
-                      'Could not save: $_actionError'),
-                  style: const TextStyle(
-                      fontSize: 11.5, color: HelmPalette.crimson500),
-                ),
-              ),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: GradientButton(
-                    label: widget.retakeMode
-                        ? _tEn(widget.isEnglishTrack, 'Enregistrer le rattrapage', 'Save make-up')
-                        : _tEn(widget.isEnglishTrack, 'Enregistrer', 'Save'),
-                    icon: Icons.save_outlined,
-                    loading: _saving,
-                    onPressed: () => _save(submit: false),
-                    height: 44,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: GradientButton(
-                    label: widget.retakeMode
-                        ? _tEn(widget.isEnglishTrack, 'Valider le rattrapage', 'Validate make-up')
-                        : _tEn(widget.isEnglishTrack, 'Valider la saisie', 'Submit grades'),
-                    icon: widget.retakeMode
-                        ? Icons.verified_outlined
-                        : Icons.check_circle_outline,
-                    loading: _saving,
-                    gradient: widget.retakeMode
-                        ? const LinearGradient(
-                            colors: <Color>[Color(0xFF8B5CF6), Color(0xFF6D28D9)],
-                          )
-                        : const LinearGradient(
-                            colors: <Color>[HelmPalette.emerald, HelmPalette.emeraldDeep],
-                          ),
-                    onPressed: () => _save(submit: true),
-                    height: 44,
-                  ),
-                ),
-              ],
-            ),
-          ],
         ],
       ],
+    );
+    // ⭐ Barre d'actions ÉPINGLÉE — visible en permanence pendant la saisie
+    //    (plus besoin de défiler jusqu'au bas de la fiche). Masquée pendant
+    //    le chargement, en erreur, ou s'il n'y a aucun élève.
+    return Column(
+      children: <Widget>[
+        Expanded(child: list),
+        if (!readOnly &&
+            !_loading &&
+            _error == null &&
+            _rows.isNotEmpty)
+          _pinnedActions(),
+      ],
+    );
+  }
+
+  /// Barre d'actions bas de fiche — « Enregistrer » + « Valider la saisie »
+  /// (ou leurs équivalents rattrapage), fond blanc + ombre, SafeArea.
+  Widget _pinnedActions() {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 10,
+            offset: const Offset(0, -3),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (_actionError != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    _tEn(widget.isEnglishTrack,
+                        'Enregistrement impossible : $_actionError',
+                        'Could not save: $_actionError'),
+                    style: const TextStyle(
+                        fontSize: 11.5, color: HelmPalette.crimson500),
+                  ),
+                ),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: GradientButton(
+                      label: widget.retakeMode
+                          ? _tEn(widget.isEnglishTrack, 'Enregistrer le rattrapage', 'Save make-up')
+                          : _tEn(widget.isEnglishTrack, 'Enregistrer', 'Save'),
+                      icon: Icons.save_outlined,
+                      loading: _saving,
+                      onPressed: () => _save(submit: false),
+                      height: 44,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: GradientButton(
+                      label: widget.retakeMode
+                          ? _tEn(widget.isEnglishTrack, 'Valider le rattrapage', 'Validate make-up')
+                          : _tEn(widget.isEnglishTrack, 'Valider la saisie', 'Submit grades'),
+                      icon: widget.retakeMode
+                          ? Icons.verified_outlined
+                          : Icons.check_circle_outline,
+                      loading: _saving,
+                      gradient: widget.retakeMode
+                          ? const LinearGradient(
+                              colors: <Color>[Color(0xFF8B5CF6), Color(0xFF6D28D9)],
+                            )
+                          : const LinearGradient(
+                              colors: <Color>[HelmPalette.emerald, HelmPalette.emeraldDeep],
+                            ),
+                      onPressed: () => _save(submit: true),
+                      height: 44,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

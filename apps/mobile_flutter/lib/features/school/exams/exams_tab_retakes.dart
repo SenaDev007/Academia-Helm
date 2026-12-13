@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/year_helpers.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import '../../../shared/widgets/presence_by_subject_dialog.dart';
@@ -366,7 +369,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
       _error = null;
     });
     try {
-      final String? year = examsAcademicYearId(ref);
+      final String? year = (await ensureAcademicYearFrom(ref)).yearId ?? examsAcademicYearId(ref);
       if (year == null || year.isEmpty) {
         setState(() {
           _loading = false;
@@ -385,7 +388,9 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
         _repo!.evaluations(year,
             status: 'OPEN_FOR_GRADING,SUBMITTED,PLANNED,DRAFT,VALIDATED,LOCKED',
             schoolLevelId: scope.levelId, language: scope.language),
-      ]);
+        // ⌛ Garde-fou 45 s (2026-12-14) : TimeoutException → panneau
+        //    d'erreur + Réessayer, jamais de squelette gris infini.
+      ]).timeout(const Duration(seconds: 45));
       if (!mounted) return;
       // ⭐ Isolation stricte niveau + piste (miroir filterClassesForLevel web).
       final List<Map<String, dynamic>> levelClasses = filterClassesForLevel(
@@ -413,6 +418,13 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
       });
       await _loadSheet();
       if (mounted) await _loadRetakeCounts();
+    } on TimeoutException {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Chargement trop long — vérifiez la connexion puis réessayez.';
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {

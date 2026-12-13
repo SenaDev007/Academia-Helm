@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/year_helpers.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
@@ -78,6 +81,9 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
   final ScrollController _headCtrl = ScrollController();
   final ScrollController _bodyCtrl = ScrollController();
   final ScrollController _vCtrl = ScrollController();
+  // ⭐ 2026-12-14 — barre de défilement visible de la PAGE secondaire
+  //    (demande direction : « qu'on puisse voir la barre de scroll »).
+  final ScrollController _pageCtrl = ScrollController();
   bool _syncingScroll = false;
 
   @override
@@ -96,6 +102,7 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
     _headCtrl.dispose();
     _bodyCtrl.dispose();
     _vCtrl.dispose();
+    _pageCtrl.dispose();
     super.dispose();
   }
 
@@ -119,7 +126,7 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
       _openGroupKey = null;
     });
     try {
-      final String? year = examsAcademicYearId(ref);
+      final String? year = (await ensureAcademicYearFrom(ref)).yearId ?? examsAcademicYearId(ref);
       if (year == null || year.isEmpty) {
         setState(() {
           _loading = false;
@@ -135,7 +142,9 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
         _repo!.evaluations(year, status: 'VALIDATED',
             schoolLevelId: scope.levelId, language: scope.language),
         _repo!.classSubjects(year),
-      ]);
+        // ⌛ Garde-fou 45 s (2026-12-14) : TimeoutException → panneau
+        //    d'erreur + Réessayer, jamais de squelette gris infini.
+      ]).timeout(const Duration(seconds: 45));
       if (!mounted) return;
       // ⭐ Isolation stricte niveau + piste (miroir filterClassesForLevel web).
       final List<Map<String, dynamic>> levelClasses = filterClassesForLevel(
@@ -160,6 +169,13 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
           _error = 'Impossible de charger le registre — vérifiez la connexion puis réessayez.';
         }
       });
+    } on TimeoutException {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Chargement trop long — vérifiez la connexion puis réessayez.';
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -491,10 +507,15 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
 
     return RefreshIndicator(
       onRefresh: _load,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-        children: <Widget>[
-          // ── Onglets trimestre (miroir web) ──
+      // ⭐ 2026-12-14 — Scrollbar visible sur la page secondaire aussi.
+      child: Scrollbar(
+        controller: _pageCtrl,
+        thumbVisibility: true,
+        child: ListView(
+          controller: _pageCtrl,
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+          children: <Widget>[
+            // ── Onglets trimestre (miroir web) ──
           if (periods.isEmpty)
             const EmptyState(
               message:
@@ -553,6 +574,7 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
           ],
         ],
       ),
+        ),
     );
   }
 
@@ -1676,28 +1698,51 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
   // ── Défilement registre : en-tête collant + corps + récapitulatif ──
   Widget _registreScroll(
       double totalW, List<Widget> headRows, List<Widget> bodyRows, List<Widget> footers) {
+    // ⭐ FIX demande direction (2026-12-14) — parité web registre/page.tsx
+    //    (l.2062-2117) : le « RÉCAPITULATIF DE L'ÉVALUATION » se trouve SOUS
+    //    le tableau du registre, DANS la zone scrollable — il ne doit PAS
+    //    rester épinglé en bas de l'écran où il comprimait/masquait le
+    //    tableau. Barres de défilement visibles (vertical + horizontal) pour
+    //    que l'utilisateur voie que la page défile.
     return Column(
       children: <Widget>[
-        SingleChildScrollView(
+        Scrollbar(
           controller: _headCtrl,
-          scrollDirection: Axis.horizontal,
-          child: SizedBox(width: totalW, child: Column(children: headRows)),
+          thumbVisibility: true,
+          child: SingleChildScrollView(
+            controller: _headCtrl,
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(width: totalW, child: Column(children: headRows)),
+          ),
         ),
         Expanded(
-          child: SingleChildScrollView(
+          child: Scrollbar(
             controller: _vCtrl,
+            thumbVisibility: true,
             child: SingleChildScrollView(
-              controller: _bodyCtrl,
-              scrollDirection: Axis.horizontal,
-              child: SizedBox(
-                width: totalW,
-                child: Column(children: bodyRows),
+              controller: _vCtrl,
+              child: Column(
+                children: <Widget>[
+                  Scrollbar(
+                    controller: _bodyCtrl,
+                    thumbVisibility: true,
+                    child: SingleChildScrollView(
+                      controller: _bodyCtrl,
+                      scrollDirection: Axis.horizontal,
+                      child: SizedBox(
+                        width: totalW,
+                        child: Column(children: bodyRows),
+                      ),
+                    ),
+                  ),
+                  // ⭐ Récap SOUS le tableau — il défile avec la page.
+                  ...footers,
+                  const SizedBox(height: 12),
+                ],
               ),
             ),
           ),
         ),
-        ...footers,
-        const SizedBox(height: 12),
       ],
     );
   }

@@ -155,7 +155,7 @@ class _ExamsModuleScreenState extends ConsumerState<ExamsModuleScreen> {
       children: <Widget>[
         // ── Bandeau de portée (Niveau actif · Système · Changer de niveau) ──
         ExamScopeBar(onChangeLevel: _changeLevel),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
 
         // ── Barre d'onglets scrollable (libellés dans la langue du niveau) ──
         _TabBar(
@@ -163,7 +163,7 @@ class _ExamsModuleScreenState extends ConsumerState<ExamsModuleScreen> {
           tabs: tabs,
           onSelect: (String id) => setState(() => _activeTab = id),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
 
         // ── Contenu (chaque onglet consomme examScopeProvider lui-même) ──
         Expanded(

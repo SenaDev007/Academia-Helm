@@ -666,9 +666,12 @@ class ExamScopeBar extends ConsumerWidget {
     final Map<String, String> L = examLabels(scope.language);
     final bool isEN = scope.isEN;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+      // ⭐ Demande direction (2026-12-14) : ramener la zone des onglets le
+      //    plus haut possible, juste sous le header de l'application —
+      //    bandeau de portée compact (une ligne).
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
         decoration: BoxDecoration(
           gradient: const LinearGradient(colors: <Color>[Color(0xFFEFF6FF), Color(0xFFEEF2FF)]),
           border: Border.all(color: const Color(0xFFBFDBFE)),
@@ -1023,11 +1026,14 @@ class _FlagIcon extends StatelessWidget {
               //    du rectangle 16×11 (aucune marge vide).
               child: CustomPaint(painter: _GbFlagPainter()),
             )
-          : Column(
-              // ⭐ FIX (EXAMS-A) : les ColoredBox sans enfant rétrécissaient à
-              //    LARGEUR 0 (crossAxisAlignment centre par défaut) — seul le
-              //    cadre noir restait visible (rectangle vide). « stretch »
-              //    force chaque bande à occuper toute la largeur du drapeau.
+          : Row(
+              // ⭐ FIX (EXAMS-B, 2026-12-14) : le drapeau FRANÇAIS a trois
+              //    bandes VERTICALES (bleu | blanc | rouge, gauche→droite,
+              //    miroir FlagIcon web flag-icon.tsx l.47-55). L'ancien
+              //    Column empilait les bandes à l'HORIZONTALE → rendu type
+              //    drapeau russe/blank — « ce n'est pas le drapeau français »
+              //    (retour direction). « stretch » force chaque bande à
+              //    occuper toute la hauteur du drapeau.
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: const <Widget>[
                 Expanded(child: ColoredBox(color: Color(0xFF0055A4))),

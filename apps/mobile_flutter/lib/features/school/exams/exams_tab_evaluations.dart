@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/year_helpers.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
@@ -157,7 +160,7 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
       _error = null;
     });
     try {
-      final String? year = examsAcademicYearId(ref);
+      final String? year = (await ensureAcademicYearFrom(ref)).yearId ?? examsAcademicYearId(ref);
       if (year == null || year.isEmpty) {
         setState(() {
           _loading = false;
@@ -169,12 +172,14 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
 
       // ⭐ TOUTES les requêtes en parallèle + SCOPÉES (miroir Promise.all web) :
       // évaluations et classes du niveau + piste uniquement.
+      // ⌛ Garde-fou 45 s (2026-12-14) : au-delà, TimeoutException → panneau
+      //    d'erreur + Réessayer, JAMAIS de squelette gris infini.
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
         _repo!.evaluations(year, schoolLevelId: scope.levelId, language: scope.language),
         _repo!.classes(year),
         _repo!.periods(year),
         _repo!.classSubjects(year),
-      ]);
+      ]).timeout(const Duration(seconds: 45));
       if (!mounted) return;
       final List<ExamEvaluation> evals = res[0] as List<ExamEvaluation>;
       final List<Map<String, dynamic>> allClasses = res[1] as List<Map<String, dynamic>>;
@@ -208,6 +213,13 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
           _error = 'Impossible de charger les évaluations — vérifiez la connexion puis réessayez.';
         }
       });
+    } on TimeoutException {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Chargement trop long — vérifiez la connexion puis réessayez.';
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -825,7 +837,7 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
   Future<void> _openCreateSheet() async {
     final ExamsRepository repo =
         _repo ?? ExamsRepository(ref.read(apiClientProvider).dio);
-    final String? year = examsAcademicYearId(ref);
+    final String? year = (await ensureAcademicYearFrom(ref)).yearId ?? examsAcademicYearId(ref);
     if (year == null || year.isEmpty) return;
     final ExamScope? scope = _scope;
 
@@ -877,7 +889,7 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
   Future<void> _openEditSheet(_EvalGroup group) async {
     final ExamsRepository repo =
         _repo ?? ExamsRepository(ref.read(apiClientProvider).dio);
-    final String? year = examsAcademicYearId(ref);
+    final String? year = (await ensureAcademicYearFrom(ref)).yearId ?? examsAcademicYearId(ref);
     if (year == null || year.isEmpty) return;
     final ExamScope? scope = _scope;
 

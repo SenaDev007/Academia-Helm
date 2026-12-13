@@ -678,21 +678,39 @@ class ExamsRepository {
   /// Classes paginées (miroir BFF web /api/all-classes — la route
   /// `/all-classes` n'existe pas dans NestJS, on pagine `/classes`).
   Future<List<Map<String, dynamic>>> classes(String year) async {
+    // ⌛ FIX « gris à l'infini » (2026-12-14) : l'ancienne pagination
+    //    SÉQUENTIELLE (jusqu'à 20 pages × latence réseau) figeait les onglets
+    //    sur leur squelette pendant plusieurs minutes. Page 1 d'abord ; si
+    //    elle est pleine, les pages suivantes partent EN PARALLÈLE (bornées
+    //    chacune par le timeout 15 s de _getRaw) → total ≈ 2 latences.
     final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
     final Set<String> seen = <String>{};
-    for (int page = 1; page <= 20; page++) {
-      final List<Map<String, dynamic>> part = _asMapList(await _getRaw(
-          '/classes',
-          query: <String, dynamic>{
-            'academicYearId': year,
-            'limit': '100',
-            'page': '$page',
-          }));
+    void absorb(List<Map<String, dynamic>> part) {
       for (final Map<String, dynamic> c in part) {
         final String cid = c['id']?.toString() ?? '';
         if (cid.isNotEmpty && seen.add(cid)) out.add(c);
       }
-      if (part.length < 100) break;
+    }
+
+    final List<Map<String, dynamic>> first = _asMapList(await _getRaw('/classes',
+        query: <String, dynamic>{
+          'academicYearId': year,
+          'limit': '100',
+          'page': '1',
+        }));
+    absorb(first);
+    if (first.length < 100) return out;
+    final List<Future<List<Map<String, dynamic>>>> rest = <Future<List<Map<String, dynamic>>>>[
+      for (int page = 2; page <= 20; page++)
+        _getRaw('/classes', query: <String, dynamic>{
+          'academicYearId': year,
+          'limit': '100',
+          'page': '$page',
+        }).then(_asMapList),
+    ];
+    final List<List<Map<String, dynamic>>> parts = await Future.wait(rest);
+    for (final List<Map<String, dynamic>> part in parts) {
+      absorb(part);
     }
     return out;
   }
@@ -1187,20 +1205,27 @@ class ExamsRepository {
         evaluationIds.map((String e) => e).toSet().where((String e) => e.isNotEmpty).toList();
     final Map<String, List<GradeRow>> out = <String, List<GradeRow>>{};
     if (ids.isEmpty) return out;
-    for (int i = 0; i < ids.length; i += 40) {
-      final List<String> chunk = ids.sublist(i, i + 40 > ids.length ? ids.length : i + 40);
-      try {
-        final dynamic data = await _getRaw('/institutional-exams/grades/evaluations',
-            query: <String, dynamic>{'ids': chunk.join(',')});
-        if (data is Map<String, dynamic>) {
-          data.forEach((String key, dynamic value) {
-            final List<Map<String, dynamic>> rows = _asMapList(value);
-            out[key] = rows.map(GradeRow.fromJson).toList();
-          });
-        }
-      } catch (_) {
-        // chunk en échec : les évaluations du chunk restent absentes (—)
+    // ⌛ FIX « gris à l'infini » (2026-12-14) : chunks traités EN PARALLÈLE
+    //    (l'ancienne boucle séquentielle multipliait la latence par chunk) ;
+    //    chaque chunk est borné par le timeout 15 s de _getRaw.
+    final List<String> chunks = <String>[
+      for (int i = 0; i < ids.length; i += 40)
+        ids.sublist(i, i + 40 > ids.length ? ids.length : i + 40).join(','),
+    ];
+    final List<dynamic> results =
+        await Future.wait<dynamic>(<Future<dynamic>>[
+      for (final String chunk in chunks)
+        _getRaw('/institutional-exams/grades/evaluations',
+            query: <String, dynamic>{'ids': chunk}),
+    ]);
+    for (final dynamic data in results) {
+      if (data is Map<String, dynamic>) {
+        data.forEach((String key, dynamic value) {
+          final List<Map<String, dynamic>> rows = _asMapList(value);
+          out[key] = rows.map(GradeRow.fromJson).toList();
+        });
       }
+      // chunk en échec : les évaluations du chunk restent absentes (—)
     }
     return out;
   }
@@ -1329,13 +1354,20 @@ class ExamsRepository {
     return data is Map<String, dynamic> ? data : null;
   }
 
+  /// ⌛ FIX « gris à l'infini » (retour direction 2026-12-14) : timeout DUR
+  ///    15 s par appel GET — Future.timeout couvre TOUTE la chaîne
+  ///    (intercepteurs, connexion, réception), là où connect/receiveTimeout
+  ///    de Dio ne couvrent PAS un intercepteur bloqué avant l'envoi. En cas
+  ///    de dépassement → null (même contrat qu'une panne réseau) → les
+  ///    onglets affichent leur panneau d'erreur + bouton « Réessayer » au
+  ///    lieu d'un squelette Shimmer figé indéfiniment.
   Future<dynamic> _getRaw(String path,
       {Map<String, dynamic> query = const <String, dynamic>{}}) async {
     try {
       final Response<dynamic> res = await _dio.get<dynamic>(
         path,
         queryParameters: _clean(query),
-      );
+      ).timeout(const Duration(seconds: 15));
       return res.data;
     } catch (_) {
       return null;
@@ -1345,7 +1377,8 @@ class ExamsRepository {
   /// GET brut public (payloads PDF bulletins — infos école /context/bootstrap).
   Future<dynamic> rawGet(String path) async {
     try {
-      final Response<dynamic> res = await _dio.get<dynamic>(path);
+      final Response<dynamic> res =
+          await _dio.get<dynamic>(path).timeout(const Duration(seconds: 15));
       return res.data;
     } catch (_) {
       return null;
@@ -1377,11 +1410,19 @@ class ExamsRepository {
     if (ids.isEmpty) return const <String, List<Map<String, dynamic>>>{};
     final Map<String, List<Map<String, dynamic>>> out =
         <String, List<Map<String, dynamic>>>{};
-    for (int i = 0; i < ids.length; i += 40) {
-      final List<String> chunk =
-          ids.sublist(i, i + 40 > ids.length ? ids.length : i + 40);
-      final dynamic data = await _getRaw('/institutional-exams/grades/evaluations',
-          query: <String, dynamic>{'ids': chunk.join(',')});
+    // ⌛ FIX « gris à l'infini » (2026-12-14) : chunks EN PARALLÈLE (timeout
+    //    15 s par chunk via _getRaw) — plus de somme séquentielle de latences.
+    final List<String> chunks = <String>[
+      for (int i = 0; i < ids.length; i += 40)
+        ids.sublist(i, i + 40 > ids.length ? ids.length : i + 40).join(','),
+    ];
+    final List<dynamic> results =
+        await Future.wait<dynamic>(<Future<dynamic>>[
+      for (final String chunk in chunks)
+        _getRaw('/institutional-exams/grades/evaluations',
+            query: <String, dynamic>{'ids': chunk}),
+    ]);
+    for (final dynamic data in results) {
       if (data is Map<String, dynamic>) {
         data.forEach((String key, dynamic value) {
           out[key] = _asMapList(value);

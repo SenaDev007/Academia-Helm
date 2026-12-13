@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/year_helpers.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
@@ -72,7 +75,7 @@ class _ExamsValidationTabState extends ConsumerState<ExamsValidationTab> {
       _error = null;
     });
     try {
-      final String? year = examsAcademicYearId(ref);
+      final String? year = (await ensureAcademicYearFrom(ref)).yearId ?? examsAcademicYearId(ref);
       if (year == null || year.isEmpty) {
         setState(() {
           _loading = false;
@@ -82,19 +85,28 @@ class _ExamsValidationTabState extends ConsumerState<ExamsValidationTab> {
       }
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
       // ⭐ SCOPÉ niveau + piste (miroir getPendingValidations web).
+      // ⌛ Garde-fou 45 s (2026-12-14) : TimeoutException → panneau
+      //    d'erreur + Réessayer, jamais de squelette gris infini.
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
         _repo!.evaluations(year,
             status: 'SUBMITTED',
             schoolLevelId: scope.levelId,
             language: scope.language),
         _repo!.periods(year),
-      ]);
+      ]).timeout(const Duration(seconds: 45));
       if (!mounted) return;
       setState(() {
         _pending = res[0] as List<ExamEvaluation>;
         _periods = res[1] as List<ExamPeriod>;
         _loading = false;
       });
+    } on TimeoutException {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Chargement trop long — vérifiez la connexion puis réessayez.';
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {

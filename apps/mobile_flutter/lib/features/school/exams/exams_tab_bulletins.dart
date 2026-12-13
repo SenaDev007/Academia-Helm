@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/year_helpers.dart';
 import '../../../core/auth/user_scope.dart';
 import '../../../core/export/export_service.dart';
 import '../../../core/notifications/whatsapp_link.dart';
@@ -95,6 +96,19 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
   /// Signature enregistrée du directeur connecté (peut être null).
   String? _savedSignature;
 
+  // ⭐ 2026-12-14 — BULLETIN D'ÉVALUATION À L'ÉCRAN (parité web sous-onglet
+  //    « Bulletin d'évaluation » : Trimestre + Classe → documents par élève).
+  //    L'ancien rendu montrait uniquement les cartes d'actions workflow —
+  //    « on ne voit pas les bulletins » (retour direction).
+  String? _classId;
+  bool _docLoading = false;
+  String? _docError;
+  List<ExamEvaluation> _docEvals = const <ExamEvaluation>[];
+  Map<String, List<Map<String, dynamic>>> _docSheets =
+      const <String, List<Map<String, dynamic>>>{};
+  List<Map<String, dynamic>> _docStudents = const <Map<String, dynamic>>[];
+  List<ClassSubject> _docSubjects = const <ClassSubject>[];
+
   @override
   void initState() {
     super.initState();
@@ -111,7 +125,7 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
       _error = null;
     });
     try {
-      final String? year = examsAcademicYearId(ref);
+      final String? year = (await ensureAcademicYearFrom(ref)).yearId ?? examsAcademicYearId(ref);
       if (year == null || year.isEmpty) {
         setState(() {
           _loading = false;
@@ -137,6 +151,10 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
         _classes = levelClasses;
         _periods = res[1] as List<ExamPeriod>;
         if (_periodId == null && _periods.isNotEmpty) _periodId = _periods.first.id;
+        // ⭐ Bulletin d'évaluation : classe présélectionnée (parité web).
+        if (_classId == null && _classes.isNotEmpty) {
+          _classId = '${_classes.first['id']}';
+        }
         _loading = false;
         if (_classes.isEmpty && _periods.isEmpty) {
           _error = 'Impossible de charger les bulletins — vérifiez la connexion puis réessayez.';
@@ -144,6 +162,7 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
       });
       await _loadWorkflows();
       await _loadSavedSignature();
+      if (_subTab == 0) await _loadBulletinDocs();
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -361,7 +380,7 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
   Future<void> _openWhatsAppSheet(BulletinWorkflow wf) async {
     final ExamsRepository repo =
         _repo ?? ExamsRepository(ref.read(apiClientProvider).dio);
-    final String? year = examsAcademicYearId(ref);
+    final String? year = (await ensureAcademicYearFrom(ref)).yearId ?? examsAcademicYearId(ref);
     final String periodId = _periodId!;
     if (year == null || year.isEmpty) return;
 
@@ -577,9 +596,28 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
             onSelect: (String id) {
               setState(() => _periodId = id);
               _loadWorkflows();
+              if (_subTab == 0) _loadBulletinDocs();
             },
           ),
         ),
+        // ⭐ 2026-12-14 — sélecteur de CLASSE (parité web Bulletin d'évaluation :
+        //    Trimestre + Classe → documents par élève à l'écran).
+        if (_subTab == 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+            child: FilterRow(
+              label: 'Classe',
+              options: _classes,
+              selectedId: _classId,
+              idOf: (dynamic c) => '${(c as Map<String, dynamic>)['id']}',
+              labelOf: (dynamic c) =>
+                  '${(c as Map<String, dynamic>)['name'] ?? 'Classe'}',
+              onSelect: (String id) {
+                setState(() => _classId = id);
+                _loadBulletinDocs();
+              },
+            ),
+          ),
         const SizedBox(height: 4),
         if (_savedSignature != null)
           Padding(
@@ -606,7 +644,12 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
             ),
           ),
         const SizedBox(height: 8),
-        Expanded(child: _buildList()),
+        Expanded(
+          // ⭐ 2026-12-14 — sous-onglet 0 : DOCUMENTS des bulletins à l'écran
+          //    (les cartes d'actions workflow restent accessibles via la
+          //    carte de classe sous les documents).
+          child: _subTab == 0 ? _buildBulletinDocs() : _buildList(),
+        ),
       ],
     );
   }
@@ -642,6 +685,596 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
             },
           );
         },
+      ),
+    );
+  }
+  // ─────────────────────────────────────────────────────────────────────────
+  // ⭐ 2026-12-14 — DOCUMENTS « Bulletin d'évaluation » à l'écran (parité web
+  //    bulletins/page.tsx : évaluations VALIDATED → grilles batchées →
+  //    bulletin par élève). Résout « on ne voit pas les bulletins » (retour
+  //    direction) : documents PDF-style affichés sous les actions workflow.
+  // ─────────────────────────────────────────────────────────────────────────
+  Future<void> _loadBulletinDocs() async {
+    final String? classId = _classId;
+    final String? periodId = _periodId;
+    if (_repo == null || classId == null || periodId == null) {
+      if (!mounted) return;
+      setState(() {
+        _docEvals = const <ExamEvaluation>[];
+        _docSheets = const <String, List<Map<String, dynamic>>>{};
+        _docStudents = const <Map<String, dynamic>>[];
+        _docSubjects = const <ClassSubject>[];
+      });
+      return;
+    }
+    setState(() {
+      _docLoading = true;
+      _docError = null;
+    });
+    try {
+      final String? year =
+          (await ensureAcademicYearFrom(ref)).yearId ?? examsAcademicYearId(ref);
+      if (year == null || year.isEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _docLoading = false;
+          _docError = 'Aucune année académique active — veuillez sélectionner une année scolaire.';
+        });
+        return;
+      }
+      final ExamScope? scope = examScopeOf(ref);
+      // Évaluations VALIDÉES de la classe pour le trimestre (miroir web
+      // loadBulletins : getEvaluations({ classId, status: 'VALIDATED' })).
+      final List<ExamEvaluation> evals = await _repo!
+          .evaluations(year,
+              classId: classId,
+              periodId: periodId,
+              status: 'VALIDATED',
+              schoolLevelId: scope?.levelId,
+              language: scope?.language)
+          .timeout(const Duration(seconds: 45));
+      final List<dynamic> res = await Future.wait(<Future<dynamic>>[
+        _repo!.classSubjects(year),
+        _repo!.studentsOfClass(classId, year),
+      ]).timeout(const Duration(seconds: 45));
+      final Map<String, List<Map<String, dynamic>>>? sheets = await _repo!
+          .gradingSheetsRaw(evals
+              .map((ExamEvaluation e) => e.id)
+              .where((String id) => id.isNotEmpty)
+              .toList())
+          .timeout(const Duration(seconds: 45));
+      if (!mounted) return;
+      setState(() {
+        _docEvals = evals;
+        _docSheets = sheets ?? const <String, List<Map<String, dynamic>>>{};
+        _docStudents = res[1] as List<Map<String, dynamic>>;
+        _docSubjects = (res[0] as List<ClassSubject>)
+            .where((ClassSubject s) => s.classId == classId)
+            .toList();
+        _docLoading = false;
+        if (sheets == null && evals.isNotEmpty) {
+          _docError = 'Impossible de charger les notes des bulletins — réessayez.';
+        }
+      });
+    } on TimeoutException {
+      if (mounted) {
+        setState(() {
+          _docLoading = false;
+          _docError = 'Chargement trop long — vérifiez la connexion puis réessayez.';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _docLoading = false;
+          _docError = 'Erreur de chargement : $e';
+        });
+      }
+    }
+  }
+
+  /// Nom affiché d'un élève — replis successifs (parité web StudentNameCell).
+  String _docStudentName(Map<String, dynamic> s) {
+    final String full = '${s['fullName'] ?? ''}'.trim();
+    if (full.isNotEmpty) return full;
+    return '${s['lastName'] ?? ''} ${s['firstName'] ?? ''}'.trim();
+  }
+
+  /// Roster agrégé pour les documents : élève × évaluation → note,
+  /// moyenne, rang, effectif classé, réussite (seuil 10/20, miroir web).
+  List<_BulletinDocStudent> _buildDocRoster() {
+    final Map<String, Map<String, Map<String, dynamic>>> byStudent =
+        <String, Map<String, Map<String, dynamic>>>{};
+    for (final ExamEvaluation ev in _docEvals) {
+      for (final Map<String, dynamic> g
+          in _docSheets[ev.id] ?? const <Map<String, dynamic>>[]) {
+        final String sid = '${g['studentId'] ?? ''}';
+        if (sid.isEmpty) continue;
+        byStudent.putIfAbsent(sid, () => <String, Map<String, dynamic>>{})[ev.id] = g;
+      }
+    }
+    // Ordre des matières = ordre du gabarit de la classe (class-subjects),
+    // repli : ordre d'arrivée des évaluations.
+    int subjectRank(ExamEvaluation e) {
+      final int i = _docSubjects
+          .indexWhere((ClassSubject s) => s.subjectId == e.subjectId);
+      return i < 0 ? 999 : i;
+    }
+
+    final List<ExamEvaluation> ordered = _docEvals.toList()
+      ..sort((ExamEvaluation a, ExamEvaluation b) =>
+          subjectRank(a).compareTo(subjectRank(b)));
+
+    // Élèves notés uniquement (les bulletins naissent des notes validées).
+    final List<_BulletinDocStudent> out = <_BulletinDocStudent>[];
+    for (final String sid in byStudent.keys) {
+      final Map<String, Map<String, dynamic>> sheet = byStudent[sid]!;
+      Map<String, dynamic>? stRow;
+      for (final Map<String, dynamic> s in _docStudents) {
+        if ('${s['id'] ?? ''}' == sid) {
+          stRow = s;
+          break;
+        }
+      }
+      final List<({ExamEvaluation ev, Map<String, dynamic>? row})> rows =
+          <({ExamEvaluation ev, Map<String, dynamic>? row})>[];
+      num sum = 0;
+      int count = 0;
+      for (final ExamEvaluation ev in ordered) {
+        final Map<String, dynamic>? row = sheet[ev.id];
+        rows.add((ev: ev, row: row));
+        if (row == null || row['isAbsent'] == true) continue;
+        final num? val = _docNumericScore(row);
+        if (val != null) {
+          sum += val;
+          count++;
+        }
+      }
+      out.add(_BulletinDocStudent(
+        id: sid,
+        name: stRow != null ? _docStudentName(stRow) : _sheetStudentName(sheet),
+        matricule: stRow?['matricule']?.toString() ??
+            _firstSheetField(sheet, 'matricule'),
+        gender: stRow?['gender']?.toString() ??
+            _firstSheetField(sheet, 'gender'),
+        rows: rows,
+        moyenne: count > 0 ? sum / count : -1,
+        presentCount: count,
+      ));
+    }
+    // Rang (moyenne décroissante) + moyenne de classe + % réussite (≥10/20).
+    final List<_BulletinDocStudent> ranked = out
+        .where((_BulletinDocStudent s) => s.moyenne >= 0)
+        .toList()
+      ..sort((_BulletinDocStudent a, _BulletinDocStudent b) =>
+          b.moyenne.compareTo(a.moyenne));
+    final Map<String, int> rankById = <String, int>{};
+    for (int i = 0; i < ranked.length; i++) {
+      rankById[ranked[i].id] = i + 1;
+    }
+    final num classSum = ranked.fold<num>(0, (num s, _BulletinDocStudent x) => s + x.moyenne);
+    final num classAvg = ranked.isNotEmpty ? classSum / ranked.length : -1;
+    final int success = ranked.where((_BulletinDocStudent s) => s.moyenne >= 10).length;
+    for (final _BulletinDocStudent s in out) {
+      s.rank = rankById[s.id] ?? 0;
+      s.rankedCount = ranked.length;
+      s.classAverage = classAvg;
+      s.successRate =
+          ranked.isNotEmpty ? (success * 100 / ranked.length).round() : 0;
+    }
+    out.sort((_BulletinDocStudent a, _BulletinDocStudent b) {
+      if (a.rank == 0 && b.rank == 0) return a.name.compareTo(b.name);
+      if (a.rank == 0) return 1;
+      if (b.rank == 0) return -1;
+      return a.rank.compareTo(b.rank);
+    });
+    return out;
+  }
+
+  /// Valeur numérique saisie d'une grille (score brut, repli CM+CP primaire).
+  num? _docNumericScore(Map<String, dynamic> row) {
+    final dynamic score = row['score'];
+    if (score is num) return score;
+    final dynamic cm = row['cm'];
+    final dynamic cp = row['cp'];
+    if (cm is num || cp is num) {
+      return (cm is num ? cm : 0) + (cp is num ? cp : 0);
+    }
+    return null;
+  }
+
+  String _sheetStudentName(Map<String, Map<String, dynamic>> sheet) {
+    for (final Map<String, dynamic> g in sheet.values) {
+      final String n = '${g['studentName'] ?? g['fullName'] ?? ''}'.trim();
+      if (n.isNotEmpty) return n;
+    }
+    return 'Élève';
+  }
+
+  String? _firstSheetField(
+      Map<String, Map<String, dynamic>> sheet, String key) {
+    for (final Map<String, dynamic> g in sheet.values) {
+      final dynamic v = g[key];
+      if (v != null && '$v'.trim().isNotEmpty) return '$v';
+    }
+    return null;
+  }
+
+  Widget _buildBulletinDocs() {
+    if (_docLoading) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        children: const <Widget>[
+          ShimmerBox(width: double.infinity, height: 44, radius: 14),
+          SizedBox(height: 12),
+          ShimmerBox(width: double.infinity, height: 220, radius: 16),
+          SizedBox(height: 12),
+          ShimmerBox(width: double.infinity, height: 220, radius: 16),
+        ],
+      );
+    }
+    if (_docError != null) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        children: <Widget>[
+          ErrorPanel(message: _docError!, onRetry: _loadBulletinDocs),
+        ],
+      );
+    }
+    if (_classId == null) {
+      return ListView(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        children: const <Widget>[
+          EmptyState(
+            message:
+                'Sélectionnez une classe pour afficher les bulletins d\u2019évaluation.',
+            icon: Icons.school_outlined,
+          ),
+        ],
+      );
+    }
+    if (_docEvals.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        children: <Widget>[
+          EmptyState(
+            message: 'Aucune évaluation validée pour cette classe et ce '
+                'trimestre — les bulletins d\u2019évaluation apparaissent dès '
+                'que les notes sont validées par la direction.',
+            icon: Icons.description_outlined,
+          ),
+        ],
+      );
+    }
+    // Carte workflow de la classe sélectionnée (Générer/Signer/Activer/Envoyer).
+    Map<String, dynamic> cls =
+        <String, dynamic>{'id': _classId, 'name': 'Classe'};
+    for (final Map<String, dynamic> c in _classes) {
+      if ('${c['id']}' == _classId) {
+        cls = c;
+        break;
+      }
+    }
+    final BulletinWorkflow? wf = _workflows[_classId];
+    final List<_BulletinDocStudent> roster = _buildDocRoster();
+    String periodLabel = '';
+    for (final ExamPeriod p in _periods) {
+      if (p.id == _periodId) {
+        periodLabel = translatePeriodName(p.name, examScopeOf(ref)?.language);
+        break;
+      }
+    }
+    return RefreshIndicator(
+      onRefresh: _loadBulletinDocs,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        children: <Widget>[
+          _BulletinClassCard(
+            className: '${cls['name'] ?? 'Classe'}',
+            workflow: wf,
+            busy: _busy.contains(_classId),
+            onAction: (String a) {
+              if (wf == null) return;
+              _action(wf, a);
+            },
+          ),
+          const SizedBox(height: 12),
+          if (roster.isEmpty)
+            const EmptyState(
+              message: 'Aucun élève noté pour cette classe à ce trimestre.',
+              icon: Icons.people_outline,
+            )
+          else
+            for (final _BulletinDocStudent s in roster)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: _BulletinDocCard(student: s, periodLabel: periodLabel),
+              ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Élève agrégé pour le document bulletin (notes × matières + récap).
+class _BulletinDocStudent {
+  final String id;
+  final String name;
+  final String? matricule;
+  final String? gender;
+  final List<({ExamEvaluation ev, Map<String, dynamic>? row})> rows;
+  /// Moyenne générale — -1 si aucune note numérique.
+  final num moyenne;
+  final int presentCount;
+  int rank = 0;
+  int rankedCount = 0;
+  num classAverage = -1;
+  int successRate = 0;
+
+  _BulletinDocStudent({
+    required this.id,
+    required this.name,
+    required this.matricule,
+    required this.gender,
+    required this.rows,
+    required this.moyenne,
+    required this.presentCount,
+  });
+}
+
+/// Carte document « Bulletin d'évaluation » — rendu PDF-style à l'écran,
+/// miroir du BulletinTwoPage web : en-tête identité, table matières
+/// (note + appréciation), récapitulatif (moyenne / rang / classe / réussite),
+/// signatures. 2026-12-14.
+class _BulletinDocCard extends StatelessWidget {
+  const _BulletinDocCard({required this.student, required this.periodLabel});
+
+  final _BulletinDocStudent student;
+  final String periodLabel;
+
+  String _noteText(Map<String, dynamic>? row, ExamEvaluation ev) {
+    if (row == null) return '—';
+    if (row['isAbsent'] == true) {
+      return '${row['absenceType'] ?? 'ABSENT'}' == 'SICK' ? 'M' : 'ABS';
+    }
+    final String? code = row['qualitativeCode']?.toString();
+    if (code != null && code.trim().isNotEmpty) return code;
+    final num? val = row['score'] is num
+        ? row['score'] as num
+        : _sumCmCp(row);
+    if (val == null) return '—';
+    final String v =
+        val % 1 == 0 ? '${val.toInt()}' : val.toStringAsFixed(1);
+    return '$v';
+  }
+
+  num? _sumCmCp(Map<String, dynamic> row) {
+    final dynamic cm = row['cm'];
+    final dynamic cp = row['cp'];
+    if (cm is num || cp is num) return (cm is num ? cm : 0) + (cp is num ? cp : 0);
+    return null;
+  }
+
+  String _appreciation(Map<String, dynamic>? row, ExamEvaluation ev) {
+    if (row == null || row['isAbsent'] == true) return '—';
+    final num? raw = row['score'] is num
+        ? row['score'] as num
+        : _sumCmCp(row);
+    if (raw == null) return '—';
+    final num max = ev.maxScore > 0 ? ev.maxScore : 20;
+    final double ratio = raw * 20 / max;
+    if (ratio >= 16) return 'Excellent';
+    if (ratio >= 14) return 'Très bien';
+    if (ratio >= 12) return 'Bien';
+    if (ratio >= 10) return 'Assez bien';
+    if (ratio >= 8) return 'Passable';
+    return 'Insuffisant';
+  }
+
+  String _fmt(num v) =>
+      v % 1 == 0 ? '${v.toInt()}' : v.toStringAsFixed(1).replaceAll('.', ',');
+
+  @override
+  Widget build(BuildContext context) {
+    final bool hasAvg = student.moyenne >= 0;
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFF1E293B), width: 1.4),
+        boxShadow: HelmPalette.cardShadow,
+      ),
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Center(
+            child: Text(
+              'BULLETIN D\u2019ÉVALUATION',
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 1.4,
+                color: Color(0xFF0F172A),
+              ),
+            ),
+          ),
+          const SizedBox(height: 3),
+          Center(
+            child: Text(
+              '${student.matricule != null && student.matricule!.isNotEmpty ? 'Matricule ${student.matricule} · ' : ''}$periodLabel',
+              style: const TextStyle(fontSize: 9.5, color: Color(0xFF64748B)),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              const Icon(Icons.person_outline, size: 15, color: Color(0xFF0F172A)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  student.name,
+                  style: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w800),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (student.gender != null && student.gender!.isNotEmpty)
+                Text(
+                  student.gender == 'F' ? 'Fille' : 'Garçon',
+                  style: const TextStyle(
+                      fontSize: 10, fontWeight: FontWeight.w700,
+                      color: Color(0xFF64748B)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          // ── Table matières (miroir web : note + appréciation) ──
+          Table(
+            border: TableBorder.all(color: const Color(0xFFCBD5E1), width: 0.8),
+            columnWidths: const <int, TableColumnWidth>{
+              0: FlexColumnWidth(5),
+              1: FlexColumnWidth(2),
+              2: FlexColumnWidth(3.4),
+            },
+            children: <TableRow>[
+              TableRow(
+                decoration: const BoxDecoration(color: Color(0xFFF1F5F9)),
+                children: <Widget>[
+                  _cell('Matière', header: true),
+                  _cell('Note', header: true, center: true),
+                  _cell('Appréciation', header: true, center: true),
+                ],
+              ),
+              for (final ({ExamEvaluation ev, Map<String, dynamic>? row}) r
+                  in student.rows)
+                TableRow(
+                  children: <Widget>[
+                    _cell('${r.ev.subjectName ?? 'Matière'}',
+                        bold: true),
+                    _cell(_noteText(r.row, r.ev),
+                        center: true,
+                        color: _noteColor(r.row),
+                        bold: true),
+                    _cell(_appreciation(r.row, r.ev), center: true, size: 9.5),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // ── Récapitulatif (miroir web : moyenne / rang / classe / réussite) ──
+          Row(
+            children: <Widget>[
+              Expanded(child: _recap('Moyenne générale',
+                  hasAvg ? '${_fmt(student.moyenne)}' : '—', emphasized: true)),
+              const SizedBox(width: 8),
+              Expanded(child: _recap('Rang',
+                  student.rank > 0
+                      ? '${student.rank}/${student.rankedCount}'
+                      : '—')),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              Expanded(child: _recap('Moyenne de la classe',
+                  student.classAverage >= 0 ? _fmt(student.classAverage) : '—')),
+              const SizedBox(width: 8),
+              Expanded(child: _recap('Réussite (≥ 10)',
+                  '${student.successRate} %')),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // ── Signatures ──
+          Row(
+            children: <Widget>[
+              Expanded(child: _signature('Signature du Professeur')),
+              const SizedBox(width: 10),
+              Expanded(child: _signature('Signature de la Direction')),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Color _noteColor(Map<String, dynamic>? row) {
+    if (row == null) return const Color(0xFF64748B);
+    if (row['isAbsent'] == true) return const Color(0xFFB91C1C);
+    final num? val = row['score'] is num
+        ? row['score'] as num
+        : _sumCmCp(row);
+    if (val == null) return const Color(0xFF64748B);
+    return val >= 10 ? const Color(0xFF166534) : const Color(0xFFB91C1C);
+  }
+
+  Widget _cell(String text,
+      {bool header = false, bool center = false, bool bold = false,
+       double size = 10.5, Color? color}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+      child: Text(
+        text,
+        textAlign: center ? TextAlign.center : TextAlign.left,
+        style: TextStyle(
+          fontSize: header ? 9.5 : size,
+          fontWeight: header || bold ? FontWeight.w800 : FontWeight.w600,
+          color: header
+              ? const Color(0xFF0F172A)
+              : (color ?? const Color(0xFF1E293B)),
+        ),
+      ),
+    );
+  }
+
+  Widget _recap(String label, String value, {bool emphasized = false}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: emphasized ? const Color(0xFFEFF6FF) : const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(
+            color: emphasized ? const Color(0xFFBFDBFE) : const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            label,
+            style: const TextStyle(
+                fontSize: 9,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.5,
+                color: Color(0xFF64748B)),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: emphasized ? 16 : 13,
+              fontWeight: FontWeight.w900,
+              color:
+                  emphasized ? const Color(0xFF1D4ED8) : const Color(0xFF0F172A),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _signature(String label) {
+    return Container(
+      height: 46,
+      alignment: Alignment.bottomCenter,
+      padding: const EdgeInsets.only(bottom: 4),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFCBD5E1)),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(fontSize: 9, color: Color(0xFF94A3B8)),
       ),
     );
   }

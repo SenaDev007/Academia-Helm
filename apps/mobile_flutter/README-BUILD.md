@@ -122,6 +122,34 @@ Installer sur un appareil branché (test) :
 flutter install --release
 ```
 
+## Signature Play Store — quelle clé ? (incident 2026-12-13)
+
+Un AAB debug-signé (`39:9E:E6:…`, produit sans `keystore.properties`) a été
+rejeté par Play Console. **La clé attendue est unique et non négociable :**
+
+| Clé | SHA-1 | Statut |
+|---|---|---|
+| `academia-helm-release.keystore` (alias `academiahelm`) | `91:52:30:0A:54:EA:E0:77:54:8E:EA:6A:2F:35:BC:58:04:30:00:77` | ✅ attendue par Play — cf. `apps/mobile/PLAY-STORE.md` §3.1 |
+| Build sans keystore (debug) | `39:9E:E6:…` | ❌ rejetée |
+| `upload-keystore.jks` retrouvé chez le promoteur (alias `upload`) | `62:2D:7C:D4:86:49:AB:83:DC:4B:9B:5A:85:A6:7C:B9:B2:A3:BA:F1` | ❌ clé d'un ancien projet mobile (`apps/mobile-app`/`helm_connect`), PAS la clé Play |
+
+Deux voies (kit complet avec certificat PEM + guide : livrable
+`play-store-signing-kit/` de la session du 2026-12-13, voir aussi
+`download/play-store/` où la clé d'origine avait été livrée) :
+
+1. **Voie A** — retrouver `academia-helm-release.keystore` + son
+   `keystore.properties`/`README-SIGNING.txt` (Téléchargements, historique
+   de conversation, sauvegardes), vérifier son SHA-1 avec keytool, copier
+   les deux fichiers (§ Mise en place ci-dessus), rebuild + re-téléversement.
+2. **Voie B** — si la clé (ou son mot de passe) est définitivement perdue :
+   Play Console → Configuration → Intégrité de l'app → **Demande de
+   réinitialisation de la clé d'importation** (~48 h de validation, aucun
+   impact utilisateurs) ; téléverser `upload-key-certificate.pem` du kit,
+   puis signer avec `upload-keystore.jks` + `keystore.properties` du kit.
+
+⚠️ Un `.jks` nommé `upload-keystore.jks` à la racine d'un ancien projet n'est
+PAS la clé Play — toujours vérifier le SHA-1 avec keytool avant tout build.
+
 ## Dépannage build — verrous Gradle
 
 ### Cas 1 — « Timeout of 120000 reached waiting for exclusive access »

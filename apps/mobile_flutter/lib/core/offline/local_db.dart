@@ -12,7 +12,7 @@ import 'package:sqflite/sqflite.dart';
 //     Le serveur consolide et valide.
 //     PostgreSQL est la source de vérité finale. »
 //
-// La base SQLite porte 4 familles de stores :
+// La base SQLite porte 5 familles de stores :
 //   • outbox_events     → file des écritures locales (Outbox Pattern, miroir
 //                         outbox.service.ts) ;
 //   • sync_state        → état de synchronisation par tenant (dernière sync,
@@ -22,7 +22,13 @@ import 'package:sqflite/sqflite.dart';
 //                         _last_sync / _is_dirty / _deleted comme le web) ;
 //   • response_cache    → cache des réponses GET (miroir offline-fetch :
 //                         à une URL donnée on associe le dernier JSON reçu,
-//                         servi en lecture hors ligne).
+//                         servi en lecture hors ligne) ;
+//   • local_tenant_context → MARQUEUR de l'école à laquelle appartient le
+//                         contenu de la base (miroir du store IndexedDB
+//                         homonyme côté web) : à l'ouverture d'une session,
+//                         si le marqueur désigne une AUTRE école que celle
+//                         connectée, la base est purgée INTÉGRALEMENT pour
+//                         ne jamais mélanger les données de deux écoles.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class LocalDb {
@@ -52,13 +58,28 @@ class LocalDb {
     final String dir = await getDatabasesPath();
     return openDatabase(
       p.join(dir, 'academia_helm_offline.db'),
-      version: 1,
+      // ⭐ v2 (2026-12-13) : + table local_tenant_context (garde-fou changement
+      //    d'école — purge de la base quand le marqueur désigne une autre
+      //    école que celle connectée). Migration onUpgrade pour les bases v1.
+      version: 2,
       onConfigure: (Database db) async {
         await db.execute('PRAGMA journal_mode=WAL');
         await db.execute('PRAGMA synchronous=NORMAL');
       },
       onCreate: (Database db, int version) async {
-        await db.execute(<String>[
+        await _createTables(db);
+      },
+      onUpgrade: (Database db, int oldVersion, int newVersion) async {
+        // Migrations incrémentales — v1 → v2 : création du marqueur tenant.
+        if (oldVersion < 2) {
+          await _createTenantContextTable(db);
+        }
+      },
+    );
+  }
+
+  static Future<void> _createTables(Database db) async {
+    await db.execute(<String>[
           'CREATE TABLE outbox_events (',
           '  id TEXT PRIMARY KEY,',
           '  tenant_id TEXT NOT NULL,',
@@ -118,8 +139,19 @@ class LocalDb {
           '  ttl_seconds INTEGER NOT NULL DEFAULT 0', // 0 = cache tant que rien ne l'invalide
           ')',
         ].join(' '));
-      },
-    );
+        await _createTenantContextTable(db);
+  }
+
+  /// Table marqueur « à quelle école appartiennent les données locales »
+  /// (miroir du store `local_tenant_context` du web — écrit à chaque
+  /// bootstrap réussi, lu à chaque ouverture de session).
+  static Future<void> _createTenantContextTable(Database db) async {
+    await db.execute(<String>[
+      'CREATE TABLE IF NOT EXISTS local_tenant_context (',
+      '  id TEXT PRIMARY KEY,',
+      '  updated_at TEXT NOT NULL',
+      ')',
+    ].join(' '));
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -511,6 +543,50 @@ class LocalDb {
   }
 
   // ─────────────────────────────────────────────────────────────────────────
+  // Contexte tenant (marqueur de cohérence — miroir local_tenant_context web)
+  // ─────────────────────────────────────────────────────────────────────────
+
+  /// École à laquelle appartient le contenu actuel de la base locale
+  /// (null si la base est vierge / vient d'être purgée).
+  Future<String?> getTenantContext() async {
+    final Database db = await database;
+    final List<Map<String, Object?>> rows =
+        await db.query('local_tenant_context', limit: 1);
+    if (rows.isEmpty) return null;
+    return rows.first['id'] as String?;
+  }
+
+  /// Marque la base comme appartenant à [tenantId] (écrit après chaque
+  /// bootstrap réussi et après chaque purge de cohérence).
+  Future<void> saveTenantContext(String tenantId) async {
+    final Database db = await database;
+    await db.insert(
+      'local_tenant_context',
+      <String, dynamic>{
+        'id': tenantId,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// Fallback de cohérence pour les bases créées AVANT l'introduction du
+  /// marqueur (mise à jour d'app : la base v1 n'a pas de
+  /// local_tenant_context) : on déduit l'école de la ligne sync_state la
+  /// plus récente. Null si la base est vierge.
+  Future<String?> getFallbackLastTenant() async {
+    final Database db = await database;
+    final List<Map<String, Object?>> rows = await db.query(
+      'sync_state',
+      columns: <String>['tenant_id'],
+      orderBy: 'updated_at DESC',
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return rows.first['tenant_id'] as String?;
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
   // Purge totale (déconnexion) — comme le web (clearSession → wipe local),
   // la déconnexion purge tout ; le serveur est la source de vérité.
   // ─────────────────────────────────────────────────────────────────────────
@@ -521,6 +597,7 @@ class LocalDb {
     batch.delete('sync_state');
     batch.delete('data_cache');
     batch.delete('response_cache');
+    batch.delete('local_tenant_context');
     await batch.commit(noResult: true);
   }
 }

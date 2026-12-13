@@ -1,6 +1,7 @@
 # Academia Helm — Mode OFFLINE-FIRST de l'application mobile Flutter
 
-> Vérifié et complété le 2026-12-13 (build 1.0.56+64) — miroir strict de
+> Vérifié et complété le 2026-12-13 (build 1.0.56+64, garde-fou changement
+> d'école + anti-perte web réalignés le même jour) — miroir strict de
 > l'implémentation web (`apps/web-app/src/lib/offline/*`, V17/V18).
 
 ## Principe non négociable (identique au web)
@@ -43,7 +44,8 @@ entre directement dans l'app. La déconnexion reste un geste volontaire.
 | Écriture hors ligne | mise en file OUTBOX (replay HTTP exact : endpoint réel, validation DTO, effets de bord) + copie locale `_isDirty` **visible immédiatement dans les listes** ; message « Action enregistrée hors ligne… » (succès local, pas une erreur) |
 | Retour du réseau | sync immédiate : push (replay) → pull (delta) → caches GET de la famille invalidés ; cycle 4 min tant que la file n'est pas vide |
 | Replay d'une création | l'ID local est réconcilié avec l'ID serveur (copie locale purgée, la vérité arrive au pull) |
-| Déconnexion | purge locale complète (`wipeAll`), comme le web |
+| Changement d'école (promoteur « Entrer dans l'établissement ») | **garde-fou** : flush anti-perte de l'ancienne école (JWT encore valide) → API select-tenant → **purge TOTALE de la base locale** (marqueur `local_tenant_context` ≠ nouvelle école) → re-bootstrap de la nouvelle école — aucune donnée ne traverse d'une école à l'autre |
+| Déconnexion | flush anti-perte (écritures PENDING poussées avant la purge) puis purge locale complète (`wipeAll`), comme le web |
 
 ## Garde-fous hérités du web (et améliorations mobiles)
 
@@ -52,11 +54,25 @@ entre directement dans l'app. La déconnexion reste un geste volontaire.
   marqués FAILED définitifs avec message.
 - Purge de l'outbox à chaque sync (ACKNOWLEDGED, SENT orphelins, FAILED
   épuisés, CONFLICT > 48 h) — parité `clearStaleEvents` web.
-- ⭐ **Amélioration mobile** : les PENDING ne sont **JAMAIS purgés** (le web
-  supprime les PENDING > 24 h — son auto-sync-trigger documente le risque de
-  perte de données). Une école coupée du réseau un week-end entier est le cas
-  NORMAL de l'adoption : ses écritures de samedi partent lundi. Le replay est
-  idempotent (local_id côté backend) → aucun doublon possible.
+- ⭐ **Parité anti-perte web ↔ mobile (2026-12-13)** : les PENDING ne sont
+  **JAMAIS purgés** sur AUCUNE des deux versions (le web purgeait les
+  PENDING > 24 h et documentait lui-même le risque de perte — il est
+  réaligné sur le mobile). Une école coupée du réseau un week-end entier
+  est le cas NORMAL de l'adoption : ses écritures de samedi partent lundi.
+  Le replay est idempotent (local_id côté backend) → aucun doublon possible.
+- ⭐ **Anti-perte au changement d'identité** (parité web `switchTenant` +
+  logout sécurisé) : tant que le JWT de l'école est encore porté, ses
+  écritures PENDING sont poussées AVANT le changement d'école ou la
+  déconnexion — la purge locale qui suit ne peut plus rien perdre.
+- ⭐ **Garde-fou changement d'école** (parité web
+  `ensureTenantCacheCoherence` / `purgeIfTenantChanged`) : la base locale
+  porte un marqueur `local_tenant_context` (écrit à chaque bootstrap) ; à
+  chaque ouverture de session, si le marqueur désigne une AUTRE école que
+  celle connectée, la base est purgée INTÉGRALEMENT (data_cache,
+  response_cache — qui n'est PAS scopée par tenant — outbox, sync_state)
+  puis re-bootstrappée. Sans ce garde-fou, les données des deux écoles se
+  mélangent dans SQLite et, à la synchronisation, dans la base distante
+  (le replay de l'ancienne école partirait avec le JWT du nouveau tenant).
 - `noOutbox: true` pour les flux où un replay n'a pas de sens (EduMaster
   parse/fill) ; uploads multipart jamais mis en file ; `/auth/*`, `/sync/*`,
   `/health` jamais cachés ni mis en file.
@@ -80,6 +96,13 @@ entre directement dans l'app. La déconnexion reste un geste volontaire.
 4. **Conflit** : modifier la même donnée sur le web pendant que le mobile est
    hors ligne, puis resynchroniser — LAST_WRITE_WINS (ou MERGE_FIELDS pour
    finances/notes/présences) : pas de blocage, pas de perte silencieuse.
+5. **Changement d'école** (promoteur multi-écoles) : créer/modifier des
+   données hors ligne dans l'école A → revenir en ligne (le flush part vers
+   A) → « Entrer dans l'établissement » école B → vérifier que TOUTES les
+   listes (élèves, classes, finances…) affichent désormais uniquement les
+   données de B (aucune ligne de A), que la pastille re-bootstrappe, puis
+   qu'un écrit hors ligne dans B part vers B uniquement (vérifier sur la
+   version web : A et B inchangés l'un par l'autre).
 
 ## Limites connues (parité web assumée)
 

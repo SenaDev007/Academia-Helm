@@ -110,9 +110,11 @@ class OfflineController extends StateNotifier<OfflineState> {
   // API publique
   // ─────────────────────────────────────────────────────────────────────────
 
-  /// Session prête (login / resume / select-tenant) : compte les écritures
-  /// en attente et lance le bootstrap si première visite du tenant.
+  /// Session prête (login / resume / select-tenant) : GARDE-FOU de cohérence
+  /// d'école, puis compte les écritures en attente et lance le bootstrap si
+  /// première visite du tenant.
   Future<void> onSessionReady() async {
+    await _ensureTenantCoherence();
     await _refreshPending();
     final String? tenantId = (await _store.readTenant())?.id;
     if (tenantId == null || tenantId.isEmpty) return;
@@ -123,6 +125,63 @@ class OfflineController extends StateNotifier<OfflineState> {
       await bootstrap(tenantId);
     }
     _maybeStartPeriodic();
+  }
+
+  /// ⭐ GARDE-FOU CHANGEMENT D'ÉCOLE (retour promoteur 2026-12-13 — miroir
+  /// web `ensureTenantCacheCoherence` / `purgeIfTenantChanged`) : si la base
+  /// locale appartient encore à une AUTRE école que celle de la session
+  /// courante, elle est purgée INTÉGRALEMENT (data_cache, response_cache,
+  /// outbox, sync_state). Sans ce garde-fou, les données des deux écoles se
+  /// mélangent dans SQLite (les réponses GET cachées ne sont PAS scopées par
+  /// tenant) et, à la synchronisation, dans la base distante : le replay des
+  /// écritures de l'ancienne école partirait avec le JWT du nouveau tenant.
+  ///
+  /// Le marqueur `local_tenant_context` est ensuite posé pour l'école
+  /// courante (idempotent) ; pour les bases créées avant ce garde-fou (mise
+  /// à jour d'app), le tenant déduit de la ligne sync_state la plus récente
+  /// sert de repli.
+  Future<void> _ensureTenantCoherence() async {
+    final String? tenantId = (await _store.readTenant())?.id;
+    if (tenantId == null || tenantId.isEmpty) return;
+    final LocalDb db = LocalDb();
+    try {
+      final String? lastTenant =
+          await db.getTenantContext() ?? await db.getFallbackLastTenant();
+      if (lastTenant != null && lastTenant != tenantId) {
+        await db.wipeAll(); // purge TOTALE des données de l'ancienne école
+        state = state.copyWith(pendingCount: 0, bootstrapped: false);
+      }
+      final String? marker = await db.getTenantContext();
+      if (marker != tenantId) {
+        await db.saveTenantContext(tenantId);
+      }
+    } catch (_) {
+      // Le garde-fou ne doit JAMAIS bloquer l'ouverture de session.
+    }
+  }
+
+  /// ⭐ ANTI-PERTE au changement d'identité (sélection d'une autre école ou
+  /// déconnexion — hook `ApiClient.beforeIdentityChange`) : tant que la
+  /// session appartient ENCORE à l'école courante, pousser les écritures
+  /// PENDING de sa file outbox. Après le changement, le JWT portera
+  /// l'AUTRE école (ou plus aucune) : rejouer ces événements alors les
+  /// écrirait dans la mauvaise école, et la purge locale du changement
+  /// (wipeAll) les supprimerait définitivement. Best-effort : le changement
+  /// d'identité ne doit JAMAIS être bloqué ni échouer pour cela.
+  Future<void> flushBeforeIdentityChange() async {
+    try {
+      if (!(_network?.isOnline ?? false)) return;
+      final String? tenantId = (await _store.readTenant())?.id;
+      if (tenantId == null || tenantId.isEmpty) return;
+      if (_dio == null) return;
+      _engine ??= SyncEngine(_dio!, _store, _outbox!, LocalDb());
+      await _outbox!.requeueTransientlyFailedEvents(tenantId);
+      await _engine!.pushOutbox(tenantId);
+      await _outbox!.clearStaleEvents(tenantId);
+      await _refreshPending();
+    } catch (_) {
+      // Best-effort — jamais bloquant.
+    }
   }
 
   /// Déconnexion : purge complète du cache local (source de vérité = serveur).
@@ -213,6 +272,12 @@ class OfflineController extends StateNotifier<OfflineState> {
     try {
       final SyncResult result = await _engine!.bootstrap(tenantId);
       state = state.copyWith(bootstrapped: result.success);
+      if (result.success) {
+        // ⭐ La base locale appartient désormais officiellement à cette école
+        //    (miroir web : local_tenant_context écrit à chaque bootstrap) —
+        //    le garde-fou de changement d'école s'appuie sur ce marqueur.
+        await LocalDb().saveTenantContext(tenantId);
+      }
     } catch (_) {
       // Réseau perdu en cours de route → le prochain syncNow complétera.
     }
@@ -283,6 +348,11 @@ final StateNotifierProvider<OfflineController, OfflineState> offlineControllerPr
   // Pont vers l'ApiClient : chaque mutation mise en file hors ligne met à
   // jour le compteur de la pastille de synchronisation.
   api.onMutationQueued = () => controller.notifyQueuedWrite();
+
+  // ⭐ Pont ANTI-PERTE : avant chaque changement d'identité (sélection d'une
+  //    autre école, déconnexion), l'AuthController fait pousser par le
+  //    contrôleur offline les écritures PENDING de l'école encore connectée.
+  api.beforeIdentityChange = controller.flushBeforeIdentityChange;
 
   // Cycle de vie d'authentification : bootstrap à la connexion, purge à la
   // déconnexion (miroir clearSession web). Un changement de tenant

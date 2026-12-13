@@ -608,6 +608,19 @@ class AuthController extends StateNotifier<AuthState> {
   /// « Entrer dans l'établissement » — enrichit le JWT avec le tenant
   /// sélectionné (contextLocked) et renvoie l'année académique.
   Future<bool> selectTenant(String tenantId) async {
+    // ⭐ GARDE-FOU ANTI-PERTE (retour promoteur 2026-12-13) : tant que la
+    //    session appartient ENCORE à l'école courante, pousser ses écritures
+    //    hors ligne en attente (hook OfflineController). Après le
+    //    select-tenant, le JWT portera la NOUVELLE école : rejouer ces
+    //    écritures alors les écrirait dans la mauvaise école (le serveur
+    //    n'applique que le tenant du JWT) et la purge locale du changement
+    //    d'école les supprimerait définitivement. Best-effort : ne bloque
+    //    jamais le changement d'établissement.
+    try {
+      await _api.beforeIdentityChange?.call();
+    } catch (_) {
+      // Best-effort — le changement d'école continue quoi qu'il arrive.
+    }
     try {
       final Response<dynamic> res = await _api.dio.post<dynamic>(
         ApiConstants.selectTenant,
@@ -761,6 +774,17 @@ class AuthController extends StateNotifier<AuthState> {
   // Déconnexion
   // ─────────────────────────────────────────────────────────────────────────
   Future<void> logout() async {
+    // ⭐ ANTI-PERTE (retour promoteur 2026-12-13) : tant que la session est
+    //    encore valide, pousser les écritures hors ligne en attente de
+    //    l'école connectée (hook OfflineController). La déconnexion purge
+    //    ensuite la base locale (wipeAll) : sans ce flush, ces écritures
+    //    seraient DÉFINITIVEMENT perdues. Best-effort — ne bloque jamais la
+    //    déconnexion, même hors ligne.
+    try {
+      await _api.beforeIdentityChange?.call();
+    } catch (_) {
+      // Best-effort — la déconnexion continue quoi qu'il arrive.
+    }
     try {
       await _api.dio.post<dynamic>(ApiConstants.logout);
     } catch (_) {

@@ -97,6 +97,16 @@ class ApiClient {
   /// (mise à jour de la pastille de synchronisation — OfflineController).
   void Function()? onMutationQueued;
 
+  /// ⭐ ANTI-PERTE / GARDE-FOU CHANGEMENT D'ÉCOLE (retour promoteur
+  /// 2026-12-13) : hook exécuté AVANT que l'identité de la session change
+  /// (sélection d'une autre école — selectTenant — ou déconnexion). Injecté
+  /// par l'OfflineController : il pousse en best-effort les écritures
+  /// PENDING de l'école courante TANT QUE son JWT est encore porté par les
+  /// requêtes. Après le changement d'identité, le replay de ces événements
+  /// écrirait dans la mauvaise école (le serveur n'applique que le tenant
+  /// du JWT) et la purge locale du changement les supprimerait.
+  Future<void> Function()? beforeIdentityChange;
+
   Dio get dio => _dio;
 
   void dispose() {

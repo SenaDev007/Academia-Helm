@@ -93,15 +93,19 @@ const WINDOWS_EXE_URL = 'https://releases.academiahelm.com/desktop/nsis/x86_64/f
 const APK_URL = 'https://releases.academiahelm.com/mobile/files/academia-helm-1.0.0.apk';
 const FEDERIS_URL = 'https://academiafederis.academiahelm.com';
 
-// Stats du hero — compteurs animés (pattern Logeco), chiffres issus des
-// pages publiques existantes (/modules : 9 modules, 100+ fonctionnalités ;
-// pricing : Web + Desktop + Mobile ; mode offline-first natif).
-const heroStats = [
-  { value: 9, suffix: '', label: 'Modules métier intégrés' },
-  { value: 100, suffix: '+', label: 'Fonctionnalités prêtes à l\u2019emploi' },
-  { value: 3, suffix: '', label: 'Plateformes réunies — Web · Desktop · Mobile' },
-  { value: 100, suffix: '%', label: 'Opérations possibles hors connexion' },
-];
+// Stats du hero (section zéro) — DYNAMIQUES : élèves impactés, écoles
+// partenaires et années d'expérience sont comptés AUTOMATIQUEMENT dans la
+// base de données par le backend (GET /api/public/stats →
+// PublicPlatformStatsService) et récupérés par <HeroStatsRow /> au montage.
+// Aucun chiffre codé en dur ici — si l'API est momentanément indisponible,
+// on affiche un tiret jusqu'à la prochaine synchronisation. La 4ᵉ case
+// (100 % hors connexion) est une caractéristique produit fixe.
+interface PublicPlatformStats {
+  studentsImpacted: number | null;
+  schoolsCount: number | null;
+  yearsOfExperience: number | null;
+  computedAt?: string;
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SOUS-COMPOSANTS MOTION
@@ -356,24 +360,92 @@ function PlatformGlyph({
   );
 }
 
-/** Bande de statistiques du hero — 4 compteurs animés (pattern Logeco). */
-function HeroStatsRow({ dark = false }: { dark?: boolean }) {
+/**
+ * Bande de statistiques du hero (section zéro) — pattern Logeco.
+ *
+ * Trois compteurs DYNAMIQUES alimentés par la base de données
+ * (GET /api/public/stats) : élèves impactés, écoles partenaires, années
+ * d'expérience — le système détecte les nombres tout seul, ils évoluent donc
+ * à chaque nouvelle inscription — + la caractéristique produit fixe
+ * « 100 % hors connexion ».
+ *
+ * Résilience : squelette scintillant pendant le chargement, tiret si l'API
+ * est momentanément indisponible (jamais de faux chiffres).
+ */
+function HeroStatsRow() {
+  const [stats, setStats] = useState<PublicPlatformStats | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchPublicStats() {
+      try {
+        const res = await fetch('/api/public/stats');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data: PublicPlatformStats = await res.json();
+        // Réponse gracieuse du BFF (backend indisponible) = tous les chiffres
+        // à null → traiter comme un échec pour afficher les tirets plutôt
+        // qu'un squelette qui tournerait indéfiniment.
+        if (
+          data.studentsImpacted == null &&
+          data.schoolsCount == null &&
+          data.yearsOfExperience == null
+        ) {
+          throw new Error('Stats momentanément indisponibles');
+        }
+        if (!cancelled) setStats(data);
+      } catch {
+        // Backend en cold start ou DB endormie → tirets gracieux.
+        if (!cancelled) setFailed(true);
+      }
+    }
+    fetchPublicStats();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const statCells: { value: number | null; suffix: string; label: string }[] = [
+    { value: stats?.studentsImpacted ?? null, suffix: '', label: 'Élèves impactés' },
+    { value: stats?.schoolsCount ?? null, suffix: '', label: 'Écoles partenaires' },
+    { value: stats?.yearsOfExperience ?? null, suffix: '', label: 'Années d\u2019expérience' },
+    // Caractéristique produit — hors connexion natif (offline-first).
+    { value: 100, suffix: '%', label: 'Opérations possibles hors connexion' },
+  ];
+
   return (
     <motion.div
       variants={fadeUp}
       className="mt-12 grid grid-cols-2 lg:grid-cols-4 gap-px overflow-hidden rounded-3xl border bg-white/10 backdrop-blur-sm"
     >
-      {heroStats.map((stat) => (
+      {statCells.map((stat) => (
         <div
           key={stat.label}
           className="relative flex flex-col items-center gap-1.5 px-4 py-6 text-center bg-white/[0.06]"
         >
           <span className="absolute top-0 left-1/2 -translate-x-1/2 h-[2px] w-10 rounded-full bg-gradient-to-r from-[#f5b335] to-[#ffd166]" />
-          <StatCounter
-            value={stat.value}
-            suffix={stat.suffix}
-            className="text-3xl sm:text-4xl font-extrabold text-[#f5b335] tabular-nums tracking-tight"
-          />
+          {stat.value !== null ? (
+            <StatCounter
+              value={stat.value}
+              suffix={stat.suffix}
+              className="text-3xl sm:text-4xl font-extrabold text-[#f5b335] tabular-nums tracking-tight"
+            />
+          ) : failed ? (
+            <span
+              className="text-3xl sm:text-4xl font-extrabold text-[#f5b335]/60 tabular-nums tracking-tight"
+              aria-label="Statistique momentanément indisponible"
+            >
+              —
+            </span>
+          ) : (
+            // Squelette de chargement — même gabarit que le chiffre, pas de
+            // saut de mise en page quand la vraie valeur arrive.
+            <span
+              className="block h-9 sm:h-10 w-20 rounded-lg bg-white/10 animate-pulse"
+              role="status"
+              aria-label="Chargement de la statistique"
+            />
+          )}
           <span className="text-[11px] sm:text-xs font-medium text-blue-100/80 leading-snug max-w-[180px]">
             {stat.label}
           </span>
@@ -1373,7 +1445,9 @@ export default function PremiumLandingPage() {
                 ))}
               </motion.div>
 
-              {/* Compteurs animés — pattern Logeco, chiffres Helm vérifiables */}
+              {/* Compteurs animés — élèves impactés, écoles partenaires, années
+                  d'expérience détectés dans la base de données (dynamiques) +
+                  caractéristique produit 100 % hors connexion */}
               <HeroStatsRow />
             </motion.div>
 

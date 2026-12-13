@@ -12,8 +12,10 @@ import { PortalSessionService } from './services/portal-session.service';
 import { OrionInitService } from './services/orion-init.service';
 import { PortalAuthService } from './services/portal-auth.service';
 import { MapStatsService } from './services/map-stats.service';
+import { PublicPlatformStatsService } from './services/public-platform-stats.service';
 import { PublicPortalController } from './controllers/public-portal.controller';
 import { PublicPlatformReviewsController } from './controllers/public-platform-reviews.controller';
+import { PublicPlatformStatsController } from './controllers/public-platform-stats.controller';
 import { PlatformMarketingReviewService } from './services/platform-marketing-review.service';
 import { PortalController } from './controllers/portal.controller';
 import { PortalLogController } from './controllers/portal-log.controller';
@@ -45,11 +47,13 @@ import { CommunicationModule } from '../communication/communication.module';
     OrionInitService,
     PortalAuthService,
     MapStatsService,
+    PublicPlatformStatsService,
     PortalSwitchService,
   ],
   controllers: [
     PublicPlatformReviewsController,
     PublicPortalController,
+    PublicPlatformStatsController,
     PortalController,
     PortalAuthController,
     PortalLogController,

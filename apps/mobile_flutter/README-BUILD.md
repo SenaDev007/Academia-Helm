@@ -133,34 +133,32 @@ rejeté par Play Console. **La clé attendue est unique et non négociable :**
 | Build sans keystore (debug) | `39:9E:E6:…` | ❌ rejetée |
 | `upload-keystore.jks` retrouvé chez le promoteur (alias `upload`) | `62:2D:7C:D4:86:49:AB:83:DC:4B:9B:5A:85:A6:7C:B9:B2:A3:BA:F1` | ❌ clé d'un ancien projet mobile (`apps/mobile-app`/`helm_connect`), PAS la clé Play |
 
-> ⭐ **Mise à jour 2026-12-14** — le fichier `academia-helm-release.keystore`
-> a été **retrouvé et transmis** : structure PKCS12 **valide** (keytool).
-> Seul manque désormais **son mot de passe d'origine** — le mot de passe
-> transmis le 2026-12-13 (`mot-de-passe-keystore.txt`) ouvre l'ancien
-> `upload-keystore.jks`, PAS celui-ci (keytool : « keystore password was
-> incorrect »). Où le retrouver, par ordre de fiabilité :
-> 1. la conversation antérieure ayant livré `play-store/` :
->    re-télécharger `README-SIGNING.txt` + `keystore.properties` (le mot de
->    passe y est écrit) ;
-> 2. le dossier Capacitor local : `apps\mobile\android\keystore.properties`
->    (gitignoré, présent uniquement sur le PC qui a servi au développement) ;
-> 3. le gestionnaire de mots de passe utilisé à la génération de la clé.
+> ⭐ **RÉSOLUTION 2026-12-14 — MOT DE PASSE RETROUVÉ ET VALIDÉ (Route A active).**
+> Les fichiers d'origine ont été re-transmis par le promoteur :
+> `README-SIGNING.txt` + `keystore.properties` (le kit de génération du
+> 2026-10-25). Vérifié par keytool **silencieusement** (aucun secret affiché) :
+> - `keystore.properties` d'origine (champ `storePassword`) **OUVRE**
+>   `academia-helm-release.keystore` ✓ (alias `academiahelm`,
+>   `PrivateKeyEntry`, DN conforme) — le mot de passe était donc bien dans
+>   le kit livré à l'époque, pas dans `mot-de-passe-keystore.txt` (celui-ci
+>   ouvre l'ancien `upload-keystore.jks`, clé d'un autre projet) ;
+> - empreinte **SHA-1 = `91:52:30:0A:54:EA:E0:77:54:8E:EA:6A:2F:35:BC:58:
+>   04:30:00:77`** = **exactement** l'empreinte attendue par Play Console ✓ ;
+> - SHA-256 = `21:24:E3:6E:…` = empreinte documentée du README d'origine ✓
+>   (App Links / assetlinks.json inchangés).
 >
-> Kit complet mis à jour : livrable `download/route-a-kit/`
-> (`LISEZMOI-ROUTE-A.md` : vérification SHA-1, assemblage
-> `keystore.properties` + `.keystore`, build, téléversement).
-
-Deux voies :
-
-1. **Voie A** — remettre la main sur le mot de passe d'origine (sources
-   ci-dessus), créer `android/keystore.properties` + copier le `.keystore`
-   dans `android/app/` (§ Mise en place), vérifier le SHA-1 avec keytool,
-   rebuild + re-téléversement.
-2. **Voie B** — si le mot de passe est définitivement perdu :
-   Play Console → Configuration → Intégrité de l'app → **Demande de
-   réinitialisation de la clé d'importation** (~48 h de validation, aucun
-   impact utilisateurs) ; téléverser `upload-key-certificate.pem` du kit,
-   puis signer avec `upload-keystore.jks` + `keystore.properties` du kit.
+> **Procédure finale** (détail pas à pas dans le livrable
+> `download/route-a-kit/LISEZMOI-ROUTE-A.md`) :
+> 1. copier `keystore.properties` → `apps\mobile_flutter\android\`
+>    et `academia-helm-release.keystore` →
+>    `apps\mobile_flutter\android\app\` (les deux gitignorés) ;
+> 2. vérifier le SHA-1 avec keytool (commande dans le LISEZMOI) ;
+> 3. `flutter build appbundle --release` ;
+> 4. téléverser le `.aab` — Play Console doit afficher `91:52:30:0A:…`.
+>
+> Ne JAMAIS coller le mot de passe dans la conversation : il ne vit que
+> dans le `keystore.properties` local (gitignoré) et votre gestionnaire de
+> mots de passe.
 
 ⚠️ Un `.jks` nommé `upload-keystore.jks` à la racine d'un ancien projet n'est
 PAS la clé Play — toujours vérifier le SHA-1 avec keytool avant tout build.

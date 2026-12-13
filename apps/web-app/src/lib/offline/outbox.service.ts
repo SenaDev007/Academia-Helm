@@ -373,13 +373,20 @@ class OutboxService {
   /**
    * Nettoie les événements obsolètes :
    * - ACKNOWLEDGED (déjà synchronisés) → supprimés
+   * - SENT orphelins (sync interrompue avant confirmation) → supprimés
    * - FAILED avec retryCount >= maxRetries → supprimés
-   * - PENDING plus anciens que maxAgeMs → supprimés
-   * 
-   * @param tenantId - ID du tenant
-   * @param maxAgeMs - Âge maximum en ms pour les événements PENDING (défaut: 24h)
+   * - CONFLICT plus anciens que 48 h → supprimés
+   *
+   * ⭐ ANTI-PERTE (2026-12-13 — parité mobile, retour promoteur) : les
+   *    PENDING ne sont JAMAIS purgés, quel que soit leur âge. Avant : les
+   *    PENDING > 24 h étaient supprimés ici — une école coupée du réseau un
+   *    week-end entier (cas NORMAL d'adoption) perdait ses écritures de
+   *    samedi au moment de la sync de lundi, sans avertissement. Le replay
+   *    est idempotent (local_id côté backend) : garder un PENDING ne coûte
+   *    rien et ne crée jamais de doublon. La taille de la file reste bornée
+   *    car les ACKNOWLEDGED sont purgés à chaque cycle de sync.
    */
-  async clearStaleEvents(tenantId: string, maxAgeMs: number = 24 * 60 * 60 * 1000): Promise<number> {
+  async clearStaleEvents(tenantId: string): Promise<number> {
     const events = await localDb.query<OutboxEventLocal>('outbox_events');
     const now = Date.now();
     let cleaned = 0;
@@ -392,8 +399,7 @@ class OutboxService {
         event.status === 'ACKNOWLEDGED' ||
         event.status === 'SENT' || // Orphelins
         (event.status === 'FAILED' && event.retryCount >= event.maxRetries) ||
-        (event.status === 'PENDING' && age > maxAgeMs) ||
-        (event.status === 'CONFLICT' && age > maxAgeMs * 2); // Conflits : 48h
+        (event.status === 'CONFLICT' && age > 48 * 60 * 60 * 1000); // Conflits : 48h
 
       if (shouldRemove) {
         await localDb.execute('outbox_events', 'delete', event.id);

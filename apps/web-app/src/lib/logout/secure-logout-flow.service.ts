@@ -57,6 +57,24 @@ export async function executeSecureLogoutFlow(
       message: step2Message,
     });
 
+    // ⭐ ANTI-PERTE (2026-12-13) : tant que la session est encore valide,
+    //    pousser les écritures PENDING de la file outbox de l'école
+    //    connectée. La suite du logout purge le cache local (IndexedDB) :
+    //    sans ce flush, des écritures hors ligne encore en file seraient
+    //    DÉFINITIVEMENT perdues à la purge. Best-effort : en cas d'échec
+    //    réseau ou d'erreur, le logout continue normalement.
+    try {
+      const { getTenantIdForOffline } = await import('@/lib/offline/store-names');
+      const { pushOutbox } = await import('@/lib/offline/sync-engine.service');
+      const { networkDetectionService } = await import('@/lib/offline/network-detection.service');
+      const flushTenantId = getTenantIdForOffline();
+      if (flushTenantId && networkDetectionService.isConnected()) {
+        await pushOutbox(flushTenantId);
+      }
+    } catch (flushError) {
+      console.warn('[Logout] Flush outbox pré-logout échoué (non bloquant):', flushError);
+    }
+
     try {
       // Invalider le JWT / session token côté serveur
       await apiLogout();

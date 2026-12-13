@@ -155,6 +155,11 @@ class OfflineController extends StateNotifier<OfflineState> {
     try {
       await _outbox!.requeueTransientlyFailedEvents(tenantId);
       final SyncResult push = await _engine!.pushOutbox(tenantId);
+      // Hygiène (miroir web clearStaleEvents appelé APRÈS le push) :
+      // purge des ACKNOWLEDGED / SENT orphelins / FAILED épuisés / CONFLICT
+      // > 48 h. Les PENDING ne sont JAMAIS purgés (école coupée > 24 h =
+      // cas normal — voir outbox_service.clearStaleEvents).
+      await _outbox!.clearStaleEvents(tenantId);
       final int pending = await _outbox!.pendingCount(tenantId);
       DateTime? lastSync = state.lastSyncAt;
 
@@ -172,6 +177,10 @@ class OfflineController extends StateNotifier<OfflineState> {
         'conflictCount': await _outbox!.conflictCount(tenantId),
         'bootstrapDone': true,
       });
+
+      // Hygiène : prune des copies GET de plus de 7 jours (le web laisse le
+      // Service Worker évincer — ici un prune léger borne la base).
+      await LocalDb().pruneResponseCache();
 
       state = state.copyWith(
         syncing: false,

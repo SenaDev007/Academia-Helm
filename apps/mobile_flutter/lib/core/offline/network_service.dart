@@ -21,6 +21,13 @@ enum NetworkStatus { online, offline, checking }
 class NetworkService {
   NetworkService();
 
+  /// ⭐ Dernier statut connu, lisible PARTOUT sans Riverpod ni stream
+  ///    (ApiClient : court-circuit offline instantané — lectures servies
+  ///    du cache et écritures mises en file SANS attendre un timeout de
+  ///    30 s, miroir offlineFetch/offlineMutation web qui testent
+  ///    `networkDetectionService.isConnected()` avant tout appel réseau).
+  static NetworkStatus lastKnownStatus = NetworkStatus.checking;
+
   final Connectivity _connectivity = Connectivity();
   final StreamController<NetworkStatus> _controller =
       StreamController<NetworkStatus>.broadcast();
@@ -115,6 +122,7 @@ class NetworkService {
   void _setStatus(NetworkStatus next) {
     if (next == _status) return;
     _status = next;
+    NetworkService.lastKnownStatus = next;
     if (!_controller.isClosed) _controller.add(next);
   }
 }

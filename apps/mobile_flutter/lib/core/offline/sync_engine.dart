@@ -6,12 +6,19 @@ import 'package:dio/dio.dart';
 import '../api/api_exception.dart' show QueuedOfflineException;
 import '../storage/session_store.dart';
 import 'local_db.dart';
+import 'offline_url.dart';
 import 'outbox_service.dart';
 
 // Compat : l'exception « écriture mise en file hors ligne » vit désormais
 // dans api_exception.dart (pour être interceptée par tous les écrans) —
 // ré-exportée ici pour tout import historique.
 export '../api/api_exception.dart' show QueuedOfflineException;
+
+// Compat : helpers « tables → stores » déplacés dans offline_url.dart
+// (partagés avec l'ApiClient pour le write-through / la fusion V18) —
+// ré-exportés pour tout import historique.
+export 'offline_url.dart'
+    show kEssentialBootstrapTables, tableForEntityType, storeForTable;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SYNC ENGINE — miroir Flutter de `sync-engine.service.ts` (web).
@@ -62,79 +69,9 @@ class SyncResult {
       pulledByTable.values.fold<int>(0, (int a, int b) => a + b);
 }
 
-/// Tables essentielles du bootstrap initial — même whitelist que le web
-/// (`ESSENTIAL_BOOTSTRAP_TABLES`) : dashboard pilotage, finances, pédagogie,
-/// RH, élèves/parents, communication, paramètres, modules complémentaires.
-const List<String> kEssentialBootstrapTables = <String>[
-  // Dashboard pilotage
-  'students', 'student_enrollments', 'classes', 'academic_classes',
-  'school_levels', 'academic_years',
-  // Finances
-  'student_accounts', 'finance_transactions', 'fee_structures',
-  'fee_overrides', 'fee_regimes', 'payments', 'invoices',
-  // Pédagogie
-  'subjects', 'attendance_records', 'class_subjects',
-  'teacher_class_assignments', 'exam_scores', 'exams', 'evaluations',
-  'grades', 'bulletins',
-  // RH
-  'staff', 'teachers', 'contracts',
-  // Élèves : parents / tuteurs
-  'guardians',
-  // Communication
-  'announcements', 'messages',
-  // Paramètres
-  'school_settings', 'settings_bilingual', 'settings_communication',
-  'tenant_features', 'offline_sync_settings',
-  // Academia Shop
-  'shop_products', 'shop_categories', 'shop_sales', 'shop_orders',
-  // Helm Connect / communauté
-  'community_channels', 'community_messages', 'community_members',
-];
-
-/// Table pour chaque type d'entité — miroir `ENTITY_TO_TABLE` du web
-/// (fallback : entityType.toLowerCase() + 's').
-String tableForEntityType(String entityType) {
-  const Map<String, String> map = <String, String>{
-    SyncEntityType.student: 'students',
-    SyncEntityType.studentEnrollment: 'student_enrollments',
-    SyncEntityType.guardian: 'guardians',
-    SyncEntityType.klass: 'classes',
-    SyncEntityType.financeTransaction: 'finance_transactions',
-    SyncEntityType.studentAccount: 'student_accounts',
-    SyncEntityType.feeStructure: 'fee_structures',
-    SyncEntityType.feeOverride: 'fee_overrides',
-    SyncEntityType.payment: 'payments',
-    SyncEntityType.expense: 'expenses',
-    SyncEntityType.examScore: 'exam_scores',
-    SyncEntityType.evaluation: 'evaluations',
-    SyncEntityType.grade: 'grades',
-    SyncEntityType.bulletin: 'bulletins',
-    SyncEntityType.attendanceRecord: 'attendance_records',
-    SyncEntityType.disciplineSanction: 'discipline_sanctions',
-    SyncEntityType.staff: 'staff',
-    SyncEntityType.payrollItem: 'payroll_items',
-    SyncEntityType.leave: 'leaves',
-    SyncEntityType.announcement: 'announcements',
-    SyncEntityType.message: 'messages',
-    SyncEntityType.document: 'documents',
-  };
-  return map[entityType] ?? '${entityType.toLowerCase()}s';
-}
-
-/// Normalise un nom d'entité/table retourné par le backend vers un nom de
-/// store SQLite stable — miroir `normalizeToIdbStoreName` / store-names.ts :
-/// lowercase, sans séparateurs, singulier (pas de « s » final sauf si le
-/// nom singulier finit par « s »).
-String storeForTable(String type) {
-  String t = type.trim().toLowerCase().replaceAll('_', '').replaceAll('-', '');
-  // Singuliarisation simple (students → student, class_diaries → classdiary).
-  if (t.length > 3 && t.endsWith('ies')) {
-    t = '${t.substring(0, t.length - 3)}y';
-  } else if (t.length > 1 && t.endsWith('s') && !t.endsWith('ss')) {
-    t = t.substring(0, t.length - 1);
-  }
-  return t;
-}
+/// Tables essentielles du bootstrap initial et helpers table ↔ store :
+/// déplacés dans offline_url.dart (partagés avec l'ApiClient) — voir
+/// kEssentialBootstrapTables / tableForEntityType / storeForTable.
 
 /// Réponse de mutation mise en file hors ligne — voir `QueuedOfflineException`
 /// dans `api_exception.dart` (ré-exportée ci-dessus).
@@ -193,7 +130,16 @@ class SyncEngine {
       switch (outcome.kind) {
         case _ReplayKind.ok:
           await _outbox.markAsSynced(event.id);
-          await _db.invalidateResponseFamily(request['url'] as String);
+          // ⭐ RÉCONCILIATION WRITE-THROUGH (miroir web sync-engine : « Clear
+          //    the _isDirty flag on the synced entity ») — la copie locale
+          //    (création sous ID local / modification / suppression) tombe
+          //    dès que le serveur confirme ; la vérité arrive ensuite via le
+          //    pull et le refetch (cache GET invalidé).
+          await _reconcileWriteThrough(event, outcome.serverData);
+          // Cache GET de la FAMILLE invalidé (chemin sans segments UUID/
+          // action — la liste de la ressource est aussi refraîchie).
+          await _db.invalidateResponseFamily(
+              responseFamilyPath(request['url'] as String));
           pushed++;
         case _ReplayKind.conflict:
           await _outbox.markAsConflict(event.id, outcome.message);
@@ -282,6 +228,46 @@ class SyncEngine {
     }
   }
 
+  /// Réconciliation d'une écriture write-through après replay réussi
+  /// (miroir web sync-engine.service : « Écrire la réponse serveur dans le
+  /// store local + clearer _isDirty ») :
+  ///  • CREATE : si le serveur a renvoyé l'entité avec un ID ≠ ID local,
+  ///    la copie locale (ID local) est supprimée — le pull amènera la
+  ///    vérité serveur ; si le serveur a confirmé le même ID → _isDirty=0 ;
+  ///  • UPDATE : _isDirty=0 (l'entité locale est maintenant confirmée) ;
+  ///  • DELETE : la copie locale (masquée deleted=1) est purgée.
+  Future<void> _reconcileWriteThrough(OutboxEvent event, Map<String, dynamic>? serverData) async {
+    try {
+      final Map<String, dynamic>? meta = event.metadata == null
+          ? null
+          : (jsonDecode(event.metadata!) is Map<String, dynamic>
+              ? jsonDecode(event.metadata!) as Map<String, dynamic>
+              : null);
+      final dynamic wt = meta?['writeThrough'];
+      if (wt is! Map<String, dynamic>) return;
+      final String? store = wt['store']?.toString();
+      final String? localId = wt['localId']?.toString();
+      final String op = (wt['operation'] ?? event.operation).toString();
+      if (store == null || store.isEmpty || localId == null || localId.isEmpty) return;
+
+      final String? serverId = serverData?['id']?.toString();
+      switch (op) {
+        case 'DELETE':
+          await _db.deleteRecord(store, localId);
+        case 'CREATE':
+          if (serverId != null && serverId.isNotEmpty && serverId != localId) {
+            await _db.deleteRecord(store, localId);
+          } else {
+            await _db.markRecordSynced(store, localId);
+          }
+        default: // UPDATE
+          await _db.markRecordSynced(store, localId);
+      }
+    } catch (_) {
+      // Réconciliation non bloquante : le pull corrigera le reste.
+    }
+  }
+
   // ─────────────────────────────────────────────────────────────────────────
   // PULL
   // ─────────────────────────────────────────────────────────────────────────
@@ -366,7 +352,14 @@ class SyncEngine {
   }
 
   // ─────────────────────────────────────────────────────────────────────────
-  // Replay HTTP exact d'une mutation queued (miroir replayOfflineRequest)
+  // Replay HTTP exact d'une mutation queued (miroir replayOfflineRequest web)
+  //
+  // ⭐ CORRECTIF OFFLINE-FIRST : le body stocké dans metadata est une CHAÎNE
+  //    JSON — re-décodé en objet avant l'envoi, sinon Dio partait avec un
+  //    corps brut SANS Content-Type application/json → le body-parser NestJS
+  //    ignorait la charge → 400 validation → écriture marquée FAILED pour
+  //    toujours (perte de données au replay). Miroir web : le replay fetch
+  //    pose explicitement `Content-Type: application/json`.
   // ─────────────────────────────────────────────────────────────────────────
   Future<_ReplayOutcome> _replayRequest(
     Map<String, dynamic> request,
@@ -374,15 +367,27 @@ class SyncEngine {
   ) async {
     final String url = request['url'] as String;
     final String method = (request['method'] as String).toUpperCase();
-    final dynamic body = request['body'];
+    dynamic body = request['body'];
+
+    final Map<String, String> headers = <String, String>{};
+    if (body is String && body.trim().isNotEmpty) {
+      try {
+        final dynamic decoded = jsonDecode(body);
+        body = decoded;
+      } catch (_) {
+        // Corps non-JSON (form encodé…) → envoyé tel quel, header explicite.
+        headers['Content-Type'] = 'application/x-www-form-urlencoded';
+      }
+    }
 
     // L'URL mise en file est le chemin Dio d'origine (relatif au baseUrl,
-    // ex. `/students`) — on rejoue exactement la même requête : l'endpoint
-    // réel applique sa validation DTO et ses effets de bord.
+    // ex. `/students` éventuellement avec sa query) — on rejoue exactement
+    // la même requête : l'endpoint réel applique sa validation DTO et ses
+    // effets de bord.
     try {
       final Response<dynamic> res = await _dio.request<dynamic>(
         url,
-        options: Options(method: method),
+        options: Options(method: method, headers: headers),
         data: body,
       );
       // 2xx → succès (intercepteur 401 déjà géré par l'ApiClient).

@@ -1,26 +1,43 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:dio/dio.dart';
 
 import '../api/api_exception.dart';
 import '../constants/api_constants.dart';
 import '../offline/local_db.dart';
+import '../offline/network_service.dart';
+import '../offline/offline_url.dart';
 import '../offline/outbox_service.dart';
 import '../storage/session_store.dart';
+
+/// Message affiché à l'utilisateur quand une écriture est mise en file hors
+/// ligne (miroir web : réponse { success:true, offline:true } → l'action est
+/// un SUCCÈS local, pas une erreur ; elle partira au retour du réseau).
+const String kQueuedWriteMessage =
+    'Action enregistrée hors ligne — elle sera synchronisée automatiquement '
+    'dès le retour de la connexion.';
 
 /// Client HTTP central — équivalent de l'intercepteur axios de la web-app :
 ///  • en-tête `Authorization: Bearer <accessToken>` sur chaque requête ;
 ///  • en-tête `X-AH-Native-App: 1` → refresh token valable 90 jours ;
 ///  • `X-Tenant-ID` informatif (la source de vérité reste le JWT) ;
 ///  • sur 401 : refresh en single-flight puis relance de la requête ;
-///  • ⭐ OFFLINE-FIRST (miroir offline-fetch.ts + outbox.service.ts web) :
-///      – GET  : chaque réponse JSON est mise en cache (SQLite response_cache)
-///        et resservie automatiquement si le réseau tombe (données en cache) ;
-///      – écritures (POST/PUT/PATCH/DELETE) : si le serveur est injoignable,
-///        la requête est mise en file OUTBOX (replay HTTP exact à la
-///        reconnexion, géré par le SyncEngine) et l'écran reçoit une
-///        QueuedOfflineException avec un message clair ;
-///      – une mutation réussie invalide le cache GET de la ressource ;
+///  • ⭐ OFFLINE-FIRST (miroir offline-fetch.ts + outbox.service.ts +
+///    offline-business.service.ts web, V17/V18) :
+///      – HORS LIGNE : court-circuit INSTANTANÉ (aucune attente de timeout) —
+///        GET servi du cache local (response_cache, y compris PÉRIMÉ — le web
+///        sert la copie périmée « mieux que rien ») ; écriture mise en file
+///        OUTBOX + copie locale _isDirty (write-through) → visible
+///        immédiatement dans les listes, replay exact à la reconnexion ;
+///      – EN LIGNE : chaque réponse GET est mise en cache (staleTime 5 min,
+///        miroir QueryClient web) ; les écritures locales en attente (_isDirty)
+///        fusionnent dans les réponses de liste (data / items / liste brute)
+///        — V18 write-through — et les _deleted en sont retirées ;
+///      – une mutation réussie (en ligne OU au replay) invalide le cache GET
+///        de la FAMILLE d'URL (chemin amputé de ses segments UUID/action) ;
+///      – une écriture hors ligne reçoit une QueuedOfflineException — message
+///        positif « enregistrée hors ligne » — et NON une erreur réseau ;
 ///      – une panne réseau pendant le refresh ne déconnecte PLUS la session.
 class ApiClient {
   /// ⭐ Année scolaire + niveau scolaire résolus au niveau GLOBAL — injectés
@@ -111,10 +128,62 @@ class ApiClient {
       options.headers['x-school-level-id'] = levelId;
     }
 
+    // ⭐ COURT-CIRCUIT HORS LIGNE (miroir offlineFetch / offlineMutation web
+    //    qui testent networkDetectionService.isConnected() AVANT tout appel) :
+    //    quand le ping serveur sait le réseau coupé, ne pas brûler un timeout
+    //    de 30 s par requête — servir le cache (GET) ou créer la requête
+    //    offline (écriture) immédiatement.
+    final String method = options.method.toUpperCase();
+    final bool offlineNow =
+        NetworkService.lastKnownStatus == NetworkStatus.offline;
+    if (offlineNow && !_isAuthPath(options.path)) {
+      if (method == 'GET' && options.responseType == ResponseType.json) {
+        try {
+          // Cache servi y compris PÉRIMÉ (miroir readResponseCache web :
+          // « on la sert quand même hors ligne — mieux que rien »). Le merge
+          // des écritures locales s'applique aussi (V18).
+          final Map<String, dynamic>? cached =
+              await _localDb.getResponse(_cacheKey(options), allowStale: true);
+          if (cached != null) {
+            final dynamic merged =
+                await _mergePendingForUrl(options.uri, cached['body']);
+            return handler.resolve(Response<dynamic>(
+              requestOptions: options,
+              data: merged,
+              statusCode: (cached['status'] as int?) ?? 200,
+            ));
+          }
+        } catch (_) {
+          // Le cache ne doit JAMAIS bloquer le flux offline.
+        }
+        // Aucune copie locale → erreur réseau IMMÉDIATE (cascade stores
+        // entités tentée dans _onError — jamais d'attente réseau).
+        return handler.reject(DioException(
+          requestOptions: options,
+          type: DioExceptionType.connectionError,
+          error: 'offline',
+        ));
+      }
+      final bool isMutationNow = method == 'POST' ||
+          method == 'PUT' ||
+          method == 'PATCH' ||
+          method == 'DELETE';
+      if (isMutationNow &&
+          options.extra['noOutbox'] != true &&
+          !(options.data is FormData)) {
+        // Écriture hors ligne → _onError la met en file (même chemin qu'une
+        // panne réseau réelle) — rejet immédiat, zéro attente.
+        return handler.reject(DioException(
+          requestOptions: options,
+          type: DioExceptionType.connectionError,
+          error: 'offline',
+        ));
+      }
+    }
+
     // ⭐ CACHE-FIRST GET (miroir staleTime 5 min du web) — re-navigation
     //    sur une ressource fraîche = rendu INSTANTANÉ, plus d'attente
     //    réseau visible quand on revient sur un onglet déjà visité.
-    final String method = options.method.toUpperCase();
     if (!ApiClient.bypassCache &&
         method == 'GET' &&
         !_isAuthPath(options.path) &&
@@ -123,9 +192,11 @@ class ApiClient {
         final Map<String, dynamic>? cached =
             await _localDb.getResponse(_cacheKey(options));
         if (cached != null) {
+          final dynamic merged =
+              await _mergePendingForUrl(options.uri, cached['body']);
           return handler.resolve(Response<dynamic>(
             requestOptions: options,
-            data: cached['body'],
+            data: merged,
             statusCode: (cached['status'] as int?) ?? 200,
           ));
         }
@@ -162,9 +233,12 @@ class ApiClient {
       final bool isMutation =
           method == 'POST' || method == 'PUT' || method == 'PATCH' || method == 'DELETE';
       if (isMutation) {
-        // La ressource vient de changer → cache GET de la famille périmé
-        // (miroir invalidateResponseCacheFamily web).
-        await _localDb.invalidateResponseFamily(_cacheKey(opts));
+        // La ressource vient de changer → cache GET de la FAMILLE périmé
+        // (miroir invalidateResponseCacheFamily web V18 : chemin amputé des
+        // segments UUID/verbes d'action — la LISTE de la ressource est aussi
+        // invalidée, sinon elle resservait l'ancienne copie ≤ 5 min).
+        await _localDb
+            .invalidateResponseFamily(responseFamilyPath(_cacheKey(opts)));
       } else if (method == 'GET' &&
           !_isAuthPath(opts.path) &&
           opts.responseType == ResponseType.json &&
@@ -174,6 +248,15 @@ class ApiClient {
         //    null → la requête repart sur le réseau (fraîcheur garantie).
         await _localDb.putResponse(_cacheKey(opts), 200, response.data,
             ttlSeconds: ApiClient.kGetCacheTtlSeconds);
+      }
+      // ⭐ V18 WRITE-THROUGH — les écritures locales en attente (_isDirty)
+      //    fusionnent dans la réponse de liste AVANT qu'elle atteigne
+      //    l'écran (la mutation hors ligne n'est pas encore sur le serveur,
+      //    mais l'utilisateur doit la voir dans la liste).
+      if (method == 'GET' &&
+          !_isAuthPath(opts.path) &&
+          opts.responseType == ResponseType.json) {
+        response.data = await _mergePendingForUrl(opts.uri, response.data);
       }
     } catch (_) {
       // Le cache ne doit JAMAIS bloquer la réponse réseau.
@@ -220,20 +303,34 @@ class ApiClient {
 
     // 1) PANNE RÉSEAU (le serveur n'a pas répondu).
     if (isNetworkError && noResponse) {
-      // a. Lecture : servir le cache local (miroir offline-fetch web).
+      // a. Lecture : cascade locale (miroir offline-fetch web V17 —
+      //    spec §2.3 : 1. response_cache URL exacte Y COMPRIS PÉRIMÉE →
+      //    2. stores entités du data_cache → 3. rien : erreur d'origine).
       if (method == 'GET' && !_isAuthPath(opts.path)) {
         try {
           final Map<String, dynamic>? cached =
-              await _localDb.getResponse(_cacheKey(opts));
+              await _localDb.getResponse(_cacheKey(opts), allowStale: true);
           if (cached != null) {
-            final Response<dynamic> cachedResponse = Response<dynamic>(
+            final dynamic merged =
+                await _mergePendingForUrl(opts.uri, cached['body']);
+            return handler.resolve(Response<dynamic>(
               requestOptions: opts,
-              data: cached['body'],
+              data: merged,
               statusCode: 200,
-            );
-            return handler.resolve(cachedResponse);
+            ));
           }
-        } catch (_) {/* pas de cache → erreur réseau classique */}
+          // Cascade stores entités : le pull (bootstrap / sync) a posé les
+          // enregistrements bruts dans data_cache — servis si aucune copie
+          // response_cache n'existe (URL jamais visitée en ligne).
+          final List<Map<String, dynamic>>? cascade = await _entityCascade(opts.uri);
+          if (cascade != null && cascade.isNotEmpty) {
+            return handler.resolve(Response<dynamic>(
+              requestOptions: opts,
+              data: cascade,
+              statusCode: 200,
+            ));
+          }
+        } catch (_) {/* pas de copie locale → erreur réseau classique */}
       }
 
       // b. Écriture : mise en file OUTBOX (replay HTTP exact à la
@@ -241,15 +338,27 @@ class ApiClient {
       //    marquées `extra: {'noOutbox': true}` (ex. parse/fill EduMaster :
       //    payloads volumineux + corrections de base → un replay différée
       //    n'aurait aucun sens et risquerait de doubler les corrections).
+      //    ⭐ PARITÉ WEB : l'écran reçoit une QueuedOfflineException —
+      //    message POSITIF « enregistrée hors ligne » (le web renvoie
+      //    {success:true, offline:true}) — l'action est un succès local,
+      //    pas une erreur.
+      bool queued = false;
       if (isMutation &&
           opts.extra['noOutbox'] != true &&
           !_isAuthPath(opts.path) &&
           !(opts.data is FormData)) {
         try {
-          await _queueMutation(opts);
+          queued = await _queueMutation(opts);
         } catch (_) {
           // La file ne doit jamais masquer l'erreur réseau d'origine.
         }
+      }
+      if (queued) {
+        return handler.next(DioException(
+          requestOptions: opts,
+          type: err.type,
+          error: QueuedOfflineException(kQueuedWriteMessage),
+        ));
       }
       return handler.next(err);
     }
@@ -304,12 +413,24 @@ class ApiClient {
   }
 
   /// Mise en file d'une écriture échouée pour cause de réseau (miroir
-  /// outbox.service.ts web) : replay HTTP exact via metadata.request.
-  Future<void> _queueMutation(RequestOptions opts) async {
+  /// outbox.service.ts + offline-business.service.ts web) :
+  ///  1. WRITE-THROUGH : copie locale de l'entité dans data_cache avec
+  ///     _isDirty=true → la création/modification/suppression hors ligne est
+  ///     VISIBLE immédiatement dans les listes (mergePendingEntities V18) ;
+  ///  2. événement OUTBOX avec metadata.request (url COMPLÈTE avec query,
+  ///     body JSON) pour un replay HTTP EXACT + metadata.writeThrough pour la
+  ///     réconciliation locale après confirmation serveur.
+  /// Retourne true si un événement a été créé (déclenche le message
+  /// QueuedOfflineException côté écran).
+  Future<bool> _queueMutation(RequestOptions opts) async {
     final String method = opts.method.toUpperCase();
-    final String url = opts.path;
-    final dynamic data = opts.data;
-    final String bodyJson = _encodeBody(data);
+    final Uri uri = opts.uri;
+    // ⭐ URL RELATIVE COMPLÈTE (chemin + query) — le replay Dio la résout
+    //    contre baseUrl : requête identique à l'originale (filtres,
+    //    pagination préservés — miroir web metadata.request.url).
+    final String url =
+        uri.query.isEmpty ? opts.path : '${opts.path}?${uri.query}';
+    final String bodyJson = _encodeBody(opts.data);
 
     // Dédoublonnage : une écriture identique déjà en file n'est pas dupliquée
     // (l'utilisateur qui réessaie hors ligne ne crée pas deux enregistrements).
@@ -317,20 +438,81 @@ class ApiClient {
         await _outbox.findIdenticalPending(url: url, method: method, payloadJson: bodyJson);
     if (existingId != null) {
       onMutationQueued?.call();
-      return;
+      return false;
     }
 
     final String? tenantId = await _currentTenantId();
-    final String entityId = _entityIdFromPath(url);
+    final String operation = method == 'POST'
+        ? 'CREATE'
+        : method == 'DELETE'
+            ? 'DELETE'
+            : 'UPDATE';
+
+    // ── WRITE-THROUGH local (miroir createEntityOffline / updateEntityOffline
+    //    / deleteEntityOffline web) — uniquement sur un store d'entité connu.
+    String? writeThroughStore;
+    String? localId;
+    final String family = responseFamilyPath(_cacheKey(opts));
+    final String? store = storeForFamilyPath(family);
+    if (store != null && tenantId != null && tenantId.isNotEmpty) {
+      try {
+        final String? pathRecordId = recordIdFromPath(opts.path);
+        if (operation == 'DELETE') {
+          // Suppression locale d'abord : masquée des listes servies.
+          if (pathRecordId != null) {
+            await _localDb.markRecordDeleted(store, pathRecordId);
+            writeThroughStore = store;
+            localId = pathRecordId;
+          }
+        } else {
+          final dynamic decoded = bodyJson.isEmpty ? null : jsonDecode(bodyJson);
+          if (decoded is Map<String, dynamic>) {
+            final Map<String, dynamic> entity = Map<String, dynamic>.from(decoded);
+            if (operation == 'CREATE') {
+              // ID local généré si le serveur affecte les ids (miroir web
+              // generateUUID) — remplacé par la vérité serveur au pull.
+              localId = entity['id']?.toString() ?? _generateLocalId();
+              if (entity['id'] == null) entity['id'] = localId;
+            } else {
+              localId = pathRecordId;
+            }
+            if (localId != null && localId.isNotEmpty) {
+              // Miroir V18 web (updateEntityOffline : « base = entity ??
+              // {id, ...updates} ») — un PUT/PATCH ne porte que les champs
+              // modifiés : fusion avec la copie locale existante pour que la
+              // liste affiche l'entité COMPLÈTE (champs non modifiés inclus).
+              Map<String, dynamic> payload = entity;
+              if (operation != 'CREATE') {
+                final Map<String, dynamic>? existing =
+                    await _localDb.getRecord(store, localId);
+                if (existing != null) {
+                  payload = <String, dynamic>{
+                    for (final MapEntry<String, dynamic> e in existing.entries)
+                      if (!e.key.startsWith('_')) e.key: e.value,
+                    ...entity,
+                  };
+                }
+              }
+              // Miroir V18 web : si l'entité n'est pas encore dans le store
+              // (liste jamais cachée), on CRÉE l'enregistrement local à partir
+              // du corps — l'écriture n'est jamais perdue.
+              await _localDb.putDirtyRecord(store, tenantId, localId, payload);
+              writeThroughStore = store;
+            }
+          }
+        }
+      } catch (_) {
+        // Write-through non bloquant : la file outbox reste la vérité.
+        writeThroughStore = null;
+        localId = null;
+      }
+    }
+
     await _outbox.createEvent(
       tenantId: tenantId ?? '',
-      operation: method == 'POST'
-          ? 'CREATE'
-          : method == 'DELETE'
-              ? 'DELETE'
-              : 'UPDATE',
+      operation: operation,
       entityType: SyncEntityType.generic,
-      entityId: entityId,
+      entityId: localId ?? recordIdFromPath(opts.path) ?? 'batch',
       payload: <String, dynamic>{'body': bodyJson},
       metadata: <String, dynamic>{
         'request': <String, dynamic>{
@@ -338,9 +520,127 @@ class ApiClient {
           'method': method,
           'body': bodyJson,
         },
+        if (writeThroughStore != null && localId != null)
+          'writeThrough': <String, dynamic>{
+            'store': writeThroughStore,
+            'localId': localId,
+            'operation': operation,
+          },
       },
     );
     onMutationQueued?.call();
+    return true;
+  }
+
+  /// ID local UUID v4 (miroir generateUUID web) pour les créations hors ligne
+  /// dont le serveur affecte l'id final.
+  String _generateLocalId() {
+    final Random rnd = Random.secure();
+    const String hex = '0123456789abcdef';
+    final List<String> c = <String>[
+      for (int i = 0; i < 32; i++) hex[rnd.nextInt(16)],
+    ];
+    return '${c.sublist(0, 8).join()}-'
+        '${c.sublist(8, 12).join()}-'
+        '4${c.sublist(13, 16).join()}-'
+        '8${c.sublist(17, 20).join()}-'
+        '${c.sublist(20, 32).join()}';
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // V18 WRITE-THROUGH — fusion des entités locales en attente (miroir
+  // mergePendingEntities web) : les _isDirty du store correspondant à la
+  // famille d'URL remplacent / complètent la liste servie ; les _deleted en
+  // sont retirées. Recalage approximatif de `total` pour les réponses paginées.
+  // ─────────────────────────────────────────────────────────────────────────
+  Future<dynamic> _mergePendingForUrl(Uri uri, dynamic data) async {
+    try {
+      if (data == null) return data;
+      final String family = responseFamilyPath(uri.toString());
+      final String? store = storeForFamilyPath(family);
+      if (store == null) return data;
+      final String? tenantId = await _currentTenantId();
+      if (tenantId == null || tenantId.isEmpty) return data;
+
+      final List<Map<String, dynamic>> entities =
+          await _localDb.queryRecordsForTenant(store, tenantId, includeDeleted: true);
+      if (entities.isEmpty) return data;
+
+      // Localiser le tableau cible (réponse liste directe OU paginée).
+      List<dynamic> arr;
+      String? containerKey;
+      if (data is List<dynamic>) {
+        arr = data;
+      } else if (data is Map<String, dynamic> && data['data'] is List<dynamic>) {
+        arr = data['data'] as List<dynamic>;
+        containerKey = 'data';
+      } else if (data is Map<String, dynamic> && data['items'] is List<dynamic>) {
+        arr = data['items'] as List<dynamic>;
+        containerKey = 'items';
+      } else {
+        return data; // détail / stats / réponse non-liste : rien à fusionner
+      }
+
+      final Set<String> deletedIds = <String>{
+        for (final Map<String, dynamic> e in entities)
+          if (e['_deleted'] == true && e['id'] != null) e['id'].toString(),
+      };
+      final List<Map<String, dynamic>> dirty = <Map<String, dynamic>>[
+        for (final Map<String, dynamic> e in entities)
+          if (e['_isDirty'] == true && e['_deleted'] != true && e['id'] != null) e,
+      ];
+      if (deletedIds.isEmpty && dirty.isEmpty) return data;
+
+      final List<dynamic> merged = List<dynamic>.from(arr)
+        ..removeWhere((dynamic item) =>
+            item is Map && item['id'] != null && deletedIds.contains(item['id'].toString()));
+      for (final Map<String, dynamic> dirtyEntity in dirty) {
+        // Copie publique (sans les champs internes _) — miroir web.
+        final Map<String, dynamic> publicCopy = <String, dynamic>{
+          for (final MapEntry<String, dynamic> e in dirtyEntity.entries)
+            if (!e.key.startsWith('_')) e.key: e.value,
+        };
+        final String id = dirtyEntity['id'].toString();
+        final int idx = merged.indexWhere((dynamic item) =>
+            item is Map && item['id'] != null && item['id'].toString() == id);
+        if (idx >= 0) {
+          merged[idx] = publicCopy; // modification → version locale prioritaire
+        } else {
+          merged.add(publicCopy); // création → visible immédiatement
+        }
+      }
+
+      if (containerKey != null) {
+        final Map<String, dynamic> out = Map<String, dynamic>.from(data);
+        out[containerKey] = merged;
+        if (out['total'] is num) {
+          out['total'] = (out['total'] as num).toInt() + merged.length - arr.length;
+        }
+        return out;
+      }
+      return merged;
+    } catch (_) {
+      return data; // fusion jamais bloquante
+    }
+  }
+
+  /// Cascade stores entités (miroir readLocalData web, étape 3) : aucune
+  /// copie response_cache pour cette URL → sert les enregistrements bruts du
+  /// data_cache posés par le bootstrap / le pull. Null si la famille ne
+  /// correspond à aucun store connu (→ erreur d'origine propagée).
+  Future<List<Map<String, dynamic>>?> _entityCascade(Uri uri) async {
+    try {
+      final String family = responseFamilyPath(uri.toString());
+      final String? store = storeForFamilyPath(family);
+      if (store == null) return null;
+      final String? tenantId = await _currentTenantId();
+      if (tenantId == null || tenantId.isEmpty) return null;
+      final List<Map<String, dynamic>> records =
+          await _localDb.queryRecordsForTenant(store, tenantId);
+      return records;
+    } catch (_) {
+      return null;
+    }
   }
 
   String _encodeBody(dynamic data) {
@@ -370,13 +670,6 @@ class ApiClient {
       }
       return '';
     }
-  }
-
-  String _entityIdFromPath(String path) {
-    final String clean = path.split('?').first;
-    final List<String> parts =
-        clean.split('/').where((String s) => s.isNotEmpty).toList();
-    return parts.isEmpty ? 'batch' : parts.last;
   }
 
   // ─────────────────────────────────────────────────────────────────────────

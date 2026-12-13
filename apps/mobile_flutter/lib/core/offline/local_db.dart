@@ -286,6 +286,26 @@ class LocalDb {
     return _decodeRows(rows);
   }
 
+  /// ⭐ Lecture pour la fusion write-through (miroir mergePendingEntities
+  ///    web) : lignes d'un store POUR UN TENANT, avec ou sans les
+  ///    suppressions locales en attente (les _deleted doivent être connus
+  ///    pour être retirés des listes servies).
+  Future<List<Map<String, dynamic>>> queryRecordsForTenant(
+    String storeName,
+    String tenantId, {
+    bool includeDeleted = false,
+  }) async {
+    final Database db = await database;
+    final List<Map<String, Object?>> rows = await db.query(
+      'data_cache',
+      where: includeDeleted
+          ? 'store_name = ? AND tenant_id = ?'
+          : 'store_name = ? AND tenant_id = ? AND deleted = 0',
+      whereArgs: <String>[storeName, tenantId],
+    );
+    return _decodeRows(rows);
+  }
+
   /// Ligne unique d'un store.
   Future<Map<String, dynamic>?> getRecord(String storeName, String recordId) async {
     final Database db = await database;
@@ -340,6 +360,34 @@ class LocalDb {
     );
   }
 
+  /// Suppression DÉFINITIVE d'une ligne locale — utilisée à la
+  /// réconciliation après replay réussi : l'enregistrement créé hors ligne
+  /// sous un ID local disparaît dès que le serveur confirme (la vérité
+  /// arrive ensuite via pull / refetch sous l'ID serveur).
+  Future<void> deleteRecord(String storeName, String recordId) async {
+    final Database db = await database;
+    await db.delete(
+      'data_cache',
+      where: 'store_name = ? AND record_id = ?',
+      whereArgs: <String>[storeName, recordId],
+    );
+  }
+
+  /// Le serveur a confirmé l'écriture → le flag _isDirty retombe (miroir
+  /// sync-engine web : « Clear the _isDirty flag on the synced entity »).
+  Future<void> markRecordSynced(String storeName, String recordId) async {
+    final Database db = await database;
+    await db.update(
+      'data_cache',
+      <String, dynamic>{
+        'is_dirty': 0,
+        'last_sync': DateTime.now().toUtc().toIso8601String(),
+      },
+      where: 'store_name = ? AND record_id = ?',
+      whereArgs: <String>[storeName, recordId],
+    );
+  }
+
   /// Purge complète du cache de données d'un tenant (déconnexion).
   Future<int> clearDataCache(String tenantId) async {
     final Database db = await database;
@@ -388,7 +436,15 @@ class LocalDb {
     );
   }
 
-  Future<Map<String, dynamic>?> getResponse(String url) async {
+  /// Cache des réponses GET — miroir offline-fetch web V17.
+  ///
+  /// ⭐ PARITÉ WEB (readResponseCache) : une entrée PÉRIMÉE n'est JAMAIS
+  ///    supprimée à la lecture — hors ligne elle est servie quand même
+  ///    (« mieux que rien », spec §2.3) ; en ligne le défaut [allowStale=false]
+  ///    ne sert que les entrées fraîches (staleTime 5 min) et laisse le réseau
+  ///    rafraîchir. La suppression n'a lieu que via [invalidateResponseFamily]
+  ///    / [clearResponseCache] / [pruneResponseCache].
+  Future<Map<String, dynamic>?> getResponse(String url, {bool allowStale = false}) async {
     final Database db = await database;
     final List<Map<String, Object?>> rows = await db.query(
       'response_cache', where: 'url = ?', whereArgs: <String>[url], limit: 1,
@@ -400,35 +456,58 @@ class LocalDb {
         DateTime.tryParse(r['cached_at'] as String? ?? '') ?? DateTime.now();
     final bool stale =
         ttl > 0 && DateTime.now().toUtc().difference(cachedAt.toUtc()).inSeconds > ttl;
-    if (stale) {
-      await db.delete('response_cache', where: 'url = ?', whereArgs: <String>[url]);
-      return null;
-    }
+    if (stale && !allowStale) return null;
     return <String, dynamic>{
       'url': r['url'] as String,
       'status': (r['status'] as int?) ?? 200,
       'body': jsonDecode(r['body'] as String),
       'cachedAt': r['cached_at'] as String,
+      'stale': stale,
     };
   }
 
-  /// Invalidation d'une famille d'URL (miroir invalidateResponseCacheFamily) :
-  /// après un replay d'écriture réussi, les caches GET de la même ressource
-  /// sont périmés.
-  Future<int> invalidateResponseFamily(String url) async {
+  /// Invalide les entrées d'une FAMILLE d'URL (miroir
+  /// invalidateResponseCacheFamily web V18) : la [familyPath] est le chemin de
+  /// la mutation amputé de ses segments UUID/verbes d'action (ex.
+  /// `/api/students`). Toute entrée GET dont le chemin vaut exactement la
+  /// famille ou descend d'elle (sous-ressource) est supprimée — les clés
+  /// étant des URI complètes (avec query), le tri se fait côté Dart.
+  Future<int> invalidateResponseFamily(String familyPath) async {
     final Database db = await database;
-    final Uri? uri = Uri.tryParse(url);
-    final String path = uri?.path ?? url;
-    return db.delete(
-      'response_cache',
-      where: 'url LIKE ? OR url LIKE ?',
-      whereArgs: <String>['%$path%', '$path%'],
-    );
+    final List<Map<String, Object?>> rows =
+        await db.query('response_cache', columns: <String>['url']);
+    int deleted = 0;
+    for (final Map<String, Object?> row in rows) {
+      final String url = row['url'] as String;
+      String path = url.split('?').first;
+      final Uri? uri = Uri.tryParse(path);
+      if (uri != null && uri.scheme.isNotEmpty) path = uri.path;
+      final bool match = path == familyPath || path.startsWith('$familyPath/');
+      if (match) {
+        await db.delete('response_cache', where: 'url = ?', whereArgs: <String>[url]);
+        deleted++;
+      }
+    }
+    return deleted;
   }
 
   Future<void> clearResponseCache() async {
     final Database db = await database;
     await db.delete('response_cache');
+  }
+
+  /// Hygiène : supprime les entrées GET plus vieilles que [maxAgeDays]
+  /// (le web laisse le Service Worker évincer ; ici un prune léger appelé
+  /// pendant la synchronisation borne la taille du cache).
+  Future<int> pruneResponseCache({int maxAgeDays = 7}) async {
+    final Database db = await database;
+    final DateTime limit =
+        DateTime.now().toUtc().subtract(Duration(days: maxAgeDays));
+    return db.delete(
+      'response_cache',
+      where: 'cached_at < ?',
+      whereArgs: <String>[limit.toIso8601String()],
+    );
   }
 
   // ─────────────────────────────────────────────────────────────────────────

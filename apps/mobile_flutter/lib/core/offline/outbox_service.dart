@@ -365,8 +365,17 @@ class OutboxService {
   }
 
   /// Purge des événements obsolètes (miroir clearStaleEvents web) :
-  /// ACKNOWLEDGED / SENT orphelins / FAILED épuisés / PENDING > 24 h /
-  /// CONFLICT > 48 h.
+  /// ACKNOWLEDGED / SENT orphelins / FAILED épuisés / CONFLICT > 48 h.
+  ///
+  /// ⭐ ÉCART VOLONTAIRE PAR RAPPORT AU WEB — les PENDING ne sont JAMAIS
+  ///    purgés, quel que soit leur âge. Le web supprime les PENDING > 24 h,
+  ///    mais son propre auto-sync-trigger documente déjà ce risque
+  ///    (« PERTE DE DONNÉES ») ; sur mobile, une école coupée du réseau un
+  ///    week-end entier est le CAS NORMAL (adoption) : ses écritures de
+  ///    samedi doivent partir lundi. Un PENDING porte metadata.request →
+  ///    replay HTTP exact idempotent (local_id côté backend) : le garder
+  ///    ne coûte rien et ne crée jamais de doublon. La taille de la file
+  ///    reste bornée car les ACKNOWLEDGED sont purgés à chaque cycle.
   Future<int> clearStaleEvents(String tenantId) async {
     final List<Map<String, dynamic>> all = await _db.queryOutbox(tenantId);
     final DateTime now = DateTime.now().toUtc();
@@ -381,7 +390,6 @@ class OutboxService {
               status == 'SENT' ||
               (status == 'FAILED' &&
                   ((m['retryCount'] ?? 0) as int) >= ((m['maxRetries'] ?? 10) as int)) ||
-              (status == 'PENDING' && age > const Duration(hours: 24)) ||
               (status == 'CONFLICT' && age > const Duration(hours: 48));
       if (shouldRemove) {
         await _db.deleteOutboxEvent(m['id'] as String);

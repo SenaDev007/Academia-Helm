@@ -377,9 +377,13 @@ function PlatformGlyph({
  * à chaque nouvelle inscription — + la caractéristique produit fixe
  * « 100 % hors connexion ».
  *
- * Format « > X » demandé par le promoteur (signe mathématique, pas de
- * texte) : le seuil est arrondi vers le bas (1792 élèves → « > 1 700 »,
- * 6 écoles → « > 6 »).
+ * Format « +X » demandé par le promoteur (signe mathématique « + » collé au
+ * chiffre, pas de texte) : le seuil est arrondi vers le bas (1792 élèves →
+ * « +1 700 », 7 écoles → « +7 »).
+ *
+ * EXCEPTION — années d'expérience : l'établissement a tout juste un an ;
+ * afficher « +1 an » (ou « plus d'un an ») serait inexact, le promoteur a
+ * donc demandé un chiffre NU, sans aucun signe (« 1 an »).
  *
  * 🎯 COMPACITÉ : la bande est délibérément SLIM — de grands espacements
  * repoussaient les boutons « Démarrer maintenant » et « Accéder au
@@ -462,11 +466,11 @@ function HeroStatsRow({
     suffix?: string;
     label: string;
   }[] = [
-    { value: stats?.studentsImpacted ?? null, prefix: '>', label: 'Élèves impactés' },
-    { value: stats?.schoolsCount ?? null, prefix: '>', label: 'Écoles partenaires' },
+    { value: stats?.studentsImpacted ?? null, prefix: '+', label: 'Élèves impactés' },
+    { value: stats?.schoolsCount ?? null, prefix: '+', label: 'Écoles partenaires' },
     {
+      // Chiffre nu, sans signe : un an tout juste, « +1 an » serait inexact.
       value: stats?.yearsOfExperience ?? null,
-      prefix: stats?.yearsOfExperience === 1 ? '> 1' : '>',
       unit: stats?.yearsOfExperience === 1 ? 'an' : 'ans',
       label: 'Années d\u2019expérience',
     },
@@ -495,8 +499,10 @@ function HeroStatsRow({
             className="relative flex flex-col items-center justify-center gap-0.5 px-3 sm:px-4 py-2.5 sm:py-3 text-center bg-white/[0.05]"
           >
             <span className="absolute top-0 left-1/2 -translate-x-1/2 h-[2px] w-10 rounded-full bg-gradient-to-r from-[#f5b335] to-[#ffd166]" />
+            {/* « + » COLLÉ au chiffre (+1700, +7) — pas d'espace entre le
+                signe et le nombre, l'espace reprend devant l'unité. */}
             {stat.value !== null ? (
-              <p className="flex items-baseline justify-center gap-1 whitespace-nowrap">
+              <p className="flex items-baseline justify-center whitespace-nowrap">
                 {stat.prefix && (
                   <span className="text-lg sm:text-xl md:text-2xl font-extrabold text-[#f5b335]/90 leading-none">
                     {stat.prefix}
@@ -508,12 +514,12 @@ function HeroStatsRow({
                   className="text-xl sm:text-2xl md:text-3xl font-extrabold text-[#f5b335] tabular-nums tracking-tight leading-none"
                 />
                 {stat.unit && (
-                  <span className="text-[11px] sm:text-xs font-bold text-amber-200/95">
+                  <span className="ml-1 text-[11px] sm:text-xs font-bold text-amber-200/95">
                     {stat.unit}
                   </span>
                 )}
                 {stat.suffix && (
-                  <span className="text-base sm:text-lg font-extrabold text-[#f5b335]">
+                  <span className="ml-0.5 text-base sm:text-lg font-extrabold text-[#f5b335]">
                     {stat.suffix}
                   </span>
                 )}

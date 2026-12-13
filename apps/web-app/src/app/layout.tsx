@@ -22,6 +22,10 @@ import { UniversalSWRegister } from '@/components/pwa/UniversalSWRegister';
 //    Ce garde compare contrôleur ↔ /sw.js servi et force la mise à jour
 //    (reload unique) — couvre TOUS les portails (patronat, école, Helm, public).
 import { SWVersionGuard } from '@/components/pwa/SWVersionGuard';
+// ⭐ 2026-12 — auto-refresh silencieux : détection de déploiement (poll
+//    /api/build-info 60 s) + rechargement au moment sûr (onglet caché /
+//    utilisateur inactif) — fini le Ctrl+Shift+R pour voir les nouveautés.
+import { AppVersionAutoRefresh } from '@/components/pwa/AppVersionAutoRefresh';
 // ⭐ v3.2.0 — navigation complète hors ligne (fini le spinner au changement de module)
 import { OfflineNavigation } from '@/components/pwa/OfflineNavigation';
 // OrionWidget — désactivé temporairement, sera réimplémenté selon les specs
@@ -242,6 +246,8 @@ export default function RootLayout({
         <ServiceWorkerCleanup />
         {/* ⭐ T57 — guérison automatique des SW périmés (contrôleur ≠ servi) */}
         <SWVersionGuard />
+        {/* ⭐ 2026-12 — mise à jour automatique au moment sûr (nouveau déploiement) */}
+        <AppVersionAutoRefresh />
         <ToastContainer />
 
         {/* ⭐ PWA — Service Worker unifié (push + cache + installabilité

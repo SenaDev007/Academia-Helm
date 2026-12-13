@@ -16,6 +16,7 @@
  */
 
 import { useEffect } from 'react';
+import { requestSafeReload } from '@/lib/utils/safe-reload';
 
 export function OfflineSWRegister() {
   useEffect(() => {
@@ -169,12 +170,13 @@ export function OfflineSWRegister() {
         //    rechargeée sert alors les chunks du NOUVEAU build.
         //    Garde `navigator.serviceWorker.controller` : les visiteurs de
         //    PREMIÈRE installation (controller null → nouveau) ne rechargent pas.
+        //    ⭐ 2026-12 — rechargement au MOMENT SÛR (safe-reload.ts) : plus de
+        //    reload immédiat qui pouvait tuer une saisie en cours — on attend
+        //    l'onglet caché ou la pause utilisateur (toast « Nouvelle version
+        //    disponible » entre-temps, filet de forçage à 10 min).
         if (navigator.serviceWorker.controller) {
-          let refreshing = false;
           onControllerChange = () => {
-            if (refreshing) return;
-            refreshing = true;
-            try { window.location.reload(); } catch { /* non-bloquant */ }
+            requestSafeReload('sw-controller-change', 'sw-controller-change');
           };
           navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
         }

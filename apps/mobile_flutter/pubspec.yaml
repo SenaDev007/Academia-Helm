@@ -39,6 +39,14 @@ dependencies:
   #    — même comportement que les <a href> du web ─
   url_launcher: ^6.3.0
 
+  # ─ Mises à jour automatiques silencieuses (Android) — In-App Updates
+  #    Google Play, MODE FLEXIBLE : téléchargement en arrière-plan pendant
+  #    que l'utilisateur travaille, installation à la prochaine pause
+  #    (retour au premier plan) — l'équivalent mobile de l'auto-refresh
+  #    silencieux du web (AppVersionAutoRefresh + safe-reload).
+  #    Builds APK hors Play Store : l'API lève → no-op silencieux (canal APK).
+  in_app_update: ^5.0.0
+
   # ─ Génération de documents côté client (exports sans endpoint backend :
   #    certificat de scolarité, fiche de transfert, Excel finance, liste du
   #    personnel RH — miroir des exports jsPDF / ExcelJS du web) ─

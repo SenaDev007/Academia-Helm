@@ -10,6 +10,7 @@ import 'core/auth/role_portal_map.dart';
 import 'core/offline/offline_controller.dart';
 import 'core/theme/helm_motion.dart';
 import 'core/theme/helm_theme.dart';
+import 'core/updates/app_update_service.dart';
 import 'features/auth/forgot_password_screen.dart';
 import 'features/auth/google_otp_screen.dart';
 import 'features/auth/login_screen.dart';
@@ -241,11 +242,18 @@ class AcademiaHelmApp extends ConsumerWidget {
       accent: ref.watch(tenantBrandingProvider)?.secondary,
     );
     final GoRouter router = ref.watch(routerProvider);
-    return MaterialApp.router(
-      title: 'Academia Helm',
-      debugShowCheckedModeBanner: false,
-      theme: theme,
-      routerConfig: router,
+    // ⭐ 2026-12 — mises à jour SILENCIEUSES (Play Store In-App Updates,
+    //    mode flexible) : vérification au démarrage + à chaque retour au
+    //    premier plan, téléchargement en arrière-plan, installation à la
+    //    prochaine pause — jamais pendant le travail de l'utilisateur.
+    //    Équivalent mobile de l'auto-refresh silencieux du web.
+    return AppUpdateLifecycleObserver(
+      child: MaterialApp.router(
+        title: 'Academia Helm',
+        debugShowCheckedModeBanner: false,
+        theme: theme,
+        routerConfig: router,
+      ),
     );
   }
 }

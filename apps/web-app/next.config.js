@@ -322,6 +322,15 @@ const nextConfig = {
     NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL || undefined,
     NEXT_PUBLIC_BASE_DOMAIN: process.env.NEXT_PUBLIC_BASE_DOMAIN || undefined,
     NEXT_PUBLIC_PLATFORM: process.env.NEXT_PUBLIC_PLATFORM || 'web',
+    // ⭐ Auto-refresh silencieux — identifiant de déploiement inliné dans le
+    //    bundle client ET serveur (voir src/lib/app-build.ts). Évalué UNE
+    //    fois au `next build` : constant pour ce build, différent du suivant.
+    //    Les onglets déjà ouverts comparent via /api/build-info → nouvelle
+    //    version détectée sans Ctrl+Shift+R.
+    NEXT_PUBLIC_BUILD_ID:
+      process.env.VERCEL_GIT_COMMIT_SHA ||
+      process.env.GIT_COMMIT_SHA ||
+      `manual-${Date.now()}`,
   },
   
   // Build standalone pour déploiement Node (OVH, VPS, Docker) — pas sur Netlify ni Vercel

@@ -16,8 +16,11 @@
  *   - Academia Federis mis en avant comme l'extension examens/patronat
  *     (équivalent de Logeco Exam chez le concurrent).
  *
- * Sections : Hero (copy inchangé + stats) · Impact · Écosystème (tabs) ·
- * IA · CTA final + plateformes · Contact · Footer.
+ * Sections : Hero (copy inchangé + visuel de fond éducatif + bande de stats
+ * « Plus de X » en compteurs animés, pré-chargées côté serveur) · Impact ·
+ * Écosystème (tabs avec VRAIES captures d'écran) · Inter-établissements
+ * (transferts d'élèves & patronat) · IA · CTA final + plateformes · Contact
+ * · Footer.
  */
 'use client';
 
@@ -32,6 +35,7 @@ import {
   GraduationCap,
   Users,
   ArrowRight,
+  ArrowLeftRight,
   DoorOpen,
   BookOpen,
   Megaphone,
@@ -361,7 +365,9 @@ function PlatformGlyph({
 }
 
 /**
- * Bande de statistiques du hero (section zéro) — pattern Logeco.
+ * Bande de statistiques du hero (section zéro) — bandeau PLEINE LARGEUR
+ * placé au tout début du hero, AU-DESSUS de la grille (donc au-dessus de la
+ * zone de l'illustration) : visible dès l'atterrissage, sans défilement.
  *
  * Trois compteurs DYNAMIQUES alimentés par la base de données
  * (GET /api/public/stats) : élèves impactés, écoles partenaires, années
@@ -369,23 +375,47 @@ function PlatformGlyph({
  * à chaque nouvelle inscription — + la caractéristique produit fixe
  * « 100 % hors connexion ».
  *
- * Résilience : squelette scintillant pendant le chargement, tiret si l'API
- * est momentanément indisponible (jamais de faux chiffres).
+ * Format « Plus de X » demandé par le promoteur : le seuil est arrondi vers
+ * le bas (1792 élèves → « Plus de 1 700 », 6 écoles → « Plus de 6 »).
+ *
+ * ⚡ PERF : les chiffres sont pré-chargés côté serveur (page.tsx →
+ * getPublicPlatformStats) et arrivent dans le HTML initial — plus de
+ * squelette ni d'attente réseau au premier affichage. Le fetch client ne
+ * sert que de filet de sécurité quand le serveur n'a rien obtenu.
+ *
+ * Résilience : tiret gracieux si l'API est momentanément indisponible
+ * (jamais de faux chiffres).
  */
-function HeroStatsRow() {
-  const [stats, setStats] = useState<PublicPlatformStats | null>(null);
+
+/** Seuil « marketing » arrondi vers le bas : 1792 → 1700, 147 → 140, 6 → 6. */
+function statThreshold(value: number): number {
+  if (value >= 1000) return Math.floor(value / 100) * 100;
+  if (value >= 100) return Math.floor(value / 10) * 10;
+  return value;
+}
+
+function HeroStatsRow({
+  initialStats,
+}: {
+  initialStats?: PublicPlatformStats | null;
+}) {
+  const [stats, setStats] = useState<PublicPlatformStats | null>(initialStats ?? null);
   const [failed, setFailed] = useState(false);
 
+  // Resynchronisation discrète : la page est statique (ISR 5 min) — si le
+  // serveur a fourni des chiffres, on les affiche immédiatement puis on
+  // resynchronise en arrière-plan pour rattraper une évolution récente ; si
+  // le serveur n'a rien obtenu (backend en cold start), ce fetch EST la
+  // source primaire, avec tirets gracieux en cas d'échec.
   useEffect(() => {
     let cancelled = false;
-    async function fetchPublicStats() {
+    async function refreshStats() {
       try {
         const res = await fetch('/api/public/stats');
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data: PublicPlatformStats = await res.json();
         // Réponse gracieuse du BFF (backend indisponible) = tous les chiffres
-        // à null → traiter comme un échec pour afficher les tirets plutôt
-        // qu'un squelette qui tournerait indéfiniment.
+        // à null → traiter comme un échec plutôt qu'un faux succès.
         if (
           data.studentsImpacted == null &&
           data.schoolsCount == null &&
@@ -393,64 +423,115 @@ function HeroStatsRow() {
         ) {
           throw new Error('Stats momentanément indisponibles');
         }
-        if (!cancelled) setStats(data);
+        if (!cancelled) {
+          // Ne rerendre que si les valeurs ont réellement changé — évite de
+          // relancer les compteurs animés pour rien.
+          setStats((prev) => {
+            const same =
+              prev &&
+              prev.studentsImpacted === data.studentsImpacted &&
+              prev.schoolsCount === data.schoolsCount &&
+              prev.yearsOfExperience === data.yearsOfExperience;
+            return same ? prev : data;
+          });
+        }
       } catch {
-        // Backend en cold start ou DB endormie → tirets gracieux.
-        if (!cancelled) setFailed(true);
+        // Backend en cold start ou DB endormie → tirets gracieux, mais
+        // UNIQUEMENT si on n'a aucun chiffre serveur à afficher.
+        if (!cancelled && !initialStats) setFailed(true);
       }
     }
-    fetchPublicStats();
+    refreshStats();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialStats]);
 
-  const statCells: { value: number | null; suffix: string; label: string }[] = [
-    { value: stats?.studentsImpacted ?? null, suffix: '', label: 'Élèves impactés' },
-    { value: stats?.schoolsCount ?? null, suffix: '', label: 'Écoles partenaires' },
-    { value: stats?.yearsOfExperience ?? null, suffix: '', label: 'Années d\u2019expérience' },
+  const statCells: {
+    value: number | null;
+    prefix?: string;
+    unit?: string;
+    suffix?: string;
+    label: string;
+  }[] = [
+    { value: stats?.studentsImpacted ?? null, prefix: 'Plus de', label: 'Élèves impactés' },
+    { value: stats?.schoolsCount ?? null, prefix: 'Plus de', label: 'Écoles partenaires' },
+    {
+      value: stats?.yearsOfExperience ?? null,
+      prefix: stats?.yearsOfExperience === 1 ? 'Plus d\u2019un' : 'Plus de',
+      unit: stats?.yearsOfExperience === 1 ? 'an' : 'ans',
+      label: 'Années d\u2019expérience',
+    },
     // Caractéristique produit — hors connexion natif (offline-first).
     { value: 100, suffix: '%', label: 'Opérations possibles hors connexion' },
   ];
 
   return (
     <motion.div
-      variants={fadeUp}
-      className="mt-12 grid grid-cols-2 lg:grid-cols-4 gap-px overflow-hidden rounded-3xl border bg-white/10 backdrop-blur-sm"
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.5, ease: 'easeOut' }}
+      className="relative mb-10 md:mb-14 overflow-hidden rounded-3xl border border-white/15 bg-white/10 backdrop-blur-md"
     >
-      {statCells.map((stat) => (
-        <div
-          key={stat.label}
-          className="relative flex flex-col items-center gap-1.5 px-4 py-6 text-center bg-white/[0.06]"
-        >
-          <span className="absolute top-0 left-1/2 -translate-x-1/2 h-[2px] w-10 rounded-full bg-gradient-to-r from-[#f5b335] to-[#ffd166]" />
-          {stat.value !== null ? (
-            <StatCounter
-              value={stat.value}
-              suffix={stat.suffix}
-              className="text-3xl sm:text-4xl font-extrabold text-[#f5b335] tabular-nums tracking-tight"
-            />
-          ) : failed ? (
-            <span
-              className="text-3xl sm:text-4xl font-extrabold text-[#f5b335]/60 tabular-nums tracking-tight"
-              aria-label="Statistique momentanément indisponible"
-            >
-              —
+      {/* Balayage lumineux — le bandeau est vivant */}
+      <motion.div
+        animate={{ x: ['-45%', '145%'] }}
+        transition={{ duration: 7.5, repeat: Infinity, ease: 'linear' }}
+        className="pointer-events-none absolute top-0 h-full w-1/3 bg-gradient-to-r from-transparent via-white/[0.07] to-transparent"
+        aria-hidden
+      />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-px">
+        {statCells.map((stat) => (
+          <div
+            key={stat.label}
+            className="relative flex flex-col items-center justify-center gap-1 px-3 sm:px-4 py-4 sm:py-5 text-center bg-white/[0.05]"
+          >
+            <span className="absolute top-0 left-1/2 -translate-x-1/2 h-[2px] w-10 rounded-full bg-gradient-to-r from-[#f5b335] to-[#ffd166]" />
+            {stat.value !== null ? (
+              <p className="flex items-baseline justify-center gap-1 sm:gap-1.5 whitespace-nowrap">
+                {stat.prefix && (
+                  <span className="text-[11px] sm:text-[13px] font-bold text-amber-200/95">
+                    {stat.prefix}
+                  </span>
+                )}
+                <StatCounter
+                  value={statThreshold(stat.value)}
+                  duration={1100}
+                  className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-[#f5b335] tabular-nums tracking-tight"
+                />
+                {stat.unit && (
+                  <span className="text-[11px] sm:text-[13px] font-bold text-amber-200/95">
+                    {stat.unit}
+                  </span>
+                )}
+                {stat.suffix && (
+                  <span className="text-lg sm:text-xl font-extrabold text-[#f5b335]">
+                    {stat.suffix}
+                  </span>
+                )}
+              </p>
+            ) : failed ? (
+              <span
+                className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-[#f5b335]/60 tabular-nums tracking-tight"
+                aria-label="Statistique momentanément indisponible"
+              >
+                —
+              </span>
+            ) : (
+              // Squelette de chargement (rare : le serveur a déjà échoué) —
+              // même gabarit que le chiffre, pas de saut de mise en page.
+              <span
+                className="block h-8 sm:h-9 w-24 rounded-lg bg-white/10 animate-pulse"
+                role="status"
+                aria-label="Chargement de la statistique"
+              />
+            )}
+            <span className="text-[10px] sm:text-xs font-medium text-blue-100/80 leading-snug max-w-[180px]">
+              {stat.label}
             </span>
-          ) : (
-            // Squelette de chargement — même gabarit que le chiffre, pas de
-            // saut de mise en page quand la vraie valeur arrive.
-            <span
-              className="block h-9 sm:h-10 w-20 rounded-lg bg-white/10 animate-pulse"
-              role="status"
-              aria-label="Chargement de la statistique"
-            />
-          )}
-          <span className="text-[11px] sm:text-xs font-medium text-blue-100/80 leading-snug max-w-[180px]">
-            {stat.label}
-          </span>
-        </div>
-      ))}
+          </div>
+        ))}
+      </div>
     </motion.div>
   );
 }
@@ -641,7 +722,15 @@ function RecruitmentBanner() {
 // ÉCOSYSTÈME — suite de produits en onglets (pattern Logeco, contenu Helm)
 // ═══════════════════════════════════════════════════════════════════════════
 
-type TabVisualKind = 'mobile' | 'desktop' | 'dossier' | 'finance' | 'bulletin' | 'federis';
+type TabVisualKind =
+  | 'mobile'
+  | 'desktop'
+  | 'federis'
+  // Vraies captures d'écran du produit (fournies par le promoteur)
+  | 'shot-scolarite'
+  | 'shot-finance'
+  | 'shot-examens'
+  | 'shot-rh';
 
 interface ProductTab {
   id: string;
@@ -713,7 +802,7 @@ const productTabs: ProductTab[] = [
       'Absences, retards et vie scolaire',
       'Transferts inter-écoles traçables',
     ],
-    visual: 'dossier',
+    visual: 'shot-scolarite',
     ctaLabel: 'Explorer ce module',
     ctaHref: '/modules',
   },
@@ -728,7 +817,7 @@ const productTabs: ProductTab[] = [
       'Paiements en ligne (FedaPay)',
       'Clôture quotidienne et trésorerie prévisionnelle',
     ],
-    visual: 'finance',
+    visual: 'shot-finance',
     ctaLabel: 'Explorer ce module',
     ctaHref: '/modules',
   },
@@ -743,7 +832,22 @@ const productTabs: ProductTab[] = [
       'Bulletins PDF et tableaux d\u2019honneur',
       'Conseils de classe assistés',
     ],
-    visual: 'bulletin',
+    visual: 'shot-examens',
+    ctaLabel: 'Explorer ce module',
+    ctaHref: '/modules',
+  },
+  {
+    id: 'rh',
+    category: 'Ressources humaines',
+    title: 'Personnel, RH & Paie',
+    desc: 'La gestion complète du capital humain de l’établissement : recrutement, contrats, absences, paie et déclarations sociales, réunis dans un module unique et épaulé par l’assistance RH de l’IA.',
+    bullets: [
+      'Recrutement et dossiers administratifs du personnel',
+      'Contrats, absences et pointage de présence',
+      'Paie mensuelle, avances et bulletins de salaire',
+      'Déclarations sociales (CNSS) et coût employeur maîtrisé',
+    ],
+    visual: 'shot-rh',
     ctaLabel: 'Explorer ce module',
     ctaHref: '/modules',
   },
@@ -765,11 +869,174 @@ const productTabs: ProductTab[] = [
   },
 ];
 
-// ── Mockups animés (motion design pur — aucun faux screenshot) ────────────
+// ── Vraies captures d'écran du produit (fournies par le promoteur) ─────────
 
-/** Visuel animé de l'onglet actif — mockup d'interface stylisée Academia Helm. */
+/**
+ * URLs préchargées au montage de la landing (voir PremiumLandingPage) —
+ * le premier affichage d'un onglet est instantané, aucune attente réseau.
+ */
+const MODULE_SCREENSHOT_PRELOADS = [
+  '/images/landing/modules/module-scolarite.webp',
+  '/images/landing/modules/module-finance.webp',
+  '/images/landing/modules/module-examens-tableau.webp',
+  '/images/landing/modules/module-examens-niveaux.webp',
+  '/images/landing/modules/module-rh.webp',
+  '/images/landing/modules/bulletin-primaire.webp',
+  '/images/landing/modules/bulletin-secondaire.webp',
+];
+
+/** Cadre « navigateur » élégant qui présente une vraie capture d'écran du produit. */
+function ScreenshotFrame({
+  src,
+  alt,
+  width,
+  height,
+}: {
+  src: string;
+  alt: string;
+  width: number;
+  height: number;
+}) {
+  return (
+    <motion.div
+      animate={{ y: [0, -7, 0] }}
+      transition={{ duration: 7, repeat: Infinity, ease: 'easeInOut' }}
+      className="rounded-[1.5rem] border border-white/25 bg-white/[0.06] backdrop-blur-sm p-3 sm:p-4 shadow-[0_32px_80px_-24px_rgba(7,29,73,0.7)]"
+    >
+      {/* Chromie navigateur — trois points + barre d'adresse */}
+      <div className="flex items-center gap-1.5 px-1 pb-2.5">
+        <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f57]" />
+        <span className="h-2.5 w-2.5 rounded-full bg-[#febc2e]" />
+        <span className="h-2.5 w-2.5 rounded-full bg-[#28c840]" />
+        <span className="ml-2 flex-1 truncate rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[10px] font-medium text-blue-100/70">
+          app.academiahelm.com
+        </span>
+      </div>
+      <div className="overflow-hidden rounded-xl border border-white/15 bg-white">
+        <Image
+          src={src}
+          alt={alt}
+          width={width}
+          height={height}
+          sizes="(max-width: 1024px) 100vw, 50vw"
+          className="w-full h-auto"
+        />
+      </div>
+    </motion.div>
+  );
+}
+
+/** Visuel animé de l'onglet actif — vraies captures d'écran ou mockup stylisé. */
 function TabVisual({ kind }: { kind: TabVisualKind }) {
   const shell = 'rounded-[1.75rem] border border-white/20 bg-white/[0.06] backdrop-blur-sm p-6 sm:p-8 shadow-[0_32px_80px_-24px_rgba(7,29,73,0.7)]';
+
+  // ── Vraies captures d'écran (modules du produit, demandées par le promoteur) ──
+
+  if (kind === 'shot-scolarite') {
+    return (
+      <ScreenshotFrame
+        src="/images/landing/modules/module-scolarite.webp"
+        alt="Vraie capture d'écran du module Élèves & Scolarité — vue d'ensemble des effectifs, préinscriptions et statuts d'admission"
+        width={1600}
+        height={766}
+      />
+    );
+  }
+
+  if (kind === 'shot-finance') {
+    return (
+      <ScreenshotFrame
+        src="/images/landing/modules/module-finance.webp"
+        alt="Vraie capture d'écran du module Finances & Économat — attendu, encaissé, taux de recouvrement et trésorerie"
+        width={1600}
+        height={757}
+      />
+    );
+  }
+
+  if (kind === 'shot-rh') {
+    return (
+      <ScreenshotFrame
+        src="/images/landing/modules/module-rh.webp"
+        alt="Vraie capture d'écran du module Personnel, RH & Paie — effectifs, contrats, paie et déclarations sociales"
+        width={1600}
+        height={767}
+      />
+    );
+  }
+
+  if (kind === 'shot-examens') {
+    return (
+      <div className="space-y-3 sm:space-y-4">
+        <ScreenshotFrame
+          src="/images/landing/modules/module-examens-tableau.webp"
+          alt="Vraie capture d'écran du tableau de bord du module Examens — évaluations, saisie des notes et bulletins"
+          width={1600}
+          height={766}
+        />
+        {/* Sous-verrière : sélection des niveaux + vrais bulletins PDF */}
+        <div className="grid grid-cols-5 gap-3 sm:gap-4">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.3 }}
+            transition={{ duration: 0.6, ease: 'easeOut' }}
+            className="col-span-3 -rotate-1 rounded-2xl border border-white/20 bg-white/[0.07] backdrop-blur-sm p-3 shadow-[0_24px_60px_-24px_rgba(7,29,73,0.7)]"
+          >
+            <div className="overflow-hidden rounded-lg border border-white/15 bg-white">
+              <Image
+                src="/images/landing/modules/module-examens-niveaux.webp"
+                alt="Sélection du niveau dans le module Examens — filières française et anglaise"
+                width={1600}
+                height={764}
+                sizes="(max-width: 1024px) 60vw, 30vw"
+                className="w-full h-auto"
+              />
+            </div>
+            <p className="mt-2 text-center text-[10px] font-bold text-blue-100/80">
+              Cinq niveaux — filières française et anglaise
+            </p>
+          </motion.div>
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.3 }}
+            transition={{ duration: 0.6, delay: 0.15, ease: 'easeOut' }}
+            className="col-span-2 flex rotate-1 items-center justify-center gap-2 rounded-2xl border border-[#f5b335]/35 bg-white/[0.07] p-3 shadow-[0_24px_60px_-24px_rgba(7,29,73,0.7)] backdrop-blur-sm sm:gap-3"
+          >
+            <figure className="text-center">
+              <div className="overflow-hidden rounded-md border border-[#f5b335]/50 shadow-lg">
+                <Image
+                  src="/images/landing/modules/bulletin-primaire.webp"
+                  alt="Vrai bulletin PDF du primaire généré par Academia Helm"
+                  width={646}
+                  height={824}
+                  className="h-28 w-auto sm:h-32"
+                />
+              </div>
+              <figcaption className="mt-1.5 text-[10px] font-bold text-blue-100/80">
+                Primaire
+              </figcaption>
+            </figure>
+            <figure className="text-center">
+              <div className="overflow-hidden rounded-md border border-[#f5b335]/50 shadow-lg">
+                <Image
+                  src="/images/landing/modules/bulletin-secondaire.webp"
+                  alt="Vrai bulletin PDF du secondaire généré par Academia Helm"
+                  width={754}
+                  height={838}
+                  className="h-28 w-auto sm:h-32"
+                />
+              </div>
+              <figcaption className="mt-1.5 text-[10px] font-bold text-blue-100/80">
+                Secondaire
+              </figcaption>
+            </figure>
+          </motion.div>
+        </div>
+      </div>
+    );
+  }
 
   if (kind === 'mobile') {
     return (
@@ -916,185 +1183,6 @@ function TabVisual({ kind }: { kind: TabVisualKind }) {
             fonctionne même quand internet décroche
           </HandNote>
         </div>
-      </div>
-    );
-  }
-
-  if (kind === 'dossier') {
-    return (
-      <div className={shell}>
-        <motion.div
-          initial={{ opacity: 0, y: 28 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.4 }}
-          transition={{ duration: 0.7, ease: 'easeOut' }}
-          className="rounded-2xl border border-white/15 bg-white shadow-2xl overflow-hidden"
-        >
-          <div className="px-5 py-4 bg-gradient-to-r from-[#0b2f73] to-[#144798] flex items-center gap-3">
-            <span className="h-10 w-10 rounded-xl bg-[#f5b335]/20 border border-[#f5b335]/40 flex items-center justify-center">
-              <GraduationCap className="h-5 w-5 text-[#f5b335]" />
-            </span>
-            <div>
-              <p className="text-white text-sm font-bold leading-tight">Dossier élève</p>
-              <p className="text-blue-100/70 text-[10px]">6ᵉ B — Matricule 24-0312</p>
-            </div>
-            <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-emerald-400/15 border border-emerald-300/30 px-2 py-0.5 text-[8px] font-bold text-emerald-300 uppercase tracking-wide">
-              Actif
-            </span>
-          </div>
-          <div className="p-4 space-y-2.5">
-            {[
-              { label: 'Inscription 2026-2027', tone: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: Check },
-              { label: 'Assiduité — 98 %', tone: 'bg-[#f5b335]/10 text-[#a67410] border-[#f5b335]/30', icon: TrendingUp },
-              { label: 'Documents officiels générés', tone: 'bg-sky-50 text-sky-700 border-sky-200', icon: FileText },
-            ].map((row, i) => (
-              <motion.div
-                key={row.label}
-                initial={{ opacity: 0, x: -16 }}
-                whileInView={{ opacity: 1, x: 0 }}
-                viewport={{ once: true, amount: 0.4 }}
-                transition={{ duration: 0.45, delay: 0.3 + i * 0.15 }}
-                className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 ${row.tone}`}
-              >
-                <row.icon className="h-3.5 w-3.5" />
-                <span className="text-[11px] font-semibold">{row.label}</span>
-              </motion.div>
-            ))}
-            {/* Barre progression scolarité */}
-            <div className="pt-1">
-              <div className="flex items-center justify-between mb-1.5">
-                <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Cycle scolaire</p>
-                <p className="text-[9px] font-bold text-[#0b2f73]">70 %</p>
-              </div>
-              <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-                <motion.div
-                  initial={{ width: 0 }}
-                  whileInView={{ width: '70%' }}
-                  viewport={{ once: true, amount: 0.4 }}
-                  transition={{ duration: 1, delay: 0.4, ease: 'easeOut' }}
-                  className="h-full rounded-full bg-gradient-to-r from-[#0b2f73] to-[#1d4fa5]"
-                />
-              </div>
-            </div>
-          </div>
-        </motion.div>
-      </div>
-    );
-  }
-
-  if (kind === 'finance') {
-    return (
-      <div className={shell}>
-        <motion.div
-          initial={{ opacity: 0, y: 28 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.4 }}
-          transition={{ duration: 0.7, ease: 'easeOut' }}
-          className="rounded-2xl border border-white/15 bg-white shadow-2xl p-4"
-        >
-          <div className="flex items-center justify-between mb-3">
-            <p className="text-[11px] font-bold text-[#0b2f73]">Recouvrement — octobre</p>
-            <span className="rounded-full bg-[#f5b335]/15 border border-[#f5b335]/30 px-2 py-0.5 text-[8px] font-bold text-[#a67410] uppercase tracking-wide">
-              Mobile Money · FedaPay
-            </span>
-          </div>
-          <p className="text-3xl font-extrabold text-[#0b2f73] tabular-nums mb-1">
-            <StatCounter value={87} suffix="%" />
-          </p>
-          <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden mb-4">
-            <motion.div
-              initial={{ width: 0 }}
-              whileInView={{ width: '87%' }}
-              viewport={{ once: true, amount: 0.4 }}
-              transition={{ duration: 1.1, delay: 0.3, ease: 'easeOut' }}
-              className="h-full rounded-full bg-gradient-to-r from-[#f5b335] to-[#ffd166]"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            {[
-              { label: 'Espèces', v: '42 %' },
-              { label: 'Mobile Money', v: '38 %' },
-              { label: 'FedaPay', v: '17 %' },
-              { label: 'Virement', v: '3 %' },
-            ].map((row, i) => (
-              <motion.div
-                key={row.label}
-                initial={{ opacity: 0, y: 10 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.4 }}
-                transition={{ duration: 0.4, delay: 0.4 + i * 0.1 }}
-                className="rounded-lg bg-slate-50 border border-slate-100 px-3 py-2 flex items-center justify-between"
-              >
-                <span className="text-[9px] font-semibold text-slate-500">{row.label}</span>
-                <span className="text-[11px] font-extrabold text-[#0b2f73]">{row.v}</span>
-              </motion.div>
-            ))}
-          </div>
-          <div className="mt-3 rounded-xl bg-[#0b2f73] px-3.5 py-2.5 flex items-center gap-2.5">
-            <span className="h-7 w-7 rounded-lg bg-[#f5b335]/20 border border-[#f5b335]/40 flex items-center justify-center">
-              <Banknote className="h-3.5 w-3.5 text-[#f5b335]" />
-            </span>
-            <p className="text-[10px] text-blue-50/90 font-medium">Clôture journalière validée — reçus certifiés envoyés</p>
-          </div>
-        </motion.div>
-      </div>
-    );
-  }
-
-  if (kind === 'bulletin') {
-    return (
-      <div className={shell}>
-        <motion.div
-          initial={{ opacity: 0, y: 28 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.4 }}
-          transition={{ duration: 0.7, ease: 'easeOut' }}
-          className="rounded-2xl border border-white/15 bg-white shadow-2xl overflow-hidden"
-        >
-          <div className="px-5 py-3 bg-gradient-to-r from-[#1d4fa5] to-[#144798] flex items-center justify-between">
-            <p className="text-white text-xs font-bold">Bulletin — 1ᵉʳ trimestre</p>
-            <span className="rounded-full bg-white/15 border border-white/25 px-2 py-0.5 text-[8px] font-bold text-white uppercase tracking-wide">
-              PDF généré
-            </span>
-          </div>
-          <div className="p-4">
-            {/* Lignes de notes qui se dessinent */}
-            {[
-              { mat: 'Mathématiques', note: '16,5' },
-              { mat: 'Français', note: '15,0' },
-              { mat: 'Anglais', note: '17,2' },
-              { mat: 'SVT', note: '14,8' },
-            ].map((row, i) => (
-              <motion.div
-                key={row.mat}
-                initial={{ opacity: 0, x: -18 }}
-                whileInView={{ opacity: 1, x: 0 }}
-                viewport={{ once: true, amount: 0.4 }}
-                transition={{ duration: 0.4, delay: 0.25 + i * 0.12 }}
-                className="flex items-center justify-between py-2 border-b border-slate-100 last:border-0"
-              >
-                <span className="text-[11px] font-medium text-slate-600">{row.mat}</span>
-                <span className="text-[11px] font-extrabold text-[#0b2f73] tabular-nums">{row.note}/20</span>
-              </motion.div>
-            ))}
-            <motion.div
-              initial={{ opacity: 0, scale: 0.94 }}
-              whileInView={{ opacity: 1, scale: 1 }}
-              viewport={{ once: true, amount: 0.4 }}
-              transition={{ duration: 0.5, delay: 0.8 }}
-              className="mt-3 rounded-xl bg-[#f5b335]/10 border border-[#f5b335]/35 px-4 py-3 flex items-center justify-between"
-            >
-              <div>
-                <p className="text-[8px] uppercase tracking-wider text-[#a67410] font-bold">Moyenne générale</p>
-                <p className="text-xl font-extrabold text-[#0b2f73] tabular-nums">15,88/20</p>
-              </div>
-              <div className="text-right">
-                <p className="text-[8px] uppercase tracking-wider text-[#a67410] font-bold">Rang</p>
-                <p className="text-xl font-extrabold text-[#a67410] tabular-nums"><StatCounter value={3} suffix="ᵉ" /></p>
-              </div>
-            </motion.div>
-          </div>
-        </motion.div>
       </div>
     );
   }
@@ -1252,11 +1340,25 @@ const contactCards = [
  */
 const LANDING_MIN_LOADING_MS = 600;
 
-export default function PremiumLandingPage() {
+export default function PremiumLandingPage({
+  initialStats,
+}: {
+  /** Stats pré-chargées côté serveur (page.tsx) — chiffres visibles dès le premier rendu. */
+  initialStats?: PublicPlatformStats | null;
+}) {
   const [showContent, setShowContent] = useState(false);
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [isMobile, setIsMobile] = useState(false);
   const [activeTab, setActiveTab] = useState(0);
+
+  // ⚡ PERF onglets : précharger les VRAIES captures d'écran des modules dès
+  // le montage — le clic sur un onglet affiche la capture instantanément.
+  useEffect(() => {
+    MODULE_SCREENSHOT_PRELOADS.forEach((src) => {
+      const img = new window.Image();
+      img.src = src;
+    });
+  }, []);
 
   // Détecter mobile pour le loading screen
   useEffect(() => {
@@ -1359,6 +1461,19 @@ export default function PremiumLandingPage() {
       {/* HERO — copywriting Academia Helm INCHANGÉ + compteurs animés (Logeco) */}
       {/* ═════════════════════════════════════════════════════════════════════ */}
       <section className="relative overflow-hidden bg-gradient-to-br from-[#0b2f73] via-[#103e91] to-[#1d4fa5]">
+        {/* Visuel de fond éducatif — opacité modérée : visible mais la
+            lisibilité du copy reste garantie (voile dégradé par-dessus) */}
+        <div className="absolute inset-0 pointer-events-none" aria-hidden>
+          <Image
+            src="/images/hero/hero-bg-education.webp"
+            alt=""
+            fill
+            loading="eager"
+            sizes="100vw"
+            className="object-cover opacity-[0.42]"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-[#0b2f73]/45 via-transparent to-[#0a1d3f]/55" />
+        </div>
         {/* Décor animé — halos dérivants */}
         <motion.div
           animate={{ y: [0, 24, 0], x: [0, -12, 0] }}
@@ -1376,6 +1491,11 @@ export default function PremiumLandingPage() {
         </div>
 
         <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 md:py-24">
+          {/* Bande de statistiques PLEINE LARGEUR — en tête du hero, au-dessus
+              de la grille et de la zone d'illustration : visible dès
+              l'atterrissage, sans défilement, chiffres pré-chargés côté
+              serveur (format « Plus de X » demandé par le promoteur) */}
+          <HeroStatsRow initialStats={initialStats} />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-16 items-center">
             <motion.div variants={staggerContainer} initial={false} animate="show">
               {/* Badge avec ping pulse (signature conservée) */}
@@ -1445,10 +1565,6 @@ export default function PremiumLandingPage() {
                 ))}
               </motion.div>
 
-              {/* Compteurs animés — élèves impactés, écoles partenaires, années
-                  d'expérience détectés dans la base de données (dynamiques) +
-                  caractéristique produit 100 % hors connexion */}
-              <HeroStatsRow />
             </motion.div>
 
             <motion.div
@@ -1706,6 +1822,7 @@ export default function PremiumLandingPage() {
                     {tab.id === 'scolarite' && <GradIcon className="h-4 w-4" />}
                     {tab.id === 'finances' && <Banknote className="h-4 w-4" />}
                     {tab.id === 'examens' && <ClipboardCheck className="h-4 w-4" />}
+                    {tab.id === 'rh' && <Users className="h-4 w-4" />}
                     <span className="hidden sm:inline">{tab.title.split(' — ')[0]}</span>
                     <span className="sm:hidden">{tab.category}</span>
                   </span>
@@ -1841,6 +1958,221 @@ export default function PremiumLandingPage() {
               Explorer les 9 modules
               <ArrowRight className="w-4 h-4" />
             </Link>
+          </motion.div>
+        </div>
+      </section>
+
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      {/* SECTION INTER-ÉTABLISSEMENTS — transferts d'élèves, patronat          */}
+      {/* départemental, candidats et enseignants : l'écosystème connecté.      */}
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      <section className="relative py-20 md:py-28 bg-gradient-to-b from-[#f8fafc] via-white to-[#f4f7fd] overflow-hidden">
+        <div className="absolute inset-0 pointer-events-none">
+          <div className="absolute top-24 -left-32 w-[440px] h-[440px] rounded-full bg-[radial-gradient(circle,rgba(11,47,115,0.07),transparent_70%)]" />
+          <div className="absolute bottom-16 -right-28 w-[400px] h-[400px] rounded-full bg-[radial-gradient(circle,rgba(245,179,53,0.12),transparent_70%)]" />
+        </div>
+
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          {/* En-tête de section */}
+          <motion.div
+            variants={staggerContainer}
+            initial="hidden"
+            whileInView="show"
+            viewport={{ once: true, amount: 0.3 }}
+            className="max-w-3xl mx-auto text-center mb-14 md:mb-16"
+          >
+            <motion.span
+              variants={fadeUp}
+              className="inline-flex items-center gap-2 rounded-full bg-[#0b2f73]/8 border border-[#0b2f73]/15 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-[#0b2f73] mb-5"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              Inter-établissements
+            </motion.span>
+
+            <motion.h2
+              variants={fadeUp}
+              className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-[#0b2f73] leading-[1.15] tracking-tight"
+            >
+              <AnimatedHeadline text="Des écoles interconnectées, un patronat au cœur du réseau" delay={0.04} />
+            </motion.h2>
+
+            <motion.p variants={fadeUp} className="mt-6 text-slate-600 text-lg leading-relaxed">
+              Academia Helm relie les établissements en une communauté organisée : les élèves,
+              les candidats et les ressources circulent d&apos;une école à l&apos;autre avec la même
+              rigueur qu&apos;au sein d&apos;un même établissement, et le patronat départemental
+              dispose d&apos;une vue directe sur l&apos;ensemble de son réseau.
+            </motion.p>
+          </motion.div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-16 items-center">
+            {/* Schéma animé — le patronat connecté aux écoles de l'écosystème */}
+            <motion.div
+              variants={fadeUp}
+              initial="hidden"
+              whileInView="show"
+              viewport={{ once: true, amount: 0.3 }}
+              className="relative mx-auto w-full max-w-[520px] aspect-[520/412]"
+            >
+              {/* Flux animés */}
+              <svg viewBox="0 0 520 412" fill="none" className="absolute inset-0 h-full w-full" aria-hidden>
+                {[
+                  { x2: 100, y2: 74, delay: 0 },
+                  { x2: 420, y2: 74, delay: 0.7 },
+                  { x2: 88, y2: 338, delay: 1.4 },
+                  { x2: 432, y2: 338, delay: 2.1 },
+                ].map((line) => (
+                  <motion.line
+                    key={`${line.x2}-${line.y2}`}
+                    x1={260}
+                    y1={206}
+                    x2={line.x2}
+                    y2={line.y2}
+                    stroke="#a67410"
+                    strokeWidth={1.6}
+                    strokeOpacity={0.55}
+                    style={{ strokeDasharray: '5 9' }}
+                    animate={{ strokeDashoffset: [0, -56] }}
+                    transition={{ duration: 2.6, repeat: Infinity, ease: 'linear', delay: line.delay }}
+                  />
+                ))}
+                {/* Lignes statiques de fond */}
+                {[
+                  { x2: 100, y2: 74 },
+                  { x2: 420, y2: 74 },
+                  { x2: 88, y2: 338 },
+                  { x2: 432, y2: 338 },
+                ].map((line) => (
+                  <line
+                    key={`bg-${line.x2}-${line.y2}`}
+                    x1={260}
+                    y1={206}
+                    x2={line.x2}
+                    y2={line.y2}
+                    stroke="#0b2f73"
+                    strokeOpacity={0.16}
+                    strokeWidth={1.2}
+                  />
+                ))}
+              </svg>
+
+              {/* Nœud central — le patronat (intitulé intégré au nœud) */}
+              <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+                <motion.div
+                  animate={{ scale: [1, 1.05, 1] }}
+                  transition={{ duration: 3.2, repeat: Infinity, ease: 'easeInOut' }}
+                  className="flex h-[96px] w-[96px] flex-col items-center justify-center gap-0.5 rounded-full border-2 border-[#f5b335] bg-gradient-to-br from-[#0b2f73] to-[#1d4fa5] shadow-[0_18px_44px_-12px_rgba(11,47,115,0.55)] sm:h-[110px] sm:w-[110px]"
+                >
+                  <Crown className="h-6 w-6 text-[#f5b335] sm:h-7 sm:w-7" strokeWidth={2.2} />
+                  <p className="text-center text-[11px] font-extrabold leading-tight text-white sm:text-xs">
+                    Patronat
+                    <br />
+                    départemental
+                  </p>
+                </motion.div>
+              </div>
+
+              {/* Nœuds écoles — écoles tenantes de l'écosystème */}
+              {[
+                { left: '19.2%', top: '18%' },
+                { left: '80.8%', top: '18%' },
+                { left: '16.9%', top: '82%' },
+                { left: '83.1%', top: '82%' },
+              ].map((pos) => (
+                <motion.div
+                  key={pos.left}
+                  initial={{ opacity: 0, scale: 0.6 }}
+                  whileInView={{ opacity: 1, scale: 1 }}
+                  viewport={{ once: true, amount: 0.3 }}
+                  transition={{ duration: 0.5, ease: 'easeOut' }}
+                  className="absolute -translate-x-1/2 -translate-y-1/2"
+                  style={{ left: pos.left, top: pos.top }}
+                >
+                  <span className="flex h-[46px] w-[46px] sm:h-[56px] sm:w-[56px] items-center justify-center rounded-full bg-white border border-[#0b2f73]/20 shadow-md">
+                    <GradIcon className="h-5 w-5 sm:h-6 sm:w-6 text-[#0b2f73]" strokeWidth={2.2} />
+                  </span>
+                </motion.div>
+              ))}
+
+              {/* Étiquettes de flux */}
+              <span className="absolute left-[34%] top-[30%] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white border border-[#0b2f73]/15 px-2.5 py-1 text-[10px] font-bold text-[#0b2f73] shadow-sm whitespace-nowrap">
+                Transferts d&apos;élèves
+              </span>
+              <span className="absolute left-[66%] top-[30%] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white border border-[#0b2f73]/15 px-2.5 py-1 text-[10px] font-bold text-[#0b2f73] shadow-sm whitespace-nowrap">
+                Candidats présentés
+              </span>
+              <span className="absolute left-[33%] top-[70%] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white border border-[#0b2f73]/15 px-2.5 py-1 text-[10px] font-bold text-[#0b2f73] shadow-sm whitespace-nowrap">
+                Enseignants proposés
+              </span>
+              <span className="absolute left-[67%] top-[70%] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white border border-[#0b2f73]/15 px-2.5 py-1 text-[10px] font-bold text-[#0b2f73] shadow-sm whitespace-nowrap">
+                Demandes d&apos;information
+              </span>
+            </motion.div>
+
+            {/* Quatre flux de l'écosystème */}
+            <motion.div
+              variants={staggerContainer}
+              initial="hidden"
+              whileInView="show"
+              viewport={{ once: true, amount: 0.25 }}
+              className="space-y-4"
+            >
+              {[
+                {
+                  icon: ArrowLeftRight,
+                  title: 'Transferts d\u2019élèves entre écoles',
+                  text: 'Le transfert d\u2019un élève d\u2019une école à une autre s\u2019effectue au sein même de l\u2019écosystème : le dossier complet accompagne l\u2019élève, sans ressaisie ni rupture d\u2019information, et le mouvement demeure tracé de bout en bout pour les deux établissements.',
+                },
+                {
+                  icon: Crown,
+                  title: 'Intégration au patronat départemental',
+                  text: 'Depuis Academia Helm, le patronat est connecté à toutes les écoles de l\u2019écosystème et procède à leur intégration, département par département, au sein du patronat départemental compétent — celui du Borgou, par exemple.',
+                },
+                {
+                  icon: ClipboardCheck,
+                  title: 'Candidats présentés en temps réel',
+                  text: 'Une école tenante rattachée à un patronat présente ses candidats directement depuis l\u2019application ; le patronat reçoit dynamiquement la liste des candidats ainsi soumis. Les demandes d\u2019information transitent par un circuit direct et gagnent en fluidité.',
+                },
+                {
+                  icon: GradIcon,
+                  title: 'Mobilisation des enseignants pour les examens',
+                  text: 'Lorsque le patronat prépare l\u2019organisation des examens et recherche des enseignants, chaque école propose les siens depuis l\u2019écosystème Academia Helm — une mise en relation immédiate, fluide et entièrement tracée.',
+                },
+              ].map((feature) => (
+                <motion.div
+                  key={feature.title}
+                  variants={fadeUp}
+                  className="flex gap-4 rounded-2xl border border-[#0b2f73]/10 bg-white p-5 shadow-[0_18px_40px_-24px_rgba(11,47,115,0.3)]"
+                >
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#0b2f73] to-[#1d4fa5] shadow-md">
+                    <feature.icon className="h-5 w-5 text-[#f5b335]" strokeWidth={2.2} />
+                  </span>
+                  <div>
+                    <h4 className="font-extrabold text-[#0b2f73] leading-snug">{feature.title}</h4>
+                    <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">{feature.text}</p>
+                  </div>
+                </motion.div>
+              ))}
+            </motion.div>
+          </div>
+
+          {/* Fil conducteur — l'organisation des examens du patronat (Federis) */}
+          <motion.div
+            variants={fadeUp}
+            initial="hidden"
+            whileInView="show"
+            viewport={{ once: true }}
+            className="mt-12 flex justify-center"
+          >
+            <a
+              href={FEDERIS_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2.5 rounded-full border border-[#0b2f73]/15 bg-white px-5 py-2.5 text-sm font-semibold text-[#0b2f73] shadow-sm hover:shadow-md transition-shadow"
+            >
+              <Crown className="h-4 w-4 text-[#a67410]" />
+              L&apos;organisation des examens par le patronat est portée par Academia Federis
+              <ArrowRight className="h-4 w-4" />
+            </a>
           </motion.div>
         </div>
       </section>

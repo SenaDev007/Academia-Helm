@@ -9,6 +9,7 @@ import { Metadata } from 'next';
 import PremiumLandingPage from '@/components/public/PremiumLandingPage';
 import StructuredData from '@/components/public/StructuredData';
 import { PWAInstallPrompt } from '@/components/pwa/PWAInstallPrompt';
+import { getPublicPlatformStats } from '@/lib/api/public-stats-server';
 import {
   buildAbsoluteOGImageUrl,
   detectRequestHostname,
@@ -103,16 +104,29 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-// Pas de fetch SSR vers l'API (évite blocage si API down) ; avis = client dans ReviewsSection.
-// ✅ Prerendering: static page with ISR (revalidate every 1 hour)
-export const revalidate = 3600; // ISR — regenerate every hour
+// Fetch SSR LIMITÉ aux stats du hero via getPublicPlatformStats() : timeout
+// court (3,5 s), micro-cache 60 s et retour gracieux (null) — jamais de
+// blocage du rendu si l'API est down. Les autres données (avis…) restent
+// chargées côté client.
+// ✅ Prerendering: static page with ISR (revalidate every 5 minutes — aligné
+// sur le cache Redis 5 min du backend pour les stats du hero, cf.
+// getPublicPlatformStats : chiffres servus depuis le HTML statique, jamais
+// plus vieux que 5 minutes).
+export const revalidate = 300; // ISR — regenerate every 5 minutes
 export const dynamic = 'force-static'; // Force static generation
 
-export default function HomePage() {
+export default async function HomePage() {
+  // ⚡ PERF hero : statistiques pré-chargées côté serveur — les chiffres
+  // (élèves impactés, écoles partenaires, années d'expérience) arrivent dans
+  // le HTML initial et s'affichent instantanément, sans squelette ni attente
+  // réseau. En cas d'indisponibilité du backend, null est transmis et le
+  // composant resynchronise discrètement côté client.
+  const initialStats = await getPublicPlatformStats();
+
   return (
     <>
       <StructuredData platformReviews={[]} />
-      <PremiumLandingPage />
+      <PremiumLandingPage initialStats={initialStats} />
       {/* ⭐ PWA — bannière d'installation du site Academia Helm
           (PC : Chrome/Edge ; mobile : Android + iOS instructions) */}
       <PWAInstallPrompt appName="Academia Helm" />

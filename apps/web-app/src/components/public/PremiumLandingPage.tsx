@@ -1709,10 +1709,10 @@ export default function PremiumLandingPage({
                 className="rounded-[1.75rem] border border-white/25 bg-white/10 backdrop-blur-sm p-2.5 shadow-[0_32px_80px_-24px_rgba(7,29,73,0.7)]"
               >
                 <Image
-                  src="/images/hero/hero-illustration.webp"
-                  alt="Illustration — une directrice et son équipe devant le tableau de bord Academia Helm"
-                  width={1200}
-                  height={686}
+                  src="/images/hero/hero-illustration-tech.webp"
+                  alt="Illustration — une directrice afro-américaine et son équipe dans une école moderne high-tech, écran de pilotage Academia Helm en arrière-plan"
+                  width={1344}
+                  height={768}
                   priority
                   sizes="(max-width: 1024px) 100vw, 50vw"
                   className="w-full h-auto rounded-[1.25rem]"

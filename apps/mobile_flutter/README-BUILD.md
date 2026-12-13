@@ -140,8 +140,9 @@ rejeté par Play Console. **La clé attendue est unique et non négociable :**
 > - `keystore.properties` d'origine (champ `storePassword`) **OUVRE**
 >   `academia-helm-release.keystore` ✓ (alias `academiahelm`,
 >   `PrivateKeyEntry`, DN conforme) — le mot de passe était donc bien dans
->   le kit livré à l'époque, pas dans `mot-de-passe-keystore.txt` (celui-ci
->   ouvre l'ancien `upload-keystore.jks`, clé d'un autre projet) ;
+>   le kit livré à l'époque, pas dans `mot-de-passe-keystore.txt` (vérifié
+>   par keytool ensuite : celui-ci n'ouvre AUCUN des deux keystores —
+>   cf. rejet du 2026-12-14 ci-dessous) ;
 > - empreinte **SHA-1 = `91:52:30:0A:54:EA:E0:77:54:8E:EA:6A:2F:35:BC:58:
 >   04:30:00:77`** = **exactement** l'empreinte attendue par Play Console ✓ ;
 > - SHA-256 = `21:24:E3:6E:…` = empreinte documentée du README d'origine ✓
@@ -162,6 +163,27 @@ rejeté par Play Console. **La clé attendue est unique et non négociable :**
 
 ⚠️ Un `.jks` nommé `upload-keystore.jks` à la racine d'un ancien projet n'est
 PAS la clé Play — toujours vérifier le SHA-1 avec keytool avant tout build.
+
+### Rejet du 2026-12-14 — même empreinte `39:9E:E6:…`, deux causes locales
+
+La copie locale de `keystore.properties` du promoteur était **éditée** :
+
+1. **Chemin faux** : son en-tête (époque Capacitor) indiquait
+   `apps/mobile/android/` — Gradle lit exclusivement
+   `apps/mobile_flutter/android/keystore.properties` (`rootProject.file`),
+   donc fichier invisible → signature debug → rejet Play.
+2. **`storePassword` remplacé** : la copie contenait le mot de passe de
+   l'ancien projet (vérifié par keytool : il ouvre `upload-keystore.jks`
+   et est **refusé** par `academia-helm-release.keystore`). Le keystore de
+   release utilise **le même mot de passe pour store et key**
+   (README-SIGNING.txt) — donc `storePassword` = valeur du champ
+   `keyPassword` de la même copie (déjà correcte chez le promoteur).
+
+**Correctif** : recopier le `keystore.properties` du kit **verbatim, sans
+aucune édition** (à défaut : `storePassword` := valeur du `keyPassword`
+déjà correct), supprimer toute copie traînante sous `apps\mobile\android\`,
+`flutter clean`, rebuild, puis vérifier le SHA-1 de l'AAB
+(`keytool -printcert -jarfile …` = `91:52:30:0A:…`) avant téléversement.
 
 ## Dépannage build — verrous Gradle
 

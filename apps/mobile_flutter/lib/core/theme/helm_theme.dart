@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import 'helm_palette.dart';
+import '../desktop/desktop_platform.dart';
 
 /// Rayons officiels de l'app (tokens uniques — cf. HelmRadius).
 const double kHelmCardRadius = HelmRadius.card;
@@ -88,6 +89,21 @@ ThemeData buildHelmTheme({Color? primary, Color? accent}) {
       color: HelmPalette.borderLight,
       thickness: 1,
       space: 1,
+    ),
+    // ⭐ 2026-12-13 — Desktop (version Windows) : scrollbar toujours visible
+    //    et à l'épaisseur souris — sur mobile elle reste contextuelle (thumb
+    //    fin, disparition automatique, inchangé).
+    scrollbarTheme: ScrollbarThemeData(
+      thumbVisibility: WidgetStateProperty.all(isDesktopPlatform),
+      thickness: WidgetStateProperty.resolveWith<double>(
+        (Set<WidgetState> states) =>
+            states.contains(WidgetState.hovered) ? 9.0 : 6.5,
+      ),
+      radius: const Radius.circular(8),
+      trackVisibility: const WidgetStatePropertyAll<bool>(false),
+      thumbColor: WidgetStateProperty.all(
+        HelmPalette.graphite500.withValues(alpha: 0.45),
+      ),
     ),
     // ── Formes officielles (border radius unifiés, cf. HelmRadius) ──
     cardTheme: CardThemeData(

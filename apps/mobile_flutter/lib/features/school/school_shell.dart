@@ -8,11 +8,13 @@ import '../../core/auth/academic_year_controller.dart';
 import '../../core/auth/role_portal_map.dart';
 import '../../core/auth/school_modules.dart';
 import '../../core/auth/user_scope.dart';
+import '../../core/desktop/desktop_platform.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/notifications/notification_center.dart';
 import '../../shared/profile/profile_sheet.dart';
+import '../../shared/widgets/helm_desktop_scaffold.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import '../../shared/widgets/offline_banner.dart';
 import '../../shared/widgets/portal_switch.dart';
@@ -289,6 +291,47 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
 
     final int selected = _index.clamp(0, modules.length - 1);
     final double topInset = MediaQuery.of(context).padding.top;
+
+    // ⭐ 2026-12-13 — Version Windows installable : shell sidebar desktop
+    //    (branding marine, sélecteur animé or, hover souris, sidebar
+    //    rétractable Ctrl+B) dès que la fenêtre est assez large — le mobile
+    //    et les fenêtres étroites gardent la NavigationBar d'origine.
+    if (isDesktopWindow(context)) {
+      return HelmDesktopScaffold(
+        items: modules
+            .map((SchoolModule m) =>
+                HelmSidebarItem(label: m.label, icon: m.icon))
+            .toList(),
+        selectedIndex: selected,
+        onSelect: (int i) => setState(() => _index = i),
+        content: AnimatedSwitcher(
+          duration: HelmMotion.normal,
+          switchInCurve: HelmMotion.entrance,
+          transitionBuilder: HelmMotion.switcherTransition,
+          child: KeyedSubtree(
+            key: ValueKey<String>(modules[selected].route),
+            child: modules[selected].route == '/app/surveillant'
+                ? PortalHomeScreen(
+                    modules: modules,
+                    currentIndex: selected,
+                    onSelect: (int i) => setState(() => _index = i),
+                  )
+                : _moduleBody(modules[selected]),
+          ),
+        ),
+        brandTitle: tenant?.name.isNotEmpty == true
+            ? tenant!.name
+            : (ref.watch(tenantBrandingProvider)?.name ?? 'Academia Helm'),
+        yearBadge: year,
+        roleLabel: roleDisplayLabel(role),
+        headerBadges: _scopeBadges(ref.watch(userScopeProvider), role),
+        logoUrl: logoUrl,
+        accent: accent,
+        userInitials: auth.user?.initials ?? 'AH',
+        onOpenProfile: () => showProfileSheet(context),
+        onLogout: _confirmLogout,
+      );
+    }
 
     return Scaffold(
       key: _scaffoldKey,

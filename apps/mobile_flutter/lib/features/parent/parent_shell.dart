@@ -7,10 +7,12 @@ import '../../core/auth/academic_year_controller.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/user_scope.dart';
 import '../../core/api/api_exception.dart';
+import '../../core/desktop/desktop_platform.dart';
 import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/notifications/notification_center.dart';
 import '../../shared/profile/profile_sheet.dart';
+import '../../shared/widgets/helm_desktop_scaffold.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import 'parent_dashboard_screen.dart';
 import 'parent_children_screen.dart';
@@ -233,6 +235,40 @@ class _ParentShellState extends ConsumerState<ParentShell> {
     final String? tenantId = auth.tenant?.id;
     final double topInset = MediaQuery.of(context).padding.top;
     final _ParentModule selected = _kModules[_index];
+
+    // ⭐ 2026-12-13 — Version Windows installable : shell sidebar desktop
+    //    pour le portail Parent (une fois les enfants chargés) — même
+    //    logo unique que le mobile (identité par niveau → branding tenant).
+    //    Mobile, écrans de chargement et d'erreur : intouchés
+    //    (AnnotatedRegion du header navy conservé, pas de barre d'état
+    //    sur desktop).
+    if (!_loadingChildren && _loadError.isEmpty && isDesktopWindow(context)) {
+      return HelmDesktopScaffold(
+        items: _kModules
+            .map((_ParentModule m) =>
+                HelmSidebarItem(label: m.label, icon: m.icon))
+            .toList(),
+        selectedIndex: _index,
+        onSelect: (int i) => setState(() => _index = i),
+        content: AnimatedSwitcher(
+          duration: HelmMotion.normal,
+          switchInCurve: HelmMotion.entrance,
+          transitionBuilder: HelmMotion.switcherTransition,
+          child: KeyedSubtree(
+            key: ValueKey<String>(selected.route),
+            child: _moduleBody(selected),
+          ),
+        ),
+        brandTitle: schoolName,
+        yearBadge: year,
+        roleLabel: 'Parent',
+        logoUrl: logoUrl,
+        accent: HelmPalette.goldSite,
+        userInitials: auth.user?.initials ?? 'P',
+        onOpenProfile: () => showProfileSheet(context),
+        onLogout: _confirmLogout,
+      );
+    }
 
     // ⭐ 2026-12-13 — BARRE D'ÉTAT SYSTÈME : header parent = dégradé navy
     //    (navyLegacy → navySite) derrière la barre d'état du téléphone.

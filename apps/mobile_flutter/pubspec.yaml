@@ -1,7 +1,7 @@
 name: academia_helm
 description: "Academia Helm — Application mobile native Flutter (réplique du portail web, multi-tenant)."
 publish_to: "none"
-version: 1.0.56+64
+version: 1.0.57+65
 
 environment:
   # pdf 3.13.x exige Dart ≥ 3.12 (chaîne image 4.13 / archive 4.7).
@@ -60,10 +60,23 @@ dependencies:
   cupertino_icons: ^1.0.8
   flutter_svg: ^2.6.0
 
+  # ─ Desktop Windows (version installable, 2026-12-13) ─
+  #    • window_manager        → titre/taille/centrage de la fenêtre ;
+  #    • sqflite_common_ffi    → SQLite via FFI (sqflite n'existe pas sur
+  #      Windows) : moteur offline-first inchangé ;
+  #    • sqlite3_flutter_libs  → embarque sqlite3.dll dans le build Windows.
+  window_manager: ^0.4.3
+  sqflite_common_ffi: ^2.3.4
+  sqlite3_flutter_libs: ^0.5.26
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^4.0.0
+
+  # ⭐ Packaging MSIX optionnel (Store Windows / sideload signé) —
+  #    l'installateur principal reste Inno Setup (windows/installer.iss).
+  msix: ^3.16.8
 
 flutter:
   uses-material-design: true
@@ -93,3 +106,14 @@ flutter:
     - family: Caveat
       fonts:
         - asset: assets/fonts/caveat.ttf
+
+# ⭐ 2026-12-13 — Version Windows installable : packaging MSIX
+#    (flutter pub run msix:create). L'installateur grand public standard
+#    reste l'exe Inno Setup — voir docs/BUILD_WINDOWS.md.
+msix_config:
+  display_name: Academia Helm
+  publisher_display_name: Yehior Tech
+  identity_name: com.yehiortech.academiahelm
+  msix_version: 1.0.57.0
+  logo_path: assets/brand/logo_academia_helm.png
+  capabilities: internetClient

@@ -8,11 +8,13 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/auth/role_portal_map.dart';
 import '../../core/auth/user_scope.dart';
 import '../../core/auth/year_helpers.dart';
+import '../../core/desktop/desktop_platform.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/notifications/notification_center.dart';
 import '../../shared/profile/profile_sheet.dart';
+import '../../shared/widgets/helm_desktop_scaffold.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import '../../shared/widgets/offline_banner.dart';
 import '../../shared/widgets/portal_switch.dart';
@@ -371,6 +373,49 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
     //    voient l'identité de l'établissement (résolu serveur, même règle web).
     final EffectiveSchoolIdentity schoolIdentity =
         ref.watch(effectiveSchoolIdentityProvider);
+
+    // ⭐ 2026-12-13 — Version Windows installable : shell sidebar desktop
+    //    pour le portail Enseignant (12 modules affichés d'un coup d'œil,
+    //    plus de « Plus » caché dans le drawer) — MÊME identité par niveau
+    //    que la barre mobile (Paramètres > Identité). Mobile : intouché,
+    //    l'AnnotatedRegion du header navy est conservé (pas de barre
+    //    d'état sur desktop).
+    if (isDesktopWindow(context)) {
+      return HelmDesktopScaffold(
+        items: modules
+            .map((TeacherModule m) =>
+                HelmSidebarItem(label: m.label, icon: m.icon))
+            .toList(),
+        selectedIndex: selected,
+        onSelect: (int i) => setState(() => _moduleId = modules[i].id),
+        content: AnimatedSwitcher(
+          duration: HelmMotion.normal,
+          switchInCurve: HelmMotion.entrance,
+          transitionBuilder: HelmMotion.switcherTransition,
+          child: KeyedSubtree(
+            key: ValueKey<String>(active.id),
+            child: _moduleBody(
+              active,
+              (String id) => setState(() => _moduleId = id),
+            ),
+          ),
+        ),
+        brandTitle: schoolIdentity.name.isNotEmpty == true
+            ? schoolIdentity.name
+            : (tenant?.name.isNotEmpty == true
+                ? tenant!.name
+                : (ref.watch(tenantBrandingProvider)?.name ?? 'Academia Helm')),
+        yearBadge: year,
+        roleLabel: roleDisplayLabel(auth.user?.role ?? ''),
+        headerBadges: _scopeBadges(ref.watch(userScopeProvider)),
+        logoUrl: schoolIdentity.logoUrl ??
+            ref.watch(tenantBrandingProvider)?.logoUrl,
+        accent: HelmPalette.navy700,
+        userInitials: auth.user?.initials ?? 'AH',
+        onOpenProfile: () => showProfileSheet(context),
+        onLogout: _confirmLogout,
+      );
+    }
 
     // ⭐ 2026-12-13 — BARRE D'ÉTAT SYSTÈME (heure, batterie, réseau, Bluetooth)
     //    : le header enseignant est un dégradé navy sombre

@@ -17,8 +17,17 @@ dependencies:
 
   # ─ Réseau & session ─
   dio: ^5.7.0
-  flutter_secure_storage: ^9.2.2
-  shared_preferences: ^2.3.2
+  # ⭐ 10.3.4 — tire flutter_secure_storage_windows 4.x (win32 ^6) compatible
+  #    share_plus 13.x ; encryptedSharedPreferences conservé (déprécié mais
+  #    fonctionnel → les sessions stockées par la v9 restent lisibles).
+  flutter_secure_storage: ^10.3.4
+  # ⭐ 2.5.6 — tire shared_preferences_android ≥ 2.4.24 (Built-in Kotlin,
+  #    support AGP 9) : l'alerte KGP Flutter disparaît.
+  shared_preferences: ^2.5.6
+  # ⭐ Forçage direct — garantit shared_preferences_android ≥ 2.4.24
+  #    (Built-in Kotlin, support AGP 9) : sans ceci, la résolution retombe
+  #    sur 2.4.11 qui déclenche l'alerte KGP Flutter.
+  shared_preferences_android: ^2.5.5
 
   # ─ Offline-first (miroir web : IndexedDB/SQLite + Outbox + Sync Engine) ─
   #    • sqflite          → base locale SQLite (équivalent natif de
@@ -30,9 +39,15 @@ dependencies:
 
   # ─ Fichiers & médias (parité web : pièces d'admission, photo wizard,
   #    import Excel des élèves, téléchargement du template) ─
-  file_picker: ^8.1.6
+  # ⭐ 13.6.3 — API statique FilePicker.pickFiles (v11+), retour
+  #    List<PlatformFile> (v12+), win32 ^6 aligné sur share_plus 13.
+  file_picker: ^13.6.3
   image_picker: ^1.1.2
-  share_plus: ^10.1.2
+  # ⭐ 13.3.1 — Built-in Kotlin (l'alerte Flutter « applies the Kotlin Gradle
+  #    Plugin » disparaît ; les futures versions de Flutter exigeront ce
+  #    mode). L'API Share.share / Share.shareXFiles reste utilisable
+  #    (dépréciée au profit de SharePlus, non supprimée).
+  share_plus: ^13.3.1
   path_provider: ^2.1.4
 
   # ─ Ouverture de liens externes (wa.me WhatsApp, e-mail:, PDF publics)

@@ -1397,13 +1397,17 @@ Future<({List<int> bytes, String name, String mime})?> pickAttachment(
       mime: (m != null && m.isNotEmpty) ? m : 'image/jpeg',
     );
   }
-  final FilePickerResult? r = await FilePicker.platform.pickFiles(
-      type: FileType.any, withData: true);
-  if (r == null || r.files.isEmpty) return null;
-  final PlatformFile f = r.files.first;
-  if (f.bytes == null) return null;
+  // ⭐ file_picker 13 — API statique, retour non-nullable List<PlatformFile>
+  //    (annulation = liste vide) ; octets via readAsBytes() (le getter
+  //    .bytes n'existe plus).
+  final List<PlatformFile> r =
+      await FilePicker.pickFiles(type: FileType.any);
+  if (r.isEmpty) return null;
+  final PlatformFile f = r.first;
+  final List<int> fBytes = await f.readAsBytes();
+  if (fBytes.isEmpty) return null;
   return (
-    bytes: f.bytes!,
+    bytes: fBytes,
     name: f.name,
     mime: f.name.toLowerCase().endsWith('.pdf')
         ? 'application/pdf'

@@ -1355,21 +1355,18 @@ class _AdmissionDetailSheetState extends ConsumerState<_AdmissionDetailSheet> {
   /// `accept` de l'input web ; limite 20 Mo (IMAGE_OR_PDF_DATA_URL_PIPE).
   Future<void> _pickDocument() async {
     try {
-      final FilePickerResult? result = await FilePicker.platform.pickFiles(
+      // ⭐ file_picker 13 — API statique, retour non-nullable List<PlatformFile>
+      //    (annulation = liste vide) ; octets via readAsBytes() (couvre chemin
+      //    local ET URI sans chemin — les getters .bytes/.size n'existent plus).
+      final List<PlatformFile> result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: const <String>[
           'pdf', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'doc', 'docx',
         ],
-        withData: false,
       );
-      if (result == null || result.files.isEmpty) return;
-      final PlatformFile pf = result.files.single;
-      List<int> bytes = const <int>[];
-      if ((pf.path ?? '').isNotEmpty) {
-        bytes = await File(pf.path!).readAsBytes();
-      } else if (pf.bytes != null) {
-        bytes = pf.bytes!;
-      }
+      if (result.isEmpty) return;
+      final PlatformFile pf = result.single;
+      final List<int> bytes = await pf.readAsBytes();
       if (bytes.isEmpty) {
         showError(widget.outerContext, 'Fichier vide ou illisible.');
         return;

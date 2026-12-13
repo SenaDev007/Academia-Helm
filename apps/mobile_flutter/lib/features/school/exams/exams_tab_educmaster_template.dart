@@ -331,23 +331,21 @@ class _ExamsEducmasterTemplateFlowState
   // ════════════════════════════════════════════════════════════════════════
 
   Future<void> _pickFile() async {
-    FilePickerResult? result;
+    // ⭐ file_picker 13 — API statique, retour non-nullable List<PlatformFile>
+    //    (annulation = liste vide) ; octets via readAsBytes() (couvre chemin
+    //    local ET URI sans chemin — les getters .bytes/.size n'existent plus).
+    List<PlatformFile> result;
     try {
-      // ⭐ FIX (EXAMS-A) — robustesse : withData:true pour recevoir les octets
-      //    DANS le résultat (certains gestionnaires de fichiers OEM ne
-      //    renseignent pas le chemin, surtout Android 13+/iOS document picker).
-      result = await FilePicker.platform.pickFiles(
+      result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: const <String>['xlsx', 'xls'],
-        withData: true,
       );
     } catch (_) {
       // Certains OEM / anciens pickers lèvent sur FileType.custom → repli
       // FileType.any (le serveur valide lui-même le format du classeur).
       try {
-        result = await FilePicker.platform.pickFiles(
+        result = await FilePicker.pickFiles(
           type: FileType.any,
-          withData: true,
         );
       } catch (e) {
         _toast('Sélection impossible : $e', ok: false);
@@ -355,17 +353,9 @@ class _ExamsEducmasterTemplateFlowState
       }
     }
     // Annulation utilisateur → aucun toast d'erreur (retour silencieux).
-    if (result == null || result.files.isEmpty) return;
-    final PlatformFile pf = result.files.single;
-    List<int> bytes = <int>[];
-    if (pf.bytes != null && pf.bytes!.isNotEmpty) {
-      bytes = pf.bytes!;
-    } else {
-      final String? path = pf.path;
-      if (path != null && path.isNotEmpty) {
-        bytes = await File(path).readAsBytes();
-      }
-    }
+    if (result.isEmpty) return;
+    final PlatformFile pf = result.single;
+    final List<int> bytes = await pf.readAsBytes();
     if (bytes.isEmpty) {
       _toast('Fichier vide ou illisible.', ok: false);
       return;

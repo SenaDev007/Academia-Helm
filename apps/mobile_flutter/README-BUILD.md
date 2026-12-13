@@ -30,10 +30,31 @@ en conformité stricte avec `apps/web-app`.
 | SDK Flutter / Dart | Flutter stable récent (validé avec **3.50.2 / Dart 3.14.2**) — Dart ≥ **3.12** exigé (pdf 3.13.x). Sinon : `flutter upgrade` |
 | Gradle (wrapper) | **9.5.0** — minimum exigé par Flutter 3.50.x (le plugin Flutter Gradle refuse ≤ 9.3.0) et par AGP 9.3.1 |
 | Android Gradle Plugin (AGP) | **9.3.1** — exigé par Flutter 3.50.x (outils compilés contre la DSL AGP 9) |
-| Kotlin Gradle Plugin | **2.2.20** |
+| Kotlin Gradle Plugin | **2.3.20** (déclaré `apply false` — filet de sécurité ; avec `android.builtInKotlin=true`, AGP 9 compile le Kotlin en natif et le KGP n'est plus appliqué par l'app) |
 | JDK | **21** requis par Gradle 9.5 / AGP 9.3 (javac présent — JDK complet, pas un JRE) |
 | SDK Android | Platform **36** + Build-Tools **36** (compileSdk/targetSdk 36 : exigence Play Store depuis août 2026) |
 
+> ⭐ 2026-12-13 (build 1.0.65+73) — MIGRATION BUILT-IN KOTLIN + PLUGINS
+> KGP-FREE : l'outillage Flutter 3.47+ avertissait « your project's Kotlin
+> version (2.2.20) will soon be dropped, upgrade to at least 2.3.20 » et
+> « plugins that apply KGP: share_plus, shared_preferences_android — future
+> versions of Flutter will fail to build ». Corrections :
+>   • `android.builtInKotlin=true` (le migrateur Flutter avait posé `false`),
+>     plugin `kotlin-android` RETIRÉ de `app/build.gradle` et bloc
+>     `kotlinOptions{}` supprimé (jvmTarget hérite de `targetCompatibility`
+>     Java 11 — cf. developer.android.com/build/migrate-to-built-in-kotlin) ;
+>   • `share_plus` 10.1.4 → **13.3.1** (Built-in Kotlin support) ;
+>   • `shared_preferences_android` 2.4.11 → **2.5.5** via `shared_preferences`
+>     2.5.6 + contrainte directe (migré Built-in Kotlin / AGP 9) ;
+>   • `file_picker` 8.1.6 → **13.6.3** (API statique `FilePicker.pickFiles`,
+>     retour `List<PlatformFile>` non-nullable, octets via `readAsBytes()`),
+>     8 sites d'appel migrés ;
+>   • `flutter_secure_storage` 9.2.2 → **10.3.4** (alignement win32 6.x) —
+>     les sessions v9 sont auto-migrées vers les chiffreurs maison à la
+>     première lecture (aucune déconnexion forcée).
+> Pile verrouillée compatible Flutter 3.47+ (Dart 3.13) et 3.50.x (Dart 3.14).
+> vérifié : `flutter analyze` 0 erreur + `flutter build bundle --release` OK.
+>
 > ⭐ 2026-12-13 (build 1.0.49+57) — montée de chaîne imposée par Flutter
 > 3.50.x : Gradle 8.14.3 + AGP 8.11.1 n'ont PAS pu compiler (le plugin
 > Flutter Gradle exige Gradle ≥ 9.3.1 et plante sur la DSL AGP 8.x :

@@ -87,7 +87,11 @@ class AppUpdateService {
         _flexibleUpdateStarted = false;
         final completer = _downloadCompleter;
         if (completer != null && !completer.isCompleted) completer.complete();
-        return AppUpdateResult.inAppUpdateFailed;
+        // ⭐ Le futur chaîné est Future<void> (callback .then void) : le
+        //    handler doit retourner FutureOr<Null>, pas AppUpdateResult —
+        //    la valeur de retour n'est de toute façon jamais consommée
+        //    (appel fire-and-forget via unawaited()).
+        return null;
       });
     } catch (e) {
       // Build APK hors Play Store / appareil sans Google Play / zone

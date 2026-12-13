@@ -1,6 +1,10 @@
 plugins {
     id "com.android.application"
-    id "kotlin-android"
+    // ⭐ 2026-12-13 — MIGRATION BUILT-IN KOTLIN : « kotlin-android » retiré.
+    //    AGP 9 compile nativement les sources Kotlin (MainActivity.kt) via
+    //    android.builtInKotlin=true (gradle.properties) — appliquer KGP en
+    //    plus déclenchait l'avertissement Flutter « will cause build
+    //    failures in future versions ».
     id "dev.flutter.flutter-gradle-plugin"
 }
 
@@ -60,10 +64,10 @@ android {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
     }
-
-    kotlinOptions {
-        jvmTarget = "11"
-    }
+    // ⭐ 2026-12-13 — kotlinOptions { jvmTarget = "11" } RETIRÉ : ce DSL
+    //    appartenait à KGP. Avec le Built-in Kotlin d'AGP 9, jvmTarget
+    //    hérite par défaut de compileOptions.targetCompatibility (Java 11)
+    //    — cf. developer.android.com/build/migrate-to-built-in-kotlin.
 
     defaultConfig {
         applicationId "com.yehiortech.academiahelm"

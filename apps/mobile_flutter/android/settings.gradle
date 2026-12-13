@@ -26,7 +26,12 @@ pluginManagement {
 plugins {
     id "dev.flutter.flutter-plugin-loader" version "1.0.0"
     id "com.android.application" version "9.3.1" apply false
-    id "org.jetbrains.kotlin.android" version "2.2.20" apply false
+    // ⭐ 2026-12-13 — Kotlin 2.2.20 → 2.3.20 : l'outillage Flutter annonçait
+    //    « support for your project's Kotlin version (2.2.20) will soon be
+    //    dropped. Please upgrade your Kotlin version to at least 2.3.20 ».
+    //    Compatible AGP 9.3.1 ; share_plus 13 / file_picker 13 exigent
+    //    Kotlin >= 2.2.0 (satisfait).
+    id "org.jetbrains.kotlin.android" version "2.3.20" apply false
 }
 
 include ":app"

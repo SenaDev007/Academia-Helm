@@ -7,12 +7,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/models.dart';
 
 /// Stockage de session — tokens dans le coffre sécurisé Android
-/// (Keystore / EncryptedSharedPreferences), préférences non sensibles
+/// (Keystore + chiffrement AES-GCM natif), préférences non sensibles
 /// dans SharedPreferences.
 class SessionStore {
-  static const FlutterSecureStorage _secure = FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
-  );
+  /// ⭐ flutter_secure_storage 10 — le paramètre `encryptedSharedPreferences`
+  ///    (Jetpack Security, déprécié par Google) est IGNORÉ : à la première
+  ///    lecture, les données écrites par la v9 (EncryptedSharedPreferences)
+  ///    sont AUTOMATIQUEMENT migrées vers les chiffreurs maison
+  ///    (RSA-OAEP-SHA256 + AES-GCM). Les sessions existantes restent
+  ///    donc lisibles — aucune déconnexion forcée après mise à jour.
+  static const FlutterSecureStorage _secure = FlutterSecureStorage();
 
   static const String _kAccess = 'ah_access_token';
   static const String _kRefresh = 'ah_refresh_token';

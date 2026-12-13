@@ -214,21 +214,18 @@ class _StudentsImportSheetState extends ConsumerState<StudentsImportSheet> {
   // ── Sélection du fichier Excel ──
   Future<void> _pickFile() async {
     try {
-      final FilePickerResult? result = await FilePicker.platform.pickFiles(
+      // ⭐ file_picker 13 — API statique, retour non-nullable List<PlatformFile>
+      //    (annulation = liste vide) ; octets via readAsBytes() (couvre chemin
+      //    local ET URI sans chemin — les getters .bytes/.size n'existent plus).
+      final List<PlatformFile> result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: const <String>['xlsx', 'xls'],
-        withData: false,
       );
-      if (result == null || result.files.isEmpty) return;
-      final PlatformFile pf = result.files.single;
+      if (result.isEmpty) return;
+      final PlatformFile pf = result.single;
       String? path = pf.path;
-      List<int> bytes = <int>[];
-      if (path != null && path.isNotEmpty) {
-        bytes = await File(path).readAsBytes();
-      } else if (pf.bytes != null) {
-        bytes = pf.bytes!;
-        path = pf.name;
-      }
+      if ((path ?? '').isEmpty) path = pf.name;
+      final List<int> bytes = await pf.readAsBytes();
       if (bytes.isEmpty) {
         if (mounted) showError(context, 'Fichier vide ou illisible.');
         return;

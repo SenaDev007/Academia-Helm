@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
@@ -310,21 +309,25 @@ class _PreInscriptionScreenState extends ConsumerState<PreInscriptionScreen> {
 
   Future<void> _pickDocument(String key) async {
     try {
-      final FilePickerResult? result = await FilePicker.platform.pickFiles(
+      // ⭐ file_picker 13 — API statique, retour non-nullable List<PlatformFile>
+      //    (annulation = liste vide) ; taille via lengthSync(), octets via
+      //    readAsBytes() (les getters .bytes/.size n'existent plus).
+      final List<PlatformFile> result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: const <String>['pdf', 'jpg', 'jpeg', 'png', 'webp'],
-        withData: false,
       );
       if (!mounted) return;
-      final PlatformFile? file = result?.files.single;
-      if (file == null || file.path == null) return;
+      if (result.isEmpty) return;
+      final PlatformFile file = result.single;
+      if (file.path == null) return;
+      final int? fileSize = file.lengthSync();
       const int maxBytes = 20 * 1024 * 1024; // 20 Mo — même limite que l'API
-      if (file.size > maxBytes) {
+      if ((fileSize ?? 0) > maxBytes) {
         setState(() => _error =
             'Document trop volumineux (max 20 Mo par fichier) : ${file.name}');
         return;
       }
-      final List<int> bytes = await File(file.path!).readAsBytes();
+      final List<int> bytes = await file.readAsBytes();
       final String ext =
           (file.extension ?? '').toLowerCase().replaceAll('jpeg', 'jpg');
       final String mime = switch (ext) {
@@ -339,7 +342,7 @@ class _PreInscriptionScreenState extends ConsumerState<PreInscriptionScreen> {
         _docs[key] = _DocAttachment(
           fileName: file.name,
           mimeType: mime,
-          fileSize: file.size,
+          fileSize: fileSize ?? bytes.length,
           dataUrl: 'data:$mime;base64,${base64Encode(bytes)}',
         );
       });

@@ -177,15 +177,24 @@ class _FinanceModuleScreenState extends ConsumerState<FinanceModuleScreen> {
         ),
         const SizedBox(height: 10),
 
-        // ── KPIs d'en-tête (mapping exact du web) ──
-        _HeaderKpis(
-          loading: _kpiLoading,
-          totalRevenue: _totalRevenue,
-          recoveryRate: _recoveryRate,
-          totalExpenses: _totalExpenses,
-          criticalArrears: _criticalArrears,
-        ),
-        const SizedBox(height: 12),
+        // ── KPIs d'en-tête — UNIQUEMENT sur l'onglet Tableau de Bord.
+        // ⭐ 2026-12-13 (retour promoteur) : avant, les 4 KPIs s'affichaient
+        //    au-dessus des onglets SUR TOUS LES ONGLETS et prenaient la
+        //    moitié de l'écran mobile. Parité web : le web les porte dans le
+        //    ModuleHeader (compact en desktop) ; sur mobile on ne les garde
+        //    que sur le Tableau de Bord — chaque autre onglet occupe TOUTE
+        //    la page. Le Tableau de Bord continue d'afficher les siennes
+        //    (FinanceDashboardV2) en plus des 4 KPIs d'en-tête.
+        if (_activeTab == 'dashboard') ...<Widget>[
+          _HeaderKpis(
+            loading: _kpiLoading,
+            totalRevenue: _totalRevenue,
+            recoveryRate: _recoveryRate,
+            totalExpenses: _totalExpenses,
+            criticalArrears: _criticalArrears,
+          ),
+          const SizedBox(height: 12),
+        ],
 
         // ── Barre d'onglets scrollable (labels exacts web) ──
         _TabBar(

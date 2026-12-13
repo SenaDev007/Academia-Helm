@@ -241,6 +241,82 @@ PowerShell ci-dessus (Remove-Item puis flutter clean + build).
   ouvert (sa sync Gradle en arrière-plan prend le même verrou). Un seul
   environnement de build à la fois.
 
+### Cas 3 — « Unexpected lock protocol found in lock file. Expected 3, found 0 » (verrou de cache corrompu)
+
+Erreur type lors du build — la configuration échoue très vite (sous 1 min,
+avant toute compilation Dart) sur un sous-projet plugin :
+
+```
+A problem occurred configuring project ':flutter_plugin_android_lifecycle'.
+> Unexpected lock protocol found in lock file. Expected 3, found 0.
+> java.lang.NullPointerException (no error message)
+BUILD FAILED in 44s
+```
+
+Ce n'est **pas un bug du code** : un fichier `.lock` du cache Gradle a été
+créé mais son en-tête de protocole n'a jamais été écrit (fichier 0 octet —
+d'où « found 0 »). Scénario typique : un build précédent a été interrompu
+brutalement (`taskkill /F /IM java.exe` pendant que le daemon détenait le
+verrou, Ctrl+C, coupure, plantage Windows). Le `NullPointerException` qui
+suit n'est qu'une conséquence — Gradle s'attend à un verrou lisible et tombe
+sur un fichier vide.
+
+Différence avec les cas 1 et 2 : le verrou corrompu ne se trouve **ni dans
+le projet, ni dans la distribution**, mais dans le **cache global**
+(`C:\Users\<user>\.gradle\caches`) ou dans le **dossier Gradle d'un plugin
+pub** (`%LOCALAPPDATA%\Pub\Cache\hosted\pub.dev\<plugin>\android\.gradle`).
+Le nettoyage du Cas 2 (projet seul) ne suffit donc pas ici.
+
+Procédure (PowerShell — fermer Android Studio d'abord) :
+
+```powershell
+# 1. Tuer tous les JVM/daemons restants (« ERROR: not found » = bénin)
+taskkill /F /IM java.exe
+taskkill /F /IM dart.exe
+
+# 2. Supprimer les fichiers .lock vides/corrompus du cache global Gradle
+Get-ChildItem "$env:USERPROFILE\.gradle" -Recurse -Filter *.lock -ErrorAction SilentlyContinue |
+  Where-Object { $_.Length -eq 0 } | Remove-Item -Force
+
+# 3. Supprimer le journal de cache (reconstruit automatiquement)
+Remove-Item -Recurse -Force "$env:USERPROFILE\.gradle\caches\journal-1" -ErrorAction SilentlyContinue
+
+# 4. Supprimer le .gradle du projet (recréé à chaque build)
+Remove-Item -Recurse -Force "C:\Users\USER\AndroidStudioProjects\Academia-Helm\apps\mobile_flutter\android\.gradle" -ErrorAction SilentlyContinue
+
+# 5. Supprimer les .gradle des plugins pub (source de l'erreur :flutter_plugin_android_lifecycle)
+Get-ChildItem "$env:LOCALAPPDATA\Pub\Cache\hosted" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+  Get-ChildItem $_.FullName -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+    Remove-Item -Recurse -Force (Join-Path $_.FullName "android\.gradle") -ErrorAction SilentlyContinue
+  }
+}
+
+# 6. Nettoyer puis reconstruire UNE seule fois
+Set-Location "C:\Users\USER\AndroidStudioProjects\Academia-Helm\apps\mobile_flutter"
+flutter clean
+flutter build apk --release
+```
+
+**Plan B** : redémarrer Windows, puis immédiatement après (sans ouvrir
+Android Studio) exécuter les étapes 2 à 6 ci-dessus.
+
+**Dernier recours** (uniquement si l'erreur persiste) : raser tout le cache
+Gradle — les dépendances se re-téléchargent (le miroir Tencent est déjà
+configuré, prévoir 5–15 min selon le réseau) :
+
+```powershell
+Remove-Item -Recurse -Force "$env:USERPROFILE\.gradle\caches" -ErrorAction SilentlyContinue
+```
+
+À retenir :
+- Un `taskkill /F` sur java.exe pendant un build en cours est la première
+  cause de ce verrou : privilégier `cd android ; .\gradlew.bat --stop`
+  pour arrêter les daemons proprement.
+- Si Android Studio affiche le message « Flutter Fix — AGP 9 / newDsl » en
+  fin d'échec : il est sans objet ici — `gradle.properties` posait déjà
+  `android.newDsl=false` et `android.builtInKotlin=true` (commit 1544c389).
+  La cause racine de l'échec reste le verrou corrompu.
+
 ## Architecture du projet
 
 ```

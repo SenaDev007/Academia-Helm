@@ -1,5 +1,5 @@
 # Conditions Générales de Vente (CGV)
-## Academia Hub - Plateforme de Gestion Scolaire
+## Academia Helm - Plateforme de Gestion Scolaire
 
 **Version 1.0**  
 **Date d'entrée en vigueur : 2025**
@@ -8,9 +8,9 @@
 
 ## 1. Préambule
 
-Les présentes Conditions Générales de Vente (ci-après "CGV") régissent la vente et la fourniture des services de la plateforme **Academia Hub**, édité par **YEHI OR Tech** (ci-après "l'Éditeur" ou "nous").
+Les présentes Conditions Générales de Vente (ci-après "CGV") régissent la vente et la fourniture des services de la plateforme **Academia Helm**, édité par **YEHI OR Tech** (ci-après "l'Éditeur" ou "nous").
 
-Ces CGV s'appliquent à tous les établissements d'enseignement privés souhaitant souscrire à Academia Hub, sans exception ni réserve.
+Ces CGV s'appliquent à tous les établissements d'enseignement privés souhaitant souscrire à Academia Helm, sans exception ni réserve.
 
 ---
 
@@ -18,16 +18,16 @@ Ces CGV s'appliquent à tous les établissements d'enseignement privés souhaita
 
 **YEHI OR Tech**  
 Siège social : [Adresse à compléter]  
-Email : contact@academiahub.com  
-Site web : www.academiahub.com
+Email : contact@academiahelm.com  
+Site web : www.academiahelm.com
 
 ---
 
 ## 3. Objet
 
-Les présentes CGV ont pour objet de définir les conditions de vente et de fourniture des services Academia Hub, notamment :
+Les présentes CGV ont pour objet de définir les conditions de vente et de fourniture des services Academia Helm, notamment :
 - La souscription initiale
-- L'abonnement mensuel
+- L'abonnement annuel
 - Les tarifs et modalités de paiement
 - Les conditions de suspension et de résiliation
 
@@ -37,7 +37,7 @@ Les présentes CGV ont pour objet de définir les conditions de vente et de four
 
 ### 4.1. Description des Services
 
-Academia Hub est une plateforme SaaS de gestion scolaire complète comprenant :
+Academia Helm est une plateforme SaaS de gestion scolaire complète comprenant :
 
 **Modules principaux (7 modules)** :
 1. Gestion des Élèves et Scolarité
@@ -63,7 +63,7 @@ Academia Hub est une plateforme SaaS de gestion scolaire complète comprenant :
 ### 4.2. Caractéristiques des Services
 
 - Accès 24/7 via internet
-- Sous-domaine dédié (ex: `nom-ecole.academiahub.com`)
+- Sous-domaine dédié (ex: `nom-ecole.academiahelm.com`)
 - Multi-utilisateurs avec gestion des rôles
 - Sauvegarde automatique des données
 - Support technique inclus
@@ -75,26 +75,34 @@ Academia Hub est une plateforme SaaS de gestion scolaire complète comprenant :
 
 ### 5.1. Souscription Initiale
 
-**Montant** : 100.000 FCFA (cent mille francs CFA)  
+**Montant** : 500.000 FCFA (cinq cent mille francs CFA)  
 **Nature** : Paiement unique, non remboursable  
-**Période d'essai** : 30 jours avec accès complet à tous les modules
+**Activation** : Immédiate et complète dès validation du paiement — conformément au contrat, la souscription est ACTIVE dès la première connexion (aucune période d'essai)
 
 Cette souscription initiale est **obligatoire** pour activer le compte et accéder à la plateforme.
 
-### 5.2. Abonnement Mensuel Standard
+### 5.2. Abonnement Annuel selon le Plan
 
-**Montant** : 15.000 FCFA (quinze mille francs CFA) par établissement et par mois  
-**Activation** : Automatique après la période d'essai de 30 jours  
-**Périodicité** : Mensuelle, renouvellement automatique
+**Grille tarifaire officielle** (contrat — Article 3, conforme à la page Tarification) :
+
+| Plan | Effectif | Activation | Abonnement annuel |
+| --- | --- | --- | --- |
+| Helm Essentiel | 1 à 50 élèves | 500.000 FCFA | 50.000 FCFA / an |
+| Helm Croissance | 51 à 150 élèves | 500.000 FCFA | 75.000 FCFA / an |
+| Helm Performance | 151 à 400 élèves | 500.000 FCFA | 100.000 FCFA / an |
+| Helm Institution | 401 élèves et plus | 500.000 FCFA | 150.000 FCFA / an |
+
+**Option Bilingue** : +100.000 FCFA / an (Article 4 du contrat).
+Les frais d'activation sont **uniformes** pour tous les plans.  
+**Activation** : Immédiate dès validation du paiement (aucune période d'essai — souscription ACTIVE conformément au contrat)  
+**Périodicité** : Annuelle, à l'échéance du contrat
 
 ### 5.3. Tarification Groupe Scolaire
 
 Pour les promoteurs gérant plusieurs établissements :
 
-- **1 école** : 15.000 FCFA / mois
-- **2 écoles** : 25.000 FCFA / mois (au lieu de 30.000 FCFA)
-  - **Économie** : 5.000 FCFA / mois
-- **3 écoles et plus** : Tarification sur devis (nous contacter)
+- **1 école** : abonnement annuel selon le plan (de 50.000 à 150.000 FCFA / an selon l'effectif)
+- **2 écoles et plus** : tarification annuelle dégressive, définie lors de la souscription (grille groupe ou devis personnalisé)
 
 **Conditions** :
 - Les établissements doivent appartenir au même groupe scolaire
@@ -117,7 +125,7 @@ L'Établissement doit :
 1. Remplir le formulaire d'inscription en ligne
 2. Fournir les informations requises (nom, type, coordonnées, responsable)
 3. Accepter les CGU et CGV
-4. Effectuer le paiement de la souscription initiale (100.000 FCFA)
+4. Effectuer le paiement de la souscription initiale (500.000 FCFA)
 
 ### 6.2. Validation de la Commande
 
@@ -146,21 +154,21 @@ Le paiement s'effectue exclusivement via **Fedapay**, solution de paiement en li
 
 ### 7.2. Paiement de la Souscription Initiale
 
-- **Montant** : 100.000 FCFA
+- **Montant** : 500.000 FCFA
 - **Moment** : Au moment de l'inscription
 - **Méthode** : Paiement unique via Fedapay
 - **Confirmation** : Immédiate après validation du paiement
 
-### 7.3. Paiement de l'Abonnement Mensuel
+### 7.3. Paiement de l'Abonnement Annuel
 
-- **Montant** : 15.000 FCFA / mois (ou tarif groupe si applicable)
-- **Moment** : Automatique, chaque mois
-- **Méthode** : Paiement récurrent via Fedapay
-- **Prélèvement** : Automatique à la date d'échéance
+- **Montant** : de 50.000 à 150.000 FCFA / an selon le plan souscrit (option bilingue : +100.000 FCFA / an)
+- **Moment** : À chaque échéance annuelle
+- **Méthode** : Paiement via Fedapay
+- **Prélèvement** : À la date d'échéance du contrat
 
 ### 7.4. Échec de Paiement
 
-En cas d'échec de paiement de l'abonnement mensuel :
+En cas d'échec de paiement de l'abonnement annuel :
 1. **Jour J** : Tentative de prélèvement automatique
 2. **J+1 à J+7** : Relance automatique par email
 3. **J+7** : Suspension de l'accès en écriture (lecture seule)
@@ -173,7 +181,7 @@ L'Établissement peut régulariser son paiement à tout moment pour réactiver s
 
 Une facture est générée automatiquement pour :
 - La souscription initiale
-- Chaque abonnement mensuel
+- Chaque abonnement annuel
 
 Les factures sont disponibles dans l'espace de gestion de l'Établissement et peuvent être téléchargées au format PDF.
 
@@ -188,14 +196,14 @@ Conformément à la législation en vigueur, l'Établissement dispose d'un déla
 ### 8.2. Exercice du Droit de Rétractation
 
 Pour exercer son droit de rétractation, l'Établissement doit :
-- Envoyer un email à contact@academiahub.com
+- Envoyer un email à contact@academiahelm.com
 - Indiquer clairement sa volonté de se rétracter
 - Fournir les informations de commande
 
 ### 8.3. Remboursement
 
 En cas de rétractation dans les délais et conditions prévus :
-- Le remboursement de la souscription initiale (100.000 FCFA) est effectué sous 14 jours
+- Le remboursement de la souscription initiale (500.000 FCFA) est effectué sous 14 jours
 - Le remboursement s'effectue par le même moyen de paiement utilisé
 - Le compte est immédiatement désactivé
 
@@ -207,7 +215,7 @@ En cas de rétractation dans les délais et conditions prévus :
 
 ### 9.1. Suspension pour Non-Paiement
 
-En cas d'échec de paiement de l'abonnement mensuel :
+En cas d'échec de paiement de l'abonnement annuel :
 - **J+7** : Suspension de l'accès en écriture (lecture seule)
 - **J+30** : Suspension complète de l'accès
 - **J+60** : Résiliation automatique
@@ -242,7 +250,7 @@ En cas de résiliation :
 
 ### 10.1. Garantie de Conformité
 
-L'Éditeur garantit que la plateforme Academia Hub fonctionne conformément à sa documentation et aux fonctionnalités décrites.
+L'Éditeur garantit que la plateforme Academia Helm fonctionne conformément à sa documentation et aux fonctionnalités décrites.
 
 ### 10.2. Limitation de Responsabilité
 
@@ -251,7 +259,7 @@ L'Éditeur ne peut être tenu responsable :
 - Des dommages résultant d'une utilisation non conforme
 - Des dommages résultant d'une interruption de service due à un cas de force majeure
 
-La responsabilité de l'Éditeur est limitée au montant de l'abonnement mensuel payé par l'Établissement.
+La responsabilité de l'Éditeur est limitée au montant de l'abonnement annuel payé par l'Établissement.
 
 ### 10.3. Force Majeure
 
@@ -263,7 +271,7 @@ L'Éditeur ne peut être tenu responsable en cas de force majeure ou d'événeme
 
 ### 11.1. Propriété de l'Éditeur
 
-Academia Hub, son code source, son design, ses logos et toutes ses fonctionnalités sont la propriété exclusive de YEHI OR Tech.
+Academia Helm, son code source, son design, ses logos et toutes ses fonctionnalités sont la propriété exclusive de YEHI OR Tech.
 
 ### 11.2. Propriété des Données
 
@@ -303,7 +311,7 @@ Une documentation complète est disponible sur la plateforme pour guider l'utili
 
 ### 14.1. Réclamations
 
-Toute réclamation doit être adressée par email à contact@academiahub.com. L'Éditeur s'engage à répondre dans un délai de 5 jours ouvrables.
+Toute réclamation doit être adressée par email à contact@academiahelm.com. L'Éditeur s'engage à répondre dans un délai de 5 jours ouvrables.
 
 ### 14.2. Médiation
 
@@ -319,7 +327,7 @@ Les présentes CGV sont régies par le droit béninois. À défaut d'accord amia
 
 ### 15.1. Intégralité
 
-Les présentes CGV constituent l'intégralité de l'accord entre les parties concernant la vente et la fourniture des services Academia Hub.
+Les présentes CGV constituent l'intégralité de l'accord entre les parties concernant la vente et la fourniture des services Academia Helm.
 
 ### 15.2. Modification
 
@@ -340,8 +348,8 @@ Le fait pour l'une des parties de ne pas se prévaloir d'une clause des présent
 Pour toute question relative aux présentes CGV, vous pouvez nous contacter :
 
 **YEHI OR Tech**  
-Email : contact@academiahub.com  
-Site web : www.academiahub.com
+Email : contact@academiahelm.com  
+Site web : www.academiahelm.com
 
 ---
 

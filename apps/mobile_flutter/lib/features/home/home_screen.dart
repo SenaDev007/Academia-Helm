@@ -117,7 +117,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             Container(
               color: HelmPalette.navySite,
               padding: EdgeInsets.fromLTRB(16, topInset + 8, 16, 10),
-              child: Row(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1180),
+                  child: Row(
                 children: <Widget>[
                   const HelmLogo(size: 38),
                   const SizedBox(width: 10),
@@ -151,7 +154,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ],
               ),
-            ),
+            )
+                ),
+              ),,
             // ── VITRINE — BANDES ALTERNÉES pleine largeur ──
             Expanded(
               child: SingleChildScrollView(
@@ -174,7 +179,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ],
                         ),
                       ),
-                      child: Stack(
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 1180),
+                          child: Stack(
                         children: <Widget>[
                           // Blobs décoratifs discrets (marque) — sur le gris.
                           Positioned(
@@ -500,18 +508,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                         ],
                       ),
-                    ),
+                    )
+                        ),
+                      ),,
                     // ═══════════════════════════════════════════════════════
                     // BANDE 2 — CARTE DU BÉNIN sur BLANC (alternance)
                     // ═══════════════════════════════════════════════════════
                     Container(
                       color: Colors.white,
                       padding: const EdgeInsets.fromLTRB(18, 24, 18, 26),
-                      child: FadeSlideIn(
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 1180),
+                          child: FadeSlideIn(
                         horizontalOffset: const Offset(-10, 0),
                         child: BeninMapSection(schools: _schools),
                       ),
-                    ),
+                    )
+                        ),
+                      ),,
                     // ═══════════════════════════════════════════════════════
                     // BANDE 3 — PORTAILS sur GRIS (alternance)
                     // ═══════════════════════════════════════════════════════
@@ -528,7 +543,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         ),
                       ),
                       padding: const EdgeInsets.fromLTRB(18, 24, 18, 26),
-                      child: Column(
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 1180),
+                          child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           FadeSlideIn(
@@ -587,7 +605,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                         ],
                       ),
-                    ),
+                    )
+                        ),
+                      ),,
                     // ═══════════════════════════════════════════════════════
                     // BANDE 4 — UNE PLATEFORME COMPLÈTE sur BLANC :
                     // TOUS les modules actifs de l'application (consigne
@@ -597,7 +617,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     Container(
                       color: Colors.white,
                       padding: const EdgeInsets.fromLTRB(18, 24, 18, 26),
-                      child: Column(
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 1180),
+                          child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           FadeSlideIn(
@@ -724,7 +747,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                         ],
                       ),
-                    ),
+                    )
+                        ),
+                      ),,
                     // ═══════════════════════════════════════════════════════
                     // BANDE 5 — PIED DE MARQUE sur NAVY (clôture de la
                     // page, miroir de l'en-tête).

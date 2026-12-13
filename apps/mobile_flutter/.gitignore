@@ -29,3 +29,8 @@ ios/.symlinks/
 # Divers
 *.log
 .DS_Store
+
+# Windows — installateur (générés / secrets)
+windows/signing.iss
+windows/installer/*.exe
+windows/installer/latest*.json

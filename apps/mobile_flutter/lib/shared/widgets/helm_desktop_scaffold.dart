@@ -77,14 +77,44 @@ class HelmDesktopScaffold extends StatefulWidget {
 class _HelmDesktopScaffoldState extends State<HelmDesktopScaffold> {
   static const String _prefKey = 'helm.desktop.sidebar.collapsed';
 
+  /// ⭐ 2026-12-13 — Ergonomie clavier desktop : Ctrl+1..9 sélectionne
+  ///    directement le n-ième module ; ↑/↓ naviguent dans la sidebar avec
+  ///    anneau de focus or, Entrée valide, Début/Fin sautent au bout.
+  static const List<LogicalKeyboardKey> _digitKeys = <LogicalKeyboardKey>[
+    LogicalKeyboardKey.digit1,
+    LogicalKeyboardKey.digit2,
+    LogicalKeyboardKey.digit3,
+    LogicalKeyboardKey.digit4,
+    LogicalKeyboardKey.digit5,
+    LogicalKeyboardKey.digit6,
+    LogicalKeyboardKey.digit7,
+    LogicalKeyboardKey.digit8,
+    LogicalKeyboardKey.digit9,
+  ];
+
+  /// Hauteur d'une entrée de module (44 px + marges verticales 2×2 px) —
+  /// sert au défilement « suivre le focus » clavier.
+  static const double _itemStride = 48.0;
+
   bool _collapsed = false;
   bool _loaded = false;
   int? _hovered;
+  int _kbIndex = 0;
+  bool _kbMode = false;
+  final ScrollController _listCtrl = ScrollController();
+  final FocusNode _sideFocus = FocusNode();
 
   @override
   void initState() {
     super.initState();
     _restoreCollapsed();
+  }
+
+  @override
+  void dispose() {
+    _listCtrl.dispose();
+    _sideFocus.dispose();
+    super.dispose();
   }
 
   Future<void> _restoreCollapsed() async {
@@ -106,7 +136,71 @@ class _HelmDesktopScaffoldState extends State<HelmDesktopScaffold> {
   void _select(int index) {
     if (index == widget.selectedIndex) return;
     widget.onSelect(index);
-    setState(() => _hovered = null);
+    setState(() {
+      _hovered = null;
+      _kbMode = false;
+    });
+  }
+
+  /// Navigation clavier dans la liste de modules (↑ ↓ Début Fin Entrée).
+  KeyEventResult _onSidebarKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final LogicalKeyboardKey key = event.logicalKey;
+    final int last = widget.items.length - 1;
+    if (key == LogicalKeyboardKey.arrowDown) {
+      setState(() {
+        _kbMode = true;
+        _kbIndex = (_kbIndex + 1).clamp(0, last);
+      });
+      _revealKbItem();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      setState(() {
+        _kbMode = true;
+        _kbIndex = (_kbIndex - 1).clamp(0, last);
+      });
+      _revealKbItem();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.home) {
+      setState(() {
+        _kbMode = true;
+        _kbIndex = 0;
+      });
+      _revealKbItem();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.end) {
+      setState(() {
+        _kbMode = true;
+        _kbIndex = last;
+      });
+      _revealKbItem();
+      return KeyEventResult.handled;
+    }
+    if ((key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.select) &&
+        _kbMode) {
+      _select(_kbIndex);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  /// Défile la liste pour que l'élément sous le focus clavier reste visible.
+  void _revealKbItem() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_listCtrl.hasClients) return;
+      final double target = 8 + _kbIndex * _itemStride - 44;
+      final double pos =
+          target.clamp(0.0, _listCtrl.position.maxScrollExtent);
+      if ((pos - _listCtrl.offset).abs() > 24) {
+        _listCtrl.animateTo(pos,
+            duration: HelmMotion.fast, curve: HelmMotion.ease);
+      }
+    });
   }
 
   @override
@@ -118,11 +212,22 @@ class _HelmDesktopScaffoldState extends State<HelmDesktopScaffold> {
       builder: (BuildContext context, BoxConstraints c) {
         // Fenêtre étroite (ou utilisateur) → rail compact icônes + tooltips.
         final bool rail = c.maxWidth < 920 || _collapsed;
+        final Map<ShortcutActivator, VoidCallback> bindings =
+            <ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.keyB, control: true):
+              _toggleCollapsed,
+        };
+        // ⭐ Ctrl+1..9 → saut direct au n-ième module (raccourci type
+        //    navigateur / Notion — demande promoteur 2026-12-13).
+        for (int i = 0;
+            i < _digitKeys.length && i < widget.items.length;
+            i++) {
+          final int target = i;
+          bindings[SingleActivator(_digitKeys[i], control: true)] =
+              () => _select(target);
+        }
         return CallbackShortcuts(
-          bindings: <ShortcutActivator, VoidCallback>{
-            const SingleActivator(LogicalKeyboardKey.keyB, control: true):
-                _toggleCollapsed,
-          },
+          bindings: bindings,
           child: Focus(
             autofocus: true,
             child: Row(
@@ -227,18 +332,25 @@ class _HelmDesktopScaffoldState extends State<HelmDesktopScaffold> {
   }
 
   Widget _buildModuleList(bool rail, int selected) {
-    return ListView.builder(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: widget.items.length,
-      itemBuilder: (BuildContext context, int index) {
-        return _buildSidebarItem(rail, index, index == selected);
-      },
+    return Focus(
+      focusNode: _sideFocus,
+      onKeyEvent: _onSidebarKey,
+      child: ListView.builder(
+        controller: _listCtrl,
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        itemCount: widget.items.length,
+        itemBuilder: (BuildContext context, int index) {
+          return _buildSidebarItem(rail, index, index == selected);
+        },
+      ),
     );
   }
 
   Widget _buildSidebarItem(bool rail, int index, bool isSelected) {
     final HelmSidebarItem item = widget.items[index];
     final bool hovered = _hovered == index;
+    // ⭐ Anneau de focus clavier (or) — apparaît dès la première flèche.
+    final bool kbFocused = _kbMode && index == _kbIndex;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = index),
@@ -248,7 +360,10 @@ class _HelmDesktopScaffoldState extends State<HelmDesktopScaffold> {
         message: rail ? item.label : '',
         waitDuration: const Duration(milliseconds: 350),
         child: GestureDetector(
-          onTap: () => _select(index),
+          onTap: () {
+            _sideFocus.requestFocus();
+            _select(index);
+          },
           behavior: HitTestBehavior.opaque,
           child: AnimatedContainer(
             duration: HelmMotion.fast,
@@ -263,6 +378,12 @@ class _HelmDesktopScaffoldState extends State<HelmDesktopScaffold> {
                       ? Colors.white.withValues(alpha: 0.08)
                       : Colors.transparent,
               borderRadius: BorderRadius.circular(10),
+              border: kbFocused
+                  ? Border.all(
+                      color: HelmPalette.gold500.withValues(alpha: 0.85),
+                      width: 1.6,
+                    )
+                  : null,
             ),
             child: Row(
               children: <Widget>[

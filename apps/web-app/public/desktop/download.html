@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Télécharger Academia Helm pour Windows — Installateur officiel</title>
+<meta name="description" content="Téléchargez l'installateur officiel d'Academia Helm pour Windows 10/11 : plateforme de pilotage éducatif (finance, examens, élèves, RH). Signé Yehior Tech.">
+<style>
+  :root{
+    --navy900:#0A2A5E; --navy-site:#0B2F73; --navy-deep:#071D4A; --blue-site:#1D4FA5;
+    --gold:#F5B335; --gold-deep:#CFA63A; --cloud:#F7F9FC; --ink:#1F2937;
+    --muted:#5B6B84; --line:#E3EAF4; --ok:#1B8A5A;
+  }
+  *{box-sizing:border-box; margin:0; padding:0}
+  html{scroll-behavior:smooth}
+  body{font-family:'Segoe UI',system-ui,-apple-system,sans-serif; color:var(--ink);
+       background:var(--cloud); line-height:1.6}
+  .wrap{max-width:1080px; margin:0 auto; padding:0 clamp(16px,4vw,32px)}
+  header.top{background:linear-gradient(135deg,var(--navy-deep),var(--navy-site) 55%,var(--blue-site));
+       color:#fff; padding:clamp(10px,2vw,16px) 0}
+  .brand{display:flex; align-items:center; gap:12px}
+  .crest{width:40px; height:40px; border-radius:11px; background:#fff; display:grid; place-items:center;
+       font-weight:800; color:var(--navy900); font-size:15px; box-shadow:0 2px 10px rgba(0,0,0,.25)}
+  .brand b{font-size:15.5px; letter-spacing:.2px}
+  .brand small{display:block; color:#DCE6F6; font-size:11px; font-weight:500}
+  .badge-off{margin-left:auto; display:inline-flex; align-items:center; gap:6px;
+       border:1px solid rgba(255,255,255,.28); background:rgba(255,255,255,.09);
+       padding:6px 11px; border-radius:10px; font-size:11.5px; font-weight:600}
+  .badge-off .dot{width:7px; height:7px; border-radius:50%; background:var(--gold)}
+  /* HERO */
+  .hero{color:#fff; background:linear-gradient(150deg,var(--navy-deep),var(--navy-site) 60%,var(--blue-site));
+       padding:clamp(34px,7vw,72px) 0 clamp(44px,7vw,84px); position:relative; overflow:hidden}
+  .hero::before{content:""; position:absolute; width:420px; height:420px; right:-140px; top:-160px;
+       border-radius:50%; background:rgba(245,179,53,.10)}
+  .hero::after{content:""; position:absolute; width:340px; height:340px; left:-120px; bottom:-180px;
+       border-radius:50%; background:rgba(255,255,255,.06)}
+  .hero .wrap{position:relative; z-index:1}
+  .kicker{display:inline-flex; align-items:center; gap:8px; font-size:12px; font-weight:700;
+       letter-spacing:.8px; text-transform:uppercase; color:var(--gold)}
+  .hero h1{font-size:clamp(1.7rem,4.6vw,3rem); font-weight:800; line-height:1.14;
+       letter-spacing:-.5px; margin:14px 0 12px; max-width:640px}
+  .hero p.sub{color:#D9E3F5; font-size:clamp(.95rem,1.8vw,1.06rem); max-width:560px; margin-bottom:26px}
+  .cta-row{display:flex; flex-wrap:wrap; gap:14px; align-items:center}
+  .btn{display:inline-flex; align-items:center; gap:10px; font-weight:700; cursor:pointer;
+       border:0; text-decoration:none; border-radius:12px; transition:transform .16s, box-shadow .16s}
+  .btn-main{background:linear-gradient(135deg,var(--gold),var(--gold-deep)); color:#231A02;
+       padding:15px 26px; font-size:15.5px; box-shadow:0 10px 26px rgba(245,179,53,.30)}
+  .btn-main:hover{transform:translateY(-2px); box-shadow:0 14px 30px rgba(245,179,53,.4)}
+  .btn-ghost{background:rgba(255,255,255,.10); color:#fff; border:1px solid rgba(255,255,255,.3);
+       padding:14px 22px; font-size:14px}
+  .btn-ghost:hover{background:rgba(255,255,255,.17)}
+  .meta-line{margin-top:16px; font-size:12.5px; color:#BFCDE8; display:flex; flex-wrap:wrap; gap:8px 18px}
+  .meta-line b{color:#fff}
+  /* SECTIONS */
+  section{padding:clamp(38px,6vw,64px) 0}
+  section h2{font-size:clamp(1.25rem,2.6vw,1.7rem); color:var(--navy900); font-weight:800;
+       margin-bottom:8px; letter-spacing:-.3px}
+  section p.lead{color:var(--muted); max-width:640px; margin-bottom:26px}
+  .grid{display:grid; grid-template-columns:repeat(4,1fr); gap:16px}
+  @media (max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}}
+  @media (max-width:560px){.grid{grid-template-columns:1fr}}
+  .card{background:#fff; border:1px solid var(--line); border-radius:16px; padding:20px;
+       box-shadow:0 2px 10px rgba(10,42,94,.05)}
+  .card .ico{width:42px; height:42px; border-radius:12px; display:grid; place-items:center;
+       background:linear-gradient(135deg,var(--navy-site),var(--blue-site)); color:var(--gold);
+       font-size:19px; margin-bottom:12px}
+  .card h3{font-size:14.5px; color:var(--navy900); margin-bottom:6px}
+  .card p{font-size:12.8px; color:var(--muted)}
+  /* ÉTAPES */
+  .steps{display:grid; grid-template-columns:repeat(3,1fr); gap:16px}
+  @media (max-width:760px){.steps{grid-template-columns:1fr}}
+  .step{position:relative; background:#fff; border:1px solid var(--line); border-radius:16px;
+       padding:22px 20px 20px}
+  .step .n{position:absolute; top:-16px; left:20px; width:34px; height:34px; border-radius:10px;
+       background:linear-gradient(135deg,var(--navy-site),var(--blue-site)); color:var(--gold);
+       font-weight:800; display:grid; place-items:center; box-shadow:0 6px 14px rgba(11,47,115,.28)}
+  .step h3{font-size:14.5px; color:var(--navy900); margin:10px 0 6px}
+  .step p{font-size:12.8px; color:var(--muted)}
+  /* EMPREINTE */
+  .sha{background:#fff; border:1px solid var(--line); border-radius:16px; padding:18px 20px}
+  .sha .lab{font-size:11px; font-weight:700; letter-spacing:.6px; text-transform:uppercase;
+       color:var(--muted); margin-bottom:6px}
+  .sha code{font-family:Consolas,'Courier New',monospace; font-size:12px; color:var(--navy900);
+       word-break:break-all; display:block; line-height:1.5}
+  .sha .row{display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:10px}
+  .chip{font-size:11.5px; font-weight:600; border-radius:999px; padding:5px 11px}
+  .chip.ok{background:#E7F5EE; color:var(--ok)}
+  .chip.warn{background:#FFF4DC; color:#8A6100}
+  .copy-btn{border:1px solid var(--line); background:var(--cloud); color:var(--navy900);
+       font-size:12px; font-weight:600; padding:7px 13px; border-radius:9px; cursor:pointer}
+  .copy-btn:hover{background:#EDF2FA}
+  /* CONFIG */
+  .tblwrap{overflow-x:auto; border:1px solid var(--line); border-radius:16px; background:#fff}
+  table{width:100%; border-collapse:collapse; min-width:520px}
+  th{background:#EEF2F9; color:var(--navy900); font-size:12.5px; text-align:left;
+       padding:12px 18px; border-bottom:1px solid var(--line)}
+  td{padding:11px 18px; font-size:13px; border-bottom:1px solid #EFF3F9; color:var(--ink)}
+  tr:last-child td{border-bottom:0}
+  td:first-child{color:var(--muted); font-weight:600; white-space:nowrap}
+  /* FAQ */
+  details{background:#fff; border:1px solid var(--line); border-radius:14px; margin-bottom:10px;
+       padding:0 18px}
+  summary{cursor:pointer; font-weight:700; font-size:14px; color:var(--navy900);
+       padding:15px 0; list-style:none}
+  summary::-webkit-details-marker{display:none}
+  summary::before{content:"+"; display:inline-block; width:22px; height:22px; text-align:center;
+       line-height:20px; margin-right:10px; border-radius:7px; background:#EEF2F9;
+       color:var(--navy-site); font-weight:800}
+  details[open] summary::before{content:"−"}
+  details .body{padding:0 0 16px 32px; font-size:13.2px; color:var(--muted)}
+  /* FOOTER */
+  footer{background:linear-gradient(135deg,var(--navy-deep),var(--navy-site)); color:#fff;
+       padding:34px 0; margin-top:20px; border-top:6px solid var(--gold)}
+  footer .cols{display:flex; flex-wrap:wrap; gap:18px 42px; justify-content:space-between;
+       align-items:flex-start}
+  footer h4{font-size:13px; margin-bottom:8px; color:var(--gold)}
+  footer p, footer a{font-size:12.5px; color:#CBD7EE; text-decoration:none}
+  footer a:hover{color:#fff}
+  .gold-line{height:1px; background:rgba(245,179,53,.5); margin:18px 0 14px}
+  footer .fine{font-size:11.5px; color:#8FA3C8}
+  @media (max-width:640px){
+    .badge-off{display:none}
+    .cta-row .btn{width:100%; justify-content:center}
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap brand">
+    <div class="crest">AH</div>
+    <div><b>Academia Helm</b><small>La plateforme de pilotage éducatif</small></div>
+    <span class="badge-off"><span class="dot"></span> Installateur officiel — Yehior Tech</span>
+  </div>
+</header>
+
+<div class="hero">
+  <div class="wrap">
+    <span class="kicker">Bureau Windows · Version <span id="m-version">1.0.59</span></span>
+    <h1>Academia Helm sur votre PC, en plein écran.</h1>
+    <p class="sub">Toute votre plateforme de gestion scolaire — finance, élèves et scolarité,
+       examens et notes, vie scolaire, RH — dans une application desktop rapide, rétractable
+       et disponible même hors connexion.</p>
+    <div class="cta-row">
+      <a class="btn btn-main" id="dl-btn" href="https://releases.academiahelm.com/desktop/nsis/x86_64/files/academia-helm_1.0.59_x64-setup.exe" download>
+        <span>⬇</span> Télécharger pour Windows 10 / 11
+      </a>
+      <a class="btn btn-ghost" href="#installation">Comment installer ?</a>
+    </div>
+    <div class="meta-line">
+      <span>Version <b id="m-version2">1.0.59</b></span>
+      <span>Taille <b id="m-size">≈ 85 Mo</b></span>
+      <span>Publié le <b id="m-date">—</b></span>
+      <span id="m-signed" class="chip warn">signature : vérification…</span>
+    </div>
+  </div>
+</div>
+
+<section id="pourquoi">
+  <div class="wrap">
+    <h2>Pensé pour le bureau, pas adapté au téléphone.</h2>
+    <p class="lead">La version Windows d'Academia Helm n'est pas un écran de téléphone agrandi :
+       c'est un véritable espace de travail, avec sa propre ergonomie clavier et sa barre
+       latérale rétractable.</p>
+    <div class="grid">
+      <div class="card"><div class="ico">☰</div><h3>Barre latérale marine</h3>
+        <p>Tous vos modules à portée de clic, repliables d'un chevron ou de <b>Ctrl+B</b> —
+           l'état est mémorisé entre deux sessions.</p></div>
+      <div class="card"><div class="ico">⌨</div><h3>Navigation clavier</h3>
+        <p><b>Ctrl+1 à Ctrl+9</b> pour basculer vers un module, flèches ↑/↓ et Entrée dans la
+           barre latérale — comme dans les grandes applications.</p></div>
+      <div class="card"><div class="ico">⇄</div><h3>Mode hors ligne</h3>
+        <p>Consultez et saisissez sans internet ; la synchronisation reprend automatiquement
+           dès le retour du réseau.</p></div>
+      <div class="card"><div class="ico">📄</div><h3>Exports professionnels</h3>
+        <p>Rapports PDF et Excel pour la finance, les examens et la scolarité — prêts à
+           imprimer ou à partager.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="installation" style="background:#fff">
+  <div class="wrap">
+    <h2>Installation en trois étapes</h2>
+    <p class="lead">Un assistant en français, aux couleurs d'Academia Helm, vous accompagne
+       du téléchargement jusqu'au premier lancement.</p>
+    <div class="steps">
+      <div class="step"><span class="n">1</span><h3>Téléchargez l'installateur</h3>
+        <p>Cliquez sur le bouton d'or ci-dessus. Vous obtenez un fichier unique
+           <code>academia-helm_&lt;version&gt;_x64-setup.exe</code> — conservez l'empreinte
+           SHA-256 ci-dessous si vous diffusez l'application dans votre établissement.</p></div>
+      <div class="step"><span class="n">2</span><h3>Suivez l'assistant</h3>
+        <p>Lisez les conditions générales d'utilisation, choisissez le dossier d'installation
+           et lancez. Une icône bureau peut être créée à votre demande ; les documents légaux
+           restent disponibles dans le dossier <code>docs</code>.</p></div>
+      <div class="step"><span class="n">3</span><h3>Connectez-vous</h3>
+        <p>Choisissez votre portail (École, Enseignant, Parent, Public), sélectionnez votre
+           établissement puis entrez vos identifiants — fournis par la direction de votre
+           école.</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Intégrité du fichier</h2>
+    <p class="lead">Vérifiez toujours que le fichier téléchargé provient bien de notre
+       infrastructure officielle. L'empreinte SHA-256 ci-dessous correspond à la version
+       publiée.</p>
+    <div class="sha">
+      <div class="lab">Empreinte SHA-256 — <span id="m-file">academia-helm_1.0.59_x64-setup.exe</span></div>
+      <code id="m-sha">Empreinte indisponible hors ligne — téléchargez depuis cette page officielle.</code>
+      <div class="row">
+        <button class="copy-btn" id="copy-sha" type="button">Copier l'empreinte</button>
+        <span class="chip ok" id="chip-url">Source officielle : releases.academiahelm.com</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="config" style="background:#fff">
+  <div class="wrap">
+    <h2>Configuration requise</h2>
+    <p class="lead">Si votre poste fait tourner Windows 10 correctement, il fait tourner
+       Academia Helm.</p>
+    <div class="tblwrap">
+      <table>
+        <tr><th>Composant</th><th>Minimum</th><th>Recommandé</th></tr>
+        <tr><td>Système</td><td>Windows 10 (1809), 64 bits</td><td>Windows 11</td></tr>
+        <tr><td>Processeur</td><td>x64</td><td>Double cœur et plus</td></tr>
+        <tr><td>Mémoire</td><td>4 Go</td><td>8 Go</td></tr>
+        <tr><td>Disque</td><td>500 Mo libres</td><td>SSD</td></tr>
+        <tr><td>Écran</td><td>1000 × 680</td><td>1280 × 720 et plus</td></tr>
+        <tr><td>Internet</td><td>Pour la synchronisation</td><td>Permanent, mais non requis</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <h2>Questions fréquentes</h2>
+    <details open><summary>Windows affiche un avertissement SmartScreen au premier lancement</summary>
+      <div class="body">C'est le comportement normal de Windows pour tout nouvel installateur
+      distribué en ligne. Cliquez sur « Informations complémentaires » puis « Exécuter quand
+      même » <b>uniquement si vous avez téléchargé le fichier depuis cette page officielle</b>
+      et que l'empreinte SHA-256 correspond. Les futurs installateurs portent la signature
+      Authenticode de Yehior Tech, qui supprimera cet avertissement.</div></details>
+    <details><summary>L'application se met-elle à jour toute seule ?</summary>
+      <div class="body">Non : les mises à jour se font par un nouvel installateur. La page
+      « Téléchargements » du site publie toujours la version officielle courante ; votre
+      installateur remplace l'ancienne version sans dupliquer l'entrée dans
+      « Applications installées ».</div></details>
+    <details><summary>J'ai plusieurs écoles — puis-je tout gérer d'un seul poste ?</summary>
+      <div class="body">Oui. Le portail École gère la bascule entre établissements d'un même
+      promoteur, avec des données strictement isolées par école, comme sur le web.</div></details>
+    <details><summary>Où sont conservées mes données ?</summary>
+      <div class="body">Sur les serveurs sécurisés d'Academia Helm, dans un espace isolé par
+      établissement. Le poste Windows ne conserve qu'un cache hors ligne pour votre confort.
+      Les conditions détaillées figurent dans les CGU (section 7), rappelées pendant
+      l'installation et jointes au dossier <code>docs</code>.</div></details>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap cols">
+    <div>
+      <h4>Academia Helm</h4>
+      <p>Plateforme de pilotage éducatif des établissements privés.</p>
+      <p>Éditeur : <b>Yehior Tech</b> — Cotonou, Bénin</p>
+    </div>
+    <div>
+      <h4>Liens</h4>
+      <p><a href="https://academiahelm.com">Site officiel</a> ·
+         <a href="https://academiahelm.com/downloads">Téléchargements</a> ·
+         <a href="https://academiahelm.com/legal/CGU.md">Conditions générales (CGU)</a></p>
+    </div>
+    <div>
+      <h4>Assistance</h4>
+      <p>contact@academiahelm.com</p>
+      <p class="fine">Windows 10/11 · 64 bits · Installateur Inno Setup signé</p>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var fallback = {
+    version: '1.0.59',
+    file: 'academia-helm_1.0.59_x64-setup.exe',
+    url: 'https://releases.academiahelm.com/desktop/nsis/x86_64/files/academia-helm_1.0.59_x64-setup.exe',
+    sha256: '', size_mo: '', pub_date: '', signed: false
+  };
+  function fmt(d) {
+    if (!d) return '—';
+    try { return new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }); }
+    catch (e) { return '—'; }
+  }
+  function apply(m) {
+    var sha = m.sha256 || '';
+    document.getElementById('m-version').textContent = m.version;
+    document.getElementById('m-version2').textContent = m.version;
+    document.getElementById('m-size').textContent = m.size_mo ? m.size_mo + ' Mo' : '≈ 85 Mo';
+    document.getElementById('m-date').textContent = fmt(m.pub_date);
+    document.getElementById('m-file').textContent = m.file || fallback.file;
+    document.getElementById('m-sha').textContent =
+        sha || 'Empreinte indisponible — téléchargez depuis cette page officielle.';
+    document.getElementById('dl-btn').href = m.url || fallback.url;
+    var chip = document.getElementById('m-signed');
+    if (m.signed) { chip.className = 'chip ok'; chip.textContent = 'Signé Authenticode — Yehior Tech'; }
+    else { chip.className = 'chip warn'; chip.textContent = 'Signature : vérifier l\'empreinte SHA-256'; }
+    document.getElementById('copy-sha').onclick = function () {
+      if (!sha) return;
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(sha);
+        this.textContent = 'Empreinte copiée ✓';
+      } else {
+        window.prompt('Empreinte SHA-256 :', sha);
+        this.textContent = 'Empreinte affichée';
+      }
+      var b = this; setTimeout(function () { b.textContent = 'Copier l\'empreinte'; }, 2600);
+    };
+  }
+  fetch('latest-metadata.json', { cache: 'no-store' })
+    .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+    .then(apply)
+    .catch(function () { apply(fallback); });
+})();
+</script>
+</body>
+</html>

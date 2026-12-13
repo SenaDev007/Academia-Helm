@@ -1,5 +1,5 @@
 # Conditions Générales d'Utilisation (CGU)
-## Academia Hub - Plateforme de Gestion Scolaire
+## Academia Helm - Plateforme de Gestion Scolaire
 
 **Version 1.0**  
 **Date d'entrée en vigueur : 2025**
@@ -8,21 +8,22 @@
 
 ## 1. Préambule
 
-Les présentes Conditions Générales d'Utilisation (ci-après "CGU") régissent l'utilisation de la plateforme **Academia Hub**, un service de gestion scolaire en ligne édité par **YEHI OR Tech** (ci-après "l'Éditeur" ou "nous").
+Les présentes Conditions Générales d'Utilisation (ci-après "CGU") régissent l'utilisation de la plateforme **Academia Helm**, un service de gestion scolaire en ligne édité par **YEHI OR Tech** (ci-après "l'Éditeur" ou "nous").
 
-En accédant et en utilisant Academia Hub, vous reconnaissez avoir lu, compris et accepté sans réserve les présentes CGU. Si vous n'acceptez pas ces conditions, vous ne devez pas utiliser la plateforme.
+En accédant et en utilisant Academia Helm, vous reconnaissez avoir lu, compris et accepté sans réserve les présentes CGU. Si vous n'acceptez pas ces conditions, vous ne devez pas utiliser la plateforme.
 
 ---
 
 ## 2. Définitions
 
-- **Academia Hub** : Plateforme SaaS de gestion scolaire accessible via internet, destinée aux établissements d'enseignement privés.
-- **Établissement** : Institution scolaire privée ayant souscrit à Academia Hub et disposant d'un compte actif.
+- **Academia Helm** : Plateforme SaaS de gestion scolaire accessible via internet, destinée aux établissements d'enseignement privés.
+- **Établissement** : Institution scolaire privée ayant souscrit à Academia Helm et disposant d'un compte actif.
 - **Utilisateur** : Toute personne autorisée par l'Établissement à accéder à la plateforme (directeur, enseignant, secrétaire, etc.).
 - **Compte** : Espace personnel de l'Établissement sur la plateforme, accessible via un sous-domaine dédié.
 - **Données** : Toutes les informations saisies, stockées et traitées via la plateforme (données élèves, enseignants, finances, etc.).
-- **Souscription initiale** : Paiement unique de 100.000 FCFA requis pour l'activation du compte et l'accès à tous les modules.
-- **Abonnement mensuel** : Paiement récurrent de 15.000 FCFA par établissement, activé automatiquement après la période d'essai de 30 jours.
+- **Souscription initiale** : Paiement unique de 500.000 FCFA (frais d'activation uniformes — Article 4 du contrat) requis pour l'activation du compte et l'accès à tous les modules.
+- **Abonnement annuel** : Paiement récurrent annuel, de 50.000 à 150.000 FCFA par établissement selon le plan souscrit (contrat en annuel uniquement — aucune option mensuelle).
+- **Plan** : Formule de souscription (Helm Essentiel, Helm Croissance, Helm Performance, Helm Institution) déterminée par la tranche d'effectif de l'Établissement.
 - **Groupe scolaire** : Ensemble d'établissements gérés par un même promoteur, bénéficiant d'une tarification dégressive.
 
 ---
@@ -31,7 +32,7 @@ En accédant et en utilisant Academia Hub, vous reconnaissez avoir lu, compris e
 
 ### 3.1. Objet
 
-Academia Hub est une plateforme de gestion scolaire complète permettant aux établissements privés de :
+Academia Helm est une plateforme de gestion scolaire complète permettant aux établissements privés de :
 - Gérer la scolarité des élèves (inscriptions, classes, absences, discipline)
 - Administrer les examens et évaluations
 - Gérer les finances et les encaissements
@@ -43,7 +44,7 @@ Academia Hub est une plateforme de gestion scolaire complète permettant aux ét
 ### 3.2. Champ d'Application
 
 Les présentes CGU s'appliquent à :
-- Tous les établissements ayant souscrit à Academia Hub
+- Tous les établissements ayant souscrit à Academia Helm
 - Tous les utilisateurs autorisés par ces établissements
 - Tous les accès à la plateforme, quels que soient le lieu et le dispositif utilisé
 
@@ -53,7 +54,7 @@ Les présentes CGU s'appliquent à :
 
 ### 4.1. Acceptation Explicite
 
-L'utilisation de Academia Hub implique l'acceptation pleine et entière des présentes CGU. Cette acceptation est matérialisée par :
+L'utilisation de Academia Helm implique l'acceptation pleine et entière des présentes CGU. Cette acceptation est matérialisée par :
 - La création d'un compte sur la plateforme
 - La validation du formulaire d'inscription
 - Le paiement de la souscription initiale
@@ -70,9 +71,9 @@ En cas de modification substantielle, l'Établissement dispose d'un délai de 30
 
 ### 5.1. Conditions d'Accès
 
-L'accès à Academia Hub est réservé aux établissements d'enseignement privés ayant :
+L'accès à Academia Helm est réservé aux établissements d'enseignement privés ayant :
 - Complété le processus d'inscription
-- Effectué le paiement de la souscription initiale (100.000 FCFA)
+- Effectué le paiement de la souscription initiale (500.000 FCFA)
 - Accepté les présentes CGU
 
 ### 5.2. Création du Compte
@@ -84,11 +85,23 @@ Lors de l'inscription, l'Établissement doit fournir :
 - Les informations du responsable principal (nom, email, téléphone)
 - Un mot de passe sécurisé
 
-Un sous-domaine unique est automatiquement généré (ex: `nom-ecole.academiahub.com`).
+Un sous-domaine unique est automatiquement généré (ex: `nom-ecole.academiahelm.com`).
 
-### 5.3. Période d'Essai
+### 5.3. Activation du Compte
 
-Après le paiement de la souscription initiale, l'Établissement bénéficie d'une période d'essai de **30 jours** avec accès complet à tous les modules. À l'issue de cette période, l'abonnement mensuel de 15.000 FCFA est automatiquement activé.
+Conformément au contrat, la souscription est **ACTIVE dès la validation du paiement** : l'Établissement accède immédiatement et intégralement à tous les modules, sans période d'essai. L'abonnement annuel correspondant au plan souscrit (Helm Essentiel, Helm Croissance, Helm Performance ou Helm Institution) est ensuite réglé à chaque échéance annuelle, selon la grille tarifaire officielle :
+
+**Grille tarifaire officielle** (contrat — Article 3, conforme à la page Tarification) :
+
+| Plan | Effectif | Activation | Abonnement annuel |
+| --- | --- | --- | --- |
+| Helm Essentiel | 1 à 50 élèves | 500.000 FCFA | 50.000 FCFA / an |
+| Helm Croissance | 51 à 150 élèves | 500.000 FCFA | 75.000 FCFA / an |
+| Helm Performance | 151 à 400 élèves | 500.000 FCFA | 100.000 FCFA / an |
+| Helm Institution | 401 élèves et plus | 500.000 FCFA | 150.000 FCFA / an |
+
+**Option Bilingue** : +100.000 FCFA / an (Article 4 du contrat).
+Les frais d'activation sont **uniformes** pour tous les plans.
 
 ### 5.4. Gestion des Utilisateurs
 
@@ -104,7 +117,7 @@ L'Établissement est responsable de :
 
 ### 6.1. Utilisation Conforme
 
-L'Établissement s'engage à utiliser Academia Hub :
+L'Établissement s'engage à utiliser Academia Helm :
 - Conformément à sa destination (gestion scolaire)
 - Dans le respect des lois et réglementations en vigueur
 - Sans porter atteinte aux droits de tiers
@@ -133,7 +146,7 @@ L'Établissement est seul responsable :
 
 ### 7.1. Données Personnelles
 
-Academia Hub traite des données personnelles d'élèves, d'enseignants et de parents. L'Établissement, en tant que responsable du traitement, s'engage à :
+Academia Helm traite des données personnelles d'élèves, d'enseignants et de parents. L'Établissement, en tant que responsable du traitement, s'engage à :
 - Respecter la réglementation applicable en matière de protection des données (RGPD, lois locales)
 - Obtenir les consentements nécessaires avant la saisie de données personnelles
 - Informer les personnes concernées de leurs droits
@@ -182,7 +195,7 @@ Les évolutions majeures sont communiquées aux Établissements par email.
 
 ### 9.1. Propriété de l'Éditeur
 
-Academia Hub, son code source, son design, ses logos et toutes ses fonctionnalités sont la propriété exclusive de YEHI OR Tech. Toute reproduction, même partielle, est interdite sans autorisation écrite.
+Academia Helm, son code source, son design, ses logos et toutes ses fonctionnalités sont la propriété exclusive de YEHI OR Tech. Toute reproduction, même partielle, est interdite sans autorisation écrite.
 
 ### 9.2. Propriété des Données
 
@@ -190,7 +203,7 @@ Les données saisies par l'Établissement restent la propriété de l'Établisse
 
 ### 9.3. Licence d'Utilisation
 
-L'Éditeur accorde à l'Établissement une licence d'utilisation non exclusive, non transférable et révocable pour utiliser Academia Hub dans le cadre de sa gestion scolaire, pendant la durée de l'abonnement.
+L'Éditeur accorde à l'Établissement une licence d'utilisation non exclusive, non transférable et révocable pour utiliser Academia Helm dans le cadre de sa gestion scolaire, pendant la durée de l'abonnement.
 
 ---
 
@@ -204,7 +217,7 @@ L'Éditeur ne peut être tenu responsable :
 - Des dommages résultant d'une interruption de service due à un cas de force majeure
 - Des dommages résultant d'une faute de l'Établissement ou d'un tiers
 
-La responsabilité de l'Éditeur est limitée au montant de l'abonnement mensuel payé par l'Établissement.
+La responsabilité de l'Éditeur est limitée au montant de l'abonnement annuel payé par l'Établissement.
 
 ### 10.2. Force Majeure
 
@@ -224,7 +237,7 @@ L'Éditeur garantit que la plateforme fonctionne conformément à sa documentati
 ### 11.1. Suspension par l'Éditeur
 
 L'Éditeur peut suspendre l'accès à la plateforme en cas de :
-- **Non-paiement** : Suspension automatique après échec de paiement de l'abonnement mensuel
+- **Non-paiement** : Suspension automatique après échec de paiement de l'abonnement annuel
 - **Violation des CGU** : Suspension immédiate en cas d'utilisation non conforme
 - **Demande des autorités** : Suspension sur demande judiciaire ou administrative
 
@@ -270,7 +283,7 @@ Des sessions de formation peuvent être proposées aux Établissements, selon de
 
 ### 13.1. Définition
 
-ATLAS est un assistant conversationnel destiné à faciliter l'utilisation de la plateforme Academia Hub. ATLAS fournit des informations d'ordre général et pédagogique sur les fonctionnalités de la plateforme.
+ATLAS est un assistant conversationnel destiné à faciliter l'utilisation de la plateforme Academia Helm. ATLAS fournit des informations d'ordre général et pédagogique sur les fonctionnalités de la plateforme.
 
 ### 13.2. Périmètre d'Utilisation
 
@@ -295,7 +308,7 @@ ATLAS ne fournit **aucune** :
 
 Les réponses fournies par ATLAS ne sauraient se substituer aux décisions, analyses ou validations effectuées par les responsables habilités de l'établissement.
 
-Academia Hub ne saurait être tenu responsable des interprétations ou usages faits des informations fournies par ATLAS.
+Academia Helm ne saurait être tenu responsable des interprétations ou usages faits des informations fournies par ATLAS.
 
 ### 13.5. Accès
 
@@ -305,17 +318,16 @@ L'accès à ATLAS est réservé aux utilisateurs opérationnels (secrétariat, e
 
 ## 14. Groupe Scolaire
 
-### 13.1. Définition
+### 14.1. Définition
 
 Un groupe scolaire est un ensemble d'établissements gérés par un même promoteur, bénéficiant d'une tarification dégressive.
 
-### 13.2. Tarification Groupe
+### 14.2. Tarification Groupe
 
-- **1 école** : 15.000 FCFA / mois
-- **2 écoles** : 25.000 FCFA / mois (au lieu de 30.000 FCFA)
-- **3+ écoles** : Tarification sur devis
+- **1 école** : abonnement annuel selon le plan (de 50.000 à 150.000 FCFA / an selon l'effectif)
+- **2 écoles et plus** : tarification annuelle dégressive, définie lors de la souscription (grille groupe ou devis personnalisé)
 
-### 13.3. Gestion du Groupe
+### 14.3. Gestion du Groupe
 
 Le promoteur peut :
 - Gérer plusieurs établissements depuis un seul compte
@@ -342,7 +354,7 @@ L'Établissement ne peut céder ou transférer son compte à un tiers sans l'acc
 
 ### 15.4. Intégralité
 
-Les présentes CGU constituent l'intégralité de l'accord entre les parties concernant l'utilisation de Academia Hub.
+Les présentes CGU constituent l'intégralité de l'accord entre les parties concernant l'utilisation de Academia Helm.
 
 ### 15.5. Nullité Partielle
 
@@ -355,8 +367,8 @@ Si une clause des présentes CGU est déclarée nulle ou inapplicable, les autre
 Pour toute question relative aux présentes CGU, vous pouvez nous contacter :
 
 **YEHI OR Tech**  
-Email : contact@academiahub.com  
-Site web : www.academiahub.com
+Email : contact@academiahelm.com  
+Site web : www.academiahelm.com
 
 ---
 

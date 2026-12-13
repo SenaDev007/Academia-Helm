@@ -80,18 +80,32 @@ Points à vérifier (checklist QA) :
 - [ ] Notifications, profil (feuille profil), déconnexion
 - [ ] Reduire la fenêtre sous 720 px de large → retour NavigationBar mobile
 
-## 5. Build release + installateur
+## 5. Build release + installateur (⭐ pipeline automatique)
 
 ```powershell
-flutter build windows --release
+# Chaîne complète : version dynamique → build → ISCC → SHA-256 → manifests
+powershell -ExecutionPolicy Bypass -File windows\build_installer.ps1
 
-# Inno Setup 6 requis (https://jrsoftware.org/isdl.php)
-iscc windows\installer.iss
+# Variantes :
+#   -NoBuild   réutilise le build Release existant (itération rapide ISCC)
+#   -Sign      signe l'installateur si HELM_PFX / HELM_PFX_PASSWORD sont définis
 ```
 
-Sortie : `windows\installer\AcademiaHelm-Setup-1.0.57.exe`
-(installation Program Files, raccourcis menu démarrer/bureau optionnels,
-désinstalleur propre — GUID AppId stable → mises à jour en place).
+Sortie : `windows\installer\academia-helm_<version>_x64-setup.exe`
++ `latest.json` (manifest Tauri du canal NSIS) + `latest-metadata.json`
+(taille + SHA-256 pour la page de téléchargement).
+
+L'assistant d'installation est **brandé de bout en bout** : page Bienvenue
+pleine page aux couleurs Academia Helm (`windows/installer/assets/`,
+générés par `scripts/make_wizard_assets.py`), CGU officielles en RTF brandé
+(générées par `scripts/generate_legal_rtf.py` depuis
+`apps/web-app/public/legal/CGU.md` — même texte que le site), page
+Lisez-moi, page personnalisée « L'essentiel en un coup d'œil », logo sur
+toutes les pages. Ne pas éditer `windows/installer_version.iss` : il est
+régénéré par le script.
+
+Fallback manuel (debug) : `flutter build windows --release` puis
+`iscc windows\installer.iss`.
 
 ### Alternative MSIX (Store / sideload signé)
 
@@ -99,15 +113,43 @@ désinstalleur propre — GUID AppId stable → mises à jour en place).
 flutter pub run msix:create
 ```
 
-Config dans `pubspec.yaml` (`msix_config:`) — version à tenir en phase avec
-`installer.iss` à chaque bump.
+Config dans `pubspec.yaml` (`msix_config:`) — `msix_version` est désormais
+aligné automatiquement par le script sur la version du pubspec.
 
-## 6. Bump de version
+## 6. Bump de version (⭐ une seule ligne)
 
-1. `pubspec.yaml` → `version: x.y.z+n`
-2. `windows/installer.iss` → `#define MyAppVersion "x.y.z"`
-3. `pubspec.yaml` → `msix_version: x.y.z.0`
-4. Commit + push ; rebuild de l'installateur.
+1. `pubspec.yaml` → `version: x.y.z+n` — **c'est tout** :
+   `build_installer.ps1` propage la version vers `installer_version.iss`
+   (lu par `installer.iss`) et `msix_version`, puis nomme l'installateur,
+   calcule le SHA-256 et régénère les manifests.
+2. Commit + push ; relancer `build_installer.ps1` pour livrer.
+
+## 6b. Signature Authenticode (optionnelle, recommandée)
+
+1. Obtenir un certificat de signature de code (OV) et le placer hors dépôt
+   (ex. `C:\certs\academia-helm.pfx`).
+2. Définir les variables d'environnement de la session :
+   `setx HELM_PFX "C:\certs\academia-helm.pfx"` et
+   `setx HELM_PFX_PASSWORD "…"` (jamais dans le dépôt).
+3. `build_installer.ps1 -Sign` → génère `windows/signing.iss`
+   (**gitignoré** — il contient le mot de passe) avec horodatage RFC 3161
+   (DigiCert), compile `/DHELM_SIGN` et signe.
+   → plus d'avertissement SmartScreen ; empreinte exposée sur la page de
+   téléchargement en secours.
+
+## 6c. Diffusion (affronter Logeco frontalement)
+
+- Canal officiel : déposer
+  `academia-helm_<v>_x64-setup.exe` dans
+  `public/desktop/nsis/x86_64/files/` du site (ou sur
+  `releases.academiahelm.com/desktop/nsis/x86_64/files/`) puis publier
+  `windows/installer/latest.json` dans `…/x86_64/` (même convention Tauri
+  que les coquilles historiques).
+- Page de téléchargement grand public :
+  `apps/web-app/public/desktop/download.html` (servie à
+  `/desktop/download.html`) — responsive, brandée, lit
+  `latest-metadata.json` (déposer le fichier à côté), affiche version,
+  taille, date, empreinte SHA-256 copiable et FAQ SmartScreen.
 
 ## 7. Dépannage
 
@@ -128,3 +170,15 @@ Config dans `pubspec.yaml` (`msix_config:`) — version à tenir en phase avec
 - `lib/core/theme/helm_theme.dart` — scrollbar desktop toujours visible
 - `school_shell.dart` / `teacher_shell.dart` / `parent_shell.dart` — branchement
   conditionnel (mobile 100 % inchangé, vérifié par audit scripts/audit_widget_fields.py)
+
+## 9. Polissage desktop du 2026-12-13 (motion + clavier + vitrine)
+
+- `helm_motion.dart` — zoom d'approche desktop (0.985→1.0) sur les trois
+  transitions de pages/modules ; mobile inchangé (fondu-glissé vertical).
+- `helm_desktop_scaffold.dart` — **Ctrl+1..9** saut direct au module n-ième,
+  **↑/↓/Début/Fin/Entrée** navigation sidebar avec anneau de focus or et
+  défilement « suivre le focus ».
+- `home_screen.dart` — vitrine publique : chaque bande enveloppée dans
+  `Center > ConstrainedBox(maxWidth: 1180)` (les fonds continuent de baver
+  pleine largeur) ; `login_screen.dart` — colonne centrée à 640.
+  (Script de chirurgie : `scripts/adapt_desktop_screens.py`.)

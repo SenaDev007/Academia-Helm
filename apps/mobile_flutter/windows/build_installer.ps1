@@ -1,0 +1,168 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# Academia Helm — Chaîne de build/installation Windows COMPLÈTE
+# ⭐ 2026-12-13 — Version 100 % dynamique : la version de l'installateur est
+#    lue depuis pubspec.yaml et propagée automatiquement (installer_version.iss
+#    + msix_version + latest.json) — plus aucune synchronisation manuelle.
+#
+# Usage (depuis apps\mobile_flutter) :
+#   powershell -ExecutionPolicy Bypass -File windows\build_installer.ps1
+#   powershell ... -NoBuild            # réutilise le build Release existant
+#   powershell ... -Sign               # signature Authenticode si les
+#                                      # variables HELM_PFX / HELM_PFX_PASSWORD
+#                                      # sont définies (certificat OV/IV offert)
+# Sorties :
+#   windows\installer\academia-helm_<v>_x64-setup.exe   ← installateur signé
+#   windows\installer\latest.json                       ← manifest Tauri (canal
+#         releases.academiahelm.com/desktop/nsis/x86_64)
+#   windows\installer\latest-metadata.json              ← taille + SHA-256 pour
+#         la page de téléchargement et la vérification clients
+# ═══════════════════════════════════════════════════════════════════════════
+#Requires -Version 5.1
+param(
+    [switch]$NoBuild,
+    [switch]$Sign
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot     # apps\mobile_flutter
+
+# ── 1. Version unique : pubspec.yaml est la source de vérité ───────────────
+$pubspecPath = Join-Path $root 'pubspec.yaml'
+$pubspec = Get-Content $pubspecPath -Raw
+if ($pubspec -notmatch '(?m)^version:\s*([0-9]+)\.([0-9]+)\.([0-9]+)\+([0-9]+)') {
+    throw "Impossible de lire la version dans pubspec.yaml (ligne `version:` absente)."
+}
+$version = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+$build = $Matches[4]
+Write-Host "▸ Version détectée : $version+$build (pubspec.yaml)"
+
+# ── 2. Propagation automatique de la version ───────────────────────────────
+# 2a. msix_version aligné (major.minor.patch.0) — le champ msix du pubspec
+$pubspec = $pubspec -replace '(?m)^msix_version:.*$', "msix_version: $version.0"
+Set-Content -Path $pubspecPath -Value $pubspec -NoNewline -Encoding UTF8
+Write-Host "▸ msix_version aligné sur $version.0"
+
+# 2b. installer_version.iss régénéré (lu par installer.iss via #include)
+$issVersion = @(
+    '; GENERE AUTOMATIQUEMENT par windows\build_installer.ps1 depuis',
+    '; pubspec.yaml — NE JAMAIS EDITER A LA MAIN.',
+    "#define MyAppVersion `"$version`""
+) -join "`r`n"
+Set-Content -Path (Join-Path $root 'windows\installer_version.iss') `
+    -Value ($issVersion + "`r`n") -Encoding ASCII
+Write-Host "▸ windows\installer_version.iss → MyAppVersion `"$version`""
+
+# ── 3. Build Flutter Windows Release ───────────────────────────────────────
+if (-not $NoBuild) {
+    Push-Location $root
+    try {
+        Write-Host '▸ flutter build windows --release …'
+        & flutter build windows --release
+        if ($LASTEXITCODE -ne 0) { throw 'flutter build windows --release a échoué.' }
+    } finally { Pop-Location }
+} else {
+    Write-Host '▸ -NoBuild : réutilisation du build Release existant'
+}
+$release = Join-Path $root 'build\windows\x64\runner\Release'
+if (-not (Test-Path (Join-Path $release 'academia_helm.exe'))) {
+    throw "Build introuvable : lancez d'abord flutter build windows --release (ou retirez -NoBuild)."
+}
+
+# ── 4. Compilation de l'installateur (Inno Setup 6.3+) ─────────────────────
+$isccCandidates = @(
+    'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+    'C:\Program Files\Inno Setup 6\ISCC.exe'
+) | Where-Object { Test-Path $_ }
+$iscc = $isccCandidates | Select-Object -First 1
+if (-not $iscc) { throw "Inno Setup 6 introuvable — installez-le : https://jrsoftware.org/isdl.php" }
+
+$isccArgs = @((Join-Path $root 'windows\installer.iss'))
+$signActive = $false
+if ($Sign -and $env:HELM_PFX -and $env:HELM_PFX_PASSWORD) {
+    if (-not (Test-Path $env:HELM_PFX)) {
+        throw "HELM_PFX pointe vers un fichier inexistant : $env:HELM_PFX"
+    }
+    # ── 4a. windows\signing.iss généré (JAMAIS committé : contient le mot de
+    # passe du certificat). Fichier plutôt que /S en ligne de commande : la
+    # citation PowerShell des guillemets imbriqués est trop fragile.
+    # Horodatage RFC 3161 (DigiCert) : la signature reste valide après
+    # l'expiration du certificat.
+    $signingIss = @(
+        '; GENERE AUTOMATIQUEMENT par build_installer.ps1 — contient le',
+        '; mot de passe du certificat : NE JAMAIS COMMITTER ce fichier',
+        '; (il est ignore par .gitignore).',
+        '[Setup]',
+        'SignTool=helmsign',
+        '',
+        '[SignTools]',
+        ('helmsign=signtool.exe sign /fd SHA256 /td SHA256 ' +
+         '/tr http://timestamp.digicert.com ' +
+         '/f "' + $env:HELM_PFX + '" ' +
+         '/p "' + $env:HELM_PFX_PASSWORD + '" $f')
+    ) -join "`r`n"
+    Set-Content -Path (Join-Path $root 'windows\signing.iss') `
+        -Value ($signingIss + "`r`n") -Encoding ASCII
+    $isccArgs += '/DHELM_SIGN'
+    $signActive = $true
+    Write-Host '▸ Signature Authenticode activée (certificat HELM_PFX, signing.iss généré)'
+} elseif ($Sign) {
+    Write-Warning 'Variables HELM_PFX / HELM_PFX_PASSWORD absentes → compilation SANS signature.'
+}
+Write-Host "▸ ISCC : $iscc"
+& $iscc @isccArgs
+if ($LASTEXITCODE -ne 0) { throw 'Compilation Inno Setup échouée.' }
+
+# ── 5. Artefacts : empreinte + manifests ───────────────────────────────────
+$exe = Join-Path $root "windows\installer\academia-helm_${version}_x64-setup.exe"
+if (-not (Test-Path $exe)) { throw "Installateur introuvable : $exe" }
+$sizeBytes = (Get-Item $exe).Length
+$sizeMo = [math]::Round($sizeBytes / 1MB, 1)
+$sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+$pubDate = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+$url = "https://releases.academiahelm.com/desktop/nsis/x86_64/files/academia-helm_${version}_x64-setup.exe"
+
+# 5a. Manifest Tauri updater (canal NSIS x86_64 — même convention que le site)
+$notes = ("Academia Helm Desktop $version — mise à jour automatique du canal " +
+          "NSIS Windows x86_64. Espace de travail desktop (barre latérale " +
+          "rétractable, raccourcis Ctrl+1..9), mode hors ligne et exports " +
+          "PDF/Excel inclus. Installeur officiel Yehior Tech.")
+$latest = [ordered]@{
+    version  = $version
+    notes    = $notes
+    pub_date = $pubDate
+    platforms = [ordered]@{
+        'windows-x86_64' = [ordered]@{
+            signature = ''      # renseignée par publish-desktop-release.mjs si
+                                # la signature detached (.sig) est publiée
+            url       = $url
+        }
+    }
+}
+$latest | ConvertTo-Json -Depth 5 |
+    Set-Content (Join-Path $root 'windows\installer\latest.json') -Encoding UTF8
+
+# 5b. Métadonnées pour la page de téléchargement / le support
+$meta = [ordered]@{
+    version     = $version
+    build       = $build
+    file        = (Split-Path -Leaf $exe)
+    size_bytes  = $sizeBytes
+    size_mo     = $sizeMo
+    sha256      = $sha256
+    pub_date    = $pubDate
+    url         = $url
+    signed      = $signActive
+    min_windows = 'Windows 10 (1809), 64 bits'
+}
+$meta | ConvertTo-Json |
+    Set-Content (Join-Path $root 'windows\installer\latest-metadata.json') -Encoding UTF8
+
+Write-Host ''
+Write-Host '═══════════════════════════════════════════════════════════════════'
+Write-Host ("  Installateur : " + $exe)
+Write-Host ("  Taille       : $sizeMo Mo · SHA-256 : " + $sha256.Substring(0, 16) + '…')
+Write-Host ("  Signature    : " + $(if ($signActive) { 'Authenticode ✓' } else { 'non signé (SmartScreen : Avertissement au premier lancement)' }))
+Write-Host '  Diffusion    : déposer le .exe dans'
+Write-Host '    public/desktop/nsis/x86_64/files/ (site) ou sur'
+Write-Host '    releases.academiahelm.com/desktop/nsis/x86_64/files/'
+Write-Host '    puis publier latest.json au même niveau (x86_64/).'
+Write-Host '═══════════════════════════════════════════════════════════════════'

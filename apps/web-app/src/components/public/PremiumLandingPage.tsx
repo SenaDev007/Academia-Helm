@@ -16,8 +16,8 @@
  *   - Academia Federis mis en avant comme l'extension examens/patronat
  *     (équivalent de Logeco Exam chez le concurrent).
  *
- * Sections : Hero (copy inchangé + visuel de fond éducatif + bande de stats
- * « Plus de X » en compteurs animés, pré-chargées côté serveur) · Impact ·
+ * Sections : Hero (copy inchangé + bande de stats SLIM « > X » en compteurs
+ * animés, pré-chargées côté serveur) · Impact ·
  * Écosystème (tabs avec VRAIES captures d'écran) · Inter-établissements
  * (transferts d'élèves & patronat) · IA · CTA final + plateformes · Contact
  * · Footer.
@@ -41,6 +41,8 @@ import {
   Megaphone,
   TrendingUp,
   Calculator,
+  ChevronLeft,
+  ChevronRight,
   // Écosystème (tabs)
   GraduationCap as GradIcon,
   Banknote,
@@ -375,8 +377,14 @@ function PlatformGlyph({
  * à chaque nouvelle inscription — + la caractéristique produit fixe
  * « 100 % hors connexion ».
  *
- * Format « Plus de X » demandé par le promoteur : le seuil est arrondi vers
- * le bas (1792 élèves → « Plus de 1 700 », 6 écoles → « Plus de 6 »).
+ * Format « > X » demandé par le promoteur (signe mathématique, pas de
+ * texte) : le seuil est arrondi vers le bas (1792 élèves → « > 1 700 »,
+ * 6 écoles → « > 6 »).
+ *
+ * 🎯 COMPACITÉ : la bande est délibérément SLIM — de grands espacements
+ * repoussaient les boutons « Démarrer maintenant » et « Accéder au
+ * portail » sous la ligne de flottaison. Chiffres resserrés, paddings
+ * réduits : les CTA restent visibles d'un coup d'œil dès l'atterrissage.
  *
  * ⚡ PERF : les chiffres sont pré-chargés côté serveur (page.tsx →
  * getPublicPlatformStats) et arrivent dans le HTML initial — plus de
@@ -454,11 +462,11 @@ function HeroStatsRow({
     suffix?: string;
     label: string;
   }[] = [
-    { value: stats?.studentsImpacted ?? null, prefix: 'Plus de', label: 'Élèves impactés' },
-    { value: stats?.schoolsCount ?? null, prefix: 'Plus de', label: 'Écoles partenaires' },
+    { value: stats?.studentsImpacted ?? null, prefix: '>', label: 'Élèves impactés' },
+    { value: stats?.schoolsCount ?? null, prefix: '>', label: 'Écoles partenaires' },
     {
       value: stats?.yearsOfExperience ?? null,
-      prefix: stats?.yearsOfExperience === 1 ? 'Plus d\u2019un' : 'Plus de',
+      prefix: stats?.yearsOfExperience === 1 ? '> 1' : '>',
       unit: stats?.yearsOfExperience === 1 ? 'an' : 'ans',
       label: 'Années d\u2019expérience',
     },
@@ -471,7 +479,7 @@ function HeroStatsRow({
       initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5, ease: 'easeOut' }}
-      className="relative mb-10 md:mb-14 overflow-hidden rounded-3xl border border-white/15 bg-white/10 backdrop-blur-md"
+      className="relative mb-7 md:mb-9 overflow-hidden rounded-2xl border border-white/15 bg-white/10 backdrop-blur-md"
     >
       {/* Balayage lumineux — le bandeau est vivant */}
       <motion.div
@@ -484,35 +492,35 @@ function HeroStatsRow({
         {statCells.map((stat) => (
           <div
             key={stat.label}
-            className="relative flex flex-col items-center justify-center gap-1 px-3 sm:px-4 py-4 sm:py-5 text-center bg-white/[0.05]"
+            className="relative flex flex-col items-center justify-center gap-0.5 px-3 sm:px-4 py-2.5 sm:py-3 text-center bg-white/[0.05]"
           >
             <span className="absolute top-0 left-1/2 -translate-x-1/2 h-[2px] w-10 rounded-full bg-gradient-to-r from-[#f5b335] to-[#ffd166]" />
             {stat.value !== null ? (
-              <p className="flex items-baseline justify-center gap-1 sm:gap-1.5 whitespace-nowrap">
+              <p className="flex items-baseline justify-center gap-1 whitespace-nowrap">
                 {stat.prefix && (
-                  <span className="text-[11px] sm:text-[13px] font-bold text-amber-200/95">
+                  <span className="text-lg sm:text-xl md:text-2xl font-extrabold text-[#f5b335]/90 leading-none">
                     {stat.prefix}
                   </span>
                 )}
                 <StatCounter
                   value={statThreshold(stat.value)}
                   duration={1100}
-                  className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-[#f5b335] tabular-nums tracking-tight"
+                  className="text-xl sm:text-2xl md:text-3xl font-extrabold text-[#f5b335] tabular-nums tracking-tight leading-none"
                 />
                 {stat.unit && (
-                  <span className="text-[11px] sm:text-[13px] font-bold text-amber-200/95">
+                  <span className="text-[11px] sm:text-xs font-bold text-amber-200/95">
                     {stat.unit}
                   </span>
                 )}
                 {stat.suffix && (
-                  <span className="text-lg sm:text-xl font-extrabold text-[#f5b335]">
+                  <span className="text-base sm:text-lg font-extrabold text-[#f5b335]">
                     {stat.suffix}
                   </span>
                 )}
               </p>
             ) : failed ? (
               <span
-                className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-[#f5b335]/60 tabular-nums tracking-tight"
+                className="text-xl sm:text-2xl md:text-3xl font-extrabold text-[#f5b335]/60 tabular-nums tracking-tight leading-none"
                 aria-label="Statistique momentanément indisponible"
               >
                 —
@@ -521,12 +529,12 @@ function HeroStatsRow({
               // Squelette de chargement (rare : le serveur a déjà échoué) —
               // même gabarit que le chiffre, pas de saut de mise en page.
               <span
-                className="block h-8 sm:h-9 w-24 rounded-lg bg-white/10 animate-pulse"
+                className="block h-6 sm:h-7 w-20 rounded-md bg-white/10 animate-pulse"
                 role="status"
                 aria-label="Chargement de la statistique"
               />
             )}
-            <span className="text-[10px] sm:text-xs font-medium text-blue-100/80 leading-snug max-w-[180px]">
+            <span className="text-[10px] sm:text-[11px] font-medium text-blue-100/80 leading-snug max-w-[180px]">
               {stat.label}
             </span>
           </div>
@@ -885,6 +893,196 @@ const MODULE_SCREENSHOT_PRELOADS = [
   '/images/landing/modules/bulletin-secondaire.webp',
 ];
 
+/* ── Carrousel du module Examens — écrans réels, défilement automatique ─────
+
+ * Écrans du module Examens présentés en CARROUSEL (demande du promoteur) :
+ * navigation libre autour des écrans (flèches + pastilles) ET auto-avance
+ * toutes les 5 secondes pour un défilement automatique et dynamique — le
+ * survol suspend le défilement, une interaction manuelle redémarre proprement
+ * le compte à rebours de 5 s.
+ */
+const EXAMEN_SLIDES: {
+  src: string;
+  alt: string;
+  caption: string;
+  width: number;
+  height: number;
+  portrait?: boolean;
+}[] = [
+  {
+    src: '/images/landing/modules/module-examens-tableau.webp',
+    alt: 'Vraie capture d\'écran du tableau de bord du module Examens — évaluations, saisie des notes et bulletins',
+    caption: 'Tableau de bord Examens — évaluations & bulletins',
+    width: 1600,
+    height: 766,
+  },
+  {
+    src: '/images/landing/modules/module-examens-niveaux.webp',
+    alt: 'Sélection du niveau dans le module Examens — filières française et anglaise',
+    caption: 'Sélection du niveau — filières française et anglaise',
+    width: 1600,
+    height: 764,
+  },
+  {
+    src: '/images/landing/modules/bulletin-primaire.webp',
+    alt: 'Vrai bulletin PDF du primaire généré par Academia Helm',
+    caption: 'Bulletin PDF — Primaire',
+    width: 646,
+    height: 824,
+    portrait: true,
+  },
+  {
+    src: '/images/landing/modules/bulletin-secondaire.webp',
+    alt: 'Vrai bulletin PDF du secondaire généré par Academia Helm',
+    caption: 'Bulletin PDF — Secondaire',
+    width: 754,
+    height: 838,
+    portrait: true,
+  },
+];
+
+function ExamensCarousel() {
+  const total = EXAMEN_SLIDES.length;
+  const [index, setIndex] = useState(0);
+  const [direction, setDirection] = useState(1);
+  const [paused, setPaused] = useState(false);
+  const [timerKey, setTimerKey] = useState(0);
+
+  const goTo = (target: number, dir: number) => {
+    setDirection(dir);
+    setIndex((target + total) % total);
+    // Interaction manuelle → redémarre le compte à rebours des 5 s
+    setTimerKey((k) => k + 1);
+  };
+
+  // ⏱ Auto-avance : toutes les 5 secondes (suspendue pendant le survol)
+  useEffect(() => {
+    if (paused) return;
+    const id = window.setInterval(() => {
+      setDirection(1);
+      setIndex((i) => (i + 1) % total);
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [paused, total]);
+
+  const slide = EXAMEN_SLIDES[index];
+
+  return (
+    <motion.div
+      animate={{ y: [0, -7, 0] }}
+      transition={{ duration: 7, repeat: Infinity, ease: 'easeInOut' }}
+      className="relative rounded-[1.5rem] border border-white/25 bg-white/[0.06] backdrop-blur-sm p-3 sm:p-4 shadow-[0_32px_80px_-24px_rgba(7,29,73,0.7)]"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+    >
+      {/* Chromie navigateur — trois points + barre d'adresse */}
+      <div className="flex items-center gap-1.5 px-1 pb-2.5">
+        <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f57]" />
+        <span className="h-2.5 w-2.5 rounded-full bg-[#febc2e]" />
+        <span className="h-2.5 w-2.5 rounded-full bg-[#28c840]" />
+        <span className="ml-2 flex-1 truncate rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[10px] font-medium text-blue-100/70">
+          app.academiahelm.com
+        </span>
+      </div>
+
+      {/* Fenêtre du carrousel — les écrans défilent automatiquement */}
+      <div className="relative overflow-hidden rounded-xl border border-white/15">
+        <div className="relative aspect-[16/9]">
+          <AnimatePresence initial={false}>
+            <motion.div
+              key={index}
+              initial={{ opacity: 0, x: direction * 56 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: direction * -56 }}
+              transition={{ duration: 0.45, ease: 'easeOut' }}
+              className={`absolute inset-0 ${slide.portrait ? 'flex items-center justify-center bg-slate-100 p-2 sm:p-3' : 'bg-white'}`}
+            >
+              {slide.portrait ? (
+                // Bulletins PDF — page portrait centrée sur fond « visionneuse »
+                <Image
+                  src={slide.src}
+                  alt={slide.alt}
+                  width={slide.width}
+                  height={slide.height}
+                  sizes="(max-width: 1024px) 100vw, 50vw"
+                  className="h-full w-auto object-contain rounded-sm shadow-[0_14px_36px_-12px_rgba(15,23,42,0.5)]"
+                />
+              ) : (
+                <Image
+                  src={slide.src}
+                  alt={slide.alt}
+                  width={slide.width}
+                  height={slide.height}
+                  sizes="(max-width: 1024px) 100vw, 50vw"
+                  priority={index === 0}
+                  className="h-full w-full object-contain"
+                />
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </div>
+
+        {/* Barre de progression — le compte à rebours de 5 s est visible */}
+        <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-slate-200/80">
+          {paused ? (
+            <div className="h-full w-1/4 bg-[#f5b335]/45" />
+          ) : (
+            <motion.div
+              key={`progress-${index}-${timerKey}`}
+              initial={{ scaleX: 0 }}
+              animate={{ scaleX: 1 }}
+              transition={{ duration: 5, ease: 'linear' }}
+              className="h-full w-full origin-left bg-gradient-to-r from-[#f5b335] to-[#ffd166]"
+            />
+          )}
+        </div>
+
+        {/* Flèches — navigation libre autour des écrans */}
+        <button
+          type="button"
+          onClick={() => goTo(index - 1, -1)}
+          aria-label="Écran précédent"
+          className="absolute left-2 top-1/2 z-10 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/30 bg-[#0b2f73]/75 text-white shadow-lg backdrop-blur-md transition hover:border-[#f5b335]/70 hover:bg-[#0b2f73] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5b335]/70"
+        >
+          <ChevronLeft className="h-5 w-5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => goTo(index + 1, 1)}
+          aria-label="Écran suivant"
+          className="absolute right-2 top-1/2 z-10 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/30 bg-[#0b2f73]/75 text-white shadow-lg backdrop-blur-md transition hover:border-[#f5b335]/70 hover:bg-[#0b2f73] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5b335]/70"
+        >
+          <ChevronRight className="h-5 w-5" />
+        </button>
+      </div>
+
+      {/* Légende + compteur + pastilles cliquables */}
+      <div className="flex items-center justify-between gap-3 px-1 pt-2.5">
+        <span className="min-w-0 truncate text-[11px] font-bold text-blue-100/85">
+          {slide.caption}
+        </span>
+        <span className="shrink-0 text-[10px] font-bold tabular-nums text-blue-100/60">
+          {index + 1} / {total}
+        </span>
+      </div>
+      <div className="flex items-center justify-center gap-1.5 pt-2" role="tablist" aria-label="Écrans du module Examens">
+        {EXAMEN_SLIDES.map((s, i) => (
+          <button
+            key={s.src}
+            type="button"
+            onClick={() => goTo(i, i > index ? 1 : -1)}
+            aria-label={s.caption}
+            aria-current={i === index}
+            className={`h-1.5 rounded-full transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5b335]/70 ${
+              i === index ? 'w-7 bg-[#f5b335]' : 'w-1.5 bg-white/30 hover:bg-white/60'
+            }`}
+          />
+        ))}
+      </div>
+    </motion.div>
+  );
+}
+
 /** Cadre « navigateur » élégant qui présente une vraie capture d'écran du produit. */
 function ScreenshotFrame({
   src,
@@ -966,76 +1164,10 @@ function TabVisual({ kind }: { kind: TabVisualKind }) {
   }
 
   if (kind === 'shot-examens') {
-    return (
-      <div className="space-y-3 sm:space-y-4">
-        <ScreenshotFrame
-          src="/images/landing/modules/module-examens-tableau.webp"
-          alt="Vraie capture d'écran du tableau de bord du module Examens — évaluations, saisie des notes et bulletins"
-          width={1600}
-          height={766}
-        />
-        {/* Sous-verrière : sélection des niveaux + vrais bulletins PDF */}
-        <div className="grid grid-cols-5 gap-3 sm:gap-4">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true, amount: 0.3 }}
-            transition={{ duration: 0.6, ease: 'easeOut' }}
-            className="col-span-3 -rotate-1 rounded-2xl border border-white/20 bg-white/[0.07] backdrop-blur-sm p-3 shadow-[0_24px_60px_-24px_rgba(7,29,73,0.7)]"
-          >
-            <div className="overflow-hidden rounded-lg border border-white/15 bg-white">
-              <Image
-                src="/images/landing/modules/module-examens-niveaux.webp"
-                alt="Sélection du niveau dans le module Examens — filières française et anglaise"
-                width={1600}
-                height={764}
-                sizes="(max-width: 1024px) 60vw, 30vw"
-                className="w-full h-auto"
-              />
-            </div>
-            <p className="mt-2 text-center text-[10px] font-bold text-blue-100/80">
-              Cinq niveaux — filières française et anglaise
-            </p>
-          </motion.div>
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true, amount: 0.3 }}
-            transition={{ duration: 0.6, delay: 0.15, ease: 'easeOut' }}
-            className="col-span-2 flex rotate-1 items-center justify-center gap-2 rounded-2xl border border-[#f5b335]/35 bg-white/[0.07] p-3 shadow-[0_24px_60px_-24px_rgba(7,29,73,0.7)] backdrop-blur-sm sm:gap-3"
-          >
-            <figure className="text-center">
-              <div className="overflow-hidden rounded-md border border-[#f5b335]/50 shadow-lg">
-                <Image
-                  src="/images/landing/modules/bulletin-primaire.webp"
-                  alt="Vrai bulletin PDF du primaire généré par Academia Helm"
-                  width={646}
-                  height={824}
-                  className="h-28 w-auto sm:h-32"
-                />
-              </div>
-              <figcaption className="mt-1.5 text-[10px] font-bold text-blue-100/80">
-                Primaire
-              </figcaption>
-            </figure>
-            <figure className="text-center">
-              <div className="overflow-hidden rounded-md border border-[#f5b335]/50 shadow-lg">
-                <Image
-                  src="/images/landing/modules/bulletin-secondaire.webp"
-                  alt="Vrai bulletin PDF du secondaire généré par Academia Helm"
-                  width={754}
-                  height={838}
-                  className="h-28 w-auto sm:h-32"
-                />
-              </div>
-              <figcaption className="mt-1.5 text-[10px] font-bold text-blue-100/80">
-                Secondaire
-              </figcaption>
-            </figure>
-          </motion.div>
-        </div>
-      </div>
-    );
+    // Carrousel auto-rotatif (5 s) avec navigation libre — tableau de bord,
+    // sélection des niveaux, puis les VRAIS bulletins PDF primaire et
+    // secondaire (demande du promoteur : « naviguer autour de l'écran »).
+    return <ExamensCarousel />;
   }
 
   if (kind === 'mobile') {
@@ -1461,20 +1593,8 @@ export default function PremiumLandingPage({
       {/* HERO — copywriting Academia Helm INCHANGÉ + compteurs animés (Logeco) */}
       {/* ═════════════════════════════════════════════════════════════════════ */}
       <section className="relative overflow-hidden bg-gradient-to-br from-[#0b2f73] via-[#103e91] to-[#1d4fa5]">
-        {/* Visuel de fond éducatif — opacité modérée : visible mais la
-            lisibilité du copy reste garantie (voile dégradé par-dessus) */}
-        <div className="absolute inset-0 pointer-events-none" aria-hidden>
-          <Image
-            src="/images/hero/hero-bg-education.webp"
-            alt=""
-            fill
-            loading="eager"
-            sizes="100vw"
-            className="object-cover opacity-[0.42]"
-          />
-          <div className="absolute inset-0 bg-gradient-to-b from-[#0b2f73]/45 via-transparent to-[#0a1d3f]/55" />
-        </div>
-        {/* Décor animé — halos dérivants */}
+        {/* Décor animé — halos dérivants (fond d'origine, rétabli à la demande
+            du promoteur : l'image de campus générée a été retirée) */}
         <motion.div
           animate={{ y: [0, 24, 0], x: [0, -12, 0] }}
           transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
@@ -1490,11 +1610,13 @@ export default function PremiumLandingPage({
           />
         </div>
 
-        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 md:py-24">
+        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12 md:py-14">
           {/* Bande de statistiques PLEINE LARGEUR — en tête du hero, au-dessus
               de la grille et de la zone d'illustration : visible dès
               l'atterrissage, sans défilement, chiffres pré-chargés côté
-              serveur (format « Plus de X » demandé par le promoteur) */}
+              serveur (format « > X » demandé par le promoteur). Bande SLIM :
+              « Démarrer maintenant » et « Accéder au portail » restent
+              visibles d'un coup d'œil. */}
           <HeroStatsRow initialStats={initialStats} />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-16 items-center">
             <motion.div variants={staggerContainer} initial={false} animate="show">
@@ -1511,12 +1633,12 @@ export default function PremiumLandingPage({
                 <AnimatedHeadline text="Le cockpit digital de votre établissement." />
               </motion.h1>
 
-              <motion.p variants={fadeUp} className="mt-6 text-blue-100 text-lg leading-relaxed max-w-2xl">
+              <motion.p variants={fadeUp} className="mt-5 text-blue-100 text-lg leading-relaxed max-w-2xl">
                 Academia Helm unifie toute la gestion scolaire dans une interface claire, élégante et robuste.
                 Vous pilotez, vos équipes exécutent, l&apos;institution progresse.
               </motion.p>
 
-              <motion.div variants={fadeUp} className="mt-9 flex flex-col sm:flex-row gap-4 w-full sm:w-auto">
+              <motion.div variants={fadeUp} className="mt-7 flex flex-col sm:flex-row gap-4 w-full sm:w-auto">
                 <motion.div
                   whileHover={{ y: -2, scale: 1.01 }}
                   whileTap={{ scale: 0.98 }}
@@ -1548,7 +1670,7 @@ export default function PremiumLandingPage({
               </motion.div>
 
               {/* Confiance — les équipes qui vivent la plateforme (chips à icônes) */}
-              <motion.div variants={fadeUp} className="mt-10 flex flex-wrap items-center gap-2.5">
+              <motion.div variants={fadeUp} className="mt-8 flex flex-wrap items-center gap-2.5">
                 {[
                   { icon: ShieldCheck, label: 'Directions' },
                   { icon: BookOpen, label: 'Enseignants' },

@@ -89,7 +89,7 @@ flutter build windows --release
 iscc windows\installer.iss
 ```
 
-Sortie : `windows\installer\AcademiaHelm-Setup-1.0.42.exe`
+Sortie : `windows\installer\AcademiaHelm-Setup-1.0.57.exe`
 (installation Program Files, raccourcis menu démarrer/bureau optionnels,
 désinstalleur propre — GUID AppId stable → mises à jour en place).
 

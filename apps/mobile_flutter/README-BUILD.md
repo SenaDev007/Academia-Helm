@@ -122,7 +122,7 @@ Installer sur un appareil branché (test) :
 flutter install --release
 ```
 
-## Signature Play Store — quelle clé ? (incident 2026-12-13)
+## Signature Play Store — quelle clé ? (incident 2026-12-13, màj 2026-12-14)
 
 Un AAB debug-signé (`39:9E:E6:…`, produit sans `keystore.properties`) a été
 rejeté par Play Console. **La clé attendue est unique et non négociable :**
@@ -133,15 +133,30 @@ rejeté par Play Console. **La clé attendue est unique et non négociable :**
 | Build sans keystore (debug) | `39:9E:E6:…` | ❌ rejetée |
 | `upload-keystore.jks` retrouvé chez le promoteur (alias `upload`) | `62:2D:7C:D4:86:49:AB:83:DC:4B:9B:5A:85:A6:7C:B9:B2:A3:BA:F1` | ❌ clé d'un ancien projet mobile (`apps/mobile-app`/`helm_connect`), PAS la clé Play |
 
-Deux voies (kit complet avec certificat PEM + guide : livrable
-`play-store-signing-kit/` de la session du 2026-12-13, voir aussi
-`download/play-store/` où la clé d'origine avait été livrée) :
+> ⭐ **Mise à jour 2026-12-14** — le fichier `academia-helm-release.keystore`
+> a été **retrouvé et transmis** : structure PKCS12 **valide** (keytool).
+> Seul manque désormais **son mot de passe d'origine** — le mot de passe
+> transmis le 2026-12-13 (`mot-de-passe-keystore.txt`) ouvre l'ancien
+> `upload-keystore.jks`, PAS celui-ci (keytool : « keystore password was
+> incorrect »). Où le retrouver, par ordre de fiabilité :
+> 1. la conversation antérieure ayant livré `play-store/` :
+>    re-télécharger `README-SIGNING.txt` + `keystore.properties` (le mot de
+>    passe y est écrit) ;
+> 2. le dossier Capacitor local : `apps\mobile\android\keystore.properties`
+>    (gitignoré, présent uniquement sur le PC qui a servi au développement) ;
+> 3. le gestionnaire de mots de passe utilisé à la génération de la clé.
+>
+> Kit complet mis à jour : livrable `download/route-a-kit/`
+> (`LISEZMOI-ROUTE-A.md` : vérification SHA-1, assemblage
+> `keystore.properties` + `.keystore`, build, téléversement).
 
-1. **Voie A** — retrouver `academia-helm-release.keystore` + son
-   `keystore.properties`/`README-SIGNING.txt` (Téléchargements, historique
-   de conversation, sauvegardes), vérifier son SHA-1 avec keytool, copier
-   les deux fichiers (§ Mise en place ci-dessus), rebuild + re-téléversement.
-2. **Voie B** — si la clé (ou son mot de passe) est définitivement perdue :
+Deux voies :
+
+1. **Voie A** — remettre la main sur le mot de passe d'origine (sources
+   ci-dessus), créer `android/keystore.properties` + copier le `.keystore`
+   dans `android/app/` (§ Mise en place), vérifier le SHA-1 avec keytool,
+   rebuild + re-téléversement.
+2. **Voie B** — si le mot de passe est définitivement perdu :
    Play Console → Configuration → Intégrité de l'app → **Demande de
    réinitialisation de la clé d'importation** (~48 h de validation, aucun
    impact utilisateurs) ; téléverser `upload-key-certificate.pem` du kit,

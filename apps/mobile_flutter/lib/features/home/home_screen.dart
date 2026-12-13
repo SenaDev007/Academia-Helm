@@ -156,7 +156,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             )
                 ),
-              ),,
+              ),
             // ── VITRINE — BANDES ALTERNÉES pleine largeur ──
             Expanded(
               child: SingleChildScrollView(
@@ -510,7 +510,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       ),
                     )
                         ),
-                      ),,
+                      ),
                     // ═══════════════════════════════════════════════════════
                     // BANDE 2 — CARTE DU BÉNIN sur BLANC (alternance)
                     // ═══════════════════════════════════════════════════════
@@ -526,7 +526,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       ),
                     )
                         ),
-                      ),,
+                      ),
                     // ═══════════════════════════════════════════════════════
                     // BANDE 3 — PORTAILS sur GRIS (alternance)
                     // ═══════════════════════════════════════════════════════
@@ -607,7 +607,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       ),
                     )
                         ),
-                      ),,
+                      ),
                     // ═══════════════════════════════════════════════════════
                     // BANDE 4 — UNE PLATEFORME COMPLÈTE sur BLANC :
                     // TOUS les modules actifs de l'application (consigne
@@ -749,7 +749,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       ),
                     )
                         ),
-                      ),,
+                      ),
                     // ═══════════════════════════════════════════════════════
                     // BANDE 5 — PIED DE MARQUE sur NAVY (clôture de la
                     // page, miroir de l'en-tête).

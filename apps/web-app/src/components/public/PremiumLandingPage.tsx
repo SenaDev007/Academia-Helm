@@ -1,21 +1,34 @@
 /**
- * Premium Landing Page Component
- * 
- * Refonte complète orientée conversion avec palette logo Academia Helm.
+ * Premium Landing Page Component — REFONTE LOGECO-ALIGNÉE (2026-12)
+ *
+ * Structure des sections réalignée section par section sur le concurrent
+ * direct Logeco (logeco.africa), avec :
+ *   - la PALETTE Academia Helm conservée strictement (navy #0b2f73,
+ *     blue #1d4fa5, gold #f5b335) ;
+ *   - NOTRE copywriting (le hero reste EXACTEMENT identique — aucune phrase
+ *     de Logeco n'est reprise) ;
+ *   - un MOTION DESIGN de bout en bout : compteurs animés, tabs layoutId,
+ *     mockups animés, révélations au scroll partout ;
+ *   - des accents MANUSCRITS (Caveat, auto-hébergée) avec soulignés SVG
+ *     qui se dessinent ;
+ *   - les boutons plateformes réels : Google Play (live), App Store
+ *     (bientôt), Windows (live), macOS (bientôt) ;
+ *   - Academia Federis mis en avant comme l'extension examens/patronat
+ *     (équivalent de Logeco Exam chez le concurrent).
+ *
+ * Sections : Hero (copy inchangé + stats) · Impact · Écosystème (tabs) ·
+ * IA · CTA final + plateformes · Contact · Footer.
  */
 'use client';
 
 import Link from 'next/link';
 import Image from 'next/image';
 import dynamic from 'next/dynamic';
-import { motion, useScroll, useSpring, useTransform } from 'framer-motion';
-import { useState, useEffect } from 'react';
+import { motion, AnimatePresence, useScroll, useSpring, useTransform, useInView } from 'framer-motion';
+import { useState, useEffect, useRef } from 'react';
 import {
   ShieldCheck,
-  Shield,
-  Brain,
   WifiOff,
-  Wallet,
   GraduationCap,
   Users,
   ArrowRight,
@@ -24,31 +37,33 @@ import {
   Megaphone,
   TrendingUp,
   Calculator,
-  // Modules bento icons
+  // Écosystème (tabs)
   GraduationCap as GradIcon,
   Banknote,
   ClipboardCheck,
   LayoutGrid,
-  UserCog,
   MessageSquare,
-  UtensilsCrossed,
-  // Features section
-  Gauge,
-  Lock,
+  Crown,
+  Smartphone,
+  MonitorSmartphone,
+  FileText,
+  // IA
   Sparkles,
+  Brain,
+  Lock,
+  // Contact
+  Mail,
+  Phone,
+  MapPin,
+  // Divers
+  Check,
 } from 'lucide-react';
 import { Header } from '@/components/ui/header-1';
 import { Footer2 } from '@/components/ui/footer-2';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
 import { LoadingScreenMobile } from '@/components/loading/LoadingScreenMobile';
-import { BLOG_POSTS } from '@/content/blog/posts';
 
 const SaraWidget = dynamic(() => import('./SaraWidget'), {
-  ssr: false,
-  loading: () => null,
-});
-
-const ReviewsSection = dynamic(() => import('@/components/landing/ReviewsSection'), {
   ssr: false,
   loading: () => null,
 });
@@ -69,8 +84,28 @@ const staggerContainer = {
   },
 };
 
-// Note: les anciennes constantes de motion (featureCardMotion, moduleCardMotion,
-// pricingCardMotion) ont été inlinées dans les composants lors de la refonte 2026.
+// ═══════════════════════════════════════════════════════════════════════════
+// DONNÉES — plateformes (liens RÉELS de /downloads, aucune invention)
+// ═══════════════════════════════════════════════════════════════════════════
+
+const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.yehiortech.academiahelm';
+const WINDOWS_EXE_URL = 'https://releases.academiahelm.com/desktop/nsis/x86_64/files/academia-helm_1.1.0_x64-setup.exe';
+const APK_URL = 'https://releases.academiahelm.com/mobile/files/academia-helm-1.0.0.apk';
+const FEDERIS_URL = 'https://academiafederis.academiahelm.com';
+
+// Stats du hero — compteurs animés (pattern Logeco), chiffres issus des
+// pages publiques existantes (/modules : 9 modules, 100+ fonctionnalités ;
+// pricing : Web + Desktop + Mobile ; mode offline-first natif).
+const heroStats = [
+  { value: 9, suffix: '', label: 'Modules métier intégrés' },
+  { value: 100, suffix: '+', label: 'Fonctionnalités prêtes à l\u2019emploi' },
+  { value: 3, suffix: '', label: 'Plateformes réunies — Web · Desktop · Mobile' },
+  { value: 100, suffix: '%', label: 'Opérations possibles hors connexion' },
+];
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SOUS-COMPOSANTS MOTION
+// ═══════════════════════════════════════════════════════════════════════════
 
 function AnimatedHeadline({
   text,
@@ -113,139 +148,244 @@ function AnimatedHeadline({
   );
 }
 
-const features = [
-  {
-    title: 'Pilotage centralisé',
-    desc: 'Décisions basées sur des indicateurs fiables : élèves, finances, examens, RH. Un cockpit unique pour toute la direction.',
-    icon: Users,
-    stat: '360°',
-    statLabel: 'visibilité temps réel',
-    accent: 'from-[#0b2f73] to-[#144798]',
-  },
-  // 🗑️ 2026-10-15 — ORION masqué (non fonctionnel pour le moment)
-  // {
-  //   title: 'ORION intégré',
-  //   desc: "L'IA de direction qui transforme vos données en alertes intelligentes, priorités automatiques et recommandations concrètes.",
-  //   icon: Brain,
-  //   stat: 'IA',
-  //   statLabel: 'décisionnelle native',
-  //   accent: 'from-[#f5b335] to-[#e89a1f]',
-  // },
-  {
-    title: 'Offline-first',
-    desc: 'Continuité totale des opérations même sans internet. Saisies locales journalisées, puis synchronisation sécurisée automatique.',
-    icon: WifiOff,
-    stat: '24/7',
-    statLabel: 'disponibilité réseau',
-    accent: 'from-[#0b2f73] to-[#1d4fa5]',
-  },
-  {
-    title: 'Conformité & sécurité',
-    desc: 'Architecture multi-tenant stricte, RBAC granulaire, audit immuable, RLS PostgreSQL. Vos données restent souveraines et tracées.',
-    icon: ShieldCheck,
-    stat: 'RBAC',
-    statLabel: '+ audit immuable',
-    accent: 'from-[#0b2f73] to-[#071d49]',
-  },
-];
+/** Compteur animé au scroll (ease-out cubic, format fr-FR). */
+function StatCounter({
+  value,
+  suffix = '',
+  duration = 1600,
+  className,
+}: {
+  value: number;
+  suffix?: string;
+  duration?: number;
+  className?: string;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const inView = useInView(ref, { once: true, amount: 0.4 });
+  const [count, setCount] = useState(0);
 
-/**
- * Modules de l'application — bento grid moderne.
- *
- * IMPORTANT : Seuls les modules ESSENTIELS sont affichés sur la landing.
- * L'utilisateur clique sur "Explorer tous les modules" pour voir les 9 modules
- * complets sur /modules. Évite la surcharge visuelle de la landing.
- *
- * `span` contrôle la taille dans la grille bento (col-span / row-span).
- * `tone` contrôle la couleur de l'icône (pastille douce).
- */
-type ModuleTone = 'navy' | 'gold' | 'emerald' | 'indigo' | 'rose' | 'sky' | 'violet' | 'amber';
-interface ModuleItem {
-  title: string;
-  text: string;
-  icon: typeof Users;
-  tone: ModuleTone;
-  span?: 'wide' | 'tall' | 'normal';
-  featured?: boolean;
+  useEffect(() => {
+    if (!inView) return;
+    let raf = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const progress = Math.min((now - start) / duration, 1);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setCount(Math.round(eased * value));
+      if (progress < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [inView, value, duration]);
+
+  return (
+    <span ref={ref} className={className}>
+      {count.toLocaleString('fr-FR')}
+      {suffix}
+    </span>
+  );
 }
 
-const moduleToneClasses: Record<ModuleTone, { bg: string; ring: string; text: string }> = {
-  navy:    { bg: 'bg-[#0b2f73]/10',  ring: 'ring-[#0b2f73]/20',  text: 'text-[#0b2f73]' },
-  gold:    { bg: 'bg-[#f5b335]/15',  ring: 'ring-[#f5b335]/30',  text: 'text-[#a67410]' },
-  emerald: { bg: 'bg-emerald-50',     ring: 'ring-emerald-200',    text: 'text-emerald-700' },
-  indigo:  { bg: 'bg-indigo-50',      ring: 'ring-indigo-200',     text: 'text-indigo-700' },
-  rose:    { bg: 'bg-rose-50',        ring: 'ring-rose-200',       text: 'text-rose-700' },
-  sky:     { bg: 'bg-sky-50',         ring: 'ring-sky-200',        text: 'text-sky-700' },
-  violet:  { bg: 'bg-violet-50',      ring: 'ring-violet-200',     text: 'text-violet-700' },
-  amber:   { bg: 'bg-amber-50',       ring: 'ring-amber-200',      text: 'text-amber-700' },
-};
+/** Note manuscrite (Caveat, auto-hébergée) + souligné SVG qui se dessine. */
+function HandNote({
+  children,
+  className,
+  tone = 'navy',
+  align = 'left',
+}: {
+  children: React.ReactNode;
+  className?: string;
+  tone?: 'navy' | 'gold' | 'light';
+  align?: 'left' | 'center';
+}) {
+  const strokeColor =
+    tone === 'gold' ? '#f5b335' : tone === 'light' ? 'rgba(255,255,255,0.75)' : '#0b2f73';
+  const textColor =
+    tone === 'gold' ? 'text-[#a67410]' : tone === 'light' ? 'text-amber-200' : 'text-[#0b2f73]/80';
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, amount: 0.6 }}
+      transition={{ duration: 0.5, ease: 'easeOut' }}
+      className={`inline-flex flex-col ${align === 'center' ? 'items-center' : 'items-start'} ${className ?? ''}`}
+    >
+      <span
+        className={`${textColor} text-xl sm:text-2xl leading-tight`}
+        style={{ fontFamily: "'Caveat', 'Playwrite FR Moderne', cursive" }}
+      >
+        {children}
+      </span>
+      <svg
+        viewBox="0 0 120 10"
+        className={`h-2.5 w-[120px] mt-0.5 ${align === 'center' ? 'mx-auto' : ''}`}
+        fill="none"
+        aria-hidden
+      >
+        <motion.path
+          d="M2 7 C 20 2, 38 9, 60 5 S 100 3, 118 6"
+          stroke={strokeColor}
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          initial={{ pathLength: 0, opacity: 0 }}
+          whileInView={{ pathLength: 1, opacity: 0.85 }}
+          viewport={{ once: true, amount: 0.6 }}
+          transition={{ duration: 0.9, delay: 0.25, ease: 'easeOut' }}
+        />
+      </svg>
+    </motion.div>
+  );
+}
 
-const modules: ModuleItem[] = [
-  {
-    title: 'Élèves & Scolarité',
-    text: 'Admissions, dossiers numériques, absences, transferts inter-écoles, documents officiels, suivi complet du cycle scolaire.',
-    icon: GradIcon,
-    tone: 'navy',
-    span: 'wide',
-    featured: true,
-  },
-  {
-    title: 'Finances & Économat',
-    text: 'Paiements, recouvrement, dépenses, trésorerie, clôtures journalières et reçus certifiés.',
-    icon: Banknote,
-    tone: 'gold',
-    span: 'normal',
-  },
-  {
-    title: 'Examens & Bulletins',
-    text: 'Saisie des notes, calculs automatiques, bulletins PDF, conseils de classe et audits académiques.',
-    icon: ClipboardCheck,
-    tone: 'indigo',
-    span: 'normal',
-  },
-  {
-    title: 'Organisation pédagogique',
-    text: 'Classes, matières, emploi du temps, cahiers de texte, plans de leçon et stocks de matériel.',
-    icon: LayoutGrid,
-    tone: 'emerald',
-    span: 'tall',
-    featured: true,
-  },
-  {
-    title: 'RH & Personnel',
-    text: 'Contrats, présence, paie, CNSS, rôles, habilitations, organigramme et recrutement assisté par IA.',
-    icon: UserCog,
-    tone: 'rose',
-    span: 'normal',
-  },
-  {
-    title: 'Helm Connect',
-    text: 'Messagerie interne, canaux, appels audio & vidéo, annonces, discussions privées et automatiques par classe et niveau.',
-    icon: MessageSquare,
-    tone: 'sky',
-    span: 'normal',
-  },
-  {
-    title: 'Vie Scolaire',
-    text: 'Discipline, conduite, sanctions, conseils de classe et suivi comportemental des élèves.',
-    icon: Shield,
-    tone: 'amber',
-    span: 'normal',
-  },
-  {
-    title: 'Cantine & Restauration',
-    text: 'Menus, inscriptions, présences, stocks, fournisseurs, caisse, vente journalière et bilan annuel.',
-    icon: UtensilsCrossed,
-    tone: 'emerald',
-    span: 'normal',
-  },
-  // 🗑️ 2026-10-15 — Modules non fonctionnels masqués :
-  // Transport, Infirmerie, Bibliothèque, Laboratoire, QHSE, EduCast
-  // → Non affichés pour ne pas donner de fausses promesses.
-];
+/**
+ * Badge store universel — style officiel noir, icône plateforme réelle.
+ * `soon` : badge désactivé « Bientôt disponible » + annotation manuscrite.
+ */
+function StoreBadge({
+  platform,
+  topLabel,
+  mainLabel,
+  href,
+  soon = false,
+  tone = 'dark',
+}: {
+  platform: 'google-play' | 'app-store' | 'windows' | 'macos';
+  topLabel: string;
+  mainLabel: string;
+  href?: string;
+  soon?: boolean;
+  tone?: 'dark' | 'light';
+}) {
+  const iconColor =
+    platform === 'google-play' ? undefined
+    : platform === 'windows' ? '#60CDFF'
+    : '#ffffff';
+  const base = tone === 'dark'
+    ? 'bg-black border-white/15 hover:bg-gray-900'
+    : 'bg-white/10 border-white/25 hover:bg-white/20';
 
-/** Aperçu blog sur la landing (les articles MDX auto-générés apparaissent aussi sur /blog). */
-const featuredBlogPosts = BLOG_POSTS.slice(0, 3);
+  const inner = (
+    <>
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center">
+        <PlatformGlyph platform={platform} color={iconColor} />
+      </span>
+      <span className="flex flex-col items-start justify-center text-left pr-1">
+        <span className="text-[9px] leading-none font-light tracking-tight text-white/70">
+          {topLabel}
+        </span>
+        <span className={`text-sm font-semibold leading-none text-white ${soon ? 'opacity-80' : ''}`}>
+          {mainLabel}
+        </span>
+      </span>
+      {soon && (
+        <span
+          className="ml-1 -mt-4 text-[15px] leading-none text-amber-300 rotate-[-6deg] select-none"
+          style={{ fontFamily: "'Caveat', 'Playwrite FR Moderne', cursive" }}
+        >
+          bientôt !
+        </span>
+      )}
+    </>
+  );
+
+  if (soon) {
+    return (
+      <span
+        aria-disabled
+        title="Bientôt disponible"
+        className={`relative inline-flex h-11 cursor-default select-none items-center gap-2.5 rounded-xl border px-4 ${base} opacity-90`}
+      >
+        {inner}
+      </span>
+    );
+  }
+
+  const isExternal = href?.startsWith('http');
+  return (
+    <a
+      href={href}
+      aria-label={`${topLabel} ${mainLabel}`}
+      target={isExternal ? '_blank' : undefined}
+      rel={isExternal ? 'noopener noreferrer' : undefined}
+      className={`inline-flex h-11 items-center gap-2.5 rounded-xl border px-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg ${base}`}
+    >
+      {inner}
+    </a>
+  );
+}
+
+/** Glyphes plateforme SVG inline (logos officiels simplifiés). */
+function PlatformGlyph({
+  platform,
+  color,
+}: {
+  platform: 'google-play' | 'app-store' | 'windows' | 'macos';
+  color?: string;
+}) {
+  const common = { width: 22, height: 22, viewBox: '0 0 24 24' } as const;
+  if (platform === 'google-play') {
+    return (
+      <svg {...common}>
+        <path d="m3.609 1.814 13.126 7.39-2.647 2.647L3.609 1.814z" fill="#4285F4" />
+        <path d="m20.391 12-3.656-2.796-2.933 2.933 2.933 2.933L20.391 12z" fill="#FBBC04" />
+        <path d="M3.609 22.186l9.879-9.879-2.647-2.647-7.232 12.526z" fill="#EA4335" />
+        <path d="m3.609 22.186 7.232-12.526L3.609 1.814v20.372z" fill="#34A853" />
+      </svg>
+    );
+  }
+  if (platform === 'windows') {
+    return (
+      <svg {...common}>
+        <path
+          fillRule="evenodd"
+          clipRule="evenodd"
+          d="M0 3.449L9.75 2.1V11.4H0V3.449ZM0 20.553L9.75 21.9V12.6H0V20.553ZM10.875 22.05L24 24V12.6H10.875V22.05ZM10.875 1.95V11.4H24V0L10.875 1.95Z"
+          fill={color ?? '#60CDFF'}
+        />
+      </svg>
+    );
+  }
+  // app-store / macos → pomme Apple
+  return (
+    <svg {...common}>
+      <path
+        d="M18.71 19.5C17.88 20.74 17 21.95 15.66 21.97C14.32 22 13.89 21.18 12.37 21.18C10.85 21.18 10.37 21.95 9.1 22C7.79 22.05 6.8 20.68 5.96 19.47C4.25 16.95 2.94 12.36 4.7 9.27C5.57 7.76 7.13 6.81 8.82 6.81C10.1 6.81 11.3 7.63 12.08 7.63C12.85 7.63 14.3 6.61 15.83 6.77C16.47 6.8 18.21 7.03 19.32 8.66C19.23 8.72 17.23 9.89 17.25 12.2C17.28 14.97 19.77 15.92 19.8 15.93C19.77 16 19.4 17.29 18.5 18.55C18.71 18.66 18.85 19.31 18.71 19.5ZM13.06 4.55C13.74 3.73 14.2 2.59 14.07 1.45C13.1 1.49 11.92 2.1 11.21 2.92C10.58 3.64 10.03 4.81 10.17 5.92C11.26 6 12.38 5.37 13.06 4.55Z"
+        fill={color ?? '#ffffff'}
+      />
+    </svg>
+  );
+}
+
+/** Bande de statistiques du hero — 4 compteurs animés (pattern Logeco). */
+function HeroStatsRow({ dark = false }: { dark?: boolean }) {
+  return (
+    <motion.div
+      variants={fadeUp}
+      className="mt-12 grid grid-cols-2 lg:grid-cols-4 gap-px overflow-hidden rounded-3xl border bg-white/10 backdrop-blur-sm"
+    >
+      {heroStats.map((stat) => (
+        <div
+          key={stat.label}
+          className="relative flex flex-col items-center gap-1.5 px-4 py-6 text-center bg-white/[0.06]"
+        >
+          <span className="absolute top-0 left-1/2 -translate-x-1/2 h-[2px] w-10 rounded-full bg-gradient-to-r from-[#f5b335] to-[#ffd166]" />
+          <StatCounter
+            value={stat.value}
+            suffix={stat.suffix}
+            className="text-3xl sm:text-4xl font-extrabold text-[#f5b335] tabular-nums tracking-tight"
+          />
+          <span className="text-[11px] sm:text-xs font-medium text-blue-100/80 leading-snug max-w-[180px]">
+            {stat.label}
+          </span>
+        </div>
+      ))}
+    </motion.div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// BANDE DÉFILANTE — appels d'offres (composant existant, conservé)
+// ═══════════════════════════════════════════════════════════════════════════
 
 /** Établissement avec offres d'emploi */
 interface BannerSchool {
@@ -274,7 +414,6 @@ function RecruitmentBanner() {
         if (!res.ok) { setIsLoading(false); return; }
         const data = await res.json();
         if (Array.isArray(data) && !cancelled) {
-          // Ne garder que les écoles avec au moins 1 offre active
           const active = data
             .filter((s: any) => (s.activeJobsCount ?? 0) > 0)
             .map((s: any) => ({
@@ -300,7 +439,6 @@ function RecruitmentBanner() {
     return () => { cancelled = true; };
   }, []);
 
-  // En cours de chargement : afficher un bandeau simplifié
   if (isLoading) {
     return (
       <div className="overflow-hidden relative shadow-lg select-none z-[40]">
@@ -317,12 +455,10 @@ function RecruitmentBanner() {
     );
   }
 
-  // Aucune école avec offres : ne pas afficher
   if (schools.length === 0) return null;
 
   const totalJobs = schools.reduce((sum, s) => sum + s.activeJobsCount, 0);
 
-  // Chaque item = une carte école cliquable + séparateur
   const bannerItems = schools.map((school) => (
     <Link
       key={school.id}
@@ -359,7 +495,6 @@ function RecruitmentBanner() {
     </Link>
   ));
 
-  // Dupliquer les items pour le défilement continu (2 copies = boucle parfaite)
   const duplicatedItems = [...bannerItems, ...bannerItems];
 
   return (
@@ -372,24 +507,16 @@ function RecruitmentBanner() {
         setTimeout(() => setIsPaused(false), 2500);
       }}
     >
-      {/* Fond premium avec dégradé et motifs */}
       <div className="absolute inset-0 bg-gradient-to-r from-[#0b2f73] via-[#103e91] to-[#1d4fa5]" />
       <div className="absolute inset-0 opacity-[0.04] bg-[repeating-linear-gradient(45deg,transparent,transparent_10px,rgba(255,255,255,0.1)_10px,rgba(255,255,255,0.1)_20px)]" />
-
-      {/* Shimmer lumineux */}
       <div className="absolute inset-0 opacity-10 overflow-hidden">
         <div
           className="h-full w-1/3 bg-gradient-to-r from-transparent via-white/60 to-transparent"
           style={{ animation: 'bannerShimmer 4s ease-in-out infinite' }}
         />
       </div>
-
-      {/* Ligne dorée en haut */}
       <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#f5b335] to-transparent" />
-      {/* Ligne dorée en bas */}
       <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#f5b335] to-transparent" />
-
-      {/* En-tête fixe à gauche — caché sur mobile, visible sur md+ */}
       <div className="hidden md:flex absolute left-0 top-0 bottom-0 z-20 items-center bg-gradient-to-r from-[#0b2f73] via-[#0b2f73] to-transparent pr-8 pl-4">
         <div className="flex items-center gap-2">
           <div className="flex items-center justify-center w-8 h-8 rounded-full bg-[#f5b335] shadow-md">
@@ -403,16 +530,12 @@ function RecruitmentBanner() {
           </div>
         </div>
       </div>
-
-      {/* Résumé mobile — icône + compteur */}
       <div className="flex md:hidden absolute left-2 top-0 bottom-0 z-20 items-center">
         <div className="flex items-center gap-1.5 bg-[#f5b335] rounded-full px-2 py-0.5">
           <Megaphone className="h-3 w-3 text-[#0b2f73]" />
           <span className="text-[#0b2f73] text-[10px] font-bold">{totalJobs}</span>
         </div>
       </div>
-
-      {/* Zone défilante */}
       <div
         className="flex items-center gap-4 relative z-10 py-2.5 pl-16 md:pl-56"
         style={{
@@ -428,7 +551,6 @@ function RecruitmentBanner() {
           </div>
         ))}
       </div>
-
       <style>{`
         @keyframes bannerShimmer {
           0% { transform: translateX(-100%); }
@@ -443,12 +565,618 @@ function RecruitmentBanner() {
   );
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// ÉCOSYSTÈME — suite de produits en onglets (pattern Logeco, contenu Helm)
+// ═══════════════════════════════════════════════════════════════════════════
+
+type TabVisualKind = 'mobile' | 'desktop' | 'dossier' | 'finance' | 'bulletin' | 'federis';
+
+interface ProductTab {
+  id: string;
+  category: string;
+  title: string;
+  desc: string;
+  bullets: string[];
+  visual: TabVisualKind;
+  ctaLabel: string;
+  ctaHref: string;
+  external?: boolean;
+  /** Badges plateformes affichés dans l'onglet (liens réels /downloads). */
+  badges?: Array<{
+    platform: 'google-play' | 'app-store' | 'windows' | 'macos';
+    topLabel: string;
+    mainLabel: string;
+    href?: string;
+    soon?: boolean;
+  }>;
+}
+
+const productTabs: ProductTab[] = [
+  {
+    id: 'mobile',
+    category: 'Parents & équipes éducatives',
+    title: 'L\u2019application mobile Academia Helm',
+    desc: 'Toute l\u2019école dans la poche : les portails école, enseignant et parent réunis dans une seule application Android, même sans internet.',
+    bullets: [
+      'Portails école, enseignant et parent dans une seule app',
+      'Notes, absences, paiements et annonces en temps réel',
+      'Messagerie et notifications Helm Connect',
+      'Mode hors connexion — synchronisation automatique',
+    ],
+    visual: 'mobile',
+    ctaLabel: 'Découvrir l\u2019application',
+    ctaHref: '/downloads',
+    badges: [
+      { platform: 'google-play', topLabel: 'Disponible sur', mainLabel: 'Google Play', href: PLAY_STORE_URL },
+      { platform: 'app-store', topLabel: 'Télécharger sur', mainLabel: 'App Store', soon: true },
+    ],
+  },
+  {
+    id: 'desktop',
+    category: 'Établissements',
+    title: 'Academia Helm pour Windows — le pilotage qui reste avec vous, même sans internet.',
+    desc: 'Une application pour ordinateur conçue pour le quotidien des établissements : le travail continue localement, la synchronisation reprend automatiquement au retour du réseau.',
+    bullets: [
+      'Interface identique à la version web — aucune prise en main',
+      'Travail local lorsque la connexion devient instable',
+      'Multi-caisses, reçus PDF et clôture journalière',
+      'Mise à jour automatique au démarrage',
+    ],
+    visual: 'desktop',
+    ctaLabel: 'Voir tous les téléchargements',
+    ctaHref: '/downloads',
+    badges: [
+      { platform: 'windows', topLabel: 'Télécharger pour', mainLabel: 'Windows', href: WINDOWS_EXE_URL },
+      { platform: 'macos', topLabel: 'Bientôt sur', mainLabel: 'macOS', soon: true },
+    ],
+  },
+  {
+    id: 'scolarite',
+    category: 'Scolarité',
+    title: 'Élèves & Scolarité',
+    desc: 'Le cycle de vie scolaire complet, de la première inscription au diplôme : dossiers numériques, classes, absences et transferts tracés.',
+    bullets: [
+      'Admissions et réinscriptions centralisées',
+      'Dossiers numériques complets par élève',
+      'Absences, retards et vie scolaire',
+      'Transferts inter-écoles traçables',
+    ],
+    visual: 'dossier',
+    ctaLabel: 'Explorer ce module',
+    ctaHref: '/modules',
+  },
+  {
+    id: 'finances',
+    category: 'Finances',
+    title: 'Finances & Économat',
+    desc: 'Maîtrisez chaque franc qui entre et sort : frais par niveau, encaissement multi-canaux, clôture journalière et reçus certifiés.',
+    bullets: [
+      'Frais configurables par niveau et par piste',
+      'Espèces, virement et Mobile Money',
+      'Paiements en ligne (FedaPay)',
+      'Clôture quotidienne et trésorerie prévisionnelle',
+    ],
+    visual: 'finance',
+    ctaLabel: 'Explorer ce module',
+    ctaHref: '/modules',
+  },
+  {
+    id: 'examens',
+    category: 'Évaluations',
+    title: 'Examens & Bulletins',
+    desc: 'De la saisie des notes aux bulletins PDF, tout le processus d\u2019évaluation est automatisé sans sacrifier la rigueur académique.',
+    bullets: [
+      'Saisie des notes sécurisée, par niveau scolaire',
+      'Moyennes, rangs et appréciations automatiques',
+      'Bulletins PDF et tableaux d\u2019honneur',
+      'Conseils de classe assistés',
+    ],
+    visual: 'bulletin',
+    ctaLabel: 'Explorer ce module',
+    ctaHref: '/modules',
+  },
+  {
+    id: 'federis',
+    category: 'Patronat & examens',
+    title: 'Academia Federis — l\u2019extension des patronats scolaires',
+    desc: 'L\u2019organisation et la gestion des examens de bout en bout pour le patronat : candidats, centres, épreuves, délibérations et publication des résultats.',
+    bullets: [
+      'Préparation et planification des examens',
+      'Candidats, centres et épreuves coordonnés',
+      'Délibérations et résultats publiés',
+      'Nativement intégré à l\u2019écosystème Academia Helm',
+    ],
+    visual: 'federis',
+    ctaLabel: 'Découvrir Academia Federis',
+    ctaHref: FEDERIS_URL,
+    external: true,
+  },
+];
+
+// ── Mockups animés (motion design pur — aucun faux screenshot) ────────────
+
+/** Visuel animé de l'onglet actif — mockup d'interface stylisée Academia Helm. */
+function TabVisual({ kind }: { kind: TabVisualKind }) {
+  const shell = 'rounded-[1.75rem] border border-white/20 bg-white/[0.06] backdrop-blur-sm p-6 sm:p-8 shadow-[0_32px_80px_-24px_rgba(7,29,73,0.7)]';
+
+  if (kind === 'mobile') {
+    return (
+      <div className={`${shell} flex justify-center`}>
+        {/* Châssis smartphone */}
+        <motion.div
+          initial={{ opacity: 0, y: 28, rotate: -2 }}
+          whileInView={{ opacity: 1, y: 0, rotate: 0 }}
+          viewport={{ once: true, amount: 0.4 }}
+          transition={{ duration: 0.7, ease: 'easeOut' }}
+          className="relative w-[240px] rounded-[2.2rem] border-[6px] border-[#0a1d3f] bg-gradient-to-b from-[#0b2f73] to-[#103e91] shadow-2xl overflow-hidden"
+        >
+          {/* Encoche */}
+          <div className="absolute top-0 left-1/2 -translate-x-1/2 h-5 w-28 rounded-b-2xl bg-[#0a1d3f] z-10" />
+          <div className="px-4 pt-9 pb-5">
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <p className="text-[9px] uppercase tracking-wider text-blue-200/70 font-semibold">Cockpit école</p>
+                <p className="text-white text-sm font-bold leading-tight">Aujourd&apos;hui</p>
+              </div>
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/15 border border-emerald-300/30 px-2 py-0.5">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <span className="text-[8px] font-bold text-emerald-300 uppercase tracking-wide">Sync</span>
+              </span>
+            </div>
+            {/* KPI animés */}
+            <div className="grid grid-cols-2 gap-2 mb-3">
+              <div className="rounded-xl bg-white/10 border border-white/15 p-2.5">
+                <p className="text-[8px] text-blue-200/70 uppercase tracking-wide font-semibold">Présents</p>
+                <p className="text-lg font-extrabold text-white tabular-nums"><StatCounter value={486} /></p>
+              </div>
+              <div className="rounded-xl bg-[#f5b335]/15 border border-[#f5b335]/30 p-2.5">
+                <p className="text-[8px] text-amber-200/80 uppercase tracking-wide font-semibold">Recouvrement</p>
+                <p className="text-lg font-extrabold text-[#f5b335] tabular-nums"><StatCounter value={87} suffix="%" /></p>
+              </div>
+            </div>
+            {/* Liste animée */}
+            <div className="space-y-2">
+              {['Bulletins — Terminale A', 'Absences — 6ᵉ B', 'Paiements reçus'].map((label, i) => (
+                <motion.div
+                  key={label}
+                  initial={{ opacity: 0, x: -14 }}
+                  whileInView={{ opacity: 1, x: 0 }}
+                  viewport={{ once: true, amount: 0.4 }}
+                  transition={{ duration: 0.45, delay: 0.35 + i * 0.15 }}
+                  className="flex items-center gap-2 rounded-lg bg-white/[0.07] border border-white/10 px-2.5 py-2"
+                >
+                  <span className="h-6 w-6 rounded-md bg-[#f5b335]/20 border border-[#f5b335]/30 flex items-center justify-center">
+                    {i === 2 ? <Banknote className="h-3 w-3 text-[#f5b335]" /> : i === 0 ? <FileText className="h-3 w-3 text-[#f5b335]" /> : <Users className="h-3 w-3 text-[#f5b335]" />}
+                  </span>
+                  <span className="text-[9px] text-blue-50/90 font-medium truncate">{label}</span>
+                </motion.div>
+              ))}
+            </div>
+          </div>
+          {/* Barre nav */}
+          <div className="absolute bottom-0 inset-x-0 h-8 bg-[#0a1d3f]/90 border-t border-white/10 flex items-center justify-around px-4">
+            {[0, 1, 2].map((i) => (
+              <span key={i} className={`h-1.5 w-6 rounded-full ${i === 0 ? 'bg-[#f5b335]' : 'bg-white/20'}`} />
+            ))}
+          </div>
+        </motion.div>
+      </div>
+    );
+  }
+
+  if (kind === 'desktop') {
+    return (
+      <div className={shell}>
+        {/* Fenêtre desktop */}
+        <motion.div
+          initial={{ opacity: 0, y: 28 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.4 }}
+          transition={{ duration: 0.7, ease: 'easeOut' }}
+          className="rounded-2xl overflow-hidden border border-white/15 bg-white shadow-2xl"
+        >
+          {/* Barre de titre */}
+          <div className="flex items-center justify-between px-4 py-2.5 bg-[#0b2f73]">
+            <div className="flex items-center gap-2">
+              <span className="h-2.5 w-2.5 rounded-full bg-[#f5b335]" />
+              <span className="text-[10px] font-semibold text-white/90">Academia Helm — Bureau</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-white/25" />
+              <span className="h-2 w-2 rounded-full bg-white/25" />
+              <span className="h-2 w-2 rounded-full bg-white/25" />
+            </div>
+          </div>
+          <div className="grid grid-cols-[86px_1fr]">
+            {/* Sidebar */}
+            <div className="bg-[#f8fafc] border-r border-slate-100 p-3 space-y-2.5">
+              {['Accueil', 'Élèves', 'Finances', 'Examens'].map((item, i) => (
+                <motion.div
+                  key={item}
+                  initial={{ opacity: 0, x: -10 }}
+                  whileInView={{ opacity: 1, x: 0 }}
+                  viewport={{ once: true, amount: 0.4 }}
+                  transition={{ delay: 0.3 + i * 0.1 }}
+                  className={`rounded-lg px-2 py-1.5 text-[9px] font-semibold ${i === 0 ? 'bg-[#0b2f73] text-white' : 'text-slate-500'}`}
+                >
+                  {item}
+                </motion.div>
+              ))}
+            </div>
+            {/* Contenu */}
+            <div className="p-4">
+              <div className="flex items-center justify-between mb-3">
+                <p className="text-[11px] font-bold text-[#0b2f73]">Trésorerie du jour</p>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#0b2f73]/8 border border-[#0b2f73]/15 px-2 py-0.5 text-[8px] font-bold text-[#0b2f73]">
+                  <WifiOff className="h-2.5 w-2.5" />
+                  Hors connexion OK
+                </span>
+              </div>
+              {/* Graphe animé */}
+              <div className="flex items-end gap-1.5 h-20 mb-3">
+                {[38, 62, 45, 78, 56, 92, 70].map((h, i) => (
+                  <motion.div
+                    key={i}
+                    initial={{ height: 0 }}
+                    whileInView={{ height: `${h}%` }}
+                    viewport={{ once: true, amount: 0.4 }}
+                    transition={{ duration: 0.7, delay: 0.3 + i * 0.08, ease: 'easeOut' }}
+                    className={`flex-1 rounded-t-md ${i === 5 ? 'bg-gradient-to-t from-[#f5b335] to-[#ffd166]' : 'bg-[#1d4fa5]/70'}`}
+                  />
+                ))}
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {['Encaissé', 'Dépensé', 'Solde'].map((label, i) => (
+                  <div key={label} className="rounded-lg bg-slate-50 border border-slate-100 p-2">
+                    <p className="text-[7px] uppercase tracking-wide text-slate-400 font-bold">{label}</p>
+                    <p className="text-[11px] font-extrabold text-[#0b2f73] tabular-nums">
+                      {i === 0 ? '2,4 M' : i === 1 ? '0,8 M' : '+1,6 M'}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </motion.div>
+        {/* Annotation manuscrite */}
+        <div className="mt-4 flex justify-center">
+          <HandNote tone="light" align="center" className="scale-90">
+            fonctionne même quand internet décroche
+          </HandNote>
+        </div>
+      </div>
+    );
+  }
+
+  if (kind === 'dossier') {
+    return (
+      <div className={shell}>
+        <motion.div
+          initial={{ opacity: 0, y: 28 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.4 }}
+          transition={{ duration: 0.7, ease: 'easeOut' }}
+          className="rounded-2xl border border-white/15 bg-white shadow-2xl overflow-hidden"
+        >
+          <div className="px-5 py-4 bg-gradient-to-r from-[#0b2f73] to-[#144798] flex items-center gap-3">
+            <span className="h-10 w-10 rounded-xl bg-[#f5b335]/20 border border-[#f5b335]/40 flex items-center justify-center">
+              <GraduationCap className="h-5 w-5 text-[#f5b335]" />
+            </span>
+            <div>
+              <p className="text-white text-sm font-bold leading-tight">Dossier élève</p>
+              <p className="text-blue-100/70 text-[10px]">6ᵉ B — Matricule 24-0312</p>
+            </div>
+            <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-emerald-400/15 border border-emerald-300/30 px-2 py-0.5 text-[8px] font-bold text-emerald-300 uppercase tracking-wide">
+              Actif
+            </span>
+          </div>
+          <div className="p-4 space-y-2.5">
+            {[
+              { label: 'Inscription 2026-2027', tone: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: Check },
+              { label: 'Assiduité — 98 %', tone: 'bg-[#f5b335]/10 text-[#a67410] border-[#f5b335]/30', icon: TrendingUp },
+              { label: 'Documents officiels générés', tone: 'bg-sky-50 text-sky-700 border-sky-200', icon: FileText },
+            ].map((row, i) => (
+              <motion.div
+                key={row.label}
+                initial={{ opacity: 0, x: -16 }}
+                whileInView={{ opacity: 1, x: 0 }}
+                viewport={{ once: true, amount: 0.4 }}
+                transition={{ duration: 0.45, delay: 0.3 + i * 0.15 }}
+                className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 ${row.tone}`}
+              >
+                <row.icon className="h-3.5 w-3.5" />
+                <span className="text-[11px] font-semibold">{row.label}</span>
+              </motion.div>
+            ))}
+            {/* Barre progression scolarité */}
+            <div className="pt-1">
+              <div className="flex items-center justify-between mb-1.5">
+                <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Cycle scolaire</p>
+                <p className="text-[9px] font-bold text-[#0b2f73]">70 %</p>
+              </div>
+              <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                <motion.div
+                  initial={{ width: 0 }}
+                  whileInView={{ width: '70%' }}
+                  viewport={{ once: true, amount: 0.4 }}
+                  transition={{ duration: 1, delay: 0.4, ease: 'easeOut' }}
+                  className="h-full rounded-full bg-gradient-to-r from-[#0b2f73] to-[#1d4fa5]"
+                />
+              </div>
+            </div>
+          </div>
+        </motion.div>
+      </div>
+    );
+  }
+
+  if (kind === 'finance') {
+    return (
+      <div className={shell}>
+        <motion.div
+          initial={{ opacity: 0, y: 28 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.4 }}
+          transition={{ duration: 0.7, ease: 'easeOut' }}
+          className="rounded-2xl border border-white/15 bg-white shadow-2xl p-4"
+        >
+          <div className="flex items-center justify-between mb-3">
+            <p className="text-[11px] font-bold text-[#0b2f73]">Recouvrement — octobre</p>
+            <span className="rounded-full bg-[#f5b335]/15 border border-[#f5b335]/30 px-2 py-0.5 text-[8px] font-bold text-[#a67410] uppercase tracking-wide">
+              Mobile Money · FedaPay
+            </span>
+          </div>
+          <p className="text-3xl font-extrabold text-[#0b2f73] tabular-nums mb-1">
+            <StatCounter value={87} suffix="%" />
+          </p>
+          <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden mb-4">
+            <motion.div
+              initial={{ width: 0 }}
+              whileInView={{ width: '87%' }}
+              viewport={{ once: true, amount: 0.4 }}
+              transition={{ duration: 1.1, delay: 0.3, ease: 'easeOut' }}
+              className="h-full rounded-full bg-gradient-to-r from-[#f5b335] to-[#ffd166]"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {[
+              { label: 'Espèces', v: '42 %' },
+              { label: 'Mobile Money', v: '38 %' },
+              { label: 'FedaPay', v: '17 %' },
+              { label: 'Virement', v: '3 %' },
+            ].map((row, i) => (
+              <motion.div
+                key={row.label}
+                initial={{ opacity: 0, y: 10 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.4 }}
+                transition={{ duration: 0.4, delay: 0.4 + i * 0.1 }}
+                className="rounded-lg bg-slate-50 border border-slate-100 px-3 py-2 flex items-center justify-between"
+              >
+                <span className="text-[9px] font-semibold text-slate-500">{row.label}</span>
+                <span className="text-[11px] font-extrabold text-[#0b2f73]">{row.v}</span>
+              </motion.div>
+            ))}
+          </div>
+          <div className="mt-3 rounded-xl bg-[#0b2f73] px-3.5 py-2.5 flex items-center gap-2.5">
+            <span className="h-7 w-7 rounded-lg bg-[#f5b335]/20 border border-[#f5b335]/40 flex items-center justify-center">
+              <Banknote className="h-3.5 w-3.5 text-[#f5b335]" />
+            </span>
+            <p className="text-[10px] text-blue-50/90 font-medium">Clôture journalière validée — reçus certifiés envoyés</p>
+          </div>
+        </motion.div>
+      </div>
+    );
+  }
+
+  if (kind === 'bulletin') {
+    return (
+      <div className={shell}>
+        <motion.div
+          initial={{ opacity: 0, y: 28 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.4 }}
+          transition={{ duration: 0.7, ease: 'easeOut' }}
+          className="rounded-2xl border border-white/15 bg-white shadow-2xl overflow-hidden"
+        >
+          <div className="px-5 py-3 bg-gradient-to-r from-[#1d4fa5] to-[#144798] flex items-center justify-between">
+            <p className="text-white text-xs font-bold">Bulletin — 1ᵉʳ trimestre</p>
+            <span className="rounded-full bg-white/15 border border-white/25 px-2 py-0.5 text-[8px] font-bold text-white uppercase tracking-wide">
+              PDF généré
+            </span>
+          </div>
+          <div className="p-4">
+            {/* Lignes de notes qui se dessinent */}
+            {[
+              { mat: 'Mathématiques', note: '16,5' },
+              { mat: 'Français', note: '15,0' },
+              { mat: 'Anglais', note: '17,2' },
+              { mat: 'SVT', note: '14,8' },
+            ].map((row, i) => (
+              <motion.div
+                key={row.mat}
+                initial={{ opacity: 0, x: -18 }}
+                whileInView={{ opacity: 1, x: 0 }}
+                viewport={{ once: true, amount: 0.4 }}
+                transition={{ duration: 0.4, delay: 0.25 + i * 0.12 }}
+                className="flex items-center justify-between py-2 border-b border-slate-100 last:border-0"
+              >
+                <span className="text-[11px] font-medium text-slate-600">{row.mat}</span>
+                <span className="text-[11px] font-extrabold text-[#0b2f73] tabular-nums">{row.note}/20</span>
+              </motion.div>
+            ))}
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94 }}
+              whileInView={{ opacity: 1, scale: 1 }}
+              viewport={{ once: true, amount: 0.4 }}
+              transition={{ duration: 0.5, delay: 0.8 }}
+              className="mt-3 rounded-xl bg-[#f5b335]/10 border border-[#f5b335]/35 px-4 py-3 flex items-center justify-between"
+            >
+              <div>
+                <p className="text-[8px] uppercase tracking-wider text-[#a67410] font-bold">Moyenne générale</p>
+                <p className="text-xl font-extrabold text-[#0b2f73] tabular-nums">15,88/20</p>
+              </div>
+              <div className="text-right">
+                <p className="text-[8px] uppercase tracking-wider text-[#a67410] font-bold">Rang</p>
+                <p className="text-xl font-extrabold text-[#a67410] tabular-nums"><StatCounter value={3} suffix="ᵉ" /></p>
+              </div>
+            </motion.div>
+          </div>
+        </motion.div>
+      </div>
+    );
+  }
+
+  // federis — panneau premium navy couronne
+  return (
+    <div className={shell}>
+      <motion.div
+        initial={{ opacity: 0, y: 28 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.4 }}
+        transition={{ duration: 0.7, ease: 'easeOut' }}
+        className="relative rounded-2xl overflow-hidden border border-[#f5b335]/40 bg-gradient-to-br from-[#0b1d3a] to-[#0b2f73] shadow-2xl p-5"
+      >
+        {/* Halo or */}
+        <div className="absolute -top-10 -right-10 w-40 h-40 rounded-full bg-[#f5b335]/15 blur-3xl" />
+        <div className="relative flex items-center gap-3 mb-4">
+          <span className="h-10 w-10 rounded-xl bg-[#f5b335]/15 border border-[#f5b335]/40 flex items-center justify-center">
+            <Crown className="h-5 w-5 text-[#f5b335]" />
+          </span>
+          <div>
+            <p className="text-white text-sm font-bold leading-tight">Academia Federis</p>
+            <p className="text-amber-200/80 text-[10px] font-semibold uppercase tracking-wider">L&apos;espace numérique des patronats</p>
+          </div>
+          <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-emerald-400/15 border border-emerald-300/30 px-2 py-0.5">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="text-[8px] font-bold text-emerald-300 uppercase tracking-wide">Live</span>
+          </span>
+        </div>
+        <div className="relative grid grid-cols-3 gap-2 mb-4">
+          {[
+            { v: 1240, s: '', label: 'Candidats' },
+            { v: 18, s: '', label: 'Centres' },
+            { v: 42, s: '', label: 'Épreuves' },
+          ].map((kpi, i) => (
+            <motion.div
+              key={kpi.label}
+              initial={{ opacity: 0, y: 12 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.4 }}
+              transition={{ duration: 0.45, delay: 0.3 + i * 0.12 }}
+              className="rounded-xl bg-white/[0.07] border border-white/15 px-3 py-2.5 text-center"
+            >
+              <p className="text-base font-extrabold text-[#f5b335] tabular-nums">
+                <StatCounter value={kpi.v} suffix={kpi.s} />
+              </p>
+              <p className="text-[8px] font-semibold text-blue-100/70 uppercase tracking-wide">{kpi.label}</p>
+            </motion.div>
+          ))}
+        </div>
+        <div className="relative space-y-2">
+          {['Planification des compositions', 'Délibérations en cours', 'Publication des résultats'].map((step, i) => (
+            <motion.div
+              key={step}
+              initial={{ opacity: 0, x: -14 }}
+              whileInView={{ opacity: 1, x: 0 }}
+              viewport={{ once: true, amount: 0.4 }}
+              transition={{ duration: 0.45, delay: 0.5 + i * 0.15 }}
+              className="flex items-center gap-2.5"
+            >
+              <span className={`h-5 w-5 rounded-full flex items-center justify-center text-[9px] font-bold ${i < 2 ? 'bg-[#f5b335] text-[#0b2f73]' : 'border border-white/30 text-white/70'}`}>
+                {i < 2 ? <Check className="h-3 w-3" /> : i + 1}
+              </span>
+              <span className="text-[10px] text-blue-50/85 font-medium">{step}</span>
+            </motion.div>
+          ))}
+        </div>
+      </motion.div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION IMPACT — cartes bénéfices (pattern Logeco, copywriting Helm)
+// ═══════════════════════════════════════════════════════════════════════════
+
+const impactCards = [
+  {
+    icon: ClipboardCheck,
+    title: 'Le secrétariat allégé',
+    desc: 'Admissions, dossiers numériques, documents officiels : tout est centralisé et automatisé. Vos équipes se consacrent enfin à leurs missions pédagogiques.',
+    stat: '0',
+    statSuffix: ' paperasse',
+    statLabel: 'dossiers égarés',
+  },
+  {
+    icon: MessageSquare,
+    title: 'Des parents connectés en continu',
+    desc: 'Notes, absences, paiements et annonces officielles : les familles suivent la scolarité de leurs enfants en temps réel via Helm Connect et le portail parent.',
+    stat: '24',
+    statSuffix: '/7',
+    statLabel: 'lien école-familles',
+  },
+  {
+    icon: Banknote,
+    title: 'Des encaissements sous contrôle',
+    desc: 'Frais par niveau, Mobile Money, paiements en ligne FedaPay, reçus certifiés et clôture journalière : la trésorerie de votre établissement reste limpide.',
+    stat: '100',
+    statSuffix: '%',
+    statLabel: 'des paiements tracés',
+  },
+];
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION IA — vision (pattern Logeco, contenu Helm : SARA live + principes)
+// ═══════════════════════════════════════════════════════════════════════════
+
+const aiPrinciples = [
+  {
+    icon: Users,
+    title: 'Augmenter, pas remplacer',
+    desc: 'L\u2019IA assiste les directions et les enseignants ; la décision reste toujours humaine.',
+  },
+  {
+    icon: Lock,
+    title: 'Données souveraines et protégées',
+    desc: 'La donnée éducative est sensible : architecture multi-tenant stricte, RBAC et audit immuable avant tout.',
+  },
+  {
+    icon: TrendingUp,
+    title: 'Des décisions éclairées',
+    desc: 'Des indicateurs fiables et des analyses claires pour anticiper les difficultés et agir au bon moment.',
+  },
+];
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION CONTACT — infos réelles du footer (aucune invention)
+// ═══════════════════════════════════════════════════════════════════════════
+
+const contactCards = [
+  {
+    icon: Mail,
+    label: 'Email',
+    value: 'support@academiahelm.com',
+    href: 'mailto:support@academiahelm.com',
+  },
+  {
+    icon: Phone,
+    label: 'Téléphone',
+    value: '+229 01 41 36 08 03',
+    href: 'tel:+2290141360803',
+  },
+  {
+    icon: MapPin,
+    label: 'Adresse',
+    value: 'Parakou, Bénin — Afrique de l\u2019Ouest',
+    href: undefined as string | undefined,
+  },
+];
+
 /**
  * ⭐ PERF (chantier GTMetrix — spéc. §1 LCP < 2,5 s) : révélation de marque
- * courte. AVANT : plancher artificiel de 6 000 ms → le LCP réel de la
- * landing était ≥ 6,3 s quelle que soit la vitesse réseau (note F GTMetrix
- * garantie). APRÈS : 600 ms — le temps du logo animé, sans tenir le contenu
- * en otage. La progression s'adapte automatiquement (totalSteps/time).
+ * courte (600 ms) puis contenu — le temps du logo animé, sans tenir le
+ * contenu en otage.
  */
 const LANDING_MIN_LOADING_MS = 600;
 
@@ -456,6 +1184,7 @@ export default function PremiumLandingPage() {
   const [showContent, setShowContent] = useState(false);
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [isMobile, setIsMobile] = useState(false);
+  const [activeTab, setActiveTab] = useState(0);
 
   // Détecter mobile pour le loading screen
   useEffect(() => {
@@ -479,7 +1208,6 @@ export default function PremiumLandingPage() {
       if (elapsed >= LANDING_MIN_LOADING_MS) {
         setLoadingProgress(100);
         clearInterval(interval);
-        // Petit délai pour l'animation de 100%
         setTimeout(() => setShowContent(true), 300);
       } else {
         const baseProgress = (currentStep / totalSteps) * 90;
@@ -499,9 +1227,7 @@ export default function PremiumLandingPage() {
   const cinemaBlueOpacity = useTransform(scrollYProgress, [0.05, 0.35], [0, 0.26]);
   const cinemaGoldOpacity = useTransform(scrollYProgress, [0.3, 0.7], [0, 0.2]);
   const cinemaNavyOpacity = useTransform(scrollYProgress, [0.62, 0.98], [0, 0.24]);
-  // Afficher le loading screen brièvement (600 ms)
-  // Sur mobile : LoadingScreenMobile (CSS-only, léger)
-  // Sur desktop : LoadingScreen (framer-motion, animations riches)
+
   if (!showContent) {
     const loadingMessage = { title: 'Bienvenue sur', subtitle: 'Plateforme de pilotage éducatif nouvelle génération' };
 
@@ -527,6 +1253,8 @@ export default function PremiumLandingPage() {
     );
   }
 
+  const currentTab = productTabs[activeTab];
+
   return (
     <div className="min-h-screen overflow-x-hidden bg-white text-slate-900 [word-break:normal] [overflow-wrap:normal] hyphens-none">
       <Header />
@@ -535,7 +1263,7 @@ export default function PremiumLandingPage() {
       <div className="h-16 md:h-18" aria-hidden />
 
       <RecruitmentBanner />
-      
+
       <motion.div
         style={{ scaleX: progress }}
         className="fixed top-14 md:top-16 left-0 right-0 h-1 bg-gradient-to-r from-[#f5b335] via-[#ffd166] to-[#0b2f73] origin-left z-50"
@@ -555,15 +1283,30 @@ export default function PremiumLandingPage() {
         />
       </div>
 
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      {/* HERO — copywriting Academia Helm INCHANGÉ + compteurs animés (Logeco) */}
+      {/* ═════════════════════════════════════════════════════════════════════ */}
       <section className="relative overflow-hidden bg-gradient-to-br from-[#0b2f73] via-[#103e91] to-[#1d4fa5]">
-        {/* Décor épuré et professionnel — un seul halo doré d'ambiance */}
-        <div className="absolute -top-40 right-[-8%] w-[560px] h-[560px] rounded-full bg-[#f5b335]/10 blur-[140px] pointer-events-none" />
+        {/* Décor animé — halos dérivants */}
+        <motion.div
+          animate={{ y: [0, 24, 0], x: [0, -12, 0] }}
+          transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
+          className="absolute -top-40 right-[-8%] w-[560px] h-[560px] rounded-full bg-[#f5b335]/10 blur-[140px] pointer-events-none"
+        />
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(245,179,53,0.07),transparent_45%)] pointer-events-none" />
+        {/* Faisceaux lumineux diagonaux (motion design) */}
+        <div className="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden>
+          <motion.div
+            animate={{ x: ['-30%', '130%'] }}
+            transition={{ duration: 11, repeat: Infinity, ease: 'linear' }}
+            className="absolute top-0 h-full w-40 bg-gradient-to-r from-transparent via-white/[0.045] to-transparent -skew-x-12"
+          />
+        </div>
 
         <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 md:py-24">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-16 items-center">
             <motion.div variants={staggerContainer} initial={false} animate="show">
-              {/* Badge avec ping pulse (signature Win Agro) */}
+              {/* Badge avec ping pulse (signature conservée) */}
               <p className="inline-flex items-center gap-2 rounded-full bg-amber-400/15 border border-amber-300/40 text-amber-200 px-4 py-1.5 text-sm font-semibold mb-6">
                 <span className="flex h-2 w-2 relative">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75" />
@@ -592,7 +1335,6 @@ export default function PremiumLandingPage() {
                     transition={{ duration: 2.6, repeat: Infinity }}
                     className="absolute inset-0 rounded-full bg-amber-300/40 blur-md"
                   />
-
                   <Link
                     href="/signup"
                     className="relative inline-flex items-center justify-center rounded-full bg-[#f5b335] px-8 py-4 font-bold text-[#0b2f73] hover:bg-[#f7c359] transition-colors min-h-[48px] btn-shimmer"
@@ -613,7 +1355,7 @@ export default function PremiumLandingPage() {
                 </motion.div>
               </motion.div>
 
-              {/* Confiance — les équipes qui vivent la plateforme (chips à icônes, sans avatars) */}
+              {/* Confiance — les équipes qui vivent la plateforme (chips à icônes) */}
               <motion.div variants={fadeUp} className="mt-10 flex flex-wrap items-center gap-2.5">
                 {[
                   { icon: ShieldCheck, label: 'Directions' },
@@ -630,6 +1372,9 @@ export default function PremiumLandingPage() {
                   </span>
                 ))}
               </motion.div>
+
+              {/* Compteurs animés — pattern Logeco, chiffres Helm vérifiables */}
+              <HeroStatsRow />
             </motion.div>
 
             <motion.div
@@ -640,7 +1385,11 @@ export default function PremiumLandingPage() {
               className="relative"
             >
               {/* Illustration professionnelle — le cockpit Academia Helm en action */}
-              <div className="rounded-[1.75rem] border border-white/25 bg-white/10 backdrop-blur-sm p-2.5 shadow-[0_32px_80px_-24px_rgba(7,29,73,0.7)]">
+              <motion.div
+                animate={{ y: [0, -7, 0] }}
+                transition={{ duration: 7, repeat: Infinity, ease: 'easeInOut' }}
+                className="rounded-[1.75rem] border border-white/25 bg-white/10 backdrop-blur-sm p-2.5 shadow-[0_32px_80px_-24px_rgba(7,29,73,0.7)]"
+              >
                 <Image
                   src="/images/hero/hero-illustration.webp"
                   alt="Illustration — une directrice et son équipe devant le tableau de bord Academia Helm"
@@ -650,9 +1399,9 @@ export default function PremiumLandingPage() {
                   sizes="(max-width: 1024px) 100vw, 50vw"
                   className="w-full h-auto rounded-[1.25rem]"
                 />
-              </div>
+              </motion.div>
 
-              {/* Chips flottants — indicateurs clés illustrés par icônes (pas d'avatars) */}
+              {/* Chips flottants — indicateurs clés illustrés par icônes */}
               <motion.div
                 animate={{ y: [0, -8, 0] }}
                 transition={{ duration: 5, repeat: Infinity, ease: 'easeInOut' }}
@@ -680,23 +1429,28 @@ export default function PremiumLandingPage() {
                   <p className="text-[11px] text-slate-500">Encaissements suivis</p>
                 </div>
               </motion.div>
+
+              {/* Annotation manuscrite (style manuscrit demandé) */}
+              <div className="absolute -top-9 right-6 hidden sm:block">
+                <HandNote tone="light">
+                  web · windows · android
+                </HandNote>
+              </div>
             </motion.div>
           </div>
         </div>
       </section>
 
-      {/* ===================================================================== */}
-      {/* SECTION — DIRECTION SCOLAIRE MODERNE, SANS COMPROMIS                   */}
-      {/* ===================================================================== */}
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      {/* SECTION IMPACT — un pilotage qui se mesure au quotidien               */}
+      {/* ═════════════════════════════════════════════════════════════════════ */}
       <section className="relative py-20 md:py-28 bg-gradient-to-b from-white via-[#f8fafc] to-white overflow-hidden">
-        {/* Décor subtil — gradient radial navy + points dorés */}
         <div className="absolute inset-0 pointer-events-none">
           <div className="absolute -top-32 -right-32 w-[480px] h-[480px] rounded-full bg-[radial-gradient(circle,rgba(11,47,115,0.08),transparent_70%)]" />
           <div className="absolute -bottom-40 -left-32 w-[420px] h-[420px] rounded-full bg-[radial-gradient(circle,rgba(245,179,53,0.10),transparent_70%)]" />
         </div>
 
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          {/* En-tête — eyebrow + titre + sous-titre */}
           <motion.div
             variants={staggerContainer}
             initial="hidden"
@@ -709,106 +1463,76 @@ export default function PremiumLandingPage() {
               className="inline-flex items-center gap-2 rounded-full bg-[#0b2f73]/8 border border-[#0b2f73]/15 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-[#0b2f73] mb-5"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              Pourquoi Academia Helm
+              Impact concret
             </motion.span>
 
             <motion.h2
               variants={fadeUp}
               className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-[#0b2f73] leading-[1.15] tracking-tight"
             >
-              <AnimatedHeadline text="Une direction scolaire moderne, sans compromis" />
+              <AnimatedHeadline text="Un pilotage qui se mesure au quotidien" delay={0.05} />
             </motion.h2>
 
             <motion.p
               variants={fadeUp}
               className="mt-5 text-base md:text-lg text-slate-600 leading-relaxed max-w-2xl mx-auto"
             >
-              Pensée pour les écoles exigeantes : fiabilité opérationnelle, performance mesurable,
-              lisibilité totale. Chaque décision s&apos;appuie sur des données fiables, chaque action
-              est tracée et auditable.
+              Academia Helm transforme le quotidien des établissements — du secrétariat à la salle
+              de classe, jusqu&apos;au bureau de la direction.
             </motion.p>
 
-            {/* Ligne décorative dorée */}
-            <motion.div
-              variants={fadeUp}
-              className="mt-8 flex items-center justify-center gap-3"
-              aria-hidden
-            >
-              <span className="h-px w-12 bg-gradient-to-r from-transparent to-[#f5b335]" />
-              <span className="w-1.5 h-1.5 rounded-full bg-[#f5b335]" />
-              <span className="h-px w-12 bg-gradient-to-l from-transparent to-[#f5b335]" />
+            {/* Note manuscrite + ligne décorative dorée */}
+            <motion.div variants={fadeUp} className="mt-6 flex justify-center">
+              <HandNote tone="gold" align="center">
+                moins de paperasse, plus d&apos;école
+              </HandNote>
             </motion.div>
           </motion.div>
 
-          {/* Refonte professionnelle — illustration de section + cartes features empilées */}
-          <div className="grid grid-cols-1 lg:grid-cols-5 gap-8 lg:gap-10 items-stretch">
-            {/* Illustration professionnelle — la direction au quotidien */}
-            <motion.div
-              variants={fadeUp}
-              initial="hidden"
-              whileInView="show"
-              viewport={{ once: true, amount: 0.3 }}
-              className="lg:col-span-2 relative"
-            >
-              <div className="h-full rounded-[1.75rem] border border-[#0b2f73]/10 bg-gradient-to-br from-[#f8fafc] to-white p-2.5 shadow-[0_24px_60px_-24px_rgba(11,47,115,0.35)]">
-                <Image
-                  src="/images/landing/direction-illustration.webp"
-                  alt="Illustration — une directrice pilote son établissement depuis le tableau de bord Academia Helm"
-                  width={1152}
-                  height={864}
-                  sizes="(max-width: 1024px) 100vw, 40vw"
-                  className="w-full h-full min-h-[280px] object-cover rounded-[1.25rem]"
-                />
-              </div>
-            </motion.div>
-
-            {/* Cartes features empilées — icône gradient, numéro décoratif, stat, hover lift */}
-            <motion.div
-              variants={staggerContainer}
-              initial="hidden"
-              whileInView="show"
-              viewport={{ once: true, amount: 0.2 }}
-              className="lg:col-span-3 flex flex-col gap-5 md:gap-6"
-            >
-            {features.map((item, idx) => (
+          {/* 3 cartes impact — stagger + hover lift */}
+          <motion.div
+            variants={staggerContainer}
+            initial="hidden"
+            whileInView="show"
+            viewport={{ once: true, amount: 0.2 }}
+            className="grid grid-cols-1 md:grid-cols-3 gap-5 md:gap-6"
+          >
+            {impactCards.map((card, idx) => (
               <motion.article
-                key={item.title}
+                key={card.title}
                 variants={fadeUp}
                 whileHover={{ y: -6 }}
                 transition={{ type: 'spring', stiffness: 240, damping: 20 }}
-                className="group relative rounded-3xl border border-slate-200/80 bg-white p-6 md:p-8 shadow-[0_2px_20px_-8px_rgba(11,47,115,0.10)] hover:shadow-[0_24px_60px_-20px_rgba(11,47,115,0.30)] hover:border-[#0b2f73]/30 transition-all duration-300 overflow-hidden card-shimmer"
+                className="group relative rounded-3xl border border-slate-200/80 bg-white p-6 md:p-7 shadow-[0_2px_20px_-8px_rgba(11,47,115,0.10)] hover:shadow-[0_24px_60px_-20px_rgba(11,47,115,0.30)] hover:border-[#0b2f73]/30 transition-all duration-300 overflow-hidden card-shimmer"
               >
-                {/* Halo coloré au hover */}
-                <div className={`absolute -top-20 -right-20 w-48 h-48 rounded-full bg-gradient-to-br ${item.accent} opacity-0 group-hover:opacity-[0.12] blur-3xl transition-opacity duration-500`} />
+                <div className="absolute -top-20 -right-20 w-48 h-48 rounded-full bg-gradient-to-br from-[#0b2f73] to-[#1d4fa5] opacity-0 group-hover:opacity-[0.10] blur-3xl transition-opacity duration-500" />
 
-                {/* Numéro de carte décoratif (subtil, professionnel) */}
-                <span className="absolute top-6 right-6 text-5xl font-black text-slate-100 group-hover:text-[#0b2f73]/8 transition-colors leading-none select-none">
+                {/* Numéro décoratif */}
+                <span className="absolute top-5 right-6 text-5xl font-black text-slate-100 group-hover:text-[#0b2f73]/8 transition-colors leading-none select-none">
                   {String(idx + 1).padStart(2, '0')}
                 </span>
 
-                <div className="relative flex items-start gap-5">
-                  {/* Pastille icône avec gradient */}
+                <div className="relative">
                   <motion.div
                     whileHover={{ rotate: 6, scale: 1.05 }}
                     transition={{ type: 'spring', stiffness: 300, damping: 14 }}
-                    className={`shrink-0 w-14 h-14 md:w-16 md:h-16 rounded-2xl bg-gradient-to-br ${item.accent} flex items-center justify-center shadow-lg`}
+                    className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#0b2f73] to-[#1d4fa5] flex items-center justify-center shadow-lg mb-5"
                   >
-                    <item.icon className="w-6 h-6 md:w-7 md:h-7 text-white" strokeWidth={2.2} />
+                    <card.icon className="w-6 h-6 text-white" strokeWidth={2.2} />
                   </motion.div>
 
-                  <div className="flex-1 min-w-0">
-                    <h3 className="text-xl md:text-2xl font-bold text-[#0b2f73] group-hover:text-[#144798] transition-colors">
-                      {item.title}
-                    </h3>
-                    <p className="mt-2 text-sm md:text-base text-slate-600 leading-relaxed">
-                      {item.desc}
-                    </p>
+                  <h3 className="text-xl font-bold text-[#0b2f73] group-hover:text-[#144798] transition-colors">
+                    {card.title}
+                  </h3>
+                  <p className="mt-2.5 text-sm text-slate-600 leading-relaxed">
+                    {card.desc}
+                  </p>
 
-                    {/* Stat badge */}
-                    <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-slate-50 border border-slate-200 px-3 py-1.5">
-                      <span className="text-sm font-extrabold text-[#0b2f73]">{item.stat}</span>
-                      <span className="text-xs text-slate-500">— {item.statLabel}</span>
-                    </div>
+                  <div className="mt-4 inline-flex items-baseline gap-1.5 rounded-full bg-slate-50 border border-slate-200 px-3 py-1.5">
+                    <span className="text-sm font-extrabold text-[#0b2f73] tabular-nums">
+                      {card.stat}<span className="text-[#a67410]">{card.statSuffix}</span>
+                    </span>
+                    <span className="text-xs text-slate-500">{card.statLabel}</span>
                   </div>
                 </div>
 
@@ -822,48 +1546,25 @@ export default function PremiumLandingPage() {
                 />
               </motion.article>
             ))}
-            </motion.div>
-          </div>
-
-          {/* Bandeau preuves / trust */}
-          <motion.div
-            variants={fadeUp}
-            initial="hidden"
-            whileInView="show"
-            viewport={{ once: true }}
-            className="mt-14 md:mt-20 flex flex-col sm:flex-row items-center justify-center gap-6 sm:gap-12 text-center"
-          >
-            {[
-              { icon: Gauge,   label: 'Performance',   value: 'Optimisée' },
-              { icon: Lock,    label: 'Sécurité',      value: 'Niveau entreprise' },
-              { icon: Sparkles,label: 'Expérience',    value: 'Premium' },
-            ].map((p) => (
-              <div key={p.label} className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#0b2f73]/8 flex items-center justify-center">
-                  <p.icon className="w-5 h-5 text-[#0b2f73]" />
-                </div>
-                <div className="text-left">
-                  <p className="text-xs text-slate-500 uppercase tracking-wide">{p.label}</p>
-                  <p className="text-sm font-bold text-[#0b2f73]">{p.value}</p>
-                </div>
-              </div>
-            ))}
           </motion.div>
         </div>
       </section>
 
-      {/* ===================================================================== */}
-      {/* SECTION — MODULES DE L'APPLICATION (BENTO GRID)                        */}
-      {/* ===================================================================== */}
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      {/* ÉCOSYSTÈME — suite de produits en onglets (pattern Logeco)            */}
+      {/* ═════════════════════════════════════════════════════════════════════ */}
       <section className="relative py-20 md:py-28 bg-gradient-to-b from-[#0a1d3f] via-[#0b2f73] to-[#0a1d3f] text-white overflow-hidden">
-        {/* Décor — grille de points + halos */}
         <div className="absolute inset-0 pointer-events-none opacity-[0.06] bg-[linear-gradient(rgba(255,255,255,0.6)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.6)_1px,transparent_1px)] [background-size:48px_48px]" />
-        <div className="absolute -top-40 -left-40 w-[500px] h-[500px] rounded-full bg-[radial-gradient(circle,rgba(245,179,53,0.18),transparent_70%)]" />
+        <motion.div
+          animate={{ y: [0, 20, 0] }}
+          transition={{ duration: 12, repeat: Infinity, ease: 'easeInOut' }}
+          className="absolute -top-40 -left-40 w-[500px] h-[500px] rounded-full bg-[radial-gradient(circle,rgba(245,179,53,0.18),transparent_70%)]"
+        />
         <div className="absolute -bottom-40 -right-40 w-[500px] h-[500px] rounded-full bg-[radial-gradient(circle,rgba(29,79,165,0.35),transparent_70%)]" />
 
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           {/* En-tête */}
-          <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-6 mb-12 md:mb-16">
+          <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-6 mb-12 md:mb-14">
             <motion.div
               variants={staggerContainer}
               initial="hidden"
@@ -876,7 +1577,7 @@ export default function PremiumLandingPage() {
                 className="inline-flex items-center gap-2 rounded-full bg-[#f5b335]/15 border border-[#f5b335]/30 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-[#f5b335] mb-5"
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
-                Modules de l&apos;application
+                L&apos;écosystème Academia Helm
               </motion.span>
 
               <motion.h2
@@ -890,595 +1591,310 @@ export default function PremiumLandingPage() {
                 variants={fadeUp}
                 className="mt-5 text-base md:text-lg text-blue-100/80 leading-relaxed"
               >
-                Six modules essentiels couvrant le cœur du pilotage éducatif — scolarité,
-                finances, pédagogie, RH et communication. Et bien plus encore à découvrir.
+                De la première inscription au bulletin final : une seule plateforme pour toute la
+                communauté éducative — sur le web, sur votre bureau et dans votre poche.
               </motion.p>
             </motion.div>
 
-            <motion.div variants={fadeUp} whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }}>
-              <Link
-                href="/modules"
-                className="inline-flex items-center gap-2 rounded-xl bg-[#f5b335] px-6 py-3 text-[#0b2f73] font-bold text-sm hover:bg-[#f7c359] transition-colors shadow-lg shadow-[#f5b335]/20"
-              >
-                Explorer les 9 modules
-                <ArrowRight className="w-4 h-4" />
-              </Link>
+            {/* Annotation manuscrite à droite */}
+            <motion.div variants={fadeUp} className="hidden md:block shrink-0">
+              <HandNote tone="gold">
+                chaque produit résout un vrai problème →
+              </HandNote>
             </motion.div>
           </div>
 
-          {/* Bento grid — 4 colonnes sur lg, layout asymétrique */}
-          <motion.div
-            variants={staggerContainer}
-            initial="hidden"
-            whileInView="show"
-            viewport={{ once: true, amount: 0.15 }}
-            className="grid grid-cols-2 lg:grid-cols-4 gap-4 md:gap-5 auto-rows-[minmax(160px,auto)]"
-          >
-            {modules.map((module) => {
-              const tones = moduleToneClasses[module.tone];
-              const colSpan =
-                module.span === 'wide' ? 'col-span-2 lg:col-span-2' : 'col-span-1';
-              const rowSpan =
-                module.span === 'tall' ? 'row-span-2' : 'row-span-1';
-
+          {/* Onglets — pills animées avec layoutId */}
+          <div className="flex flex-wrap gap-2 mb-8" role="tablist" aria-label="Produits Academia Helm">
+            {productTabs.map((tab, idx) => {
+              const isActive = idx === activeTab;
               return (
-                <motion.article
-                  key={module.title}
-                  variants={fadeUp}
-                  whileHover={{ y: -6, scale: 1.01 }}
-                  transition={{ type: 'spring', stiffness: 250, damping: 20 }}
-                  className={`group relative ${colSpan} ${rowSpan} rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-sm p-5 md:p-6 hover:border-[#f5b335]/40 hover:bg-white/[0.07] transition-all duration-300 overflow-hidden flex flex-col card-shimmer`}
+                <button
+                  key={tab.id}
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setActiveTab(idx)}
+                  className={`relative rounded-full px-4 sm:px-5 py-2.5 text-sm font-semibold transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5b335]/70 ${
+                    isActive ? 'text-[#0b2f73]' : 'text-blue-100/75 hover:text-white'
+                  }`}
                 >
-                  {/* Halo doré au hover */}
-                  <div className="absolute -top-12 -right-12 w-32 h-32 rounded-full bg-[#f5b335] opacity-0 group-hover:opacity-[0.15] blur-3xl transition-opacity duration-500" />
-
-                  {/* Pastille icône colorée */}
-                  <div className={`relative w-12 h-12 rounded-2xl ${tones.bg} ${tones.ring} ring-1 flex items-center justify-center mb-4`}>
-                    <module.icon className={`w-6 h-6 ${tones.text}`} strokeWidth={2.2} />
-                  </div>
-
-                  {/* Titre */}
-                  <h3 className="relative text-base md:text-lg font-bold text-white group-hover:text-[#f5b335] transition-colors leading-tight">
-                    {module.title}
-                  </h3>
-
-                  {/* Description */}
-                  <p className="relative mt-2 text-sm text-blue-100/70 leading-relaxed flex-1">
-                    {module.text}
-                  </p>
-
-                  {/* Lien "Explorer" qui apparaît au hover */}
-                  <div className="relative mt-4 flex items-center gap-1.5 text-xs font-semibold text-[#f5b335] opacity-0 group-hover:opacity-100 transition-opacity">
-                    Explorer
-                    <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-1" />
-                  </div>
-
-                  {/* Badge "Cœur" pour les modules featured */}
-                  {module.featured && (
-                    <span className="absolute top-4 right-4 inline-flex items-center gap-1 rounded-full bg-[#f5b335]/15 border border-[#f5b335]/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#f5b335]">
-                      Cœur
-                    </span>
+                  {isActive && (
+                    <motion.span
+                      layoutId="ecosystem-tab-pill"
+                      transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+                      className="absolute inset-0 rounded-full bg-[#f5b335] shadow-lg shadow-[#f5b335]/25"
+                    />
                   )}
-                </motion.article>
+                  <span className="relative z-10 inline-flex items-center gap-2">
+                    {tab.id === 'mobile' && <Smartphone className="h-4 w-4" />}
+                    {tab.id === 'desktop' && <MonitorSmartphone className="h-4 w-4" />}
+                    {tab.id === 'federis' && <Crown className="h-4 w-4" />}
+                    {tab.id === 'scolarite' && <GradIcon className="h-4 w-4" />}
+                    {tab.id === 'finances' && <Banknote className="h-4 w-4" />}
+                    {tab.id === 'examens' && <ClipboardCheck className="h-4 w-4" />}
+                    <span className="hidden sm:inline">{tab.title.split(' — ')[0]}</span>
+                    <span className="sm:hidden">{tab.category}</span>
+                  </span>
+                </button>
               );
             })}
-          </motion.div>
+          </div>
 
-          {/* Note en bas — modules complémentaires activables */}
-          <motion.p
+          {/* Contenu de l'onglet actif — transition AnimatePresence */}
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={currentTab.id}
+              initial={{ opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              transition={{ duration: 0.35, ease: 'easeOut' }}
+              className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 items-center"
+            >
+              {/* Colonne texte */}
+              <div>
+                <span className="inline-flex items-center gap-2 rounded-full bg-white/10 border border-white/20 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-blue-100/80 mb-4">
+                  {currentTab.category}
+                </span>
+
+                <h3 className="text-2xl md:text-3xl font-extrabold text-white leading-tight tracking-tight">
+                  {currentTab.title}
+                </h3>
+
+                <p className="mt-4 text-base text-blue-100/80 leading-relaxed">
+                  {currentTab.desc}
+                </p>
+
+                {/* Bullets animés */}
+                <ul className="mt-6 space-y-3">
+                  {currentTab.bullets.map((bullet, i) => (
+                    <motion.li
+                      key={bullet}
+                      initial={{ opacity: 0, x: -14 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ duration: 0.4, delay: 0.15 + i * 0.09, ease: 'easeOut' }}
+                      className="flex items-start gap-3 text-sm text-blue-50/90"
+                    >
+                      <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#f5b335]/15 border border-[#f5b335]/40">
+                        <Check className="h-3 w-3 text-[#f5b335]" strokeWidth={3} />
+                      </span>
+                      {bullet}
+                    </motion.li>
+                  ))}
+                </ul>
+
+                {/* Badges plateformes (liens réels) */}
+                {currentTab.badges && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.4, delay: 0.5 }}
+                    className="mt-7 flex flex-wrap items-center gap-3"
+                  >
+                    {currentTab.badges.map((badge) => (
+                      <StoreBadge
+                        key={badge.platform}
+                        platform={badge.platform}
+                        topLabel={badge.topLabel}
+                        mainLabel={badge.mainLabel}
+                        href={badge.href}
+                        soon={badge.soon}
+                      />
+                    ))}
+                  </motion.div>
+                )}
+
+                {/* CTA */}
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.4, delay: 0.6 }}
+                  className="mt-6"
+                >
+                  {currentTab.external ? (
+                    <a
+                      href={currentTab.ctaHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 rounded-xl bg-[#f5b335] px-6 py-3 text-[#0b2f73] font-bold text-sm hover:bg-[#f7c359] transition-colors shadow-lg shadow-[#f5b335]/20"
+                    >
+                      {currentTab.ctaLabel}
+                      <ArrowRight className="w-4 h-4" />
+                    </a>
+                  ) : (
+                    <Link
+                      href={currentTab.ctaHref}
+                      className="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-6 py-3 text-white font-bold text-sm hover:bg-white/20 transition-colors"
+                    >
+                      {currentTab.ctaLabel}
+                      <ArrowRight className="w-4 h-4" />
+                    </Link>
+                  )}
+                </motion.div>
+              </div>
+
+              {/* Colonne visuel animé */}
+              <div>
+                <TabVisual kind={currentTab.visual} />
+              </div>
+            </motion.div>
+          </AnimatePresence>
+
+          {/* Bandeau synthèse — nos stats officielles (/modules) */}
+          <motion.div
             variants={fadeUp}
             initial="hidden"
             whileInView="show"
             viewport={{ once: true }}
-            className="mt-10 text-center text-sm text-blue-100/60"
+            className="mt-14 flex flex-wrap items-center justify-center gap-3 text-sm"
           >
-            + 7 modules complémentaires à découvrir : Transport, Cantine, Infirmerie,
-            Bibliothèque, Laboratoire, Boutique, EduCast ·
-            <span className="text-[#f5b335] font-semibold"> Tarification dynamique</span> adaptée à la taille de votre établissement
-          </motion.p>
+            {[
+              { icon: LayoutGrid, label: '9 modules intégrés' },
+              { icon: Sparkles, label: '100+ fonctionnalités' },
+              { icon: MonitorSmartphone, label: '1 seule plateforme — web, bureau, mobile' },
+            ].map((chip) => (
+              <span
+                key={chip.label}
+                className="inline-flex items-center gap-2 rounded-full bg-white/[0.07] border border-white/15 px-4 py-2 text-blue-100/85 font-medium"
+              >
+                <chip.icon className="h-4 w-4 text-[#f5b335]" />
+                {chip.label}
+              </span>
+            ))}
+            <Link
+              href="/modules"
+              className="inline-flex items-center gap-2 rounded-full bg-[#f5b335] px-5 py-2 font-bold text-[#0b2f73] hover:bg-[#f7c359] transition-colors"
+            >
+              Explorer les 9 modules
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          </motion.div>
         </div>
       </section>
 
-      {/* 🗑️ 2026-10-15 — SECTION BLOG + ORION masquées (non fonctionnelles pour le moment) */}
-      <div className="hidden">
-      {/* ===================================================================== */}
-      {/* SECTION — RESSOURCES (BLOG & EXPERTISE)                                */}
-      {/* ===================================================================== */}
-      <motion.section
-        initial="hidden"
-        whileInView="show"
-        viewport={{ once: true, amount: 0.18 }}
-        variants={staggerContainer}
-        className="relative bg-gradient-to-b from-white via-[#fefdf8] to-white py-20 md:py-28 overflow-hidden"
-      >
-        {/* Décor — halos dorés subtils */}
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      {/* SECTION IA — vision (SARA live + principes)                           */}
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      <section className="relative py-20 md:py-28 bg-gradient-to-b from-white via-[#f8fafc] to-white overflow-hidden">
         <div className="absolute inset-0 pointer-events-none">
           <div className="absolute top-20 -right-32 w-[420px] h-[420px] rounded-full bg-[radial-gradient(circle,rgba(245,179,53,0.12),transparent_70%)]" />
           <div className="absolute bottom-20 -left-32 w-[380px] h-[380px] rounded-full bg-[radial-gradient(circle,rgba(11,47,115,0.08),transparent_70%)]" />
         </div>
 
-        <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          {/* En-tête — eyebrow + titre + CTA */}
-          <div className="mb-12 md:mb-16 flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
-            <motion.div variants={fadeUp} className="max-w-2xl">
-              <motion.span
-                variants={fadeUp}
-                className="inline-flex items-center gap-2 rounded-full bg-[#f5b335]/15 border border-[#f5b335]/30 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-[#a67410] mb-5"
-              >
-                <BookOpen className="h-3.5 w-3.5" aria-hidden />
-                Ressources
-              </motion.span>
-
-              <motion.h2
-                variants={fadeUp}
-                className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-[#0b2f73] leading-[1.15] tracking-tight"
-              >
-                Blog & expertise gestion scolaire
-              </motion.h2>
-
-              <motion.p
-                variants={fadeUp}
-                className="mt-4 text-base md:text-lg text-slate-600 leading-relaxed max-w-2xl"
-              >
-                Guides pratiques, retours terrain et analyses stratégiques : digitalisation, finance,
-                pilotage d&apos;établissement — pensés pour les écoles en Afrique.
-              </motion.p>
-            </motion.div>
-
-            <motion.div variants={fadeUp} whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }}>
-              <Link
-                href="/blog"
-                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0b2f73] px-6 py-3 font-semibold text-white transition-colors hover:bg-[#144798] shadow-lg shadow-[#0b2f73]/20"
-              >
-                Voir tous les articles
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </motion.div>
-          </div>
-
-          {/* Grille 3 colonnes — cartes blog premium avec hover lift + accent doré */}
-          <motion.div
-            variants={staggerContainer}
-            className="grid grid-cols-1 gap-6 md:grid-cols-3"
-          >
-            {featuredBlogPosts.map((post, idx) => (
-              <motion.div
-                key={post.slug}
-                variants={fadeUp}
-                whileHover={{ y: -8 }}
-                transition={{ type: 'spring', stiffness: 240, damping: 18 }}
-                className="group"
-              >
-                <Link
-                  href={`/blog/${post.slug}`}
-                  className="relative block h-full overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-[0_2px_20px_-8px_rgba(11,47,115,0.08)] transition-all duration-300 hover:border-[#0b2f73]/30 hover:shadow-[0_28px_60px_-20px_rgba(11,47,115,0.28)]"
-                >
-                  {/* Header coloré avec dégradé navy→gold */}
-                  <div className="relative h-32 bg-gradient-to-br from-[#0b2f73] via-[#144798] to-[#1d4fa5] overflow-hidden">
-                    {/* Motif géométrique */}
-                    <div className="absolute inset-0 opacity-25 bg-[radial-gradient(circle_at_20%_30%,rgba(245,179,53,0.5),transparent_50%)]" />
-                    <div className="absolute inset-0 opacity-15 bg-[linear-gradient(45deg,transparent_45%,rgba(255,255,255,0.5)_50%,transparent_55%)] [background-size:18px_18px]" />
-
-                    {/* Numéro d'article */}
-                    <span className="absolute top-4 left-4 inline-flex items-center justify-center w-9 h-9 rounded-xl bg-white/15 backdrop-blur-sm border border-white/20 text-white text-sm font-bold">
-                      {String(idx + 1).padStart(2, '0')}
-                    </span>
-
-                    {/* Icône décorative */}
-                    <BookOpen className="absolute bottom-4 right-4 w-8 h-8 text-white/30 group-hover:text-[#f5b335]/70 transition-colors" />
-                  </div>
-
-                  {/* Body */}
-                  <div className="p-6">
-                    <h3 className="line-clamp-2 text-lg font-bold text-[#0b2f73] group-hover:text-[#144798] transition-colors leading-snug">
-                      {post.title}
-                    </h3>
-                    <p className="mt-3 line-clamp-3 text-sm text-slate-600 leading-relaxed">
-                      {post.description}
-                    </p>
-
-                    {/* Footer carte */}
-                    <div className="mt-5 flex items-center justify-between">
-                      <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#0b2f73] group-hover:text-[#144798]">
-                        Lire l&apos;article
-                        <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
-                      </span>
-                      <span className="text-xs text-slate-400 font-medium uppercase tracking-wider">
-                        Article
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Barre dorée animée en bas */}
-                  <span className="absolute bottom-0 left-0 h-[3px] w-0 group-hover:w-full bg-gradient-to-r from-[#f5b335] to-[#ffd166] transition-all duration-500" />
-                </Link>
-              </motion.div>
-            ))}
-          </motion.div>
-
-          {/* Bandeau newsletter / CTA secondaire */}
-          <motion.div
-            variants={fadeUp}
-            initial="hidden"
-            whileInView="show"
-            viewport={{ once: true }}
-            className="mt-12 md:mt-16 flex flex-col sm:flex-row items-center justify-center gap-4 text-center"
-          >
-            <p className="text-sm text-slate-600">
-              <span className="font-semibold text-[#0b2f73]">+ de nouveaux articles</span> publiés chaque semaine
-            </p>
-            <span className="hidden sm:block w-1 h-1 rounded-full bg-slate-300" />
-            <Link
-              href="/blog"
-              className="text-sm font-semibold text-[#0b2f73] hover:text-[#144798] underline-offset-4 hover:underline"
-            >
-              Parcourir le blog complet →
-            </Link>
-          </motion.div>
-        </div>
-      </motion.section>
-
-      {/* ===================================================================== */}
-      {/* SECTION — ORION IA DE DIRECTION (FOND DORÉ CRÈME, TEXTES NAVY)         */}
-      {/* ===================================================================== */}
-      <section className="relative py-20 md:py-28 bg-gradient-to-br from-[#fff7e6] via-[#fef0c7] to-[#fde68a] overflow-hidden">
-        {/* Décor — halos dorés + motif points */}
-        <div className="absolute inset-0 pointer-events-none">
-          <div className="absolute top-0 right-0 w-[500px] h-[500px] rounded-full bg-[radial-gradient(circle,rgba(245,179,53,0.40),transparent_65%)]" />
-          <div className="absolute bottom-0 left-0 w-[460px] h-[460px] rounded-full bg-[radial-gradient(circle,rgba(168,116,16,0.18),transparent_65%)]" />
-          <div className="absolute inset-0 opacity-[0.04] bg-[radial-gradient(circle,rgba(11,47,115,0.6)_1.5px,transparent_1.5px)] [background-size:24px_24px]" />
-        </div>
-
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
-            {/* Colonne gauche — pitch */}
-            <motion.div
-              initial={{ opacity: 0, y: 24 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.3 }}
-              transition={{ duration: 0.55, ease: 'easeOut' }}
-            >
-              {/* Eyebrow */}
-              <div className="inline-flex items-center gap-2 rounded-full bg-[#0b2f73]/10 border border-[#0b2f73]/20 px-4 py-1.5 text-[#0b2f73] text-sm font-bold mb-5">
-                <Brain className="w-4 h-4" />
-                ORION IA de direction
-              </div>
-
-              {/* Titre */}
-              <h2 className="text-3xl md:text-5xl font-extrabold leading-[1.15] tracking-tight text-[#0b2f73]">
-                <AnimatedHeadline text="ORION vous aide à décider plus vite et plus juste." delay={0.04} />
-              </h2>
-
-              {/* Description */}
-              <p className="mt-5 text-[#0b2f73]/80 text-base md:text-lg leading-relaxed">
-                Alertes intelligentes, priorités automatiques, lecture immédiate de la santé académique et
-                financière. ORION transforme vos données en actions concrètes pour la direction.
-              </p>
-
-              {/* Liste bénéfices — cartes miniatures premium */}
-              <div className="mt-7 grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {[
-                  { label: 'Indicateurs', desc: 'Résumé auto des KPI critiques' },
-                  { label: 'Alertes',     desc: 'Risques élèves, finances, ops' },
-                  { label: 'Recommandations', desc: 'Actions concrètes pour la semaine' },
-                ].map((b) => (
-                  <div
-                    key={b.label}
-                    className="rounded-2xl bg-white/70 backdrop-blur-sm border border-[#0b2f73]/15 p-4 hover:bg-white hover:border-[#0b2f73]/30 transition-all"
-                  >
-                    <p className="text-xs font-bold uppercase tracking-wider text-[#a67410]">{b.label}</p>
-                    <p className="mt-1 text-sm text-[#0b2f73] font-medium leading-snug">{b.desc}</p>
-                  </div>
-                ))}
-              </div>
-
-              {/* CTA */}
-              <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} className="mt-9">
-                <Link
-                  href="/orion"
-                  className="inline-flex items-center justify-center rounded-xl bg-[#0b2f73] px-7 py-3.5 font-bold text-white hover:bg-[#144798] transition-colors min-h-[48px] shadow-lg shadow-[#0b2f73]/20"
-                >
-                  Découvrir ORION
-                  <ArrowRight className="ml-2 w-4 h-4" />
-                </Link>
-              </motion.div>
-            </motion.div>
-
-            {/* Colonne droite — carte simulation ORION premium */}
-            <motion.div
-              initial={{ opacity: 0, y: 24 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.3 }}
-              transition={{ duration: 0.55, ease: 'easeOut', delay: 0.1 }}
-              className="relative"
-            >
-              {/* Halo derrière la carte */}
-              <div className="absolute -inset-6 bg-gradient-to-br from-[#0b2f73]/15 to-[#f5b335]/30 rounded-[2.5rem] blur-2xl" />
-
-              <div className="relative rounded-3xl border border-[#0b2f73]/15 bg-white/80 backdrop-blur-md p-6 md:p-7 shadow-[0_30px_80px_-30px_rgba(11,47,115,0.45)]">
-                {/* Header carte — logo + badge live */}
-                <div className="flex items-center justify-between mb-5">
-                  <div className="flex items-center gap-3">
-                    <Image
-                      src="/images/ORION-Academia-Hub.webp"
-                      alt="ORION Academia Helm"
-                      width={44}
-                      height={44}
-                      className="w-11 h-11 object-contain"
-                      sizes="44px"
-                    />
-                    <div>
-                      <p className="font-bold text-[#0b2f73] text-sm leading-tight">Simulation ORION</p>
-                      <p className="text-xs text-slate-500">Analyse hebdomadaire</p>
-                    </div>
-                  </div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    Live
-                  </span>
-                </div>
-
-                {/* KPIs miniatures */}
-                <div className="grid grid-cols-3 gap-2.5 mb-5">
-                  {[
-                    { label: 'Recouvrement', value: '+12%', tone: 'text-emerald-600' },
-                    { label: 'Absentéisme',  value: '-8%',  tone: 'text-emerald-600' },
-                    { label: 'Retards',      value: '3 classes', tone: 'text-amber-600' },
-                  ].map((kpi) => (
-                    <div
-                      key={kpi.label}
-                      className="rounded-xl bg-[#f8fafc] border border-slate-200 p-3"
-                    >
-                      <p className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">{kpi.label}</p>
-                      <p className={`text-base md:text-lg font-extrabold ${kpi.tone} mt-0.5`}>{kpi.value}</p>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Bulle de recommandation ORION */}
-                <div className="relative rounded-2xl bg-gradient-to-br from-[#0b2f73] to-[#144798] p-5 text-white overflow-hidden">
-                  <div className="absolute -top-8 -right-8 w-24 h-24 rounded-full bg-[#f5b335]/20 blur-2xl" />
-                  <div className="relative flex items-start gap-3">
-                    <div className="shrink-0 w-8 h-8 rounded-lg bg-[#f5b335]/20 border border-[#f5b335]/40 flex items-center justify-center">
-                      <Sparkles className="w-4 h-4 text-[#f5b335]" />
-                    </div>
-                    <div>
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-[#f5b335] mb-1.5">
-                        Recommandation ORION
-                      </p>
-                      <p className="text-sm leading-relaxed text-blue-50">
-                        &laquo;Votre taux de recouvrement progresse de 12%. Les retards sont concentrés sur
-                        3 classes. Recommandation : lancer une relance ciblée avant vendredi.&raquo;
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Footer carte */}
-                <div className="mt-4 flex items-center justify-between text-xs text-slate-500">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Brain className="w-3.5 h-3.5 text-[#0b2f73]" />
-                    IA GLM-5.2
-                  </span>
-                  <span>Mis à jour il y a 2 min</span>
-                </div>
-              </div>
-            </motion.div>
-          </div>
-        </div>
-      </section>
-      </div>
-      {/* 🗑️ Fin masquage BLOG + ORION */}
-
-      {/* ===================================================================== */}
-      {/* SECTION — TARIFICATION (FOND NAVY FONCÉ, CARTES PREMIUM)               */}
-      {/* ===================================================================== */}
-      <section id="tarification" className="relative py-20 md:py-28 bg-gradient-to-b from-[#0a1d3f] via-[#0b2f73] to-[#0a1d3f] text-white overflow-hidden">
-        {/* Décor — halos + grille */}
-        <div className="absolute inset-0 pointer-events-none">
-          <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[600px] h-[400px] rounded-full bg-[radial-gradient(circle,rgba(245,179,53,0.18),transparent_70%)]" />
-          <div className="absolute bottom-0 left-0 w-[400px] h-[400px] rounded-full bg-[radial-gradient(circle,rgba(29,79,165,0.35),transparent_70%)]" />
-          <div className="absolute inset-0 opacity-[0.04] bg-[linear-gradient(rgba(255,255,255,0.5)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.5)_1px,transparent_1px)] [background-size:48px_48px]" />
-        </div>
-
-        <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-          {/* En-tête centré */}
           <motion.div
             variants={staggerContainer}
             initial="hidden"
             whileInView="show"
             viewport={{ once: true, amount: 0.3 }}
-            className="max-w-3xl mx-auto text-center mb-14 md:mb-16"
+            className="max-w-3xl mx-auto text-center mb-14"
           >
             <motion.span
               variants={fadeUp}
-              className="inline-flex items-center gap-2 rounded-full bg-[#f5b335]/15 border border-[#f5b335]/30 px-4 py-1.5 text-[#f5b335] font-bold text-xs uppercase tracking-wider mb-5"
+              className="inline-flex items-center gap-2 rounded-full bg-[#0b2f73]/8 border border-[#0b2f73]/15 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-[#0b2f73] mb-5"
             >
-              <Wallet className="w-3.5 h-3.5" />
-              Tarification transparente
+              <Brain className="w-3.5 h-3.5" />
+              Notre vision de l&apos;IA
             </motion.span>
 
             <motion.h2
               variants={fadeUp}
-              className="text-3xl sm:text-4xl md:text-5xl font-extrabold leading-[1.15] tracking-tight"
+              className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-[#0b2f73] leading-[1.15] tracking-tight"
             >
-              <AnimatedHeadline text="Une offre claire, évolutive et institutionnelle" delay={0.03} />
+              <AnimatedHeadline text="L'IA au service du pilotage éducatif" delay={0.04} />
             </motion.h2>
 
             <motion.p
               variants={fadeUp}
-              className="mt-5 text-base md:text-lg text-blue-100/80 leading-relaxed max-w-2xl mx-auto"
+              className="mt-5 text-base md:text-lg text-slate-600 leading-relaxed max-w-2xl mx-auto"
             >
-              Tous les modules essentiels sont inclus. Vous choisissez selon la taille de votre établissement,
-              puis vous activez les options dont vous avez besoin — sans surprise, sans frais cachés.
+              Nous croyons en une IA discrète, utile et responsable : elle fait gagner du temps aux
+              équipes éducatives, éclaire les décisions de la direction — et ne remplace personne.
             </motion.p>
+
+            <motion.div variants={fadeUp} className="mt-6 flex justify-center">
+              <HandNote tone="navy" align="center">
+                l&apos;IA n&apos;est pas un gadget — essayez SARA en bas de page !
+              </HandNote>
+            </motion.div>
           </motion.div>
 
-          {/* Grille 3 plans — carte centrale mise en avant */}
+          {/* 3 principes */}
           <motion.div
             variants={staggerContainer}
             initial="hidden"
             whileInView="show"
             viewport={{ once: true, amount: 0.2 }}
-            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 md:gap-6 items-stretch"
+            className="grid grid-cols-1 md:grid-cols-3 gap-5 md:gap-6"
           >
-            {[
-              {
-                name: 'Helm Essentiel',
-                badge: '1 – 50 élèves',
-                tagline: 'Pour démarrer',
-                desc: 'Tous les modules inclus : élèves, finances, examens, pédagogie, RH, Helm Connect. Idéal pour les petites structures.',
-                featured: false,
-                features: ['21 modules métier + 6 complémentaires', 'Web + Desktop + Mobile', 'Offline-first', 'SARA, ATLAS (IA)', 'Support Email (48h)'],
-              },
-              {
-                name: 'Helm Croissance',
-                badge: '51 – 150 élèves',
-                tagline: 'Pour croître',
-                desc: 'Tous les modules + support prioritaire WhatsApp. Pour les établissements en croissance qui veulent aller plus vite.',
-                featured: true,
-                features: ['Tous les modules inclus', 'Helm Connect inclus', 'Support Email + WhatsApp (24h)', 'Paiements en ligne (FedaPay)', 'Multi-caisses', 'Multi-niveaux'],
-              },
-              {
-                name: 'Helm Performance',
-                badge: '151 – 400 élèves',
-                tagline: 'Pour performer',
-                desc: 'Tous les modules + support téléphonique. Pour les établissements établis qui visent l\'excellence opérationnelle.',
-                featured: false,
-                features: ['Tous les modules inclus', 'Support WhatsApp + téléphone (4h)', 'Personnalisation de marque', 'Site institutionnel', 'Tous les add-ons activables'],
-              },
-              {
-                name: 'Helm Institution',
-                badge: '401 élèves et +',
-                tagline: 'Pour les grands groupes',
-                desc: 'Tous les modules + accompagnement dédié. Pour les grandes institutions et groupes scolaires multi-établissements.',
-                featured: false,
-                features: ['Tous les modules inclus', 'Account manager dédié', 'Groupe scolaire multi-écoles', 'SLA sur-mesure', 'Accompagnement sur site'],
-              },
-            ].map((plan) => (
-              <motion.div
-                key={plan.name}
+            {aiPrinciples.map((p, idx) => (
+              <motion.article
+                key={p.title}
                 variants={fadeUp}
-                whileHover={{ y: -8 }}
+                whileHover={{ y: -6 }}
                 transition={{ type: 'spring', stiffness: 240, damping: 20 }}
-                className={`relative rounded-3xl p-6 md:p-7 flex flex-col overflow-visible transition-all duration-300 ${
-                  plan.featured
-                    ? 'bg-gradient-to-br from-[#f5b335]/15 to-[#f5b335]/5 border-2 border-[#f5b335]/50 shadow-[0_30px_80px_-30px_rgba(245,179,53,0.45)] md:scale-105 mt-6 md:mt-8'
-                    : 'bg-white/[0.05] border border-white/15 hover:border-[#f5b335]/30 backdrop-blur-sm'
-                }`}
+                className="group relative rounded-3xl border border-slate-200/80 bg-white p-6 md:p-7 shadow-[0_2px_20px_-8px_rgba(11,47,115,0.10)] hover:shadow-[0_24px_60px_-20px_rgba(11,47,115,0.30)] transition-all duration-300 overflow-hidden"
               >
-                {/* Badge "Recommandé" pour le plan central — POSITIONNÉ À L'EXTÉRIEUR
-                    (translate-y négatif + margin-top sur la carte pour éviter le chevauchement) */}
-                {plan.featured && (
-                  <div className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#f5b335] px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0b2f73] shadow-lg whitespace-nowrap">
-                      <Sparkles className="w-3 h-3" />
-                      Recommandé
-                    </span>
-                  </div>
-                )}
+                <div className="absolute -top-20 -right-20 w-48 h-48 rounded-full bg-gradient-to-br from-[#f5b335] to-[#e89a1f] opacity-0 group-hover:opacity-[0.12] blur-3xl transition-opacity duration-500" />
 
-                {/* Tagline + badge taille */}
-                <div className="flex items-center justify-between mb-4 mt-2">
-                  <span className={`inline-flex rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-wider ${
-                    plan.featured
-                      ? 'bg-[#0b2f73] text-[#f5b335]'
-                      : 'bg-white/10 text-blue-100 border border-white/20'
-                  }`}>
-                    {plan.badge}
+                <div className="relative flex items-start gap-4">
+                  <span className="shrink-0 w-12 h-12 rounded-2xl bg-gradient-to-br from-[#0b2f73] to-[#1d4fa5] flex items-center justify-center shadow-lg">
+                    <p.icon className="w-5 h-5 text-amber-300" strokeWidth={2.2} />
                   </span>
-                  <span className={`text-xs font-semibold ${plan.featured ? 'text-[#f5b335]' : 'text-blue-200/60'}`}>
-                    {plan.tagline}
-                  </span>
+                  <div>
+                    <h3 className="text-lg font-bold text-[#0b2f73]">{p.title}</h3>
+                    <p className="mt-2 text-sm text-slate-600 leading-relaxed">{p.desc}</p>
+                  </div>
                 </div>
 
-                {/* Nom du plan */}
-                <h3 className={`text-3xl font-extrabold tracking-tight ${plan.featured ? 'text-[#f5b335]' : 'text-white'}`}>
-                  {plan.name}
-                </h3>
-
-                {/* Description */}
-                <p className="mt-3 text-sm text-blue-100/75 leading-relaxed min-h-[60px]">
-                  {plan.desc}
-                </p>
-
-                {/* Liste features */}
-                <ul className="mt-5 space-y-2.5 flex-1">
-                  {plan.features.map((f) => (
-                    <li key={f} className="flex items-start gap-2.5 text-sm text-blue-50/90">
-                      <span className={`mt-0.5 inline-flex shrink-0 w-4 h-4 items-center justify-center rounded-full ${
-                        plan.featured ? 'bg-[#f5b335]/20 text-[#f5b335]' : 'bg-white/10 text-blue-200'
-                      }`}>
-                        <svg viewBox="0 0 16 16" className="w-2.5 h-2.5" fill="currentColor" aria-hidden>
-                          <path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.5 7.5a.75.75 0 0 1-1.06 0l-3.5-3.5a.75.75 0 0 1 1.06-1.06l2.97 2.97 6.97-6.97a.75.75 0 0 1 1.06 0Z"/>
-                        </svg>
-                      </span>
-                      <span>{f}</span>
-                    </li>
-                  ))}
-                </ul>
-
-                {/* CTA */}
-                <motion.div
-                  whileHover={{ y: -2 }}
-                  whileTap={{ scale: 0.98 }}
-                  className="mt-6"
-                >
-                  <Link
-                    href="/pricing"
-                    className={`w-full inline-flex items-center justify-center rounded-xl px-5 py-3 font-bold text-sm transition-colors min-h-[44px] ${
-                      plan.featured
-                        ? 'bg-[#f5b335] text-[#0b2f73] hover:bg-[#f7c359]'
-                        : 'bg-white/10 border border-white/30 text-white hover:bg-white/20'
-                    }`}
-                  >
-                    Choisir {plan.name}
-                  </Link>
-                </motion.div>
-              </motion.div>
+                <span className="absolute bottom-0 left-0 h-[3px] w-0 group-hover:w-full bg-gradient-to-r from-[#f5b335] to-[#ffd166] transition-all duration-500" />
+                <span className="sr-only">{idx + 1}</span>
+              </motion.article>
             ))}
           </motion.div>
 
-          {/* CTA secondaire + rassurance */}
+          {/* Bandeau intégration — SARA live */}
           <motion.div
             variants={fadeUp}
             initial="hidden"
             whileInView="show"
             viewport={{ once: true }}
-            className="mt-12 md:mt-14 flex flex-col items-center gap-5 text-center"
+            className="mt-10 rounded-3xl border border-[#0b2f73]/15 bg-gradient-to-r from-[#0b2f73] to-[#144798] p-6 md:p-8 flex flex-col md:flex-row items-start md:items-center gap-5 overflow-hidden relative"
           >
-            <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }}>
-              <Link
-                href="/pricing"
-                className="inline-flex items-center justify-center rounded-xl bg-[#f5b335] px-8 py-3.5 font-bold text-[#0b2f73] hover:bg-[#f7c359] transition-colors min-h-[48px] shadow-lg shadow-[#f5b335]/20"
-              >
-                Voir la grille complète
-                <ArrowRight className="ml-2 w-4 h-4" />
-              </Link>
-            </motion.div>
-
-            <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-blue-100/60">
-              <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#f5b335]" />
-                Sans engagement caché
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <Wallet className="w-3.5 h-3.5 text-[#f5b335]" />
-                Paiement Mobile Money & carte
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-[#f5b335]" />
-                Souscription initiale + abonnement évolutif
-              </span>
+            <div className="absolute -top-16 right-10 w-56 h-56 rounded-full bg-[#f5b335]/15 blur-3xl pointer-events-none" />
+            <span className="relative shrink-0 inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[#f5b335]/15 border border-[#f5b335]/40">
+              <Sparkles className="w-6 h-6 text-[#f5b335]" />
+            </span>
+            <div className="relative flex-1">
+              <p className="text-white font-bold text-lg leading-snug">
+                SARA — l&apos;assistante conversationnelle d&apos;Academia Helm
+              </p>
+              <p className="mt-1 text-sm text-blue-100/80 leading-relaxed">
+                Posez vos questions sur la plateforme : SARA répond instantanément, en français,
+                directement depuis votre navigateur.
+              </p>
             </div>
+            <span className="relative inline-flex items-center gap-2 rounded-full bg-emerald-400/15 border border-emerald-300/30 px-4 py-2">
+              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="text-xs font-bold text-emerald-300 uppercase tracking-wider">Live — discutez avec elle ↓</span>
+            </span>
           </motion.div>
         </div>
       </section>
 
-      <ReviewsSection />
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      {/* CTA FINAL — H2 Helm inchangé + 4 boutons plateformes réels            */}
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      <section className="py-16 md:py-20 bg-gradient-to-r from-[#0b2f73] to-[#144798] text-white relative overflow-hidden">
+        {/* Faisceau lumineux balayant */}
+        <div className="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden>
+          <motion.div
+            animate={{ x: ['-40%', '140%'] }}
+            transition={{ duration: 9, repeat: Infinity, ease: 'linear' }}
+            className="absolute top-0 h-full w-32 bg-gradient-to-r from-transparent via-white/[0.05] to-transparent -skew-x-12"
+          />
+        </div>
 
-      <section className="py-16 md:py-20 bg-gradient-to-r from-[#0b2f73] to-[#144798] text-white">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
+        <div className="relative max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
           <motion.div
             animate={{ y: [0, -5, 0], rotate: [0, -6, 0, 6, 0] }}
             transition={{ duration: 5, repeat: Infinity, ease: 'easeInOut' }}
@@ -1493,24 +1909,163 @@ export default function PremiumLandingPage() {
             Équipez votre établissement d&apos;un système fiable, élégant et prêt pour la croissance.
           </p>
 
-          <div className="mt-8 flex flex-col sm:flex-row gap-4 justify-center">
-            <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }}>
-              <Link
-                href="/signup"
-                className="inline-flex items-center justify-center rounded-xl bg-[#f5b335] px-8 py-3.5 font-bold text-[#0b2f73] hover:bg-[#f7c359] transition-colors min-h-[48px]"
-              >
-                Créer mon établissement
-              </Link>
-            </motion.div>
-            <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }}>
-              <Link
-                href="/portal"
-                className="inline-flex items-center justify-center rounded-xl border border-white/40 bg-white/10 px-8 py-3.5 font-semibold hover:bg-white/20 transition-colors min-h-[48px]"
-              >
-                Accéder à un portail
-              </Link>
-            </motion.div>
+          {/* Annotation manuscrite */}
+          <div className="mt-6 flex justify-center">
+            <HandNote tone="light" align="center">
+              déjà disponible sur vos écrans préférés
+            </HandNote>
           </div>
+
+          {/* Boutons plateformes — Play ✔ · App Store bientôt · Windows ✔ · macOS bientôt */}
+          <motion.div
+            variants={staggerContainer}
+            initial="hidden"
+            whileInView="show"
+            viewport={{ once: true }}
+            className="mt-8 flex flex-wrap items-center justify-center gap-3.5"
+          >
+            <motion.span variants={fadeUp}>
+              <StoreBadge platform="google-play" topLabel="Disponible sur" mainLabel="Google Play" href={PLAY_STORE_URL} />
+            </motion.span>
+            <motion.span variants={fadeUp}>
+              <StoreBadge platform="app-store" topLabel="Télécharger sur" mainLabel="App Store" soon />
+            </motion.span>
+            <motion.span variants={fadeUp}>
+              <StoreBadge platform="windows" topLabel="Télécharger pour" mainLabel="Windows" href={WINDOWS_EXE_URL} />
+            </motion.span>
+            <motion.span variants={fadeUp}>
+              <StoreBadge platform="macos" topLabel="Bientôt sur" mainLabel="macOS" soon />
+            </motion.span>
+          </motion.div>
+
+          {/* APK direct (lien réel) */}
+          <motion.p
+            variants={fadeUp}
+            initial="hidden"
+            whileInView="show"
+            viewport={{ once: true }}
+            className="mt-4 text-xs text-blue-100/60"
+          >
+            Installation directe Android possible —{' '}
+            <a href={APK_URL} className="underline underline-offset-2 hover:text-amber-200 transition-colors">
+              télécharger l&apos;APK
+            </a>
+            {' '}(également sur la page <Link href="/downloads" className="underline underline-offset-2 hover:text-amber-200 transition-colors">téléchargements</Link>)
+          </motion.p>
+
+          {/* Vous êtes un établissement ? */}
+          <motion.div
+            variants={fadeUp}
+            initial="hidden"
+            whileInView="show"
+            viewport={{ once: true }}
+            className="mt-9 flex flex-col sm:flex-row gap-4 justify-center items-center"
+          >
+            <span className="text-sm font-semibold text-amber-200">Vous êtes un établissement ?</span>
+            <div className="flex flex-col sm:flex-row gap-4">
+              <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }}>
+                <Link
+                  href="/signup"
+                  className="inline-flex items-center justify-center rounded-xl bg-[#f5b335] px-8 py-3.5 font-bold text-[#0b2f73] hover:bg-[#f7c359] transition-colors min-h-[48px]"
+                >
+                  Créer mon établissement
+                </Link>
+              </motion.div>
+              <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }}>
+                <Link
+                  href="/portal"
+                  className="inline-flex items-center justify-center rounded-xl border border-white/40 bg-white/10 px-8 py-3.5 font-semibold hover:bg-white/20 transition-colors min-h-[48px]"
+                >
+                  Accéder à un portail
+                </Link>
+              </motion.div>
+            </div>
+          </motion.div>
+        </div>
+      </section>
+
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      {/* CONTACT — infos réelles (email · téléphone · adresse)                 */}
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      <section className="relative py-20 md:py-24 bg-gradient-to-b from-[#f8fafc] to-white overflow-hidden">
+        <div className="relative max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+          <motion.div
+            variants={staggerContainer}
+            initial="hidden"
+            whileInView="show"
+            viewport={{ once: true, amount: 0.3 }}
+            className="max-w-2xl mx-auto text-center mb-12"
+          >
+            <motion.span
+              variants={fadeUp}
+              className="inline-flex items-center gap-2 rounded-full bg-[#0b2f73]/8 border border-[#0b2f73]/15 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-[#0b2f73] mb-5"
+            >
+              <Mail className="w-3.5 h-3.5" />
+              Contact
+            </motion.span>
+
+            <motion.h2
+              variants={fadeUp}
+              className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-[#0b2f73] leading-[1.15] tracking-tight"
+            >
+              <AnimatedHeadline text="Discutons de votre établissement" delay={0.04} />
+            </motion.h2>
+
+            <motion.p
+              variants={fadeUp}
+              className="mt-5 text-base md:text-lg text-slate-600 leading-relaxed"
+            >
+              Une question, une démonstration, un partenariat ? Notre équipe vous répond.
+            </motion.p>
+          </motion.div>
+
+          {/* Cartes contact — stagger */}
+          <motion.div
+            variants={staggerContainer}
+            initial="hidden"
+            whileInView="show"
+            viewport={{ once: true, amount: 0.2 }}
+            className="grid grid-cols-1 sm:grid-cols-3 gap-4 md:gap-5"
+          >
+            {contactCards.map((card) => {
+              const Wrapper = card.href ? 'a' : 'div';
+              return (
+                <motion.div key={card.label} variants={fadeUp} whileHover={{ y: -5 }}>
+                  <Wrapper
+                    {...(card.href
+                      ? { href: card.href, ...(card.href.startsWith('http') ? { target: '_blank', rel: 'noopener noreferrer' } : {}) }
+                      : {})}
+                    className="block rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_2px_16px_-8px_rgba(11,47,115,0.12)] hover:border-[#0b2f73]/30 hover:shadow-[0_20px_50px_-20px_rgba(11,47,115,0.3)] transition-all duration-300"
+                  >
+                    <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-[#0b2f73] to-[#1d4fa5] mb-4">
+                      <card.icon className="h-5 w-5 text-amber-300" />
+                    </span>
+                    <p className="text-xs font-bold uppercase tracking-wider text-slate-400">{card.label}</p>
+                    <p className="mt-1 text-sm font-semibold text-[#0b2f73] break-words">{card.value}</p>
+                  </Wrapper>
+                </motion.div>
+              );
+            })}
+          </motion.div>
+
+          {/* CTA page contact */}
+          <motion.div
+            variants={fadeUp}
+            initial="hidden"
+            whileInView="show"
+            viewport={{ once: true }}
+            className="mt-10 flex justify-center"
+          >
+            <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }}>
+              <Link
+                href="/contact"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#0b2f73] px-8 py-3.5 font-bold text-white hover:bg-[#144798] transition-colors min-h-[48px] shadow-lg shadow-[#0b2f73]/20"
+              >
+                Nous contacter
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            </motion.div>
+          </motion.div>
         </div>
       </section>
 
@@ -1540,4 +2095,3 @@ export default function PremiumLandingPage() {
     </div>
   );
 }
-

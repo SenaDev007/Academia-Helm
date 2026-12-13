@@ -431,6 +431,73 @@ flutter build apk --release
   tuer java.exe pendant un build en cours ; arrêter proprement via
   `cd android ; .\gradlew.bat --stop`.
 
+#### Cas 4-bis — la suppression de `native` n'a rien changé
+
+Le fichier en cause est précisément
+`$USERPROFILE\.gradle\native\<version>\windows-amd64\native-platform.dll.lock`
+(Gradle issue #11746 : un verrou 0 octet empêche l'extraction du DLL —
+même famille que le Cas 3). Si l'étape 2 du Cas 4 n'a pas suffi, exécuter
+LE BLOC ENTIER d'un coup (chaque ligne est nécessaire) :
+
+```powershell
+# A. Arrêter les JVM
+taskkill /F /IM java.exe 2>$null
+
+# B. État des lieux — À RENVOYER en cas de nouvel échec
+"GRADLE_USER_HOME = [$env:GRADLE_USER_HOME]"
+"USERPROFILE      = [$env:USERPROFILE]"
+"HOMEPATH         = [$env:HOMEPATH]"
+Get-PSDrive C | Select-Object Used,Free | Format-Table -AutoSize
+
+# C. Purger native ET tous les verrous, aux deux emplacements
+Remove-Item -Recurse -Force "$env:USERPROFILE\.gradle\native" -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force "C:\Users\USER\.gradle-neuf\native" -ErrorAction SilentlyContinue
+Get-ChildItem "$env:USERPROFILE\.gradle" -Recurse -Filter *.lock -ErrorAction SilentlyContinue |
+  Remove-Item -Force -ErrorAction SilentlyContinue
+
+# D. Reconstruire — sans interrompre
+cd C:\Users\USER\AndroidStudioProjects\Academia-Helm\apps\mobile_flutter
+flutter clean
+flutter build apk --release
+```
+
+Si l'échec persiste encore après ce bloc complet, trois pistes restantes
+(toutes confirmées dans les issues Gradle/StackOverflow) :
+
+**(a) Variables d'environnement aberrantes** — `USERPROFILE`, `HOME` ou
+`HOMEPATH` contenant un caractère spécial (espace, accent), un chemin de
+domaine d'entreprise ou un pointeur non inscriptible font échouer l'extraction
+silencieusement. Le bloc B ci-dessus les affiche ; toute valeur suspecte se
+contourne en posant explicitement un home Gradle neuf, simple et inscriptible :
+
+```powershell
+$env:GRADLE_USER_HOME = "C:\gradle-home"   # session courante uniquement
+mkdir C:\gradle-home -Force
+flutter build apk --release   # re-télécharge distribution (~140 Mo) + deps, 10-20 min
+```
+
+Build réussi là → l'ancien `.gradle` (ou une variable) était en cause ;
+supprimer l'ancien cache et conserver cette variable dans le profil
+PowerShell, ou continuer avec `C:\gradle-home` comme home permanent.
+
+**(b) Antivirus qui met en quarantaine le DLL** — consulter la quarantaine
+de Defender / de l'antivirus tiers ; ajouter en exclusions
+`AndroidStudioProjects`, `.gradle` (et `C:\gradle-home` si utilisé).
+
+**(c) Java 32 bits** — un JVM 32 bits sur Windows 64 bits échoue à extraire
+le DLL amd64 : vérifier avec `java -version` (la ligne doit dire
+`64-Bit Server VM`) et corriger `JAVA_HOME`.
+
+Diagnostic final infaillible — capturer la vraie exception sous le message
+générique et l'envoyer :
+
+```powershell
+cd C:\Users\USER\AndroidStudioProjects\Academia-Helm\apps\mobile_flutter\android
+.\gradlew.bat assembleRelease --stacktrace *> C:\Users\USER\gradle-stacktrace.txt
+Select-String -Path C:\Users\USER\gradle-stacktrace.txt -Pattern "Caused by" -Context 0,2 |
+  Select-Object -First 15
+```
+
 ## Architecture du projet
 
 ```

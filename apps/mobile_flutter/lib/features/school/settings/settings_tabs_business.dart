@@ -630,6 +630,16 @@ class SignaturePadState extends State<SignaturePad> {
 
   bool get _isEmpty => _strokes.isEmpty;
 
+  /// Efface le pad (public) — utilisé après l'enregistrement d'une signature
+  /// pour repartir d'une zone de dessin vierge.
+  void clear() {
+    if (!mounted) return;
+    setState(() {
+      _strokes.clear();
+      _undoStack.clear();
+    });
+  }
+
   Future<String?> exportDataUrl() async {
     if (_isEmpty) return null;
     try {

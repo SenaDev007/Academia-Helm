@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../core/api/api_client.dart';
 import '../../core/api/api_exception.dart';
 // ⭐ 2026-12-12 — modèle RetakeSheetData partagé (rattrapage)
 import '../school/exams/exams_repository.dart' show RetakeSheetData;
@@ -244,7 +245,10 @@ class TeacherTask {
   final String? className;
   final String? classId;
   final String? subjectName;
+  final String? subjectId;
   final num? maxScore;
+  final String? presentationDate;
+  final String? observations;
   final int totalStudents;
   final int done;
   final int notDone;
@@ -266,7 +270,10 @@ class TeacherTask {
     this.className,
     this.classId,
     this.subjectName,
+    this.subjectId,
     this.maxScore,
+    this.presentationDate,
+    this.observations,
     required this.totalStudents,
     required this.done,
     required this.notDone,
@@ -293,7 +300,10 @@ class TeacherTask {
       className: _s(cls['name'] ?? j['className']),
       classId: _s(cls['id'] ?? j['classId']),
       subjectName: _s(sub['name'] ?? j['subjectName']),
+      subjectId: _s(sub['id'] ?? j['subjectId']),
       maxScore: j['maxScore'] == null ? null : _n(j['maxScore']),
+      presentationDate: _s(j['presentationDate']),
+      observations: _s(j['observations']),
       totalStudents: c(j['totalStudents']),
       done: c(j['done']),
       notDone: c(j['notDone']),
@@ -919,8 +929,20 @@ class TeacherRepository {
   }
 
   Future<List<TaskStudentRow>> taskStudents(String homeworkId) async {
-    final dynamic data = await _get('/pedagogy-space/homeworks/$homeworkId/students');
-    return _list(data).whereType<Map<String, dynamic>>().map(TaskStudentRow.fromJson).toList();
+    // ⭐ Fraîcheur garantie : les PUT /task-students n'invalident que la
+    //    famille /pedagogy-space/task-students — sans bypass, la feuille de
+    //    suivi resservait l'ancienne copie cache ≤ 5 min après un statut.
+    ApiClient.bypassCache = true;
+    try {
+      final dynamic data =
+          await _get('/pedagogy-space/homeworks/$homeworkId/students');
+      return _list(data)
+          .whereType<Map<String, dynamic>>()
+          .map(TaskStudentRow.fromJson)
+          .toList();
+    } finally {
+      ApiClient.bypassCache = false;
+    }
   }
 
   /// Mise à jour du statut d'un élève (marquer fait / non fait…).
@@ -951,6 +973,118 @@ class TeacherRepository {
     final dynamic data = await _get('/pedagogy-space/activity-stats',
         <String, dynamic>{'teacherId': teacherId, 'academicYearId': academicYearId});
     return TaskActivityStats.fromJson(_map(data));
+  }
+
+  // ── Travaux & Suivi — CRUD activités (miroir HomeworkFormModal web) ───────
+  //
+  // POST   /pedagogy-space/homeworks        { title, description, classId,
+  //         subjectId?, dueDate, maxScore?, taskType, presentationDate?,
+  //         observations?, academicYearId, schoolLevelId, teacherId }
+  // PUT    /pedagogy-space/homeworks/:id    (mêmes champs sans contexte)
+  // DELETE /pedagogy-space/homeworks/:id    (cascade task-students + submissions)
+  //
+  // ⚠ schoolLevelId est TOUJOURS re-résolu côté serveur depuis la classe
+  //   (createHomework → Class.schoolLevelId) — on envoie '' sans risque.
+
+  /// Matières disponibles pour une classe — fallback quand `my-classes`
+  /// n'embarque pas les subjects (miroir web subjects/available).
+  Future<List<({String id, String name})>> availableSubjects({
+    required String academicYearId,
+    required String classId,
+    required String teacherId,
+  }) async {
+    final dynamic data = await _get('/pedagogy-space/subjects/available',
+        <String, dynamic>{
+      'academicYearId': academicYearId,
+      'classId': classId,
+      'teacherId': teacherId,
+    });
+    return _list(data)
+        .whereType<Map<String, dynamic>>()
+        .map((Map<String, dynamic> s) => (
+              id: _s(s['subjectId']) ?? _s(s['id']) ?? '',
+              name: _s(s['subjectName']) ?? _s(s['name']) ?? '',
+            ))
+        .where((({String id, String name}) s) => s.id.isNotEmpty)
+        .toList();
+  }
+
+  /// Créer une activité (devoir, recherche, leçon, récitation…).
+  Future<void> createTask({
+    required String academicYearId,
+    required String schoolLevelId,
+    required String teacherId,
+    required String classId,
+    required String title,
+    required String description,
+    required String dueDate,
+    String? subjectId,
+    num? maxScore,
+    String taskType = 'HOMEWORK',
+    String? presentationDate,
+    String? observations,
+  }) async {
+    await _post('/pedagogy-space/homeworks', <String, dynamic>{
+      'academicYearId': academicYearId,
+      'schoolLevelId': schoolLevelId,
+      'teacherId': teacherId,
+      'classId': classId,
+      if (subjectId != null && subjectId.isNotEmpty) 'subjectId': subjectId,
+      'title': title,
+      'description': description,
+      'dueDate': dueDate,
+      if (maxScore != null) 'maxScore': maxScore,
+      'taskType': taskType,
+      if (presentationDate != null && presentationDate.isNotEmpty)
+        'presentationDate': presentationDate,
+      if (observations != null && observations.isNotEmpty)
+        'observations': observations,
+    });
+  }
+
+  /// Modifier une activité existante.
+  Future<void> updateTask(
+    String id, {
+    required String title,
+    required String description,
+    required String classId,
+    required String dueDate,
+    String taskType = 'HOMEWORK',
+    String? subjectId,
+    num? maxScore,
+    String? presentationDate,
+    String? observations,
+  }) async {
+    try {
+      await _dio.put<dynamic>('/pedagogy-space/homeworks/$id',
+          data: <String, dynamic>{
+            'title': title,
+            'description': description,
+            'classId': classId,
+            'subjectId': (subjectId != null && subjectId.isNotEmpty) ? subjectId : null,
+            'dueDate': dueDate,
+            'maxScore': maxScore,
+            'taskType': taskType,
+            'presentationDate':
+                (presentationDate != null && presentationDate.isNotEmpty)
+                    ? presentationDate
+                    : null,
+            'observations': (observations != null && observations.isNotEmpty)
+                ? observations
+                : null,
+          });
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  /// Supprimer une activité (cascade PedagogicalTaskStudent + submissions).
+  Future<void> deleteTask(String id) async {
+    try {
+      await _dio.delete<dynamic>('/pedagogy-space/homeworks/$id');
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
   }
 
   Future<List<StudentEngagement>> studentEngagement({

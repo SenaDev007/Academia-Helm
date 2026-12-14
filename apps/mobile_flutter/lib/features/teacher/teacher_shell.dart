@@ -22,7 +22,7 @@ import '../school/connect/connect_screen.dart';
 import '../school/educast/educast_module.dart';
 import '../school/mypaie/mypaie_screen.dart';
 import '../school/mypresence/mypresence_screen.dart';
-import '../school/settings/staff_signature_screen.dart';
+import '../school/settings/teacher_signature_screen.dart';
 import 'teacher_dashboard_screen.dart';
 import 'teacher_examprep_screen.dart';
 import 'teacher_exams_screen.dart';
@@ -327,10 +327,15 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
       case 'communication':
         return const ConnectModuleScreen();
       case 'parametres':
-        return const StaffSignatureModuleScreen(
-          roleLabel: 'd\u2019enseignant',
-          applicationHint: 'sur les bulletins (évaluation, trimestriel, annuel)',
-        );
+        // ⭐ FIX 2026-12-14 — signature enseignant : écran dédié sur
+        //    /pedagogy-space/teacher-signature (teachers.signatureUrl, miroir
+        //    web /app/teacher/parametres LOT 217). L'ancien
+        //    StaffSignatureModuleScreen (/hr/my-signature, table staff)
+        //    affichait « Aucun dossier personnel (staff) n'est relié à votre
+        //    compte » pour TOUS les enseignants — leurs comptes User n'ont
+        //    pas de fiche staff.userId. Il reste utilisé par les autres
+        //    portails métier (secrétaire, comptable, surveillant, censeur).
+        return const TeacherSignatureScreen();
       default:
         return TeacherDashboardScreen(onOpenModule: openModule);
     }

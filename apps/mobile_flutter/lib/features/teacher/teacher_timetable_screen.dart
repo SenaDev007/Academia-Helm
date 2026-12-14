@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/auth/academic_year_controller.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/year_helpers.dart';
 import '../../core/theme/helm_motion.dart';
@@ -48,7 +49,10 @@ class _TeacherTimetableScreenState extends ConsumerState<TeacherTimetableScreen>
     });
     final AuthState auth = ref.read(authControllerProvider);
     final String userId = auth.user?.id ?? '';
-    final String? yearId = academicYearIdFrom(ref) ?? auth.tenant?.academicYearId;
+    // ⭐ Attend l'année scolaire résolue (parité teacher_exams_screen — élimine
+    //    la course entre le premier rendu et la résolution réseau).
+    final AcademicYearState ys = await ensureAcademicYearFrom(ref);
+    final String? yearId = ys.yearId ?? academicYearIdFrom(ref) ?? auth.tenant?.academicYearId;
     if (userId.isEmpty || yearId == null || yearId.isEmpty) {
       setState(() {
         _loading = false;
@@ -62,6 +66,8 @@ class _TeacherTimetableScreenState extends ConsumerState<TeacherTimetableScreen>
         academicYearId: yearId,
         userId: userId,
         email: auth.user?.email,
+        // ⭐ Matricule : 4ᵉ branche du matching web (profils matricule-only).
+        matricule: auth.user?.teacherMatricule,
       );
       if (!mounted) return;
       setState(() {

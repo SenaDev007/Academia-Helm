@@ -1,5 +1,7 @@
 import 'package:dio/dio.dart';
 
+import '../../../core/api/api_exception.dart';
+
 // ═══════════════════════════════════════════════════════════════════════════
 // Repository du module PARAMÈTRES (module transversal) — appelle les MÊMES
 // endpoints NestJS que la page web /app/settings (settings.controller.ts,
@@ -275,6 +277,44 @@ class SettingsRepository {
   /// DELETE /hr/my-signature — supprimer la signature.
   Future<bool> deleteMySignature() =>
       _action(() => _dio.delete<dynamic>('/hr/my-signature'));
+
+  // ── Signature ENSEIGNANT (miroir web /app/teacher/parametres, LOT 217) ────
+  // ⭐ FIX 2026-12-14 : le module Paramètres enseignant utilisait
+  // /hr/my-signature (table staff) → erreur systématique « Aucun dossier
+  // personnel (staff) n'est relié à votre compte » pour les enseignants
+  // (leurs comptes User n'ont PAS de fiche staff.userId). Le web enseignant
+  // utilise /pedagogy-space/teacher-signature (table teachers.signatureUrl)
+  // — c'est l'endpoint qu'il faut, avec la même résolution serveur
+  // resolveTeacherId (anti-usurpation, profil du caller prime).
+  //   GET    /pedagogy-space/teacher-signature?userId=…
+  //          → { signatureUrl, hasTeacherProfile, teacherId? }
+  //   POST   /pedagogy-space/teacher-signature { userId, signatureUrl }
+  //   DELETE /pedagogy-space/teacher-signature?userId=…
+
+  /// GET — état de la signature de l'enseignant connecté.
+  Future<Map<String, dynamic>?> teacherSignature(String userId) async =>
+      _asMap(await _getRaw(
+          '/pedagogy-space/teacher-signature?userId=${Uri.encodeComponent(userId)}'));
+
+  /// POST — enregistrer / remplacer la signature (data-URL base64 PNG).
+  Future<void> saveTeacherSignature(String userId, String signatureUrl) async {
+    try {
+      await _dio.post<dynamic>('/pedagogy-space/teacher-signature',
+          data: <String, dynamic>{'userId': userId, 'signatureUrl': signatureUrl});
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  /// DELETE — supprimer la signature.
+  Future<void> deleteTeacherSignature(String userId) async {
+    try {
+      await _dio.delete<dynamic>(
+          '/pedagogy-space/teacher-signature?userId=${Uri.encodeComponent(userId)}');
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
 
   // ── Modules (feature flags) ───────────────────────────────────────────────
 

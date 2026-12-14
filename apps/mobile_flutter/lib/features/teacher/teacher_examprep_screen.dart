@@ -43,6 +43,10 @@ class _TeacherExamPrepScreenState extends ConsumerState<TeacherExamPrepScreen> {
   TeacherRepository? _repo;
   String _tab = 'signal';
 
+  /// ⭐ Année résolue au premier rendu (anti-course premier build ↔ réseau) :
+  ///    ensureAcademicYearFrom puis on mémorise pour les onglets enfants.
+  String? _resolvedYearId;
+
   /// ⭐ FIX « aucune évaluation programmée » (retour direction 2026-12-12,
   ///    parité ExamPreparationWorkspace web l.89-94) : le backend filtre par
   ///    Teacher.id — l'app envoyait user.id (≠ Teacher.id pour les doubles
@@ -61,7 +65,20 @@ class _TeacherExamPrepScreenState extends ConsumerState<TeacherExamPrepScreen> {
     return user?.id ?? '';
   }
 
-  String? get _yearId => academicYearIdFrom(ref);
+  String? get _yearId => _resolvedYearId ?? academicYearIdFrom(ref);
+
+  @override
+  void initState() {
+    super.initState();
+    _ensureYear();
+  }
+
+  Future<void> _ensureYear() async {
+    final AcademicYearState ys = await ensureAcademicYearFrom(ref);
+    final String? y = ys.yearId ?? academicYearIdFrom(ref);
+    if (!mounted) return;
+    setState(() => _resolvedYearId = y);
+  }
 
   Future<void> _openBlockEditor(String blockId, {String? sheetId}) async {
     showModalBottomSheet<void>(

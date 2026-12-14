@@ -11,17 +11,32 @@
  *    register() est idempotent — aucun risque de double enregistrement.
  *    Les anciens SW (sw-offline.js…) sont désinstallés par UniversalSWRegister.
  *
+ * ⛔ PWA DÉSACTIVÉE (2026-12-14, décision promoteur — voir
+ *    src/lib/pwa/pwa-config.ts) : tout le comportement de ce composant est
+ *    derrière le drapeau PWA_ENABLED. Contexte incident v5.0.0 : ce
+ *    composant ré-enregistrait /sw.js en production SANS vérifier le
+ *    drapeau — l'une des fuites qui réinstallaient le SW offline v4
+ *    (page « Connexion indisponible pour /app ») chez les utilisateurs
+ *    malgré la désactivation. Désormais : SW push-only v5 enregistré
+ *    uniquement par usePushSubscription (notifications) ; le nettoyage des
+ *    SW v4 est assuré par UniversalSWRegister. Code conservé pour
+ *    réactivation en un seul flag.
+ *
  * Monté dans layout-client.tsx.
  * ============================================================================
  */
 
 import { useEffect } from 'react';
+import { PWA_ENABLED } from '@/lib/pwa/pwa-config';
 import { requestSafeReload } from '@/lib/utils/safe-reload';
 
 export function OfflineSWRegister() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (!('serviceWorker' in navigator)) return;
+
+    // ⛔ PWA désactivée — voir en-tête ci-dessus (incident v5.0.0).
+    if (!PWA_ENABLED) return;
 
     // ⭐ v4.7.0 — Timer du retry « fantôme online » (déclaré AVANT les
     //    early-returns du mode dev pour que le nettoyage final le voie

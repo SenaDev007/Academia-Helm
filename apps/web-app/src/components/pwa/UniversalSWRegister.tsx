@@ -29,6 +29,41 @@
 import { useEffect } from 'react';
 import { PWA_ENABLED } from '@/lib/pwa/pwa-config';
 
+/**
+ * Interroge un SW précis sur sa version (nonce d'appariement).
+ * Le SW push-only v5.0.0 écho le nonce ; les SW v4 (offline shell) répondent
+ * sans nonce ou pas du tout → traités comme périmés.
+ */
+function askSwVersion(sw: ServiceWorker | null, timeoutMs = 2000): Promise<string | null> {
+  return new Promise((resolve) => {
+    if (!sw) {
+      resolve(null);
+      return;
+    }
+    const nonce = Math.random().toString(36).slice(2);
+    let settled = false;
+    const done = (v: string | null) => {
+      if (settled) return;
+      settled = true;
+      navigator.serviceWorker.removeEventListener('message', onMessage);
+      clearTimeout(timer);
+      resolve(v);
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'SW_VERSION' && event.data.nonce === nonce) {
+        done(String(event.data.version ?? ''));
+      }
+    };
+    const timer = setTimeout(() => done(null), timeoutMs);
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    try {
+      sw.postMessage({ type: 'GET_SW_VERSION', nonce });
+    } catch {
+      done(null);
+    }
+  });
+}
+
 export function UniversalSWRegister() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -45,22 +80,36 @@ export function UniversalSWRegister() {
       (async () => {
         try {
           const registrations = await navigator.serviceWorker.getRegistrations();
+          let removedHeavy = false;
           for (const reg of registrations) {
-            const swUrl = reg.active?.scriptURL || '';
+            const sw = reg.active || reg.waiting || reg.installing;
+            const swUrl = sw?.scriptURL || '';
             // Partytown (Google Analytics dans un Web Worker) a besoin de son
             // propre SW sur /~partytown/ — il n'a PAS de rapport avec la PWA,
             // on le laisse donc en place.
             if (swUrl.includes('partytown')) continue;
-            console.log('[SW] PWA désactivée — désenregistrement de:', swUrl || 'SW');
+            // ⭐ v5.0.0 (incident « Connexion indisponible pour /app ») — le SW
+            //    push-only (v5.x : AUCUN fetch handler, AUCUN cache offline) est
+            //    inoffensif : on le CONSERVE pour que les notifications push
+            //    (Helm Connect, alertes finance) continuent malgré la
+            //    désactivation PWA. Les SW offline v4 (interception fetch,
+            //    page « Connexion indisponible ») et tout SW legacy muet sont
+            //    désenregistrés.
+            const version = await askSwVersion(sw);
+            if (version && version.startsWith('v5')) continue;
+            console.log('[SW] PWA désactivée — désenregistrement de:', swUrl || 'SW (périmé/muet)');
             await reg.unregister();
+            removedHeavy = true;
           }
-          // Purger les caches créés par le SW (offline shell, pré-cache
-          // modules, etc.) — sans SW, ils ne serviraient qu'à occuper de
-          // l'espace et à servir des ressources périmées.
-          const cacheNames = await caches.keys();
-          await Promise.all(cacheNames.map((name) => caches.delete(name)));
-          if (cacheNames.length > 0) {
-            console.log('[SW] PWA désactivée — caches purgés:', cacheNames.join(', '));
+          // Purger les caches UNIQUEMENT si un SW offline heavy a été retiré :
+          // le SW push-only ne crée AUCUN cache, et ah-auth-token est réécrit
+          // par la page — purger à chaque chargement serait du churn inutile.
+          if (removedHeavy) {
+            const cacheNames = await caches.keys();
+            await Promise.all(cacheNames.map((name) => caches.delete(name)));
+            if (cacheNames.length > 0) {
+              console.log('[SW] PWA désactivée — caches purgés:', cacheNames.join(', '));
+            }
           }
         } catch (err) {
           console.warn('[SW] Désactivation PWA — nettoyage impossible:', err);

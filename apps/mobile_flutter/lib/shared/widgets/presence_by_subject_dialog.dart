@@ -4,17 +4,17 @@ import '../../core/theme/helm_palette.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Modal « Présence par matière » — miroir EXACT du PresenceModal web
-// (GradingSheet.tsx, onglet Saisie des notes, bouton ⚙ « Détailler la
+// (GradingSheet.tsx, onglet Saisie des notes, bouton D « Détailler la
 // présence par matière » de la colonne Présence).
 //
 // ⭐ 2026-12-11 (demande promoteur) — FORMAT PAYSAGE + bouton TOUJOURS
-//    visible : sur le web le bouton ⚙ était plus petit que les boutons
+//    visible : sur le web l’ancien bouton (engrenage) était plus petit que les boutons
 //    P / A / M (icône tronquée, « divisé en deux ») ; sur mobile il
 //    n'existait pas du tout. Ici :
-//      • colonne Présence = groupe uniforme [P][A][M][⚙] — 4 boutons de
-//        la MÊME taille, le ⚙ ressort en ambre dès que la présence est
+//      • colonne Présence = groupe uniforme [P][A][M][D] — 4 boutons de
+//        la MÊME taille, le D ressort en ambre dès que la présence est
 //        mixte (⚠ comme le web) ;
-//      • le ⚙ ouvre ce dialogue PAYSAGE : compteurs présents / absents /
+//      • le D ouvre ce dialogue PAYSAGE : compteurs présents / absents /
 //        malades, actions « Tout présent / Tout absent / Tout malade »,
 //        matières sur 2 colonnes dès 480 px — même rendu que le web
 //        (max-w-3xl, grid md:grid-cols-2).

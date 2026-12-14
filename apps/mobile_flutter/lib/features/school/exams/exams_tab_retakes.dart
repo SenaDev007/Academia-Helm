@@ -23,7 +23,7 @@ import 'exams_shared.dart';
 //      normale (éligibilité serveur GET /institutional-exams/retakes/…)
 //   3. ⭐ TABLEAU STRICTEMENT IDENTIQUE à la Saisie des notes — même ligne :
 //      identité (nom + crayon « Corriger la fiche » + matricule), champ note
-//      /barème, groupe de présence UNIFORME [P][A][M][⚙] (widget partagé
+//      /barème, groupe de présence UNIFORME [P][A][M][D] (widget partagé
 //      ExamPresenceButtonGroup) et bannières pleine largeur « MALADE » /
 //      « ABSENT ». Saisie adaptée au niveau (2e ligne uniquement quand le
 //      barème diffère) :
@@ -668,7 +668,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
     if (ctrl.text != text) ctrl.text = text;
   }
 
-  /// ⭐ Bouton P du groupe [P][A][M][⚙] — « présent au rattrapage » : remet
+  /// ⭐ Bouton P du groupe [P][A][M][D] — « présent au rattrapage » : remet
   /// l'élève à Présent, restaure la saisie (miroir _markPresent saisie notes).
   void _markRetakePresent(RetakeRow row) {
     final String current = _statusOf(row);
@@ -676,7 +676,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
     _toggleRetakeAbsent(row, current); // re-cliquer le statut courant → Présent
   }
 
-  /// ⭐ Bouton ⚙ « Détailler la présence » (miroir de la saisie des notes /
+  /// ⭐ Bouton D « Détailler la présence » (miroir de la saisie des notes /
   /// PresenceModal web) : même dialogue paysage, appliqué au statut de CET
   /// élève AU rattrapage (la « matière » = l'évaluation rattrapée).
   Future<void> _openPresenceBySubject(RetakeRow row) async {
@@ -1351,7 +1351,7 @@ class RetakeEdit {
 //     matricule (complété du motif d'éligibilité « Malade (session) » /
 //     « Absent (session) »),
 //   · même champ note /barème (secondaire + primaire piste EN),
-//   · même groupe de présence UNIFORME [P][A][M][⚙] (widget partagé
+//   · même groupe de présence UNIFORME [P][A][M][D] (widget partagé
 //     ExamPresenceButtonGroup),
 //   · même bandeau pleine largeur « MALADE » (violet) / « ABSENT » (rouge)
 //     quand l'élève est encore absent/malade AU rattrapage.
@@ -1550,7 +1550,7 @@ class _RetakeInputRow extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
               ],
-              // ⭐ Groupe de présence UNIFORME [P][A][M][⚙] — LE MÊME widget
+              // ⭐ Groupe de présence UNIFORME [P][A][M][D] — LE MÊME widget
               //    que la saisie des notes (ExamPresenceButtonGroup partagé).
               ExamPresenceButtonGroup(
                 status: status,

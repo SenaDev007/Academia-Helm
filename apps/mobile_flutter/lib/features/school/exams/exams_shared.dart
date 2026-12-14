@@ -387,12 +387,13 @@ class MiniActionButton extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ⭐ 2026-12-11 — Groupe de présence UNIFORME [P][A][M][⚙] — miroir exact de
+// ⭐ 2026-12-11 — Groupe de présence UNIFORME [P][A][M][D] — miroir exact de
 // la colonne « Présence » web (GradingSheet) :
 //   · P = présent (émeraude) ; A = absent (rouge) ; M = malade (violet) ;
-//     ⚙ = « Détailler la présence par matière ».
+//     D = « Détailler la présence par matière » (FIX 2026-12-14 : lettre D
+//     visible — l'engrenage était gris et sans libellé, demande promoteur).
 // Les 4 boutons ont la MÊME taille (34 px) et le même style — plus aucun
-// bouton tronqué / divisé en deux, le ⚙ est aussi visible que les autres.
+// bouton tronqué / divisé en deux, le D est aussi visible que les autres.
 // ⭐ 2026-12-11 — Partagé par la Saisie des notes ET le Rattrapage : les deux
 // tableaux sont désormais STRICTEMENT identiques (même widget, même design).
 // ─────────────────────────────────────────────────────────────────────────────
@@ -495,10 +496,11 @@ class ExamPresenceButtonGroup extends StatelessWidget {
           onTap: locked ? null : onSick,
         ),
         const SizedBox(width: 4),
-        // ⚙ « Détailler la présence par matière » — MÊME taille que P/A/M,
-        // toujours visible (miroir du bouton Settings2 web). FIX 2026-12-12 :
-        // pictogramme plus grand et plus contrasté — le promoteur ne
-        // distinguait pas le bouton (« on ne voit rien dessus »).
+        // ⭐ FIX 2026-12-14 — 4ᵉ bouton « D » (Détailler la présence par
+        // matière) : retour promoteur — l'engrenage n'avait AUCUN libellé
+        // visible (« gris, on ne sait même pas qu'il y a un bouton »).
+        // Même présentation que P/A/M : boîte slate + lettre D bold —
+        // miroir exact du web (GradingSheet, colonne [P][A][M][D]).
         Tooltip(
           message: tooltipPresence,
           child: InkWell(
@@ -509,19 +511,17 @@ class ExamPresenceButtonGroup extends StatelessWidget {
               height: 32,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: const Color(0xFFF1F5F9),
+                color: const Color(0xFFE2E8F0), // slate-200 — visible
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: const Color(0xFF94A3B8)),
               ),
-              child: const Icon(
-                // ⭐ 2026-12-11 — icône ⚙ ENGRENAGE bien visible (retour
-                // promoteur : « aucun indicatif sur le bouton, on ne sait même
-                // pas si un bouton est là ») : Icons.tune (curseurs fins,
-                // gris pâle) → Icons.settings_outlined, plus grand et plus
-                // foncé, MÊME boîte que P/A/M (34×32) — miroir Settings2 web.
-                Icons.settings_outlined,
-                size: 17,
-                color: HelmPalette.navy900,
+              child: const Text(
+                'D',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: HelmPalette.navy900,
+                ),
               ),
             ),
           ),

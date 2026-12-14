@@ -527,7 +527,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   }
 
   // ── Présence (miroir colonne Attendance/Présence web : P / A / M partout,
-  //    détail par matière via ⚙) ──
+  //    détail par matière via D) ──
   List<String> get _subjectIds => _sessionSubjects
       .map((ExamEvaluation e) => e.subjectId ?? '')
       .where((String s) => s.isNotEmpty)
@@ -587,7 +587,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
     }
   }
 
-  /// ⚙ « Détailler la présence par matière » (miroir PresenceModal web) :
+  /// D « Détailler la présence par matière » (miroir PresenceModal web) :
   /// statut par matière de l'élève pour TOUTES les matières de la session.
   Future<void> _openPresenceBySubject(_GradeStudent st) async {
     final List<PresenceSubject> subjects = <PresenceSubject>[];
@@ -1901,7 +1901,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
     );
   }
 
-  /// Colonne Attendance / Présence : groupe UNIFORME [P][A][M][⚙] — même
+  /// Colonne Attendance / Présence : groupe UNIFORME [P][A][M][D] — même
   /// widget que la saisie historique (ExamPresenceButtonGroup).
   Widget _attendanceCell(_GradeStudent st, double w, {required bool lastCol}) {
     return _gc(

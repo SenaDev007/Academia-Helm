@@ -1687,7 +1687,7 @@ class _StudentGradeCard extends ConsumerStatefulWidget {
   final bool isMaternelle;
 
   /// ⭐ 2026-12-11 — piste anglophone : libellés EN des boutons d'en-tête
-  /// (crayon « Corriger la fiche », ⚙ « Détailler la présence »). Le champ
+  /// (crayon « Corriger la fiche », D « Détailler la présence »). Le champ
   /// manquait → build release 1.0.39+47 cassé (getter undefined).
   final bool isEnglishTrack;
 
@@ -1793,7 +1793,7 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
     });
   }
 
-  /// ⭐ 2026-12-11 — ⚙ « Détailler la présence par matière » (parité web
+  /// ⭐ 2026-12-14 — D « Détailler la présence par matière » (parité web
   /// PresenceModal) : dialogue paysage listant TOUTES les matières de
   /// l'élève avec leur statut courant, compteurs présents/absents/malades
   /// et actions « Tout présent / Tout absent / Tout malade ». Chaque
@@ -1872,7 +1872,7 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
               // ⭐ 2026-12-11 — crayon « Corriger la fiche élève » (parité web
               //    StudentNameCell) : correction nom/sexe/téléphone parent
               //    depuis la fiche de saisie, même en lecture seule.
-              //    ⭐ Même style encadré que le bouton ⚙ à sa droite (lisibilité).
+              //    ⭐ Même style encadré que le bouton D à sa droite (lisibilité).
               Tooltip(
                 message: widget.isEnglishTrack
                     ? 'Correct pupil record (name, sex, parent phone)'
@@ -1897,18 +1897,19 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
                   ),
                 ),
               ),
-              // ⭐ 2026-12-11 — ⚙ « Détailler la présence par matière »
+              // ⭐ 2026-12-14 — « D » « Détailler la présence par matière »
               //    (parité web PresenceModal) : statut par matière, compteurs
               //    et actions globales dans un dialogue paysage — le même
               //    bouton que la colonne Présence du web.
-              //    ⭐ Retour promoteur : avant, icône `tune` NUE (15px, gris
-              //    pâle, sans boîte) — impossible de savoir qu'un bouton était
-              //    là. Désormais MÊME style que le groupe école [P][A][M][⚙]
-              //    (ExamPresenceButtonGroup) : boîte slate + engrenage foncé.
+              //    ⭐ Retour promoteur : avant, engrenage SANS libellé (gris
+              //    sur gris — « on ne sait même pas qu'il y a un bouton »).
+              //    Désormais MÊME style que le groupe école [P][A][M][D]
+              //    (ExamPresenceButtonGroup) : boîte slate + lettre D bold,
+              //    miroir exact du bouton « D » web (FIX 2026-12-14).
               Tooltip(
                 message: widget.isEnglishTrack
-                    ? 'Detail attendance by subject'
-                    : 'Détailler la présence par matière',
+                    ? 'Detail attendance by subject (D)'
+                    : 'Détailler la présence par matière (D)',
                 child: InkWell(
                   onTap: _openPresenceBySubject,
                   borderRadius: BorderRadius.circular(8),
@@ -1917,14 +1918,17 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
                     height: 32,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF1F5F9),
+                      color: const Color(0xFFE2E8F0), // slate-200 — visible
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      border: Border.all(color: const Color(0xFF94A3B8)),
                     ),
-                    child: const Icon(
-                      Icons.settings_outlined,
-                      size: 17,
-                      color: HelmPalette.navy900,
+                    child: const Text(
+                      'D',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.navy900,
+                      ),
                     ),
                   ),
                 ),

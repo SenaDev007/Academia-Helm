@@ -17,7 +17,7 @@ import { Fragment, useEffect, useState, useMemo, useCallback, useRef } from 'rea
 import {
   Save, Send, ChevronLeft, Calendar, Users, BookOpen, Loader2,
   Search, School, AlertCircle, CheckCircle2, XCircle,
-  Settings2, X, Plus, Pencil, Lock, FileText, ClipboardCheck, CloudUpload,
+  X, Plus, Pencil, Lock, FileText, ClipboardCheck, CloudUpload,
 } from 'lucide-react';
 import { ModuleContainer } from '@/components/modules/blueprint';
 import { Button } from '@/components/ui/button';
@@ -300,15 +300,13 @@ export function GradingSheet({
     ? evalMaxScore
     : (isEN ? getMaxScoreForType(evalTypeCode, language) : 20);
   const [rows, setRows] = useState<GradeRow[]>([]);
-  // ⭐ FIX 2026-11-17 — Snapshot des cellules portant une note ENREGISTRÉE
-  //    (chargée depuis l'API ou fraîchement sauvegardée). Le verrou du mode
-  //    'add' (« seules les cellules vides sont éditables, les notes
-  //    existantes sont grisées ») doit s'appuyer sur ce snapshot et NON sur
-  //    la valeur live : l'ancien code testait score.score !== null, donc
-  //    dès le PREMIER chiffre saisi (onChange → setState → re-render) la
-  //    cellule elle-même se verrouillait et se grisait — le bug « ça grise
-  //    dès le premier chiffre en mode Ajouter » (toutes les tables :
-  //    secondaire, primaire CM, maternelle, broadsheet EN).
+  // ⭐ FIX 2026-11-17 + 2026-12-14 — Snapshot des cellules portant une note
+  //    ENREGISTRÉE. Le verrou du mode 'add' (« les cellules qui avaient
+  //    autrefois des notes sont grisées et verrouillées ») s'appuie sur ce
+  //    snapshot, capturé UNE FOIS au clic sur « Ajouter » et FIGÉ pour toute
+  //    la session : ni la valeur live (bug 2026-11-17 : « ça grise dès le
+  //    premier chiffre »), ni l'auto-save (bug 2026-12-14 : la sauvegarde
+  //    toutes les 10 s re-verrouillait les cellules fraîchement saisies).
   const [savedCells, setSavedCells] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -381,6 +379,27 @@ export function GradingSheet({
   const canAdd = !isLocked && editMode === 'add';
   // ⭐ canModify = pas verrouillé ET mode 'edit' (tous les champs sont éditables)
   const canModify = !isLocked && editMode === 'edit';
+
+  // ⭐ FIX 2026-12-14 — Verrou du mode « Ajouter » : le snapshot des cellules
+  //    « qui avaient autrefois des notes » est capturé AU CLIC sur « Ajouter »
+  //    et reste FIGÉ pendant toute la session. L'auto-save (toutes les 10 s)
+  //    comme « Sauvegarder » ne rafraîchit PLUS ce snapshot : une note
+  //    fraîchement saisie reste modifiable — l'enseignant peut corriger une
+  //    erreur sans repasser par « Modifier » (demande promoteur). Seules les
+  //    cellules qui portaient DÉJÀ une note au moment du clic (notes
+  //    enregistrées) sont verrouillées et grisées.
+  const snapshotSavedCells = (rowsState: GradeRow[]): Set<string> => {
+    const next = new Set<string>();
+    rowsState.forEach((row) => {
+      group.subjects.forEach((subject) => {
+        const s = row.scores[subject.id];
+        if (s && (s.score !== null || s.cm !== null || s.cp !== null || s.qualitativeCode !== null || s.isAbsent)) {
+          next.add(`${row.studentId}|${subject.id}`);
+        }
+      });
+    });
+    return next;
+  };
 
   const sortedSubjects = useMemo(() => {
     return [...group.subjects].sort((a, b) =>
@@ -478,7 +497,8 @@ export function GradingSheet({
         savedSnapshotRef.current = snapshotOf(rowsArray, null);
         setAutoSavedAt(null);
         setAutoSaveError(null);
-        // ⭐ FIX 2026-11-17 — Snapshot des notes chargées (verrou du mode 'add')
+        // ⭐ FIX 2026-11-17 — Snapshot initial des notes chargées (base du
+        //    verrou du mode 'add', re-capturé à chaque clic sur « Ajouter »)
         const saved = new Set<string>();
         rowsArray.forEach((row) => {
           group.subjects.forEach((subject) => {
@@ -702,23 +722,18 @@ export function GradingSheet({
         }
       }
 
-      // ⭐ FIX 2026-11-17 — Après une sauvegarde réussie, rafraîchir le
-      //    snapshot des cellules enregistrées : les notes fraîchement
-      //    sauvegardées deviennent verrouillées en mode 'add' (cohérent avec
-      //    la bannière « les notes existantes sont grisées »), sans verrouiller
-      //    les cellules en cours de frappe AVANT sauvegarde.
-      setSavedCells(() => {
-        const next = new Set<string>();
-        rows.forEach((row) => {
-          group.subjects.forEach((subject) => {
-            const s = row.scores[subject.id];
-            if (s && (s.score !== null || s.cm !== null || s.cp !== null || s.qualitativeCode !== null || s.isAbsent)) {
-              next.add(`${row.studentId}|${subject.id}`);
-            }
-          });
-        });
-        return next;
-      });
+      // ⭐ FIX 2026-12-14 — NE PLUS rafraîchir savedCells après sauvegarde.
+      //    Avant (FIX 2026-11-17) : chaque sauvegarde — y compris l'AUTO-SAVE
+      //    toutes les 10 secondes — re-marquait les cellules fraîchement
+      //    saisies comme « enregistrées » → elles se verrouillaient et se
+      //    grisaient EN PLEINE SESSION « Ajouter », obligeant l'enseignant à
+      //    repasser par « Modifier » pour corriger une erreur de frappe
+      //    (retour promoteur). Désormais le snapshot est capturé UNE SEULE
+      //    FOIS au clic sur « Ajouter » (snapshotSavedCells) et reste figé :
+      //    seules les cellules qui avaient autrefois des notes restent
+      //    grisées/verrouillées ; tout ce qui est tapé pendant la session
+      //    reste modifiable jusqu'à la fin de la session (Verrouiller) ou un
+      //    nouveau passage en mode Ajouter.
 
       // ⭐ V12 — Snapshot post-sauvegarde = référence de la prochaine
       //    comparaison auto-save (rows + remarques EN TELLES QU'ENVOYÉES —
@@ -1073,7 +1088,13 @@ export function GradingSheet({
                 {!isLocked && (
                   <div className="flex items-center gap-1 ml-2">
                     <button
-                      onClick={() => setEditMode('add')}
+                      onClick={() => {
+                        // ⭐ FIX 2026-12-14 — capture du snapshot « notes
+                        //    autrefois saisies » au moment d'entrer en mode
+                        //    Ajouter (figé pour toute la session).
+                        setSavedCells(snapshotSavedCells(rowsRef.current));
+                        setEditMode('add');
+                      }}
                       disabled={editMode === 'add' || saving || loading}
                       className={cn(
                         'flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors',
@@ -1502,9 +1523,10 @@ export function GradingSheet({
                               </td>
                               {/* ⭐ 2026-10-01 — Attendance column (moved after Names of Scholars)
                                   ⭐ 2026-12-10 — Cas de maladie : M = Sick (violet)
-                                  ⭐ FIX 2026-12-12 — Colonne présence UNIFORME [P][A][M][⚙]
-                                     identique à la fiche FR (le bouton « Détails de présence »
-                                     était minuscule, gris et sans indicatif — demande promoteur) */}
+                                  ⭐ FIX 2026-12-14 — Colonne présence UNIFORME [P][A][M][D]
+                                     : le 4ᵉ bouton (Détails de présence par matière) porte
+                                     désormais le libellé « D » — l'engrenage était gris et
+                                     sans libellé, invisible (demande promoteur). */}
                               <td className="border border-slate-300 px-1 py-1 text-center bg-amber-50">
                                 {(() => {
                                   const allPresent = !Object.values(row.scores).some((s) => s?.isAbsent);
@@ -1560,15 +1582,13 @@ export function GradingSheet({
                                         type="button"
                                         disabled={!canEdit}
                                         onClick={() => setPresenceModalStudent(row)}
-                                        title={isEN ? 'Detail attendance by subject' : 'Détailler la présence par matière'}
+                                        title={isEN ? 'Detail attendance by subject (D)' : 'Détailler la présence par matière (D)'}
                                         className={cn(
-                                          'px-2 py-1 rounded text-xs font-bold transition inline-flex items-center justify-center',
-                                          isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-amber-100',
+                                          'px-2 py-1 rounded text-xs font-bold transition',
+                                          isMixed ? 'bg-amber-500 text-white' : 'bg-slate-200 text-slate-800 hover:bg-amber-100',
                                           !canEdit && 'opacity-40 cursor-not-allowed'
                                         )}
-                                      >
-                                        <Settings2 className="w-4 h-4" strokeWidth={2.75} />
-                                      </button>
+                                      >D</button>
                                       {isMixed && (
                                         <span className="text-[9px] font-bold text-amber-600 ml-0.5" title={isEN ? 'Mixed attendance' : 'Présence mixte'}>⚠</span>
                                       )}
@@ -1578,10 +1598,10 @@ export function GradingSheet({
                               </td>
                               {sortedSubjects.map((subject) => {
                                 const score = row.scores[subject.id] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
-                                // ⭐ FIX 2026-11-17 — verrou basé sur le snapshot des notes
-                                //    ENREGISTRÉES (pas la valeur live) + correction du mode :
-                                //    'edit' (l'ancien 'modify' ne matchait JAMAIS → en mode
-                                //    Modifier TOUTES les cellules restaient disabled).
+                                // ⭐ FIX 2026-11-17 + 2026-12-14 — verrou basé sur le snapshot
+                                //    FIGÉ au clic sur « Ajouter » (notes autrefois saisies) —
+                                //    les cellules tapées pendant la session restent modifiables
+                                //    ; mode 'edit' : tout reste éditable.
                                 const hasNote = savedCells.has(`${row.studentId}|${subject.id}`);
                                 const isEditable = editMode === 'edit' || (editMode === 'add' && !hasNote);
                                 // ⭐ 2026-12-10 — Cas de maladie : « SICK »/« ABSENT » écrit
@@ -1716,7 +1736,7 @@ export function GradingSheet({
                             </td>
                             {/* Colonne Présence — identique maternelle/primaire :
                                 P (présent partout) · A (absent partout) · M (malade partout)
-                                · ⚙ détail par matière */}
+                                · D = détail par matière (libellé visible, FIX 2026-12-14) */}
                             <td className="border border-slate-300 px-1 py-1 text-center">
                               {(() => {
                                 const allPresent = !Object.values(row.scores).some((s) => s?.isAbsent);
@@ -1792,18 +1812,13 @@ export function GradingSheet({
                                       type="button"
                                       disabled={!canEdit}
                                       onClick={() => setPresenceModalStudent(row)}
-                                      title={isEN ? 'Detail attendance by subject' : 'Détailler la présence par matière'}
+                                      title={isEN ? 'Detail attendance by subject (D)' : 'Détailler la présence par matière (D)'}
                                       className={cn(
-                                        'px-2 py-1 rounded text-xs font-bold transition inline-flex items-center justify-center',
-                                        isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-slate-700 hover:bg-amber-100',
+                                        'px-2 py-1 rounded text-xs font-bold transition',
+                                        isMixed ? 'bg-amber-500 text-white' : 'bg-slate-200 text-slate-800 hover:bg-amber-100',
                                         !canEdit && 'opacity-40 cursor-not-allowed'
                                       )}
-                                    >
-                                      {/* ⭐ 2026-12-11 — engrenage BIEN VISIBLE (retour promoteur :
-                                          avant, trait fin gris-sur-gris → bouton invisible) :
-                                          plus grand, trait épais, ardoise foncée. */}
-                                      <Settings2 className="w-4 h-4" strokeWidth={2.75} />
-                                    </button>
+                                    >D</button>
                                     {isMixed && (
                                       <span className="text-[9px] font-bold text-amber-600 ml-0.5" title={isEN ? 'Mixed attendance' : 'Présence mixte'}>⚠</span>
                                     )}
@@ -1814,12 +1829,11 @@ export function GradingSheet({
                             {/* Notes obtenues — une cellule par matière */}
                             {sortedSubjects.map((subject) => {
                               const score = row.scores[subject.id] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
-                              // ⭐ FIX 2026-11-17 — verrou du mode 'add' basé sur le snapshot des
-                              //    notes ENREGISTRÉES : avant, hasNote = score.score !== null
-                              //    (valeur live) → dès le premier chiffre saisi la cellule se
-                              //    verrouillait et se grisait (disabled + bg-gray-100).
-                              //    Désormais la cellule saisie reste éditable tant qu'elle
-                              //    n'est pas sauvegardée ; en mode 'edit' tout reste éditable.
+                              // ⭐ FIX 2026-11-17 + 2026-12-14 — verrou du mode 'add' basé sur
+                              //    le snapshot FIGÉ au clic sur « Ajouter » (cellules qui avaient
+                              //    autrefois des notes). Les cellules saisies pendant la
+                              //    session restent éditables (auto-save ne re-verrouille pas)
+                              //    ; en mode 'edit' tout reste éditable.
                               const hasNote = savedCells.has(`${row.studentId}|${subject.id}`);
                               const cellLocked = isLocked || editMode === 'readonly' || (canAdd && hasNote);
                               // ⭐ 2026-12-10 — Cas de maladie : « MALADE »/« ABSENT » écrit sur
@@ -2013,7 +2027,7 @@ export function GradingSheet({
                               ) : '—'}
                             </td>
                             {/* Colonne Présence — P (présent partout) · A (absent partout) ·
-                                M (malade partout) · ⚙ détail par matière */}
+                                M (malade partout) · D = détail par matière (FIX 2026-12-14) */}
                             <td className="border border-slate-300 px-1 py-1 text-center">
                               {(() => {
                                 const allPresent = !Object.values(row.scores).some((s) => s?.isAbsent);
@@ -2088,18 +2102,13 @@ export function GradingSheet({
                                       type="button"
                                       disabled={!canEdit}
                                       onClick={() => setPresenceModalStudent(row)}
-                                      title={isEN ? 'Detail attendance by subject' : 'Détailler la présence par matière'}
+                                      title={isEN ? 'Detail attendance by subject (D)' : 'Détailler la présence par matière (D)'}
                                       className={cn(
-                                        'px-2 py-1 rounded text-xs font-bold transition inline-flex items-center justify-center',
-                                        isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-slate-700 hover:bg-amber-100',
+                                        'px-2 py-1 rounded text-xs font-bold transition',
+                                        isMixed ? 'bg-amber-500 text-white' : 'bg-slate-200 text-slate-800 hover:bg-amber-100',
                                         !canEdit && 'opacity-40 cursor-not-allowed'
                                       )}
-                                    >
-                                      {/* ⭐ 2026-12-11 — engrenage BIEN VISIBLE (retour promoteur :
-                                          avant, trait fin gris-sur-gris → bouton invisible) :
-                                          plus grand, trait épais, ardoise foncée. */}
-                                      <Settings2 className="w-4 h-4" strokeWidth={2.75} />
-                                    </button>
+                                    >D</button>
                                     {isMixed && (
                                       <span className="text-[9px] font-bold text-amber-600 ml-0.5" title="Présence mixte">⚠</span>
                                     )}
@@ -2110,9 +2119,11 @@ export function GradingSheet({
                             {/* Matières */}
                             {sortedSubjects.map((subject) => {
                               const score = row.scores[subject.id] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
-                              // ⭐ FIX 2026-11-17 — hasNote basé sur le snapshot des notes
-                              //    ENREGISTRÉES (pas la valeur live) : corrige le verrouillage
-                              //    au premier chiffre (primaire) et au premier clic (maternelle).
+                              // ⭐ FIX 2026-11-17 + 2026-12-14 — hasNote basé sur le snapshot
+                              //    FIGÉ au clic sur « Ajouter » (notes autrefois saisies — pas
+                              //    la valeur live, pas l'auto-save) : les cellules tapées
+                              //    pendant la session restent modifiables (primaire et
+                              //    maternelle).
                               const hasNote = savedCells.has(`${row.studentId}|${subject.id}`);
                               // ⭐ 2026-12-10 — Cas de maladie : « MALADE »/« ABSENT » écrit sur
                               //    toute la ligne de l'élève (maternelle ET primaire).

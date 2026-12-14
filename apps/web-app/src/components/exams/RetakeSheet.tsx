@@ -14,8 +14,8 @@
  *    design, jusqu'aux badges malades ») :
  *   · mêmes bordures slate + en-têtes (bg-slate-100 / bg-slate-50, th
  *     uppercase), wrapper border-2 border-slate-800 ;
- *   · colonne PRÉSENCE identique : boutons [P][A][M][⚙] — P = présent au
- *     rattrapage, A = encore absent, M = encore malade, ⚙ = modale
+ *   · colonne PRÉSENCE identique : boutons [P][A][M][D] — P = présent au
+ *     rattrapage, A = encore absent, M = encore malade, D = modale
  *     « Détailler la présence par matière » (PresenceModal de la GradingSheet,
  *     réutilisée telle quelle) ;
  *   · « MALADE »/« ABSENT » écrit sur TOUTE la ligne (cellules verrouillées,
@@ -46,7 +46,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft, Loader2, RefreshCw, Users, AlertTriangle, CheckCircle2,
-  Lock, Save, ShieldCheck, ClipboardCheck, RotateCcw, Settings2,
+  Lock, Save, ShieldCheck, ClipboardCheck, RotateCcw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ModuleContainer } from '@/components/modules/blueprint';
@@ -193,7 +193,7 @@ export default function RetakeSheet({
   const [edits, setEdits] = useState<Record<string, CellValue>>({});
   const [adminEdit, setAdminEdit] = useState(false);
   // ⭐ 2026-12-11 — modales partagées avec la Saisie des notes (miroir exact) :
-  //    ⚙ présence par matière + crayon « Corriger la fiche élève ».
+  //    D présence par matière + crayon « Corriger la fiche élève ».
   const [presenceStudentId, setPresenceStudentId] = useState<string | null>(null);
   const [nameEditStudentId, setNameEditStudentId] = useState<string | null>(null);
   // Nom corrigé via le modal (affichage immédiat — le serveur est à jour).
@@ -701,7 +701,7 @@ export default function RetakeSheet({
                   val: cellValue(stu.studentId, col.evalId),
                 }));
                 // ⭐ Statut de présence AU rattrapage — même logique que la
-                //    GradingSheet (P/A/M + ⚙, teintes de ligne).
+                //    GradingSheet (P/A/M + D, teintes de ligne).
                 const allPresent = values.every(({ val }) => !val.retakeAbsent);
                 const allAbsent = values.length > 0 && values.every(({ val }) => !!val.retakeAbsent);
                 const allSick = values.length > 0 && values.every(({ val }) => val.retakeAbsent === 'SICK');
@@ -741,7 +741,7 @@ export default function RetakeSheet({
                     </td>
                     {/* Colonne Présence — identique à la Saisie des notes :
                         P (présent) · A (encore absent) · M (encore malade) ·
-                        ⚙ détail par matière */}
+                        D = détail par matière (libellé visible, FIX 2026-12-14) */}
                     <td className="border border-slate-300 px-1 py-1 text-center">
                       <div className="flex gap-0.5 justify-center items-center">
                         <button
@@ -781,17 +781,13 @@ export default function RetakeSheet({
                           type="button"
                           disabled={!canEdit}
                           onClick={() => setPresenceStudentId(stu.studentId)}
-                          title={T.detailPresence}
+                          title={`${T.detailPresence} (D)`}
                           className={cn(
-                            'px-2 py-1 rounded text-xs font-bold transition inline-flex items-center justify-center',
-                            isMixed ? 'bg-amber-500 text-white' : 'bg-gray-100 text-slate-700 hover:bg-amber-100',
+                            'px-2 py-1 rounded text-xs font-bold transition',
+                            isMixed ? 'bg-amber-500 text-white' : 'bg-slate-200 text-slate-800 hover:bg-amber-100',
                             !canEdit && 'opacity-40 cursor-not-allowed',
                           )}
-                        >
-                          {/* ⭐ 2026-12-11 — engrenage BIEN VISIBLE (retour promoteur) :
-                              trait épais + ardoise foncée, même boîte que P/A/M. */}
-                          <Settings2 className="w-4 h-4" strokeWidth={2.75} />
-                        </button>
+                        >D</button>
                         {isMixed && (
                           <span className="text-[9px] font-bold text-amber-600 ml-0.5" title={T.mixed}>⚠</span>
                         )}
@@ -1027,7 +1023,7 @@ export default function RetakeSheet({
           ) : (
             <ul className="space-y-0.5 ml-4">
               <li>{isEN ? 'Enter the make-up mark out of the scale (one column per subject).' : 'Saisissez la note de rattrapage sur le barème (une colonne par matière programmée).'}</li>
-              <li><strong className="text-emerald-600">P</strong> = {isEN ? 'Present' : 'Présent'} · <strong className="text-red-600">A</strong> = {isEN ? 'Absent' : 'Absent'} · <strong className="text-violet-600">M</strong> = {isEN ? 'Sick' : 'Malade'} — colonne <strong>Présence</strong> (détail par matière via ⚙) · « MALADE »/« ABSENT » écrit sur toute la ligne de l'élève (au rattrapage).</li>
+              <li><strong className="text-emerald-600">P</strong> = {isEN ? 'Present' : 'Présent'} · <strong className="text-red-600">A</strong> = {isEN ? 'Absent' : 'Absent'} · <strong className="text-violet-600">M</strong> = {isEN ? 'Sick' : 'Malade'} — colonne <strong>Présence</strong> (détail par matière via D) · « MALADE »/« ABSENT » écrit sur toute la ligne de l'élève (au rattrapage).</li>
               <li className="text-emerald-700">{isEN ? 'Marks ≥ 70% of the scale: pass (green).' : 'Notes ≥ 70 % du barème : admis (en vert).'}</li>
               <li className="text-rose-700">{isEN ? 'Marks < 50% of the scale: fail (red).' : 'Notes < 50 % du barème : échec (en rouge).'}</li>
             </ul>

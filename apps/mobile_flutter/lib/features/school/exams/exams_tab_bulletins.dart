@@ -747,12 +747,34 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
               .toList())
           .timeout(const Duration(seconds: 45));
       if (!mounted) return;
+      // ⭐ FIX 2026-12-15 — Résolution classe physique → classe OFFICIELLE
+      //    (miroir web) : les class_subjects vivent sur la classe officielle
+      //    (academicClassId) — la comparaison directe avec l'id physique ne
+      //    matchait JAMAIS (coefficients de matières introuvables).
+      String? officialId;
+      for (final Map<String, dynamic> c in _classes) {
+        if ('${c['id']}' == classId) {
+          final String? off = c['officialClassId']?.toString();
+          officialId = (off != null && off.isNotEmpty) ? off : null;
+          break;
+        }
+      }
       setState(() {
         _docEvals = evals;
         _docSheets = sheets ?? const <String, List<Map<String, dynamic>>>{};
         _docStudents = res[1] as List<Map<String, dynamic>>;
+        // ⭐ FIX FUITE 2026-12-15 — cartes matières de la PISTE active
+        //    uniquement (l'école bilingue pose aussi les cartes EN sur la
+        //    même classe officielle FR).
+        final bool enScope = (scope?.language ?? 'FR').toUpperCase() == 'EN';
         _docSubjects = (res[0] as List<ClassSubject>)
-            .where((ClassSubject s) => s.classId == classId)
+            .where((ClassSubject s) =>
+                s.classId == officialId || s.classId == classId)
+            .where((ClassSubject s) {
+              final String? lang = s.language?.toUpperCase();
+              if (enScope) return lang == 'EN';
+              return lang == null || lang.isEmpty || lang == 'FR';
+            })
             .toList();
         _docLoading = false;
         if (sheets == null && evals.isNotEmpty) {

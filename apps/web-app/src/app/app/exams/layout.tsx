@@ -88,6 +88,11 @@ const SUB_MODULE_LABELS_EN: Record<string, string> = {
   grades: 'Grading',
   validation: 'Validation',
   'unlock-requests': 'Unlock Requests',
+  // ⭐ 2026-12-15 — Onglet Rattrapage en piste anglophone : « rattrapage » n'a
+  //    pas d'équivalent direct en anglais du système scolaire anglophone —
+  //    le terme consacré est « Make-up Exams » (épreuve de rattrapage pour
+  //    absence/maladie — même terminologie que la fiche RetakeSheet).
+  retakes: 'Make-up Exams',
   registre: 'Grades Register',
   'term-recap': 'Termly Recap',
   bulletins: 'Report Cards',
@@ -129,12 +134,17 @@ export function useExamSubModules(baseModules: any[]) {
   const nationalExamsVisible =
     !isEN && ['PRIMAIRE', 'SECONDAIRE'].includes(upperLevel);
 
+  // ⭐ 2026-12-15 — Importation Educmaster : la plateforme nationale Educ
+  //    Master (MEMP) concerne EXCLUSIVEMENT le système francophone — onglet
+  //    masqué pour la piste anglophone (exigence promoteur).
   const visibleModules = baseModules.filter((m: any) => {
     if (m.id === 'term-recap') return isEN; // piste anglophone uniquement
     if (m.id === 'national-exams') return nationalExamsVisible;
     // ⭐ 2026-10-06 — Hide Promotion and Distinction tabs for EN track
     if (m.id === 'promotion' && isEN) return false;
     if (m.id === 'distinction' && isEN) return false;
+    // ⭐ 2026-12-15 — EduMaster Import : francophone uniquement
+    if (m.id === 'educmaster-import' && isEN) return false;
     return true;
   });
 

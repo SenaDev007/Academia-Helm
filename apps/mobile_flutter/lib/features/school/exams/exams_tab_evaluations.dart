@@ -256,16 +256,44 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
           (_selectedPeriodId == null || e.periodId == _selectedPeriodId))
       .toList();
 
-  List<ClassSubject> _subjectsForClass(String? classId) => _classSubjects
-      .where((ClassSubject s) => s.classId == classId)
-      .where((ClassSubject s) {
-        // Piste linguistique : classe EN → matières EN uniquement.
-        final bool enClass = _isEN;
-        final String? lang = s.language?.toUpperCase();
-        if (enClass) return lang == 'EN';
-        return lang == null || lang.isEmpty || lang == 'FR';
-      })
-      .toList();
+  /// ⭐ FIX FUITE 2026-12-15 — Résolution classe physique → classe officielle
+  ///    (miroir web : assignmentsForClass). Les class_subjects du module
+  ///    Pédagogie vivent sur la classe OFFICIELLE (academicClassId =
+  ///    pedagogy_academic_classes.id) alors que le sélecteur liste les classes
+  ///    PHYSIQUES (/classes → id). Avant : comparaison directe id physique vs
+  ///    academicClassId → les matières n'étaient JAMAIS appariées (0 matière
+  ///    par classe). Désormais : classes.officialClassId → cartes matières.
+  String? _officialIdOf(String? classId) {
+    if (classId == null || classId.isEmpty) return null;
+    for (final Map<String, dynamic> c in _classes) {
+      if ('${c['id']}' == classId) {
+        final String? off = c['officialClassId']?.toString();
+        return (off != null && off.isNotEmpty) ? off : null;
+      }
+    }
+    return null;
+  }
+
+  List<ClassSubject> _subjectsForClass(String? classId) {
+    if (classId == null || classId.isEmpty) return const <ClassSubject>[];
+    final String? officialId = _officialIdOf(classId);
+    return _classSubjects
+        .where((ClassSubject s) =>
+            s.classId == officialId || // carte sur la classe officielle
+            s.classId == classId) // carte legacy sur la classe physique
+        .where((ClassSubject s) {
+          // ⭐ FIX FUITE 2026-12-15 — isolation PAR PISTE (exigence promoteur) :
+          // piste FR → matières FR uniquement (non marquées = FR historique) ;
+          // piste EN → matières EN uniquement. Dans les écoles bilingues la
+          // classe officielle porte AUSSI les cartes de l'autre piste
+          // (ensureEnSubjectCardsForFrClass) — sans filtre, le sélecteur de
+          // création mélangait les matières FR et EN.
+          final String? lang = s.language?.toUpperCase();
+          if (_isEN) return lang == 'EN';
+          return lang == null || lang.isEmpty || lang == 'FR';
+        })
+        .toList();
+  }
 
   /// Sessions regroupées d'une classe (miroir buildEvaluationGroups).
   List<_EvalGroup> _groupsFor(String? classId) {
@@ -1713,45 +1741,36 @@ class _CreateEvaluationSheetState extends State<_CreateEvaluationSheet> {
 
   /// Matières affectées d'une classe (Pédagogie) — piste linguistique
   /// respectée (miroir matchesLevelLanguage web).
+  /// ⭐ FIX FUITE 2026-12-15 :
+  ///   1. Résolution classe physique → classe OFFICIELLE (officialClassId)
+  ///      comme le web — les class_subjects vivent sur la classe officielle
+  ///      (academicClassId), pas sur la section physique du sélecteur.
+  ///   2. Filtrage PAR PISTE DE LA PORTÉE (widget.scopeLanguage) et non plus
+  ///      par la langue de la classe : sur la piste EN avec classes miroirs
+  ///      (classe FR réutilisée en vue EN), ce sont les cartes matières EN —
+  ///      posées sur la MÊME classe officielle FR — qui doivent apparaître.
   List<ClassSubject> _subjectsForClassId(String? classId) {
     if (classId == null || classId.isEmpty) return const <ClassSubject>[];
-    final bool isEn = _langForClass(classId) == 'EN';
+    String? officialId;
+    for (final Map<String, dynamic> c in widget.classes) {
+      if ('${c['id']}' == classId) {
+        final String? off = c['officialClassId']?.toString();
+        officialId = (off != null && off.isNotEmpty) ? off : null;
+        break;
+      }
+    }
+    final bool isEn =
+        widget.scopeLanguage.toUpperCase() == 'EN';
     return widget.classSubjects
-        .where((ClassSubject s) => s.classId == classId)
+        .where((ClassSubject s) =>
+            s.classId == officialId ||
+            s.classId == classId)
         .where((ClassSubject s) {
           final String? lang = s.language?.toUpperCase();
           if (isEn) return lang == 'EN';
           return lang == null || lang.isEmpty || lang == 'FR';
         })
         .toList();
-  }
-
-  /// ⭐ Piste linguistique d'une classe — miroir web
-  ///    languageForLevel (NURSERY/PRIMARY → EN, sinon class language, FR).
-  String _langForClass(String classId) {
-    for (final Map<String, dynamic> c in widget.classes) {
-      if ('${c['id']}' != classId) continue;
-      final List<String> codes = <String>[
-        '${c['levelCode'] ?? ''}',
-        '${c['level'] ?? ''}',
-        '${c['cycle'] ?? ''}',
-      ]
-          .map((String s) => s.trim().toUpperCase())
-          .where((String s) => s.isNotEmpty)
-          .toList();
-      for (final String code in codes) {
-        if (code == 'NURSERY' || code == 'PRIMARY') return 'EN';
-      }
-      final String lang = '${c['language'] ?? c['langue'] ?? ''}'.toUpperCase();
-      if (lang == 'EN' ||
-          lang.contains('ENGLISH') ||
-          lang.contains('ANGLAIS') ||
-          lang.contains('ANGLOPHONE')) {
-        return 'EN';
-      }
-      break;
-    }
-    return 'FR';
   }
 
   /// subjectsByClass du payload bulk — matières PROPRES à chaque classe

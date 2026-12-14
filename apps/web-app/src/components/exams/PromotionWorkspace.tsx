@@ -130,7 +130,10 @@ export default function PromotionWorkspace() {
       //    fetch (qui allait vers Next.js au lieu du backend → pas de route BFF
       //    → 404 → "aucune donnée disponible").
       const response = await apiClient.get(`/exams/promotion/class/${encodeURIComponent(selectedClassId)}`, {
-        params: { academicYearId: academicYear.id },
+        // ⭐ FIX FUITE 2026-12-15 : piste du niveau actif (FR/EN) — le backend
+        // filtre les évaluations par langue (moyennes non mélangées en école
+        // bilingue : la même classe physique porte les évals FR et EN).
+        params: { academicYearId: academicYear.id, language: scopeLang || undefined },
       });
       const data = response.data;
       const list: StudentPromotion[] = Array.isArray(data) ? data : [];

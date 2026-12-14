@@ -40,7 +40,7 @@ import { EXAMS_SUB_MODULES } from '@/app/app/exams/sub-modules';
 import { useExamSubModules, useExamScope } from '@/app/app/exams/layout';
 import { filterClassesForLevel } from '@/app/app/exams/level-isolation';
 import { translateClassName } from '@/lib/pedagogy/class-name-en';
-import { translatePeriodName } from '@/lib/exam-anglophone-config';
+import { translatePeriodName, enComponentForCode } from '@/lib/exam-anglophone-config';
 import { cn } from '@/lib/utils';
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
@@ -145,12 +145,18 @@ export default function StatsWorkspace() {
   }, [academicYear?.id]);
 
   // ── Load evaluation types ──
+  //    ⭐ FIX FUITE 2026-12-15 : la table evaluation_types mélange types FR et
+  //    EN sans colonne langue — le sélecteur ne propose QUE les types de la
+  //    piste active (codes EN reconnus par enComponentForCode).
   useEffect(() => {
     if (!schoolLevelUuid) return;
     (async () => {
       try {
         const types = await institutionalExamsService.getEvaluationTypes(schoolLevelUuid);
-        const list = Array.isArray(types) ? types : [];
+        const list = (Array.isArray(types) ? types : []).filter((t: any) => {
+          const isEnType = enComponentForCode(t.code || '') !== null;
+          return scopeLang === 'EN' ? isEnType : !isEnType;
+        });
         setEvalTypes(list);
         // ⭐ FIX 2026-09-29 — première évaluation sélectionnée par défaut
         // (exigence promoteur : « la première évaluation soit sélectionnée
@@ -158,7 +164,7 @@ export default function StatsWorkspace() {
         if (list.length > 0 && !selectedEvalTypeId) setSelectedEvalTypeId(list[0].id);
       } catch { setEvalTypes([]); }
     })();
-  }, [schoolLevelUuid, selectedEvalTypeId]);
+  }, [schoolLevelUuid, selectedEvalTypeId, scopeLang]);
 
   // ── Load stats data ──
   //    ⭐ FIX 2026-09-29 — stats annuelles ≠ stats trimestrielles :
@@ -177,6 +183,8 @@ export default function StatsWorkspace() {
         academicYearId: academicYear.id,
         classId: selectedClassId,
         status: 'VALIDATED',
+        // ⭐ FIX FUITE 2026-12-15 : piste du niveau actif (FR/EN)
+        language: scopeLang || undefined,
       });
       let allEvals = Array.isArray(evaluations) ? evaluations : [];
       let filtered = allEvals;
@@ -190,14 +198,16 @@ export default function StatsWorkspace() {
       }
       // ⭐ 2026-09-30 — FIX fuite anglophone : si scopeLang est null, on exclut
       //    les évaluations explicitement anglophones (language='EN').
+      //    ⭐ FIX FUITE 2026-12-15 : règle stricte — l'ancien filtre acceptait
+      //    lang === 'FR' sur la piste EN (fuite des matières FR en EN).
       const langFiltered = scopeLang
         ? filtered.filter((ev: any) => {
-            const lang = ev.subject?.language;
-            return !lang || lang === scopeLang || lang === 'FR';
+            const subjLang = ev.subject?.language?.toUpperCase?.() || null;
+            return !subjLang || subjLang === scopeLang;
           })
         : filtered.filter((ev: any) => {
-            const lang = ev.subject?.language;
-            return !lang || lang === 'FR';
+            const subjLang = ev.subject?.language?.toUpperCase?.() || null;
+            return !subjLang || subjLang === 'FR';
           });
 
       const subjList: any[] = [];

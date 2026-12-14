@@ -17878,3 +17878,82 @@ Stage Summary:
   champ recherche/sélecteurs alignés sur le style web ; boutons avec
   paddings corrects ; noms des transferts réparés (parsing tolérant +
   erreurs explicites). Version 1.0.44+52.
+
+---
+
+## 2026-12-15 — Module Examens : fin des fuites FR/EN dans TOUS les onglets (web + mobile)
+
+Problème (exigence promoteur) : sur la piste francophone, la création
+d'évaluations listait les matières FR ET EN pour les écoles bilingues ;
+réciproquement les sélecteurs/évaluations/moyennes mélangeaient les deux
+pistes dans plusieurs onglets ; l'onglet Rattrapage gardait son libellé
+français en piste anglophone ; l'onglet Importation Educmaster (MEMP,
+système francophone) restait visible en piste EN.
+
+CAUSE RACINE (vérifiée en production Neon, lecture seule) :
+- bilingual-structure.service → ensureEnSubjectCardsForFrClass pose les
+  cartes matières ANGLOPHONES sur la classe officielle FR (même
+  academicClassId) : chaque classe CI…CM2/MAT1-MAT2 des écoles bilingues
+  porte 14 cartes EN + les cartes FR → le modal de création mélangeait tout.
+- Evaluation.language existe toujours ('FR' par défaut, backfill 20260619)
+  mais 6 appels getEvaluations de bulletins + proc-verbal + stats +
+  distinction/promotion ne le passaient PAS.
+- Filtre client buggy `!lang || lang === scopeLang || lang === 'FR'`
+  (4 occurrences) : acceptait les matières FR sur la piste EN.
+- evaluation_types mélange types FR (EM1/EM2/EC/INT1/DS1…) et EN
+  (FIRST_CA/SECOND_CA/EXAM — constaté en prod) sans colonne langue →
+  sélecteurs de type pollués.
+- Backend /exams/promotion/class/:classId (moyennes annuelles → promotion,
+  distinction) ne filtrait pas par piste → moyennes FR+EN mélangées.
+- MOBILE : ClassSubject.classId = academicClassId comparé à l'id PHYSIQUE
+  du sélecteur → appariement JAMAIS résolu (0 matière par classe) ;
+  4 onglets (proc-verbal, distinction, analytics, promotion) sans filtre
+  langue.
+
+CORRECTIONS (18 fichiers) :
+WEB :
+1. layout.tsx — libellé EN 'Make-up Exams' pour l'onglet Rattrapage +
+   masquage educmaster-import en piste EN.
+2. evaluations/page.tsx — subjectLanguage capturé dans l'index
+   classAssignments ; filtrage PAR PISTE dans assignmentsForClass
+   (grille classes) et modalSubjects (modal création/édition) via
+   matchesLevelLanguage : FR → matières FR (non marquées = FR historique),
+   EN → matières EN.
+3. bulletins/page.tsx — paramètre language sur les 6 appels
+   getEvaluations ; filtre client STRICT (matière de l'autre piste
+   exclue) ; sélecteur de types filtré par piste (codes EN reconnus par
+   enComponentForCode — aucun code FR ne collisionne, vérifié en prod).
+4. ProcVerbalWorkspace + StatsWorkspace — même triptyque (language +
+   filtre strict + types filtrés).
+5. DistinctionWorkspace + PromotionWorkspace — language transmis à
+   /exams/promotion/class (moyennes isolées par piste).
+6. recap/page.tsx — language transmis (filet de sécurité).
+7. educmaster-import/page.tsx — garde piste FR (panneau explicite EN en
+   accès URL direct).
+BACKEND :
+8. promotion.controller.ts — getClassPromotionData accepte ?language=
+   (FR/EN, normalisé) et filtre les évaluations (rétrocompatible : sans
+   paramètre = comportement historique).
+MOBILE :
+9. exams_screen.dart — 'Make-up Exams' + educmaster-import masqué en EN
+   (miroir web exact).
+10. exams_tab_evaluations.dart — résolution classe physique →
+    officialClassId (miroir web, l'appariement matières remarche) +
+    filtrage par piste dans l'onglet ET le modal de création (piste de la
+    PORTÉE, pas de la classe → classes miroirs EN correctement servies
+    en matières EN) ; _langForClass supprimé (inutilisé).
+11. exams_tab_bulletins.dart — _docSubjects : résolution officialClassId
+    + filtrage par piste (coefficients).
+12. exams_tab_proc_verbal / analytics / promotion / distinction —
+    évaluations + moyennes scopées par piste (schoolLevelId + language).
+13. exams_promo_repository.dart — promotionStudents(classId, year,
+    {language}).
+
+VÉRIFICATIONS : flutter analyze (SDK 3.50.3 / Dart 3.14.3 installé dans
+la sandbox) → 0 erreur (2 052 infos/warnings préexistants, SDK récent) ;
+tsc web-app → 493 erreurs avant = 493 après (0 nouvelle, diff normalisé) ;
+tsc api-server → 8 831 avant = 8 831 après (0 nouvelle ; Prisma client non
+générable dans la sandbox — OOM schéma 18k lignes — erreurs préexistantes
+identiques) ; production Neon interrogée en LECTURE SEULE pour le
+diagnostic (aucune écriture). Locks (pubspec.lock / package-lock.json)
+rétablis à HEAD — changements liés au SDK de validation uniquement.

@@ -84,10 +84,22 @@ export class PromotionController {
     @TenantId() tenantId: string,
     @Param('classId') classId: string,
     @Query('academicYearId') academicYearId: string,
+    // ⭐ 2026-12-15 — FIX FUITE BILINGUE : filtre par piste linguistique.
+    //    Dans les écoles bilingues, la MÊME classe physique porte les
+    //    évaluations FR et EN (champ Evaluation.language). Sans ce filtre,
+    //    les moyennes annuelles (promotion / distinction / tableau d'honneur)
+    //    mélangeaient les notes des deux pistes.
+    @Query('language') language?: string,
   ) {
     if (!classId || !academicYearId || !tenantId) {
       return [];
     }
+    // Normalisation : 'fr'/'FR' → 'FR', 'en'/'EN' → 'EN', absent → undefined
+    // (pas de filtre — comportement historique préservé pour les anciens clients).
+    const trackLanguage = language
+      ? String(language).trim().toUpperCase() === 'EN' ? 'EN'
+        : String(language).trim().toUpperCase() === 'FR' ? 'FR' : undefined
+      : undefined;
 
     // ⭐ 2026-10-01 — FIX : récupérer TOUS les élèves inscrits dans la classe,
     //    qu'ils aient composé ou non. Le `classId` passé par le frontend peut
@@ -169,6 +181,8 @@ export class PromotionController {
         tenantId, academicYearId,
         status: 'VALIDATED',
         classId: { in: classIdsForEvaluations },
+        // ⭐ 2026-12-15 — isolation par piste (FR/EN) pour les écoles bilingues
+        ...(trackLanguage ? { language: trackLanguage } : {}),
       },
       select: { id: true, subjectId: true, coefficient: true },
     }).catch(() => []);

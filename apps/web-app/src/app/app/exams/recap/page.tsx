@@ -206,6 +206,9 @@ function TermRecapContent() {
       const res = await institutionalExamsService.getEvaluations({
         academicYearId: academicYear.id,
         classId: selectedClassId,
+        // ⭐ FIX FUITE 2026-12-15 : piste du niveau actif (EN pour le récap
+        // trimestriel — onglet anglophone uniquement) + filet de sécurité.
+        language: scopeLang || undefined,
       });
       const list = Array.isArray(res) ? res : [];
       // ⭐ Seules les évaluations anglophones (codes CA1/CA2/EXAM) et non annulées
@@ -221,7 +224,7 @@ function TermRecapContent() {
       setEvalsLoading(false);
       setLoading(false);
     }
-  }, [academicYear?.id, selectedClassId]);
+  }, [academicYear?.id, selectedClassId, scopeLang]);
 
   useEffect(() => { loadClasses(); }, [loadClasses]);
   useEffect(() => { loadEvaluations(); }, [loadEvaluations]);

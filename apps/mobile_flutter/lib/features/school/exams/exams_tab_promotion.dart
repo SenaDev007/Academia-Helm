@@ -116,10 +116,16 @@ class _ExamsPromotionTabState extends ConsumerState<ExamsPromotionTab> {
       }
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
       _promo ??= ExamsPromoRepository(ref.read(apiClientProvider).dio);
+      // ⭐ FIX FUITE 2026-12-15 — évaluations scopées par piste (FR/EN)
+      //    (miroir web PromotionWorkspace : language: scopeLang).
+      final ExamScope? scope0 = examScopeOf(ref);
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
         _repo!.classes(year),
         _repo!.performanceByLevel(year),
-        _repo!.evaluations(year, status: 'VALIDATED'),
+        _repo!.evaluations(year,
+            status: 'VALIDATED',
+            schoolLevelId: scope0?.levelId,
+            language: scope0?.language),
       ]);
       if (!mounted) return;
       setState(() {
@@ -161,8 +167,14 @@ class _ExamsPromotionTabState extends ConsumerState<ExamsPromotionTab> {
     }
     _promo ??= ExamsPromoRepository(ref.read(apiClientProvider).dio);
     setState(() => _studentsLoading = true);
-    final List<Map<String, dynamic>> rows =
-        await _promo!.promotionStudents(_classId!, year);
+    // ⭐ FIX FUITE 2026-12-15 — moyennes annuelles isolées par piste (FR/EN) :
+    //    en école bilingue la même classe porte les évals des deux pistes.
+    final ExamScope? scope = examScopeOf(ref);
+    final List<Map<String, dynamic>> rows = await _promo!.promotionStudents(
+      _classId!,
+      year,
+      language: scope?.language,
+    );
     if (!mounted) return;
     setState(() {
       _students = rows;

@@ -114,13 +114,21 @@ class ExamsPromoRepository {
   /// {id, matricule, name, gender?, generalAverage, decision
   /// ('PASSE'|'REDOUBLE'|'RACHAT'), rachatable, rachatApplied}.
   /// Réponse : tableau direct ou enveloppe {data: [...]}.
+  /// ⭐ 2026-12-15 — [language] : filtre les évaluations par piste (FR/EN) —
+  ///    en école bilingue la même classe physique porte les évals des DEUX
+  ///    pistes ; sans filtre les moyennes annuelles mélangeaient FR et EN.
   Future<List<Map<String, dynamic>>> promotionStudents(
     String classId,
-    String yearId,
-  ) async {
+    String yearId, {
+    String? language,
+  }) async {
+    final Map<String, dynamic> query = <String, dynamic>{
+      'academicYearId': yearId,
+    };
+    if (language != null && language.isNotEmpty) query['language'] = language;
     final dynamic data = await _getRaw(
       '/exams/promotion/class/$classId',
-      query: <String, dynamic>{'academicYearId': yearId},
+      query: query,
     );
     final List<dynamic> list = data is List
         ? data

@@ -152,9 +152,16 @@ class _ExamsDistinctionTabState extends ConsumerState<ExamsDistinctionTab> {
       return;
     }
     setState(() => _loading = true);
+    // ⭐ FIX FUITE 2026-12-15 — isolation par piste (FR/EN) : moyennes ET
+    //    évaluations scopées sur la piste du niveau actif (miroir web
+    //    DistinctionWorkspace : language: scopeLang sur les deux appels).
+    final ExamScope? scope = examScopeOf(ref);
     final List<dynamic> res = await Future.wait(<Future<dynamic>>[
-      _promo!.promotionStudents(_classId!, year),
-      _repo!.evaluations(year, classId: _classId, status: 'VALIDATED'),
+      _promo!.promotionStudents(_classId!, year, language: scope?.language),
+      _repo!.evaluations(year,
+          classId: _classId,
+          status: 'VALIDATED',
+          language: scope?.language),
     ]);
     if (!mounted) return;
     final List<Map<String, dynamic>> rows =

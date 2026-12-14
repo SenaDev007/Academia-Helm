@@ -80,10 +80,17 @@ class _ExamsProcVerbalTabState extends ConsumerState<ExamsProcVerbalTab> {
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
       _pdfRepo ??= ExamsPdfRepository(ref.read(apiClientProvider).dio);
       _yearName = ref.read(authControllerProvider).tenant?.academicYearName ?? '';
+      // ⭐ FIX FUITE 2026-12-15 — évaluations scopées par piste (FR/EN) : sans
+      //    le filtre, les évals anglophones apparaissaient en piste FR et
+      //    vice-versa (miroir web proc-verbal : language: scopeLang).
+      final ExamScope? scope0 = examScopeOf(ref);
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
         _repo!.classes(year),
         _repo!.periods(year),
-        _repo!.evaluations(year, status: 'VALIDATED'),
+        _repo!.evaluations(year,
+            status: 'VALIDATED',
+            schoolLevelId: scope0?.levelId,
+            language: scope0?.language),
       ]);
       if (!mounted) return;
       setState(() {

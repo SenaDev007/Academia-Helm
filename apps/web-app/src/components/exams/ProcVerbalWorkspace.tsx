@@ -38,7 +38,7 @@ import { EXAMS_SUB_MODULES } from '@/app/app/exams/sub-modules';
 import { useExamSubModules, useExamScope } from '@/app/app/exams/layout';
 import { filterClassesForLevel, matchesLevelLanguage } from '@/app/app/exams/level-isolation';
 import { translateClassName } from '@/lib/pedagogy/class-name-en';
-import { translatePeriodName } from '@/lib/exam-anglophone-config';
+import { translatePeriodName, enComponentForCode as enComponentForCodeLib } from '@/lib/exam-anglophone-config';
 import { cn } from '@/lib/utils';
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
@@ -141,12 +141,18 @@ export default function ProcVerbalWorkspace() {
   }, [academicYear?.id]);
 
   // ── Load evaluation types ──
+  //    ⭐ FIX FUITE 2026-12-15 : la table evaluation_types mélange types FR et
+  //    EN sans colonne langue — le sélecteur ne propose QUE les types de la
+  //    piste active (codes EN reconnus par enComponentForCode).
   useEffect(() => {
     if (!schoolLevelUuid) return;
     (async () => {
       try {
         const types = await institutionalExamsService.getEvaluationTypes(schoolLevelUuid);
-        const list = Array.isArray(types) ? types : [];
+        const list = (Array.isArray(types) ? types : []).filter((t: any) => {
+          const isEnType = enComponentForCodeLib(t.code || '') !== null;
+          return scopeLang === 'EN' ? isEnType : !isEnType;
+        });
         setEvalTypes(list);
         // ⭐ FIX 2026-09-29 — première évaluation sélectionnée par défaut
         // (exigence promoteur : « lorsque la classe est sélectionnée, le trimestre
@@ -155,7 +161,7 @@ export default function ProcVerbalWorkspace() {
         if (list.length > 0 && !selectedEvalTypeId) setSelectedEvalTypeId(list[0].id);
       } catch { setEvalTypes([]); }
     })();
-  }, [schoolLevelUuid, selectedEvalTypeId]);
+  }, [schoolLevelUuid, selectedEvalTypeId, scopeLang]);
 
   // ── Load PV data ──
   //    ⭐ FIX 2026-09-29 — PV annuel ≠ PV trimestriel :
@@ -172,10 +178,13 @@ export default function ProcVerbalWorkspace() {
     setLoading(true);
     try {
       // Fetch validated evaluations
+      //    ⭐ FIX FUITE 2026-12-15 : paramètre `language` (piste du niveau) —
+      //    filtre serveur sur Evaluation.language.
       const evaluations = await institutionalExamsService.getEvaluations({
         academicYearId: academicYear.id,
         classId: selectedClassId,
         status: 'VALIDATED',
+        language: scopeLang || undefined,
       });
       const allEvals = Array.isArray(evaluations) ? evaluations : [];
 
@@ -193,10 +202,14 @@ export default function ProcVerbalWorkspace() {
       }
 
       // Filter by language
+      // ⭐ FIX FUITE 2026-12-15 : règle stricte — l'ancien filtre acceptait
+      //    lang === 'FR' sur la piste EN (fuite des matières FR en EN).
+      //    Une matière explicitement marquée de l'AUTRE piste n'apparaît
+      //    JAMAIS ; non marquée = héritage → acceptée.
       const langFiltered = scopeLang
         ? filtered.filter((ev: any) => {
-            const lang = ev.subject?.language;
-            return !lang || lang === scopeLang || lang === 'FR';
+            const subjLang = ev.subject?.language?.toUpperCase?.() || null;
+            return !subjLang || subjLang === scopeLang;
           })
         : filtered;
 

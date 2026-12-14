@@ -133,7 +133,10 @@ export default function DistinctionWorkspace() {
     setLoading(true);
     try {
       const response = await apiClient.get(`/exams/promotion/class/${encodeURIComponent(selectedClassId)}`, {
-        params: { academicYearId: academicYear.id },
+        // ⭐ FIX FUITE 2026-12-15 : piste du niveau actif (FR/EN) — le backend
+        // filtre les évaluations par langue (moyennes non mélangées en école
+        // bilingue : la même classe physique porte les évals FR et EN).
+        params: { academicYearId: academicYear.id, language: scopeLang || undefined },
       });
       const data = response.data;
       // ⭐ 2026-10-05 — Base de notation : 3 pour maternelle, 100 pour piste

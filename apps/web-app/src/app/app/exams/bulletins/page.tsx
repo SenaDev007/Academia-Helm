@@ -682,17 +682,27 @@ function BulletinsContent() {
   }, [academicYear?.id, selectedPeriodId]);
 
   // ── Load evaluation types (sorted EM1 → EM2 → EC) ──────────────────────────
+  //    ⭐ FIX FUITE 2026-12-15 (exigence promoteur) : la table evaluation_types
+  //    mélange les types FR (Évaluation mensuelle…) et EN (First CA / Second
+  //    CA / Examination — vérifié en production) sans colonne langue. Le
+  //    sélecteur de type d'évaluation ne doit proposer QUE les types de la
+  //    piste active : FR → types FR, EN → types EN (codes FIRST_CA/FCA/
+  //    SECOND_CA/SCA/EXAM/EXAMINATION reconnus par enComponentForCode).
   const loadEvaluationTypes = useCallback(async () => {
     if (!schoolLevelUuid) return;
     try {
       const types = await institutionalExamsService.getEvaluationTypes(schoolLevelUuid);
-      const sorted = (Array.isArray(types) ? types : []).sort((a: any, b: any) =>
+      const trackTypes = (Array.isArray(types) ? types : []).filter((t: any) => {
+        const isEnType = enComponentForCode(t.code || '') !== null;
+        return scopeLang === 'EN' ? isEnType : !isEnType;
+      });
+      const sorted = trackTypes.sort((a: any, b: any) =>
         evalTypeSortIndex(a.code) - evalTypeSortIndex(b.code)
       );
       setEvaluationTypes(sorted);
       if (sorted.length > 0 && !selectedEvalTypeId) setSelectedEvalTypeId(sorted[0].id);
     } catch { setEvaluationTypes([]); }
-  }, [schoolLevelUuid, selectedEvalTypeId]);
+  }, [schoolLevelUuid, selectedEvalTypeId, scopeLang]);
 
   useEffect(() => { loadClasses(); }, [loadClasses]);
   useEffect(() => { loadPeriods(); }, [loadPeriods]);
@@ -701,17 +711,20 @@ function BulletinsContent() {
   // ⭐ 2026-11-24 — Charge les évaluations PROGRAMMÉES (tous statuts) de la
   //    classe pour dériver le MOIS de chaque type d'évaluation (libellés
   //    enrichis « Évaluation mensuelle 1 – mois d'octobre 2026 »).
+  //    ⭐ FIX FUITE 2026-12-15 : filtre `language` (piste du niveau actif) —
+  //    les évaluations de l'autre piste ne nourrissent plus les libellés.
   useEffect(() => {
     if (!selectedClassId || !academicYear?.id) { setEvalsWithDates([]); return; }
     let cancelled = false;
     institutionalExamsService.getEvaluations({
       academicYearId: academicYear.id,
       classId: selectedClassId,
+      language: scopeLang || undefined,
     })
       .then((evals: any) => { if (!cancelled) setEvalsWithDates(Array.isArray(evals) ? evals : []); })
       .catch(() => { if (!cancelled) setEvalsWithDates([]); });
     return () => { cancelled = true; };
-  }, [selectedClassId, academicYear?.id]);
+  }, [selectedClassId, academicYear?.id, scopeLang]);
 
   // ── Load bulletins (auto-calculate — same pattern as registre) ─────────────
   const loadBulletins = useCallback(async () => {
@@ -727,10 +740,13 @@ function BulletinsContent() {
     setLoadingBulletins(true);
     try {
       // ⭐ Step 1: Fetch VALIDATED evaluations (same as registre)
+      //    ⭐ FIX FUITE 2026-12-15 : paramètre `language` (piste du niveau) —
+      //    filtre serveur sur Evaluation.language ('FR'/'EN', jamais null).
       const evaluations = await institutionalExamsService.getEvaluations({
         academicYearId: academicYear.id,
         classId: selectedClassId,
         status: 'VALIDATED',
+        language: scopeLang || undefined,
       });
       const allEvals = Array.isArray(evaluations) ? evaluations : [];
 
@@ -757,19 +773,25 @@ function BulletinsContent() {
               ev.evaluationType?.id === selectedEvalTypeId
             );
 
-      // Filter by language (FR/EN) — for EN, also include subjects with no language set
-      // ⭐ 2026-09-30 — FIX fuite anglophone dans la maternelle FR : si scopeLang
-      //    est null (pas de piste linguistique définie), on exclut les évaluations
-      //    anglophones (language='EN') pour éviter la fuite de données.
+      // Filter by language (FR/EN) — filet de sécurité côté client
+      // ⭐ FIX FUITE 2026-12-15 (exigence promoteur) : l'ancien filtre
+      //    `!lang || lang === scopeLang || lang === 'FR'` faisait fuiter les
+      //    matières FR dans la piste EN (lang === 'FR' accepté en EN !).
+      //    Nouvelle règle STRICTE : une matière explicitement marquée de
+      //    l'AUTRE piste n'apparaît JAMAIS. Non marquée = héritage → acceptée
+      //    (rétrocompatibilité matières FR non marquées + écoles 100 % FR).
+      //    Le filtre serveur `language` ci-dessus isole déjà les évaluations
+      //    par piste ; ce filet couvre les matières marquées (les cartes EN
+      //    sont posées sur la même classe officielle FR en école bilingue).
       const langFiltered = scopeLang
         ? filtered.filter((ev: any) => {
-            const lang = ev.subject?.language;
-            return !lang || lang === scopeLang || lang === 'FR';
+            const subjLang = ev.subject?.language?.toUpperCase?.() || null;
+            return !subjLang || subjLang === scopeLang;
           })
         : filtered.filter((ev: any) => {
             // Pas de scopeLang → on exclut les évaluations explicitement anglophones
-            const lang = ev.subject?.language;
-            return !lang || lang === 'FR';
+            const subjLang = ev.subject?.language?.toUpperCase?.() || null;
+            return !subjLang || subjLang === 'FR';
           });
 
       // ⭐ SECONDAIRE — 6e/5e SANS coefficient ; 4e → Terminale AVEC coefficient
@@ -4893,6 +4915,8 @@ function MoyennesTab({
         academicYearId: academicYear.id,
         classId: selectedClassId,
         status: 'VALIDATED',
+        // ⭐ FIX FUITE 2026-12-15 : piste du niveau actif (FR/EN)
+        language: scopeLang || undefined,
       });
       const allEvals = Array.isArray(evaluations) ? evaluations : [];
 
@@ -4907,6 +4931,8 @@ function MoyennesTab({
         const allScheduled = await institutionalExamsService.getEvaluations({
           academicYearId: academicYear.id,
           classId: selectedClassId,
+          // ⭐ FIX FUITE 2026-12-15 : piste du niveau actif (FR/EN)
+          language: scopeLang || undefined,
         });
         const labelsById = buildEvalLabelsByPeriod(
           Array.isArray(allScheduled) ? allScheduled : [],
@@ -4965,7 +4991,7 @@ function MoyennesTab({
     } finally {
       setLoading(false);
     }
-  }, [selectedClassId, academicYear?.id, computeAveragesForEvals, isMaternelle]);
+  }, [selectedClassId, academicYear?.id, computeAveragesForEvals, isMaternelle, scopeLang]);
 
   // ── Load annual averages ──
   //   Aggregates: EM annuel = moyenne des moyEm des 3 trimestres
@@ -4979,6 +5005,8 @@ function MoyennesTab({
         academicYearId: academicYear.id,
         classId: selectedClassId,
         status: 'VALIDATED',
+        // ⭐ FIX FUITE 2026-12-15 : piste du niveau actif (FR/EN)
+        language: scopeLang || undefined,
       });
       const allEvals = Array.isArray(evaluations) ? evaluations : [];
 
@@ -5059,7 +5087,7 @@ function MoyennesTab({
     } finally {
       setLoading(false);
     }
-  }, [selectedClassId, academicYear?.id, computeAveragesForEvals, isMaternelle]);
+  }, [selectedClassId, academicYear?.id, computeAveragesForEvals, isMaternelle, scopeLang]);
 
   useEffect(() => {
     if (activeMoyenneTab === 'trimestriel') loadTrimesterAverages();
@@ -5283,15 +5311,21 @@ function VueParMatiereTrimestriel({
         academicYearId: academicYear.id,
         classId: selectedClassId,
         status: 'VALIDATED',
+        // ⭐ FIX FUITE 2026-12-15 : piste du niveau actif (FR/EN)
+        language: scopeLang || undefined,
       });
       const allEvals = Array.isArray(evaluations) ? evaluations : [];
 
       // 2. Filtrer par période + langue
+      //    ⭐ FIX FUITE 2026-12-15 : règle stricte — une matière explicitement
+      //    marquée de l'AUTRE piste n'apparaît JAMAIS (l'ancien filtre
+      //    acceptait lang === 'FR' sur la piste EN). Le paramètre `language`
+      //    ci-dessus isole déjà les évaluations côté serveur.
       const periodEvals = allEvals.filter((ev: any) => {
         if (ev.period?.id !== selectedPeriodId) return false;
         if (scopeLang) {
-          const lang = ev.subject?.language;
-          return !lang || lang === scopeLang || lang === 'FR';
+          const subjLang = ev.subject?.language?.toUpperCase?.() || null;
+          return !subjLang || subjLang === scopeLang;
         }
         return true;
       });
@@ -5305,6 +5339,8 @@ function VueParMatiereTrimestriel({
         const allScheduled = await institutionalExamsService.getEvaluations({
           academicYearId: academicYear.id,
           classId: selectedClassId,
+          // ⭐ FIX FUITE 2026-12-15 : piste du niveau actif (FR/EN)
+          language: scopeLang || undefined,
         });
         setEvalLabels(buildEvalLabels(
           (Array.isArray(allScheduled) ? allScheduled : []).filter((ev: any) => ev.period?.id === selectedPeriodId),
@@ -5976,6 +6012,8 @@ function VueParMatiereAnnuel({
         academicYearId: academicYear.id,
         classId: selectedClassId,
         status: 'VALIDATED',
+        // ⭐ FIX FUITE 2026-12-15 : piste du niveau actif (FR/EN)
+        language: scopeLang || undefined,
       });
       const allEvals = Array.isArray(evaluations) ? evaluations : [];
 

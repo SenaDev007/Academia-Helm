@@ -73,13 +73,15 @@ const List<({String id, String label})> kExamsTabs = <({String id, String label}
 ];
 
 /// Libellés EN des onglets (miroir SUB_MODULE_LABELS_EN web).
+/// ⭐ 2026-12-15 — 'retakes' : « Make-up Exams » (même terminologie que la
+///    fiche RetakeSheet — « rattrapage » n'a pas ce sens en anglais scolaire).
 const Map<String, String> kExamsTabsLabelsEN = <String, String>{
   'dashboard': 'Dashboard',
   'evaluations': 'Assessments',
   'grades': 'Grading',
   'validation': 'Validation',
   'unlock-requests': 'Unlock Requests',
-  'retakes': 'Retake',
+  'retakes': 'Make-up Exams',
   'registre': 'Grades Register',
   'term-recap': 'Termly Recap',
   'bulletins': 'Report Cards',
@@ -98,7 +100,9 @@ const Map<String, String> kExamsTabsLabelsEN = <String, String>{
 ///   • term-recap → EN uniquement (First CA + Second CA + Exam = /100) ;
 ///   • national-exams → FR + PRIMAIRE/SECONDAIRE uniquement (CEP/BEPC/Bac/CAP
 ///     ne concernent pas Maternelle ni les pistes anglophones) ;
-///   • promotion + distinction → masqués en EN (2026-10-06 web).
+///   • promotion + distinction → masqués en EN (2026-10-06 web) ;
+///   • educmaster-import → masqué en EN (2026-12-15 — la plateforme nationale
+///     Educ Master / MEMP ne concerne que le système francophone).
 List<({String id, String label})> _visibleTabs(ExamScope scope) {
   final bool isEN = scope.isEN;
   final String upper = scope.levelCode.toUpperCase();
@@ -109,6 +113,7 @@ List<({String id, String label})> _visibleTabs(ExamScope scope) {
     if (m.id == 'national-exams') return nationalVisible;
     if (m.id == 'promotion' && isEN) return false;
     if (m.id == 'distinction' && isEN) return false;
+    if (m.id == 'educmaster-import' && isEN) return false;
     return true;
   }).map((({String id, String label}) m) {
     final String? en = isEN ? kExamsTabsLabelsEN[m.id] : null;

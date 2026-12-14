@@ -974,12 +974,14 @@ export default function EvaluationsPage() {
   // ⭐ FIX 2026-11-17 (« gymnastique » module Examens) : affectations
   //    matières × classes déjà configurées dans Pédagogie > Matières &
   //    Programmes (class_subjects). Clé = officialClassId (classe officielle)
-  //    → liste { subjectId, coefficient, subjectName }. Permet au modal de
-  //    programmation d'afficher AUTOMATIQUEMENT les matières de la classe
-  //    sélectionnée (avec leurs coefficients) au lieu de demander à
-  //    l'utilisateur de re-sélectionner les matières à chaque fois.
+  //    → liste { subjectId, coefficient, subjectName, subjectLanguage }.
+  //    Permet au modal de programmation d'afficher AUTOMATIQUEMENT les
+  //    matières de la classe sélectionnée (avec leurs coefficients) au lieu
+  //    de demander à l'utilisateur de re-sélectionner les matières à chaque
+  //    fois. ⭐ 2026-12-15 : subjectLanguage porte le marqueur FR/EN de la
+  //    matière pour le filtrage par piste (écoles bilingues).
   const [classAssignments, setClassAssignments] = useState<
-    Record<string, Array<{ subjectId: string; coefficient: number; subjectName?: string }>>
+    Record<string, Array<{ subjectId: string; coefficient: number; subjectName?: string; subjectLanguage?: string | null }>>
   >({});
 
   // ─── Chargement initial : évaluations + données de référence ──────────────
@@ -1109,10 +1111,20 @@ export default function EvaluationsPage() {
       //    (class_subjects du module Pédagogie) par classe officielle.
       //    academicClassId = pedagogy_academic_classes.id ; les classes
       //    opérationnelles du sélecteur pointent dessus via officialClassId.
+      //
+      //    ⭐ FIX FUITE 2026-12-15 (exigence promoteur) : dans les écoles
+      //    bilingues, la classe officielle FR porte AUSSI les cartes matières
+      //    anglophones (bilingual-structure.service → ensureEnSubjectCardsForFrClass
+      //    pose les cartes EN sur la classe FR — même academicClassId).
+      //    Sans filtrage, le modal de création listait donc les matières
+      //    FR + EN mélangées. On capture la langue de chaque matière et on
+      //    filtre PAR PISTE à la consommation (assignmentsForClass /
+      //    modalSubjects) : piste FR → matières FR uniquement (non marquées =
+      //    FR historique), piste EN → matières EN uniquement.
       const rawAssignments = Array.isArray(classSubjectsData) ? classSubjectsData : [];
       const assignmentsByOfficialClass: Record<
         string,
-        Array<{ subjectId: string; coefficient: number; subjectName?: string }>
+        Array<{ subjectId: string; coefficient: number; subjectName?: string; subjectLanguage?: string | null }>
       > = {};
       for (const a of rawAssignments) {
         const key: string | null | undefined = a?.academicClassId || a?.classId;
@@ -1121,6 +1133,7 @@ export default function EvaluationsPage() {
           subjectId: a.subjectId,
           coefficient: Number(a.coefficient ?? 1),
           subjectName: a.subject?.name,
+          subjectLanguage: a.subject?.language ?? null,
         });
       }
       setClassAssignments(assignmentsByOfficialClass);
@@ -1256,11 +1269,18 @@ export default function EvaluationsPage() {
   // ⭐ Matières affectées à une classe (Pédagogie > Matières & Programmes,
   //    résolution officialClassId → class_subjects) — réutilisé par la grille
   //    des classes, le détail et le modal simplifié.
+  //    ⭐ FIX FUITE 2026-12-15 : filtrage PAR PISTE — dans les écoles bilingues
+  //    la classe officielle porte les cartes FR ET EN (voir ensureEnSubjectCards-
+  //    ForFrClass) ; on ne renvoie QUE les matières de la piste du niveau
+  //    actif (non marquée = FR historique — même règle que matchesLevelLanguage).
   const assignmentsForClass = useCallback((classId: string) => {
     const cls = classes.find((c) => c.id === classId);
     const officialId = cls?.officialClassId;
-    return officialId ? (classAssignments[officialId] || []) : [];
-  }, [classes, classAssignments]);
+    const assignments = officialId ? (classAssignments[officialId] || []) : [];
+    return scopeLang
+      ? assignments.filter((a) => matchesLevelLanguage({ language: a.subjectLanguage }, scopeLang))
+      : assignments;
+  }, [classes, classAssignments, scopeLang]);
 
   // ⭐ Statistiques par classe — alimentent la grille « Évaluations par
   //    classe » : effectif, nombre de matières, nombre de sessions et types
@@ -1315,10 +1335,16 @@ export default function EvaluationsPage() {
       return { list: subjects as Array<SubjectItem & { coefficient?: number }>, mode: 'level' as const };
     }
     // Matières affectées par classe (via officialClassId → class_subjects)
+    // ⭐ FIX FUITE 2026-12-15 : filtrage PAR PISTE — les cartes matières de
+    //    l'AUTRE piste (posées sur la même classe officielle par le service
+    //    bilingue) ne doivent JAMAIS apparaître dans le sélecteur.
     const perClass = form.classIds.map((cid) => {
       const cls = classes.find((c) => c.id === cid);
       const officialId = cls?.officialClassId;
-      const assignments = officialId ? (classAssignments[officialId] || []) : [];
+      const all = officialId ? (classAssignments[officialId] || []) : [];
+      const assignments = scopeLang
+        ? all.filter((a) => matchesLevelLanguage({ language: a.subjectLanguage }, scopeLang))
+        : all;
       return assignments.map((a) => ({
         id: a.subjectId,
         name: a.subjectName || subjects.find((s) => s.id === a.subjectId)?.name || '—',
@@ -1335,7 +1361,7 @@ export default function EvaluationsPage() {
       rest.every((l) => l.some((x) => x.id === a.id)),
     );
     return { list: inter, mode: 'class' as const };
-  }, [form.classIds, classes, classAssignments, subjects]);
+  }, [form.classIds, classes, classAssignments, subjects, scopeLang]);
 
   // Synchroniser form.subjectIds quand la sélection de classes change :
   //  - une seule classe (mode 'class') → toutes ses matières cochées par

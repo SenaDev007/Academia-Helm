@@ -24,7 +24,7 @@
 import { Suspense, useState } from 'react';
 import { ModuleContainer } from '@/components/modules/blueprint';
 import { EXAMS_SUB_MODULES } from '../sub-modules';
-import { useExamSubModules } from '../layout';
+import { useExamSubModules, useExamScope } from '../layout';
 import EducMasterNotesExport from '@/components/exams/EducMasterNotesExport';
 import EducMasterImportWorkspace from '@/components/exams/EducMasterImportWorkspace';
 import { FileSpreadsheet, UploadCloud, Wand2 } from 'lucide-react';
@@ -34,6 +34,12 @@ type ImportMode = 'template' | 'direct';
 
 export default function EducmasterImportPage() {
   const scopedSubModules = useExamSubModules(EXAMS_SUB_MODULES);
+  // ⭐ 2026-12-15 — Importation Educmaster : réservée à la piste FRANCOPHONE
+  //    (plateforme nationale Educ Master / MEMP — système francophone).
+  //    L'onglet est masqué pour la piste EN (useExamSubModules) ; cette garde
+  //    couvre l'accès direct par URL (?level=NURSERY&lang=EN).
+  const { language: scopeLang } = useExamScope();
+  const isEN = scopeLang === 'EN';
   const [mode, setMode] = useState<ImportMode>('template');
 
   return (
@@ -48,6 +54,20 @@ export default function EducmasterImportPage() {
         layout: 'full',
         children: (
           <Suspense fallback={null}>
+            {/* ⭐ 2026-12-15 — Piste anglophone : l'importation EduMaster
+                (plateforme nationale MEMP) ne concerne que le système
+                francophone — panneau explicite au lieu de l'espace de travail. */}
+            {isEN ? (
+              <div className="bg-white rounded-lg border border-slate-200 p-8 text-center">
+                <FileSpreadsheet className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+                <p className="text-sm font-semibold text-slate-700">
+                  EduMaster Import is not available for the anglophone track
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  The national EduMaster platform (MEMP) applies to the francophone system only.
+                </p>
+              </div>
+            ) : (
             <div className="space-y-4">
               {/* ─── Sélecteur de mode ─── */}
               <div className="bg-white rounded-lg border border-slate-200 p-3">
@@ -93,6 +113,7 @@ export default function EducmasterImportPage() {
               {/* ─── Contenu du mode ─── */}
               {mode === 'template' ? <EducMasterImportWorkspace /> : <EducMasterNotesExport />}
             </div>
+            )}
           </Suspense>
         ),
       }}

@@ -137,6 +137,26 @@ class PedagogyApi2 {
     return rows.map(PedaSchoolLevel.fromJson).toList();
   }
 
+  /// ⭐ 2026-12-14 — Structure pédagogique (GET /settings/education/structure)
+  ///    — miroir du BFF web `/api/school-levels` qui enrichit chaque niveau
+  ///    education_structure avec le schoolLevelId (UUID school_levels).
+  ///    DEUX espaces d'UUID coexistent :
+  ///      • education_structure.id → /timetable-engine/config (GET/PUT/duplicate) ;
+  ///      • school_levels.id       → FK timetables.schoolLevelId, subjects,
+  ///        sections… Le web utilise configLevelId (education) POUR LA CONFIG
+  ///        et localLevelId (school_levels) POUR LES EDT — le mobile utilisait
+  ///        un seul UUID (school_levels) pour tout → config « Niveau scolaire
+  ///        introuvable » et mélanges inter-niveaux.
+  ///    Retour : lignes brutes {id, name (MATERNELLE/…), isEnabled}.
+  Future<List<Map<String, dynamic>>> educationStructureLevels() async {
+    final dynamic d =
+        await _get('/settings/education/structure', const <String, dynamic>{});
+    if (d is Map<String, dynamic> && d['levels'] is List) {
+      return (d['levels'] as List).whereType<Map<String, dynamic>>().toList();
+    }
+    return const <Map<String, dynamic>>[];
+  }
+
   /// Corps enseignant brut (GET /teachers).
   Future<List<PedaTeacher>> teachersRaw() async {
     final List<Map<String, dynamic>> rows =

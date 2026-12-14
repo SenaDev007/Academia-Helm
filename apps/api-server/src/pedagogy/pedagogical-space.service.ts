@@ -167,11 +167,22 @@ export class PedagogicalSpaceService {
    * Utilisé quand resolveTeacherId ne trouve pas de Teacher lié au User.
    */
   // ⭐ Rôles qui ont accès global à TOUTES les classes (pour test/validation)
-  //    Restreint aux rôles plateforme + promoteur uniquement.
+  //    ⭐ 2026-12-14 — PARITÉ WEB : aligné EXACTEMENT sur le set
+  //    GLOBAL_ACCESS_ROLES du front web (PedagogicalSpaceWorkspace.tsx
+  //    :160-169 = PROMOTER, PROMOTEUR, PLATFORM_OWNER, PLATFORM_SUPER_ADMIN,
+  //    PLATFORM_ADMIN, SUPER_ADMIN, SCHOOL_OWNER). Avant : PROMOTEUR (graphie
+  //    FR) et SCHOOL_OWNER manquaient côté API → le web affichait « tous les
+  //    onglets » au promoteur mais /pedagogy-space/* (my-classes,
+  //    resolveTeacherFilter) renvoyait [] (mode 'none') → Espace Pédagogique
+  //    vide côté mobile pour un promoteur à rôle FR. Le promoteur voit TOUTES
+  //    les classes de la maternelle au secondaire, comme sur le web.
+  //    Restreint aux rôles plateforme + promoteur/SCHOOL_OWNER.
   //    Les DIRECTEUR_* / CENSEUR / SURVEILLANT doivent avoir un profil Teacher
   //    ou des accréditations pour accéder à l'Espace Pédagogique.
   private static readonly GLOBAL_ACCESS_ROLES = new Set([
     'PROMOTER',
+    'PROMOTEUR',
+    'SCHOOL_OWNER',
     'PLATFORM_OWNER',
     'PLATFORM_SUPER_ADMIN',
     'PLATFORM_ADMIN',

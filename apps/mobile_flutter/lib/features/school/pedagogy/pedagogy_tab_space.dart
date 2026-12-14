@@ -144,15 +144,32 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
       setState(() {
         _profile = mine; // peut rester null en accès global (parité web)
         _classes = classes;
-        // Détection secondaire-only (parité du web) : niveau de l'enseignant.
-        // En accès global : le web voit TOUS les onglets → pas de condition.
+        // ⭐ 2026-12-14 — Détection secondaire-only (parité web
+        //    PedagogicalSpaceWorkspace :146-187) en 3 paliers :
+        //    1. accès global (promoteur/plateforme/SCHOOL_OWNER) → TOUS les
+        //       onglets, aucune condition ;
+        //    2. enseignant AVEC profil → niveau du profil (approximation du
+        //       sélecteur de niveau du header web, inchangé) ;
+        //    3. SANS profil Teacher (directeur mat/pri, directeur secondaire,
+        //       piste anglophone…) → périmètre serveur UserScope, miroir du
+        //       fallback web (:176-187 : accreditations / scope bootstrap) —
+        //       si TOUS les niveaux du périmètre sont SECOND/COLLEGE/LYCEE →
+        //       onglets mat/pri masqués + Cahier de Texte affiché ; un
+        //       directeur MATERNELLE+PRIMAIRE n'est PAS secondaire. Avant :
+        //       un directeur sans profil voyait les onglets mat/pri mais
+        //       JAMAIS le Cahier de Texte — inverse du web pour un directeur
+        //       du secondaire.
         final String code =
             '${mine?.schoolLevelCode ?? ''} ${mine?.schoolLevelName ?? ''}'.toUpperCase();
-        _secondaryOnly = !_globalAccess &&
-            mine != null &&
-            code.isNotEmpty &&
-            !code.contains('MATERN') &&
-            !code.contains('PRIMA');
+        _secondaryOnly = false;
+        if (!_globalAccess) {
+          if (mine != null && code.trim().isNotEmpty) {
+            _secondaryOnly =
+                !code.contains('MATERN') && !code.contains('PRIMA');
+          } else {
+            _secondaryOnly = pedaSecondaryOnly(ref);
+          }
+        }
         if (!_tabs.any(((String, String) t) => t.$1 == _subTab)) {
           _subTab = 'classes';
         }

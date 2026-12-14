@@ -79,12 +79,19 @@ class PedaTimetable {
   final int entriesCount;
   final String status;
 
+  /// ⭐ 2026-12-14 — FK vers school_levels (Timetable.schoolLevelId) — miroir
+  ///    web TimetablesWorkspace `timetables.filter(t => t.schoolLevelId ===
+  ///    currentLevelUuid)` : filtrage EXACT des EDT du niveau sélectionné
+  ///    (avant : heuristique par nom de classe, source de mélanges inter-niveaux).
+  final String? schoolLevelId;
+
   const PedaTimetable({
     required this.id,
     this.label,
     this.className,
     required this.entriesCount,
     required this.status,
+    this.schoolLevelId,
   });
 
   factory PedaTimetable.fromJson(Map<String, dynamic> json) {
@@ -98,6 +105,7 @@ class PedaTimetable {
       className: _s(cls['name'] ?? json['className'] ?? level['name']),
       entriesCount: _i(json['entriesCount'] ?? json['_count']?['entries'] ?? json['_count']?['timeSlots']),
       status: _s(json['status']) ?? 'DRAFT',
+      schoolLevelId: _s(json['schoolLevelId'] ?? level['id']),
     );
   }
 }
@@ -161,6 +169,14 @@ class PedaClassroom {
   final String? seriesName;
   final int studentsCount;
 
+  /// ⭐ 2026-12-14 — professeur titulaire de la CLASSE OFFICIELLE
+  ///    (findAllClasses inclut la relation `mainTeacher {id, firstName,
+  ///    lastName}`) — miroir web AssignmentsWorkspace
+  ///    `selectedOfficialClass?.mainTeacher` : REPLI quand la section
+  ///    physique n'a pas de désignation propre (LOT 217).
+  final String? mainTeacherId;
+  final String? mainTeacherName;
+
   const PedaClassroom({
     required this.id,
     this.name,
@@ -168,6 +184,8 @@ class PedaClassroom {
     this.levelId,
     this.seriesName,
     required this.studentsCount,
+    this.mainTeacherId,
+    this.mainTeacherName,
   });
 
   factory PedaClassroom.fromJson(Map<String, dynamic> json) {
@@ -186,6 +204,8 @@ class PedaClassroom {
                 : const <String, dynamic>{});
     final Map<String, dynamic> serie =
         json['series'] is Map<String, dynamic> ? json['series'] as Map<String, dynamic> : const {};
+    final Map<String, dynamic> mt =
+        json['mainTeacher'] is Map<String, dynamic> ? json['mainTeacher'] as Map<String, dynamic> : const {};
     return PedaClassroom(
       id: _s(json['id']) ?? '',
       name: _s(json['name'] ?? json['label']),
@@ -193,6 +213,10 @@ class PedaClassroom {
       levelId: _s(level['id'] ?? json['levelId'] ?? json['schoolLevelId']),
       seriesName: _s(serie['name'] ?? json['seriesName']),
       studentsCount: _i(json['studentsCount'] ?? json['_count']?['students'] ?? json['_count']?['enrollments']),
+      mainTeacherId: _s(mt['id'] ?? json['mainTeacherId']),
+      mainTeacherName: _s(mt['lastName'] != null
+          ? '${mt['lastName']} ${mt['firstName'] ?? ''}'.trim()
+          : json['mainTeacherName']),
     );
   }
 }

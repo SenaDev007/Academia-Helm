@@ -42,6 +42,12 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
   List<PedaTimetable> _timetables = const <PedaTimetable>[];
   String? _levelId;
 
+  // ⭐ 2026-12-14 — PARITÉ WEB (TimetablesWorkspace, double UUID) : le web
+  //    maintient configLevelId (education_structure) pour /timetable-engine/
+  //    config et localLevelId (school_levels) pour les EDT. Le mobile n'avait
+  //    que l'UUID school_levels → config « Niveau scolaire introuvable ».
+  Map<String, String> _eduIdByNorm = const <String, String>{};
+
   // Configuration
   List<int> _schoolDays = const <int>[1, 2, 3, 4, 5];
   List<PedaTimeBlock> _blocks = <PedaTimeBlock>[];
@@ -76,6 +82,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
         _repo!.classes(yearId),
         _repo!.subjects(yearId),
         _repo!.timetables(yearId),
+        api.educationStructureLevels(), // ⭐ 2026-12-14 — UUID education_structure pour la config
       ]);
       if (!mounted) return;
       setState(() {
@@ -86,6 +93,25 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
         _loading = false;
         _levelId ??= _levels.isNotEmpty ? _levels.first.id : null;
       });
+      // ⭐ 2026-12-14 — map nom normalisé → UUID education_structure (miroir
+      //    du BFF web /api/school-levels : {id: education, schoolLevelId:
+      //    school_levels}). Les miroirs EN (NURSERY/PRIMARY) partagent le UUID
+      //    de leur niveau FR — comme EN_MIRROR_TO_FR côté web.
+      final List<Map<String, dynamic>> eduLevels = rest[4] as List<Map<String, dynamic>>;
+      final Map<String, String> eduMap = <String, String>{};
+      const Map<String, String> enMirrorFr = <String, String>{
+        'NURSERY': 'MATERNELLE',
+        'PRIMARY': 'PRIMAIRE',
+        'SECONDARY': 'SECONDAIRE',
+      };
+      for (final Map<String, dynamic> l in eduLevels) {
+        final String? id = pedaStr(l['id']);
+        String name = (pedaStr(l['name']) ?? '').trim().toUpperCase();
+        if (id == null || id.isEmpty || name.isEmpty) continue;
+        name = enMirrorFr[name] ?? name;
+        eduMap.putIfAbsent(name.toLowerCase(), () => id);
+      }
+      _eduIdByNorm = eduMap;
       if (_levelId != null) await _loadConfig();
     } catch (_) {
       if (mounted) setState(() => _loading = false);
@@ -94,9 +120,12 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
 
   Future<void> _loadConfig() async {
     final String? yearId = pedaAcademicYearId(ref);
-    if (_levelId == null || yearId == null) return;
+    // ⭐ 2026-12-14 — config = UUID education_structure (validation backend
+    //    « schoolLevelId dans education_levels (pas school_levels !) »).
+    final String? cfgLevelId = _configLevelId ?? _levelId;
+    if (cfgLevelId == null || yearId == null) return;
     final Map<String, dynamic>? cfg =
-        await _api!.timetableConfig(_levelId!, yearId);
+        await _api!.timetableConfig(cfgLevelId, yearId);
     if (!mounted) return;
     if (cfg != null) {
       final PedaTimeConfig c = PedaTimeConfig.fromJson(cfg);
@@ -107,17 +136,87 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
     }
   }
 
-  /// EDT de ce niveau (classe → schoolLevelId).
-  List<PedaTimetable> get _levelTimetables {
-    return _timetables.where((PedaTimetable t) {
-      final PedaClassroom? c =
-          _classes.where((PedaClassroom x) => x.name == t.className).firstOrNull;
-      return c == null || c.levelId == _levelId || c.levelId == null;
-    }).toList();
+  // ═════════════════════════════════════════════════════════════════════════
+  // ⭐ 2026-12-14 — Helpers de parité web (TimetablesWorkspace ~2066-2086) :
+  //    alias de noms de niveau (FR + miroirs EN) pour matcher les classes de
+  //    pedagogy_academic_classes (level.name) au niveau sélectionné. Avant :
+  //    comparaison levelId (UUID pedagogy_academic_levels côté classes) ==
+  //    _levelId (UUID school_levels côté /school-levels) → JAMAIS égales →
+  //    « la sélection de classes ne marche pas » (chips jamais affichées,
+  //    assistant Nouvelle EDT sans classes).
+  // ═════════════════════════════════════════════════════════════════════════
+  static String _normLevel(String? s) => (s ?? '').trim().toLowerCase();
+
+  static const Map<String, List<String>> _kLevelAliases = <String, List<String>>{
+    'maternelle': <String>['maternelle', 'nursery'],
+    'primaire': <String>['primaire', 'primary'],
+    'secondaire': <String>['secondaire', 'secondary'],
+  };
+
+  List<String> _aliasesForLevel(PedaSchoolLevel? l) {
+    final String key = _normLevel(l?.label ?? l?.name ?? l?.code);
+    return _kLevelAliases[key] ?? <String>[if (key.isNotEmpty) key];
   }
 
-  List<PedaClassroom> get _levelClasses =>
-      _classes.where((PedaClassroom c) => c.levelId == _levelId).toList();
+  PedaSchoolLevel? get _selectedLevel => _levels
+      .where((PedaSchoolLevel l) => l.id == _levelId)
+      .firstOrNull;
+
+  /// UUID education_structure d'un niveau school_levels donné ( duplication).
+  String? _configLevelIdFor(String schoolLevelId) {
+    final PedaSchoolLevel? l = _levels
+        .where((PedaSchoolLevel x) => x.id == schoolLevelId)
+        .firstOrNull;
+    final String? edu =
+        _eduIdByNorm[_normLevel(l?.label ?? l?.name ?? l?.code)];
+    return (edu != null && edu.isNotEmpty) ? edu : schoolLevelId;
+  }
+
+  /// UUID education_structure du niveau sélectionné (pour /timetable-engine/
+  /// config) — repli : UUID school_levels (comportement antérieur).
+  String? get _configLevelId {
+    final PedaSchoolLevel? l = _selectedLevel;
+    final String? edu = _eduIdByNorm[_normLevel(l?.label ?? l?.name ?? l?.code)];
+    return (edu != null && edu.isNotEmpty) ? edu : _levelId;
+  }
+
+  // ── EDT de ce niveau (parité web : t.schoolLevelId === currentLevelUuid) ──
+  List<PedaTimetable> get _levelTimetables {
+    if (_levelId == null) return _timetables;
+    final List<PedaTimetable> exact = _timetables
+        .where((PedaTimetable t) => t.schoolLevelId == _levelId)
+        .toList();
+    // Repli legacy : EDT sans schoolLevelId exploitable → tous visibles
+    // (comportement antérieur, évite un vide total sur d'anciennes données).
+    final bool anyLevelId =
+        _timetables.any((PedaTimetable t) => (t.schoolLevelId ?? '').isNotEmpty);
+    return (exact.isNotEmpty || anyLevelId) ? exact : _timetables;
+  }
+
+  // ── Classes de ce niveau (parité web : alias de NOMS de niveau) ──
+  List<PedaClassroom> get _levelClasses {
+    final List<String> aliases = _aliasesForLevel(_selectedLevel);
+    return _classes
+        .where((PedaClassroom c) => aliases.contains(_normLevel(c.levelName)))
+        .toList();
+  }
+
+  /// ⭐ 2026-12-14 — map classId → EDT dédié « EDT {classe} {année} » (miroir
+  ///    web classTimetableMap, ~1347-1354) : routage de chaque séance vers
+  ///    l'EDT de SA classe lors de l'édition multi-classes.
+  Map<String, String> _classTimetableMap() {
+    final String yearLabel =
+        ref.read(authControllerProvider).tenant?.academicYearName ?? '';
+    final Map<String, String> map = <String, String>{};
+    for (final PedaClassroom c in _classes) {
+      final String expected = 'EDT ${c.name ?? ''} $yearLabel'.trim();
+      final PedaTimetable? tt = _timetables
+          .where((PedaTimetable t) => (t.label ?? '').trim() == expected)
+          .firstOrNull;
+      if (tt != null) map[c.id] = tt.id;
+    }
+    return map;
+  }
 
   // ═════════════════════════════════════════════════════════════════════════
   // BUILD
@@ -448,7 +547,8 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
       await _api!.saveTimetableConfig(<String, dynamic>{
         'schoolDays': _schoolDays,
         'timeBlocks': _blocks.map((PedaTimeBlock b) => b.toJson()).toList(),
-        'schoolLevelId': _levelId,
+        // ⭐ 2026-12-14 — UUID education_structure (miroir web ConfigTab).
+        'schoolLevelId': _configLevelId ?? _levelId,
         'academicYearId': yearId,
       });
       if (mounted) pedaToast(context, 'Configuration enregistrée');
@@ -508,8 +608,12 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                     setState(() => _busy = true);
                     try {
                       await _api!.duplicateTimetableConfig(<String, dynamic>{
-                        'sourceSchoolLevelId': _levelId,
-                        'targetSchoolLevelIds': targets.toList(),
+                        // ⭐ 2026-12-14 — UUID education_structure (miroir web).
+                        'sourceSchoolLevelId': _configLevelId ?? _levelId,
+                        // Cibles : mêmes alias normalisés côté education_structure.
+                        'targetSchoolLevelIds': targets
+                            .map((String id) => _configLevelIdFor(id) ?? id)
+                            .toList(),
                         'academicYearId': yearId,
                       });
                       if (mounted) pedaToast(context, 'Duplication terminée');
@@ -727,22 +831,53 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
       _activeEdtId = t.id;
       _cellForm = null;
     });
-    // Pré-sélection des classes de l'EDT
+    // ⭐ 2026-12-14 — PARITÉ WEB (~1369-1389) : classe pré-sélectionnée depuis
+    //    le nommage « EDT {classe} {année} » ; si l'EDT est un ancien EDT de
+    //    groupe, les classes sont déduites de ses entries (entryClassIds).
     _selectedClasses.clear();
-    final PedaClassroom? c =
-        _classes.where((PedaClassroom x) => x.name == t.className).firstOrNull;
-    if (c != null) _selectedClasses.add(c.id);
-    await _refreshEntries();
+    final String yearLabel =
+        ref.read(authControllerProvider).tenant?.academicYearName ?? '';
+    final String label = (t.label ?? '').trim();
+    final PedaClassroom? byName = _classes
+        .where((PedaClassroom c) =>
+            label == 'EDT ${c.name ?? ''} $yearLabel'.trim())
+        .firstOrNull;
+    if (byName != null) {
+      _selectedClasses.add(byName.id);
+      await _refreshEntries();
+    } else {
+      await _refreshEntries();
+      _selectedClasses.addAll(_entriesByClass.keys.where((String id) =>
+          id != 'all' && _classes.any((PedaClassroom c) => c.id == id)));
+    }
+    if (mounted) setState(() {});
   }
 
   Future<void> _refreshEntries() async {
-    if (_activeEdtId == null) return;
-    final Map<String, dynamic>? detail =
-        await _api!.timetableDetail(_activeEdtId!);
+    // ⭐ 2026-12-14 — PARITÉ WEB loadEntries (~1391-1416) : on fusionne les
+    //    entries de TOUS les EDT du niveau courant (un EDT par classe +
+    //    éventuels anciens EDT de groupe) + l'EDT actif — la grille filtre
+    //    ensuite par classes sélectionnées. Avant : SEUL l'EDT actif était
+    //    chargé → en édition multi-classes les séances des autres classes
+    //    (dans leurs EDT dédiés) n'apparaissaient pas.
+    final List<String> targetIds = <String>{
+      for (final PedaTimetable t in _levelTimetables) t.id,
+      if (_activeEdtId != null) _activeEdtId!,
+    }.toList();
+    if (targetIds.isEmpty) {
+      setState(() => _entriesByClass.clear());
+      return;
+    }
+    final List<Map<String, dynamic>?> details = await Future.wait(
+      <Future<Map<String, dynamic>?>>[
+        for (final String id in targetIds) _api!.timetableDetail(id),
+      ],
+    );
     if (!mounted) return;
     final Map<String, List<PedaTimetableEntry>> byClass =
         <String, List<PedaTimetableEntry>>{};
-    if (detail != null && detail['entries'] is List) {
+    for (final Map<String, dynamic>? detail in details) {
+      if (detail == null || detail['entries'] is! List) continue;
       for (final Map<String, dynamic> e
           in (detail['entries'] as List).whereType<Map<String, dynamic>>()) {
         final PedaTimetableEntry entry = PedaTimetableEntry.fromJson(e);
@@ -1287,16 +1422,29 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                   style: const TextStyle(
                       fontSize: 11, fontStyle: FontStyle.italic, color: HelmPalette.graphite500))
             else
-              PedaChipMulti(
-                options: _classes
-                    .where((PedaClassroom c) => c.levelId == wizLevel)
-                    .map((PedaClassroom c) => (c.id, c.name ?? 'Classe') as (String, String))
-                    .toList(),
-                selected: picked,
-                onToggle: (String id) => setModal(() {
-                  picked.contains(id) ? picked.remove(id) : picked.add(id);
-                }),
-              ),
+              Builder(builder: (BuildContext _) {
+                // ⭐ 2026-12-14 — classes du niveau par ALIAS DE NOMS (parité
+                //    web NewEdtWizard WIZARD_ALIASES ~2712-2724) — l'ancien
+                //    filtre c.levelId == wizLevel comparait deux espaces
+                //    d'UUID incompatibles → aucune classe proposée.
+                final PedaSchoolLevel? wizLv = _levels
+                    .where((PedaSchoolLevel l) => l.id == wizLevel)
+                    .firstOrNull;
+                final List<String> aliases = _aliasesForLevel(wizLv);
+                final List<PedaClassroom> wizClasses = _classes
+                    .where((PedaClassroom c) =>
+                        aliases.contains(_normLevel(c.levelName)))
+                    .toList();
+                return PedaChipMulti(
+                  options: wizClasses
+                      .map((PedaClassroom c) => (c.id, c.name ?? 'Classe') as (String, String))
+                      .toList(),
+                  selected: picked,
+                  onToggle: (String id) => setModal(() {
+                    picked.contains(id) ? picked.remove(id) : picked.add(id);
+                  }),
+                );
+              }),
             if (picked.isNotEmpty) ...<Widget>[
               const SizedBox(height: 8),
               PedaBanner(
@@ -1343,9 +1491,12 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
         final PedaClassroom? c =
             _classes.where((PedaClassroom x) => x.id == classId).firstOrNull;
         if (c == null) continue;
-        // Réutilise l'EDT existant de même nom (pas de doublon), sinon POST.
+        // ⭐ 2026-12-14 — réutilisation par NOM EXACT « EDT {classe} {année} »
+        //    (parité web handleNewTimetable ~2840-2870) — l'ancien test
+        //    t.className == c.name ne matchait jamais les EDT de l'assistant.
+        final String expectedName = 'EDT ${c.name ?? ''} $yearLabel'.trim();
         final PedaTimetable? existing = _timetables
-            .where((PedaTimetable t) => t.className == c.name)
+            .where((PedaTimetable t) => (t.label ?? '').trim() == expectedName)
             .firstOrNull;
         if (existing != null) {
           _activeEdtId = existing.id;
@@ -1502,18 +1653,23 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
         '${(endMin ~/ 60).toString().padLeft(2, '0')}:${(endMin % 60).toString().padLeft(2, '0')}';
     setState(() => _busy = true);
     try {
+      // ⭐ 2026-12-14 — PARITÉ WEB (~1757-1761) : ROUTAGE PAR CLASSE — chaque
+      //    classe a SON EDT dédié (« EDT {classe} {année} », map de
+      //    classTimetableMap) ; repli : l'EDT actif (anciens EDT de groupe).
+      final Map<String, String> ttByClass = _classTimetableMap();
       final List<String> classIds =
           _selectedClasses.isEmpty ? <String>[''] : _selectedClasses.toList();
       for (final String classId in classIds) {
+        final String ttId = ttByClass[classId] ?? _activeEdtId!;
         if (existing == null) {
-          await _api!.createTimetableEntry(_activeEdtId!, <String, dynamic>{
+          await _api!.createTimetableEntry(ttId, <String, dynamic>{
             'classId': classId,
             'subjectId': subjId,
             'dayOfWeek': day,
             'startTime': startTime,
             'endTime': endTime,
             'duration': duration,
-            'timetableId': _activeEdtId,
+            'timetableId': ttId,
             'academicYearId': yearId,
             'schoolLevelId': _levelId,
             if (step.isNotEmpty) 'step': step,

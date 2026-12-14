@@ -42,6 +42,11 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
   List<PedaMultigrade> _multigrades = const <PedaMultigrade>[];
   List<PedaLinkFull> _links = const <PedaLinkFull>[];
   List<PedaTeachAssign> _assignments = const <PedaTeachAssign>[];
+  // ⭐ 2026-12-14 — classes officielles (GET /pedagogy/academic-structure/
+  //    classes, inclut mainTeacher) — miroir web AssignmentsWorkspace qui
+  //    charge classes + sections et affiche
+  //    `selectedPhysicalClass?.mainTeacher || selectedOfficialClass?.mainTeacher`.
+  List<PedaClassroom> _classes = const <PedaClassroom>[];
   PedaSection? _selected;
 
   @override
@@ -67,6 +72,7 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
         api.multigrade(yearId),
         api.classSubjectsFull(yearId),
         api.teacherClassAssignments(yearId),
+        _repo!.classes(yearId), // ⭐ 2026-12-14 — titulaire classe officielle (repli LOT 217)
       ]);
       if (!mounted) return;
       setState(() {
@@ -77,6 +83,7 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
             .toList();
         _links = rest[3] as List<PedaLinkFull>;
         _assignments = rest[4] as List<PedaTeachAssign>;
+        _classes = rest[5] as List<PedaClassroom>;
         _loading = false;
         _selected ??= _sections.isNotEmpty ? _sections.first : null;
         if (_selected != null) _loadSectionLinks(_selected!);
@@ -242,15 +249,15 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
       // ── Classe officielle ──
       pedaCellText(s.officialClassName ?? '—',
           bold: false, color: HelmPalette.graphite700),
-      // ── Titulaire ──
+      // ── Titulaire (effectif : section ?? classe officielle, LOT 217) ──
       Text(
-        tit?.teacherName ?? (s.mainTeacherName ?? 'Non désigné'),
+        tit?.teacherName ?? (_effectiveMainTeacherName(s) ?? 'Non désigné'),
         overflow: TextOverflow.ellipsis,
         maxLines: 2,
         style: TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.w700,
-          color: (tit?.teacherName ?? s.mainTeacherName) != null
+          color: (tit?.teacherName ?? _effectiveMainTeacherName(s)) != null
               ? const Color(0xFF166534)
               : HelmPalette.graphite500,
         ),
@@ -327,7 +334,37 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
   }
 
   bool _isHomeroomSection(PedaSection s) =>
-      PedagogyApi2.isMatPriLevel(s.schoolLevelCode, s.officialClassName);
+      // ⭐ 2026-12-14 — schoolLevelCode (school_levels, racine de la réponse
+      //    sections) PUIS levelName (officialClass.level.name) — miroir web
+      //    isHomeroomLevel(selectedOfficialClass?.level?.name). Le nom de la
+      //    classe officielle reste le dernier repli.
+      PedagogyApi2.isMatPriLevel(
+          s.schoolLevelCode ?? s.levelName, s.levelName ?? s.officialClassName);
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // ⭐ 2026-12-14 — PARITÉ WEB LOT 217 : le professeur principal / titulaire
+  //    EFFECTIF d'une section = section.mainTeacher (override par section)
+  //    ?? classe officielle.mainTeacher (désignation héritée). Avant : le
+  //    mobile ne lisait QUE section.mainTeacher → les désignations faites au
+  //    niveau de la classe officielle (Paramètres / anciennes versions) ne
+  //    s'affichaient pas → « Non désigné » + bouton « Désigner » alors que
+  //    le web affichait bien l'enseignant désigné.
+  // ═════════════════════════════════════════════════════════════════════════
+  PedaClassroom? _officialClassOf(PedaSection s) => _classes
+      .where((PedaClassroom c) => c.id == s.officialClassId)
+      .firstOrNull;
+
+  String? _effectiveMainTeacherName(PedaSection s) {
+    final String? own = s.mainTeacherName;
+    if (own != null && own.isNotEmpty) return own;
+    return _officialClassOf(s)?.mainTeacherName;
+  }
+
+  String? _effectiveMainTeacherId(PedaSection s) {
+    final String? own = s.mainTeacherId;
+    if (own != null && own.isNotEmpty) return own;
+    return _officialClassOf(s)?.mainTeacherId;
+  }
 
   // ═════════════════════════════════════════════════════════════════════════
   // Panneau de détail (mode titulaire / spécialiste)
@@ -494,7 +531,9 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
 
   Widget _titulaireCard(BuildContext context, PedaSection s) {
     final PedaTeachAssign? tit = _titulaireOf(s);
-    final String? titulaireName = tit?.teacherName;
+    // ⭐ 2026-12-14 — repli héritage classe officielle (parité web LOT 217).
+    final String? titulaireName =
+        tit?.teacherName ?? _effectiveMainTeacherName(s);
     final int regularCount =
         _sectionLinks.where((PedaLinkFull l) => !_isItinerant(l.subjectName)).length;
     return Container(
@@ -668,6 +707,10 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
 
   /// Carte Professeur Principal (mode spécialiste).
   Widget _profPrincipalCard(BuildContext context, PedaSection s) {
+    // ⭐ 2026-12-14 — nom EFFECTIF : section.mainTeacher ?? classe officielle
+    //    .mainTeacher (miroir web `selectedPhysicalClass?.mainTeacher ||
+    //    selectedOfficialClass?.mainTeacher || null`, AssignmentsWorkspace).
+    final String? mainName = _effectiveMainTeacherName(s);
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -698,21 +741,21 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
             children: <Widget>[
               Expanded(
                 child: Text(
-                  s.mainTeacherName ?? 'Non désigné',
+                  mainName ?? 'Non désigné',
                   style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
-                      color: s.mainTeacherName != null
+                      color: mainName != null
                           ? const Color(0xFF166534)
                           : HelmPalette.graphite500),
                 ),
               ),
               PedaButton(
-                label: s.mainTeacherName != null ? 'Remplacer' : 'Désigner',
+                label: mainName != null ? 'Remplacer' : 'Désigner',
                 small: true,
                 onPressed: () => _assignProfPrincipal(context, s),
               ),
-              if (s.mainTeacherName != null) ...<Widget>[
+              if (mainName != null) ...<Widget>[
                 const SizedBox(width: 6),
                 PedaButton(
                   label: 'Retirer',
@@ -1175,7 +1218,9 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
     final List<PedaTeacher> secondary = _teachers.where((PedaTeacher t) {
       return !PedagogyApi2.isMatPriLevel(t.schoolLevelCode, t.schoolLevelName);
     }).toList();
-    String? teacherId = s.mainTeacherId;
+    // ⭐ 2026-12-14 — présélection sur la désignation EFFECTIVE (section ??
+    //    classe officielle) pour que « Remplacer » parte du bon enseignant.
+    String? teacherId = _effectiveMainTeacherId(s) ?? s.mainTeacherId;
     await pedaSheet<void>(
       context,
       title: 'Professeur Principal — ${s.officialClassName}',

@@ -18,7 +18,10 @@ class PedaSchoolLevel {
       PedaSchoolLevel(
         id: pedaStr(json['id']) ?? '',
         name: pedaStr(json['name'] ?? json['label']),
-        code: pedaStr(json['code'] ?? json['key']),
+        // ⭐ 2026-12-14 — l'API REST /school-levels (TypeORM) sérialise la
+        //    colonne `code` sous la clé `type` (enum SchoolLevelType :
+        //    MATERNELLE/PRIMAIRE/SECONDAIRE) → code toujours null avant.
+        code: pedaStr(json['code'] ?? json['key'] ?? json['type']),
         label: pedaStr(json['label'] ?? json['name']),
       );
 
@@ -314,6 +317,13 @@ class PedaSection {
   final int capacity;
   final String? schoolLevelCode;
 
+  /// ⭐ 2026-12-14 — nom du niveau pédagogique (officialClass.level.name,
+  ///    ex. « Maternelle » / « Primaire » / « Secondaire ») — miroir web
+  ///    AssignmentsWorkspace `selectedOfficialClass?.level?.name` : sert à
+  ///    déterminer le mode Titulaire vs Spécialiste SANS dépendre du nom de
+  ///    la classe officielle.
+  final String? levelName;
+
   const PedaSection({
     required this.id,
     this.name,
@@ -323,6 +333,7 @@ class PedaSection {
     this.mainTeacherName,
     this.capacity = 0,
     this.schoolLevelCode,
+    this.levelName,
   });
 
   factory PedaSection.fromJson(Map<String, dynamic> json) {
@@ -330,8 +341,17 @@ class PedaSection {
         json['officialClass'] is Map<String, dynamic> ? json['officialClass'] as Map<String, dynamic> : const {};
     final Map<String, dynamic> mt =
         json['mainTeacher'] is Map<String, dynamic> ? json['mainTeacher'] as Map<String, dynamic> : const {};
+    // ⭐ 2026-12-14 — CORRECTION (bug « Désigner un professeur principal »
+    //    affiché alors que la désignation existe) : le service
+    //    findAllClassSections inclut `schoolLevel: {id, code, name}` AU NIVEAU
+    //    RACINE de la section (table school_levels via Class.schoolLevelId) et
+    //    `officialClass.level` (pedagogy_academic_levels). Le mobile lisait
+    //    `officialClass.schoolLevel` — clé INEXISTANTE → schoolLevelCode
+    //    TOUJOURS null → détection mat/pri uniquement par le nom de classe.
     final Map<String, dynamic> lv =
-        oc['schoolLevel'] is Map<String, dynamic> ? oc['schoolLevel'] as Map<String, dynamic> : const {};
+        json['schoolLevel'] is Map<String, dynamic> ? json['schoolLevel'] as Map<String, dynamic> : const {};
+    final Map<String, dynamic> lvl =
+        oc['level'] is Map<String, dynamic> ? oc['level'] as Map<String, dynamic> : const {};
     return PedaSection(
       id: pedaStr(json['id']) ?? '',
       name: pedaStr(json['name']),
@@ -342,7 +362,10 @@ class PedaSection {
           ? '${mt['lastName']} ${mt['firstName'] ?? ''}'.trim()
           : json['mainTeacherName']),
       capacity: pedaInt(json['capacity']),
-      schoolLevelCode: pedaStr(lv['code'] ?? oc['schoolLevelCode']),
+      // schoolLevel.code (school_levels) PUIS officialClass.level.name
+      // (pedagogy_academic_levels) PUIS fallback legacy.
+      schoolLevelCode: pedaStr(lv['code'] ?? json['schoolLevelCode'] ?? lvl['name'] ?? oc['schoolLevelCode']),
+      levelName: pedaStr(lvl['name'] ?? json['levelName']),
     );
   }
 }

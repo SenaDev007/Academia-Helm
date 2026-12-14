@@ -90,11 +90,23 @@ if (Test-Path $mainCpp) {
 $runnerRc = Join-Path $root 'windows\runner\Runner.rc'
 if (Test-Path $runnerRc) {
     $rcContent = Get-Content $runnerRc -Raw
-    $rcContent = $rcContent -replace 'VALUE "CompanyName", "[^"]*"', 'VALUE "CompanyName", "Yehior Tech"'
+    $rcContent = $rcContent -replace 'VALUE "CompanyName", "[^"]*"', 'VALUE "CompanyName", "YEHI OR Tech"'
     $rcContent = $rcContent -replace 'VALUE "ProductName", "[^"]*"', 'VALUE "ProductName", "Academia Helm"'
     $rcContent = $rcContent -replace 'VALUE "FileDescription", "[^"]*"', 'VALUE "FileDescription", "Academia Helm - Plateforme de pilotage educatif"'
     Set-Content -Path $runnerRc -Value $rcContent -Encoding UTF8
-    Write-Host '▸ Métadonnées exe (ProductName/CompanyName/FileDescription) = Academia Helm / Yehior Tech'
+    Write-Host '▸ Métadonnées exe (ProductName/CompanyName/FileDescription) = Academia Helm / YEHI OR Tech'
+}
+
+# ── 2e. Lisez-moi de l'installateur : version affichée toujours à jour ─────
+#    LISEZMOI.rtf est un asset committé ; seul le numéro de version (entre
+#    accolades RTF {\b\cf2 X.Y.Z}) doit suivre pubspec.yaml — sinon la page
+#    « Lisez-moi » affiche une version périmée. Idempotent.
+$lisezmoi = Join-Path $root 'windows\installer\assets\LISEZMOI.rtf'
+if (Test-Path $lisezmoi) {
+    $lm = Get-Content $lisezmoi -Raw
+    $lm = $lm -replace '\{\\b\\cf2 [0-9]+\.[0-9]+\.[0-9]+\}', "{\b\cf2 $version}"
+    Set-Content -Path $lisezmoi -Value $lm -NoNewline -Encoding ASCII
+    Write-Host "▸ LISEZMOI.rtf : version affichée = $version"
 }
 
 # ── 3. Build Flutter Windows Release ───────────────────────────────────────
@@ -170,7 +182,7 @@ $url = "https://releases.academiahelm.com/desktop/nsis/x86_64/files/academia-hel
 $notes = ("Academia Helm Desktop $version — mise à jour automatique du canal " +
           "NSIS Windows x86_64. Espace de travail desktop (barre latérale " +
           "rétractable, raccourcis Ctrl+1..9), mode hors ligne et exports " +
-          "PDF/Excel inclus. Installeur officiel Yehior Tech.")
+          "PDF/Excel inclus. Installeur officiel YEHI OR Tech.")
 $latest = [ordered]@{
     version  = $version
     notes    = $notes

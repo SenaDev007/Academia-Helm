@@ -21,7 +21,7 @@
 #include "installer_version.iss"
 
 #define MyAppName "Academia Helm"
-#define MyAppPublisher "Yehior Tech"
+#define MyAppPublisher "YEHI OR Tech"
 #define MyAppURL "https://academiahelm.com"
 #define MyAppExeName "academia_helm.exe"
 

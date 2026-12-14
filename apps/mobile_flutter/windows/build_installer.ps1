@@ -51,6 +51,52 @@ Set-Content -Path (Join-Path $root 'windows\installer_version.iss') `
     -Value ($issVersion + "`r`n") -Encoding ASCII
 Write-Host "▸ windows\installer_version.iss → MyAppVersion `"$version`""
 
+# ── 2c. Bootstrap du runner Windows si les sources natives manquent ────────
+# Le dépôt ne contient pas windows\runner\ (sources C++ du runner Flutter) :
+# flutter create régénère la plateforme complète (idempotent — ne touche ni
+# lib\ ni pubspec.yaml) ; indispensable sur le runner CI comme en local.
+$runnerMain = Join-Path $root 'windows\runner\main.cpp'
+if (-not (Test-Path $runnerMain)) {
+    Push-Location $root
+    try {
+        Write-Host '▸ windows\runner absent → flutter create --platforms=windows .'
+        & flutter create --platforms=windows .
+        if ($LASTEXITCODE -ne 0) { throw 'flutter create --platforms=windows a échoué.' }
+    } finally { Pop-Location }
+}
+
+# ── 2d. Habillage officiel du runner (idempotent, rejoué à chaque build) ───
+#    • Icône exe        : logo officiel → resources\app_icon.ico (référence
+#                         Runner.rc du template — l'explorateur, la barre des
+#                         tâches et les raccourcis affichent le logo real).
+#    • Titre de fenêtre : « Academia Helm » (barre de titre Windows).
+#    • Métadonnées exe  : Produit / Éditeur / Description (Propriétés → Détails).
+$brandIcon = Join-Path $root 'assets\brand\app_icon.ico'
+$runnerIcon = Join-Path $root 'windows\runner\resources\app_icon.ico'
+if ((Test-Path $brandIcon) -and (Test-Path (Split-Path -Parent $runnerIcon))) {
+    Copy-Item $brandIcon $runnerIcon -Force
+    Write-Host '▸ Icône exe = logo officiel (assets\brand\app_icon.ico)'
+}
+
+$mainCpp = Join-Path $root 'windows\runner\main.cpp'
+if (Test-Path $mainCpp) {
+    $mainContent = Get-Content $mainCpp -Raw
+    $mainContent = $mainContent -replace 'window\.CreateAndShow\(\s*L"[^"]*"', 'window.CreateAndShow(L"Academia Helm"'
+    $mainContent = $mainContent -replace 'window\.Create\(\s*L"[^"]*"', 'window.Create(L"Academia Helm"'
+    Set-Content -Path $mainCpp -Value $mainContent -Encoding UTF8
+    Write-Host '▸ Titre de fenêtre runner = « Academia Helm »'
+}
+
+$runnerRc = Join-Path $root 'windows\runner\Runner.rc'
+if (Test-Path $runnerRc) {
+    $rcContent = Get-Content $runnerRc -Raw
+    $rcContent = $rcContent -replace 'VALUE "CompanyName", "[^"]*"', 'VALUE "CompanyName", "Yehior Tech"'
+    $rcContent = $rcContent -replace 'VALUE "ProductName", "[^"]*"', 'VALUE "ProductName", "Academia Helm"'
+    $rcContent = $rcContent -replace 'VALUE "FileDescription", "[^"]*"', 'VALUE "FileDescription", "Academia Helm - Plateforme de pilotage educatif"'
+    Set-Content -Path $runnerRc -Value $rcContent -Encoding UTF8
+    Write-Host '▸ Métadonnées exe (ProductName/CompanyName/FileDescription) = Academia Helm / Yehior Tech'
+}
+
 # ── 3. Build Flutter Windows Release ───────────────────────────────────────
 if (-not $NoBuild) {
     Push-Location $root

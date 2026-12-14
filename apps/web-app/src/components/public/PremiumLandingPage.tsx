@@ -97,6 +97,44 @@ const staggerContainer = {
 const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.yehiortech.academiahelm';
 const WINDOWS_EXE_URL = 'https://releases.academiahelm.com/desktop/nsis/x86_64/files/academia-helm_1.1.0_x64-setup.exe';
 const APK_URL = 'https://releases.academiahelm.com/mobile/files/academia-helm-1.0.0.apk';
+
+// ⭐ 2026-12-14 — URL du setup Windows résolue depuis le canal FLUTTER
+// (windows_update_service.dart consulte le même manifeste). Tant que le
+// canal n'a pas publié (manifeste absent / placeholder sans sha256 / URL
+// Tauri), on reste sur le repli NSIS 1.1.0 — le clic télécharge toujours un
+// fichier réel. Dès que build_installer.ps1 + publish_windows_installer.mjs
+// publient, le landing pointe automatiquement sur le setup Flutter récent.
+const FLUTTER_CANAL_MANIFEST_URL =
+  'https://releases.academiahelm.com/desktop/flutter/x86_64/latest.json';
+
+function useWindowsSetupUrl(): string {
+  const [url, setUrl] = useState(WINDOWS_EXE_URL);
+  useEffect(() => {
+    let cancelled = false;
+    fetch(FLUTTER_CANAL_MANIFEST_URL)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((m: unknown) => {
+        const manifest = m as { url?: string; sha256?: string } | null;
+        if (
+          !cancelled &&
+          manifest &&
+          typeof manifest.url === 'string' &&
+          manifest.url.startsWith('https://') &&
+          !!manifest.sha256 &&
+          manifest.url.includes('desktop/flutter')
+        ) {
+          setUrl(manifest.url);
+        }
+      })
+      .catch(() => {
+        /* canal absent ou 404 → repli NSIS inchangé */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return url;
+}
 const FEDERIS_URL = 'https://academiafederis.academiahelm.com';
 
 // Stats du hero (section zéro) — DYNAMIQUES : élèves impactés, écoles
@@ -1488,6 +1526,8 @@ export default function PremiumLandingPage({
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [isMobile, setIsMobile] = useState(false);
   const [activeTab, setActiveTab] = useState(0);
+  // ⭐ Setup Windows réel : canal Flutter (setup Inno Setup) sinon repli NSIS
+  const windowsSetupUrl = useWindowsSetupUrl();
 
   // ⚡ PERF onglets : précharger les VRAIES captures d'écran des modules dès
   // le montage — le clic sur un onglet affiche la capture instantanément.
@@ -2015,7 +2055,7 @@ export default function PremiumLandingPage({
                         platform={badge.platform}
                         topLabel={badge.topLabel}
                         mainLabel={badge.mainLabel}
-                        href={badge.href}
+                        href={badge.platform === 'windows' ? windowsSetupUrl : badge.href}
                         soon={badge.soon}
                       />
                     ))}
@@ -2465,7 +2505,7 @@ export default function PremiumLandingPage({
               <StoreBadge platform="app-store" topLabel="Télécharger sur" mainLabel="App Store" soon />
             </motion.span>
             <motion.span variants={fadeUp}>
-              <StoreBadge platform="windows" topLabel="Télécharger pour" mainLabel="Windows" href={WINDOWS_EXE_URL} />
+              <StoreBadge platform="windows" topLabel="Télécharger pour" mainLabel="Windows" href={windowsSetupUrl} />
             </motion.span>
             <motion.span variants={fadeUp}>
               <StoreBadge platform="macos" topLabel="Bientôt sur" mainLabel="macOS" soon />

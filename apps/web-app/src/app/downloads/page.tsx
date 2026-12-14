@@ -219,7 +219,7 @@ function useLatestRelease(): { release: Release; loading: boolean } {
         );
 
         // Construire les assets depuis les releases conservées
-        const assets: ReleaseAsset[] = newest.map((rel: any) => {
+        let assets: ReleaseAsset[] = newest.map((rel: any) => {
           const name = rel.filename as string;
           const platform = rel.platform as ReleaseAsset["platform"];
 
@@ -232,6 +232,36 @@ function useLatestRelease(): { release: Release; loading: boolean } {
             platform,
           };
         });
+
+        // ⭐ 2026-12-14 — Canal FLUTTER Windows : source d'autorité pour
+        //    l'entrée « windows ». Le setup réel du runner Flutter (Inno
+        //    Setup, publié par publish_windows_installer.mjs après chaque
+        //    build) remplace la ligne app_releases — le clic télécharge
+        //    toujours le fichier dont le sha256 est vérifiable par l'app.
+        //    Manifeste absent / placeholder sans sha256 / URL Tauri →
+        //    l'entrée API (ou le repli) est conservée tel quel.
+        try {
+          const canalRes = await fetch(
+            "https://releases.academiahelm.com/desktop/flutter/x86_64/latest.json",
+          );
+          if (canalRes.ok) {
+            const canal = await canalRes.json();
+            const canalUrl = String(canal?.url || "");
+            if (canal?.sha256 && canalUrl.startsWith("https://") && canalUrl.includes("desktop/flutter")) {
+              const canalAsset: ReleaseAsset = {
+                name: canalUrl.split("/").pop() || "academia-helm-setup.exe",
+                downloadUrl: canalUrl,
+                size: canal.sizeBytes
+                  ? `${Math.max(1, Math.round(Number(canal.sizeBytes) / 1024 / 1024))} MB`
+                  : "—",
+                platform: "windows",
+              };
+              assets = [canalAsset, ...assets.filter((a) => a.platform !== "windows")];
+            }
+          }
+        } catch {
+          // canal absent (jamais publié) → entrée API / repli inchangée
+        }
 
         // Métadonnées globales : la ligne de version la plus élevée
         const meta = newest.reduce((best: any, rel: any) =>

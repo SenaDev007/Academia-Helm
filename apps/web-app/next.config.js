@@ -350,10 +350,15 @@ const nextConfig = {
    *   (releases.academiahelm.com est un alias de domaine Vercel de ce web-app).
    *   La version demandée ({{current_version}}) n'existe pas statiquement → on
    *   réécrit vers le manifest public/desktop/{target}/{arch}/latest.json.
-   *   - Règles exactes msi/nsis en premier : la valeur de {{target}} pour une
-   *     coquille Windows est "msi" ou "nsis" selon le bundle installé.
-   *   - Repli générique ensuite : toute autre valeur (ex. triple Rust) est servie
-   *     par le manifest nsis (la saveur d'update recommandée par Tauri).
+   *   - Règles exactes msi/nsis/deb/targz : la valeur de {{target}} pour une
+   *     coquille Tauri Windows est "msi" ou "nsis" ; pour Linux "deb" ou "targz".
+   *   - ⭐ 2026-12-14 — CANAL FLUTTER PROTEGÉ : l'app Windows Flutter interroge
+   *     /desktop/flutter/x86_64/latest.json (windows_update_service.dart). Ce
+   *     canal ne doit JAMAIS retomber sur le manifest nsis (Tauri) : l'ancien
+   *     repli générique faisait télécharger la coquille Tauri 1.1.0 à l'app
+   *     Flutter comme « mise à jour ». Pas de repli pour flutter : fichier
+   *     présent → servi tel quel ; absent → 404 → l'app ignore silencieusement
+   *     (checkForUpdate attrape l'erreur).
    *   - La page /desktop (« Changer d'école ») et les fichiers publics existants
    *     (latest.json) sont servis par le filesystem AVANT ces rewrites afterFiles
    *     → jamais touchés.
@@ -369,9 +374,15 @@ const nextConfig = {
         destination: '/desktop/nsis/:arch/latest.json',
       },
       {
-        source: '/desktop/:target/:arch/:version',
-        destination: '/desktop/nsis/:arch/latest.json',
+        source: '/desktop/deb/:arch/:version',
+        destination: '/desktop/deb/:arch/latest.json',
       },
+      {
+        source: '/desktop/targz/:arch/:version',
+        destination: '/desktop/targz/:arch/latest.json',
+      },
+      // ⭐ 2026-12-14 — ancien repli générique /desktop/:target/:arch/:version
+      //    SUPPRIMÉ : il envoyait le canal flutter vers le manifest nsis.
     ];
 
     if (process.env.NODE_ENV !== 'development') return desktopUpdaterRewrites;

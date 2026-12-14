@@ -140,7 +140,15 @@ class WindowsUpdateController extends ChangeNotifier {
       final dynamic d = res.data;
       if (d is! Map<String, dynamic>) return;
       final WindowsUpdateManifest manifest = WindowsUpdateManifest.fromJson(d);
-      if (manifest.version.isEmpty || manifest.url.isEmpty) return;
+      // ⭐ 2026-12-14 — Garde-fou canal : un manifeste SANS sha256 n'est pas
+      //    un manifeste Flutter (format inconnu / placeholder / canal Tauri
+      //    renvoyé par erreur). On ignore silencieusement : ne JAMAIS proposer
+      //    une mise à jour dont l'intégrité ne peut pas être vérifiée.
+      if (manifest.version.isEmpty ||
+          manifest.url.isEmpty ||
+          manifest.sha256.isEmpty) {
+        return;
+      }
 
       final PackageInfo info = await PackageInfo.fromPlatform();
       final int cmp = _compareVersions(info.version, manifest.version);
@@ -219,10 +227,13 @@ class WindowsUpdateController extends ChangeNotifier {
         },
       );
       // Vérification SHA-256 du manifeste (intégrité du canal).
+      // ⭐ 2026-12-14 — stricte : sha256 absent = téléchargement rejeté
+      //    (double sécurité avec le garde-fou du check, au cas où un
+      //    manifeste incomplet serait arrivé jusqu'ici).
       final List<int> bytes = await File(savePath).readAsBytes();
       final String digest =
           crypto.sha256.convert(bytes).toString();
-      if (manifest.sha256.isNotEmpty && digest != manifest.sha256) {
+      if (manifest.sha256.isEmpty || digest != manifest.sha256) {
         throw 'Empreinte SHA-256 invalide (canal non fiable) — téléchargement rejeté.';
       }
       _set(WindowsUpdateState(

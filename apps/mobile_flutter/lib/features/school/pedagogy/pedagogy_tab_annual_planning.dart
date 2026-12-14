@@ -39,6 +39,27 @@ class _PedagogyAnnualPlanningTabState
   List<PedaAnnualPlan> _plans = const <PedaAnnualPlan>[];
   String? _selectedClass;
   int _matPage = 1; // pagination maternelle (1 mois par page)
+  // ⭐ 2026-12-14 — PARITÉ WEB (directeur/promoteur) : les erreurs de
+  //    chargement sont AFFICHÉES avec un bouton Réessayer. Avant : catch(_)
+  //    muet → écran « Aucune planification » permanent pour la direction
+  //    (année manquante, 403, réseau) — le web, lui, montre toujours
+  //    l'interface + le CTA d'initialisation.
+  String? _error;
+
+  // ⭐ 2026-12-14 — Les 7 niveaux officiels CODÉS EN DUR comme le web
+  //    (annual-planning/page.tsx CLASS_LEVELS L.22-30) : la direction voit
+  //    le sélecteur + le CTA « Initialiser » MÊME avant initialisation ou
+  //    quand GET /annual-plans/classes renvoie [] (table vide). Le web ne
+  //    dépend jamais de cet endpoint pour construire son interface.
+  static const List<(String, String)> _kWebLevels = <(String, String)>[
+    ('MATERNELLE_GRANDS', 'Maternelle'),
+    ('CI', 'CI'),
+    ('CP', 'CP'),
+    ('CE1', 'CE1'),
+    ('CE2', 'CE2'),
+    ('CM1', 'CM1'),
+    ('CM2', 'CM2'),
+  ];
 
   // Colonnes du mode PRIMAIRE (exactes du web — CLÉS = domaines du seed ;
   // ⭐ 2026-12-12 : « Mathématiques » (et plus « Maths ») pour matcher les
@@ -76,21 +97,44 @@ class _PedagogyAnnualPlanningTabState
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final String? yearId = pedaAcademicYearId(ref);
       if (yearId == null || yearId.isEmpty) {
-        setState(() => _loading = false);
+        // ⭐ Message explicite au lieu d'un écran vide muet (parité web :
+        //    la direction voit toujours l'interface + le CTA d'init).
+        if (mounted) {
+          setState(() {
+            _error =
+                'Année scolaire introuvable — rouvrez le module ou reconnectez-vous.';
+            _loading = false;
+          });
+        }
         return;
       }
       _repo ??= PedagogyRepository(ref.read(apiClientProvider).dio);
       _api ??= PedagogyApi2(ref.read(apiClientProvider).dio);
-      final List<PedaAnnualPlanClass> classes =
-          await _repo!.annualPlanClasses(yearId);
-      final String selected =
-          _selectedClass ?? (classes.isNotEmpty ? classes.first.classLevel : '');
-      final List<PedaAnnualPlan> plans =
-          selected.isEmpty ? const <PedaAnnualPlan>[] : await _repo!.annualPlans(yearId, selected);
+      List<PedaAnnualPlanClass> classes = const <PedaAnnualPlanClass>[];
+      try {
+        classes = await _repo!.annualPlanClasses(yearId);
+      } catch (_) {
+        // ⭐ L'endpoint /classes peut échouer (périmètre, réseau) : on
+        //    retombe sur les niveaux officiels codés en dur (web) au lieu
+        //    de bloquer TOUTE la vue direction.
+        classes = const <PedaAnnualPlanClass>[];
+      }
+      // Classe sélectionnée : 1re classe renvoyée par l'API, sinon le 1er
+      // niveau officiel (MATERNELLE_GRANDS — même défaut que le web).
+      final String selected = _selectedClass ??
+          (classes.isNotEmpty
+              ? classes.first.classLevel
+              : _kWebLevels.first.$1);
+      final List<PedaAnnualPlan> plans = selected.isEmpty
+          ? const <PedaAnnualPlan>[]
+          : await _repo!.annualPlans(yearId, selected);
       if (!mounted) return;
       setState(() {
         _planClasses = classes;
@@ -98,8 +142,16 @@ class _PedagogyAnnualPlanningTabState
         _selectedClass = selected.isEmpty ? null : selected;
         _loading = false;
       });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (Object e) {
+      // ⭐ 2026-12-14 — plus d'erreur avalée : la direction SAIT pourquoi la
+      //    planification ne s'affiche pas et peut réessayer (parité web).
+      if (mounted) {
+        setState(() {
+          _error =
+              'Chargement impossible : ${e.toString().length > 140 ? '${e.toString().substring(0, 140)}…' : e.toString()}';
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -166,27 +218,34 @@ class _PedagogyAnnualPlanningTabState
           ),
           const SizedBox(height: 10),
 
-          // ── Sélecteur de classe ──
-          if (_planClasses.isNotEmpty)
-            PedaFilterRow(
-              label: 'CLASSE',
-              options: _planClasses
-                  .map((PedaAnnualPlanClass c) =>
-                      (c.classLevel, c.label ?? c.classLevel) as (String, String))
-                  .toList(),
-              selectedId: _selectedClass,
-              onSelect: (String id) {
-                setState(() {
-                  _selectedClass = id;
-                  _matPage = 1;
-                });
-                _load();
-              },
-            ),
+          // ── Sélecteur de classe — ⭐ parité web : si l'endpoint /classes
+          //    ne renvoie rien (non initialisé / périmètre), on affiche les
+          //    7 niveaux officiels codés en dur — la direction garde
+          //    l'interface complète et le CTA d'initialisation. ──
+          PedaFilterRow(
+            label: 'CLASSE',
+            options: (_planClasses.isNotEmpty
+                    ? _planClasses
+                        .map((PedaAnnualPlanClass c) =>
+                            (c.classLevel, c.label ?? c.classLevel) as (String, String))
+                        .toList()
+                    : _kWebLevels)
+                .toList(),
+            selectedId: _selectedClass,
+            onSelect: (String id) {
+              setState(() {
+                _selectedClass = id;
+                _matPage = 1;
+              });
+              _load();
+            },
+          ),
           const SizedBox(height: 14),
 
           // ── Contenu selon le mode ──
-          if (_plans.isEmpty)
+          if (_error != null)
+            _errorState(context)
+          else if (_plans.isEmpty)
             _emptyState(context)
           else if (_isMaternelle)
             _maternelleView(context)
@@ -201,6 +260,39 @@ class _PedagogyAnnualPlanningTabState
                 'en ambre. Les enseignants consultent cette planification en '
                 'lecture seule.',
             icon: Icons.info_outline_rounded,
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ⭐ 2026-12-14 — Erreur de chargement AFFICHÉE (parité web) : la direction
+  //    voit la cause et peut réessayer — plus d'écran vide silencieux.
+  Widget _errorState(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF7ED),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFFDBA74)),
+      ),
+      child: Column(
+        children: <Widget>[
+          const Icon(Icons.cloud_off_outlined, size: 30, color: Color(0xFFC2410C)),
+          const SizedBox(height: 10),
+          Text(
+            _error ?? 'Erreur de chargement.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+                fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF9A3412)),
+          ),
+          const SizedBox(height: 12),
+          PedaButton(
+            label: 'Réessayer',
+            icon: Icons.refresh_rounded,
+            small: true,
+            onPressed: _load,
           ),
         ],
       ),

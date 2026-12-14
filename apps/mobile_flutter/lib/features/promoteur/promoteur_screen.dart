@@ -11,6 +11,7 @@ import '../../core/models/models.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import '../../shared/profile/profile_sheet.dart';
+import '../../shared/about/about_sheet.dart';
 import '../../shared/widgets/offline_banner.dart';
 
 /// Vue stratégique · Groupe scolaire — transposée de
@@ -196,6 +197,10 @@ class _PromoteurScreenState extends ConsumerState<PromoteurScreen> {
                         () => context.push('/home')),
                     _iconAction(Icons.person_outline, 'Mon profil',
                         () => showProfileSheet(context)),
+                    // ⭐ 2026-12-14 — À propos : éditeur YEHI OR Tech (logo
+                    //    officiel + contacts) — même feuille que les tiroirs.
+                    _iconAction(Icons.info_outline, 'À propos',
+                        () => showAboutSheet(context)),
                     const SizedBox(width: 8),
                     _iconAction(Icons.logout, 'Déconnexion', _confirmLogout),
                   ],

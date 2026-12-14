@@ -14,6 +14,7 @@ import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/notifications/notification_center.dart';
 import '../../shared/profile/profile_sheet.dart';
+import '../../shared/about/about_sheet.dart';
 import '../../shared/widgets/helm_desktop_scaffold.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import '../../shared/widgets/offline_banner.dart';
@@ -869,6 +870,19 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
               onTap: () {
                 Navigator.of(context).pop();
                 showProfileSheet(context);
+              },
+            ),
+            // ⭐ 2026-12-14 — À PROPOS : éditeur YEHI OR Tech (logo officiel
+            //    + contacts clés du site public) — même feuille sur mobile
+            //    et Windows (un seul code).
+            ListTile(
+              leading: const Icon(Icons.info_outline, size: 20),
+              iconColor: HelmPalette.graphite700,
+              title: const Text('À propos',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              onTap: () {
+                Navigator.of(context).pop();
+                showAboutSheet(context);
               },
             ),
             // ⭐ DOUBLE CASQUETTE (parité web PortalSwitchButton target="TEACHER"

@@ -9,7 +9,9 @@
  * ⭐ 2026-12-10 — Flux EXACT demandé par la direction :
  *
  *   1. L'école TÉLÉCHARGE le template depuis la plateforme EduMaster
- *      (emp.educmaster.bj). Ce fichier contient DÉJÀ la liste des élèves de
+ *      (emp.educmaster.bj pour maternelle/primaire ;
+ *      secondaire.educmaster.bj pour le secondaire). Ce fichier contient
+ *      DÉJÀ la liste des élèves de
  *      la classe (noms + prénoms + matricules EduMaster), dans l'ordre
  *      EduMaster — primaire comme secondaire.
  *   2. L'utilisateur IMPORTE ce template dans Academia Helm SANS le modifier.
@@ -195,6 +197,15 @@ export default function EducMasterImportWorkspace() {
   const { availableLevels } = useSchoolLevel();
   const { language: scopeLang, levelCode: scopeLevel } = useExamScope();
   const isMaternelle = scopeLevel === 'MATERNELLE';
+
+  // ⭐ 2026-12-14 — Domaine EduMaster selon le niveau (demande direction) :
+  //    maternelle/primaire → emp.educmaster.bj ; secondaire →
+  //    secondaire.educmaster.bj. Affiché dans les instructions de l'étape 1
+  //    et dans la zone de téléversement.
+  const educMasterHost = scopeLevel === 'SECONDAIRE'
+    ? 'secondaire.educmaster.bj'
+    : 'emp.educmaster.bj';
+  const educMasterUrl = `https://${educMasterHost}`;
 
   const activeLevel = useMemo(() => {
     if (!scopeLevel) return null;
@@ -577,9 +588,9 @@ export default function EducMasterImportWorkspace() {
           <ol className="text-sm text-slate-600 mb-4 space-y-1.5 list-decimal list-inside">
             <li>
               Téléchargez le template Excel de la classe depuis{' '}
-              <a href="https://emp.educmaster.bj" target="_blank" rel="noopener noreferrer"
+              <a href={educMasterUrl} target="_blank" rel="noopener noreferrer"
                  className="text-blue-600 hover:underline">
-                emp.educmaster.bj
+                {educMasterHost}
               </a>{' '}
               — il contient <strong>déjà la liste des élèves et leurs matricules EduMaster</strong>.
             </li>
@@ -621,7 +632,7 @@ export default function EducMasterImportWorkspace() {
                       Cliquez pour sélectionner un fichier Excel (.xlsx)
                     </p>
                     <p className="text-xs text-slate-500">
-                      Template EduMaster téléchargé depuis emp.educmaster.bj
+                      Template EduMaster téléchargé depuis {educMasterHost}
                     </p>
                   </div>
                 )}

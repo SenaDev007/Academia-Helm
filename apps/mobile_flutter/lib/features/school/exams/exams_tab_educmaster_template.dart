@@ -265,6 +265,14 @@ class _ExamsEducmasterTemplateFlowState
 
   bool get _isSecondaire => widget.level.toUpperCase() == 'SECONDAIRE';
 
+  // ⭐ 2026-12-14 — Domaine EduMaster selon le niveau (miroir web, demande
+  //    direction) : maternelle/primaire → emp.educmaster.bj ; secondaire →
+  //    secondaire.educmaster.bj. Affiché dans les instructions de l'étape 1
+  //    et dans la zone d'upload.
+  String get _educMasterHost => _isSecondaire
+      ? 'secondaire.educmaster.bj'
+      : 'emp.educmaster.bj';
+
   // ── Comparaison indulgente (miroir normName web) : accents, casse,
   //    apostrophes/tirets et espaces multiples ignorés. ──
   static const String _accents =
@@ -745,6 +753,15 @@ class _ExamsEducmasterTemplateFlowState
                           : const Color(0xFF047857),
                     ),
                   ),
+                  if (_fileBase64.isEmpty) ...<Widget>[
+                    const SizedBox(height: 3),
+                    Text(
+                      'Template EduMaster téléchargé depuis $_educMasterHost',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          fontSize: 9.5, color: HelmPalette.graphite500),
+                    ),
+                  ],
                   if (_fileBase64.isNotEmpty) ...<Widget>[
                     const SizedBox(height: 3),
                     Text(
@@ -797,33 +814,33 @@ class _ExamsEducmasterTemplateFlowState
           borderRadius: BorderRadius.circular(12),
           border: Border.all(color: const Color(0xFFE2E8F0)),
         ),
-        child: const Column(
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Icon(Icons.info_outline, size: 14, color: Color(0xFF1D4ED8)),
-                SizedBox(width: 8),
+                const Icon(Icons.info_outline, size: 14, color: Color(0xFF1D4ED8)),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Téléchargez le template depuis EduMaster (il contient déjà '
-                    'les élèves et leurs matricules), puis uploadez-le ici. Le '
-                    'système vérifie la liste des élèves de la classe : les '
-                    'différences de noms ne bloquent JAMAIS, vous tranchez élève '
-                    'par élève.',
-                    style: TextStyle(
+                    'Téléchargez le template depuis $_educMasterHost (il '
+                    'contient déjà les élèves et leurs matricules), puis '
+                    'uploadez-le ici. Le système vérifie la liste des élèves '
+                    'de la classe : les différences de noms ne bloquent '
+                    'JAMAIS, vous tranchez élève par élève.',
+                    style: const TextStyle(
                         fontSize: 10, color: Color(0xFF1E40AF), height: 1.45),
                   ),
                 ),
               ],
             ),
-            SizedBox(height: 6),
+            const SizedBox(height: 6),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Icon(Icons.rule_outlined, size: 14, color: HelmPalette.graphite500),
-                SizedBox(width: 8),
+                const Icon(Icons.rule_outlined, size: 14, color: HelmPalette.graphite500),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     'Le fichier EduMaster n\'est jamais modifié : c\'est lui qui '
@@ -831,7 +848,7 @@ class _ExamsEducmasterTemplateFlowState
                     '« Ignorer ce nom » ne supprime rien — la ligne reste avec '
                     'des notes vides. Les matricules EduMaster validés sont '
                     'enregistrés dans notre base.',
-                    style: TextStyle(
+                    style: const TextStyle(
                         fontSize: 10, color: HelmPalette.graphite500, height: 1.45),
                   ),
                 ),

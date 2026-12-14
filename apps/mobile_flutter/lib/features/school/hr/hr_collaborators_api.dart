@@ -417,6 +417,16 @@ class HrCollaboratorsApi {
           <String, dynamic>{'validationStatus': validationStatus},
           <String, dynamic>{'tenantId': tenantId});
 
+  /// ⭐ 2026-12-14 (parité web staff/[id] L365-385) — demande de document :
+  /// un email avec lien de téléversement est envoyé au collaborateur par le
+  /// backend (le staffId est résolu en candidateId côté serveur). Réponse :
+  /// {uploadUrl, message}.
+  Future<Map<String, dynamic>?> requestDocumentUpload(
+          String tenantId, String staffId) =>
+      _write('POST', '/hr/recruitment/document-upload/send',
+          <String, dynamic>{'staffId': staffId},
+          <String, dynamic>{'tenantId': tenantId});
+
   /// POST /hr/contracts — étape 4 (création du contrat du brouillon).
   Future<Map<String, dynamic>?> createContract(Map<String, dynamic> payload) =>
       _write('POST', '/hr/contracts', payload);

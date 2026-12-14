@@ -22,6 +22,8 @@ import '../../../core/api/api_exception.dart';
 //   • GET  /hr/taxes/payroll/payslips               — états de paiement
 //   • POST /hr/taxes/payroll/generate               — génération fiches fiscales
 //   • GET  /hr/taxes/report-header                  — page de garde (Fiche)
+//   • PUT  /hr/taxes/report-header                  — enregistrement R1-R4
+//   • GET  /hr/taxes/financial-notes (+ PUT :id)    — notes annexes SYSCOHADA
 //   • GET  /hr/taxes/settings · PUT settings        — paramètres fiscaux
 // Échec silencieux en LECTURE, [ApiException] FR en ÉCRITURE — même contrat
 // que HrRepository. Workflow : DRAFT → SUBMITTED (Soumettre) → PAID (Marquer
@@ -284,6 +286,30 @@ class HrCnssApi {
   Future<Map<String, dynamic>?> reportHeader(String yearId) =>
       _get('/hr/taxes/report-header',
           query: <String, dynamic>{'academicYearId': yearId});
+
+  /// ⭐ 2026-12-14 (parité web ReportHeader.tsx) — PUT /hr/taxes/report-header
+  /// : enregistrement de la page de garde + fiches R1-R4 (Fiche, onglet CNSS).
+  Future<void> updateReportHeader(String yearId, Map<String, dynamic> data) =>
+      _write('PUT', '/hr/taxes/report-header',
+          <String, dynamic>{'academicYearId': yearId, 'data': data});
+
+  /// ⭐ 2026-12-14 (parité web FinancialNotes.tsx) — GET
+  /// /hr/taxes/financial-notes : lignes des notes annexes SYSCOHADA (36
+  /// notes, groupées par noteCode, colonnes optionnelles dans metadata).
+  Future<List<Map<String, dynamic>>> financialNotes(String yearId) async {
+    final dynamic data = await _getRaw('/hr/taxes/financial-notes',
+        query: <String, dynamic>{'academicYearId': yearId});
+    return data is List
+        ? data.whereType<Map<String, dynamic>>().toList()
+        : const <Map<String, dynamic>>[];
+  }
+
+  /// ⭐ PUT /hr/taxes/financial-notes/:id — montants Exercice N / N-1 d'une
+  /// ligne. Les colonnes custom (metadata) sont en lecture seule côté
+  /// serveur — identique au web (DTO : amountN, amountN1 uniquement).
+  Future<void> updateFinancialNoteLine(String id, num? amountN, num? amountN1) =>
+      _write('PUT', '/hr/taxes/financial-notes/$id',
+          <String, dynamic>{'amountN': amountN, 'amountN1': amountN1});
 
   /// Paramètres fiscaux (GET /hr/taxes/settings — barèmes CNSS/IST/AIB).
   Future<Map<String, dynamic>?> settings() => _get('/hr/taxes/settings');

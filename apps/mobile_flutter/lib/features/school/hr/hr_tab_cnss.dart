@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -57,8 +58,12 @@ class _HrCnssTabState extends ConsumerState<HrCnssTab> {
   String _payslipStaffType = 'PERMANENT';
   String _period = _currentPeriod();
 
-  // Fiche (page de garde).
+  // Fiche (page de garde) — ⭐ 2026-12-14 : éditable (parité web R1-R4).
   Map<String, dynamic>? _reportHeader;
+
+  // États financiers : sous-onglet statements | notes (parité web
+  // FINANCIAL_SUBTABS) — les notes annexes SYSCOHADA se chargent dans la vue.
+  String _finSubTab = 'statements';
 
   // CNSS mensuelle (contenu existant conservé).
   List<HrCnssDeclaration> _declarations = const <HrCnssDeclaration>[];
@@ -831,66 +836,18 @@ class _HrCnssTabState extends ConsumerState<HrCnssTab> {
   }
 
   // ════════════════════════════════════════════════════════════════════════
-  // Sous-onglet « Fiche » — page de garde (report-header).
+  // Sous-onglet « Fiche » — ⭐ 2026-12-14 (parité web ReportHeader.tsx) :
+  // page de garde + fiches R1-R4 ÉDITABLES (avant : lecture seule).
   // ════════════════════════════════════════════════════════════════════════
   Widget _buildFicheTab() {
     return _loaderWrap(
       RefreshIndicator(
         onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-          children: <Widget>[
-            HrSectionHeader(title: 'Page de garde — états financiers'),
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: HelmPalette.borderLight),
-              ),
-              child: _reportHeader == null
-                  ? const Text(
-                      'Page de garde indisponible — elle se complète depuis le web '
-                      '(RH > CNSS > Fiche).',
-                      style: TextStyle(
-                          fontSize: 11.5, color: HelmPalette.graphite500),
-                    )
-                  : Column(
-                      children: <Widget>[
-                        HrInfoRow(
-                            label: 'Dénomination',
-                            value: '${_reportHeader!['denominationSociale'] ?? '—'}'),
-                        HrInfoRow(
-                            label: 'Sigle',
-                            value: '${_reportHeader!['sigleUsuel'] ?? '—'}'),
-                        HrInfoRow(
-                            label: 'Centre de dépôt',
-                            value: '${_reportHeader!['centreDepot'] ?? '—'}'),
-                        HrInfoRow(
-                            label: 'Exercice clos le',
-                            value: '${_reportHeader!['exerciceClosLe'] ?? '—'}'),
-                        HrInfoRow(
-                            label: 'Durée (mois)',
-                            value: '${_reportHeader!['dureeExerciceMois'] ?? '—'}'),
-                        HrInfoRow(
-                            label: 'Adresse',
-                            value: '${_reportHeader!['adresse'] ?? '—'}'),
-                        HrInfoRow(
-                            label: 'N° IF',
-                            value: '${_reportHeader!['numeroIF'] ?? '—'}'),
-                        HrInfoRow(
-                            label: 'N° RC',
-                            value: '${_reportHeader!['numeroRC'] ?? '—'}'),
-                        HrInfoRow(
-                            label: 'N° CNSS/CCSS',
-                            value: '${_reportHeader!['numeroCCSS'] ?? '—'}'),
-                        HrInfoRow(
-                            label: 'Téléphone',
-                            value: '${_reportHeader!['numeroTelephone'] ?? '—'}'),
-                      ],
-                    ),
-            ),
-          ],
+        child: _FicheEditor(
+          key: ValueKey<String>('fiche-${_reportHeader.hashCode}'),
+          yearId: hrAcademicYearId(ref) ?? '',
+          initialData: _reportHeader,
+          onChanged: _load,
         ),
       ),
     );
@@ -1164,6 +1121,8 @@ class _HrCnssTabState extends ConsumerState<HrCnssTab> {
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
           children: <Widget>[
             HrSectionHeader(title: 'États financiers SYSCOHADA'),
+            _finSubChips(),
+            if (_finSubTab != 'notes') ...<Widget>[
             for (final ({String value, String label}) t in kStatementTypes)
               FadeSlideIn(
                 child: Container(
@@ -1202,8 +1161,57 @@ class _HrCnssTabState extends ConsumerState<HrCnssTab> {
                   ),
                 ),
               ),
+            ] else
+              _NotesAnnexesView(
+                yearId: hrAcademicYearId(ref) ?? '',
+              ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Sous-navigation « Bilan / CR / TFT » | « Notes annexes (36) » — miroir
+  /// des FINANCIAL_SUBTABS du web (cnss/page.tsx L61-64).
+  Widget _finSubChips() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: HelmPalette.mist,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      child: Row(
+        children: <Widget>[
+          for (final (String id, String label) in const <(String, String)>[
+            ('statements', 'Bilan / CR / TFT'),
+            ('notes', 'Notes annexes (36)'),
+          ])
+            Expanded(
+              child: GestureDetector(
+                onTap: () => setState(() => _finSubTab = id),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 7),
+                  decoration: BoxDecoration(
+                    color: _finSubTab == id ? HelmPalette.navySite : Colors.transparent,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: _finSubTab == id
+                          ? Colors.white
+                          : HelmPalette.graphite500,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -2205,3 +2213,614 @@ class _TaxSettingsSheetState extends State<_TaxSettingsSheet> {
     );
   }
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⭐ 2026-12-14 — Fiche ÉDITABLE (page de garde + R1-R4) — miroir du
+// ReportHeader.tsx web : 5 sections, PUT /hr/taxes/report-header.
+// ═══════════════════════════════════════════════════════════════════════════
+
+class _FicheEditor extends ConsumerStatefulWidget {
+  const _FicheEditor({
+    super.key,
+    required this.yearId,
+    required this.initialData,
+    required this.onChanged,
+  });
+
+  final String yearId;
+  final Map<String, dynamic>? initialData;
+  final VoidCallback onChanged;
+
+  @override
+  ConsumerState<_FicheEditor> createState() => _FicheEditorState();
+}
+
+class _FicheEditorState extends ConsumerState<_FicheEditor> {
+  HrCnssApi? _apiRef;
+  HrCnssApi get _api => _apiRef ??= HrCnssApi(ref.read(apiClientProvider).dio);
+
+  String _section = 'garde';
+  bool _saving = false;
+  final Map<String, TextEditingController> _c =
+      <String, TextEditingController>{};
+  final Set<String> _jsonWarn = <String>{};
+
+  static const List<(String, String)> _sections = <(String, String)>[
+    ('garde', 'Page de garde'),
+    ('r1', 'R1 — Identification'),
+    ('r2', 'R2 — Activité'),
+    ('r3', 'R3 — Dirigeants'),
+    ('r4', 'R4 — Notes applicables'),
+  ];
+
+  // Champs numériques (cast int/double à l'enregistrement — miroir web :
+  // parseInt / parseFloat).
+  static const Map<String, bool> _numeric = <String, bool>{
+    'dureeExerciceMois': false,
+    'nombreEmployes': false,
+    'nbEtablissementsPays': false,
+    'nbEtablissementsHorsPays': false,
+    'nbSalaries': false,
+    'chiffreAffaires': true,
+  };
+
+  // Champs JSON (listes) — zones multi-lignes, comme le web (textarea JSON).
+  static const List<String> _jsonFields = <String>[
+    'dirigeants',
+    'membresConseil',
+    'commissairesComptes',
+    'notesApplicables',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _seed();
+  }
+
+  @override
+  void dispose() {
+    for (final TextEditingController c in _c.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _seed() {
+    final Map<String, dynamic> d =
+        widget.initialData ?? const <String, dynamic>{};
+    final Set<String> fields =
+        _sectionFields.values.expand((final List<String> l) => l).toSet();
+    for (final String f in fields) {
+      _c[f] = TextEditingController(text: _textOf(f, d[f]));
+    }
+  }
+
+  String _textOf(String field, dynamic v) {
+    if (v == null) return '';
+    if (_jsonFields.contains(field)) {
+      try {
+        return const JsonEncoder.withIndent('  ').convert(v);
+      } catch (_) {
+        return '$v';
+      }
+    }
+    return '$v';
+  }
+
+  dynamic _valueOf(String field) {
+    final String raw = _c[field]!.text.trim();
+    if (_jsonFields.contains(field)) {
+      if (raw.isEmpty) return const <dynamic>[];
+      try {
+        return jsonDecode(raw);
+      } catch (_) {
+        _jsonWarn.add(field);
+        return widget.initialData?[field]; // valeur inchangée (web : try/catch)
+      }
+    }
+    if (_numeric.containsKey(field)) {
+      final num? n = num.tryParse(raw.replaceAll(RegExp(r'\s'), ''));
+      if (n == null) return 0;
+      return _numeric[field]! ? n.toDouble() : n.toInt();
+    }
+    return raw;
+  }
+
+  Future<void> _save() async {
+    if (_saving || widget.yearId.isEmpty) return;
+    setState(() => _saving = true);
+    try {
+      final Map<String, dynamic> data = <String, dynamic>{
+        for (final String f in _c.keys) f: _valueOf(f),
+      };
+      await _api.updateReportHeader(widget.yearId, data);
+      if (!mounted) return;
+      setState(_jsonWarn.clear);
+      hrToast(context, 'Fiche enregistrée — utilisée par les PDF et exports.');
+      widget.onChanged();
+    } catch (e) {
+      if (mounted) {
+        hrToast(context,
+            e is ApiException ? e.message : 'Enregistrement impossible. Réessayez.');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+      children: <Widget>[
+        HrSectionHeader(title: 'Fiche des états financiers (R1-R4)'),
+        SizedBox(
+          height: 34,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: _sections.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (BuildContext ctx, int i) {
+              final bool active = _sections[i].$1 == _section;
+              return GestureDetector(
+                onTap: () => setState(() => _section = _sections[i].$1),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: active ? HelmPalette.navySite : Colors.white,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                        color: active
+                            ? HelmPalette.navySite
+                            : HelmPalette.borderLight),
+                  ),
+                  child: Text(
+                    _sections[i].$2,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: active ? Colors.white : HelmPalette.graphite500,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: HelmPalette.borderLight),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              ..._sectionFields[_section]!.map(
+                (final String f) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: HrField(
+                    label: _labels[f] ?? f,
+                    controller: _c[f]!,
+                    maxLines: _jsonFields.contains(f) ? 5 : 1,
+                    keyboardType: _numeric.containsKey(f)
+                        ? TextInputType.number
+                        : TextInputType.text,
+                  ),
+                ),
+              ),
+              if (_jsonWarn.isNotEmpty)
+                Text(
+                  'JSON invalide pour : ${_jsonWarn.join(', ')} — valeur(s) '
+                  'précédente(s) conservée(s).',
+                  style: const TextStyle(
+                      fontSize: 10.5, color: HelmPalette.crimson600),
+                ),
+              const SizedBox(height: 4),
+              FilledButton.icon(
+                onPressed: _saving ? null : _save,
+                icon: _saving
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.save_outlined, size: 16),
+                label: Text(_saving ? 'Enregistrement…' : 'Enregistrer',
+                    style: const TextStyle(fontWeight: FontWeight.w800)),
+                style: FilledButton.styleFrom(
+                  backgroundColor: HelmPalette.navySite,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  static const Map<String, List<String>> _sectionFields =
+      <String, List<String>>{
+    'garde': <String>[
+      'centreDepot',
+      'denominationSociale',
+      'sigleUsuel',
+      'exerciceClosLe',
+      'dureeExerciceMois',
+    ],
+    'r1': <String>[
+      'adresse',
+      'numeroIF',
+      'greffe',
+      'numeroRC',
+      'numeroCCSS',
+      'numeroTelephone',
+      'adresseGeoComplete',
+      'formeJuridique',
+      'capitalSocial',
+      'nombreEmployes',
+      'referentielBancaire',
+    ],
+    'r2': <String>[
+      'regimeFiscal',
+      'paysSiegeSocial',
+      'nbEtablissementsPays',
+      'nbEtablissementsHorsPays',
+      'premiereAnneeExercice',
+      'activiteDesignation',
+      'activiteLocalisation',
+      'nbSalaries',
+      'chiffreAffaires',
+      'partsMarche',
+      'exportations',
+    ],
+    'r3': <String>['dirigeants', 'membresConseil', 'commissairesComptes'],
+    'r4': <String>['notesApplicables'],
+  };
+
+  static const Map<String, String> _labels = <String, String>{
+    'centreDepot': 'Centre de dépôt',
+    'denominationSociale': 'Dénomination sociale',
+    'sigleUsuel': 'Sigle usuel',
+    'exerciceClosLe': 'Exercice clos le (ex. 31 décembre 2026)',
+    'dureeExerciceMois': 'Durée exercice (mois)',
+    'adresse': 'Adresse',
+    'numeroIF': 'N° identification fiscale (IFU)',
+    'greffe': 'Greffe',
+    'numeroRC': 'N° Registre du commerce (RC)',
+    'numeroCCSS': 'N° Caisse sociale (CCSS)',
+    'numeroTelephone': 'N° Téléphone',
+    'adresseGeoComplete': 'Adresse géographique complète',
+    'formeJuridique': 'Forme juridique',
+    'capitalSocial': 'Capital social',
+    'nombreEmployes': 'Nombre d\u2019employés',
+    'referentielBancaire': 'Référentiel bancaire',
+    'regimeFiscal': 'Régime fiscal',
+    'paysSiegeSocial': 'Pays du siège social',
+    'nbEtablissementsPays': 'Nb établissements dans le pays',
+    'nbEtablissementsHorsPays': 'Nb établissements hors pays',
+    'premiereAnneeExercice': '1ère année d\u2019exercice',
+    'activiteDesignation': 'Désignation de l\u2019activité',
+    'activiteLocalisation': 'Localisation de l\u2019activité',
+    'nbSalaries': 'Nombre de salariés',
+    'chiffreAffaires': 'Chiffre d\u2019affaires',
+    'partsMarche': 'Parts de marché',
+    'exportations': 'Exportations',
+    'dirigeants': 'Dirigeants (JSON : nom, prénoms, qualité, N° IF, adresse)',
+    'membresConseil': 'Membres du Conseil d\u2019Administration (JSON)',
+    'commissairesComptes': 'Commissaires aux comptes (JSON)',
+    'notesApplicables': 'Notes applicables (JSON — liste des notes)',
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⭐ 2026-12-14 — Notes annexes SYSCOHADA (36) — miroir FinancialNotes.tsx :
+// sélecteur NOTE 1…36 (tri numérique), lignes éditables Montant N / N-1
+// (PUT /hr/taxes/financial-notes/:id). Colonnes custom (metadata) :
+// lecture seule — identique au web (DTO serveur : amountN + amountN1).
+// ═══════════════════════════════════════════════════════════════════════════
+
+class _NotesAnnexesView extends ConsumerStatefulWidget {
+  const _NotesAnnexesView({required this.yearId});
+
+  final String yearId;
+
+  @override
+  ConsumerState<_NotesAnnexesView> createState() => _NotesAnnexesViewState();
+}
+
+class _NotesAnnexesViewState extends ConsumerState<_NotesAnnexesView> {
+  HrCnssApi? _apiRef;
+  HrCnssApi get _api => _apiRef ??= HrCnssApi(ref.read(apiClientProvider).dio);
+
+  bool _loading = true;
+  List<Map<String, dynamic>> _notes = const <Map<String, dynamic>>[];
+  String _code = '';
+  // Éditions en cours : lineId → {amountN, amountN1}.
+  final Map<String, Map<String, num>> _edits = <String, Map<String, num>>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (widget.yearId.isEmpty) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+    try {
+      final List<Map<String, dynamic>> rows =
+          await _api.financialNotes(widget.yearId);
+      if (!mounted) return;
+      setState(() {
+        _notes = rows;
+        _loading = false;
+        if (_code.isEmpty && _codes.isNotEmpty) _code = _codes.first;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  List<String> get _codes {
+    final List<String> all = _notes
+        .map((final Map<String, dynamic> n) => '${n['noteCode'] ?? ''}')
+        .where((final String s) => s.isNotEmpty)
+        .toSet()
+        .toList();
+    int numOf(String s) =>
+        int.tryParse(s.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+    all.sort((final String a, final String b) {
+      final int d = numOf(a) - numOf(b);
+      return d != 0 ? d : a.compareTo(b);
+    });
+    return all;
+  }
+
+  List<Map<String, dynamic>> _linesOf(String code) {
+    final List<Map<String, dynamic>> lines = _notes
+        .where(
+            (final Map<String, dynamic> n) => '${n['noteCode'] ?? ''}' == code)
+        .toList();
+    lines.sort((final Map<String, dynamic> a, final Map<String, dynamic> b) {
+      final num sa = num.tryParse('${a['sortOrder'] ?? 0}') ?? 0;
+      final num sb = num.tryParse('${b['sortOrder'] ?? 0}') ?? 0;
+      return sa.compareTo(sb);
+    });
+    return lines;
+  }
+
+  String get _currentTitle {
+    final List<Map<String, dynamic>> lines = _linesOf(_code);
+    return lines.isEmpty ? '' : '${lines.first['noteTitle'] ?? ''}';
+  }
+
+  List<String> _customColumns(Map<String, dynamic> line) {
+    final dynamic meta = line['metadata'];
+    if (meta is! Map<String, dynamic>) return const <String>[];
+    final dynamic cols = meta['columns'];
+    return cols is List
+        ? cols.map((final dynamic c) => '$c').toList()
+        : const <String>[];
+  }
+
+  String _lineId(Map<String, dynamic> line) => '${line['id'] ?? ''}';
+
+  num _cellNum(Map<String, dynamic> line, String key) {
+    final dynamic edited = _edits[_lineId(line)]?[key];
+    if (edited != null) return edited;
+    final num? v = num.tryParse('${line[key] ?? ''}');
+    return v ?? 0;
+  }
+
+  Future<void> _saveLine(Map<String, dynamic> line) async {
+    final String id = _lineId(line);
+    final Map<String, num>? e = _edits[id];
+    if (e == null || id.isEmpty) return;
+    try {
+      await _api.updateFinancialNoteLine(id, e['amountN'], e['amountN1']);
+      if (!mounted) return;
+      hrToast(context, 'Ligne enregistrée.');
+      // Optimiste : applique localement puis nettoie le marqueur d'édition.
+      line['amountN'] = e['amountN'] ?? 0;
+      line['amountN1'] = e['amountN1'] ?? 0;
+      setState(() => _edits.remove(id));
+    } catch (err) {
+      if (mounted) {
+        hrToast(context,
+            err is ApiException ? err.message : 'Enregistrement impossible.');
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 40),
+        child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+      );
+    }
+    if (_codes.isEmpty) {
+      return const HrEmptyState(
+        message:
+            'Notes annexes indisponibles pour cette année — elles sont créées '
+            'avec les états financiers (RH > CNSS > États financiers).',
+        icon: Icons.article_outlined,
+      );
+    }
+    final List<Map<String, dynamic>> lines = _linesOf(_code);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SizedBox(
+          height: 44,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: _codes.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 6),
+            itemBuilder: (BuildContext ctx, int i) {
+              final String c = _codes[i];
+              final bool active = c == _code;
+              final bool hasCols =
+                  lines.isNotEmpty && _customColumns(lines.first).isNotEmpty;
+              return GestureDetector(
+                onTap: () => setState(() => _code = c),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: active ? HelmPalette.navySite : Colors.white,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                        color: active
+                            ? HelmPalette.navySite
+                            : HelmPalette.borderLight),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Text(c,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: active
+                                ? Colors.white
+                                : HelmPalette.graphite700,
+                          )),
+                      if (hasCols) const SizedBox(width: 4),
+                      if (hasCols)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 4, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: HelmPalette.goldSite.withValues(alpha: 0.25),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text('cols',
+                              style: TextStyle(
+                                  fontSize: 8, color: HelmPalette.goldText)),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          _currentTitle.isEmpty ? _code : '$_code — $_currentTitle',
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+            color: HelmPalette.graphite900,
+          ),
+        ),
+        const SizedBox(height: 8),
+        for (final Map<String, dynamic> line in lines)
+          Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: _edits[_lineId(line)] != null
+                    ? HelmPalette.goldSite
+                    : HelmPalette.borderLight,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Text('${line['lineLabel'] ?? ''}',
+                    style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: HelmPalette.graphite900)),
+                const SizedBox(height: 8),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: TextFormField(
+                        initialValue: _cellNum(line, 'amountN') == 0
+                            ? ''
+                            : '${_cellNum(line, 'amountN')}',
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration: const InputDecoration(
+                          labelText: 'Année N',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                        onChanged: (final String v) => setState(() {
+                          _edits.putIfAbsent(
+                              _lineId(line), () => <String, num>{})['amountN'] =
+                              num.tryParse(v) ?? 0;
+                        }),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextFormField(
+                        initialValue: _cellNum(line, 'amountN1') == 0
+                            ? ''
+                            : '${_cellNum(line, 'amountN1')}',
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration: const InputDecoration(
+                          labelText: 'Année N-1',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                        onChanged: (final String v) => setState(() {
+                          _edits.putIfAbsent(
+                              _lineId(line), () => <String, num>{})['amountN1'] =
+                              num.tryParse(v) ?? 0;
+                        }),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    // Bouton d'enregistrement — actif seulement quand la
+                    // ligne est modifiée (miroir web : Save en dernière colonne).
+                    IconButton(
+                      onPressed: _edits[_lineId(line)] == null
+                          ? null
+                          : () => _saveLine(line),
+                      icon: Icon(
+                        Icons.save_outlined,
+                        size: 20,
+                        color: _edits[_lineId(line)] != null
+                            ? HelmPalette.emeraldDeep
+                            : HelmPalette.graphite500,
+                      ),
+                      tooltip: 'Enregistrer',
+                    ),
+                  ],
+                ),
+                if (_customColumns(line).isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      'Colonnes spécifiques : ${_customColumns(line).join(', ')} '
+                      '(saisie depuis le web)',
+                      style: const TextStyle(
+                          fontSize: 10, color: HelmPalette.graphite500),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+

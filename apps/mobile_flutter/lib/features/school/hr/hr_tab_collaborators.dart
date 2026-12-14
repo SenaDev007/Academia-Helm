@@ -3340,6 +3340,30 @@ class _StaffDetailSheetState extends ConsumerState<_StaffDetailSheet> {
   }
 
   // ── Onglet Documents (upload + validation — miroir web) ──
+
+  /// ⭐ 2026-12-14 (parité web staff/[id] « Demander un document ») —
+  /// envoi par le backend d'un email contenant un lien de téléversement au
+  /// collaborateur (résolution candidateId côté serveur).
+  Future<void> _requestDocByEmail() async {
+    if (_busy) return;
+    _setBusy(true);
+    try {
+      final Map<String, dynamic>? res =
+          await widget.api.requestDocumentUpload(widget.tenantId, widget.staff.id);
+      if (!mounted) return;
+      final String dest = (widget.staff.email ?? '').isNotEmpty
+          ? widget.staff.email!
+          : 'l\u2019adresse du destinataire';
+      hrToast(context,
+          'Un email a été envoyé à $dest avec le lien de téléversement.');
+      await _loadDetail();
+    } catch (e) {
+      _fail(e);
+    } finally {
+      _setBusy(false);
+    }
+  }
+
   Widget _buildDocumentsTab() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3364,6 +3388,10 @@ class _StaffDetailSheetState extends ConsumerState<_StaffDetailSheet> {
                 label: 'Autre',
                 icon: Icons.upload_file_outlined,
                 onTap: _busy ? () {} : () => _pickDocument('AUTRE')),
+            HrActionChip(
+                label: 'Demander un document',
+                icon: Icons.mark_email_unread_outlined,
+                onTap: _busy ? () {} : _requestDocByEmail),
           ],
         ),
         const SizedBox(height: 12),

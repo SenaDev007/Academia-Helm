@@ -170,21 +170,20 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
       }
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
 
-      // ⭐ TOUTES les requêtes en parallèle + SCOPÉES (miroir Promise.all web) :
-      // évaluations et classes du niveau + piste uniquement.
-      // ⌛ Garde-fou 45 s (2026-12-14) : au-delà, TimeoutException → panneau
-      //    d'erreur + Réessayer, JAMAIS de squelette gris infini.
-      final List<dynamic> res = await Future.wait(<Future<dynamic>>[
-        _repo!.evaluations(year, schoolLevelId: scope.levelId, language: scope.language),
+      // ⭐ RENDU PROGRESSIF (2026-12-14) : étape 1 = navigation (classes +
+      //    trimestres) → la grille trimestres/classes s'affiche IMMÉDIATEMENT
+      //    (_loading=false) ; étape 2 = évaluations + matières → les fiches
+      //    se remplissent en arrière-plan. L'ancienne version attendait les
+      //    4 réponses en tout-ou-rien → « zone grise à l'infini » perçue dès
+      //    qu'un seul appel traînait.
+      final List<dynamic> nav = await Future.wait(<Future<dynamic>>[
         _repo!.classes(year),
         _repo!.periods(year),
-        _repo!.classSubjects(year),
-      ]).timeout(const Duration(seconds: 45));
+      ]).timeout(const Duration(seconds: 30));
       if (!mounted) return;
-      final List<ExamEvaluation> evals = res[0] as List<ExamEvaluation>;
-      final List<Map<String, dynamic>> allClasses = res[1] as List<Map<String, dynamic>>;
-      final List<ExamPeriod> periods = res[2] as List<ExamPeriod>;
-      final List<ClassSubject> cs = res[3] as List<ClassSubject>;
+      final List<Map<String, dynamic>> allClasses =
+          nav[0] as List<Map<String, dynamic>>;
+      final List<ExamPeriod> periods = nav[1] as List<ExamPeriod>;
 
       // ⭐ Isolation stricte niveau + piste (miroir filterClassesForLevel web)
       //    puis tri pédagogique (Maternelle → Primaire → Secondaire).
@@ -204,11 +203,30 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
         });
 
       setState(() {
-        _evaluations = evals;
         _classes = levelClasses;
         _periods = sortedPeriods;
-        _classSubjects = cs;
         _loading = false;
+      });
+
+      List<ExamEvaluation> evals = const <ExamEvaluation>[];
+      List<ClassSubject> cs = const <ClassSubject>[];
+      try {
+        final List<dynamic> res2 = await Future.wait(<Future<dynamic>>[
+          _repo!.evaluations(year, schoolLevelId: scope.levelId, language: scope.language),
+          _repo!.classSubjects(year),
+        ]).timeout(const Duration(seconds: 30));
+        if (!mounted) return;
+        evals = res2[0] as List<ExamEvaluation>;
+        cs = res2[1] as List<ClassSubject>;
+      } on TimeoutException {
+        // Navigation déjà affichée ; les fiches montrent « aucune
+        // évaluation » — réessayables via pull-to-refresh.
+      } catch (_) {
+        // idem — échec toléré pour ne pas casser la navigation.
+      }
+      setState(() {
+        _evaluations = evals;
+        _classSubjects = cs;
         if (evals.isEmpty && levelClasses.isEmpty) {
           _error = 'Impossible de charger les évaluations — vérifiez la connexion puis réessayez.';
         }

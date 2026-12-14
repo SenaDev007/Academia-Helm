@@ -979,7 +979,14 @@ class ExamsRepository {
   /// évaluation concernée repasse en OPEN_FOR_GRADING.
   /// ⭐ 2026-12-11 — retourne (traitées, échecs, message d'erreur) : le 3e
   /// élément est non null si l'appel HTTP lui-même a échoué (404/403/réseau).
+  /// ⭐ FIX 2026-12-14 « Tout déverrouiller ne fonctionne pas » : en cas
+  /// d'échec HTTP du POST bulk (route, réseau, forme de réponse), REPLI
+  /// SÉQUENTIEL automatique sur PATCH :id/approve — le chemin individuel
+  /// prouvé fonctionnel, identique à la boucle interne du backend
+  /// (SELECT → UPDATE → réouverture OPEN_FOR_GRADING). Le bouton ne peut
+  /// plus rester sans effet.
   Future<(int, int, String?)> bulkApproveUnlocks(List<String> ids, {String? comment}) async {
+    String? httpError;
     try {
       final Response<dynamic> res = await _dio
           .post<dynamic>('/institutional-exams/unlock-requests/bulk-approve',
@@ -990,24 +997,50 @@ class ExamsRepository {
           .timeout(const Duration(seconds: 60));
       final dynamic d = res.data;
       if (d is Map<String, dynamic>) {
-        final int ok = (d['approvedCount'] as num?)?.toInt() ?? 0;
+        final int ok = (d['approvedCount'] as num?)?.toInt() ??
+            (d['approved'] is List ? (d['approved'] as List).length : 0);
         final int fail = (d['failedCount'] as num?)?.toInt() ?? 0;
         return (ok, fail, null);
       }
-      return (0, ids.length, 'Réponse inattendue du serveur.');
+      httpError = 'Réponse inattendue du serveur.';
     } on DioException catch (e) {
-      return (0, ids.length,
-          _unlockErrorMessage(e, fallback: 'Tout déverrouiller impossible — vérifiez la connexion puis réessayez.'));
+      httpError = _unlockErrorMessage(e,
+          fallback: 'Tout déverrouiller impossible — vérifiez la connexion puis réessayez.');
     } catch (_) {
-      return (0, ids.length, 'Tout déverrouiller impossible — vérifiez la connexion puis réessayez.');
+      httpError = 'Tout déverrouiller impossible — vérifiez la connexion puis réessayez.';
     }
+    // ⭐ REPLI séquentiel (chemin individuel).
+    int ok = 0;
+    int fail = 0;
+    for (final String id in ids) {
+      if (id.isEmpty) {
+        fail++;
+        continue;
+      }
+      try {
+        await _dio
+            .patch<dynamic>('/institutional-exams/unlock-requests/$id/approve',
+                data: <String, dynamic>{
+                  if (comment != null && comment.isNotEmpty) 'reviewComment': comment,
+                })
+            .timeout(const Duration(seconds: 30));
+        ok++;
+      } catch (_) {
+        fail++;
+      }
+    }
+    if (ok > 0) return (ok, fail, null);
+    return (0, fail, httpError);
   }
 
   /// ⭐ 2026-12-10 — TOUT REJETER (endpoint bulk-reject) — motif obligatoire
   /// (≥ 5 caractères), appliqué à chaque demande. Traitement séquentiel
   /// côté backend. Aucune évaluation n'est rouverte.
   /// ⭐ 2026-12-11 — retourne (traitées, échecs, message d'erreur).
+  /// ⭐ FIX 2026-12-14 — même repli séquentiel que bulkApproveUnlocks
+  /// (PATCH :id/reject — chemin individuel prouvé).
   Future<(int, int, String?)> bulkRejectUnlocks(List<String> ids, String comment) async {
+    String? httpError;
     try {
       final Response<dynamic> res = await _dio
           .post<dynamic>('/institutional-exams/unlock-requests/bulk-reject',
@@ -1015,17 +1048,37 @@ class ExamsRepository {
           .timeout(const Duration(seconds: 60));
       final dynamic d = res.data;
       if (d is Map<String, dynamic>) {
-        final int ok = (d['rejectedCount'] as num?)?.toInt() ?? 0;
+        final int ok = (d['rejectedCount'] as num?)?.toInt() ??
+            (d['rejected'] is List ? (d['rejected'] as List).length : 0);
         final int fail = (d['failedCount'] as num?)?.toInt() ?? 0;
         return (ok, fail, null);
       }
-      return (0, ids.length, 'Réponse inattendue du serveur.');
+      httpError = 'Réponse inattendue du serveur.';
     } on DioException catch (e) {
-      return (0, ids.length,
-          _unlockErrorMessage(e, fallback: 'Tout rejeter impossible — vérifiez la connexion puis réessayez.'));
+      httpError = _unlockErrorMessage(e,
+          fallback: 'Tout rejeter impossible — vérifiez la connexion puis réessayez.');
     } catch (_) {
-      return (0, ids.length, 'Tout rejeter impossible — vérifiez la connexion puis réessayez.');
+      httpError = 'Tout rejeter impossible — vérifiez la connexion puis réessayez.';
     }
+    int ok = 0;
+    int fail = 0;
+    for (final String id in ids) {
+      if (id.isEmpty) {
+        fail++;
+        continue;
+      }
+      try {
+        await _dio
+            .patch<dynamic>('/institutional-exams/unlock-requests/$id/reject',
+                data: <String, dynamic>{'reviewComment': comment})
+            .timeout(const Duration(seconds: 30));
+        ok++;
+      } catch (_) {
+        fail++;
+      }
+    }
+    if (ok > 0) return (ok, fail, null);
+    return (0, fail, httpError);
   }
 
   // ── Bulletins ──

@@ -194,10 +194,23 @@ class _ExamsValidationTabState extends ConsumerState<ExamsValidationTab> {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
+      // ⭐ FIX « zone grise à l'infini » : chargement explicite (cf. grades).
       return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 40, 16, 24),
         children: <Widget>[
-          for (int i = 0; i < 4; i++) ...<Widget>[
+          const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+          const SizedBox(height: 14),
+          const Center(
+            child: Text(
+              'Chargement des validations en attente…',
+              style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: HelmPalette.graphite700),
+            ),
+          ),
+          const SizedBox(height: 20),
+          for (int i = 0; i < 3; i++) ...<Widget>[
             const ShimmerBox(width: double.infinity, height: 88, radius: 14),
             const SizedBox(height: 10),
           ],

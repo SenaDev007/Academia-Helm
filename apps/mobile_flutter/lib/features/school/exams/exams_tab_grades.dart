@@ -1689,10 +1689,25 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   // ─────────────────────────────────────────────────────────────────────────
   Widget _buildSheetBody() {
     if (_gradesLoading) {
+      // ⭐ FIX « zone grise à l'infini » : chargement EXPLICITE (spinner +
+      //    libellé) au lieu de squelettes muets — l'utilisateur sait ce qui
+      //    charge, et le panneau d'erreur prend le relais au timeout.
       return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 40, 16, 24),
         children: <Widget>[
-          for (int i = 0; i < 6; i++) ...<Widget>[
+          const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+          const SizedBox(height: 14),
+          const Center(
+            child: Text(
+              'Chargement des notes de la classe…',
+              style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: HelmPalette.graphite700),
+            ),
+          ),
+          const SizedBox(height: 20),
+          for (int i = 0; i < 4; i++) ...<Widget>[
             const ShimmerBox(width: double.infinity, height: 44, radius: 10),
             const SizedBox(height: 8),
           ],

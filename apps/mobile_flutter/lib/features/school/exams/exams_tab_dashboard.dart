@@ -170,44 +170,59 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
       final ExamsRepository repo = _repo!;
 
-      // ⭐ SOURCE PRIMAIRE (miroir web : getEvaluations + kpis useMemo) —
-      //    évaluations scopées (schoolLevelId + language), variante STRICTE :
-      //    null = échec réseau/serveur, [] = aucune évaluation réelle.
+      // ⭐ FIX 2026-12-14 « dashboard uniquement blanc » — RENDU PROGRESSIF :
+      //    les évaluations (source primaire, miroir web getEvaluations +
+      //    kpis useMemo) arrivent → les KPI s'affichent IMMÉDIATEMENT
+      //    (_loading=false), puis l'enrichissement (complétion, alertes,
+      //    ORION) complète la page en arrière-plan. L'ancienne version
+      //    attendait les 4 réponses en tout-ou-rien : un enrichissement lent
+      //    gardait la page blanche/squelette pendant toute la durée.
       final List<ExamEvaluation>? evals = await repo.evaluationsStrict(
         year,
         schoolLevelId: scope.levelId,
         language: scope.language,
       );
+      if (!mounted) return;
+      setState(() {
+        _evals = evals ?? const <ExamEvaluation>[];
+        _loading = false;
+      });
 
       // ⭐ ENRICHISSEMENT — endpoints dashboard dédiés, échecs tolérés
       //    (_getRaw → null → []) : complétion par classe, alertes, ORION.
-      //    (dashboardKpi SUPPRIMÉ : le web ne l'appelle pas — les KPI sont
-      //    calculés côté client depuis les évaluations.)
-      final List<dynamic> res = await Future.wait(<Future<dynamic>>[
-        repo.completionByClass(year, schoolLevelId: scope.levelId, language: scope.language),
-        repo.alerts(year, schoolLevelId: scope.levelId, language: scope.language),
-        repo.orionInsights(year, scope.levelId, language: scope.language),
-      ]);
-      if (!mounted) return;
-      final List<_Completion> completion =
-          (res[0] as List<Map<String, dynamic>>).map(_Completion.fromJson).toList();
-      final List<_Alert> alerts =
-          (res[1] as List<Map<String, dynamic>>).map(_Alert.fromJson).toList();
-      final List<_OrionInsight> orion =
-          (res[2] as List<Map<String, dynamic>>).map(_OrionInsight.fromJson).toList();
-      setState(() {
-        _evals = evals ?? const <ExamEvaluation>[];
-        _completion = completion;
-        _alerts = alerts;
-        _orion = orion;
-        _loading = false;
-        // Bannière d'erreur UNIQUEMENT si TOUT a échoué : évaluations en
-        // échec strict (null) ET aucun enrichissement disponible (miroir
-        // web — une liste vide réelle reste un dashboard légitime).
-        if (evals == null && completion.isEmpty && alerts.isEmpty) {
-          _error = 'Impossible de charger les données examens — vérifiez la connexion puis réessayez.';
+      try {
+        final List<dynamic> res = await Future.wait(<Future<dynamic>>[
+          repo.completionByClass(year, schoolLevelId: scope.levelId, language: scope.language),
+          repo.alerts(year, schoolLevelId: scope.levelId, language: scope.language),
+          repo.orionInsights(year, scope.levelId, language: scope.language),
+        ]).timeout(const Duration(seconds: 20));
+        if (!mounted) return;
+        final List<_Completion> completion =
+            (res[0] as List<Map<String, dynamic>>).map(_Completion.fromJson).toList();
+        final List<_Alert> alerts =
+            (res[1] as List<Map<String, dynamic>>).map(_Alert.fromJson).toList();
+        final List<_OrionInsight> orion =
+            (res[2] as List<Map<String, dynamic>>).map(_OrionInsight.fromJson).toList();
+        setState(() {
+          _completion = completion;
+          _alerts = alerts;
+          _orion = orion;
+          // Bannière d'erreur UNIQUEMENT si TOUT a échoué : évaluations en
+          // échec strict (null) ET aucun enrichissement disponible (miroir
+          // web — une liste vide réelle reste un dashboard légitime).
+          if (evals == null && completion.isEmpty && alerts.isEmpty) {
+            _error = 'Impossible de charger les données examens — vérifiez la connexion puis réessayez.';
+          }
+        });
+      } catch (_) {
+        // Enrichissement indisponible : le dashboard reste affiché (KPI +
+        // complétion calculée client-side depuis les évaluations).
+        if (mounted && evals == null) {
+          setState(() {
+            _error = 'Impossible de charger les données examens — vérifiez la connexion puis réessayez.';
+          });
         }
-      });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {

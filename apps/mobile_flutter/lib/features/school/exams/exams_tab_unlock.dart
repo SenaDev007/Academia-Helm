@@ -159,7 +159,16 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
   Future<void> _approve(UnlockRequest r, {String? comment}) async {
     final ExamsRepository repo = _orCreateRepo;
     setState(() => _busy.add(r.id));
-    final String? error = await repo.approveUnlock(r.id, comment: comment);
+    String? error;
+    try {
+      error = await repo.approveUnlock(r.id, comment: comment);
+    } catch (e) {
+      // ⭐ FIX 2026-12-14 : une exception imprévue ne doit JAMAIS laisser
+      //    r.id dans _busy — sinon `anyRowBusy` reste true et les boutons
+      //    « Tout déverrouiller / Tout rejeter » restent désactivés pour
+      //    toujours (deadlock UI).
+      error = '$e';
+    }
     if (!mounted) return;
     setState(() => _busy.remove(r.id));
     _snack(error == null
@@ -178,7 +187,13 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
     if (comment == null) return; // annulé
     final ExamsRepository repo = _orCreateRepo;
     setState(() => _busy.add(r.id));
-    final String? error = await repo.rejectUnlock(r.id, comment: comment);
+    String? error;
+    try {
+      error = await repo.rejectUnlock(r.id, comment: comment);
+    } catch (e) {
+      // ⭐ FIX 2026-12-14 : jamais de _busy resté bloqué (cf. _approve).
+      error = '$e';
+    }
     if (!mounted) return;
     setState(() => _busy.remove(r.id));
     _snack(error == null
@@ -196,14 +211,27 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
   /// ⭐ 2026-12-11 — traite les demandes d'UNE classe (ids fournis) : le bouton
   /// de l'en-tête de classe passe uniquement les demandes de cette classe.
   Future<void> _approveAll(List<UnlockRequest> pending) async {
-    if (pending.isEmpty || _bulkBusy != null) return;
+    // ⭐ FIX 2026-12-14 : plus aucun retour SILENCIEUX — si la liste est vide
+    //    (course avec un refresh) l'utilisateur est prévenu ; _bulkBusy se
+    //    libère TOUJOURS (try/finally).
+    if (pending.isEmpty) {
+      _snack('Aucune demande en attente à déverrouiller.', ok: false);
+      return;
+    }
+    if (_bulkBusy != null) return;
     final ExamsRepository repo = _orCreateRepo;
     setState(() => _bulkBusy = 'approve');
-    final (int ok, int fail, String? error) = await repo.bulkApproveUnlocks(
-      pending.map((UnlockRequest r) => r.id).toList(),
-    );
+    (int, int, String?) res;
+    try {
+      res = await repo.bulkApproveUnlocks(
+        pending.map((UnlockRequest r) => r.id).toList(),
+      );
+    } catch (e) {
+      res = (0, pending.length, '$e');
+    }
     if (!mounted) return;
     setState(() => _bulkBusy = null);
+    final (int ok, int fail, String? error) = res;
     if (error != null) {
       // ⭐ Échec HTTP (403/404/réseau) — message EXACT du serveur affiché.
       _snack(error, ok: false);

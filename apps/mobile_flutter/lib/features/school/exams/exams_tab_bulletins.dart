@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/auth/year_helpers.dart';
 import '../../../core/auth/user_scope.dart';
 import '../../../core/export/export_service.dart';
@@ -14,6 +15,7 @@ import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import '../../../shared/widgets/official_icons.dart'; // ⭐ icônes officielles WhatsApp/Gmail/SMS/HelmConnect (miroir web)
 import 'exams_repository.dart';
+import 'exams_bulletin_docs.dart';
 import 'exams_scope.dart';
 import 'exams_shared.dart';
 import 'exams_tab_bulletins_admin.dart';
@@ -957,14 +959,17 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
       }
     }
     final BulletinWorkflow? wf = _workflows[_classId];
-    final List<_BulletinDocStudent> roster = _buildDocRoster();
+    final ExamScope? scope = examScopeOf(ref);
     String periodLabel = '';
     for (final ExamPeriod p in _periods) {
       if (p.id == _periodId) {
-        periodLabel = translatePeriodName(p.name, examScopeOf(ref)?.language);
+        periodLabel = translatePeriodName(p.name, scope?.language);
         break;
       }
     }
+    final String yearLabel = ref.read(academicYearProvider).yearName ??
+        ref.read(authControllerProvider).tenant?.academicYearName ??
+        '';
     return RefreshIndicator(
       onRefresh: _loadBulletinDocs,
       child: ListView(
@@ -980,17 +985,24 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
             },
           ),
           const SizedBox(height: 12),
-          if (roster.isEmpty)
-            const EmptyState(
-              message: 'Aucun élève noté pour cette classe à ce trimestre.',
-              icon: Icons.people_outline,
-            )
-          else
-            for (final _BulletinDocStudent s in roster)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 14),
-                child: _BulletinDocCard(student: s, periodLabel: periodLabel),
-              ),
+          // ⭐ 2026-12-14 — RENDUS PAR NIVEAU RIGOUREUSEMENT identiques au web
+          //    (routing BulletinTwoPage) : maternelle TS/S/PS par coches,
+          //    primaire CM/CP + Total /20 + seuils, secondaire consolidé
+          //    INT1/INT2/DS1/DS2 (+ coef) ou par évaluation, report card EN
+          //    /100 (1st CA + 2nd CA + Exam) — voir exams_bulletin_docs.dart.
+          ExamBulletinDocsView(
+            input: BulletinDocsInput(
+              evals: _docEvals,
+              sheets: _docSheets,
+              students: _docStudents,
+              subjects: _docSubjects,
+              levelCode: scope?.levelCode ?? '',
+              language: scope?.language ?? 'FR',
+              periodLabel: periodLabel,
+              yearLabel: yearLabel,
+              className: '${cls['name'] ?? 'Classe'}',
+            ),
+          ),
         ],
       ),
     );

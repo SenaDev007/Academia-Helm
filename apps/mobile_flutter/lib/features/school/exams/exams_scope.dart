@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/user_scope.dart';
 import '../../../core/storage/session_store.dart';
 import '../../../core/theme/helm_palette.dart';
 
@@ -405,6 +406,17 @@ class ExamScopeController extends StateNotifier<ExamScopeState> {
         final ExamScope patched = cur.copyWith(levelLabel: label);
         state = state.copyWith(scope: patched);
       }
+      // 4. ⭐ RESTRICTION DE PÉRIMÈTRE : une portée persistée HORS du
+      //    périmètre du compte (sélection faite avant l'application de cette
+      //    règle, ou périmètre du compte changé) est EFFACÉE — l'utilisateur
+      //    repart du sélecteur limité à SES niveaux.
+      final UserScope? us = ref.read(userScopeProvider);
+      if (us != null && us.resolved && !us.allLevels) {
+        final bool inScope = state.levels.any((ExamLevelOption l) =>
+            l.code.toUpperCase() == cur.levelCode.toUpperCase() &&
+            _inUserScope(us, l));
+        if (!inScope) await clearScope();
+      }
     }
   }
 
@@ -417,6 +429,20 @@ class ExamScopeController extends StateNotifier<ExamScopeState> {
   }
 
   /// GET /school-levels — mêmes données que useSchoolLevelsQuery web.
+  /// ⭐ FIX 2026-12-14 — RESTRICTION DE PÉRIMÈTRE (retour direction :
+  /// « le secrétaire/secrétaire comptable au secondaire ne doit PAS voir les
+  /// données maternel/primaire, et inversement ») — parité web
+  /// SchoolLevelContext l.199-205 : quand le périmètre du compte ne couvre
+  /// pas TOUS les niveaux (UserScope.allLevels == false), la liste proposée
+  /// est LIMITÉE aux niveaux du périmètre (levelIds ou levelCodes). Un
+  /// secrétariat secondaire ne peut même plus sélectionner Maternelle/
+  /// Primaire — toutes les requêtes partant avec schoolLevelId, l'isolation
+  /// des données est garantie de bout en bout.
+  bool _inUserScope(UserScope us, ExamLevelOption l) =>
+      us.levelIds.contains(l.schoolLevelId) ||
+      us.levelIds.contains(l.id) ||
+      us.levelCodes.contains(l.code);
+
   Future<void> loadLevels() async {
     state = state.copyWith(loadingLevels: true, clearError: true);
     try {
@@ -440,12 +466,29 @@ class ExamScopeController extends StateNotifier<ExamScopeState> {
           isActive: true,
         ));
       }
-      levels.sort((ExamLevelOption a, ExamLevelOption b) {
+      // ⭐ RESTRICTION DE PÉRIMÈTRE (cf. doc ci-dessus).
+      final UserScope? us = ref.read(userScopeProvider);
+      List<ExamLevelOption> allowed = levels;
+      if (us != null && us.resolved && !us.allLevels) {
+        allowed = levels
+            .where((ExamLevelOption l) => _inUserScope(us, l))
+            .toList();
+        if (allowed.isEmpty) {
+          state = state.copyWith(
+            loadingLevels: false,
+            levels: const <ExamLevelOption>[],
+            error: 'Aucun niveau scolaire dans votre périmètre '
+                '(${us.levelCodes.join(', ')}) — contactez l\u2019administration.',
+          );
+          return;
+        }
+      }
+      allowed.sort((ExamLevelOption a, ExamLevelOption b) {
         final int cmp = a.sortIndex - b.sortIndex;
         if (cmp != 0) return cmp;
         return a.label.toLowerCase().compareTo(b.label.toLowerCase());
       });
-      state = state.copyWith(loadingLevels: false, levels: levels);
+      state = state.copyWith(loadingLevels: false, levels: allowed);
     } catch (e) {
       state = state.copyWith(
         loadingLevels: false,

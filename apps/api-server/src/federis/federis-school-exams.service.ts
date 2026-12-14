@@ -1598,7 +1598,9 @@ export class FederisSchoolExamsService {
               body: `Le relevé de notes officiel de ${row.fullName} pour l'examen ${exam.name} (${exam.code}) est disponible dans votre espace parents.`,
               priority: 'HIGH',
               data: {
-                url: '/app/parent/results',
+                // ⭐ 2026-12-14 — deep-link onglet « Examens nationaux »
+                //    (la page web lit ?tab= pour présélectionner l'onglet).
+                url: '/app/parent/results?tab=examens',
                 examId,
                 candidateId: row.candidateId,
                 studentId,
@@ -1759,7 +1761,9 @@ export class FederisSchoolExamsService {
             url: '/federis/candidates',
             examId: exam.id,
             examCode: exam.code,
-            schoolTenantId: schoolName,
+            // ⭐ 2026-12-14 — la clé reflète le contenu (avant : nom de
+            //    l'école rangé sous « schoolTenantId », trompeur).
+            schoolName,
             count,
           },
           relatedEntityType: 'NationalExam',

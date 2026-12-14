@@ -1359,7 +1359,10 @@ export class FederisDeliberationService {
           body,
           priority: 'HIGH',
           data: {
-            url: '/app/parent',
+            // ⭐ 2026-12-14 — deep-link direct vers l'onglet « Examens
+            //    nationaux » du module parent (avant : /app/parent → le
+            //    parent atterrissait sur Tableau de bord sans contexte).
+            url: '/app/parent/results?tab=examens',
             examId: exam.id,
             examName: exam.name,
             matricule: candidate.matricule,

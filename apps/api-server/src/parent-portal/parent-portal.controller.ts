@@ -18,9 +18,14 @@
  * Sécurité :
  *   - @UseGuards(JwtAuthGuard) exige un token JWT valide
  *   - @CurrentUser() fournit l'utilisateur connecté (user.id = userId)
- *   - resolveGuardianId() convertit userId → guardianId (via email/phone matching)
+ *   - resolveGuardianId() convertit userId → guardianId (via userId / id
+ *     direct / email — NB : users n'a PAS de colonne phone, login par email)
  *   - assertStudentBelongsToGuardian() vérifie que l'élève demandé est bien
- *     lié au parent connecté (via StudentGuardian) → évite l'usurpation
+ *     lié au parent connecté (via StudentGuardian) → évite l'usurpation.
+ *     ⭐ 2026-12-14 FAIL-CLOSED : si le guardian ne peut PAS être résolu,
+ *     l'accès est REFUSÉ (avant : vérification skipée « utile pour les
+ *     tests » → tout utilisateur authentifié du tenant pouvait lire les
+ *     notes/bulletins/examens nationaux de n'importe quel élève).
  *
  * Compatibilité descendante :
  *   - Le paramètre `parentId` query string reste accepté (fallback) pour
@@ -58,9 +63,12 @@ export class ParentPortalController {
    *
    * Pattern (même que resolveTeacherId) :
    *   1. Chercher guardian par userId (colonnes guardians.userId ← users.id)
-   *   2. Fallback : matcher par email (User.email = Guardian.email)
-   *   3. Fallback : matcher par téléphone (User.phone = Guardian.phone)
-   *   4. Dernier recours : retourner userId (peut être un guardianId direct)
+   *   2. Vérifier si userId est déjà un guardianId (importation manuelle)
+   *   3. Fallback : matcher par email (User.email = Guardian.email)
+   *      — les parents se connectent par email (users.email @unique) ; la
+   *      table users n'a pas de colonne phone (docblock historique corrigé).
+   *   Résolution impossible → null (les assertions passent alors en
+   *   FAIL-CLOSED : accès refusé).
    */
   private async resolveGuardianId(tenantId: string, userId: string): Promise<string | null> {
     // 1. ✅ NOUVEAU : Chercher par userId (comme teachers) — le pattern officiel
@@ -111,9 +119,12 @@ export class ParentPortalController {
       }
     }
 
-    // 4. Fallback : retourner userId directement (peut être un guardianId)
-    this.logger.warn(`⚠️ Guardian not resolved via userId/email — falling back to userId as guardianId`);
-    return userId;
+    // 4. Résolution impossible — ⭐ 2026-12-14 : retourner null (et plus
+    //    « userId en guise de guardianId ») : le getChildren ne trouvera de
+    //    toute façon aucun enfant avec un guardianId fictif, et les
+    //    assertions passent en FAIL-CLOSED (accès refusé) au lieu de skipper.
+    this.logger.warn(`⚠️ Guardian not resolved via userId/id/email for user ${userId}`);
+    return null;
   }
 
   /**
@@ -121,9 +132,11 @@ export class ParentPortalController {
    * Lève une ForbiddenException sinon → empêche l'accès aux données d'un
    * enfant qui n'appartient pas au parent.
    *
-   * Vérification souple : si la résolution guardianId échoue (ex. dev sans
-   * guardian configuré), on log un warning et on laisse passer — utile pour
-   * les tests. En production, tous les parents doivent avoir un guardian.
+   * ⭐ 2026-12-14 — FAIL-CLOSED : si la résolution guardianId échoue, l'accès
+   * est REFUSÉ (un parent réel a toujours un Guardian relié par userId ou
+   * email — provisioning « Envoyer aux parents » + backfill email). L'ancien
+   * mode « skip » laissait tout utilisateur authentifié du tenant lire les
+   * données de n'importe quel élève (trou de sécurité).
    */
   private async assertStudentBelongsToGuardian(
     tenantId: string,
@@ -132,11 +145,12 @@ export class ParentPortalController {
   ): Promise<void> {
     const guardianId = await this.resolveGuardianId(tenantId, userId);
     if (!guardianId || guardianId === userId) {
-      // Guardian non résolu — probablement un user admin qui teste
       this.logger.warn(
-        `assertStudentBelongsToGuardian: guardianId non résolu pour user ${userId} — vérification skipped`,
+        `assertStudentBelongsToGuardian: ACCÈS REFUSÉ — guardian non résolu pour user ${userId}`,
       );
-      return;
+      throw new ForbiddenException(
+        "Aucun dossier parent n'est relié à votre compte — contactez l'établissement.",
+      );
     }
 
     const link: any = await this.prisma.$queryRawUnsafe(
@@ -167,10 +181,13 @@ export class ParentPortalController {
   ): Promise<void> {
     const guardianId = await this.resolveGuardianId(tenantId, userId);
     if (!guardianId || guardianId === userId) {
+      // ⭐ 2026-12-14 — FAIL-CLOSED (même règle que assertStudentBelongsToGuardian)
       this.logger.warn(
-        `assertClassBelongsToGuardian: guardianId non résolu pour user ${userId} — vérification skipped`,
+        `assertClassBelongsToGuardian: ACCÈS REFUSÉ — guardian non résolu pour user ${userId}`,
       );
-      return;
+      throw new ForbiddenException(
+        "Aucun dossier parent n'est relié à votre compte — contactez l'établissement.",
+      );
     }
 
     const link: any = await this.prisma.$queryRawUnsafe(

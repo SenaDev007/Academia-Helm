@@ -1131,8 +1131,19 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
     final num? moyenne = (e['moyenne'] is num) ? e['moyenne'] as num : null;
     final String decisionLabel =
         (e['decisionLabel'] ?? e['decision'] ?? '—').toString();
-    final bool admitted = decisionLabel.toLowerCase().contains('admis') &&
-        !decisionLabel.toLowerCase().contains('ajourn');
+    // ⭐ 2026-12-14 — PARITÉ web (results/page.tsx) : décision lue sur le
+    //    champ `decision` (ADMIS / AJOURNE / EN_ATTENTE / …) et non sur le
+    //    libellé ; les « cas du jury » (EN_ATTENTE) s'affichent en AMBRE comme
+    //    sur le web (avant : tout ce qui n'est pas « admis » en rouge).
+    final String decision = (e['decision'] ?? '').toString().toUpperCase();
+    final String dl = decisionLabel.toLowerCase();
+    final bool admitted = decision == 'ADMIS' ||
+        (dl.contains('admis') && !dl.contains('ajourn'));
+    final bool enAttente = decision == 'EN_ATTENTE' ||
+        (!admitted && (dl.contains('jury') || dl.contains('attente')));
+    final Color decisionColor = admitted
+        ? HelmPalette.emeraldDeep
+        : (enAttente ? HelmPalette.amber : HelmPalette.crimson600);
     final bool releve = e['releveDispatched'] == true;
     final num? rank = e['rank'] is num ? e['rank'] as num : null;
     final String totalCandidates = (e['totalCandidates'] ?? '').toString();
@@ -1147,12 +1158,29 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text(
-                      (e['examName'] ?? 'Examen national').toString(),
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                        color: HelmPalette.navy900,
+                    // ⭐ 2026-12-14 — PARITÉ web : code de l'examen affiché à
+                    //    côté du nom (« (BAC26-2026-00001) »).
+                    Text.rich(
+                      TextSpan(
+                        text: (e['examName'] ?? 'Examen national').toString(),
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: HelmPalette.navy900,
+                        ),
+                        children: <TextSpan>[
+                          if ((e['examCode'] ?? '').toString().isNotEmpty)
+                            TextSpan(
+                              text:
+                                  '  (${(e['examCode'] ?? '').toString()})',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: HelmPalette.graphite500
+                                    .withValues(alpha: 0.9),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                     Text(
@@ -1176,7 +1204,7 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
               ),
               statusBadge(
                 decisionLabel,
-                admitted ? HelmPalette.emeraldDeep : HelmPalette.crimson600,
+                decisionColor,
                 fontSize: 10.5,
               ),
             ],
@@ -1257,8 +1285,10 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
       method: 'GET',
       path: '/parent/national-exams/$studentId/releve/${(e['candidateId'] ?? '').toString()}/pdf',
       query: <String, dynamic>{'examId': (e['examId'] ?? '').toString()},
+      // ⭐ 2026-12-14 — PARITÉ web : même nom de fichier que le navigateur
+      //    (Releve_{code}_{matricule}.pdf, cf. results/page.tsx).
       fallbackFileName:
-          'releve-${(e['examCode'] ?? 'examen').toString().toLowerCase()}.pdf',
+          'Releve_${(e['examCode'] ?? 'examen').toString()}_${(e['matricule'] ?? '').toString()}.pdf',
       shareText:
           'Relevé de notes — ${(e['examName'] ?? 'Examen national').toString()}',
     );

@@ -10797,7 +10797,7 @@ model SchoolExamSubmission {
   /// Tenant ÉCOLE émettrice (type SCHOOL)
   tenantId       String
   academicYearId String
-  /// CEP | BEPC | BAC
+  /// CEP | BEPC | BAC | CAP (les 4 types supportés par la transmission école)
   examType       String
   /// DRAFT (sélection en cours) | SUBMITTED (envoyée aux patronats)
   status         String    @default("DRAFT")

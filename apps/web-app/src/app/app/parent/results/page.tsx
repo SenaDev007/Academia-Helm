@@ -13,7 +13,9 @@
  * ============================================================================
  */
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, Suspense } from "react";
+import { toast } from "sonner";
+import { useSearchParams } from "next/navigation";
 import { useAppSession } from "@/contexts/AppSessionContext";
 import { useModuleContext } from "@/hooks/useModuleContext";
 import {
@@ -99,7 +101,7 @@ interface ReportCard {
 
 // ─── Main Component ──────────────────────────────────────────────────────────
 
-export default function ParentResultsPage() {
+function ParentResultsPageInner() {
   const { user } = useAppSession();
   const { academicYear } = useModuleContext();
   // ⭐ T27 (2026-10-01) — 3e onglet « Examens nationaux » : résultats CEP/BEPC/
@@ -107,6 +109,27 @@ export default function ParentResultsPage() {
   const [activeTab, setActiveTab] = useState<'notes' | 'bulletins' | 'examens'>('notes');
   const [children, setChildren] = useState<Child[]>([]);
   const [selectedStudent, setSelectedStudent] = useState("");
+
+  // ⭐ 2026-12-14 — deep-link : les notifications « EXAM_RESULT_PUBLISHED »
+  //    (publication patronat) et « NATIONAL_EXAM_RELEVE » (envoi école)
+  //    pointent /app/parent/results?tab=examens → on présélectionne l'onglet
+  //    « Examens nationaux » directement (même pattern que la vue école
+  //    /app/exams/national-exams?view=deliberation). useSearchParams (et non
+  //    window.location) pour réagir AUSSI quand le parent est déjà sur la
+  //    page et clique la notification sans rechargement.
+  const searchParams = useSearchParams();
+  const tabParam = searchParams?.get('tab') ?? '';
+  useEffect(() => {
+    if (!tabParam) return;
+    const t = tabParam.toLowerCase();
+    if (t === 'examens' || t === 'national' || t === 'national-exams' || t === 'examens-nationaux') {
+      setActiveTab('examens');
+    } else if (t === 'bulletins') {
+      setActiveTab('bulletins');
+    } else if (t === 'notes') {
+      setActiveTab('notes');
+    }
+  }, [tabParam]);
 
   // ── Load children ──────────────────────────────────────────────────────────
   useEffect(() => {
@@ -205,6 +228,23 @@ export default function ParentResultsPage() {
   );
 }
 
+// ─── Export avec Suspense (useSearchParams nécessite une bordure Suspense —
+//     pattern du codebase, cf. exams/settings/page.tsx) ────────────────────────
+
+export default function ParentResultsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center py-12">
+          <Loader2 className="h-8 w-8 animate-spin text-purple-600" />
+        </div>
+      }
+    >
+      <ParentResultsPageInner />
+    </Suspense>
+  );
+}
+
 // ─── Notes Tab (uses /parent/grades endpoint + RegistreTable) ───────────────
 
 function NotesTab({ studentId, academicYearId, child }: { studentId: string; academicYearId?: string; child?: Child }) {
@@ -227,7 +267,12 @@ function NotesTab({ studentId, academicYearId, child }: { studentId: string; aca
   }, [grades, bilingualEnabled, trackFilter]);
 
   const loadGrades = useCallback(async () => {
-    if (!studentId || !academicYearId) return;
+    if (!studentId || !academicYearId) {
+      // ⭐ 2026-12-14 — sans enfant sélectionné : sortir SANS laisser le
+      //    spinner tourner indéfiniment (état initial loading=true).
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch(`/api/parent/grades/${studentId}?academicYearId=${academicYearId}`, { credentials: "include" });
@@ -247,7 +292,22 @@ function NotesTab({ studentId, academicYearId, child }: { studentId: string; aca
 
   useEffect(() => {
     if (studentId) loadGrades();
+    else setLoading(false); // ⭐ 2026-12-14 — pas d'enfant → pas de spinner infini
   }, [loadGrades, studentId]);
+
+  // ⭐ 2026-12-14 — aucun enfant sélectionnable (parent sans enfant inscrit
+  //    dans l'année active) : état vide clair au lieu d'un chargement infini.
+  if (!studentId) {
+    return (
+      <div className="bg-white rounded-xl border border-slate-200 p-8 text-center">
+        <BookOpen className="h-8 w-8 text-slate-300 mx-auto mb-2" />
+        <p className="text-sm text-slate-500">Aucun enfant inscrit pour cette année scolaire.</p>
+        <p className="text-xs text-slate-400 mt-1">
+          Les notes apparaîtront ici dès que vos enfants seront inscrits et que l'école saisira leurs évaluations.
+        </p>
+      </div>
+    );
+  }
 
   const toggleQuarter = (quarterId: string) => {
     setExpandedQuarters(prev => {
@@ -495,7 +555,12 @@ function BulletinsTab({ studentId, academicYearId, child }: { studentId: string;
   }, [reportCards, bilingualEnabled, trackFilter]);
 
   useEffect(() => {
-    if (!studentId || !academicYearId) return;
+    if (!studentId || !academicYearId) {
+      // ⭐ 2026-12-14 — sans enfant/année : sortir SANS laisser le spinner
+      //    tourner indéfiniment (état initial loading=true).
+      setLoading(false);
+      return;
+    }
     (async () => {
       setLoading(true);
       try {
@@ -509,6 +574,19 @@ function BulletinsTab({ studentId, academicYearId, child }: { studentId: string;
       }
     })();
   }, [studentId, academicYearId]);
+
+  // ⭐ 2026-12-14 — aucun enfant sélectionnable : état vide clair.
+  if (!studentId) {
+    return (
+      <div className="bg-white rounded-xl border border-slate-200 p-8 text-center">
+        <FileText className="h-8 w-8 text-slate-300 mx-auto mb-2" />
+        <p className="text-sm text-slate-500">Aucun enfant inscrit pour cette année scolaire.</p>
+        <p className="text-xs text-slate-400 mt-1">
+          Les bulletins apparaîtront ici dès que l'école les publiera.
+        </p>
+      </div>
+    );
+  }
 
   if (loading) {
     return (
@@ -695,7 +773,11 @@ function NationalExamsTab({ studentId }: { studentId: string }) {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      if (!studentId) return;
+      if (!studentId) {
+        // ⭐ 2026-12-14 — sans enfant : couper le spinner (état initial true).
+        setLoading(false);
+        return;
+      }
       setLoading(true);
       setError(null);
       try {
@@ -737,11 +819,26 @@ function NationalExamsTab({ studentId }: { studentId: string }) {
       a.remove();
       window.URL.revokeObjectURL(url);
     } catch (e: any) {
-      alert(e?.message ?? 'Téléchargement impossible.');
+      // ⭐ 2026-12-14 — toast (sonner) au lieu de alert() : pattern de
+      //    l'ensemble du portail parent.
+      toast.error("Téléchargement impossible", { description: e?.message ?? undefined });
     } finally {
       setDownloadingId(null);
     }
   };
+
+  // ⭐ 2026-12-14 — aucun enfant sélectionnable : état vide clair.
+  if (!studentId) {
+    return (
+      <div className="bg-white rounded-xl border border-slate-200 p-8 text-center">
+        <Landmark className="h-8 w-8 text-slate-300 mx-auto mb-2" />
+        <p className="text-sm text-slate-500">Aucun enfant inscrit pour cette année scolaire.</p>
+        <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
+          Les résultats des examens nationaux de vos enfants apparaîtront ici dès que l'école les présentera au patronat.
+        </p>
+      </div>
+    );
+  }
 
   if (loading) {
     return (

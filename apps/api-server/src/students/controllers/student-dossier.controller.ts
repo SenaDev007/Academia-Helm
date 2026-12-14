@@ -77,24 +77,21 @@ export class StudentDossierController {
     if (directGuardian && directGuardian.length > 0) return directGuardian[0].id;
 
     const userRows: any = await this.prisma.$queryRawUnsafe(
-      `SELECT "email", "phone" FROM "users" WHERE "id" = $1 AND "tenantId" = $2 LIMIT 1`,
+      // ⭐ 2026-12-14 — FIX : la table users n'a PAS de colonne « phone »
+      //    (Prisma + migrations) → l'ancien SELECT "email", "phone" échouait
+      //    systématiquement (column does not exist) et le catch() silencieux
+      //    tuait AUSSI le fallback email : aucun guardian n'était résolu par
+      //    email sur cette route. Email seul (les parents se connectent par
+      //    email — users.email @unique).
+      `SELECT "email" FROM "users" WHERE "id" = $1 AND "tenantId" = $2 LIMIT 1`,
       userId, tenantId,
     ).catch(() => []);
-    if (userRows && userRows.length > 0) {
-      if (userRows[0].email) {
-        const byEmail: any = await this.prisma.$queryRawUnsafe(
-          `SELECT "id" FROM "guardians" WHERE "email" = $1 AND "tenantId" = $2 LIMIT 1`,
-          userRows[0].email, tenantId,
-        ).catch(() => []);
-        if (byEmail && byEmail.length > 0) return byEmail[0].id;
-      }
-      if (userRows[0].phone) {
-        const byPhone: any = await this.prisma.$queryRawUnsafe(
-          `SELECT "id" FROM "guardians" WHERE "phone" = $1 AND "tenantId" = $2 LIMIT 1`,
-          userRows[0].phone, tenantId,
-        ).catch(() => []);
-        if (byPhone && byPhone.length > 0) return byPhone[0].id;
-      }
+    if (userRows && userRows.length > 0 && userRows[0].email) {
+      const byEmail: any = await this.prisma.$queryRawUnsafe(
+        `SELECT "id" FROM "guardians" WHERE "email" = $1 AND "tenantId" = $2 LIMIT 1`,
+        userRows[0].email, tenantId,
+      ).catch(() => []);
+      if (byEmail && byEmail.length > 0) return byEmail[0].id;
     }
     return null;
   }
@@ -106,12 +103,16 @@ export class StudentDossierController {
   ): Promise<void> {
     const guardianId = await this.resolveGuardianId(tenantId, userId);
     if (!guardianId || guardianId === userId) {
-      // Guardian non résolu (compte de test) — même tolérance que le
-      // parent-portal : warning + passage.
+      // ⭐ 2026-12-14 — FAIL-CLOSED (aligné sur parent-portal) : sans guardian
+      //    résolu, l'accès au dossier d'un élève est REFUSÉ (avant : skip →
+      //    tout utilisateur authentifié du tenant pouvait lire n'importe quel
+      //    dossier via les rôles élargis).
       this.logger.warn(
-        `Dossier PARENT: guardian non résolu pour user ${userId} — vérification skipped`,
+        `Dossier PARENT: ACCÈS REFUSÉ — guardian non résolu pour user ${userId}`,
       );
-      return;
+      throw new ForbiddenException(
+        "Aucun dossier parent n'est relié à votre compte — contactez l'établissement.",
+      );
     }
     const link: any = await this.prisma.$queryRawUnsafe(
       `SELECT 1 FROM "student_guardians"

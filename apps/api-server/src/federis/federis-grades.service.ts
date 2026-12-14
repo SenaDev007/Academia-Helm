@@ -1195,7 +1195,11 @@ export class FederisGradesService {
         orderBy: [{ order: 'asc' }, { name: 'asc' }],
       }),
       this.prisma.examCandidate.findMany({
-        where: { examId: exam.id },
+        // ⭐ 2026-12-14 — les candidats RETIRÉS (WITHDRAWN, jamais supprimés
+        //    physiquement) ne doivent ni peser dans les moyennes, ni dans les
+        //    rangs (global + par matière), ni apparaître dans la grille de
+        //    saisie, le registre, les relevés et le portail public.
+        where: { examId: exam.id, status: { not: 'WITHDRAWN' } },
         include: {
           center: { select: { id: true, code: true, name: true } },
           room: { select: { id: true, code: true, name: true } },

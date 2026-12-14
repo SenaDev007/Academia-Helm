@@ -16,7 +16,12 @@
  *          l'élève + relevé DÉJÀ distribué à l'école par le patronat)
  *
  * Garde identique au reste du portail parents : résolution du guardian
- * (userId → guardians.userId / email / téléphone) + appartenance de l'élève.
+ * (userId → guardians.userId / id direct / email) + appartenance de l'élève —
+ * ⭐ 2026-12-14 FAIL-CLOSED : si aucun guardian ne peut être résolu pour le
+ * compte connecté, l'accès est REFUSÉ (avant : vérification skipée → tout
+ * utilisateur authentifié du tenant pouvait lire les résultats d'un élève
+ * quelconque). NB : users n'a PAS de colonne phone (login par email) — le
+ * fallback « téléphone » documenté n'a jamais existé, docblock corrigé.
  */
 
 import {
@@ -98,8 +103,15 @@ export class ParentPortalNationalExamsController {
   ): Promise<void> {
     const guardianId = await this.resolveGuardianId(tenantId, userId);
     if (!guardianId) {
-      this.logger.warn(`guardianId non résolu pour user ${userId} — vérification skipped`);
-      return;
+      // ⭐ 2026-12-14 — FAIL-CLOSED : sans guardian résolu, aucune donnée
+      //    d'élève ne doit fuiter (résultats d'examens nationaux = données
+      //    officielles sensibles). Avant : warn + PASSER → trou de sécurité.
+      this.logger.warn(
+        `assertStudentBelongsToGuardian: ACCÈS REFUSÉ — guardian non résolu pour user ${userId}`,
+      );
+      throw new ForbiddenException(
+        "Aucun dossier parent n'est relié à votre compte — contactez l'établissement.",
+      );
     }
     const link: any = await this.prisma.$queryRawUnsafe(
       `SELECT 1 FROM "student_guardians"
@@ -131,11 +143,35 @@ export class ParentPortalNationalExamsController {
     });
     if (!student) throw new NotFoundException('Élève introuvable.');
 
+    // ⭐ 2026-12-14 — même périmètre que la vue école : seuls les patronats
+    //    RATTACHÉS (PatronatSchool JOINED) sont consultables par le parent.
+    const links = await this.prisma.patronatSchool.findMany({
+      where: { schoolTenantId: tenantId, status: 'JOINED' },
+      select: { tenantId: true },
+    });
+    const patronatTenantIds = links.map((l) => l.tenantId);
+    if (patronatTenantIds.length === 0) {
+      return {
+        student: {
+          id: student.id,
+          name: `${student.firstName} ${student.lastName}`.trim(),
+          matricule: student.matricule,
+        },
+        exams: [],
+        message:
+          "Aucun examen national pour cet élève pour l'instant — les résultats apparaîtront ici dès que l'école présente l'élève et que le patronat délibère.",
+      };
+    }
+
     // Candidats nationaux rattachés à cet élève (metadata.studentId posée à la
     // transmission par l'école) — toutes campagnes confondues, les plus
-    // récentes d'abord.
+    // récentes d'abord, candidats retirés (WITHDRAWN) exclus.
     const candidates = await this.prisma.examCandidate.findMany({
-      where: { schoolTenantId: tenantId, status: { not: 'WITHDRAWN' } },
+      where: {
+        schoolTenantId: tenantId,
+        status: { not: 'WITHDRAWN' },
+        exam: { tenantId: { in: patronatTenantIds } },
+      },
       select: {
         id: true,
         matricule: true,
@@ -172,15 +208,45 @@ export class ParentPortalNationalExamsController {
       };
     }
 
+    // ⭐ 2026-12-14 — PERF : un SEUL board (et un seul count) PAR campagne.
+    //    Avant : buildDeliberationBoard (dataset complet de l'examen : toutes
+    //    les notes, rangs, raw SQL) était reconstruit POUR CHAQUE candidat →
+    //    O(N examens × M candidats de l'école) et des timeouts sur les
+    //    promotions nombreuses. Ici : mémo par examId dans la requête.
+    const boardCache = new Map<string, any>();
+    const dispatchCache = new Map<string, number>();
+    const getBoard = async (examTenantId: string, examId: string) => {
+      const key = `${examTenantId}:${examId}`;
+      if (!boardCache.has(key)) {
+        boardCache.set(
+          key,
+          await this.deliberationService
+            .buildDeliberationBoard(examTenantId, examId)
+            .catch((e: any) => {
+              this.logger.warn(`board ${key} indisponible pour le parent : ${e?.message}`);
+              return null;
+            }),
+        );
+      }
+      return boardCache.get(key);
+    };
+
     const results = [];
     for (const candidate of mine) {
       const exam = candidate.exam;
       try {
         // Confidentialité : campagnes publiées OU relevé déjà distribué
-        const dispatchCount = await this.prisma.examDocument.count({
-          where: { examId: exam.id, documentType: 'RELEVE_NOTES', status: 'PUBLISHED' },
-        });
-        const board = await this.deliberationService.buildDeliberationBoard(exam.tenantId, exam.id);
+        if (!dispatchCache.has(exam.id)) {
+          dispatchCache.set(
+            exam.id,
+            await this.prisma.examDocument.count({
+              where: { examId: exam.id, documentType: 'RELEVE_NOTES', status: 'PUBLISHED' },
+            }),
+          );
+        }
+        const dispatchCount = dispatchCache.get(exam.id) ?? 0;
+        const board = await getBoard(exam.tenantId, exam.id);
+        if (!board) continue;
         const row =
           [...(board.admissibles ?? []), ...(board.ajournes ?? [])].find(
             (r) => r.candidateId === candidate.id,

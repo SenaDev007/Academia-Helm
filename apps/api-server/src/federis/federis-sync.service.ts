@@ -49,6 +49,16 @@ export class FederisSyncService {
    */
   async syncPatronatData(patronatId: string) {
     try {
+      // ⭐ 2026-12-14 — lire l'état PRÉCÉDENT AVANT l'update : l'analyse
+      //    ORION compare les effectifs actuels aux ANCIENS (l'ancien code
+      //    relisait les stats qu'il venait d'écrire → comparaison toujours
+      //    « identique » → aucune anomalie détectable, jamais).
+      const previous = await this.prisma.patronat.findUnique({
+        where: { id: patronatId },
+        select: { metadata: true },
+      });
+      const previousStats = (previous?.metadata as any)?.stats;
+
       // Récupérer les écoles affiliées
       const affiliations = await this.prisma.patronatSchool.findMany({
         where: { patronatId, status: 'JOINED' },
@@ -67,10 +77,13 @@ export class FederisSyncService {
       ]);
 
       // Mettre à jour les métadonnées du patronat avec les stats fraîches
+      // ⭐ 2026-12-14 — MERGE du JSON existant (l'ancien code écrasait TOUT
+      //    le champ metadata : dernière publication, liens, etc. perdus).
       await this.prisma.patronat.update({
         where: { id: patronatId },
         data: {
           metadata: {
+            ...(((previous?.metadata as any) ?? {}) as object),
             lastSync: new Date().toISOString(),
             stats: {
               studentCount,
@@ -85,8 +98,11 @@ export class FederisSyncService {
 
       this.logger.debug(`Synced stats for patronat ${patronatId}: ${studentCount} students across ${schoolIds.length} schools.`);
 
-      // 4. Analyse ORION (Phase 4 : Vigilance)
-      await this.checkOrionAnomalies(patronatId, { studentCount, schoolCount: schoolIds.length });
+      // 4. Analyse ORION (Phase 4 : Vigilance) — vs stats PRÉCÉDENTES
+      await this.checkOrionAnomalies(patronatId, previousStats, {
+        studentCount,
+        schoolCount: schoolIds.length,
+      });
 
     } catch (error) {
       this.logger.error(`Failed to sync data for patronat ${patronatId}`, error.stack);
@@ -95,27 +111,38 @@ export class FederisSyncService {
 
   /**
    * Analyse ORION pour détecter des anomalies de remontée (Chutes de données)
+   * ⭐ 2026-12-14 — FIX Prisma : le modèle OrionAlert n'a ni « type » (c'est
+   *    « alertType »), ni « status » (acknowledged), et exige « description » ;
+   *    Patronat n'a pas de currentAcademicYearId → année non renseignée.
+   *    L'ancien code levait une PrismaClientValidationError À CHAQUE nuit.
    */
-  private async checkOrionAnomalies(patronatId: string, currentStats: any) {
-    const patronat = await this.prisma.patronat.findUnique({
-      where: { id: patronatId },
-      select: { metadata: true }
-    });
-
-    const oldStats = (patronat?.metadata as any)?.stats;
-    if (!oldStats) return;
+  private async checkOrionAnomalies(
+    patronatId: string,
+    previousStats: any,
+    currentStats: any,
+  ) {
+    const oldStats = previousStats;
+    if (!oldStats?.studentCount) return;
 
     // Détection d'une chute brutale d'élèves (> 20%)
     if (currentStats.studentCount < oldStats.studentCount * 0.8) {
+      const patronat = await this.prisma.patronat.findUnique({
+        where: { id: patronatId },
+        select: { tenantId: true },
+      });
+      if (!patronat) return;
       await this.prisma.orionAlert.create({
         data: {
-          tenantId: (patronat as any).tenantId, // Le tenant Federis
-          academicYearId: (patronat as any).currentAcademicYearId,
-          type: 'ANOMALY',
+          tenantId: patronat.tenantId, // Le tenant Federis
+          alertType: 'ANOMALY',
           severity: 'HIGH',
           title: 'Chute brutale des effectifs consolidés',
-          message: `Les effectifs sont passés de ${oldStats.studentCount} à ${currentStats.studentCount}. Vérifiez la synchronisation des écoles.`,
-          status: 'OPEN',
+          description: `Les effectifs sont passés de ${oldStats.studentCount} à ${currentStats.studentCount}. Vérifiez la synchronisation des écoles.`,
+          metadata: {
+            previousStudentCount: oldStats.studentCount,
+            currentStudentCount: currentStats.studentCount,
+            patronatId,
+          },
         }
       });
     }

@@ -18,7 +18,7 @@
 import { useRef, useEffect } from 'react';
 import {
   Bell, Check, CheckCheck, Trash2, X, FileText, UserPlus, AlertCircle, Info,
-  CalendarX, CalendarCheck, GraduationCap, Award, ShieldAlert,
+  CalendarX, CalendarCheck, GraduationCap, Award, ShieldAlert, Landmark,
   ClipboardList, BookOpen, MessageSquare, Heart, NotebookPen, CalendarDays, Clock, Wallet,
 } from 'lucide-react';
 import { useNotifications } from '@/hooks/useNotifications';
@@ -96,6 +96,12 @@ function getNotifIcon(type: string) {
     //    (le personnel est notifié chaque mois, PDF téléchargeable dans « Ma Paie »).
     case 'PAYROLL_DOCUMENT_ISSUED':
       return <Wallet className="w-4 h-4 text-emerald-700" />;
+    // ⭐ 2026-12-14 — Examens nationaux Federis : publication des résultats
+    //    (patronat → parent) + relevé de notes envoyé par l'école au parent.
+    case 'EXAM_RESULT_PUBLISHED':
+      return <GraduationCap className="w-4 h-4 text-emerald-700" />;
+    case 'NATIONAL_EXAM_RELEVE':
+      return <Landmark className="w-4 h-4 text-indigo-700" />;
     default:
       return <FileText className="w-4 h-4 text-slate-500" />;
   }

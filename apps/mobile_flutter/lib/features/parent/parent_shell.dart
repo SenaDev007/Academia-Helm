@@ -123,6 +123,14 @@ class _ParentShellState extends ConsumerState<ParentShell> {
                 'relationship': c.relationship,
                 'isPrimary': c.isPrimary,
                 'teacher': c.teacher,
+                // ⭐ 2026-12-14 — BUG parité : ces deux champs étaient parsés
+                //    par ParentChild (parent_repository.dart) mais PERDUS ici →
+                //    `bilingualEnabled` toujours false dans les 5 écrans
+                //    parents (filtre de piste FR/EN des Notes/Bulletins — dont
+                //    l'onglet Examens nationaux — jamais affiché) et le
+                //    titulaire de la piste anglophone absent du dashboard.
+                'teacherEn': c.teacherEn,
+                'bilingualEnabled': c.bilingualEnabled,
                 'account': c.account,
               })
           .toList();

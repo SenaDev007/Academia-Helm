@@ -209,6 +209,84 @@ export class ParentPortalController {
   }
 
   /**
+   * ⭐ 2026-12-14 — PISTE ANGLOPHONE : traduction code FR → code EN
+   *    (même table que BilingualStructureService.GRADE_FR_TO_EN, dupliquée
+   *    ici en local pour éviter une dépendance circulaire).
+   *    Ex: 'CI' → 'P1', 'MAT1' → 'NUR1', 'CE1_A' → 'P3_A' (préfixe).
+   */
+  private static readonly GRADE_FR_TO_EN: Record<string, string> = {
+    MAT1: 'NUR1',
+    MAT2: 'NUR2',
+    CI: 'P1',
+    CP: 'P2',
+    CE1: 'P3',
+    CE2: 'P4',
+    CM1: 'P5',
+    CM2: 'P6',
+  };
+
+  private translateCodeFrToEn(code: string): string {
+    if (!code) return '';
+    const map = ParentPortalController.GRADE_FR_TO_EN;
+    if (map[code]) return map[code];
+    for (const [fr, en] of Object.entries(map)) {
+      if (code.startsWith(fr)) return code.replace(fr, en);
+    }
+    return code;
+  }
+
+  /**
+   * ⭐ 2026-12-14 — PISTE ANGLOPHONE : résolution de la section EN miroir
+   *    d'une classe FR (écoles bilingues). Les enseignants anglophones sont
+   *    affectés aux SECTIONS EN (Primary One = CI, etc. — cf.
+   *    bilingual-structure.service autoCreateEnSectionForFrSection :
+   *    language='EN', officialClassId → AcademicClass languageTrack='EN',
+   *    code traduit CI→P1) : sans ce pont, le parent ne voit RIEN de la
+   *    piste EN (enseignant, cahier journal, devoirs).
+   *    Retourne null pour une école monolingue (aucune classe language='EN').
+   */
+  private async resolveEnSiblingClass(
+    tenantId: string,
+    classId: string,
+  ): Promise<string | null> {
+    try {
+      const fr: any = await this.prisma.$queryRawUnsafe(
+        `SELECT c."academicYearId", c."officialClassId", c."code" AS "secCode",
+                ac."code" AS "acCode"
+         FROM "classes" c
+         LEFT JOIN "pedagogy_academic_classes" ac ON ac."id" = c."officialClassId"
+         WHERE c."id" = $1 LIMIT 1`,
+        classId,
+      ).catch(() => []);
+      if (!fr || fr.length === 0) return null;
+      const { academicYearId, acCode, secCode } = fr[0];
+      if (!academicYearId) return null;
+
+      const enAcCode = this.translateCodeFrToEn(acCode || '');
+      const enSecCode = this.translateCodeFrToEn(secCode || '');
+
+      // Section EN miroir : section physique language='EN' liée à
+      // l'AcademicClass EN (code traduit), ou code de section traduit.
+      const en: any = await this.prisma.$queryRawUnsafe(
+        `SELECT c2."id"
+         FROM "classes" c2
+         WHERE c2."tenantId" = $1 AND c2."academicYearId" = $2
+           AND c2."language" = 'EN'
+           AND ( c2."officialClassId" IN (
+                   SELECT "id" FROM "pedagogy_academic_classes"
+                   WHERE "tenantId" = $1 AND "academicYearId" = $2
+                     AND "code" = $3 )
+                 OR ($4::text <> '' AND c2."code" = $4) )
+         LIMIT 1`,
+        tenantId, academicYearId, enAcCode || '\u0000none', enSecCode,
+      ).catch(() => []);
+      return en?.[0]?.id || null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * ⭐ 2026-12-14 — RÉSOLUTION DES ENSEIGNANTS PAR PISTE (écoles bilingues).
    * Miroir du pattern bulletins.controller.ts :1629-1760 :
    *   • FR = professeur principal (classes.mainTeacherId PAR SECTION →
@@ -237,52 +315,73 @@ export class ParentPortalController {
 
     try {
       // 1. Professeur principal (PAR SECTION, LOT 217 → héritage AcademicClass).
-      const mains: any = await this.prisma.$queryRawUnsafe(
-        `SELECT t."id", t."firstName", t."lastName", t."email", t."phone",
-                t."assignedLanguages"
-         FROM "classes" c
-         LEFT JOIN "pedagogy_academic_classes" ac ON ac."id" = c."officialClassId"
-         INNER JOIN "teachers" t ON t."id" = COALESCE(c."mainTeacherId", ac."mainTeacherId")
-         WHERE c."id" = $1 LIMIT 2`,
-        classId,
-      ).catch(() => []);
+      //    ⭐ PISTE ANGLOPHONE : les enseignants EN sont affectés à la SECTION
+      //    EN miroir → on résout d'abord cette section puis on refait les deux
+      //    requêtes pour elle (sinon teacherEn restait null).
+      const fetchRows = async (cid: string) => {
+        const mains: any = await this.prisma.$queryRawUnsafe(
+          `SELECT t."id", t."firstName", t."lastName", t."email", t."phone",
+                  t."assignedLanguages"
+           FROM "classes" c
+           LEFT JOIN "pedagogy_academic_classes" ac ON ac."id" = c."officialClassId"
+           INNER JOIN "teachers" t ON t."id" = COALESCE(c."mainTeacherId", ac."mainTeacherId")
+           WHERE c."id" = $1 LIMIT 2`,
+          cid,
+        ).catch(() => []);
+        const tcas: any = await this.prisma.$queryRawUnsafe(
+          `SELECT DISTINCT ON (t."id")
+                  t."id", t."firstName", t."lastName", t."email", t."phone",
+                  t."assignedLanguages", s."language" AS "subjectLanguage"
+           FROM "teacher_class_assignments" tca
+           INNER JOIN "teachers" t ON t."id" = tca."teacherId"
+           LEFT JOIN "class_subjects" cs ON cs."id" = tca."classSubjectId"
+           LEFT JOIN "subjects" s ON s."id" = cs."subjectId"
+           WHERE tca."classId" = $1 LIMIT 60`,
+          cid,
+        ).catch(() => []);
+        return {
+          mainRows: (mains || []).map(shape),
+          tcaRows: (tcas || []).map(shape),
+          rawTcas: tcas || [],
+        };
+      };
 
-      // 2. Affectations de matières de la classe (+ langue de la matière).
-      const tcas: any = await this.prisma.$queryRawUnsafe(
-        `SELECT DISTINCT ON (t."id")
-                t."id", t."firstName", t."lastName", t."email", t."phone",
-                t."assignedLanguages", s."language" AS "subjectLanguage"
-         FROM "teacher_class_assignments" tca
-         INNER JOIN "teachers" t ON t."id" = tca."teacherId"
-         LEFT JOIN "class_subjects" cs ON cs."id" = tca."classSubjectId"
-         LEFT JOIN "subjects" s ON s."id" = cs."subjectId"
-         WHERE tca."classId" = $1 LIMIT 60`,
-        classId,
-      ).catch(() => []);
-
-      const mainRows = (mains || []).map(shape);
-      const tcaRows = (tcas || []).map(shape);
-
-      // FR : principal FR/null → principal quelconque → TCA FR/null → TCA 1er.
-      const fr =
-        mainRows.find((r: any) => has(r.languages, 'FR')) ||
-        mainRows[0] ||
-        tcaRows.find((r: any) =>
-          (r.languages.includes('FR') || r.languages.length === 0)) ||
-        tcaRows[0] ||
+      const pickFr = (r: { mainRows: any[]; tcaRows: any[] }): any =>
+        r.mainRows.find((x: any) => has(x.languages, 'FR')) ||
+        r.mainRows[0] ||
+        r.tcaRows.find((x: any) =>
+          (x.languages.includes('FR') || x.languages.length === 0)) ||
+        r.tcaRows[0] ||
         null;
 
-      // EN : TCA « EN » (langue du profil, puis matière EN) → principal EN.
-      const enTcaSubject = (tcas || []).find(
-        (r: any) => r.subjectLanguage === 'EN',
-      );
-      const en =
-        tcaRows.find((r: any) => r.languages.includes('EN')) ||
-        (enTcaSubject ? shape(enTcaSubject) : null) ||
-        mainRows.find((r: any) => r.languages.includes('EN')) ||
-        null;
+      const pickEn = (r: {
+        mainRows: any[]; tcaRows: any[]; rawTcas: any[];
+      }): any => {
+        const enTcaSubject = r.rawTcas.find(
+          (x: any) => x.subjectLanguage === 'EN',
+        );
+        return (
+          r.tcaRows.find((x: any) => x.languages.includes('EN')) ||
+          (enTcaSubject ? shape(enTcaSubject) : null) ||
+          r.mainRows.find((x: any) => x.languages.includes('EN')) ||
+          null
+        );
+      };
 
-      return { fr: fr || null, en: en || null };
+      const frRows = await fetchRows(classId);
+      const fr = pickFr(frRows);
+
+      // EN : d'abord la section miroir (source de vérité bilingue), puis en
+      // repli legacy les affectations posées directement sur la classe FR.
+      let en: any = null;
+      const enClassId = await this.resolveEnSiblingClass(tenantId, classId);
+      if (enClassId) {
+        const enRows = await fetchRows(enClassId);
+        en = pickEn(enRows);
+      }
+      if (!en) en = pickEn(frRows);
+
+      return { fr: fr || null, en };
     } catch {
       return { fr: null, en: null };
     }
@@ -934,9 +1033,19 @@ export class ParentPortalController {
     const classId = enrollment?.[0]?.classId || null;
     const className = enrollment?.[0]?.className || '—';
 
-    // 3. Cahier journal du jour (entries JSON)
-    let cahierJournal: any = null;
+    // ⭐ PISTE ANGLOPHONE — les devoirs/journaux EN sont posés sur la section
+    //    miroir (language='EN') : on interroge les DEUX classes.
+    let trackClassIds: string[] = classId ? [classId] : [];
     if (classId) {
+      const enClassId = await this.resolveEnSiblingClass(tenantId, classId);
+      if (enClassId) trackClassIds.push(enClassId);
+    }
+
+    // 3. Cahier journal du jour (entries JSON) — FR en principal, les deux
+    //    pistes exposées via journals[] (écoles bilingues).
+    let cahierJournal: any = null;
+    let journals: any[] = [];
+    if (trackClassIds.length > 0) {
       // Calculer le lundi de la semaine
       const now = new Date();
       const day = now.getDay();
@@ -946,41 +1055,61 @@ export class ParentPortalController {
       const weekStart = monday.toISOString().split('T')[0];
 
       const cj: any = await this.prisma.$queryRawUnsafe(
-        `SELECT "entries", "observations", "status"
-         FROM "cahier_journal_entries"
-         WHERE "tenantId" = $1 AND "classId" = $2
-         AND "weekStartDate" = $3::date LIMIT 1`,
-        tenantId, classId, weekStart,
+        `SELECT cj."entries", cj."observations", cj."status",
+                c."language" AS "classLanguage"
+         FROM "cahier_journal_entries" cj
+         LEFT JOIN "classes" c ON c."id" = cj."classId"
+         WHERE cj."tenantId" = $1 AND cj."classId" = ANY($2::text[])
+         AND cj."weekStartDate" = $3::date LIMIT 2`,
+        tenantId, trackClassIds, weekStart,
       ).catch(() => []);
 
-      if (cj && cj.length > 0) {
-        const dayNames = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
-        const todayKey = dayNames[now.getDay()];
-        let entries = cj[0].entries;
+      const trackOfRow = (r: any): string =>
+        r.classLanguage === 'EN' || r.classLanguage === 'FR'
+          ? r.classLanguage
+          : 'FR';
+      const dayNames = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+      const todayKey = dayNames[now.getDay()];
+      const parseEntries = (raw: any) => {
+        let entries = raw;
         if (typeof entries === 'string') {
           try { entries = JSON.parse(entries); } catch { entries = {}; }
         }
+        return entries ?? {};
+      };
+
+      journals = (cj || []).map((row: any) => ({
+        track: trackOfRow(row),
+        todayEntries: parseEntries(row.entries)[todayKey] || {},
+        status: row.status,
+        observations: row.observations,
+      }));
+
+      const mainRow =
+        (cj || []).find((r: any) => trackOfRow(r) === 'FR') || (cj || [])[0];
+      if (mainRow) {
         cahierJournal = {
-          todayEntries: entries[todayKey] || {},
-          status: cj[0].status,
-          observations: cj[0].observations,
+          todayEntries: parseEntries(mainRow.entries)[todayKey] || {},
+          status: mainRow.status,
+          observations: mainRow.observations,
         };
       }
     }
 
-    // 4. Devoirs donnés (HomeworkEntry) pour la classe
+    // 4. Devoirs donnés (HomeworkEntry) — les DEUX pistes (FR + EN miroir),
+    //    avec la langue de la matière (le filtrage UI est déjà parité).
     let homeworks: any[] = [];
-    if (classId) {
+    if (trackClassIds.length > 0) {
       homeworks = await this.prisma.$queryRawUnsafe(
         `SELECT h."id", h."title", h."description", h."dueDate", h."maxScore",
-                s."name" as "subjectName"
+                s."name" as "subjectName", s."language" as "subjectLanguage"
          FROM "homework_entries" h
          LEFT JOIN "subjects" s ON s."id" = h."subjectId"
-         WHERE h."tenantId" = $1 AND h."classId" = $2
+         WHERE h."tenantId" = $1 AND h."classId" = ANY($2::text[])
          AND h."academicYearId" = $3
          AND h."dueDate" >= CURRENT_DATE
          ORDER BY h."dueDate" ASC LIMIT 20`,
-        tenantId, classId, academicYearId,
+        tenantId, trackClassIds, academicYearId,
       ).catch(() => []);
 
       // Statut de chaque devoir pour cet élève
@@ -1009,6 +1138,8 @@ export class ParentPortalController {
       attendance: attendance?.[0] || null,
       className,
       cahierJournal,
+      // ⭐ PISTE ANGLOPHONE — journaux par piste (FR principal rétro-compat.)
+      journals,
       homeworks,
     };
   }
@@ -1043,6 +1174,11 @@ export class ParentPortalController {
     const classId = enrollment[0].classId;
     if (!classId) return [];
 
+    // ⭐ PISTE ANGLOPHONE — devoirs posés sur la section EN miroir aussi.
+    const trackClassIds: string[] = [classId];
+    const enClassId = await this.resolveEnSiblingClass(tenantId, classId);
+    if (enClassId) trackClassIds.push(enClassId);
+
     // ⭐ Étendre le SELECT pour inclure tous les champs ajoutés par la refonte Travaux & Suivi :
     //    taskType, status, presentationDate, attachments, observations, lessonPlanId
     //    + filtre optionnel par taskType (HOMEWORK | RESEARCH | LESSON | RECITATION | PRACTICAL | PROJECT)
@@ -1054,14 +1190,14 @@ export class ParentPortalController {
              h."lessonPlanId",
              s."name" AS "subjectName", s."code" AS "subjectCode",
              s."language" AS "subjectLanguage",
-             c."name" AS "className"
+             c."name" AS "className", c."language" AS "classLanguage"
       FROM "homework_entries" h
       LEFT JOIN "subjects" s ON s."id" = h."subjectId"
       LEFT JOIN "classes" c ON c."id" = h."classId"
-      WHERE h."tenantId" = $1 AND h."classId" = $2
+      WHERE h."tenantId" = $1 AND h."classId" = ANY($2::text[])
       AND h."academicYearId" = $3
     `;
-    const params: any[] = [tenantId, classId, academicYearId];
+    const params: any[] = [tenantId, trackClassIds, academicYearId];
     let paramIdx = 4;
 
     if (taskType) {
@@ -1076,7 +1212,7 @@ export class ParentPortalController {
       sql += ` AND h."dueDate" <= $${paramIdx++}`;
       params.push(new Date(to));
     }
-    sql += ` ORDER BY h."dueDate" DESC LIMIT 50`;
+    sql += ` ORDER BY h."dueDate" DESC LIMIT 80`;
 
     const homeworks: any = await this.prisma.$queryRawUnsafe(sql, ...params).catch(() => []);
 
@@ -1521,6 +1657,11 @@ export class ParentPortalController {
     // ⭐ 2026-12-14 — écoles bilingues : TOUTES les entrées de la semaine
     //    (une par enseignant par piste) sont retournées avec la piste
     //    déduite d'assignedLanguages — le parent voit le journal FR ET EN.
+    //    ⭐ PISTE ANGLOPHONE — les enseignants EN écrivent sur la section
+    //    miroir (language='EN') : on interroge les DEUX classes (FR + miroir)
+    //    et la piste de chaque entrée vient d'abord de la langue de section.
+    const enSiblingId = await this.resolveEnSiblingClass(tenantId, classId);
+    const journalClassIds = enSiblingId ? [classId, enSiblingId] : [classId];
     const cj: any = await this.prisma.$queryRawUnsafe(
       `SELECT cj."id", cj."entries", cj."observations", cj."status",
               cj."weekStartDate", cj."submittedAt", cj."validatedAt",
@@ -1528,16 +1669,16 @@ export class ParentPortalController {
               t."firstName" as "teacherFirstName", t."lastName" as "teacherLastName",
               t."email" as "teacherEmail", t."phone" as "teacherPhone",
               t."assignedLanguages" as "teacherLanguages",
-              c."name" as "className",
+              c."name" as "className", c."language" as "classLanguage",
               sl."code" as "levelCode", sl."name" as "levelName"
        FROM "cahier_journal_entries" cj
        LEFT JOIN "teachers" t ON t."id" = cj."teacherId"
        LEFT JOIN "classes" c ON c."id" = cj."classId"
        LEFT JOIN "school_levels" sl ON sl."id" = c."schoolLevelId"
-       WHERE cj."tenantId" = $1 AND cj."classId" = $2
+       WHERE cj."tenantId" = $1 AND cj."classId" = ANY($2::text[])
        AND cj."weekStartDate" = $3::date
        ORDER BY cj."createdAt" ASC`,
-      tenantId, classId, weekStart,
+      tenantId, journalClassIds, weekStart,
     ).catch(() => []);
 
     if (!cj || cj.length === 0) {
@@ -1566,7 +1707,12 @@ export class ParentPortalController {
 
     const journals = (cj || []).map((row: any) => ({
       id: row.id,
-      track: trackOf(row.teacherLanguages),
+      // Langue de la section d'abord (miroir EN = piste EN certaine),
+      // puis assignedLanguages de l'enseignant en repli.
+      track:
+        row.classLanguage === 'EN' || row.classLanguage === 'FR'
+          ? row.classLanguage
+          : trackOf(row.teacherLanguages),
       teacherName:
         `${row.teacherFirstName || ''} ${row.teacherLastName || ''}`.trim() || null,
       teacherEmail: row.teacherEmail || null,
@@ -1588,13 +1734,16 @@ export class ParentPortalController {
       journals.find((j: any) => j.track === 'FR') || journals[0];
 
     // Récupérer la liste des semaines disponibles (pour navigation frontend)
+    // ⭐ PISTE ANGLOPHONE — semaines des DEUX classes, dédupliquées par
+    //    semaine (DISTINCT ON — le statut affiché est celui de la 1ʳᵉ ligne).
     const availableWeeks: any = await this.prisma.$queryRawUnsafe(
-      `SELECT DISTINCT "weekStartDate"::text as "weekStart", "status"
+      `SELECT DISTINCT ON ("weekStartDate")
+              "weekStartDate"::text as "weekStart", "status"
        FROM "cahier_journal_entries"
-       WHERE "tenantId" = $1 AND "classId" = $2
+       WHERE "tenantId" = $1 AND "classId" = ANY($2::text[])
        AND "academicYearId" = $3
-       ORDER BY "weekStartDate" DESC LIMIT 12`,
-      tenantId, classId, academicYearId,
+       ORDER BY "weekStartDate" DESC`,
+      tenantId, journalClassIds, academicYearId,
     ).catch(() => []);
 
     return {
@@ -1634,13 +1783,18 @@ export class ParentPortalController {
       await this.assertClassBelongsToGuardian(tenantId, user?.id, classId, academicYearId);
     }
 
+    // ⭐ PISTE ANGLOPHONE — semaines des DEUX sections (FR + miroir EN).
+    const enSiblingId = await this.resolveEnSiblingClass(tenantId, classId);
+    const journalClassIds = enSiblingId ? [classId, enSiblingId] : [classId];
+
     const weeks: any = await this.prisma.$queryRawUnsafe(
-      `SELECT "weekStartDate"::text as "weekStart", "status", "submittedAt"
+      `SELECT DISTINCT ON ("weekStartDate")
+              "weekStartDate"::text as "weekStart", "status", "submittedAt"
        FROM "cahier_journal_entries"
-       WHERE "tenantId" = $1 AND "classId" = $2
+       WHERE "tenantId" = $1 AND "classId" = ANY($2::text[])
        AND "academicYearId" = $3
-       ORDER BY "weekStartDate" DESC LIMIT 24`,
-      tenantId, classId, academicYearId,
+       ORDER BY "weekStartDate" DESC`,
+      tenantId, journalClassIds, academicYearId,
     ).catch(() => []);
 
     return weeks || [];
@@ -1675,7 +1829,8 @@ export class ParentPortalController {
     // Niveau officiel de la classe physique (code CI/CP/CE1/…).
     const level: any = await this.prisma.$queryRawUnsafe(
       `SELECT c."name" AS "className", c."officialClassId",
-              ac."officialClassId" AS "acOfficial", ac."name" AS "acName"
+              ac."officialClassId" AS "acOfficial", ac."name" AS "acName",
+              ac."code" AS "acCode"
        FROM "classes" c
        LEFT JOIN "pedagogy_academic_classes" ac ON ac."id" = c."officialClassId"
        WHERE c."id" = $1 LIMIT 1`,
@@ -1690,6 +1845,23 @@ export class ParentPortalController {
       (levelMatch ? levelMatch[1].toUpperCase() : null);
     if (!classLevel) return { available: false, classLevel: null, plans: [] };
 
+    // ⭐ PISTE ANGLOPHONE — les plans EN (Scheme of Work / Weekly Record)
+    //    sont stockés sous les CODES EN (P1..P6, NUR1/NUR2, et
+    //    MATERNELLE_GRANDS pour la maternelle — cf.
+    //    PedagogicalSpaceWorkspaceEN FR_TO_EN) : on interroge le niveau FR
+    //    ET ses candidats EN dans une seule requête (ANY).
+    const levelCandidates: string[] = [classLevel];
+    const frGradeCode = (level?.[0]?.acCode || '').split('_')[0] || '';
+    const enFromAc = this.translateCodeFrToEn(frGradeCode);
+    if (enFromAc && enFromAc !== frGradeCode) levelCandidates.push(enFromAc);
+    const enFromName = levelMatch
+      ? this.translateCodeFrToEn(levelMatch[1].toUpperCase())
+      : '';
+    if (enFromName && !levelCandidates.includes(enFromName)) levelCandidates.push(enFromName);
+    if (/MATERNELLE/i.test(className) && !levelCandidates.includes('MATERNELLE_GRANDS')) {
+      levelCandidates.push('MATERNELLE_GRANDS');
+    }
+
     const docType = ['SCHEME_OF_WORK', 'WEEKLY_RECORD', 'PLAN'].includes(documentType || '')
       ? documentType
       : null;
@@ -1703,8 +1875,8 @@ export class ParentPortalController {
                FROM "monthly_plans" mp
                LEFT JOIN "teachers" t ON t."id" = mp."teacherId"
                WHERE mp."tenantId" = $1 AND mp."academicYearId" = $2
-               AND mp."classLevel" = $3`;
-    const params: any[] = [tenantId, academicYearId, classLevel];
+               AND mp."classLevel" = ANY($3::text[])`;
+    const params: any[] = [tenantId, academicYearId, levelCandidates];
     let idx = 4;
     if (docType) {
       sql += ` AND mp."documentType" = $${idx++}`;
@@ -1718,7 +1890,8 @@ export class ParentPortalController {
 
     const rows: any = await this.prisma.$queryRawUnsafe(sql, ...params).catch(() => []);
 
-    // Groupement par (matière = domain) avec enseignant + piste.
+    // Groupement par (matière × piste) avec enseignant + piste — FR et EN
+    // coexistent dans la réponse (badge EN côté UI), pas de mélange.
     const trackOf = (langs: any): string => {
       const list = Array.isArray(langs)
         ? langs.filter((x: any) => typeof x === 'string')
@@ -1728,21 +1901,23 @@ export class ParentPortalController {
     const bySubject = new Map<string, any>();
     for (const r of rows || []) {
       const subject = r.domain || '—';
-      if (!bySubject.has(subject)) {
-        bySubject.set(subject, {
+      const track = trackOf(r.teacherLanguages);
+      const key = `${subject}|${track}`;
+      if (!bySubject.has(key)) {
+        bySubject.set(key, {
           subject,
           teacherName:
             `${r.teacherFirstName || ''} ${r.teacherLastName || ''}`.trim() || null,
           teacherLanguages: Array.isArray(r.teacherLanguages)
             ? r.teacherLanguages
             : [],
-          track: trackOf(r.teacherLanguages),
+          track,
           status: r.status,
           month: r.month,
           cells: [],
         });
       }
-      bySubject.get(subject).cells.push({
+      bySubject.get(key).cells.push({
         weekNumber: r.weekNumber,
         subDomain: r.subDomain,
         content: r.content,

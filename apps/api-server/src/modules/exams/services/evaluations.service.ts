@@ -578,6 +578,23 @@ export class EvaluationsService {
       }
     }
 
+    // ⭐ PISTE ANGLOPHONE (2026-12-14) — langue par défaut = langue de la
+    //    CLASSE (section miroir language='EN' → évaluation EN) : évite les
+    //    évaluations EN étiquetées FR (groupées au mauvais onglet chez le
+    //    parent) quand le frontend ne passe pas language.
+    let evalLanguage: string = (data as any).language || '';
+    if (!evalLanguage) {
+      try {
+        const cls = await this.prisma.class.findFirst({
+          where: { id: data.classId },
+          select: { language: true },
+        });
+        evalLanguage = cls?.language === 'EN' ? 'EN' : 'FR';
+      } catch {
+        evalLanguage = 'FR';
+      }
+    }
+
     return this.prisma.evaluation.create({
       data: {
         tenantId,
@@ -599,7 +616,7 @@ export class EvaluationsService {
         status: 'PLANNED',
         createdBy: data.createdBy || null,
         // ⭐ 2026-10-01 — Marquer la piste linguistique de l'évaluation
-        language: (data as any).language || 'FR',
+        language: evalLanguage,
       },
       include: {
         class: true,
@@ -709,8 +726,14 @@ export class EvaluationsService {
     // Étape 0 : charger les classes opérationnelles + leur classe officielle
     const operationalClasses = await this.prisma.class.findMany({
       where: { id: { in: data.classIds } },
-      select: { id: true, name: true, officialClassId: true },
+      select: { id: true, name: true, officialClassId: true, language: true },
     });
+    // ⭐ PISTE ANGLOPHONE — langue par défaut PAR CLASSE (miroir EN → EN).
+    const classLanguageById = new Map(
+      operationalClasses.map(
+        (c) => [c.id, c.language === 'EN' ? 'EN' : 'FR'] as [string, string],
+      ),
+    );
     const officialClassIds = Array.from(
       new Set(
         operationalClasses
@@ -867,6 +890,7 @@ export class EvaluationsService {
       teacherId: string | null;
       status: string;
       createdBy: string | null;
+      language: string;
     }> = [];
 
     // ⭐ RÉORGANISATION 2026-11-17 — classes sans AUCUNE matière : on refuse
@@ -929,7 +953,8 @@ export class EvaluationsService {
           status: 'PLANNED',
           createdBy: data.createdBy || null,
           // ⭐ 2026-10-01 — Marquer la piste linguistique de l'évaluation
-          language: data.language || 'FR',
+          //    (⭐ 2026-12-14 — défaut = langue de la CLASSE, pas 'FR' aveugle)
+          language: data.language || classLanguageById.get(classId) || 'FR',
         });
       }
     }

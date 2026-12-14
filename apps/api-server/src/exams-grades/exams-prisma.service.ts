@@ -453,6 +453,41 @@ export class ExamsPrismaService {
       },
     });
 
+    // ⭐ PISTE ANGLOPHONE (2026-12-14) — classes miroirs EN : les élèves y
+    //    sont liés via class_students (l'inscription financière reste sur la
+    //    section FR — cf. bilingual-structure.service) ; student_enrollments
+    //    seul renvoyait 0 élève → fiche de saisie EN vide. Fusion + dédup
+    //    (même pattern que grades.service.ts:246-266).
+    let gradedStudents: Array<{
+      studentId: string;
+      student: any;
+      localStudentMatricule?: string | null;
+    }> = enrollments;
+    try {
+      const classStudents = await this.prisma.classStudent.findMany({
+        where: {
+          classId: exam.classId,
+          tenantId,
+          academicYearId: exam.academicYearId,
+          status: 'ACTIVE',
+        },
+        include: { student: true },
+      });
+      if (classStudents.length > 0) {
+        const known = new Set(enrollments.map((e) => e.studentId));
+        const extras = classStudents
+          .filter((cs) => cs.student && !known.has(cs.studentId))
+          .map((cs) => ({
+            studentId: cs.studentId,
+            student: cs.student,
+            localStudentMatricule: null,
+          }));
+        if (extras.length > 0) gradedStudents = [...enrollments, ...extras];
+      }
+    } catch {
+      // ClassStudent indisponible → comportement historique
+    }
+
     // 2. Fetch all exams of this subject in the same class, period, and year
     // because grading sheet collects scores for all types (columns) of exams
     const relatedExams = await this.prisma.exam.findMany({
@@ -471,13 +506,13 @@ export class ExamsPrismaService {
     const scores = await this.prisma.examScore.findMany({
       where: {
         examId: { in: examIds },
-        studentId: { in: enrollments.map((e) => e.studentId) },
+        studentId: { in: gradedStudents.map((e) => e.studentId) },
         tenantId,
       },
     });
 
     // 4. Map students to grading row structure
-    return enrollments.map((enrollment) => {
+    return gradedStudents.map((enrollment) => {
       const studentScores: Record<string, number | null> = {};
       let isAbsent = false;
       let comment = '';
@@ -1683,12 +1718,27 @@ export class ExamsPrismaService {
         quarterId: periodId,
         status: 'DRAFT',
         student: {
-          studentEnrollments: {
-            some: {
-              classId,
-              academicYearId,
+          OR: [
+            {
+              studentEnrollments: {
+                some: {
+                  classId,
+                  academicYearId,
+                },
+              },
             },
-          },
+            // ⭐ PISTE ANGLOPHONE — élèves des sections miroirs EN (liés par
+            //    class_students, pas par student_enrollments).
+            {
+              classStudents: {
+                some: {
+                  classId,
+                  academicYearId,
+                  status: 'ACTIVE',
+                },
+              },
+            },
+          ],
         },
       },
     });
@@ -1705,6 +1755,31 @@ export class ExamsPrismaService {
     const enrollments = await this.prisma.studentEnrollment.findMany({
       where: { classId, tenantId, academicYearId },
     });
+
+    // ⭐ PISTE ANGLOPHONE (2026-12-14) — fusion avec class_students : les
+    //    sections miroirs EN n'ont PAS d'inscriptions (élèves liés par
+    //    class_students) → sans ce pont, zéro bulletin EN généré.
+    let bulletinStudents: Array<{ studentId: string }> = enrollments;
+    try {
+      const classStudents = await this.prisma.classStudent.findMany({
+        where: {
+          classId,
+          tenantId,
+          academicYearId,
+          status: 'ACTIVE',
+        },
+        select: { studentId: true },
+      });
+      if (classStudents.length > 0) {
+        const known = new Set(enrollments.map((e) => e.studentId));
+        const extras = classStudents
+          .filter((cs) => !known.has(cs.studentId))
+          .map((cs) => ({ studentId: cs.studentId }));
+        if (extras.length > 0) bulletinStudents = [...enrollments, ...extras];
+      }
+    } catch {
+      // ClassStudent indisponible → comportement historique
+    }
 
     // Determine type based on settings periodType
     const activeSettings = await this.prisma.schoolAcademicSettings.findFirst({
@@ -1723,7 +1798,7 @@ export class ExamsPrismaService {
     }
 
     // Generate bulletins
-    for (const enrollment of enrollments) {
+    for (const enrollment of bulletinStudents) {
       await this.reportCardsService
         .generateReportCard({
           tenantId,

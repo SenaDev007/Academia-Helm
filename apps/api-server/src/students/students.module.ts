@@ -35,6 +35,7 @@ import { StudentsOrionController } from './controllers/students-orion.controller
 import { PublicVerificationService } from './services/public-verification.service';
 import { StudentDossierService } from './services/student-dossier.service';
 import { PublicVerificationController } from './controllers/public-verification.controller';
+import { StudentCertificatesController } from './controllers/student-certificates.controller';
 import { StudentDossierController } from './controllers/student-dossier.controller';
 import { AdmissionController } from './controllers/admission.controller';
 import { PublicAdmissionController } from './controllers/public-admission.controller';
@@ -91,6 +92,9 @@ import { ImageOptimizationService } from '../media/image-optimization.service';
     // StudentsPrismaController has @Get(':id') which would intercept
     // /students/admissions, /students/orion, etc. otherwise.
     StudentsController,
+    // ⭐ 2026-12-14 — certificats de scolarité (école → parent) : upload PDF
+    //    + notification parents. Enregistré TÔT (avant les routes :id).
+    StudentCertificatesController,
     // ⭐ nov. 2026 — génération multiple des comptes parents (4 segments :
     // students/guardians/account/bulk — aucune collision avec les routes
     // paramétrées ; enregistré TÔT, avant les catch-all :id).

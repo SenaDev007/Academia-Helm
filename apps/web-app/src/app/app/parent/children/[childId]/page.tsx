@@ -26,7 +26,7 @@ import {
   ArrowLeft, Loader2, CalendarCheck, Wallet, FileText, BookOpen,
   CheckCircle2, XCircle, Clock, Download, CreditCard, GraduationCap,
   Phone, Mail, RefreshCw,
-  ChevronDown, ChevronRight, Calendar, Award,
+  ChevronDown, ChevronRight, Calendar, Award, FolderOpen,
 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -44,8 +44,13 @@ import ParentFinancePanel from "@/components/parent/ParentFinancePanel";
 import StudentAvatar from "@/components/parent/StudentAvatar";
 import { ParentPaymentHistory } from "@/components/parent/ParentPaymentHistory";
 import { PaymentSuccessBanner } from "@/components/parent/PaymentSuccessBanner";
+import StudentDossierContent from "@/components/students/StudentDossierContent";
 
-type Tab = "today" | "attendance" | "payments" | "results";
+// ⭐ 2026-12-14 — 5ᵉ onglet « Dossier » : le parent voit le dossier de SON
+//    enfant, même contenu que l'onglet dossier élève de l'administration
+//    (GET /students/:id/dossier — autorisé au rôle PARENT avec vérification
+//    parent↔élève côté backend).
+type Tab = "today" | "attendance" | "payments" | "results" | "dossier";
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; icon: any }> = {
   PRESENT: { label: "Présent", color: "bg-emerald-100 text-emerald-700", icon: CheckCircle2 },
@@ -207,6 +212,7 @@ export default function ParentChildDetailPage() {
     { id: "attendance", label: "Assiduité", icon: CalendarCheck, color: "amber" },
     { id: "payments", label: "Scolarité", icon: Wallet, color: "emerald" },
     { id: "results", label: "Notes & Bulletins", icon: FileText, color: "purple" },
+    { id: "dossier", label: "Dossier", icon: FolderOpen, color: "slate" },
   ];
 
   return (
@@ -292,6 +298,24 @@ export default function ParentChildDetailPage() {
             />
           )}
           {activeTab === "attendance" && <AttendanceTab child={child} attendanceData={attendanceData} />}
+          {activeTab === "dossier" && child && (
+            <StudentDossierContent
+              student={{
+                id: child.id || childId,
+                firstName: child.firstName || "",
+                lastName: child.lastName || "",
+                matricule: child.matricule,
+                gender: child.gender,
+                status: child.status || "ACTIVE",
+                isActive: true,
+              }}
+              academicYear={academicYear}
+              onBack={() => setActiveTab("today")}
+              currentIndex={1}
+              totalStudents={1}
+              onNavigate={() => {}}
+            />
+          )}
         </>
       )}
     </div>

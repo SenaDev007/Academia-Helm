@@ -310,6 +310,15 @@ class ParentRepository {
 
   // ── Assiduité ──
 
+  /// ⭐ 2026-12-14 — DOCUMENTS officiels de l'enfant (certificats de
+  ///    scolarité archivés par l'école). Chaque item : {id, fileName,
+  ///    fileSize, mimeType, createdAt, downloadUrl} — le PDF réel se lit via
+  ///    GET /parent/documents/:id/file (authentifié, inline).
+  Future<List<Map<String, dynamic>>> childDocuments(String studentId) async {
+    final dynamic res = await _get('/parent/children/$studentId/documents');
+    return _asMapList(_payload(res));
+  }
+
   /// Historique {date, status, notes} :
   ///   • academicYearId → TOUTE l'année scolaire (vue trimestres/mois du web) ;
   ///   • month (YYYY-MM) → un seul mois (navigation) ;

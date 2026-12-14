@@ -5,6 +5,7 @@ import '../../core/api/api_exception.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
+import '../school/students/students_tab_dossiers.dart' show StudentsDossiersDetailView, StudentsDossiersStudent;
 import 'parent_repository.dart';
 import 'parent_state.dart';
 
@@ -13,7 +14,15 @@ import 'parent_state.dart';
 //   sélection d'enfant active (chips partagés), détail GET
 //   /parent/children/:studentId — infos élève, effectifs de la classe,
 //   assiduité du mois, enseignant titulaire, solde scolarité.
-//   Un bottom sheet « Fiche complète » rassemble toutes les infos.
+//   ⭐ 2026-12-14 (retour direction) — le bouton « Fiche complète » ouvre
+//   maintenant le DOSSIER ÉLÈVE COMPLET (même rendu que l'onglet « dossier
+//   élève » du module élève admin : identité, responsables légaux, parcours,
+//   bulletins, frais & paiements, assiduité & discipline, documents & carte)
+//   via la vue partagée StudentsDossiersDetailView (GET /students/:id/dossier,
+//   autorisé au rôle PARENT avec vérification parent↔élève côté backend).
+//   Les sous-fetchs réservés à l'administration (documents détaillés, carte
+//   scolaire) renvoient 403 → le repository renvoie null → sections
+//   dégradées silencieusement, sans casser le reste.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class ParentChildrenScreen extends ConsumerStatefulWidget {
@@ -265,7 +274,7 @@ class _ParentChildrenScreenState extends ConsumerState<ParentChildrenScreen> {
                 GradientButton(
                   label: 'Fiche complète',
                   icon: Icons.badge_outlined,
-                  onPressed: () => _openDetailSheet(),
+                  onPressed: () => _openDossier(),
                   height: 44,
                 ),
               ],
@@ -436,7 +445,25 @@ class _ParentChildrenScreenState extends ConsumerState<ParentChildrenScreen> {
     );
   }
 
-  // ── Bottom sheet « Fiche complète » ──
+  // ── ⭐ 2026-12-14 — DOSSIER ÉLÈVE COMPLET (bouton « Fiche complète ») ──
+  // Même rendu que l'onglet « dossier élève » du module élève admin :
+  // StudentsDossiersDetailView (7 sections, GET /students/:id/dossier —
+  // autorisé au rôle PARENT avec vérification parent↔élève côté backend).
+
+  void _openDossier() {
+    final List<Map<String, dynamic>> children = ref.read(childrenProvider);
+    if (children.isEmpty) return;
+    final int initial = clampIdx(
+        ref.read(selectedChildIndexProvider) ?? 0, children.length - 1);
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => ParentChildDossierPage(
+        children: children,
+        initialIndex: initial,
+      ),
+    ));
+  }
+
+  // ── Bottom sheet « Fiche complète » (conservé en repli) ──
 
   Future<void> _openDetailSheet() async {
     await showModalBottomSheet<void>(
@@ -688,4 +715,79 @@ num _num(dynamic v) {
   if (v is num) return v;
   if (v is String) return num.tryParse(v) ?? 0;
   return 0;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⭐ 2026-12-14 — Page pleine « Dossier de l'élève » (portail parent) —
+// héberge la vue partagée du module élève admin. Navigation entre enfants
+// via les flèches du bandeau (onNavigate), comme côté administration.
+// ═══════════════════════════════════════════════════════════════════════════
+
+class ParentChildDossierPage extends StatefulWidget {
+  const ParentChildDossierPage({
+    super.key,
+    required this.children,
+    required this.initialIndex,
+  });
+
+  final List<Map<String, dynamic>> children;
+  final int initialIndex;
+
+  @override
+  State<ParentChildDossierPage> createState() =>
+      _ParentChildDossierPageState();
+}
+
+class _ParentChildDossierPageState extends State<ParentChildDossierPage> {
+  late int _index =
+      widget.initialIndex.clamp(0, widget.children.length - 1);
+
+  /// MALE/FEMALE (normalisation parent-portal) → M/F (modèle dossier).
+  String? _genderCode(dynamic v) {
+    final String s = (v ?? '').toString().toUpperCase();
+    if (s == 'MALE' || s == 'M' || s == 'GARCON' || s == 'GARÇON') return 'M';
+    if (s == 'FEMALE' || s == 'F' || s == 'FILLE') return 'F';
+    return null;
+  }
+
+  StudentsDossiersStudent _studentOf(Map<String, dynamic> c) {
+    return StudentsDossiersStudent(
+      id: '${c['id'] ?? c['studentId'] ?? ''}',
+      firstName: '${c['firstName'] ?? ''}',
+      lastName: '${c['lastName'] ?? ''}',
+      matricule: c['matricule']?.toString(),
+      gender: _genderCode(c['gender']),
+      photoUrl: c['photoUrl']?.toString(),
+      status: '${c['status'] ?? 'ACTIVE'}',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Map<String, dynamic> child = widget.children[_index];
+    final StudentsDossiersStudent student = _studentOf(child);
+    return Scaffold(
+      backgroundColor: const Color(0xFFF6F8FB),
+      appBar: AppBar(
+        backgroundColor: HelmPalette.navySite,
+        foregroundColor: Colors.white,
+        elevation: 0,
+        title: Text(
+          'Dossier — ${student.displayName}',
+          style: const TextStyle(
+              fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white),
+        ),
+      ),
+      body: StudentsDossiersDetailView(
+        key: ValueKey<String>(student.id),
+        student: student,
+        position: _index + 1,
+        total: widget.children.length,
+        onBack: () => Navigator.of(context).maybePop(),
+        onNavigate: (int i) => setState(() {
+          _index = i.clamp(0, widget.children.length - 1);
+        }),
+      ),
+    );
+  }
 }

@@ -35,6 +35,7 @@ import {
   NotFoundException, Logger, UseGuards, ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
+import { StorageService } from '../common/services/storage.service';
 import { TenantId } from '../common/decorators/tenant-id.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -45,7 +46,10 @@ import { Response } from 'express';
 export class ParentPortalController {
   private readonly logger = new Logger(ParentPortalController.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageService, // ⭐ 2026-12-14 — PDF certificats
+  ) {}
 
   /**
    * Résoudre l'ID du guardian depuis l'userId du parent connecté.
@@ -1431,5 +1435,89 @@ export class ParentPortalController {
     ).catch(() => []);
 
     return weeks || [];
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // ⭐ 2026-12-14 — DOCUMENTS PARENT (certificat de scolarité) — retour
+  //    direction : quand l'école génère le certificat de scolarité, le
+  //    parent doit le RECEVOIR, le visualiser dans l'app et télécharger le
+  //    PDF. Documents archivés par POST /students/:id/certificates.
+  // ═════════════════════════════════════════════════════════════════════════
+
+  /**
+   * GET /parent/children/:studentId/documents
+   * Documents officiels partageables de l'enfant (certificats de scolarité).
+   */
+  @Get('children/:studentId/documents')
+  async getChildDocuments(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: any,
+    @Param('studentId') studentId: string,
+  ) {
+    await this.assertStudentBelongsToGuardian(tenantId, user?.id, studentId);
+
+    const rows: any = await this.prisma.$queryRawUnsafe(
+      `SELECT id, "fileName", "filePath", "fileSize", "mimeType",
+              "createdAt"::text as "createdAt", "uploadedBy",
+              "academicYearId", "documentType"
+         FROM "student_documents"
+        WHERE "tenantId" = $1 AND "studentId" = $2
+          AND "documentType" = 'SCHOOL_CERTIFICATE'
+        ORDER BY "createdAt" DESC LIMIT 50`,
+      tenantId, studentId,
+    ).catch(() => []);
+
+    return (rows || []).map((d: any) => ({
+      id: d.id,
+      documentType: d.documentType,
+      fileName: d.fileName,
+      fileSize: d.fileSize,
+      mimeType: d.mimeType,
+      createdAt: d.createdAt,
+      academicYearId: d.academicYearId,
+      // Le PDF se télécharge authentifié via cette route dédiée.
+      downloadUrl: `/parent/documents/${d.id}/file`,
+    }));
+  }
+
+  /**
+   * GET /parent/documents/:documentId/file
+   * Le PDF RÉEL du document (visualisation in-app + téléchargement).
+   * Propriété vérifiée : le document doit appartenir à un enfant du parent
+   * connecté (assertStudentBelongsToGuardian).
+   */
+  @Get('documents/:documentId/file')
+  async getDocumentFile(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: any,
+    @Param('documentId') documentId: string,
+    @Res() res: Response,
+  ) {
+    const doc: any = await this.prisma.$queryRawUnsafe(
+      `SELECT id, "studentId", "fileName", "filePath", "mimeType"
+         FROM "student_documents"
+        WHERE id = $1 AND "tenantId" = $2 LIMIT 1`,
+      documentId, tenantId,
+    ).catch(() => []);
+    if (!doc || doc.length === 0) {
+      throw new NotFoundException('Document introuvable');
+    }
+    await this.assertStudentBelongsToGuardian(tenantId, user?.id, doc[0].studentId);
+
+    const buffer: Buffer = await this.storage.downloadFile(doc[0].filePath);
+    const safeName: string = doc[0].fileName || 'document.pdf';
+    const ascii = safeName
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9._-]+/g, '_');
+
+    res.setHeader('Content-Type', doc[0].mimeType || 'application/pdf');
+    res.setHeader('Content-Length', String(buffer.length));
+    // inline → visualisable in-app ; le client peut aussi l'enregistrer.
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(safeName)}`,
+    );
+    res.send(buffer);
   }
 }

@@ -631,8 +631,35 @@ function CertificateEditModal({
       drawFooter(doc, pageWidth, pageHeight, 1);
 
       doc.save(`certificat_scolarite_${student.lastName || ''}_${student.firstName || ''}.pdf`);
+
+      // ⭐ 2026-12-14 (demande promoteur) — TRANSMISSION AU PARENT : le PDF
+      //    est aussi ARCHIVÉ côté serveur (R2 + student_documents, type
+      //    SCHOOL_CERTIFICATE) et les responsables légaux sont notifiés —
+      //    le parent visualise et télécharge le certificat dans son module
+      //    Documents (web + mobile). Échec non bloquant : le téléchargement
+      //    local reste le résultat principal.
+      let archived = false;
+      try {
+        const dataUri = doc.output('datauristring');
+        const r2 = await fetch(`/api/students/${student.id}/certificates`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            pdfDataUrl: dataUri,
+            academicYearId: academicYearId || undefined,
+          }),
+        });
+        archived = r2.ok;
+        if (!r2.ok) console.warn('Archive certificat:', r2.status);
+      } catch (archiveErr) {
+        console.warn('Archive certificat impossible:', archiveErr);
+      }
+
       toast.success('✅ Certificat validé — PDF A5 sauvegardé et téléchargé', {
-        description: 'Champs manuscrits bleu (assiduité/conduite/travail), rouge (observation) + cachet du directeur.',
+        description: archived
+          ? 'Archivé côté serveur — le parent le reçoit dans son module Documents (notification envoyée).'
+          : 'Champs manuscrits bleu (assiduité/conduite/travail), rouge (observation) + cachet du directeur.',
       });
     } catch (e: any) {
       console.error('Certificate error:', e);

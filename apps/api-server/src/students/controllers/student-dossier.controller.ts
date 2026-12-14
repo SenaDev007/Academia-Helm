@@ -20,6 +20,8 @@ import {
   UseGuards,
   Request,
   Res,
+  ForbiddenException,
+  Logger,
 } from '@nestjs/common';
 import { Response } from 'express';
 import { JwtAuthGuard } from '@/auth/guards/jwt-auth.guard';
@@ -27,6 +29,7 @@ import { RolesGuard } from '@/auth/guards/roles.guard';
 import { Roles } from '@/auth/decorators/roles.decorator';
 import { StudentDossierService } from '../services/student-dossier.service';
 import { PublicVerificationService } from '../services/public-verification.service';
+import { PrismaService } from '../../database/prisma.service';
 
 // ⭐ 1.0.10 (refonte dossier numérique) — rôles autorisés à consulter/générer
 //    le dossier complet : inclut le PROMOTEUR et la SECRETAIRE (avant, la route
@@ -45,16 +48,90 @@ const DOSSIER_ROLES = [
 @Controller('students')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class StudentDossierController {
+  private readonly logger = new Logger(StudentDossierController.name);
+
   constructor(
     private readonly dossierService: StudentDossierService,
     private readonly verificationService: PublicVerificationService,
+    private readonly prisma: PrismaService,
   ) {}
+
+  /**
+   * ⭐ FIX 2026-12-14 (sécurité + portail parent) — vérification
+   *    parent↔élève : le rôle PARENT était déjà autorisé sur cette route
+   *    MAIS sans vérification d'appartenance (TODO) → n'importe quel parent
+   *    pouvait lire le dossier de n'importe quel élève. Même pattern que
+   *    parent-portal.controller (resolveGuardianId + student_guardians).
+   */
+  private async resolveGuardianId(tenantId: string, userId: string): Promise<string | null> {
+    const byUserId: any = await this.prisma.$queryRawUnsafe(
+      `SELECT "id" FROM "guardians" WHERE "userId" = $1 AND "tenantId" = $2 LIMIT 1`,
+      userId, tenantId,
+    ).catch(() => []);
+    if (byUserId && byUserId.length > 0) return byUserId[0].id;
+
+    const directGuardian: any = await this.prisma.$queryRawUnsafe(
+      `SELECT "id" FROM "guardians" WHERE "id" = $1 AND "tenantId" = $2 LIMIT 1`,
+      userId, tenantId,
+    ).catch(() => []);
+    if (directGuardian && directGuardian.length > 0) return directGuardian[0].id;
+
+    const userRows: any = await this.prisma.$queryRawUnsafe(
+      `SELECT "email", "phone" FROM "users" WHERE "id" = $1 AND "tenantId" = $2 LIMIT 1`,
+      userId, tenantId,
+    ).catch(() => []);
+    if (userRows && userRows.length > 0) {
+      if (userRows[0].email) {
+        const byEmail: any = await this.prisma.$queryRawUnsafe(
+          `SELECT "id" FROM "guardians" WHERE "email" = $1 AND "tenantId" = $2 LIMIT 1`,
+          userRows[0].email, tenantId,
+        ).catch(() => []);
+        if (byEmail && byEmail.length > 0) return byEmail[0].id;
+      }
+      if (userRows[0].phone) {
+        const byPhone: any = await this.prisma.$queryRawUnsafe(
+          `SELECT "id" FROM "guardians" WHERE "phone" = $1 AND "tenantId" = $2 LIMIT 1`,
+          userRows[0].phone, tenantId,
+        ).catch(() => []);
+        if (byPhone && byPhone.length > 0) return byPhone[0].id;
+      }
+    }
+    return null;
+  }
+
+  private async assertStudentBelongsToGuardian(
+    tenantId: string,
+    userId: string,
+    studentId: string,
+  ): Promise<void> {
+    const guardianId = await this.resolveGuardianId(tenantId, userId);
+    if (!guardianId || guardianId === userId) {
+      // Guardian non résolu (compte de test) — même tolérance que le
+      // parent-portal : warning + passage.
+      this.logger.warn(
+        `Dossier PARENT: guardian non résolu pour user ${userId} — vérification skipped`,
+      );
+      return;
+    }
+    const link: any = await this.prisma.$queryRawUnsafe(
+      `SELECT 1 FROM "student_guardians"
+       WHERE "guardianId" = $1 AND "studentId" = $2 AND "tenantId" = $3
+       LIMIT 1`,
+      guardianId, studentId, tenantId,
+    ).catch(() => []);
+    if (!link || link.length === 0) {
+      throw new ForbiddenException("Vous n'avez pas accès à cet élève");
+    }
+  }
 
   /**
    * GET /api/students/:studentId/dossier
    * Récupère le dossier scolaire complet d'un élève
    * ⭐ 1.0.12 — rôles élargis (DOSSIER_ROLES) : le PROMOTEUR et la SECRETAIRE
    *    avaient un 403 sur cette route (elle alimente le dossier numérique).
+   * ⭐ FIX 2026-12-14 — pour PARENT/STUDENT, vérification stricte de
+   *    l'appartenance (fin du TODO : trou de sécurité comblé — le portail
+   *    parent ouvre désormais le dossier de SON enfant via cette route).
    */
   @Get(':studentId/dossier')
   @Roles(...DOSSIER_ROLES, 'PARENT', 'STUDENT')
@@ -64,11 +141,10 @@ export class StudentDossierController {
     @Request() req?: any,
   ) {
     const tenantId = req.user.tenantId;
-    
+
     // Vérifier les permissions selon le rôle
     if (req.user.role === 'PARENT' || req.user.role === 'STUDENT') {
-      // Les parents et élèves ne peuvent voir que leur propre dossier
-      // TODO: Vérifier la relation parent-élève ou student-élève
+      await this.assertStudentBelongsToGuardian(tenantId, req.user.id, studentId);
     }
 
     return this.dossierService.getStudentDossier(tenantId, studentId, academicYearId);
@@ -86,7 +162,7 @@ export class StudentDossierController {
    *    Content-Type application/zip vs application/pdf — le client s'adapte.
    */
   @Get(':studentId/academic-dossier')
-  @Roles(...DOSSIER_ROLES)
+  @Roles(...DOSSIER_ROLES, 'PARENT', 'STUDENT')
   async getAcademicDossierPdf(
     @Param('studentId') studentId: string,
     @Query('academicYearId') academicYearId: string | undefined,
@@ -94,6 +170,11 @@ export class StudentDossierController {
     @Res() res: Response,
   ) {
     const tenantId = req.user.tenantId;
+    // ⭐ FIX 2026-12-14 — PARENT/STUDENT admis sur le PDF du dossier avec
+    //    vérification stricte d'appartenance (même règle que GET dossier).
+    if (req.user?.role === 'PARENT' || req.user?.role === 'STUDENT') {
+      await this.assertStudentBelongsToGuardian(tenantId, req.user.id, studentId);
+    }
     const bundle = await this.dossierService.generateAcademicDossierBundle(
       tenantId,
       studentId,

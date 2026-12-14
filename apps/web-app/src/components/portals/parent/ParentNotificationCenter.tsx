@@ -71,6 +71,7 @@ const PEDAGOGICAL_TYPES = new Set([
   'BULLETIN_PUBLISHED',
   'NEW_HOMEWORK',
   'SANCTION_CREATED',
+  'CERTIFICATE_GENERATED', // ⭐ 2026-12-14 — certificat de scolarité disponible
 ]);
 
 function getPedagogicalIcon(type: string) {

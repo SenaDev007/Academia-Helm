@@ -1,19 +1,25 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'dart:typed_data';
 
+import '../../core/api/api_client.dart';
+import '../../core/export/export_service.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
+import 'parent_repository.dart';
 import 'parent_state.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Module 10 « Documents » — miroir du web /app/parent/documents :
-// le portail parent n'expose pas encore d'endpoint de documents ; côté web
-// les cartes « Certificat de scolarité », « Attestation de paiement » et
-// « Carnet de liaison » déclenchent un simple avertissement « prochainement »
-// et le bulletin précise « disponible après les compositions ».
-// Réplique fidèle SANS bouton mort : chaque carte informe explicitement que
-// le document est généré par l'école (badge « À venir » / « Sur publication »),
-// avec le rappel des enfants concernés.
+// Module 10 « Documents » — ⭐ 2026-12-14 (retour direction) :
+//   • SUPPRIMÉS : « Attestation de paiement », « Bulletin de notes » et
+//     « Carnet de liaison » (cartes statiques « À venir ») ;
+//   • le CERTIFICAT DE SCOLARITÉ devient RÉEL : quand l'école génère le
+//     certificat (module élève → Certificats de Scolarité), le PDF est
+//     archivé côté serveur et apparaît ICI —
+//       « Visualiser » → aperçu PDF in-app (ExportService.viewRemotePdf) ;
+//       « Télécharger » → enregistrement dans Téléchargements (MediaStore) ;
+//     le parent est notifié (cloche + push) à chaque nouveau certificat.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class ParentDocumentsScreen extends ConsumerStatefulWidget {
@@ -25,177 +31,322 @@ class ParentDocumentsScreen extends ConsumerStatefulWidget {
 }
 
 class _ParentDocumentsScreenState extends ConsumerState<ParentDocumentsScreen> {
+  ParentRepository? _repo;
+  bool _loading = false;
+  String? _error;
+  List<Map<String, dynamic>> _docs = const <Map<String, dynamic>>[];
+
+  @override
+  void initState() {
+    super.initState();
+    // Premier chargement différé d'un frame (ref lisible seulement monté).
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  ParentRepository get _orCreateRepo =>
+      _repo ??= ParentRepository(ref.read(apiClientProvider).dio);
+
+  List<Map<String, dynamic>> get _children => ref.read(childrenProvider);
+
+  String _childIdOf(Map<String, dynamic> c) =>
+      '${c['id'] ?? c['studentId'] ?? ''}';
+
+  Future<void> _load() async {
+    final List<Map<String, dynamic>> children = _children;
+    if (children.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _docs = const <Map<String, dynamic>>[];
+          _loading = false;
+          _error = null;
+        });
+      }
+      return;
+    }
+    final int? selected = ref.read(selectedChildIndexProvider);
+    final int idx = clampIdx(selected ?? 0, children.length - 1);
+    final String childId = _childIdOf(children[idx]);
+    if (childId.isEmpty) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final List<Map<String, dynamic>> docs =
+          await _orCreateRepo.childDocuments(childId);
+      if (!mounted) return;
+      setState(() {
+        _docs = docs;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Impossible de charger les documents — vérifiez la connexion.';
+      });
+    }
+  }
+
+  Future<void> _selectChild(int i) async {
+    ref.read(selectedChildIndexProvider.notifier).state = i;
+    await _load();
+  }
+
+  String _childName(Map<String, dynamic> c) =>
+      '${(c['firstName'] ?? '').toString()} ${(c['lastName'] ?? '').toString()}'
+          .trim();
+
+  String _fmtDate(String? iso) {
+    final DateTime? d = DateTime.tryParse(iso ?? '');
+    if (d == null) return '';
+    return '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+  }
+
+  String _fmtSize(dynamic bytes) {
+    final num? b = bytes is num ? bytes : num.tryParse('${bytes ?? ''}');
+    if (b == null || b <= 0) return '';
+    if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(0)} Ko';
+    return '${(b / (1024 * 1024)).toStringAsFixed(1)} Mo';
+  }
+
+  /// Visualiser le PDF in-app (téléchargement authentifié → viewer).
+  Future<void> _viewDoc(Map<String, dynamic> d) async {
+    final String path = (d['downloadUrl'] ?? '').toString();
+    if (path.isEmpty) return;
+    await ExportService.viewRemotePdf(
+      context,
+      client: ref.read(apiClientProvider),
+      method: 'GET',
+      path: path,
+      fallbackFileName:
+          (d['fileName'] ?? 'certificat_scolarite.pdf').toString(),
+      loaderLabel: 'Ouverture du certificat…',
+    );
+  }
+
+  /// Télécharger → enregistrement dans « Téléchargements » (MediaStore).
+  Future<void> _downloadDoc(Map<String, dynamic> d) async {
+    final String path = (d['downloadUrl'] ?? '').toString();
+    if (path.isEmpty) return;
+    final ApiClient client = ref.read(apiClientProvider);
+    final String fileName =
+        (d['fileName'] ?? 'certificat_scolarite.pdf').toString();
+    await ExportService.runWithLoader(
+      context,
+      'Téléchargement du certificat…',
+      'Certificat enregistré dans Téléchargements.',
+      () async {
+        final Response<dynamic> res = await client.dio.get<List<int>>(
+          path,
+          options: Options(responseType: ResponseType.bytes),
+        );
+        final dynamic data = res.data;
+        final Uint8List bytes = data is Uint8List
+            ? data
+            : Uint8List.fromList((data as List<int>?) ?? const <int>[]);
+        if (bytes.isEmpty) throw Exception('PDF vide');
+        final bool saved = await ExportService.saveToDownloads(
+          bytes: bytes,
+          fileName: fileName,
+          allowShareFallback: true,
+        );
+        return saved;
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final List<Map<String, dynamic>> children = ref.watch(childrenProvider);
-    final int? selected = ref.watch(selectedChildIndexProvider);
-    final int idx = clampIdx(selected ?? 0, children.length - 1);
-    final Map<String, dynamic> child =
-        children.isNotEmpty ? children[idx] : const <String, dynamic>{};
 
     return SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-        children: <Widget>[
-          FadeSlideIn(
-            child: Row(
-              children: <Widget>[
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: HelmPalette.emeraldDeep.withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(HelmRadius.field),
-                  ),
-                  child: const Icon(Icons.folder_outlined,
-                      size: 20, color: HelmPalette.emeraldDeep),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      const Text(
-                        'Documents',
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          color: HelmPalette.navy900,
-                        ),
-                      ),
-                      Text(
-                        children.isEmpty
-                            ? 'Aucun enfant lié à votre compte'
-                            : 'Documents de ${(child['firstName'] ?? '').toString()} ${(child['lastName'] ?? '').toString()}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: HelmPalette.graphite500.withValues(alpha: 0.95),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // ── Information sur la disponibilité ──
-          FadeSlideIn(
-            delay: const Duration(milliseconds: 40),
-            child: HelmCard(
-              borderColor: HelmPalette.goldSite.withValues(alpha: 0.5),
+      child: RefreshIndicator(
+        color: HelmPalette.navySite,
+        onRefresh: _load,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          children: <Widget>[
+            FadeSlideIn(
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  const Icon(Icons.info_outline, size: 18, color: HelmPalette.goldText),
-                  const SizedBox(width: 10),
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: HelmPalette.emeraldDeep.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(HelmRadius.field),
+                    ),
+                    child: const Icon(Icons.folder_outlined,
+                        size: 20, color: HelmPalette.emeraldDeep),
+                  ),
+                  const SizedBox(width: 12),
                   const Expanded(
-                    child: Text(
-                      "Les attestations et certificats sont générés par l'école. "
-                      "Dès qu'un document officiel sera disponible pour vos enfants, "
-                      "il apparaîtra ici prêt à être partagé.",
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.45,
-                        color: HelmPalette.graphite700,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'Documents',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: HelmPalette.navy900,
+                          ),
+                        ),
+                        Text(
+                          'Certificats de scolarité générés par l\u2019école',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: HelmPalette.graphite500,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 14),
+            const SizedBox(height: 14),
 
-          // ── Cartes documents ──
-          for (int i = 0; i < _documents.length; i++)
-            FadeSlideIn(
-              delay: Duration(milliseconds: 80 + i * 40),
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: _docCard(_documents[i]),
-              ),
-            ),
-
-          const SizedBox(height: 6),
-
-          // ── Enfants concernés ──
-          if (children.isNotEmpty) ...<Widget>[
-            Text(
-              'Vos enfants',
-              style: const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.6,
-                color: HelmPalette.graphite700,
-              ),
-            ),
-            const SizedBox(height: 10),
-            for (int i = 0; i < children.length; i++)
+            // ── Sélecteur d'enfant ──
+            if (children.isNotEmpty)
               FadeSlideIn(
-                delay: Duration(milliseconds: 240 + i * 40),
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: HelmCard(
-                    padding: const EdgeInsets.all(12),
-                    child: Row(
-                      children: <Widget>[
-                        Container(
-                          width: 34,
-                          height: 34,
-                          alignment: Alignment.center,
+                delay: const Duration(milliseconds: 30),
+                child: SizedBox(
+                  height: 38,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: children.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    itemBuilder: (BuildContext ctx, int i) {
+                      final bool active =
+                          i == clampIdx(ref.watch(selectedChildIndexProvider) ?? 0,
+                              children.length - 1);
+                      return GestureDetector(
+                        onTap: () => _selectChild(i),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 8),
                           decoration: BoxDecoration(
-                            color: HelmPalette.navySite.withValues(alpha: 0.08),
-                            shape: BoxShape.circle,
+                            color: active
+                                ? HelmPalette.navySite
+                                : Colors.white,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: active
+                                  ? HelmPalette.navySite
+                                  : HelmPalette.borderInput,
+                            ),
                           ),
                           child: Text(
-                            _initialsOf(children[i]),
-                            style: const TextStyle(
-                              fontSize: 11,
+                            _childName(children[i]),
+                            style: TextStyle(
+                              fontSize: 11.5,
                               fontWeight: FontWeight.w800,
-                              color: HelmPalette.navySite,
+                              color: active
+                                  ? Colors.white
+                                  : HelmPalette.graphite700,
                             ),
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                '${(children[i]['firstName'] ?? '').toString()} ${(children[i]['lastName'] ?? '').toString()}',
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: HelmPalette.navy900,
-                                ),
-                              ),
-                              Text(
-                                '${(children[i]['className'] ?? 'Classe non assignée').toString()} · Matricule ${(children[i]['matricule'] ?? '—').toString()}',
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  color: HelmPalette.graphite500
-                                      .withValues(alpha: 0.95),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        statusBadge('Dossier école', HelmPalette.graphite500,
-                            fontSize: 9.5),
-                      ],
-                    ),
+                      );
+                    },
                   ),
                 ),
               ),
+            const SizedBox(height: 14),
+
+            // ── Contenu ──
+            if (children.isEmpty)
+              const HelmCard(
+                child: Text(
+                  'Aucun enfant lié à votre compte — les documents de vos '
+                  'enfants apparaîtront ici.',
+                  style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.45,
+                      color: HelmPalette.graphite700),
+                ),
+              )
+            else if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 42),
+                child: Center(
+                  child: Column(
+                    children: <Widget>[
+                      CircularProgressIndicator(strokeWidth: 2),
+                      SizedBox(height: 14),
+                      Text(
+                        'Chargement des certificats…',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: HelmPalette.graphite700),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else if (_error != null)
+              HelmCard(
+                borderColor: HelmPalette.crimson500.withValues(alpha: 0.4),
+                child: Column(
+                  children: <Widget>[
+                    Text(_error!,
+                        style: const TextStyle(
+                            fontSize: 12.5, color: HelmPalette.crimson600)),
+                    const SizedBox(height: 10),
+                    TextButton.icon(
+                      onPressed: _load,
+                      icon: const Icon(Icons.refresh, size: 16),
+                      label: const Text('Réessayer'),
+                    ),
+                  ],
+                ),
+              )
+            else if (_docs.isEmpty)
+              HelmCard(
+                borderColor: HelmPalette.goldSite.withValues(alpha: 0.5),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const Icon(Icons.info_outline,
+                        size: 18, color: HelmPalette.goldText),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text(
+                        'Aucun certificat de scolarité disponible pour '
+                        'l\u2019instant. Dès que l\u2019école le génère, il '
+                        'apparaît ici automatiquement — vous êtes notifié(e) '
+                        'par la cloche de notifications.',
+                        style: TextStyle(
+                            fontSize: 12,
+                            height: 1.45,
+                            color: HelmPalette.graphite700),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              for (int i = 0; i < _docs.length; i++)
+                FadeSlideIn(
+                  delay: Duration(milliseconds: 40 + i * 40),
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _certCard(_docs[i]),
+                  ),
+                ),
           ],
-        ],
+        ),
       ),
     );
   }
 
-  Widget _docCard(_Doc d) {
+  Widget _certCard(Map<String, dynamic> d) {
+    final String name = (d['fileName'] ?? 'certificat_scolarite.pdf').toString();
+    final String date = _fmtDate(d['createdAt']?.toString());
+    final String size = _fmtSize(d['fileSize']);
     return HelmCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -206,10 +357,11 @@ class _ParentDocumentsScreenState extends ConsumerState<ParentDocumentsScreen> {
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                  color: d.color.withValues(alpha: 0.10),
+                  color: HelmPalette.navySite.withValues(alpha: 0.10),
                   borderRadius: BorderRadius.circular(HelmRadius.field),
                 ),
-                child: Icon(d.icon, size: 19, color: d.color),
+                child: const Icon(Icons.file_present_outlined,
+                    size: 19, color: HelmPalette.navySite),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -217,7 +369,7 @@ class _ParentDocumentsScreenState extends ConsumerState<ParentDocumentsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Text(
-                      d.title,
+                      'Certificat de scolarité',
                       style: const TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w800,
@@ -225,7 +377,10 @@ class _ParentDocumentsScreenState extends ConsumerState<ParentDocumentsScreen> {
                       ),
                     ),
                     Text(
-                      d.subtitle,
+                      <String>[
+                        if (date.isNotEmpty) 'Délivré le $date',
+                        if (size.isNotEmpty) size,
+                      ].join(' · '),
                       style: TextStyle(
                         fontSize: 11,
                         color: HelmPalette.graphite500.withValues(alpha: 0.95),
@@ -234,94 +389,43 @@ class _ParentDocumentsScreenState extends ConsumerState<ParentDocumentsScreen> {
                   ],
                 ),
               ),
-              statusBadge(d.badge, d.badgeColor, fontSize: 9.5),
+              statusBadge('PDF', HelmPalette.emeraldDeep, fontSize: 9.5),
             ],
           ),
-          const SizedBox(height: 10),
-          Text(
-            d.detail,
-            style: TextStyle(
-              fontSize: 11.5,
-              height: 1.4,
-              color: HelmPalette.graphite700.withValues(alpha: 0.9),
-            ),
+          const SizedBox(height: 12),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _viewDoc(d),
+                  icon: const Icon(Icons.visibility_outlined, size: 16),
+                  label: const Text('Visualiser',
+                      style: TextStyle(fontWeight: FontWeight.w800)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: HelmPalette.navySite,
+                    side: BorderSide(color: HelmPalette.borderInput),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () => _downloadDoc(d),
+                  icon: const Icon(Icons.download_outlined, size: 16),
+                  label: const Text('Télécharger',
+                      style: TextStyle(fontWeight: FontWeight.w800)),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: HelmPalette.navySite,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
     );
   }
 }
-
-String _initialsOf(Map<String, dynamic> c) {
-  final String fn = (c['firstName'] ?? '').toString();
-  final String ln = (c['lastName'] ?? '').toString();
-  final String r = ((fn.isNotEmpty ? fn[0] : '') + (ln.isNotEmpty ? ln[0] : '')).toUpperCase();
-  return r.isEmpty ? '—' : r;
-}
-
-class _Doc {
-  final String title;
-  final String subtitle;
-  final String detail;
-  final IconData icon;
-  final Color color;
-  final String badge;
-  final Color badgeColor;
-
-  const _Doc({
-    required this.title,
-    required this.subtitle,
-    required this.detail,
-    required this.icon,
-    required this.color,
-    required this.badge,
-    required this.badgeColor,
-  });
-}
-
-const List<_Doc> _documents = <_Doc>[
-  _Doc(
-    title: 'Certificat de scolarité',
-    subtitle: "Atteste que l'élève est inscrit",
-    detail:
-        "Délivré par le secrétariat de l'école. Demandez-le auprès de l'administration "
-        "— il sera téléchargeable depuis ce portail dès l'activation par l'école.",
-    icon: Icons.file_present_outlined,
-    color: HelmPalette.navySite,
-    badge: 'À venir',
-    badgeColor: HelmPalette.goldText,
-  ),
-  _Doc(
-    title: 'Attestation de paiement',
-    subtitle: 'Récapitulatif des paiements',
-    detail:
-        "Générée par le service comptable après versement. En attendant, l'historique "
-        "complet des versements et les reçus sont consultables dans le module Paiements.",
-    icon: Icons.receipt_long_outlined,
-    color: HelmPalette.emeraldDeep,
-    badge: 'À venir',
-    badgeColor: HelmPalette.goldText,
-  ),
-  _Doc(
-    title: 'Bulletin de notes',
-    subtitle: 'Dernier bulletin disponible',
-    detail:
-        "Disponible après les compositions — consultable et partageable directement "
-        "dans le module Notes et Bulletins dès sa publication par l'école.",
-    icon: Icons.description_outlined,
-    color: HelmPalette.navy700,
-    badge: 'Sur publication',
-    badgeColor: HelmPalette.navySite,
-  ),
-  _Doc(
-    title: 'Carnet de liaison',
-    subtitle: "Messages de l'école",
-    detail:
-        "La communication avec l'école passe par le module Messages (Helm Connect) ; "
-        "la version carnet papier numérique sera proposée prochainement.",
-    icon: Icons.menu_book_outlined,
-    color: HelmPalette.amber,
-    badge: 'À venir',
-    badgeColor: HelmPalette.goldText,
-  ),
-];

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/academic_year_controller.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/user_scope.dart';
+import '../../core/i18n/helm_l10n.dart';
 import '../../core/auth/year_helpers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/helm_motion.dart';
@@ -53,16 +54,50 @@ const Map<String, List<String>> kStatusByTaskType = <String, List<String>>{
   'PROJECT': <String>['PENDING', 'PRESENTED', 'NOT_PRESENTED', 'LATE', 'TO_REDO'],
 };
 
-const List<({String id, String label, IconData icon})> kTasksTabs =
-    <({String id, String label, IconData icon})>[
-  (id: 'dashboard', label: 'Tableau de bord', icon: Icons.dashboard_outlined),
-  (id: 'homework', label: 'Devoirs & Exercices', icon: Icons.assignment_outlined),
-  (id: 'research', label: 'Recherches & Exposés', icon: Icons.search_outlined),
-  (id: 'notebooks', label: 'Cahiers & Copies', icon: Icons.book_outlined),
-  (id: 'lessons', label: 'Leçons & Récitations', icon: Icons.menu_book_outlined),
-  (id: 'practical', label: 'Activités pratiques', icon: Icons.palette_outlined),
-  (id: 'student-followup', label: 'Suivi par élève', icon: Icons.people_outline),
-  (id: 'stats', label: 'Statistiques & Alertes', icon: Icons.bar_chart_outlined),
+/// ⭐ 2026-12-14 (parité piste anglophone web) — `labelEn` ajouté : un
+/// enseignant mono-piste EN voit tous les onglets en anglais (règle useL).
+const List<({String id, String label, String labelEn, IconData icon})>
+    kTasksTabs = <({String id, String label, String labelEn, IconData icon})>[
+  (
+      id: 'dashboard',
+      label: 'Tableau de bord',
+      labelEn: 'Dashboard',
+      icon: Icons.dashboard_outlined),
+  (
+      id: 'homework',
+      label: 'Devoirs & Exercices',
+      labelEn: 'Homework & Exercises',
+      icon: Icons.assignment_outlined),
+  (
+      id: 'research',
+      label: 'Recherches & Exposés',
+      labelEn: 'Research & Presentations',
+      icon: Icons.search_outlined),
+  (
+      id: 'notebooks',
+      label: 'Cahiers & Copies',
+      labelEn: 'Notebooks & Copies',
+      icon: Icons.book_outlined),
+  (
+      id: 'lessons',
+      label: 'Leçons & Récitations',
+      labelEn: 'Lessons & Recitations',
+      icon: Icons.menu_book_outlined),
+  (
+      id: 'practical',
+      label: 'Activités pratiques',
+      labelEn: 'Practical Activities',
+      icon: Icons.palette_outlined),
+  (
+      id: 'student-followup',
+      label: 'Suivi par élève',
+      labelEn: 'Per-student Follow-up',
+      icon: Icons.people_outline),
+  (
+      id: 'stats',
+      label: 'Statistiques & Alertes',
+      labelEn: 'Statistics & Alerts',
+      icon: Icons.bar_chart_outlined),
 ];
 
 class TeacherTasksScreen extends ConsumerStatefulWidget {
@@ -73,6 +108,9 @@ class TeacherTasksScreen extends ConsumerStatefulWidget {
 }
 
 class _TeacherTasksScreenState extends ConsumerState<TeacherTasksScreen> {
+
+  /// ⭐ piste anglophone — UI EN (mono-piste EN du scope serveur).
+  bool get _isEn => ref.watch(helmIsEnglishProvider);
   TeacherRepository? _repo;
   String _tab = 'dashboard';
 
@@ -112,7 +150,7 @@ class _TeacherTasksScreenState extends ConsumerState<TeacherTasksScreen> {
             itemCount: kTasksTabs.length,
             separatorBuilder: (_, __) => const SizedBox(width: 8),
             itemBuilder: (BuildContext context, int i) {
-              final ({String id, String label, IconData icon}) t = kTasksTabs[i];
+              final ({String id, String label, String labelEn, IconData icon}) t = kTasksTabs[i];
               final bool isActive = t.id == _tab;
               return Material(
                 color: isActive ? HelmPalette.navy700 : Colors.white,
@@ -133,7 +171,7 @@ class _TeacherTasksScreenState extends ConsumerState<TeacherTasksScreen> {
                     ),
                     child: Center(
                       child: Text(
-                        t.label,
+                        _isEn ? t.labelEn : t.label,
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,

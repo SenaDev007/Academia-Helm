@@ -508,11 +508,17 @@ class PedagogyApi2 {
   }
 
   // ── Planification mensuelle ──
+  // ⭐ 2026-12-14 (parité piste anglophone web) — `documentType` optionnel
+  //    sur TOUT le cycle : SCHEME_OF_WORK (Scheme of Work EN, month = terme
+  //    « First Term ») / WEEKLY_RECORD (Weekly Record EN) / null = FR.
   Future<Map<String, dynamic>?> monthlyPlan(
-      String yearId, String classLevel, String month, String? teacherId) =>
+      String yearId, String classLevel, String month, String? teacherId,
+      {String? documentType}) =>
       _getMap('/pedagogy/monthly-plans',
           <String, dynamic>{'academicYearId': yearId, 'classLevel': classLevel,
-            'month': month, 'teacherId': teacherId});
+            'month': month, 'teacherId': teacherId,
+            if (documentType != null && documentType.isNotEmpty)
+              'documentType': documentType});
 
   Future<Map<String, dynamic>?> autoProposeMonthlyPlan(Map<String, dynamic> body) =>
       _post('/pedagogy/monthly-plans/auto-propose', body);
@@ -524,11 +530,14 @@ class PedagogyApi2 {
       _put('/pedagogy/monthly-plans/$cellId', <String, dynamic>{'content': content});
 
   Future<Map<String, dynamic>?> submitMonthlyPlan(Map<String, dynamic> body,
-      {required String yearId, required String classLevel, required String month, String? teacherId}) =>
+      {required String yearId, required String classLevel, required String month, String? teacherId,
+      String? documentType}) =>
       _post('/pedagogy/monthly-plans/submit',
           body,
           query: <String, dynamic>{'academicYearId': yearId, 'classLevel': classLevel,
-            'month': month, 'teacherId': teacherId});
+            'month': month, 'teacherId': teacherId,
+            if (documentType != null && documentType.isNotEmpty)
+              'documentType': documentType});
 
   Future<Map<String, dynamic>?> validateMonthlyPlan(
       {required String action, String? directorSignature, String? directorObservation,
@@ -555,10 +564,13 @@ class PedagogyApi2 {
     return rows.map(PedaMonthlyPlanPending.fromJson).toList();
   }
 
-  Future<Uint8List?> monthlyPlanPdf(String yearId, String classLevel, String month, String? teacherId) =>
+  Future<Uint8List?> monthlyPlanPdf(String yearId, String classLevel, String month, String? teacherId,
+      {String? documentType}) =>
       _pdf('/pedagogy/monthly-plans/export-pdf',
           query: <String, dynamic>{'academicYearId': yearId, 'classLevel': classLevel,
-            'month': month, 'teacherId': teacherId});
+            'month': month, 'teacherId': teacherId,
+            if (documentType != null && documentType.isNotEmpty)
+              'documentType': documentType});
 
   // ── Cahier journal ──
   Future<Map<String, dynamic>?> getOrCreateCahierJournal(Map<String, dynamic> body) =>

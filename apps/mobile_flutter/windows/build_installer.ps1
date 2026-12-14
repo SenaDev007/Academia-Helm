@@ -156,6 +156,26 @@ $meta = [ordered]@{
 $meta | ConvertTo-Json |
     Set-Content (Join-Path $root 'windows\installer\latest-metadata.json') -Encoding UTF8
 
+# 5c. ⭐ 2026-12-14 — Manifeste du canal « flutter » (l'app Windows Flutter
+#     fait son check in-app sur CE fichier — lib/core/updates/
+#     windows_update_service.dart). Format dédié (distinct du manifeste
+#     Tauri) : version, build, url, sha256, sizeBytes, pubDate, notes.
+$flutterUrl = "https://releases.academiahelm.com/desktop/flutter/x86_64/files/academia-helm_${version}_x64-setup.exe"
+$flutterNotes = ("Academia Helm $version — mise à jour de l'application " +
+                 "Windows (Flutter). Nouveautés, correctifs et performances. " +
+                 "Installation silencieuse depuis l'application.")
+$flutterManifest = [ordered]@{
+    version   = $version
+    build     = $build
+    url       = $flutterUrl
+    sha256    = $sha256
+    sizeBytes = $sizeBytes
+    pubDate   = $pubDate
+    notes     = $flutterNotes
+}
+$flutterManifest | ConvertTo-Json |
+    Set-Content (Join-Path $root 'windows\installer\latest-flutter.json') -Encoding UTF8
+
 Write-Host ''
 Write-Host '═══════════════════════════════════════════════════════════════════'
 Write-Host ("  Installateur : " + $exe)
@@ -165,4 +185,5 @@ Write-Host '  Diffusion    : déposer le .exe dans'
 Write-Host '    public/desktop/nsis/x86_64/files/ (site) ou sur'
 Write-Host '    releases.academiahelm.com/desktop/nsis/x86_64/files/'
 Write-Host '    puis publier latest.json au même niveau (x86_64/).'
+Write-Host '  Canal Flutter (maj in-app) : node scripts/publish_windows_installer.mjs'
 Write-Host '═══════════════════════════════════════════════════════════════════'

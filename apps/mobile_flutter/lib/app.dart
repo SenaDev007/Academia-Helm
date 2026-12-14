@@ -253,6 +253,11 @@ class AcademiaHelmApp extends ConsumerWidget {
         debugShowCheckedModeBanner: false,
         theme: theme,
         routerConfig: router,
+        // ⭐ 2026-12-14 — bandeau de mise à jour WINDOWS (canal flutter) :
+        //    le host vit SOUS MaterialApp pour disposer d'un contexte de
+        //    navigation (MaterialBanner / dialogues).
+        builder: (BuildContext context, Widget? child) =>
+            AppUpdateBannerHost(child: child ?? const SizedBox.shrink()),
       ),
     );
   }

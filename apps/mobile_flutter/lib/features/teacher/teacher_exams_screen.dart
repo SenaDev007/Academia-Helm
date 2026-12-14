@@ -107,6 +107,10 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
   /// de déverrouillage (verrouillage ensuite — administration seule).
   bool _retakeMode = false;
 
+  /// ⭐ 2026-12-14 — sous-onglets (miroir web :127 « Mes évaluations |
+  ///    Bulletins à signer ») : 'evaluations' | 'bulletins'.
+  String _tab = 'evaluations';
+
   void _toggleRetakeMode() {
     setState(() {
       _retakeMode = !_retakeMode;
@@ -308,7 +312,13 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
   @override
   Widget build(BuildContext context) {
     Widget body;
-    if (_selectedSession != null) {
+    if (_tab == 'bulletins' && _selectedSession == null) {
+      // ⭐ Onglet « Bulletins à signer » (signature enseignant + renvoi).
+      body = _TeacherBulletinsView(
+        repo: _repo,
+        isEnglishTrack: _isEnglishTrack,
+      );
+    } else if (_selectedSession != null) {
       body = TeacherGradingSheetView(
         repo: _repo,
         group: _selectedSession!,
@@ -350,8 +360,48 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
       transitionBuilder: HelmMotion.switcherTransition,
       child: KeyedSubtree(
         key: ValueKey<String>(
-            'exams|${_retakeMode ? 'retake' : 'normal'}|${_selectedClass?.classId ?? ''}|${_selectedSession?.classId ?? ''}|${_selectedSession?.evaluationTypeId ?? ''}'),
-        child: body,
+            'exams|$_tab|${_retakeMode ? 'retake' : 'normal'}|${_selectedClass?.classId ?? ''}|${_selectedSession?.classId ?? ''}|${_selectedSession?.evaluationTypeId ?? ''}'),
+        child: (_selectedClass == null && _selectedSession == null)
+            ? Column(
+                children: <Widget>[
+                  // ⭐ Sous-onglets « Mes évaluations | Bulletins à signer »
+                  //    (miroir web :1440 TABS HEADER) — visibles à la racine.
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    child: Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: HelmPalette.mist,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: _ModeSegment(
+                              label: _tEn(_isEnglishTrack, 'Mes évaluations',
+                                  'My evaluations'),
+                              icon: Icons.edit_note_outlined,
+                              active: _tab == 'evaluations',
+                              onTap: () => setState(() => _tab = 'evaluations'),
+                            ),
+                          ),
+                          Expanded(
+                            child: _ModeSegment(
+                              label: _tEn(_isEnglishTrack,
+                                  'Bulletins à signer', 'Report cards to sign'),
+                              icon: Icons.fact_check_outlined,
+                              active: _tab == 'bulletins',
+                              onTap: () => setState(() => _tab = 'bulletins'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Expanded(child: body),
+                ],
+              )
+            : body,
       ),
     );
   }
@@ -2325,6 +2375,405 @@ class _AbsenceButtons extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ⭐ 2026-12-14 — SOUS-ONGLET « BULLETINS À SIGNER » (parité web
+// teacher/exams/page.tsx :1590-1700, FR et piste anglophone) :
+//   • GET  /institutional-exams/bulletins/teacher-bulletins?periodId=X
+//     (le serveur filtre par piste via assignedLanguages)
+//   • POST …/class/:classId/teacher-sign {periodId, signature, evaluationTypeId?}
+//   • POST …/class/:classId/teacher-return {periodId, evaluationTypeId?}
+// Signature = celle enregistrée dans Paramètres (comme le web).
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _TeacherBulletinsView extends ConsumerStatefulWidget {
+  const _TeacherBulletinsView({required this.repo, required this.isEnglishTrack});
+
+  final TeacherRepository? repo;
+  final bool isEnglishTrack;
+
+  @override
+  ConsumerState<_TeacherBulletinsView> createState() =>
+      _TeacherBulletinsViewState();
+}
+
+class _TeacherBulletinsViewState extends ConsumerState<_TeacherBulletinsView> {
+  bool _loading = true;
+  bool _busy = false;
+  String? _error;
+  List<(String, String)> _periods = const <(String, String)>[];
+  String? _periodId;
+  List<TeacherBulletinClass> _classes = const <TeacherBulletinClass>[];
+  String? _signature;
+
+  String _t(String fr, String en) =>
+      widget.isEnglishTrack ? en : fr;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (widget.repo == null) {
+      setState(() => _loading = false);
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      final AcademicYearState ys = await ensureAcademicYearFrom(ref);
+      final String? yearId = ys.yearId ?? academicYearIdFrom(ref);
+      if (yearId == null || yearId.isEmpty) {
+        setState(() {
+          _error = _t('Année scolaire introuvable.', 'Academic year not found.');
+          _loading = false;
+        });
+        return;
+      }
+      final List<(String, String)> periods =
+          await widget.repo!.academicPeriods(yearId);
+      final String? pid = _periodId ??
+          (periods.isNotEmpty ? periods.first.$1 : null);
+      List<TeacherBulletinClass> rows = const <TeacherBulletinClass>[];
+      if (pid != null) {
+        rows = await widget.repo!.teacherBulletins(periodId: pid);
+      }
+      // Signature enregistrée (matching profil — même chaîne que l'EDT).
+      final UserModel? user = ref.read(authControllerProvider).user;
+      if (_signature == null && user != null) {
+        _signature = await widget.repo!.teacherProfileSignature(
+          academicYearId: yearId,
+          userId: user.id,
+          email: user.email,
+          matricule: user.matricule,
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _periods = periods;
+        _periodId = pid;
+        _classes = rows;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = '$e';
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _sign(TeacherBulletinClass c) async {
+    if (_busy || widget.repo == null) return;
+    if (_signature == null || _signature!.isEmpty) {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (BuildContext ctx) => AlertDialog(
+          title: Text(_t('Signature manquante', 'Missing signature')),
+          content: Text(_t(
+              'Créez votre signature numérique dans Paramètres — elle sera '
+              'apposée sur vos bulletins.',
+              'Create your digital signature in Settings — it will be '
+              'applied to your report cards.')),
+          actions: <Widget>[
+            TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: Text(_t('Fermer', 'Close'))),
+          ],
+        ),
+      );
+      return;
+    }
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(_t('Signer les bulletins', 'Sign the report cards')),
+        content: Text(_t(
+            'Apposer votre signature sur tous les bulletins de '
+            '${c.className}${c.evaluationTypeName != 'Bulletin' ? ' — ${c.evaluationTypeName}' : ''} ?',
+            'Apply your signature to all report cards of '
+            '${c.className}${c.evaluationTypeName != 'Bulletin' ? ' — ${c.evaluationTypeName}' : ''}?')),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(_t('Annuler', 'Cancel'))),
+          FilledButton(
+              style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF0E9F6E)),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(_t('Signer', 'Sign'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _busy = true);
+    try {
+      await widget.repo!.teacherSignBulletin(
+        classId: c.classId,
+        periodId: _periodId!,
+        signature: _signature!,
+        evaluationTypeId: c.evaluationTypeId,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_t(
+            'Signature appliquée à tous les bulletins de la classe.',
+            'Signature applied to all report cards of the class.')),
+      ));
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(_t('Échec de la signature : $e', 'Signing failed: $e'))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _returnToDirector(TeacherBulletinClass c) async {
+    if (_busy || widget.repo == null) return;
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(_t('Renvoyer au directeur', 'Return to the Head Teacher')),
+        content: Text(_t(
+            'Renvoyer les bulletins de ${c.className} au directeur pour '
+            'correction ?',
+            'Return the report cards of ${c.className} to the Head Teacher '
+            'for correction?')),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(_t('Annuler', 'Cancel'))),
+          FilledButton(
+              style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFB91C1C)),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(_t('Renvoyer', 'Return'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _busy = true);
+    try {
+      final (int returned, int reapplied) =
+          await widget.repo!.teacherReturnBulletin(
+        classId: c.classId,
+        periodId: _periodId!,
+        evaluationTypeId: c.evaluationTypeId,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_t(
+            'Bulletins renvoyés au directeur ($returned)${reapplied > 0 ? ' — signatures ré-appliquées : $reapplied' : ''}.',
+            'Report cards returned to the Head Teacher ($returned)${reapplied > 0 ? ' — signatures reapplied: $reapplied' : ''}.')),
+      ));
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(_t('Échec du renvoi : $e', 'Return failed: $e'))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        children: <Widget>[
+          Text(
+            _t('Bulletins à signer', 'Report cards to sign'),
+            style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w900,
+                color: HelmPalette.graphite900),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            _t(
+                'Bulletins distribués par le directeur : signez votre '
+                'partie enseignant, ou renvoyez-les pour correction.',
+                'Report cards distributed by the Head Teacher: sign your '
+                'teacher part, or return them for correction.'),
+            style: const TextStyle(
+                fontSize: 11.5, color: HelmPalette.graphite500),
+          ),
+          const SizedBox(height: 12),
+          if (_periods.isNotEmpty)
+            SizedBox(
+              height: 38,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _periods.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (BuildContext ctx, int i) {
+                  final bool active = _periods[i].$1 == _periodId;
+                  return GestureDetector(
+                    onTap: () =>
+                        setState(() => _periodId = _periods[i].$1),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: active
+                            ? HelmPalette.navy700
+                            : Colors.white,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                            color: active
+                                ? HelmPalette.navy700
+                                : HelmPalette.borderLight),
+                      ),
+                      child: Text(
+                        _periods[i].$2,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: active
+                              ? Colors.white
+                              : HelmPalette.graphite700,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          const SizedBox(height: 12),
+          if (_loading)
+            const Center(
+                child: Padding(
+              padding: EdgeInsets.symmetric(vertical: 40),
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ))
+          else if (_error != null)
+            HelmCard(
+              child: Text(
+                '${_t('Chargement impossible', 'Failed to load')} : $_error',
+                style: const TextStyle(fontSize: 12),
+              ),
+            )
+          else if (_classes.isEmpty)
+            HelmCard(
+              child: SizedBox(
+                width: double.infinity,
+                child: Column(
+                  children: <Widget>[
+                    const Icon(Icons.verified_outlined,
+                        color: HelmPalette.borderInput, size: 34),
+                    const SizedBox(height: 8),
+                    Text(
+                      _t(
+                          'Aucun bulletin à signer pour cette période — tout '
+                          'est à jour.',
+                          'No report cards to sign for this period — '
+                          'everything is up to date.'),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          fontSize: 12.5, color: HelmPalette.graphite500),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            for (int i = 0; i < _classes.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: HelmCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          const Icon(Icons.class_outlined,
+                              size: 16, color: HelmPalette.navy700),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${_classes[i].className}'
+                              '${_classes[i].evaluationTypeName != 'Bulletin' ? ' — ${_classes[i].evaluationTypeName}' : ''}',
+                              style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: HelmPalette.graphite900),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF3C7),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              _t(
+                                  '${_classes[i].pendingCount} à signer',
+                                  '${_classes[i].pendingCount} to sign'),
+                              style: const TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF92400E)),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed:
+                                  _busy ? null : () => _sign(_classes[i]),
+                              icon: const Icon(Icons.draw_outlined, size: 16),
+                              label: Text(_t('Signer', 'Sign'),
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w800)),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF0E9F6E),
+                                foregroundColor: Colors.white,
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 10),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _returnToDirector(_classes[i]),
+                              icon: const Icon(Icons.undo_outlined, size: 16),
+                              label: Text(_t('Renvoyer', 'Return'),
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w800)),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFFB91C1C),
+                                side: const BorderSide(
+                                    color: Color(0xFFB91C1C)),
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 10),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+        ],
+      ),
     );
   }
 }

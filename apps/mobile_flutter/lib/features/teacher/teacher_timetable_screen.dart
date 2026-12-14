@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/academic_year_controller.dart';
+import '../../core/i18n/helm_l10n.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/year_helpers.dart';
 import '../../core/theme/helm_motion.dart';
@@ -26,6 +27,9 @@ class TeacherTimetableScreen extends ConsumerStatefulWidget {
 }
 
 class _TeacherTimetableScreenState extends ConsumerState<TeacherTimetableScreen> {
+
+  /// ⭐ piste anglophone — UI EN (mono-piste EN du scope serveur).
+  bool get _isEn => ref.watch(helmIsEnglishProvider);
   TeacherRepository? _repo;
   bool _loading = true;
   String? _error;
@@ -170,7 +174,7 @@ class _TeacherTimetableScreenState extends ConsumerState<TeacherTimetableScreen>
                   child: Row(
                     children: <Widget>[
                       _ClassChip(
-                        label: 'Toutes mes classes',
+                        label: helmL(_isEn)('Toutes mes classes', 'All my classes'),
                         selected: _selectedClassId == null,
                         onTap: () => setState(() => _selectedClassId = null),
                       ),

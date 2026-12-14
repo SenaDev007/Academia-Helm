@@ -1,0 +1,55 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# ⭐ 2026-12-14 — BUILD + PUBLICATION AUTOMATIQUES DU SETUP WINDOWS FLUTTER
+# (demande promoteur : « setup installable généré dynamiquement à chaque mise
+# à jour + notification in-app + téléchargement depuis l'application »).
+#
+# Déclenchement :
+#   • push d'un tag v*  (convention : bump pubspec + tag → pipeline complet) ;
+#   • manuel (workflow_dispatch) pour reconstruire la même version.
+#
+# Runner : self-hosted WINDOWS (Flutter SDK + Inno Setup 6 installés — même
+# machine que build-desktop.yml). La chaîne :
+#   1. windows/build_installer.ps1  → flutter build windows + Inno Setup
+#      + manifests (latest.json Tauri, latest-metadata.json, et ⭐
+#      latest-flutter.json — canal de mise à jour in-app de l'app Flutter) ;
+#   2. scripts/publish_windows_installer.mjs --push → copie du setup +
+#      manifeste dans apps/web-app/public/desktop/flutter/x86_64/ + commit +
+#      push → redéploiement Vercel → releases.academiahelm.com ;
+#   3. les apps installées détectent la nouvelle version (check au démarrage /
+#      toutes les heures), affichent la bannière, téléchargent et installent.
+# ═══════════════════════════════════════════════════════════════════════════
+
+name: build-windows-installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: self-hosted
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build + installateur (Flutter Windows + Inno Setup)
+        shell: pwsh
+        working-directory: apps/mobile_flutter
+        run: |
+          flutter pub get
+          powershell -ExecutionPolicy Bypass -File windows/build_installer.ps1
+
+      - name: Publication du canal « flutter » (manifeste + setup)
+        shell: pwsh
+        run: node scripts/publish_windows_installer.mjs --push
+
+      - name: Artefact (traçabilité CI)
+        uses: actions/upload-artifact@v4
+        with:
+          name: academia-helm-windows-setup
+          path: apps/mobile_flutter/windows/installer/*-setup.exe
+          retention-days: 30

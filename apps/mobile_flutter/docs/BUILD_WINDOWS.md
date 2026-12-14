@@ -182,3 +182,36 @@ aligné automatiquement par le script sur la version du pubspec.
   `Center > ConstrainedBox(maxWidth: 1180)` (les fonds continuent de baver
   pleine largeur) ; `login_screen.dart` — colonne centrée à 640.
   (Script de chirurgie : `scripts/adapt_desktop_screens.py`.)
+
+## 7. ⭐ Mise à jour automatique des apps installées (canal « flutter », 2026-12-14)
+
+Chaque nouveau build rend le setup **détectable par les apps déjà installées** :
+
+| Étape | Outil | Résultat |
+| --- | --- | --- |
+| Manifeste | `windows/build_installer.ps1` (§5c) | `windows/installer/latest-flutter.json` — version, build, url, sha256, taille, notes |
+| Publication | `node scripts/publish_windows_installer.mjs --push` | copie du setup + manifeste vers `apps/web-app/public/desktop/flutter/x86_64/` + commit/push (redéploiement Vercel) |
+| Vérification | `lib/core/updates/windows_update_service.dart` | au démarrage + toutes les heures : `releases.academiahelm.com/desktop/flutter/x86_64/latest.json` vs version installée (`package_info_plus`) |
+| Notification | `AppUpdateBannerHost` (`lib/app.dart`) | bandeau « Nouvelle version disponible — Télécharger » (une fois par session) |
+| Installation | bouton « Installer et redémarrer » | SHA-256 vérifiée, setup Inno Setup `/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS` (mise à jour en place — GUID AppId stable), fermeture propre + relance |
+
+### Pipeline complet (une seule commande par version)
+
+```
+# 1. bump pubspec.yaml (section 6) puis :
+powershell windows/build_installer.ps1        # build + ISCC + manifests
+node scripts/publish_windows_installer.mjs --push   # publication + push
+git tag vX.Y.Z && git push origin vX.Y.Z      # option : CI GitHub (self-hosted)
+```
+
+La CI `.github/workflows/build-windows-installer.yml` (tags `v*` ou manuel)
+refait toute la chaîne sur le runner Windows self-hosted et publie le setup
+comme artefact de traçabilité.
+
+### Notes
+- Le canal est DISTINCT du manifeste Tauri (`/desktop/nsis/x86_64/latest.json`)
+  : les deux apps (Tauri legacy et Flutter) coexistent sans conflit.
+- Les headers no-store de `next.config.js` (`/desktop/:target/:arch/:version`)
+  garantissent qu'un client ne voit jamais un manifeste périmé en cache.
+- Échec réseau → silencieux, nouvelle tentative au prochain cycle (jamais
+  bloquant) ; intégrité SHA-256 du manifeste vérifiée avant installation.

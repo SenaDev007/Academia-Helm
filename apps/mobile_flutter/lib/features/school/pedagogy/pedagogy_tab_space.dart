@@ -17,6 +17,7 @@ import 'pedagogy_space_journal.dart';
 import 'pedagogy_space_planning.dart';
 import 'pedagogy_space_registers.dart';
 import 'pedagogy_space_semainier.dart';
+import 'pedagogy_space_sow_en.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/auth/auth_controller.dart';
 
@@ -254,6 +255,18 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
       case 'registre':
         return PedagogyRegistersView(api: _api!, profile: _profile, reload: _load);
       case 'planning':
+        // ⭐ 2026-12-14 (parité piste anglophone web) — en piste EN l'onglet
+        //    « Scheme of Work » affiche la GRILLE EN dédiée (terms × 12
+        //    semaines × 5 colonnes, documentType=SCHEME_OF_WORK), pas la
+        //    planification mensuelle FR.
+        if (widget.isEnglishTrack) {
+          return PedagogySowEnView(
+            api: _api!,
+            profile: _profile,
+            reload: _load,
+            isDirector: _globalAccess,
+          );
+        }
         return PedagogyPlanningView(
           api: _api!,
           profile: _profile,
@@ -263,6 +276,15 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
           isDirector: _globalAccess,
         );
       case 'journal':
+        // ⭐ EN : « Weekly Record of Work » (documentType=WEEKLY_RECORD).
+        if (widget.isEnglishTrack) {
+          return PedagogyWeeklyRecordEnView(
+            api: _api!,
+            profile: _profile,
+            reload: _load,
+            isDirector: _globalAccess,
+          );
+        }
         return PedagogyJournalContainer(api: _api!, profile: _profile, reload: _load);
       case 'weekly':
         return PedagogySemainierView(api: _api!, profile: _profile, reload: _load);

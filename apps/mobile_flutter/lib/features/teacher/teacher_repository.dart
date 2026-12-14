@@ -61,6 +61,9 @@ Map<String, dynamic> _map(dynamic v) =>
 // ═══════════════════════════════════════════════════════════════════════════
 
 /// Classe assignée — miroir de la réponse `GET /pedagogy-space/my-classes`.
+/// ⭐ 2026-12-14 (parité piste anglophone web MyClassesTab) — chaque matière
+///    expose `subjectLanguage` ('FR'/'EN'/null — null = héritage FR) pour le
+///    filtrage de piste côté client (web : garde si 'EN' ou vide).
 class TeacherClass {
   final String classId;
   final String className;
@@ -69,7 +72,7 @@ class TeacherClass {
   final int totalStudents;
   final int boys;
   final int girls;
-  final List<({String id, String name})> subjects;
+  final List<({String id, String name, String? language})> subjects;
 
   const TeacherClass({
     required this.classId,
@@ -95,9 +98,22 @@ class TeacherClass {
             .map((Map<String, dynamic> s) => (
                   id: _s(s['subjectId']) ?? '',
                   name: _s(s['subjectName']) ?? '',
+                  language: _s(s['subjectLanguage'] ??
+                      _map(s['subject'])['language']),
                 ))
             .toList(),
       );
+
+  /// Matières filtrées par piste — règle web MyClassesTab.tsx :82-100 :
+  ///   • piste EN → garde `subjectLanguage == 'EN'` ou non marquée (null);
+  ///   • piste FR (ou compte transverse) → aucune restriction (FR + NULL).
+  List<({String id, String name, String? language})> subjectsForTrack(
+      String? track) {
+    if (track != 'EN') return subjects;
+    return subjects
+        .where((final s) => s.language == null || s.language == 'EN')
+        .toList();
+  }
 
   /// Miroir `useSecondaryOnlyUser` (web) : toutes les classes SECOND ?
   bool get isSecondary =>
@@ -751,12 +767,19 @@ class TeacherRepository {
   }
 
   // ── Mes classes ────────────────────────────────────────────────────────────
+  /// ⭐ 2026-12-14 — `language` optionnel (parité web MyClassesTab :82-100
+  ///    qui appelle my-classes avec &language=EN) — le filtrage FIN des
+  ///    matières reste côté client via [TeacherClass.subjectsForTrack].
   Future<List<TeacherClass>> myClasses({
     required String teacherId,
     required String academicYearId,
+    String? language,
   }) async {
-    final dynamic data = await _get('/pedagogy-space/my-classes',
-        <String, dynamic>{'teacherId': teacherId, 'academicYearId': academicYearId});
+    final dynamic data = await _get('/pedagogy-space/my-classes', <String, dynamic>{
+      'teacherId': teacherId,
+      'academicYearId': academicYearId,
+      if (language != null && language.isNotEmpty) 'language': language,
+    });
     return _list(data)
         .whereType<Map<String, dynamic>>()
         .map(TeacherClass.fromJson)
@@ -1276,4 +1299,166 @@ class TeacherRepository {
     await _post('/institutional-exams/retakes/evaluation/$evaluationId/validate',
         const <String, dynamic>{});
   }
+
+  // ── ⭐ 2026-12-14 — BULLETINS À SIGNER (parité web teacher/exams/page.tsx,
+  //    onglet « Bulletins à signer » — EN comme FR) ─────────────────────────
+  //   • GET  /institutional-exams/bulletins/teacher-bulletins?periodId=X
+  //   • POST /institutional-exams/bulletins/class/:classId/teacher-sign
+  //     (body {periodId, signature, evaluationTypeId?})
+  //   • POST /institutional-exams/bulletins/class/:classId/teacher-return
+  //     (body {periodId, evaluationTypeId?})
+  //   • Signature = celle de Paramètres (enregistrée sur le profil).
+
+  /// Classes du prof ayant des bulletins en attente de signature pour la
+  /// période. Réponse serveur : {classes:[…]} — le filtrage par piste
+  /// (assignedLanguages vs scopeLang) est fait côté API.
+  Future<List<TeacherBulletinClass>> teacherBulletins({
+    required String periodId,
+  }) async {
+    final dynamic data = await _get(
+        '/institutional-exams/bulletins/teacher-bulletins',
+        <String, dynamic>{'periodId': periodId});
+    final List<Map<String, dynamic>> rows = data is Map<String, dynamic>
+        ? _list(data['classes']).whereType<Map<String, dynamic>>().toList()
+        : _list(data).whereType<Map<String, dynamic>>().toList();
+    return rows.map(TeacherBulletinClass.fromJson).toList();
+  }
+
+  /// Périodes de l'année (miroir web :1576 —
+  /// GET /settings/academic-years/:yearId/periods) pour le sélecteur du
+  /// sous-onglet « Bulletins à signer ». Échec silencieux → liste vide.
+  Future<List<(String, String)>> academicPeriods(String yearId) async {
+    try {
+      final dynamic data =
+          await _get('/settings/academic-years/$yearId/periods');
+      final List<dynamic> list = data is List
+          ? data
+          : (data is Map<String, dynamic> && data['data'] is List
+              ? data['data'] as List<dynamic>
+              : const <dynamic>[]);
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map((Map<String, dynamic> p) => (
+                _s(p['id']) ?? '',
+                _s(p['name']) ?? '',
+              ) as (String, String))
+          .where(((String, String) p) => p.$1.isNotEmpty)
+          .toList();
+    } catch (_) {
+      return const <(String, String)>[];
+    }
+  }
+
+  /// Signature de TOUS les bulletins d'une classe (d'un type d'éval).
+  Future<int> teacherSignBulletin({
+    required String classId,
+    required String periodId,
+    required String signature,
+    String? evaluationTypeId,
+  }) async {
+    final dynamic res = await _post(
+        '/institutional-exams/bulletins/class/$classId/teacher-sign',
+        <String, dynamic>{
+          'periodId': periodId,
+          'signature': signature,
+          if (evaluationTypeId != null && evaluationTypeId.isNotEmpty)
+            'evaluationTypeId': evaluationTypeId,
+        });
+    int countOf(dynamic v) => _n(v).toInt();
+    if (res is Map<String, dynamic>) {
+      return countOf(res['signedCount'] ?? res['count'] ?? 0);
+    }
+    return 0;
+  }
+
+  /// Renvoi des bulletins au directeur (avant signature). Réponse :
+  /// {returnedCount, signaturesReapplied}.
+  Future<(int, int)> teacherReturnBulletin({
+    required String classId,
+    required String periodId,
+    String? evaluationTypeId,
+  }) async {
+    final dynamic res = await _post(
+        '/institutional-exams/bulletins/class/$classId/teacher-return',
+        <String, dynamic>{
+          'periodId': periodId,
+          if (evaluationTypeId != null && evaluationTypeId.isNotEmpty)
+            'evaluationTypeId': evaluationTypeId,
+        });
+    if (res is Map<String, dynamic>) {
+      int countOf(dynamic v) => _n(v).toInt();
+      return (
+        countOf(res['returnedCount'] ?? 0),
+        countOf(res['signaturesReapplied'] ?? 0),
+      );
+    }
+    return (0, 0);
+  }
+
+  /// Signature numérotée du profil enseignant (matching multi-stratégies
+  /// identique à [myTimetable] étape 1 : userId || user.id || email ||
+  /// matricule). null → aucune signature enregistrée.
+  Future<String?> teacherProfileSignature({
+    required String academicYearId,
+    required String userId,
+    String? email,
+    String? matricule,
+  }) async {
+    try {
+      final dynamic profData = await _get(
+          '/pedagogy/teacher-profiles',
+          <String, dynamic>{'academicYearId': academicYearId});
+      final List<dynamic> profiles = _list(profData);
+      final String mail = (email ?? '').toLowerCase();
+      for (final dynamic p in profiles) {
+        final Map<String, dynamic> m = _map(p);
+        final Map<String, dynamic> teacher = _map(m['teacher']);
+        final bool match = _s(m['userId']) == userId ||
+            _s(_map(m['user'])['id']) == userId ||
+            (mail.isNotEmpty &&
+                (_s(teacher['email']) ?? '').toLowerCase() == mail) ||
+            (matricule != null &&
+                matricule.isNotEmpty &&
+                _s(teacher['matricule']) == matricule);
+        if (match) {
+          final String? sig =
+              _s(m['signature']) ?? _s(teacher['signature']);
+          return (sig != null && sig.isNotEmpty) ? sig : null;
+        }
+      }
+    } catch (_) {
+      // Silencieux — l'UI proposera de créer la signature.
+    }
+    return null;
+  }
+}
+
+/// Classe avec bulletins en attente de signature enseignant — miroir
+/// ClassBulletinSummary (web teacher/exams/page.tsx :1607-1615).
+class TeacherBulletinClass {
+  final String classId;
+  final String className;
+  final String? evaluationTypeId;
+  final String evaluationTypeName;
+  final String evaluationTypeCode;
+  final int pendingCount;
+
+  const TeacherBulletinClass({
+    required this.classId,
+    required this.className,
+    this.evaluationTypeId,
+    this.evaluationTypeName = 'Bulletin',
+    this.evaluationTypeCode = '',
+    this.pendingCount = 0,
+  });
+
+  factory TeacherBulletinClass.fromJson(Map<String, dynamic> j) =>
+      TeacherBulletinClass(
+        classId: _s(j['classId'] ?? j['id']) ?? '',
+        className: _s(j['className']) ?? '',
+        evaluationTypeId: _s(j['evaluationTypeId']),
+        evaluationTypeName: _s(j['evaluationTypeName']) ?? 'Bulletin',
+        evaluationTypeCode: _s(j['evaluationTypeCode']) ?? '',
+        pendingCount: _n(j['pendingCount'] ?? j['pending']).toInt(),
+      );
 }

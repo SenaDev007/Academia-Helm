@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/academic_year_controller.dart';
 import '../../core/auth/user_scope.dart';
+import '../../core/i18n/helm_l10n.dart';
 import '../../core/auth/year_helpers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/helm_motion.dart';
@@ -40,6 +41,9 @@ class TeacherExamPrepScreen extends ConsumerStatefulWidget {
 }
 
 class _TeacherExamPrepScreenState extends ConsumerState<TeacherExamPrepScreen> {
+
+  /// ⭐ piste anglophone — UI EN (mono-piste EN du scope serveur).
+  bool get _isEn => ref.watch(helmIsEnglishProvider);
   TeacherRepository? _repo;
   String _tab = 'signal';
 
@@ -133,19 +137,19 @@ class _TeacherExamPrepScreenState extends ConsumerState<TeacherExamPrepScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             children: <Widget>[
               _PrepTabChip(
-                label: 'Évaluations programmées',
+                label: _isEn ? 'Scheduled assessments' : 'Évaluations programmées',
                 selected: _tab == 'signal',
                 onTap: () => setState(() => _tab = 'signal'),
               ),
               const SizedBox(width: 8),
               _PrepTabChip(
-                label: 'Préparation',
+                label: _isEn ? 'Preparation' : 'Préparation',
                 selected: _tab == 'preparation',
                 onTap: () => setState(() => _tab = 'preparation'),
               ),
               const SizedBox(width: 8),
               _PrepTabChip(
-                label: 'Catalogue',
+                label: _isEn ? 'Catalog' : 'Catalogue',
                 selected: _tab == 'catalogue',
                 onTap: () => setState(() => _tab = 'catalogue'),
               ),
@@ -991,7 +995,7 @@ class _BlockDetailSheetState extends ConsumerState<_BlockDetailSheet> {
                           padding:
                               const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
                           child: GradientButton(
-                            label: 'Envoyer à la direction',
+                            label: _isEn ? 'Send to the Head Teacher' : 'Envoyer à la direction',
                             icon: Icons.send_outlined,
                             loading: _acting,
                             onPressed: () => _submit(false),
@@ -1003,7 +1007,7 @@ class _BlockDetailSheetState extends ConsumerState<_BlockDetailSheet> {
                           padding:
                               const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
                           child: GradientButton(
-                            label: 'Envoyer au secrétariat',
+                            label: _isEn ? 'Send to the secretariat' : 'Envoyer au secrétariat',
                             icon: Icons.local_print_shop_outlined,
                             loading: _acting,
                             onPressed: () => _submit(true),

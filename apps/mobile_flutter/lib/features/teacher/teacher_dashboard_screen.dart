@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/academic_year_controller.dart';
 import '../../core/auth/user_scope.dart';
+import '../../core/i18n/helm_l10n.dart';
 import '../../core/auth/year_helpers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/helm_motion.dart';
@@ -40,6 +41,18 @@ class _TeacherDashboardScreenState extends ConsumerState<TeacherDashboardScreen>
   List<TeacherTimetableEntry> _today = const <TeacherTimetableEntry>[];
   SemainierAssignment? _semainier;
   bool _todayLoading = true;
+
+  /// ⭐ 2026-12-14 (parité piste anglophone web) — UI anglaise pour un
+  ///    compte mono-piste EN + filtrage piste des matières.
+  bool get _monoEn {
+    final UserScope? s = ref.watch(userScopeProvider);
+    return s != null &&
+        !s.allTracks &&
+        s.trackCodes.length == 1 &&
+        s.trackCodes.first == 'EN';
+  }
+
+  HelmL get _l => helmL(_monoEn);
 
   @override
   void initState() {
@@ -81,9 +94,16 @@ class _TeacherDashboardScreenState extends ConsumerState<TeacherDashboardScreen>
     }
     _repo ??= TeacherRepository(ref.read(apiClientProvider).dio);
     try {
+      // ⭐ 2026-12-14 (parité piste anglophone web) — mono-piste EN :
+      //    &language=EN sur my-classes (web MyClassesTab :82-100).
+      final bool monoEn = scope != null &&
+          !scope.allTracks &&
+          scope.trackCodes.length == 1 &&
+          scope.trackCodes.first == 'EN';
       final List<TeacherClass> classes = await _repo!.myClasses(
         teacherId: teacherId,
         academicYearId: yearId,
+        language: monoEn ? 'EN' : null,
       );
       if (!mounted) return;
       setState(() {
@@ -139,9 +159,9 @@ class _TeacherDashboardScreenState extends ConsumerState<TeacherDashboardScreen>
     final UserModel? user = auth.user;
     final String teacherName = (user != null && user.fullName.trim().isNotEmpty)
         ? user.fullName.trim()
-        : 'Enseignant';
+        : _l('Enseignant', 'Teacher');
     final String school =
-        auth.tenant?.name.isNotEmpty == true ? auth.tenant!.name : 'École';
+        auth.tenant?.name.isNotEmpty == true ? auth.tenant!.name : _l('École', 'School');
     // ⭐ Année affichée dans le bandeau — CONTEXTE GLOBAL résolu (et non
     //    plus seulement tenant.academicYearName qui reste null sur les
     //    logins TEACHER).
@@ -162,10 +182,13 @@ class _TeacherDashboardScreenState extends ConsumerState<TeacherDashboardScreen>
     //    matière(s) enseignée(s) au SECONDaire — lues dynamiquement depuis
     //    GET /pedagogy-space/my-classes (champ `subjects` par classe,
     //    alim. par class-subject). Union sans doublon, ordre d'assignation.
+    // ⭐ 2026-12-14 — piste anglophone : filtre piste sur les matières
+    //    (web MyClassesTab : garde subjectLanguage 'EN' ou null).
+    final bool monoEn = _monoEn;
     final List<String> secondarySubjects = _classes
         .where((TeacherClass c) => c.isSecondary)
-        .expand((TeacherClass c) => c.subjects)
-        .map((({String id, String name}) s) => s.name)
+        .expand((TeacherClass c) => monoEn ? c.subjectsForTrack('EN') : c.subjects)
+        .map((({String id, String name, String? language}) s) => s.name)
         .where((String n) => n.trim().isNotEmpty)
         .toSet()
         .toList();
@@ -280,7 +303,7 @@ class _TeacherDashboardScreenState extends ConsumerState<TeacherDashboardScreen>
                 const SizedBox(height: 12),
                 FadeSlideIn(
                   delay: const Duration(milliseconds: 40),
-                  child: _SemainierBanner(assignment: _semainier!),
+                  child: _SemainierBanner(assignment: _semainier!, english: monoEn),
                 ),
               ],
 
@@ -303,21 +326,21 @@ class _TeacherDashboardScreenState extends ConsumerState<TeacherDashboardScreen>
                       children: <Widget>[
                         _StatCard(
                             icon: Icons.groups_2_outlined,
-                            label: 'Mes Classes',
+                            label: _l('Mes Classes', 'My Classes'),
                             value: _classes.length.toString()),
                         _StatCard(
                             icon: Icons.boy_outlined,
-                            label: 'Garçons',
+                            label: _l('Garçons', 'Boys'),
                             value: totalBoys.toString(),
                             accent: HelmPalette.navy700),
                         _StatCard(
                             icon: Icons.girl_outlined,
-                            label: 'Filles',
+                            label: _l('Filles', 'Girls'),
                             value: totalGirls.toString(),
                             accent: HelmPalette.navy700),
                         _StatCard(
                             icon: Icons.school_outlined,
-                            label: 'Total élèves',
+                            label: _l('Total élèves', 'Total students'),
                             value: totalStudents.toString(),
                             accent: HelmPalette.navy700),
                       ],
@@ -337,14 +360,15 @@ class _TeacherDashboardScreenState extends ConsumerState<TeacherDashboardScreen>
                 child: _TodaySection(
                   loading: _todayLoading,
                   entries: _today,
+                  english: monoEn,
                 ),
               ),
 
               // ── Mes classes assignées ──
               const SizedBox(height: 16),
-              const Text(
-                'MES CLASSES ASSIGNÉES',
-                style: TextStyle(
+              Text(
+                _l('MES CLASSES ASSIGNÉES', 'MY ASSIGNED CLASSES'),
+                style: const TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w800,
                   letterSpacing: 0.4,
@@ -473,7 +497,7 @@ class _TeacherDashboardScreenState extends ConsumerState<TeacherDashboardScreen>
                       modules = <({String id, String label, String desc, IconData icon, bool gold})>[
                     (
                       id: 'timetable',
-                      label: 'Emploi du Temps',
+                      label: _l('Emploi du Temps', 'Timetable'),
                       desc: 'Consulter votre emploi du temps',
                       icon: Icons.calendar_month_outlined,
                       gold: false
@@ -481,42 +505,42 @@ class _TeacherDashboardScreenState extends ConsumerState<TeacherDashboardScreen>
                     if (!secondaryOnly)
                       (
                         id: 'annual-planning',
-                        label: 'Planification annuelle',
+                        label: _l('Planification annuelle', 'Annual Planning'),
                         desc: 'Planification pédagogique officielle de chaque niveau (CI à CM2 + Maternelle)',
                         icon: Icons.list_alt_outlined,
                         gold: true
                       ),
                     (
                       id: 'pedagogy',
-                      label: 'Espace Pédagogique',
+                      label: _l('Espace Pédagogique', 'Pedagogical Space'),
                       desc: 'Cahier journal, fiches pédagogiques, registre d\u2019appel, cahier de texte, devoirs',
                       icon: Icons.menu_book_outlined,
                       gold: false
                     ),
                     (
                       id: 'tasks',
-                      label: 'Travaux & Suivi',
+                      label: _l('Travaux & Suivi', 'Assignments & Follow-up'),
                       desc: 'Tâches assignées, suivi pédagogique',
                       icon: Icons.fact_check_outlined,
                       gold: true
                     ),
                     (
                       id: 'exams',
-                      label: 'Examens & Notes',
+                      label: _l('Examens & Notes', 'Exams & Grades'),
                       desc: 'Mes évaluations, saisie des notes, bulletins',
                       icon: Icons.edit_note_outlined,
                       gold: false
                     ),
                     (
                       id: 'educast',
-                      label: 'EduCast',
+                      label: _l('EduCast', 'EduCast'),
                       desc: 'Vidéos pédagogiques, podcasts',
                       icon: Icons.videocam_outlined,
                       gold: true
                     ),
                     (
                       id: 'communication',
-                      label: 'Helm Connect',
+                      label: _l('Helm Connect', 'Helm Connect'),
                       desc: 'Communiquez. Collaborez. Restez connectés.',
                       icon: Icons.chat_bubble_outline,
                       gold: false
@@ -677,15 +701,17 @@ class _StatsSkeleton extends StatelessWidget {
 
 /// Bannière semainier — miroir `SemainierNotificationBanner` web.
 class _SemainierBanner extends StatelessWidget {
-  const _SemainierBanner({required this.assignment});
+  const _SemainierBanner({required this.assignment, this.english = false});
 
   final SemainierAssignment assignment;
+  final bool english; // ⭐ piste anglophone
 
   @override
   Widget build(BuildContext context) {
     final bool current = assignment.isCurrent;
-    final String when =
-        current ? 'cette semaine' : 'la semaine prochaine';
+    final String when = english
+        ? (current ? 'this week' : 'next week')
+        : (current ? 'cette semaine' : 'la semaine prochaine');
     final String status = assignment.status;
     final bool done =
         status == 'SIGNED' || status == 'SUBMITTED' || status == 'VALIDATED';
@@ -715,7 +741,7 @@ class _SemainierBanner extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  'Vous êtes le semainier $when',
+                  '${english ? 'You are on weekly duty' : 'Vous êtes le semainier'} $when',
                   style: const TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w800,
@@ -759,18 +785,22 @@ class _SemainierBanner extends StatelessWidget {
 
 /// Section « Cours du jour » — sessions réelles du jour (EDT).
 class _TodaySection extends StatelessWidget {
-  const _TodaySection({required this.loading, required this.entries});
+  const _TodaySection({required this.loading, required this.entries, this.english = false});
 
   final bool loading;
   final List<TeacherTimetableEntry> entries;
+  final bool english; // ⭐ piste anglophone (UI EN)
 
   static const List<String> _days = <String>[
     '', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche',
   ];
+  static const List<String> _daysEn = <String>[
+    '', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday',
+  ];
 
   @override
   Widget build(BuildContext context) {
-    final String day = _days[DateTime.now().weekday.clamp(1, 7)];
+    final String day = (english ? _daysEn : _days)[DateTime.now().weekday.clamp(1, 7)];
     return HelmCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -780,8 +810,8 @@ class _TodaySection extends StatelessWidget {
               const Icon(Icons.today_outlined,
                   size: 18, color: HelmPalette.navy700),
               const SizedBox(width: 8),
-              const Text(
-                'Cours du jour',
+              Text(
+                english ? 'Today\'s classes' : 'Cours du jour',
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w800,

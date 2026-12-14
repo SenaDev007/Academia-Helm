@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/auth_controller.dart';
+import '../../core/i18n/helm_l10n.dart';
 import '../../core/auth/academic_year_controller.dart';
 import '../../core/auth/user_scope.dart';
 import '../../core/auth/year_helpers.dart';
@@ -30,6 +31,13 @@ class TeacherPlanningScreen extends ConsumerStatefulWidget {
 }
 
 class _TeacherPlanningScreenState extends ConsumerState<TeacherPlanningScreen> {
+
+  /// ⭐ piste anglophone — UI EN (mono-piste EN du scope serveur).
+  bool get _isEn => ref.watch(helmIsEnglishProvider);
+
+  /// Libellé de niveau EN — miroir web (CI→P1 … CM2→P6, Maternelle→Nursery).
+  String _levelLabel(String value, String fr) =>
+      _isEn ? enLevelLabel(value) : fr;
   TeacherRepository? _repo;
   bool _loading = true;
   String? _error;
@@ -349,7 +357,7 @@ class _TeacherPlanningScreenState extends ConsumerState<TeacherPlanningScreen> {
                               .map((({String value, String label}) c) => Padding(
                                     padding: const EdgeInsets.only(right: 8),
                                     child: _LevelChip(
-                                      label: c.label,
+                                      label: _levelLabel(c.value, c.label),
                                       selected: _selectedClass == c.value,
                                       onTap: () {
                                         setState(() => _selectedClass = c.value);
@@ -810,5 +818,28 @@ class _MatWeekRow extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// ⭐ 2026-12-14 (parité piste anglophone) — libellés EN des niveaux
+/// (mapping web PedagogicalSpaceWorkspaceEN :206-216).
+String enLevelLabel(String code) {
+  switch (code.toUpperCase()) {
+    case 'CI':
+      return 'P1';
+    case 'CP':
+      return 'P2';
+    case 'CE1':
+      return 'P3';
+    case 'CE2':
+      return 'P4';
+    case 'CM1':
+      return 'P5';
+    case 'CM2':
+      return 'P6';
+    case 'MATERNELLE_GRANDS':
+      return 'Nursery';
+    default:
+      return code;
   }
 }

@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:in_app_update/in_app_update.dart';
 
+import 'windows_update_service.dart';
+
 /// ============================================================================
 /// APP UPDATE SERVICE — Mises à jour SILENCIEUSES via Google Play (Android)
 /// ============================================================================
@@ -32,7 +34,12 @@ import 'package:in_app_update/in_app_update.dart';
 ///   - builds APK hors Play Store (releases.academiahelm.com) : l'API Play
 ///     est absente → chaque appel lève → attrapé silencieusement ;
 ///   - iOS : pas d'API équivalente (l'App Store met à jour seul) → no-op ;
-///   - desktop (Windows) : hors périmètre, updater Tauri dédié (apps/desktop).
+///   - desktop (Windows) : ⭐ 2026-12-14 — canal « flutter » dédié
+///     ([WindowsUpdateController]) : manifeste
+///     releases.academiahelm.com/desktop/flutter/…/latest.json publié par
+///     windows/build_installer.ps1 à chaque mise à jour, notification in-app
+///     (bannière AppUpdateBannerHost), téléchargement du setup + installation
+///     silencieuse Inno Setup — miroir du flux Android.
 /// ============================================================================
 class AppUpdateService {
   AppUpdateService._();
@@ -45,11 +52,17 @@ class AppUpdateService {
   static bool _flexibleUpdateDownloaded = false;
   static Completer<void>? _downloadCompleter;
 
-  /// Vérifie le Play Store et démarre un téléchargement flexible si une
-  /// version plus récente est disponible. Aucun effet de bord visible :
+  /// Vérifie le Play Store (Android) ou le canal « flutter » (Windows) et
+  /// déclenche le mécanisme approprié. Aucun effet de bord visible : ---
   /// l'utilisateur continue à travailler pendant le téléchargement.
   static Future<void> checkAndStartUpdate() async {
-    if (kIsWeb || !Platform.isAndroid) return;
+    if (kIsWeb) return;
+    // ⭐ Windows : check du manifeste dédié (notification in-app + setup).
+    if (Platform.isWindows) {
+      await WindowsUpdateController.instance.checkForUpdate();
+      return;
+    }
+    if (!Platform.isAndroid) return;
     try {
       final now = DateTime.now();
       final last = _lastCheck;
@@ -169,4 +182,249 @@ class _AppUpdateLifecycleObserverState
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+/// ============================================================================
+/// BANDEAU DE MISE À JOUR WINDOWS — hôte UI (monté SOUS MaterialApp par
+/// builder:) — ⭐ 2026-12-14.
+///
+/// Écoute [WindowsUpdateController] :
+///   • disponible → bandeau « Nouvelle version disponible » avec
+///     Télécharger / Plus tard (une fois par session) ;
+///   • téléchargement → progression affichée en continu ;
+///   • téléchargé → « Installer et redémarrer » (setup Inno Setup silencieux,
+///     fermeture propre + relance) ;
+///   • échec → message discret + nouvelle tentative au prochain cycle.
+/// ============================================================================
+class AppUpdateBannerHost extends StatefulWidget {
+  const AppUpdateBannerHost({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<AppUpdateBannerHost> createState() => _AppUpdateBannerHostState();
+}
+
+class _AppUpdateBannerHostState extends State<AppUpdateBannerHost> {
+  final WindowsUpdateController _ctl = WindowsUpdateController.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctl.addListener(_onChange);
+    _ctl.availabilityEvent.addListener(_onChange);
+  }
+
+  @override
+  void dispose() {
+    _ctl.removeListener(_onChange);
+    _ctl.availabilityEvent.removeListener(_onChange);
+    super.dispose();
+  }
+
+  void _onChange() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final WindowsUpdateState s = _ctl.state;
+    final bool showAvailable = s.phase == WindowsUpdatePhase.available &&
+        !_ctl.bannerDismissed;
+    final bool showProgress = s.phase == WindowsUpdatePhase.downloading ||
+        s.phase == WindowsUpdatePhase.downloaded ||
+        s.phase == WindowsUpdatePhase.installing ||
+        s.phase == WindowsUpdatePhase.failed;
+    if (!showAvailable && !showProgress) return widget.child;
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Column(
+        children: <Widget>[
+          Material(
+            color: s.phase == WindowsUpdatePhase.failed
+                ? const Color(0xFFB91C1C)
+                : HelmUpdateColors.navy,
+            elevation: 6,
+            child: SafeArea(
+              bottom: false,
+              child: _BannerContent(controller: _ctl, state: s),
+            ),
+          ),
+          Expanded(child: widget.child),
+        ],
+      ),
+    );
+  }
+}
+
+class HelmUpdateColors {
+  static const Color navy = Color(0xFF111E5B);
+  static const Color emerald = Color(0xFF0E9F6E);
+}
+
+class _BannerContent extends StatelessWidget {
+  const _BannerContent({required this.controller, required this.state});
+
+  final WindowsUpdateController controller;
+  final WindowsUpdateState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final WindowsUpdateManifest? m = state.manifest;
+    switch (state.phase) {
+      case WindowsUpdatePhase.available:
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: Row(
+            children: <Widget>[
+              const Icon(Icons.system_update_outlined,
+                  color: Colors.white, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Nouvelle version ${m?.version ?? ''} disponible — '
+                  'téléchargez-la pour rester à jour.',
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700),
+                ),
+              ),
+              TextButton(
+                onPressed: () => controller.dismissBanner(),
+                child: const Text('Plus tard',
+                    style: TextStyle(color: Colors.white70, fontSize: 12)),
+              ),
+              FilledButton.icon(
+                onPressed: () => controller.download(),
+                icon: const Icon(Icons.download_outlined, size: 16),
+                label: const Text('Télécharger',
+                    style: TextStyle(fontWeight: FontWeight.w800)),
+                style: FilledButton.styleFrom(
+                  backgroundColor: HelmUpdateColors.emerald,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+              ),
+            ],
+          ),
+        );
+      case WindowsUpdatePhase.downloading:
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: Row(
+            children: <Widget>[
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                    strokeWidth: 2, color: Colors.white),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const Text('Téléchargement de la mise à jour…',
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: state.progress <= 0 ? null : state.progress,
+                        backgroundColor: Colors.white24,
+                        minHeight: 5,
+                        valueColor: const AlwaysStoppedAnimation<Color>(
+                            HelmUpdateColors.emerald),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Text('${(state.progress * 100).toStringAsFixed(0)} %',
+                  style: const TextStyle(
+                      color: Colors.white, fontSize: 12,
+                      fontWeight: FontWeight.w800)),
+            ],
+          ),
+        );
+      case WindowsUpdatePhase.downloaded:
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: Row(
+            children: <Widget>[
+              const Icon(Icons.check_circle_outline,
+                  color: Colors.white, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Version ${m?.version ?? ''} prête — l\u2019application sera '
+                  'fermée puis relancée après l\u2019installation.',
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700),
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: () => controller.install(),
+                icon: const Icon(Icons.install_desktop_outlined, size: 16),
+                label: const Text('Installer et redémarrer',
+                    style: TextStyle(fontWeight: FontWeight.w800)),
+                style: FilledButton.styleFrom(
+                  backgroundColor: HelmUpdateColors.emerald,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+              ),
+            ],
+          ),
+        );
+      case WindowsUpdatePhase.installing:
+        return const Padding(
+          padding: EdgeInsets.all(14),
+          child: Row(
+            children: <Widget>[
+              SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                    strokeWidth: 2, color: Colors.white),
+              ),
+              SizedBox(width: 10),
+              Text('Installation en cours — l\u2019application va redémarrer…',
+                  style: TextStyle(color: Colors.white, fontSize: 12.5)),
+            ],
+          ),
+        );
+      case WindowsUpdatePhase.failed:
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: Row(
+            children: <Widget>[
+              const Icon(Icons.error_outline, color: Colors.white, size: 18),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Mise à jour impossible : ${state.error ?? 'erreur'} '
+                  '(nouvelle tentative automatique plus tard).',
+                  style: const TextStyle(color: Colors.white, fontSize: 12),
+                ),
+              ),
+              TextButton(
+                onPressed: () => controller.dismissBanner(),
+                child: const Text('Fermer',
+                    style: TextStyle(color: Colors.white70, fontSize: 12)),
+              ),
+            ],
+          ),
+        );
+      case WindowsUpdatePhase.idle:
+        return const SizedBox.shrink();
+    }
+  }
 }

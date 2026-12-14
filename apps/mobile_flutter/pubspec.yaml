@@ -1,7 +1,7 @@
 name: academia_helm
 description: "Academia Helm — Application mobile native Flutter (réplique du portail web, multi-tenant)."
 publish_to: "none"
-version: 1.0.74+82
+version: 1.0.75+83
 
 environment:
   # pdf 3.13.x exige Dart ≥ 3.12 (chaîne image 4.13 / archive 4.7).
@@ -61,6 +61,13 @@ dependencies:
   #    silencieux du web (AppVersionAutoRefresh + safe-reload).
   #    Builds APK hors Play Store : l'API lève → no-op silencieux (canal APK).
   in_app_update: ^5.0.0
+
+  # ─ ⭐ 2026-12-14 — Mise à jour WINDOWS (canal « flutter ») : version
+  #    installée (package_info_plus) + vérification d'intégrité SHA-256 du
+  #    setup téléchargé depuis releases.academiahelm.com (crypto). Le
+  #    manifeste est publié par windows/build_installer.ps1 à chaque build.
+  package_info_plus: ^8.1.0
+  crypto: ^3.0.3
 
   # ─ Génération de documents côté client (exports sans endpoint backend :
   #    certificat de scolarité, fiche de transfert, Excel finance, liste du

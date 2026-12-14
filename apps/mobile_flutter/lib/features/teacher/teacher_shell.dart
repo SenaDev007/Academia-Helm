@@ -28,6 +28,7 @@ import 'teacher_examprep_screen.dart';
 import 'teacher_exams_screen.dart';
 import 'teacher_pedagogy_screen.dart';
 import 'teacher_planning_screen.dart';
+import '../../core/i18n/helm_l10n.dart';
 import 'teacher_repository.dart';
 import 'teacher_tasks_screen.dart';
 import 'teacher_timetable_screen.dart';
@@ -49,12 +50,21 @@ class TeacherModule {
   final String desc;
   final IconData icon;
 
+  /// ⭐ 2026-12-14 (parité piste anglophone web) — libellé anglais du module
+  ///    (miroir `labelEn` de TEACHER_MODULES, layout.tsx web) : un enseignant
+  ///    mono-piste EN voit TOUTE la sidebar en anglais (règle useL web).
+  final String labelEn;
+
   const TeacherModule({
     required this.id,
     required this.label,
     required this.desc,
     required this.icon,
+    this.labelEn = '',
   });
+
+  String labelFor(bool english) =>
+      english && labelEn.isNotEmpty ? labelEn : label;
 }
 
 /// Les 12 modules du web — labels et descriptions EXACTS (`TEACHER_MODULES`).
@@ -62,62 +72,74 @@ const List<TeacherModule> kTeacherModules = <TeacherModule>[
   TeacherModule(
       id: 'dashboard',
       label: 'Dashboard',
-      desc: 'Cours du jour, classes assignées',
+      labelEn: 'Dashboard',
+            desc: 'Cours du jour, classes assignées',
       icon: Icons.dashboard_outlined),
   TeacherModule(
       id: 'presence',
       label: 'Présence & Absences',
-      desc: 'Pointer ma présence, heures sup, congés et absences',
+      labelEn: 'Attendance & Absences',
+            desc: 'Pointer ma présence, heures sup, congés et absences',
       icon: Icons.event_available_outlined),
   TeacherModule(
       id: 'paie',
       label: 'Ma Paie',
-      desc: 'Mes fiches de paie et états de paiement — téléchargement PDF',
+      labelEn: 'My Payroll',
+            desc: 'Mes fiches de paie et états de paiement — téléchargement PDF',
       icon: Icons.account_balance_wallet_outlined),
   TeacherModule(
       id: 'timetable',
       label: 'Emploi du Temps',
-      desc: 'Mon emploi du temps',
+      labelEn: 'Timetable',
+            desc: 'Mon emploi du temps',
       icon: Icons.calendar_month_outlined),
   TeacherModule(
       id: 'annual-planning',
       label: 'Planification annuelle',
-      desc: 'Planification pédagogique officielle (CI à CM2 + Maternelle)',
+      labelEn: 'Annual Planning',
+            desc: 'Planification pédagogique officielle (CI à CM2 + Maternelle)',
       icon: Icons.list_alt_outlined),
   TeacherModule(
       id: 'pedagogy',
       label: 'Espace Pédagogique',
-      desc: 'Cahier journal, fiches, registre d\u2019appel, cahier de texte, devoirs',
+      labelEn: 'Pedagogical Space',
+            desc: 'Cahier journal, fiches, registre d\u2019appel, cahier de texte, devoirs',
       icon: Icons.menu_book_outlined),
   TeacherModule(
       id: 'tasks',
       label: 'Travaux & Suivi',
-      desc: 'Tâches assignées et suivi',
+      labelEn: 'Assignments & Follow-up',
+            desc: 'Tâches assignées et suivi',
       icon: Icons.fact_check_outlined),
   TeacherModule(
       id: 'exam-preparation',
       label: 'Préparation d\u2019examen',
-      desc: 'Épreuves d\u2019évaluation : signal, préparation, validation et envoi au secrétariat',
+      labelEn: 'Exam Preparation',
+            desc: 'Épreuves d\u2019évaluation : signal, préparation, validation et envoi au secrétariat',
       icon: Icons.history_edu_outlined),
   TeacherModule(
       id: 'exams',
       label: 'Examens & Notes',
-      desc: 'Mes évaluations et saisie de notes',
+      labelEn: 'Exams & Grades',
+            desc: 'Mes évaluations et saisie de notes',
       icon: Icons.edit_note_outlined),
   TeacherModule(
       id: 'educast',
       label: 'EduCast',
-      desc: 'Vidéos et contenus pédagogiques',
+      labelEn: 'EduCast',
+            desc: 'Vidéos et contenus pédagogiques',
       icon: Icons.videocam_outlined),
   TeacherModule(
       id: 'communication',
       label: 'Helm Connect',
-      desc: 'Communiquez. Collaborez. Restez connectés.',
+      labelEn: 'Helm Connect',
+            desc: 'Communiquez. Collaborez. Restez connectés.',
       icon: Icons.chat_bubble_outline),
   TeacherModule(
       id: 'parametres',
       label: 'Paramètres',
-      desc: 'Ma signature numérique — enregistrée et injectée automatiquement dans les bulletins',
+      labelEn: 'Settings',
+            desc: 'Ma signature numérique — enregistrée et injectée automatiquement dans les bulletins',
       icon: Icons.settings_outlined),
 ];
 
@@ -146,6 +168,11 @@ class TeacherShell extends ConsumerStatefulWidget {
 class _TeacherShellState extends ConsumerState<TeacherShell> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   String _moduleId = 'dashboard';
+
+  /// ⭐ 2026-12-14 (parité piste anglophone web) — UI en ANGLAIS pour un
+  ///    compte mono-piste EN (locale='en' du bootstrap, règle I18nContext
+  ///    web) : modules, drawer et en-têtes affichés en anglais.
+  bool get _isEn => ref.watch(helmIsEnglishProvider);
 
   /// Périmètre niveau résolu de façon async (classes assignées du profil
   /// Teacher) — null tant que non résolu : la Planification reste visible.
@@ -389,7 +416,7 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
       return HelmDesktopScaffold(
         items: modules
             .map((TeacherModule m) =>
-                HelmSidebarItem(label: m.label, icon: m.icon))
+                HelmSidebarItem(label: m.labelFor(_isEn), icon: m.icon))
             .toList(),
         selectedIndex: selected,
         onSelect: (int i) => setState(() => _moduleId = modules[i].id),
@@ -480,7 +507,7 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: <Widget>[
                       Text(
-                        active.label,
+                        active.labelFor(_isEn),
                         style: const TextStyle(
                           fontSize: 14.5,
                           fontWeight: FontWeight.w800,
@@ -604,7 +631,7 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
           ...modules.take(3).map((TeacherModule m) => NavigationDestination(
                 icon: Icon(m.icon, size: 21),
                 selectedIcon: Icon(m.icon, size: 21),
-                label: _shortLabel(m.label),
+                label: _shortLabel(m.labelFor(_isEn)),
               )),
           const NavigationDestination(
             icon: Icon(Icons.apps_outlined, size: 21),
@@ -732,7 +759,7 @@ class _TeacherShellState extends ConsumerState<TeacherShell> {
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Text(
-                                  m.label,
+                                  m.labelFor(_isEn),
                                   style: TextStyle(
                                     fontSize: 13,
                                     fontWeight: active

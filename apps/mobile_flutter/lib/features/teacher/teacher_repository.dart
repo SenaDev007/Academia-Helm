@@ -766,6 +766,19 @@ class TeacherRepository {
     }
   }
 
+  /// ⭐ 2026-12-14 — helper PATCH : certaines routes examen du backend sont
+  ///    déclarées @Patch (ex. retakes/evaluation/:id/validate) ; les appeler
+  ///    en POST renvoyait 404 Not Found. Miroir de _get/_post.
+  Future<dynamic> _patch(String path, Map<String, dynamic> body) async {
+    try {
+      final Response<dynamic> res =
+          await _dio.patch<dynamic>(path, data: body);
+      return res.data;
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
   // ── Mes classes ────────────────────────────────────────────────────────────
   /// ⭐ 2026-12-14 — `language` optionnel (parité web MyClassesTab :82-100
   ///    qui appelle my-classes avec &language=EN) — le filtrage FIN des
@@ -1295,8 +1308,11 @@ class TeacherRepository {
 
   /// Validation ENSEIGNANTE DIRECTE (aucune demande de déverrouillage) :
   /// note reportée dans le Grade original → registre/bulletins auto.
+  /// ⭐ 2026-12-14 — PATCH (et non POST) : le contrôleur backend déclare
+  ///    @Patch('evaluation/:id/validate') — avant, l'appel POST renvoyait
+  ///    404 Not Found à la validation du rattrapage sur mobile.
   Future<void> validateRetakes(String evaluationId) async {
-    await _post('/institutional-exams/retakes/evaluation/$evaluationId/validate',
+    await _patch('/institutional-exams/retakes/evaluation/$evaluationId/validate',
         const <String, dynamic>{});
   }
 

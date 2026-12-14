@@ -64,6 +64,20 @@ export default function PilotageLayout({ user, tenant, children }: PilotageLayou
   // ⭐ OFFLINE-FIRST RÉACTIVÉ — worker de sync (push outbox + pull incrémental périodique)
   useSyncWorker();
 
+  // ⭐ FIX ERREUR REACT #310 — les 3 useCallback DOIVENT être appelés AVANT
+  // le return anticipé `if (isDedicatedPortal)`. Avant : sur les routes
+  // /app/teacher et /app/parent, le composant appelait 8 hooks puis
+  // retournait tôt (les useCallback étaient sautés) ; à la navigation vers
+  // l'UI école (ex. module Examens), le MÊME composant monté appelait
+  // soudain 11 hooks → « Rendered more hooks than during the previous
+  // render » (Minified React error #310) → crash « Erreur du module ».
+  // Règle : TOUS les hooks précèdent tout return anticipé.
+  //
+  // Stabilized callbacks
+  const handleToggleMobileDrawer = useCallback(() => setMobileDrawerOpen(prev => !prev), []);
+  const handleCloseMobileDrawer = useCallback(() => setMobileDrawerOpen(false), []);
+  const handleToggleSidebar = useCallback(() => setSidebarOpen(prev => !prev), []);
+
   // ⭐ Les routes /app/teacher et /app/parent ont leur PROPRE layout
   // (TeacherLayout / ParentLayout). On ne doit PAS rendre la PilotageSidebar
   // pour ces routes — on passe juste les children.
@@ -71,11 +85,6 @@ export default function PilotageLayout({ user, tenant, children }: PilotageLayou
   if (isDedicatedPortal) {
     return <>{children}</>;
   }
-
-  // Stabilized callbacks
-  const handleToggleMobileDrawer = useCallback(() => setMobileDrawerOpen(prev => !prev), []);
-  const handleCloseMobileDrawer = useCallback(() => setMobileDrawerOpen(false), []);
-  const handleToggleSidebar = useCallback(() => setSidebarOpen(prev => !prev), []);
 
   // Level label for footer
   const getLevelLabel = (code?: string) => {

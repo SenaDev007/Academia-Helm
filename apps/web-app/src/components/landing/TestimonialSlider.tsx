@@ -159,25 +159,25 @@ export function TestimonialSlider({
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
 
-  // Garde-fou : si pas d'avis, on ne rend rien (cas géré par le parent).
-  if (reviews.length === 0) return null;
-
   // Si un seul avis, pas de slider — on l'affiche statiquement.
   const isSingle = reviews.length === 1;
 
-  const activeReview = reviews[currentIndex];
-
+  // ⭐ FIX ERREUR REACT #310 — les 3 useCallback DOIVENT être appelés AVANT
+  // le return anticipé `if (reviews.length === 0)`. Avant : pendant le
+  // chargement asynchrone des avis (length 0 → N), le composant passait de
+  // 5 hooks à 8 hooks → « Rendered more hooks than during the previous
+  // render » (Minified React error #310) → crash du slider de la landing.
   const goNext = useCallback(() => {
     if (isSingle) return;
     setDirection('right');
     setCurrentIndex((prev) => (prev + 1) % reviews.length);
-  }, [isSingle]);
+  }, [isSingle, reviews.length]);
 
   const goPrev = useCallback(() => {
     if (isSingle) return;
     setDirection('left');
     setCurrentIndex((prev) => (prev - 1 + reviews.length) % reviews.length);
-  }, [isSingle]);
+  }, [isSingle, reviews.length]);
 
   const goTo = useCallback(
     (index: number) => {
@@ -187,6 +187,11 @@ export function TestimonialSlider({
     },
     [isSingle, currentIndex],
   );
+
+  // Garde-fou : si pas d'avis, on ne rend rien (cas géré par le parent).
+  if (reviews.length === 0) return null;
+
+  const activeReview = reviews[currentIndex];
 
   const handleNext = goNext;
   const handlePrev = goPrev;

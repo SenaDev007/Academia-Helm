@@ -712,6 +712,96 @@ class PedaButton extends StatelessWidget {
   }
 }
 
+/// ⭐ 2026-12-14 — Code de statut CANONIQUE (PRESENT/ABSENT/EXCUSED/LATE)
+/// à partir d'un code court (PM/AM/EM, PS/AS/ES…) ou plein — parité backend
+/// (pedagogical-space.service : comparaison littérale des statuts). Utilisé
+/// pour l'affichage des chips : l'API renvoie les statuts PLENS et les chips
+/// manipulent des codes courts, il faut comparer les formes canoniques.
+String pedaStatusCode(String v) {
+  final String c = v.toUpperCase().trim();
+  if (c == 'ABSENT' || c == 'EXCUSED' || c == 'PRESENT' || c == 'LATE') {
+    return c;
+  }
+  if (c.isEmpty) return 'PRESENT';
+  switch (c[0]) {
+    case 'A':
+      return 'ABSENT';
+    case 'E':
+      return 'EXCUSED';
+    default:
+      return 'PRESENT';
+  }
+}
+
+/// ⭐ 2026-12-14 — PANNEAU UNIQUE (retour direction : « les sélecteurs sont
+/// dans un autre conteneur, ce n'est pas professionnel » — parité web qui
+/// met titre + sélecteurs + boutons + tableau dans UNE SEULE carte).
+class PedaPanel extends StatelessWidget {
+  const PedaPanel({
+    super.key,
+    this.title,
+    this.trailing,
+    this.controls,
+    required this.child,
+  });
+
+  /// Titre de la carte (ex. « Appel Journalier », « REGISTRE D'APPEL »).
+  final String? title;
+
+  /// Widget à droite du titre (badge de statut, bouton actualiser…).
+  final Widget? trailing;
+
+  /// Barre de contrôle libre : sélecteurs + boutons (lignes composées par
+  /// l'appelant — Row d'Expanded ou Wrap), rendue sous le titre.
+  final Widget? controls;
+
+  /// Contenu principal : tableau, grille, cartes…
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool hasHeader = title != null || trailing != null;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          if (hasHeader) ...<Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    title ?? '',
+                    style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w900,
+                        color: HelmPalette.graphite900),
+                  ),
+                ),
+                if (trailing != null) trailing!,
+              ],
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (controls != null) ...<Widget>[
+            controls!,
+            const SizedBox(height: 12),
+          ],
+          Container(height: 1, color: HelmPalette.borderLight),
+          const SizedBox(height: 10),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
 /// Bouton icône compact (actions de ligne : modifier, supprimer, stock…).
 class PedaIconBtn extends StatelessWidget {
   const PedaIconBtn({

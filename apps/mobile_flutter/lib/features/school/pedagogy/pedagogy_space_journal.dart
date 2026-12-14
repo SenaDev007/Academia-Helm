@@ -225,115 +225,126 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
         children: <Widget>[
-          // ── Barre outils : classe + semaine + statut ──
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: PedaDropdown(
-                  label: 'Classe',
-                  value: _classId,
-                  items: _classes
-                      .map((PedaMyClass c) =>
-                          ((c.classId ?? c.id), '${c.className} (${c.studentsCount} élèves)') as (String, String))
-                      .toList(),
-                  onChanged: (String? v) async {
-                    setState(() => _classId = v);
-                    await _loadJournal();
-                  },
+          // ⭐ 2026-12-14 — PANNEAU UNIQUE (retour direction : sélecteurs +
+          //    boutons + document dans UNE SEULE carte, parité web).
+          PedaPanel(
+            title: 'Cahier Journal — ${_currentClass?.className ?? ''}',
+            controls: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                // ── Barre outils : classe + semaine + statut ──
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: PedaDropdown(
+                        label: 'Classe',
+                        value: _classId,
+                        items: _classes
+                            .map((PedaMyClass c) =>
+                                ((c.classId ?? c.id), '${c.className} (${c.studentsCount} élèves)') as (String, String))
+                            .toList(),
+                        onChanged: (String? v) async {
+                          setState(() => _classId = v);
+                          await _loadJournal();
+                        },
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () async {
+                        setState(() => _weekStart = _weekStart.subtract(const Duration(days: 7)));
+                        await _loadJournal();
+                      },
+                      icon: const Icon(Icons.chevron_left_rounded),
+                    ),
+                    Expanded(
+                      child: Center(
+                        child: Text(
+                          'du ${pedaDate(_weekIso)} au '
+                          '${pedaDate(_weekStart.add(const Duration(days: 4)).toIso8601String())}',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: HelmPalette.graphite700),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () async {
+                        setState(() => _weekStart = _weekStart.add(const Duration(days: 7)));
+                        await _loadJournal();
+                      },
+                      icon: const Icon(Icons.chevron_right_rounded),
+                    ),
+                  ],
                 ),
-              ),
-              IconButton(
-                onPressed: () async {
-                  setState(() => _weekStart = _weekStart.subtract(const Duration(days: 7)));
-                  await _loadJournal();
-                },
-                icon: const Icon(Icons.chevron_left_rounded),
-              ),
-              Expanded(
-                child: Center(
-                  child: Text(
-                    'du ${pedaDate(_weekIso)} au '
-                    '${pedaDate(_weekStart.add(const Duration(days: 4)).toIso8601String())}',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w800,
-                        color: HelmPalette.graphite700),
+                const SizedBox(height: 6),
+                Row(
+                  children: <Widget>[
+                    _statusBadge(status),
+                    const Spacer(),
+                    if (_autosaved)
+                      const Text('Enregistré ✓',
+                          style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF047857))),
+                  ],
+                ),
+                if (status == 'REJECTED') ...<Widget>[
+                  const SizedBox(height: 8),
+                  PedaBanner(
+                    text: 'Motif du rejet : ${_journal?['rejectionReason'] ?? _journal?['directorObservation'] ?? '—'}',
+                    bg: const Color(0xFFFFF1F2),
+                    fg: const Color(0xFF9F1239),
+                    icon: Icons.warning_amber_outlined,
                   ),
-                ),
-              ),
-              IconButton(
-                onPressed: () async {
-                  setState(() => _weekStart = _weekStart.add(const Duration(days: 7)));
-                  await _loadJournal();
-                },
-                icon: const Icon(Icons.chevron_right_rounded),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Row(
-            children: <Widget>[
-              _statusBadge(status),
-              const Spacer(),
-              if (_autosaved)
-                const Text('Enregistré ✓',
-                    style: TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFF047857))),
-            ],
-          ),
-          if (status == 'REJECTED') ...<Widget>[
-            const SizedBox(height: 8),
-            PedaBanner(
-              text: 'Motif du rejet : ${_journal?['rejectionReason'] ?? _journal?['directorObservation'] ?? '—'}',
-              bg: const Color(0xFFFFF1F2),
-              fg: const Color(0xFF9F1239),
-              icon: Icons.warning_amber_outlined,
-            ),
-          ],
-          if (locked) ...<Widget>[
-            const SizedBox(height: 8),
-            PedaBanner(
-              text: 'Ce cahier journal est verrouillé (statut : $status).',
-              bg: const Color(0xFFF1F5F9),
-              fg: const Color(0xFF64748B),
-              icon: Icons.lock_outline_rounded,
-            ),
-          ],
-          const SizedBox(height: 10),
+                ],
+                if (locked) ...<Widget>[
+                  const SizedBox(height: 8),
+                  PedaBanner(
+                    text: 'Ce cahier journal est verrouillé (statut : $status).',
+                    bg: const Color(0xFFF1F5F9),
+                    fg: const Color(0xFF64748B),
+                    icon: Icons.lock_outline_rounded,
+                  ),
+                ],
+                const SizedBox(height: 10),
 
-          // ── Actions ──
-          Wrap(
-            spacing: 7,
-            runSpacing: 7,
-            children: <Widget>[
-              PedaButton(
-                label: 'Enregistrer',
-                icon: Icons.save_outlined,
-                small: true,
-                busy: _busy,
-                onPressed: locked ? null : () => _saveJournal(context),
-              ),
-              PedaButton(
-                label: 'Soumettre',
-                icon: Icons.send_outlined,
-                small: true,
-                bg: const Color(0xFF0E9F6E),
-                busy: _busy,
-                onPressed: locked ? null : () => _submitModal(context),
-              ),
-              PedaButton(
-                label: 'Export PDF',
-                icon: Icons.picture_as_pdf_outlined,
-                small: true,
-                bg: const Color(0xFFDC2626),
-                onPressed: () => _pdf(context),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
+                // ── Actions ──
+                Wrap(
+                  spacing: 7,
+                  runSpacing: 7,
+                  children: <Widget>[
+                    PedaButton(
+                      label: 'Enregistrer',
+                      icon: Icons.save_outlined,
+                      small: true,
+                      busy: _busy,
+                      onPressed: locked ? null : () => _saveJournal(context),
+                    ),
+                    PedaButton(
+                      label: 'Soumettre',
+                      icon: Icons.send_outlined,
+                      small: true,
+                      bg: const Color(0xFF0E9F6E),
+                      busy: _busy,
+                      onPressed: locked ? null : () => _submitModal(context),
+                    ),
+                    PedaButton(
+                      label: 'Export PDF',
+                      icon: Icons.picture_as_pdf_outlined,
+                      small: true,
+                      bg: const Color(0xFFDC2626),
+                      onPressed: () => _pdf(context),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
 
           // ── Document : grille matières × jours ──
           Container(
@@ -406,13 +417,16 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
               ],
             ),
           ),
-          const SizedBox(height: 12),
+                const SizedBox(height: 12),
 
-          // ── Bloc « Fiches à préparer » ──
-          _fichesToPrepareBlock(),
+                // ── Bloc « Fiches à préparer » ──
+                _fichesToPrepareBlock(),
 
-          // ── Travaux & Suivi de la semaine ──
-          _tasksBlock(context, locked),
+                // ── Travaux & Suivi de la semaine ──
+                _tasksBlock(context, locked),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -1230,63 +1244,77 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
               message: 'Sélectionnez une classe pour afficher les fiches.',
               icon: Icons.description_outlined,
             )
-          else ...<Widget>[
-            PedaDropdown(
-              label: 'Classe (obligatoire)',
-              value: _classId,
-              items: _classes
-                  .map((PedaMyClass c) =>
-                      ((c.classId ?? c.id), c.className ?? 'Classe') as (String, String))
-                  .toList(),
-              onChanged: (String? v) async {
-                setState(() => _classId = v);
-                await _load();
-              },
+          else
+            // ⭐ 2026-12-14 — PANNEAU UNIQUE (sélecteurs + boutons + fiches
+            //    dans une seule carte, parité web).
+            PedaPanel(
+              title: 'Fiches pédagogiques',
+              controls: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  PedaDropdown(
+                    label: 'Classe (obligatoire)',
+                    value: _classId,
+                    items: _classes
+                        .map((PedaMyClass c) =>
+                            ((c.classId ?? c.id), c.className ?? 'Classe') as (String, String))
+                        .toList(),
+                    onChanged: (String? v) async {
+                      setState(() => _classId = v);
+                      await _load();
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  PedaFilterRow(
+                    label: 'TYPE DE FICHE',
+                    options: <(String, String)>[
+                      const ('', 'Tous les types'),
+                      ..._sheetTypeLabels.entries
+                          .map((MapEntry<String, String> e) => (e.key, e.value) as (String, String)),
+                    ],
+                    selectedId: _typeFilter,
+                    onSelect: (String id) {
+                      setState(() => _typeFilter = id);
+                      _load();
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 7,
+                    runSpacing: 7,
+                    children: <Widget>[
+                      PedaButton(
+                        label: 'Réutiliser fiche année précédente',
+                        icon: Icons.history_rounded,
+                        small: true,
+                        bg: const Color(0xFF0E9F6E),
+                        onPressed: () => _previousYearsModal(context),
+                      ),
+                      PedaButton(
+                        label: 'Nouvelle fiche',
+                        icon: Icons.add_rounded,
+                        small: true,
+                        onPressed: () => _ficheEditor(context, null),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const SizedBox(height: 2),
+                  if (_fiches.isEmpty)
+                    const PedaEmptyState(
+                      message: 'Aucune fiche pédagogique — Créez votre première fiche '
+                          'en cliquant sur "Nouvelle fiche".',
+                      icon: Icons.description_outlined,
+                    )
+                  else
+                    ..._fiches.map((Map<String, dynamic> f) => _ficheCard(context, f)),
+                ],
+              ),
             ),
-            const SizedBox(height: 8),
-            PedaFilterRow(
-              label: 'TYPE DE FICHE',
-              options: <(String, String)>[
-                const ('', 'Tous les types'),
-                ..._sheetTypeLabels.entries
-                    .map((MapEntry<String, String> e) => (e.key, e.value) as (String, String)),
-              ],
-              selectedId: _typeFilter,
-              onSelect: (String id) {
-                setState(() => _typeFilter = id);
-                _load();
-              },
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 7,
-              runSpacing: 7,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Réutiliser fiche année précédente',
-                  icon: Icons.history_rounded,
-                  small: true,
-                  bg: const Color(0xFF0E9F6E),
-                  onPressed: () => _previousYearsModal(context),
-                ),
-                PedaButton(
-                  label: 'Nouvelle fiche',
-                  icon: Icons.add_rounded,
-                  small: true,
-                  onPressed: () => _ficheEditor(context, null),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (_fiches.isEmpty)
-              const PedaEmptyState(
-                message: 'Aucune fiche pédagogique — Créez votre première fiche '
-                    'en cliquant sur "Nouvelle fiche".',
-                icon: Icons.description_outlined,
-              )
-            else
-              ..._fiches.map((Map<String, dynamic> f) => _ficheCard(context, f)),
-          ],
         ],
       ),
     );
@@ -1786,35 +1814,41 @@ class _PedagogyCatalogueTabState extends ConsumerState<PedagogyCatalogueTab> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
         children: <Widget>[
-          TextField(
-            onChanged: (String v) => setState(() => _search = v),
-            decoration: InputDecoration(
-              hintText: 'Rechercher une classe par nom (ex: CP1, CE2, 6ème...)',
-              prefixIcon: const Icon(Icons.search, size: 18),
-              isDense: true,
-              filled: true,
-              fillColor: Colors.white,
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide(color: HelmPalette.borderLight),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide(color: HelmPalette.borderLight),
+          // ⭐ 2026-12-14 — PANNEAU UNIQUE (recherche + arbre dans une carte).
+          PedaPanel(
+            title: 'Catalogue',
+            controls: TextField(
+              onChanged: (String v) => setState(() => _search = v),
+              decoration: InputDecoration(
+                hintText: 'Rechercher une classe par nom (ex: CP1, CE2, 6ème...)',
+                prefixIcon: const Icon(Icons.search, size: 18),
+                isDense: true,
+                filled: true,
+                fillColor: Colors.white,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: HelmPalette.borderLight),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: HelmPalette.borderLight),
+                ),
               ),
             ),
+            child: filtered.isEmpty
+                ? const PedaEmptyState(
+                    message: 'Catalogue vide — Aucune classe ni cahier journal ou '
+                        'fiche pédagogique trouvé.',
+                    icon: Icons.folder_off_outlined,
+                  )
+                : Column(
+                    children: <Widget>[
+                      ...filtered.map(_classSection),
+                    ],
+                  ),
           ),
-          const SizedBox(height: 10),
-          if (filtered.isEmpty)
-            const PedaEmptyState(
-              message: 'Catalogue vide — Aucune classe ni cahier journal ou '
-                  'fiche pédagogique trouvé.',
-              icon: Icons.folder_off_outlined,
-            )
-          else
-            ...filtered.map(_classSection),
         ],
       ),
     );

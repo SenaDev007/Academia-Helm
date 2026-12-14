@@ -971,6 +971,7 @@ class PedaMonthlyPlan {
 }
 
 class PedaPlanCell {
+  final String? id;
   final int weekNumber;
   final String? domain;
   final String? subDomain;
@@ -979,6 +980,7 @@ class PedaPlanCell {
   final bool isCustom;
 
   const PedaPlanCell({
+    this.id,
     required this.weekNumber,
     this.domain,
     this.subDomain,
@@ -988,6 +990,10 @@ class PedaPlanCell {
   });
 
   factory PedaPlanCell.fromJson(Map<String, dynamic> json) => PedaPlanCell(
+        // ⭐ 2026-12-14 — id réel de la cellule (web MonthlyPlanCell.id) :
+        //    requis pour PUT /pedagogy/monthly-plans/{cellId} (édition
+        //    isolée). L'ancien code envoyait « weekNumber-domain » → 404.
+        id: pedaStr(json['id'] ?? json['cellId']),
         weekNumber: pedaInt(json['weekNumber']),
         domain: pedaStr(json['domain']),
         subDomain: pedaStr(json['subDomain']),

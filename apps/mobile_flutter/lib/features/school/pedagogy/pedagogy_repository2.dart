@@ -33,9 +33,17 @@ class PedagogyApi2 {
 
 
   /// _get avec cast Map — pour les méthodes déclarées Future<Map<String, dynamic>?>
-  /// (Future<dynamic> n'est pas assignable à Future<T> en null-safe).
-  Future<Map<String, dynamic>?> _getMap(String path, Map<String, dynamic> query) async =>
-      await _get(path, query) as Map<String, dynamic>?;
+  /// ⭐ 2026-12-14 — DÉFENSIF : l'ancien `as Map<String, dynamic>?` levait un
+  ///    TypeError quand l'API renvoie un TABLEAU NU (ex. GET
+  ///    /pedagogy-space/attendance/:classId — parité web service.ts:711-736).
+  ///    Ce TypeError remontait jusqu'aux catch des vues → toast rouge
+  ///    « type 'List' is not a subtype… » dès l'ouverture du module.
+  ///    Un tableau (ou toute autre forme non-Map) renvoie désormais null.
+  Future<Map<String, dynamic>?> _getMap(String path, Map<String, dynamic> query) async {
+    final dynamic d = await _get(path, query);
+    if (d is Map<String, dynamic>) return d;
+    return null;
+  }
 
   List<Map<String, dynamic>> _mapList(dynamic data) {
     if (data is List) {
@@ -402,14 +410,20 @@ class PedagogyApi2 {
   // ─────────────────────────────────────────────────────────────────────────
   // Espace Pédagogie — appel, registres, cahiers, fiches, devoirs
   // ─────────────────────────────────────────────────────────────────────────
-  Future<Map<String, dynamic>?> attendanceFor(String classId, String date) =>
-      _getMap('/pedagogy-space/attendance/$classId', <String, dynamic>{'date': date});
+  /// ⭐ 2026-12-14 — PARITÉ WEB (service.ts:711-736) : GET
+  ///    /pedagogy-space/attendance/:classId renvoie un TABLEAU NU d'élèves
+  ///    (studentId, firstName, lastName, status, morningStatus, …) — pas un
+  ///    Map. Retour typé dynamic pour que l'appelant gère List OU Map.
+  Future<dynamic> attendanceFor(String classId, String date) =>
+      _get('/pedagogy-space/attendance/$classId', <String, dynamic>{'date': date});
 
   Future<Map<String, dynamic>?> saveAttendance(Map<String, dynamic> body) =>
       _post('/pedagogy-space/attendance', body);
 
-  Future<Map<String, dynamic>?> attendanceStudents(String classId) =>
-      _getMap('/pedagogy-space/attendance-students/$classId', const <String, dynamic>{});
+  /// Liste brute des élèves d'une classe (même famille d'API que attendanceFor
+  /// — tableau nu possible).
+  Future<dynamic> attendanceStudents(String classId) =>
+      _get('/pedagogy-space/attendance-students/$classId', const <String, dynamic>{});
 
   Future<Map<String, dynamic>?> getOrCreateRegister(Map<String, dynamic> body) =>
       _post('/pedagogy-space/attendance-registers', body);

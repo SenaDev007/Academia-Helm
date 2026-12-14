@@ -109,7 +109,11 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
             ),
         ],
       ),
-      color: widget.iconColor ?? HelmPalette.graphite700,
+      // ⭐ 2026-12-14 — Icône blanche sur fond sombre (retour direction : la
+      //    cloche graphite700 était invisible sur le header navy). Le flag
+      //    badgeOnDark pilote désormais aussi la couleur de l'icône.
+      color: widget.iconColor ??
+          (widget.badgeOnDark ? Colors.white : HelmPalette.graphite700),
     );
   }
 }

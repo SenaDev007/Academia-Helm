@@ -284,205 +284,204 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  'Planification mensuelle',
-                  style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w900,
-                      color: HelmPalette.graphite900),
+          // ⭐ 2026-12-14 — PANNEAU UNIQUE (retour direction : sélecteurs +
+          //    boutons + tableau dans UNE SEULE carte, parité web).
+          PedaPanel(
+            title: 'Planification mensuelle',
+            trailing: _statusBadge(status),
+            controls: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  '$_classLevel — $_month — ${_isMaternelle ? 'Fiche standard (5 domaines × 4 semaines)' : 'Fiche standard'}',
+                  style: const TextStyle(fontSize: 11, color: HelmPalette.graphite700),
                 ),
-              ),
-              _statusBadge(status),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '${_classLevel} — $_month — ${_isMaternelle ? 'Fiche standard (5 domaines × 4 semaines)' : 'Fiche standard'}',
-            style: const TextStyle(fontSize: 11, color: HelmPalette.graphite700),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: PedaDropdown(
-                  label: 'Classe',
-                  value: _classId,
-                  items: _classes
-                      .map((PedaMyClass c) =>
-                          ((c.classId ?? c.id), c.className ?? 'Classe') as (String, String))
-                      .toList(),
-                  onChanged: (String? v) async {
-                    setState(() => _classId = v);
-                    await _loadPlan();
-                  },
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: PedaDropdown(
-                  label: 'Mois',
-                  value: _month,
-                  items: _schoolMonths.map((String m) => (m, m) as (String, String)).toList(),
-                  onChanged: (String? v) async {
-                    setState(() => _month = v ?? _month);
-                    await _loadPlan();
-                  },
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-
-          // ── Bandeau type de fiche (parité web) ──
-          PedaBanner(
-            text: _ficheTypeText(),
-            icon: Icons.description_outlined,
-          ),
-          if (_plan.directorObservation != null &&
-              _plan.directorObservation!.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 8),
-            PedaBanner(
-              text: 'Rejetée : ${_plan.directorObservation}',
-              bg: const Color(0xFFFFF1F2),
-              fg: const Color(0xFF9F1239),
-              icon: Icons.warning_amber_outlined,
-            ),
-          ],
-          if (_plan.status == 'SUBMITTED') ...<Widget>[
-            const SizedBox(height: 8),
-            const PedaBanner(
-              text: '📋 Planification soumise — en attente de validation du '
-                  'directeur.',
-              bg: const Color(0xFFDBEAFE),
-              fg: HelmPalette.navy800,
-            ),
-          ],
-          if (_plan.status == 'VALIDATED') ...<Widget>[
-            const SizedBox(height: 8),
-            const PedaBanner(
-              text: '✅ Planification validée par le directeur.',
-              bg: const Color(0xFFDCFCE7),
-              fg: const Color(0xFF166534),
-            ),
-          ],
-          const SizedBox(height: 10),
-
-          // ── Actions ──
-          Wrap(
-            spacing: 7,
-            runSpacing: 7,
-            children: <Widget>[
-              PedaButton(
-                label: 'Proposer',
-                icon: Icons.auto_awesome_outlined,
-                small: true,
-                bg: const Color(0xFF7C3AED),
-                busy: _busy,
-                onPressed: status != 'DRAFT' && status != 'REJECTED'
-                    ? null
-                    : () => _autoPropose(context),
-              ),
-              PedaButton(
-                label: 'Sauvegarder',
-                icon: Icons.save_outlined,
-                small: true,
-                busy: _busy,
-                onPressed: status != 'DRAFT' && status != 'REJECTED'
-                    ? null
-                    : () => _savePlan(context),
-              ),
-              PedaButton(
-                label: 'PDF',
-                icon: Icons.picture_as_pdf_outlined,
-                small: true,
-                bg: const Color(0xFFDC2626),
-                onPressed: () => _exportPdf(context),
-              ),
-              PedaButton(
-                label: 'Soumettre',
-                icon: Icons.send_outlined,
-                small: true,
-                bg: const Color(0xFF0E9F6E),
-                busy: _busy,
-                onPressed: status != 'DRAFT' && status != 'REJECTED'
-                    ? null
-                    : () => _submitModal(context),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-
-          // ── Tableau de planification éditable ──
-          Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: HelmPalette.borderLight),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: 620),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                const SizedBox(height: 10),
+                Row(
                   children: <Widget>[
-                    Container(
-                      color: const Color(0xFFF8FAFC),
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-                      child: Row(
+                    Expanded(
+                      child: PedaDropdown(
+                        label: 'Classe',
+                        value: _classId,
+                        items: _classes
+                            .map((PedaMyClass c) =>
+                                ((c.classId ?? c.id), c.className ?? 'Classe') as (String, String))
+                            .toList(),
+                        onChanged: (String? v) async {
+                          setState(() => _classId = v);
+                          await _loadPlan();
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: PedaDropdown(
+                        label: 'Mois',
+                        value: _month,
+                        items: _schoolMonths.map((String m) => (m, m) as (String, String)).toList(),
+                        onChanged: (String? v) async {
+                          setState(() => _month = v ?? _month);
+                          await _loadPlan();
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+
+                // ── Bandeau type de fiche (parité web) ──
+                PedaBanner(
+                  text: _ficheTypeText(),
+                  icon: Icons.description_outlined,
+                ),
+                if (_plan.directorObservation != null &&
+                    _plan.directorObservation!.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 8),
+                  PedaBanner(
+                    text: 'Rejetée : ${_plan.directorObservation}',
+                    bg: const Color(0xFFFFF1F2),
+                    fg: const Color(0xFF9F1239),
+                    icon: Icons.warning_amber_outlined,
+                  ),
+                ],
+                if (_plan.status == 'SUBMITTED') ...<Widget>[
+                  const SizedBox(height: 8),
+                  const PedaBanner(
+                    text: '📋 Planification soumise — en attente de validation du '
+                        'directeur.',
+                    bg: const Color(0xFFDBEAFE),
+                    fg: HelmPalette.navy800,
+                  ),
+                ],
+                if (_plan.status == 'VALIDATED') ...<Widget>[
+                  const SizedBox(height: 8),
+                  const PedaBanner(
+                    text: '✅ Planification validée par le directeur.',
+                    bg: const Color(0xFFDCFCE7),
+                    fg: const Color(0xFF166534),
+                  ),
+                ],
+                const SizedBox(height: 10),
+
+                // ── Actions ──
+                Wrap(
+                  spacing: 7,
+                  runSpacing: 7,
+                  children: <Widget>[
+                    PedaButton(
+                      label: 'Proposer',
+                      icon: Icons.auto_awesome_outlined,
+                      small: true,
+                      bg: const Color(0xFF7C3AED),
+                      busy: _busy,
+                      onPressed: status != 'DRAFT' && status != 'REJECTED'
+                          ? null
+                          : () => _autoPropose(context),
+                    ),
+                    PedaButton(
+                      label: 'Sauvegarder',
+                      icon: Icons.save_outlined,
+                      small: true,
+                      busy: _busy,
+                      onPressed: status != 'DRAFT' && status != 'REJECTED'
+                          ? null
+                          : () => _savePlan(context),
+                    ),
+                    PedaButton(
+                      label: 'PDF',
+                      icon: Icons.picture_as_pdf_outlined,
+                      small: true,
+                      bg: const Color(0xFFDC2626),
+                      onPressed: () => _exportPdf(context),
+                    ),
+                    PedaButton(
+                      label: 'Soumettre',
+                      icon: Icons.send_outlined,
+                      small: true,
+                      bg: const Color(0xFF0E9F6E),
+                      busy: _busy,
+                      onPressed: status != 'DRAFT' && status != 'REJECTED'
+                          ? null
+                          : () => _submitModal(context),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                // ── Tableau de planification éditable ──
+                Container(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: HelmPalette.borderLight),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minWidth: 620),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                          SizedBox(
-                            width: _isMaternelle ? 120 : 96,
-                            child: Text(
-                              _isMaternelle ? 'Domaines' : 'Champ de Formation',
-                              style: const TextStyle(
-                                  fontSize: 8.5,
-                                  fontWeight: FontWeight.w900,
-                                  color: HelmPalette.graphite700),
+                          Container(
+                            color: const Color(0xFFF8FAFC),
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                            child: Row(
+                              children: <Widget>[
+                                SizedBox(
+                                  width: _isMaternelle ? 120 : 96,
+                                  child: Text(
+                                    _isMaternelle ? 'Domaines' : 'Champ de Formation',
+                                    style: const TextStyle(
+                                        fontSize: 8.5,
+                                        fontWeight: FontWeight.w900,
+                                        color: HelmPalette.graphite700),
+                                  ),
+                                ),
+                                SizedBox(width: _isMaternelle ? 90 : 80,
+                                    child: const Text('Sous-domaine',
+                                        style: TextStyle(
+                                            fontSize: 8.5,
+                                            fontWeight: FontWeight.w900,
+                                            color: HelmPalette.graphite700))),
+                                for (final String w in _weeks)
+                                  SizedBox(
+                                    width: 104,
+                                    child: Text(
+                                      w,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                          fontSize: 8,
+                                          fontWeight: FontWeight.w900,
+                                          color: Color(0xFF3730A3)),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
-                          SizedBox(width: _isMaternelle ? 90 : 80,
-                              child: const Text('Sous-domaine',
-                                  style: TextStyle(
-                                      fontSize: 8.5,
-                                      fontWeight: FontWeight.w900,
-                                      color: HelmPalette.graphite700))),
-                          for (final String w in _weeks)
-                            SizedBox(
-                              width: 104,
-                              child: Text(
-                                w,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                    fontSize: 8,
-                                    fontWeight: FontWeight.w900,
-                                    color: Color(0xFF3730A3)),
-                              ),
-                            ),
+                          for (final (String domain, List<String> subs) in _rows)
+                            for (int i = 0; i < subs.length; i++)
+                              _planRow(domain, subs[i], i == 0),
                         ],
                       ),
                     ),
-                    for (final (String domain, List<String> subs) in _rows)
-                      for (int i = 0; i < subs.length; i++)
-                        _planRow(domain, subs[i], i == 0),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 4,
+                  children: <Widget>[
+                    _legendDot(const Color(0xFFEDE9FE), const Color(0xFF5B21B6), 'Auto-proposé'),
+                    _legendDot(const Color(0xFFFEF3C7), const Color(0xFFB45309), 'Personnalisé'),
                   ],
                 ),
-              ),
+              ],
             ),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 10,
-            runSpacing: 4,
-            children: <Widget>[
-              _legendDot(const Color(0xFFEDE9FE), const Color(0xFF5B21B6), 'Auto-proposé'),
-              _legendDot(const Color(0xFFFEF3C7), const Color(0xFFB45309), 'Personnalisé'),
-            ],
           ),
         ],
       ),
@@ -665,7 +664,10 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
                     if (c != null && c.content != ctrl.text.trim()) {
                       try {
                         await widget.api.updateMonthlyPlanCell(
-                            '${c.weekNumber}-${c.domain}', ctrl.text.trim());
+                            // ⭐ 2026-12-14 — id RÉEL de la cellule (web) ;
+                            // repli historique si l'API ne renvoie pas d'id.
+                            c.id ?? '${c.weekNumber}-${c.domain}',
+                            ctrl.text.trim());
                       } catch (_) {
                         // L'identifiant cellule réel est résolu côté backend
                         // via le save global — l'édition locale reste cohérente.

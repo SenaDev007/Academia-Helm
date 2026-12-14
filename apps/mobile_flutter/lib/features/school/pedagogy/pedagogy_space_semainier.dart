@@ -166,62 +166,71 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       children: <Widget>[
-        PedaDropdown(
-          label: 'Semaine',
-          value: _selectedConfigId,
-          items: _configs
-              .map((PedaSeminarConfig x) => (
-                    x.id,
-                    'S${x.weekNumber} — T${x.trimester} (${pedaDate(x.weekStartDate)})',
-                  ))
-              .toList(),
-          onChanged: (String? v) async {
-            setState(() => _selectedConfigId = v);
-            await _loadReports();
-          },
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: <Widget>[
-            _statusBadge(c.status),
-            const Spacer(),
-            if (_myTeacherId != null && c.teacherId == _myTeacherId && !locked)
-              PedaButton(
-                label: c.teacherSignature == null ? 'Signer' : 'Signé ✓',
-                icon: Icons.draw_rounded,
-                small: true,
-                bg: c.teacherSignature == null
-                    ? const Color(0xFF0E9F6E)
-                    : const Color(0xFF64748B),
-                onPressed: c.teacherSignature == null
-                    ? () => _signConfig(context, c)
-                    : null,
+        // ⭐ 2026-12-14 — PANNEAU UNIQUE (sélecteur + onglets jours + rapport
+        //    dans UNE SEULE carte, parité web CahierSemaineTab).
+        PedaPanel(
+          title: 'Cahier du Semainier — S${c.weekNumber} · T${c.trimester}',
+          controls: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              PedaDropdown(
+                label: 'Semaine',
+                value: _selectedConfigId,
+                items: _configs
+                    .map((PedaSeminarConfig x) => (
+                          x.id,
+                          'S${x.weekNumber} — T${x.trimester} (${pedaDate(x.weekStartDate)})',
+                        ))
+                    .toList(),
+                onChanged: (String? v) async {
+                  setState(() => _selectedConfigId = v);
+                  await _loadReports();
+                },
               ),
-            const SizedBox(width: 6),
-            PedaIconBtn(
-              icon: Icons.picture_as_pdf_outlined,
-              tooltip: 'Générer PDF',
-              color: const Color(0xFFDB2777),
-              bg: const Color(0xFFFCE7F3),
-              onPressed: () => pedaPdfShare(context, 'Cahier du Semainier S${c.weekNumber}', '/pedagogy-space/seminar-config/${c.id}/export?format=pdf'),
-            ),
-          ],
+              const SizedBox(height: 8),
+              Row(
+                children: <Widget>[
+                  _statusBadge(c.status),
+                  const Spacer(),
+                  if (_myTeacherId != null && c.teacherId == _myTeacherId && !locked)
+                    PedaButton(
+                      label: c.teacherSignature == null ? 'Signer' : 'Signé ✓',
+                      icon: Icons.draw_rounded,
+                      small: true,
+                      bg: c.teacherSignature == null
+                          ? const Color(0xFF0E9F6E)
+                          : const Color(0xFF64748B),
+                      onPressed: c.teacherSignature == null
+                          ? () => _signConfig(context, c)
+                          : null,
+                    ),
+                  const SizedBox(width: 6),
+                  PedaIconBtn(
+                    icon: Icons.picture_as_pdf_outlined,
+                    tooltip: 'Générer PDF',
+                    color: const Color(0xFFDB2777),
+                    bg: const Color(0xFFFCE7F3),
+                    onPressed: () => pedaPdfShare(context, 'Cahier du Semainier S${c.weekNumber}', '/pedagogy-space/seminar-config/${c.id}/export?format=pdf'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              // ── Onglets jour + rapport hebdo ──
+              PedaSubTabBar(
+                tabs: <(String, String)>[
+                  for (int d = 0; d < 5; d++) ('d$d', _dayNames[d]),
+                  ('weekly', 'Rapport hebdo'),
+                ],
+                active: _dayOfWeek <= 5 ? 'd${_dayOfWeek - 1}' : 'weekly',
+                onSelect: (String id) async {
+                  setState(() => _dayOfWeek = id == 'weekly' ? 6 : int.parse(id.substring(1)) + 1);
+                  await _loadReports();
+                },
+              ),
+            ],
+          ),
+          child: _dayOfWeek <= 5 ? _dailySection(context, c, locked) : _weeklySection(c),
         ),
-        const SizedBox(height: 10),
-        // ── Onglets jour + rapport hebdo ──
-        PedaSubTabBar(
-          tabs: <(String, String)>[
-            for (int d = 0; d < 5; d++) ('d$d', _dayNames[d]),
-            ('weekly', 'Rapport hebdo'),
-          ],
-          active: _dayOfWeek <= 5 ? 'd${_dayOfWeek - 1}' : 'weekly',
-          onSelect: (String id) async {
-            setState(() => _dayOfWeek = id == 'weekly' ? 6 : int.parse(id.substring(1)) + 1);
-            await _loadReports();
-          },
-        ),
-        const SizedBox(height: 12),
-        if (_dayOfWeek <= 5) _dailySection(context, c, locked) else _weeklySection(c),
       ],
     );
   }

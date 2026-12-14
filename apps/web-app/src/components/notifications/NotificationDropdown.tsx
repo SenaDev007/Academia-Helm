@@ -20,6 +20,7 @@ import {
   Bell, Check, CheckCheck, Trash2, X, FileText, UserPlus, AlertCircle, Info,
   CalendarX, CalendarCheck, GraduationCap, Award, ShieldAlert, Landmark,
   ClipboardList, BookOpen, MessageSquare, Heart, NotebookPen, CalendarDays, Clock, Wallet,
+  ScrollText, FileCheck,
 } from 'lucide-react';
 import { useNotifications } from '@/hooks/useNotifications';
 import { useRouter } from 'next/navigation';
@@ -102,6 +103,13 @@ function getNotifIcon(type: string) {
       return <GraduationCap className="w-4 h-4 text-emerald-700" />;
     case 'NATIONAL_EXAM_RELEVE':
       return <Landmark className="w-4 h-4 text-indigo-700" />;
+    // ⭐ 2026-12-14 — Demandes de certificat de scolarité (parent → école)
+    case 'CERTIFICATE_REQUEST':
+      return <ScrollText className="w-4 h-4 text-amber-600" />;
+    case 'CERTIFICATE_REQUEST_APPROVED':
+      return <FileCheck className="w-4 h-4 text-emerald-600" />;
+    case 'CERTIFICATE_REQUEST_REJECTED':
+      return <ScrollText className="w-4 h-4 text-red-600" />;
     default:
       return <FileText className="w-4 h-4 text-slate-500" />;
   }

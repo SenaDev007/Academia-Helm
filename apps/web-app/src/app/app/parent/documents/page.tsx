@@ -9,6 +9,12 @@
  * visualisation dans l'onglet + téléchargement PDF. Fin des cartes
  * statiques « disponible prochainement ».
  *
+ * ⭐ 2026-12-14 (2ᵉ passe) — DEMANDE DE CERTIFICAT PAR LE PARENT :
+ * bouton « Demander un certificat de scolarité » par enfant — l'école reçoit
+ * la demande (notification + sonnerie), l'approuve, génère le certificat via
+ * son flux existant, et le parent le reçoit ICI (visualiser + télécharger).
+ * Suivi du statut de la demande : En attente / Approuvée / Livrée / Refusée.
+ *
  * Supprimés (retour direction) : Attestation de paiement, Bulletin de
  * notes, Carnet de liaison — seuls les certificats de scolarité générés
  * par l'école apparaissent désormais.
@@ -16,7 +22,10 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { Folder, FileText, Download, Eye, Loader2, AlertCircle, User } from "lucide-react";
+import {
+  Folder, FileText, Download, Eye, Loader2, AlertCircle, User,
+  ScrollText, Send, CheckCircle2, Clock, XCircle, CheckCheck,
+} from "lucide-react";
 import { toast } from "sonner";
 import { useParentChildren } from "@/lib/query/parent-hooks";
 
@@ -28,12 +37,38 @@ interface ChildDoc {
   downloadUrl?: string;
 }
 
+/** ⭐ Demande de certificat (GET /parent/certificate-requests) */
+interface CertRequest {
+  id: string;
+  studentId: string;
+  status: string; // PENDING | APPROVED | REJECTED | COMPLETED
+  note: string | null;
+  rejectionReason: string | null;
+  documentId: string | null;
+  createdAt: string;
+  processedAt: string | null;
+  studentName: string;
+  matricule?: string | null;
+  className?: string | null;
+}
+
+const STATUS_META: Record<string, { label: string; cls: string; icon: typeof Clock }> = {
+  PENDING: { label: "En attente de l'école", cls: "bg-amber-50 text-amber-800 border-amber-200", icon: Clock },
+  APPROVED: { label: "Approuvée — en préparation", cls: "bg-blue-50 text-blue-800 border-blue-200", icon: CheckCircle2 },
+  COMPLETED: { label: "Livrée — voir ci-dessous", cls: "bg-emerald-50 text-emerald-800 border-emerald-200", icon: CheckCheck },
+  REJECTED: { label: "Refusée", cls: "bg-red-50 text-red-700 border-red-200", icon: XCircle },
+};
+
 export default function ParentDocumentsPage() {
   const { data: children, isLoading: childrenLoading } = useParentChildren(undefined);
   const [childId, setChildId] = useState<string>("");
   const [docs, setDocs] = useState<ChildDoc[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // ⭐ Demande de certificat
+  const [requests, setRequests] = useState<CertRequest[]>([]);
+  const [requesting, setRequesting] = useState(false);
 
   useEffect(() => {
     if (!childId && children && children.length > 0) {
@@ -61,9 +96,52 @@ export default function ParentDocumentsPage() {
     }
   }, []);
 
+  const loadRequests = useCallback(async () => {
+    try {
+      const res = await fetch("/api/parent/certificate-requests", {
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => null);
+      setRequests(Array.isArray(data?.items) ? data.items : []);
+    } catch {
+      setRequests([]); // suivi non bloquant
+    }
+  }, []);
+
   useEffect(() => {
     loadDocs(childId);
   }, [childId, loadDocs]);
+
+  useEffect(() => {
+    loadRequests();
+  }, [loadRequests]);
+
+  /** ⭐ Demander un certificat de scolarité pour l'enfant sélectionné. */
+  const requestCertificate = async () => {
+    if (!childId) return;
+    setRequesting(true);
+    try {
+      const res = await fetch("/api/parent/certificate-requests", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ studentId: childId }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.message || `HTTP ${res.status}`);
+      }
+      toast.success("Demande envoyée à l'école", {
+        description:
+          "Vous recevrez une notification dès que le certificat sera disponible (avec le PDF à télécharger).",
+      });
+      await loadRequests();
+    } catch (e: any) {
+      toast.error("Demande impossible", { description: e.message });
+    } finally {
+      setRequesting(false);
+    }
+  };
 
   /** Visualiser : fetch authentifié → blob → nouvel onglet. */
   const openDoc = async (d: ChildDoc) => {
@@ -107,6 +185,12 @@ export default function ParentDocumentsPage() {
     (c: any) => (c.studentId || c.id) === childId,
   );
 
+  // Demandes de l'enfant affiché, la plus récente d'abord
+  const childRequests = requests.filter((r) => r.studentId === childId);
+  const latest = childRequests[0] || null;
+  const hasActiveRequest =
+    !!latest && ["PENDING", "APPROVED"].includes(latest.status);
+
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2 mb-2">
@@ -138,9 +222,9 @@ export default function ParentDocumentsPage() {
       )}
 
       <div className="bg-white rounded-xl border border-slate-200 p-5">
-        <div className="flex items-center gap-3 mb-1">
+        <div className="flex flex-wrap items-center gap-3 mb-1">
           <FileText className="h-8 w-8 text-blue-600" />
-          <div>
+          <div className="min-w-0 flex-1">
             <h3 className="font-bold text-slate-900">Certificats de scolarité</h3>
             <p className="text-xs text-slate-500">
               {currentChild
@@ -148,7 +232,47 @@ export default function ParentDocumentsPage() {
                 : "Générés par l'école — visualisables et téléchargeables ici."}
             </p>
           </div>
+          {/* ⭐ Demander un certificat — masqué si une demande est active */}
+          {!hasActiveRequest && (
+            <button
+              onClick={requestCertificate}
+              disabled={requesting || childrenLoading || !childId}
+              className="flex items-center gap-2 px-4 py-2 text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg shadow-sm"
+            >
+              {requesting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Send className="h-4 w-4" />
+              )}
+              Demander un certificat de scolarité
+            </button>
+          )}
         </div>
+
+        {/* ⭐ Suivi de la demande en cours / dernière demande */}
+        {latest && (
+          <div
+            className={`mt-3 flex flex-wrap items-center gap-2 rounded-lg border px-4 py-3 text-sm ${STATUS_META[latest.status]?.cls || "bg-slate-50 text-slate-700 border-slate-200"}`}
+          >
+            {(() => {
+              const Icon = STATUS_META[latest.status]?.icon || Clock;
+              return <Icon className="h-4 w-4 shrink-0" />;
+            })()}
+            <span className="font-bold">
+              Demande du{" "}
+              {new Date(latest.createdAt).toLocaleDateString("fr-FR", {
+                day: "2-digit",
+                month: "long",
+                year: "numeric",
+              })}
+              {" — "}
+              {STATUS_META[latest.status]?.label || latest.status}
+            </span>
+            {latest.status === "REJECTED" && latest.rejectionReason && (
+              <span className="text-xs">Motif : {latest.rejectionReason}</span>
+            )}
+          </div>
+        )}
 
         {childrenLoading || loading ? (
           <div className="flex items-center gap-2 text-sm text-slate-500 mt-4">
@@ -160,9 +284,9 @@ export default function ParentDocumentsPage() {
           </div>
         ) : docs.length === 0 ? (
           <p className="text-sm text-slate-500 mt-4">
-            Aucun certificat disponible pour l'instant — dès que l'école
-            génère le certificat de scolarité de votre enfant, il apparaîtra
-            ici automatiquement (avec une notification).
+            {hasActiveRequest
+              ? "Votre demande est enregistrée — le certificat apparaîtra ici dès que l'école l'aura généré (avec une notification)."
+              : "Aucun certificat disponible pour l'instant — demandez-le avec le bouton ci-dessus : l'école recevra votre demande et générera le certificat."}
           </p>
         ) : (
           <ul className="mt-4 space-y-3">

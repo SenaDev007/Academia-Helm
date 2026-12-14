@@ -20,6 +20,12 @@ import 'parent_state.dart';
 //       « Visualiser » → aperçu PDF in-app (ExportService.viewRemotePdf) ;
 //       « Télécharger » → enregistrement dans Téléchargements (MediaStore) ;
 //     le parent est notifié (cloche + push) à chaque nouveau certificat.
+//   • ⭐ 2026-12-14 (2ᵉ passe) — DEMANDE DE CERTIFICAT : le parent demande
+//     un certificat de scolarité depuis cet écran (« Demander un
+//     certificat ») — l'école reçoit la demande (notification + sonnerie),
+//     l'approuve, génère le certificat via son flux existant, et le parent
+//     le reçoit ICI (Visualiser + Télécharger). Suivi du statut : en
+//     attente / approuvée / livrée / refusée.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class ParentDocumentsScreen extends ConsumerStatefulWidget {
@@ -35,6 +41,11 @@ class _ParentDocumentsScreenState extends ConsumerState<ParentDocumentsScreen> {
   bool _loading = false;
   String? _error;
   List<Map<String, dynamic>> _docs = const <Map<String, dynamic>>[];
+
+  // ⭐ DEMANDES de certificat (suivi côté parent).
+  bool _requestsLoading = false;
+  bool _requesting = false;
+  List<Map<String, dynamic>> _requests = const <Map<String, dynamic>>[];
 
   @override
   void initState() {
@@ -86,6 +97,56 @@ class _ParentDocumentsScreenState extends ConsumerState<ParentDocumentsScreen> {
         _error = 'Impossible de charger les documents — vérifiez la connexion.';
       });
     }
+    await _loadRequests();
+  }
+
+  /// ⭐ DEMANDES — suivi non bloquant (échec silencieux : la liste docs
+  ///    reste la source principale).
+  Future<void> _loadRequests() async {
+    setState(() => _requestsLoading = true);
+    try {
+      final List<Map<String, dynamic>> rows =
+          await _orCreateRepo.certificateRequests();
+      if (!mounted) return;
+      setState(() {
+        _requests = rows;
+        _requestsLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _requestsLoading = false);
+    }
+  }
+
+  /// ⭐ DEMANDER un certificat de scolarité pour l'enfant affiché.
+  Future<void> _requestCertificate() async {
+    final List<Map<String, dynamic>> children = _children;
+    if (children.isEmpty) return;
+    final int? selected = ref.read(selectedChildIndexProvider);
+    final int idx = clampIdx(selected ?? 0, children.length - 1);
+    final String childId = _childIdOf(children[idx]);
+    if (childId.isEmpty) return;
+    setState(() => _requesting = true);
+    try {
+      await _orCreateRepo.requestCertificate(childId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text(
+            'Demande envoyée à l\u2019école — vous serez notifié(e) dès que le certificat sera disponible.'),
+        backgroundColor: HelmPalette.emeraldDeep,
+        behavior: SnackBarBehavior.floating,
+      ));
+      await _loadRequests();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+            'Demande impossible : ${e.toString().split(':').last.trim()}'),
+        backgroundColor: HelmPalette.crimson600,
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+    if (mounted) setState(() => _requesting = false);
   }
 
   Future<void> _selectChild(int i) async {
@@ -256,6 +317,13 @@ class _ParentDocumentsScreenState extends ConsumerState<ParentDocumentsScreen> {
               ),
             const SizedBox(height: 14),
 
+            // ⭐ DEMANDE DE CERTIFICAT — bouton + suivi du statut
+            FadeSlideIn(
+              delay: const Duration(milliseconds: 60),
+              child: _requestBlock(children),
+            ),
+            const SizedBox(height: 14),
+
             // ── Contenu ──
             if (children.isEmpty)
               const HelmCard(
@@ -313,13 +381,17 @@ class _ParentDocumentsScreenState extends ConsumerState<ParentDocumentsScreen> {
                     const Icon(Icons.info_outline,
                         size: 18, color: HelmPalette.goldText),
                     const SizedBox(width: 10),
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'Aucun certificat de scolarité disponible pour '
-                        'l\u2019instant. Dès que l\u2019école le génère, il '
-                        'apparaît ici automatiquement — vous êtes notifié(e) '
-                        'par la cloche de notifications.',
-                        style: TextStyle(
+                        _hasActiveRequest
+                            ? 'Votre demande est enregistrée — le certificat '
+                                'apparaîtra ici dès que l\u2019école l\u2019aura '
+                                'généré (avec une notification).'
+                            : 'Aucun certificat de scolarité disponible pour '
+                                'l\u2019instant. Demandez-le avec le bouton '
+                                '« Demander un certificat » : l\u2019école '
+                                'recevra votre demande et générera le certificat.',
+                        style: const TextStyle(
                             fontSize: 12,
                             height: 1.45,
                             color: HelmPalette.graphite700),
@@ -340,6 +412,154 @@ class _ParentDocumentsScreenState extends ConsumerState<ParentDocumentsScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  // ── ⭐ DEMANDES — getters & bloc UI ──────────────────────────────────────
+
+  String? get _currentChildId {
+    final List<Map<String, dynamic>> children = _children;
+    if (children.isEmpty) return null;
+    final int? selected = ref.read(selectedChildIndexProvider);
+    final int idx = clampIdx(selected ?? 0, children.length - 1);
+    return _childIdOf(children[idx]);
+  }
+
+  Map<String, dynamic>? get _latestRequest {
+    final String? cid = _currentChildId;
+    if (cid == null) return null;
+    for (final Map<String, dynamic> r in _requests) {
+      if ('${r['studentId'] ?? ''}' == cid) return r;
+    }
+    return null;
+  }
+
+  bool get _hasActiveRequest {
+    final String? st = _latestRequest?['status']?.toString();
+    return st == 'PENDING' || st == 'APPROVED';
+  }
+
+  Widget _requestBlock(List<Map<String, dynamic>> children) {
+    if (children.isEmpty) return const SizedBox.shrink();
+    final Map<String, dynamic>? req = _latestRequest;
+    final String? status = req?['status']?.toString();
+    final bool active = status == 'PENDING' || status == 'APPROVED';
+    return HelmCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: HelmPalette.navySite.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(HelmRadius.field),
+                ),
+                child: const Icon(Icons.workspace_premium_outlined,
+                    size: 19, color: HelmPalette.navySite),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      'Certificat de scolarité',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.navy900,
+                      ),
+                    ),
+                    Text(
+                      'Demandez-le à l\u2019école en un clic',
+                      style: TextStyle(
+                          fontSize: 11, color: HelmPalette.graphite500),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (req != null) ...<Widget>[
+            _requestStatusRow(status ?? ''),
+            if (status == 'REJECTED' &&
+                '${req['rejectionReason'] ?? ''}'.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'Motif : ${req['rejectionReason']}',
+                  style: const TextStyle(
+                      fontSize: 11, color: HelmPalette.crimson600),
+                ),
+              ),
+            const SizedBox(height: 12),
+          ],
+          if (!active)
+            GradientButton(
+              label: 'Demander un certificat de scolarité',
+              icon: Icons.send_outlined,
+              loading: _requesting,
+              onPressed: _requestCertificate,
+              height: 44,
+            )
+          else
+            Text(
+              status == 'PENDING'
+                  ? 'Demande en attente — l\u2019école va la traiter.'
+                  : 'Demande approuvée — le certificat arrive.',
+              style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: HelmPalette.graphite700),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _requestStatusRow(String status) {
+    final String label;
+    final Color color;
+    final IconData icon;
+    switch (status) {
+      case 'APPROVED':
+        label = 'Approuvée — en préparation';
+        color = HelmPalette.emeraldDeep;
+        icon = Icons.check_circle_outline;
+        break;
+      case 'COMPLETED':
+        label = 'Livrée — voir ci-dessous';
+        color = HelmPalette.emeraldDeep;
+        icon = Icons.verified_outlined;
+        break;
+      case 'REJECTED':
+        label = 'Refusée';
+        color = HelmPalette.crimson600;
+        icon = Icons.cancel_outlined;
+        break;
+      case 'PENDING':
+      default:
+        label = 'En attente de l\u2019école';
+        color = HelmPalette.goldText;
+        icon = Icons.schedule;
+    }
+    return Row(
+      children: <Widget>[
+        Icon(icon, size: 15, color: color),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w800,
+            color: color,
+          ),
+        ),
+      ],
     );
   }
 

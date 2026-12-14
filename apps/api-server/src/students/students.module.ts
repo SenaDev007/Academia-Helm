@@ -36,6 +36,7 @@ import { PublicVerificationService } from './services/public-verification.servic
 import { StudentDossierService } from './services/student-dossier.service';
 import { PublicVerificationController } from './controllers/public-verification.controller';
 import { StudentCertificatesController } from './controllers/student-certificates.controller';
+import { CertificateRequestsController } from './controllers/certificate-requests.controller';
 import { StudentDossierController } from './controllers/student-dossier.controller';
 import { AdmissionController } from './controllers/admission.controller';
 import { PublicAdmissionController } from './controllers/public-admission.controller';
@@ -95,6 +96,7 @@ import { ImageOptimizationService } from '../media/image-optimization.service';
     // ⭐ 2026-12-14 — certificats de scolarité (école → parent) : upload PDF
     //    + notification parents. Enregistré TÔT (avant les routes :id).
     StudentCertificatesController,
+    CertificateRequestsController,
     // ⭐ nov. 2026 — génération multiple des comptes parents (4 segments :
     // students/guardians/account/bulk — aucune collision avec les routes
     // paramétrées ; enregistré TÔT, avant les catch-all :id).

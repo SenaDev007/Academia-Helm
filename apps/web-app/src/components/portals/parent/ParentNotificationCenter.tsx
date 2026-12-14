@@ -72,6 +72,9 @@ const PEDAGOGICAL_TYPES = new Set([
   'NEW_HOMEWORK',
   'SANCTION_CREATED',
   'CERTIFICATE_GENERATED', // ⭐ 2026-12-14 — certificat de scolarité disponible
+  // ⭐ 2026-12-14 — demande de certificat parent → école : suivi côté parent
+  'CERTIFICATE_REQUEST_APPROVED',
+  'CERTIFICATE_REQUEST_REJECTED',
 ]);
 
 function getPedagogicalIcon(type: string) {

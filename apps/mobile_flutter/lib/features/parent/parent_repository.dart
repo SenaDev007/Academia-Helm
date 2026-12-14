@@ -343,6 +343,33 @@ class ParentRepository {
     return _asMapList(_payload(res));
   }
 
+  /// ⭐ 2026-12-14 — DEMANDE de certificat de scolarité (parent → école) :
+  ///    POST /parent/certificate-requests { studentId }. L'école reçoit la
+  ///    demande (notification + sonnerie), l'approuve, génère le certificat
+  ///    via son flux existant — le parent le reçoit ensuite dans Documents.
+  ///    Une seule demande active par élève et par année (garde-fou API).
+  Future<Map<String, dynamic>> requestCertificate(String studentId,
+      {String? note}) async {
+    final dynamic res = await _dio.post<dynamic>(
+      '/parent/certificate-requests',
+      data: <String, dynamic>{
+        'studentId': studentId,
+        if (note != null && note.isNotEmpty) 'note': note,
+      },
+    );
+    final Map<String, dynamic> map =
+        res is Map<String, dynamic> ? res : <String, dynamic>{};
+    final dynamic inner = map['request'] ?? map;
+    return inner is Map<String, dynamic> ? inner : <String, dynamic>{};
+  }
+
+  /// ⭐ Suivi des demandes de certificat du parent (statut, motif de refus,
+  ///    documentId livré). GET /parent/certificate-requests.
+  Future<List<Map<String, dynamic>>> certificateRequests() async {
+    final dynamic res = await _get('/parent/certificate-requests');
+    return _asMapList(_payload(res));
+  }
+
   /// Historique {date, status, notes} :
   ///   • academicYearId → TOUTE l'année scolaire (vue trimestres/mois du web) ;
   ///   • month (YYYY-MM) → un seul mois (navigation) ;

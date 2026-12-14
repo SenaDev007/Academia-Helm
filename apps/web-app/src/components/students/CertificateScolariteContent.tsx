@@ -27,7 +27,7 @@
  * ============================================================================
  */
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { Loader2, Search, FileText, Download, Award, AlertCircle, RefreshCw, ChevronLeft, ChevronRight, Users, X, CheckCircle2, GraduationCap, School } from "lucide-react";
+import { Loader2, Search, FileText, Download, Award, AlertCircle, RefreshCw, ChevronLeft, ChevronRight, Users, X, CheckCircle2, GraduationCap, School, Inbox, Ban, ClipboardCheck } from "lucide-react";
 import { toast } from "sonner";
 import { useModuleContext } from "@/hooks/useModuleContext";
 import { useAppSession } from "@/contexts/AppSessionContext";
@@ -51,6 +51,27 @@ interface ClassRow {
   name: string;
   code?: string;
   schoolLevel?: { id?: string; name?: string; code?: string } | null;
+}
+
+/** ⭐ 2026-12-14 — Demande de certificat (GET /students/certificate-requests) */
+interface CertRequestRow {
+  id: string;
+  studentId: string;
+  status: string; // PENDING | APPROVED | REJECTED | COMPLETED
+  note: string | null;
+  rejectionReason: string | null;
+  documentId: string | null;
+  createdAt: string;
+  processedAt: string | null;
+  studentFirstName: string;
+  studentLastName: string;
+  matricule: string;
+  className: string | null;
+  parentFirstName: string | null;
+  parentLastName: string | null;
+  parentEmail: string | null;
+  parentPhone: string | null;
+  parentAccountEmail: string | null;
 }
 
 /** Données dynamiques de la fiche — GET /students/:id/certificate-data */
@@ -115,6 +136,40 @@ export default function CertificateScolariteContent() {
   const [search, setSearch] = useState("");
   const [editStudent, setEditStudent] = useState<StudentRow | null>(null);
   const [directorName, setDirectorName] = useState("");
+
+  // ⭐ 2026-12-14 — DEMANDES DE CERTIFICAT (parent → école) : sous-onglets
+  //    « Générer un certificat » / « Demandes de certificat ». Le lien
+  //    profond de la notification (?tab=certificates&subtab=requests) ouvre
+  //    directement le sous-onglet Demandes.
+  const [mainTab, setMainTab] = useState<"generate" | "requests">(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const sp = new URLSearchParams(window.location.search);
+        if (sp.get("subtab") === "requests") return "requests";
+      } catch { /* SSR / navigation inattendue → repli Generate */ }
+    }
+    return "generate";
+  });
+  const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
+  const [activeRequestStudent, setActiveRequestStudent] = useState<StudentRow | null>(null);
+  const [activeRequestLevel, setActiveRequestLevel] = useState<string>("PRIMAIRE");
+  const [pendingCount, setPendingCount] = useState(0);
+
+  // ⭐ DEMANDES — approuver puis ouvrir DIRECTEMENT la fiche de génération
+  //    (le système pré-remplit : quel parent, quel élève — cf. demande).
+  const openRequestInEditor = useCallback((row: CertRequestRow) => {
+    setActiveRequestStudent({
+      id: row.studentId,
+      firstName: row.studentFirstName || "",
+      lastName: row.studentLastName || "",
+      matricule: row.matricule || undefined,
+      className: row.className || undefined,
+      status: "ACTIVE",
+    });
+    setActiveRequestLevel(levelOfCode(row.className || ""));
+    setActiveRequestId(row.id);
+    setMainTab("generate");
+  }, []);
 
   const loadStudents = useCallback(async () => {
     if (!academicYear?.id) { setLoading(false); return; }
@@ -318,17 +373,42 @@ export default function CertificateScolariteContent() {
   // ── ÉTAPE 1 : cartes NIVEAUX ──
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between bg-white rounded-xl border border-slate-200 p-4">
+      <div className="flex items-center justify-between bg-white rounded-xl border border-slate-200 p-4 flex-wrap gap-3">
         <div className="flex items-center gap-3">
           <div className="p-2 bg-blue-50 rounded-lg"><Award className="h-5 w-5 text-blue-600" /></div>
           <div>
             <h2 className="text-sm font-bold text-slate-900">Certificat de Scolarité</h2>
-            <p className="text-xs text-slate-500">Étape 1 — sélectionnez le niveau scolaire</p>
+            <p className="text-xs text-slate-500">{mainTab === "generate" ? "Étape 1 — sélectionnez le niveau scolaire" : "Demandes envoyées par les parents depuis leur espace"}</p>
           </div>
         </div>
-        <button onClick={() => { loadClasses(); loadStudents(); }} className="p-2 border border-slate-200 rounded-lg text-slate-500 hover:bg-slate-100" title="Rafraîchir"><RefreshCw className="h-4 w-4" /></button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setMainTab("generate")}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition ${mainTab === "generate" ? "bg-blue-600 text-white" : "border border-slate-200 text-slate-600 hover:bg-slate-100"}`}
+          >
+            <FileText className="w-3.5 h-3.5" /> Générer un certificat
+          </button>
+          <button
+            onClick={() => setMainTab("requests")}
+            className={`relative inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition ${mainTab === "requests" ? "bg-blue-600 text-white" : "border border-slate-200 text-slate-600 hover:bg-slate-100"}`}
+          >
+            <Inbox className="w-3.5 h-3.5" /> Demandes de certificat
+            {pendingCount > 0 && (
+              <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-[10px] font-extrabold text-slate-900">{pendingCount}</span>
+            )}
+          </button>
+          <button onClick={() => { loadClasses(); loadStudents(); }} className="p-2 border border-slate-200 rounded-lg text-slate-500 hover:bg-slate-100" title="Rafraîchir"><RefreshCw className="h-4 w-4" /></button>
+        </div>
       </div>
 
+      {mainTab === "requests" ? (
+        <CertificateRequestsPanel
+          academicYearId={academicYear?.id || ""}
+          onApprove={openRequestInEditor}
+          onPendingCount={setPendingCount}
+        />
+      ) : (
+      <>
       {loading && classes.length === 0 ? (
         <div className="flex items-center justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-blue-600" /><span className="ml-2 text-sm text-slate-500">Chargement…</span></div>
       ) : (
@@ -353,6 +433,262 @@ export default function CertificateScolariteContent() {
           ))}
         </div>
       )}
+      </>
+      )}
+
+      {/* ⭐ DEMANDES — fiche de génération ouverte depuis une demande parent :
+          pré-remplie (parent → élève), la validation marque la demande
+          COMPLETED et le parent reçoit le PDF dans son espace. */}
+      {activeRequestStudent && (
+        <CertificateEditModal
+          student={activeRequestStudent}
+          levelCode={activeRequestLevel}
+          academicYearId={academicYear?.id || ""}
+          tenantName={tenant?.name || ""}
+          fallbackDirector={directorName}
+          requestId={activeRequestId || undefined}
+          onClose={() => { setActiveRequestStudent(null); setActiveRequestId(null); }}
+        />
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// ⭐ 2026-12-14 — SOUS-ONGLET « DEMANDES DE CERTIFICAT » (parent → école)
+//    L'école voit QUI demande (parent + élève), approuve → la fiche de
+//    génération s'ouvre pré-remplie, rejette (motif requis), ou constate
+//    l'historique COMPLETED/REJECTED.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const REQUEST_STATUS_STYLES: Record<string, string> = {
+  PENDING: "bg-amber-100 text-amber-800 border-amber-200",
+  APPROVED: "bg-blue-100 text-blue-800 border-blue-200",
+  COMPLETED: "bg-emerald-100 text-emerald-800 border-emerald-200",
+  REJECTED: "bg-red-100 text-red-700 border-red-200",
+};
+const REQUEST_STATUS_LABELS: Record<string, string> = {
+  PENDING: "En attente",
+  APPROVED: "Approuvée",
+  COMPLETED: "Livrée",
+  REJECTED: "Refusée",
+};
+
+function CertificateRequestsPanel({
+  academicYearId,
+  onApprove,
+  onPendingCount,
+}: {
+  academicYearId: string;
+  onApprove: (row: CertRequestRow) => void;
+  onPendingCount: (n: number) => void;
+}) {
+  const [rows, setRows] = useState<CertRequestRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [rejecting, setRejecting] = useState<CertRequestRow | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (academicYearId) params.set("academicYearId", academicYearId);
+      const res = await fetch(`/api/students/certificate-requests?${params.toString()}`, { credentials: "include" });
+      const data = await res.json().catch(() => null);
+      const items: CertRequestRow[] = Array.isArray(data?.items) ? data.items : [];
+      setRows(items);
+      onPendingCount(items.filter(r => r.status === "PENDING").length);
+    } catch {
+      setRows([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [academicYearId, onPendingCount]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const approve = async (row: CertRequestRow) => {
+    setBusyId(row.id);
+    try {
+      const res = await fetch(`/api/students/certificate-requests/${row.id}/process`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "APPROVED" }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => null);
+        throw new Error(d?.message || `HTTP ${res.status}`);
+      }
+      toast.success(`Demande approuvée — fiche de ${row.studentLastName || ""} ${row.studentFirstName || ""} ouverte`);
+      onApprove(row);
+      load();
+    } catch (e: any) {
+      toast.error("Approbation impossible", { description: e.message });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const reject = async () => {
+    if (!rejecting) return;
+    if (!rejectReason.trim()) {
+      toast.error("Indiquez le motif du refus");
+      return;
+    }
+    setBusyId(rejecting.id);
+    try {
+      const res = await fetch(`/api/students/certificate-requests/${rejecting.id}/process`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "REJECTED", rejectionReason: rejectReason.trim() }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => null);
+        throw new Error(d?.message || `HTTP ${res.status}`);
+      }
+      toast.success("Demande refusée — le parent est notifié du motif");
+      setRejecting(null);
+      setRejectReason("");
+      load();
+    } catch (e: any) {
+      toast.error("Refus impossible", { description: e.message });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const fmtDate = (iso?: string | null) => {
+    if (!iso) return "—";
+    const d = new Date(iso);
+    return isNaN(d.getTime()) ? "—" : d.toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric" }) + " " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between bg-white rounded-xl border border-slate-200 px-4 py-3">
+        <p className="text-xs text-slate-500">
+          Les parents demandent depuis leur module <b>Documents</b> (web + mobile) — chaque demande arrive avec une notification et une sonnerie.
+        </p>
+        <button onClick={load} className="p-2 border border-slate-200 rounded-lg text-slate-500 hover:bg-slate-100" title="Rafraîchir"><RefreshCw className="h-4 w-4" /></button>
+      </div>
+
+      {loading ? (
+        <div className="flex items-center justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-blue-600" /><span className="ml-2 text-sm text-slate-500">Chargement des demandes…</span></div>
+      ) : rows.length === 0 ? (
+        <div className="bg-white rounded-xl border border-slate-200 p-10 text-center">
+          <Inbox className="h-12 w-12 text-slate-300 mx-auto mb-3" />
+          <p className="font-medium text-slate-600">Aucune demande de certificat</p>
+          <p className="text-xs text-slate-400 mt-1">Les demandes des parents apparaîtront ici avec notification.</p>
+        </div>
+      ) : (
+        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200">
+                <th className="text-left px-4 py-3 font-semibold text-slate-700">Reçue le</th>
+                <th className="text-left px-4 py-3 font-semibold text-slate-700">Élève</th>
+                <th className="text-left px-4 py-3 font-semibold text-slate-700">Parent</th>
+                <th className="text-left px-4 py-3 font-semibold text-slate-700">Message</th>
+                <th className="text-left px-4 py-3 font-semibold text-slate-700">Statut</th>
+                <th className="text-right px-4 py-3 font-semibold text-slate-700">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(r => {
+                const parentName = [r.parentFirstName, r.parentLastName].filter(Boolean).join(" ") || r.parentAccountEmail || "—";
+                return (
+                  <tr key={r.id} className="border-b border-slate-100 hover:bg-slate-50/50 align-top">
+                    <td className="px-4 py-3 text-slate-500 whitespace-nowrap">{fmtDate(r.createdAt)}</td>
+                    <td className="px-4 py-3">
+                      <p className="font-medium text-slate-900">{r.studentLastName} {r.studentFirstName}</p>
+                      <p className="text-xs text-slate-500">{r.className || "—"} · {r.matricule || "—"}</p>
+                    </td>
+                    <td className="px-4 py-3">
+                      <p className="font-medium text-slate-800">{parentName}</p>
+                      <p className="text-xs text-slate-500">{r.parentPhone || r.parentEmail || r.parentAccountEmail || "—"}</p>
+                    </td>
+                    <td className="px-4 py-3 max-w-[220px]">
+                      <p className="text-xs text-slate-600">{r.note || "—"}</p>
+                      {r.status === "REJECTED" && r.rejectionReason && (
+                        <p className="text-xs text-red-600 mt-1">Motif : {r.rejectionReason}</p>
+                      )}
+                      {r.status === "COMPLETED" && r.documentId && (
+                        <p className="text-xs text-emerald-600 mt-1">Certificat livré ✓</p>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className={`inline-flex px-2.5 py-1 rounded-full border text-[11px] font-bold ${REQUEST_STATUS_STYLES[r.status] || "bg-slate-100 text-slate-600 border-slate-200"}`}>
+                        {REQUEST_STATUS_LABELS[r.status] || r.status}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      {r.status === "PENDING" && (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            onClick={() => approve(r)}
+                            disabled={busyId === r.id}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold"
+                          >
+                            {busyId === r.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <ClipboardCheck className="w-3 h-3" />}
+                            Approuver
+                          </button>
+                          <button
+                            onClick={() => { setRejecting(r); setRejectReason(""); }}
+                            disabled={busyId === r.id}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50 rounded-lg text-xs font-bold"
+                          >
+                            <Ban className="w-3 h-3" /> Rejeter
+                          </button>
+                        </div>
+                      )}
+                      {r.status === "APPROVED" && (
+                        <button onClick={() => onApprove(r)} className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold">
+                          <FileText className="w-3 h-3" /> Générer le certificat
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Mini-modal de refus (motif obligatoire) */}
+      {rejecting && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-bold text-slate-900">Rejeter la demande</h3>
+              <button onClick={() => setRejecting(null)} className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-500"><X className="h-4 w-4" /></button>
+            </div>
+            <p className="text-xs text-slate-500 mb-3">
+              Demande de <b>{rejecting.studentLastName} {rejecting.studentFirstName}</b> — le parent recevra le motif.
+            </p>
+            <textarea
+              value={rejectReason}
+              onChange={e => setRejectReason(e.target.value)}
+              placeholder="Motif du refus (visible par le parent)…"
+              rows={3}
+              className="w-full border border-slate-200 rounded-lg p-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <div className="flex justify-end gap-2 mt-4">
+              <button onClick={() => setRejecting(null)} className="px-4 py-2 rounded-lg border border-slate-200 text-slate-600 text-sm font-bold">Annuler</button>
+              <button
+                onClick={reject}
+                disabled={busyId === rejecting.id}
+                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-sm font-bold"
+              >
+                {busyId === rejecting.id ? "Enregistrement…" : "Rejeter la demande"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -368,6 +704,7 @@ function CertificateEditModal({
   tenantName,
   fallbackDirector,
   onClose,
+  requestId,
 }: {
   student: StudentRow;
   levelCode: string;
@@ -375,6 +712,9 @@ function CertificateEditModal({
   tenantName: string;
   fallbackDirector: string;
   onClose: () => void;
+  /** ⭐ DEMANDES — si la fiche répond à une demande parent, sa validation
+      marque la demande COMPLETED (le parent reçoit le PDF + notif). */
+  requestId?: string;
 }) {
   const { tenant } = useModuleContext();
   const [loadingData, setLoadingData] = useState(true);
@@ -651,7 +991,24 @@ function CertificateEditModal({
           }),
         });
         archived = r2.ok;
-        if (!r2.ok) console.warn('Archive certificat:', r2.status);
+        if (!r2.ok) {
+          console.warn('Archive certificat:', r2.status);
+        } else {
+          // ⭐ DEMANDES (2026-12-14) — ce certificat répond à une demande
+          //    parent : marquer COMPLETED avec le documentId. Le parent a
+          //    déjà reçu CERTIFICATE_GENERATED via le POST ci-dessus.
+          try {
+            const d = await r2.json();
+            if (requestId && d?.document?.id) {
+              await fetch(`/api/students/certificate-requests/${requestId}/process`, {
+                method: 'PATCH',
+                credentials: 'include',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ status: 'COMPLETED', documentId: d.document.id }),
+              });
+            }
+          } catch { /* marquage non bloquant */ }
+        }
       } catch (archiveErr) {
         console.warn('Archive certificat impossible:', archiveErr);
       }

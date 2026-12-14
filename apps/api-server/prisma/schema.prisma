@@ -404,6 +404,7 @@ model Tenant {
   studentAuditLogs                 StudentAuditLog[]
   studentDisciplinarySummaries     StudentDisciplinarySummary[]
   studentDocuments                 StudentDocument[]
+  certificateRequests              CertificateRequest[]
   studentEnrollments               StudentEnrollment[]
   studentFees                      StudentFee[]
   studentGuardians                 StudentGuardian[]
@@ -850,6 +851,7 @@ model AcademicYear {
   studentArrearsToYear             StudentArrear[]                   @relation("StudentArrearToYear")
   studentDisciplinarySummaries     StudentDisciplinarySummary[]      @relation("StudentDisciplinarySummaryAcademicYear")
   studentDocuments                 StudentDocument[]
+  certificateRequests              CertificateRequest[]
   studentEnrollments               StudentEnrollment[]
   studentFeeProfiles               StudentFeeProfile[]
   studentFees                      StudentFee[]
@@ -2408,6 +2410,7 @@ model Student {
   studentAuditLogs             StudentAuditLog[]
   disciplinarySummaries        StudentDisciplinarySummary[]  @relation("StudentDisciplinarySummaryStudent")
   studentDocuments             StudentDocument[]
+  certificateRequests          CertificateRequest[]
   studentEnrollments           StudentEnrollment[]
   feeProfiles                  StudentFeeProfile[]
   studentFees                  StudentFee[]
@@ -5029,6 +5032,38 @@ model StudentDocument {
   @@index([tenantId, academicYearId, schoolLevelId])
   @@index([studentId])
   @@map("student_documents")
+}
+
+// ⭐ 2026-12-14 — DEMANDE DE CERTIFICAT DE SCOLARITÉ (parent → école) :
+//    le parent demande depuis son module Documents ; l'école voit la
+//    demande (module élèves → onglet certificats → sous-onglet
+//    « Demandes »), l'approuve, génère le certificat via le flux existant
+//    (POST /students/:id/certificates) et le parent reçoit le PDF.
+//    Statuts : PENDING → APPROVED (école accepte) → COMPLETED (PDF livré)
+//    ou REJECTED (motif fourni).
+model CertificateRequest {
+  id                String       @id @default(uuid())
+  tenantId          String
+  academicYearId    String
+  studentId         String
+  requestedByUserId String // User.id du parent demandeur
+  guardianId        String? // guardians.id (identité parent, loose ref)
+  status            String       @default("PENDING") // PENDING | APPROVED | REJECTED | COMPLETED
+  note              String? // message libre du parent
+  processedBy       String? // User.id du staff ayant traité
+  processedAt       DateTime?
+  rejectionReason   String?
+  documentId        String? // StudentDocument.id du certificat livré (loose ref)
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+  academicYear      AcademicYear @relation(fields: [academicYearId], references: [id])
+  student           Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  tenant            Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, academicYearId, status])
+  @@index([studentId])
+  @@index([requestedByUserId])
+  @@map("certificate_requests")
 }
 
 model DocumentTemplate {

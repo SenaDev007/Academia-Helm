@@ -466,12 +466,26 @@ class _ExamsEducmasterImportTabState
   @override
   Widget build(BuildContext context) {
     if (_loading) {
+      // ⭐ FIX « page grise et blanche » : chargement explicite (spinner +
+      //    libellé), miroir des autres onglets du module.
       return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 40, 16, 24),
         children: <Widget>[
+          const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+          const SizedBox(height: 14),
+          const Center(
+            child: Text(
+              'Chargement de l\u2019importation Educ Master…',
+              style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: HelmPalette.graphite700),
+            ),
+          ),
+          const SizedBox(height: 20),
           const ShimmerBox(width: double.infinity, height: 84, radius: 14),
           const SizedBox(height: 12),
-          for (int i = 0; i < 4; i++)
+          for (int i = 0; i < 3; i++)
             const Padding(
               padding: EdgeInsets.only(bottom: 10),
               child: ShimmerBox(width: double.infinity, height: 76, radius: 14),

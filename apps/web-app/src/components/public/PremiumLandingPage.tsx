@@ -1807,9 +1807,11 @@ export default function PremiumLandingPage({
       <section className="relative overflow-hidden bg-gradient-to-br from-[#0b2f73] via-[#103e91] to-[#1d4fa5]">
         {/* 📸 Fond photographique — école africaine moderne high-tech (image
             générée, demande promoteur 2026-12-14) : posée AU-DESSUS du
-            dégradé avec une OPACITÉ RÉDUITE et un voile navy, pour que les
-            titres, la bande de stats et les boutons restent parfaitement
-            lisibles. Objets décoratifs dessous → pointer-events-none. */}
+            dégradé. ⭐ 2026-12-14 (2ᵉ passage) — « légèrement plus visible » :
+            opacité relevée 0.18/0.24 → 0.28/0.35 et voile navy allégé
+            (75/50/75 → 62/38/62) — l'image se voit enfin, les titres blancs
+            et l'or restent parfaitement lisibles. Objets décoratifs dessous
+            → pointer-events-none. */}
         <div className="absolute inset-0 pointer-events-none" aria-hidden>
           <Image
             src="/images/hero/hero-bg-ecole-moderne.webp"
@@ -1818,10 +1820,10 @@ export default function PremiumLandingPage({
             priority
             sizes="100vw"
             quality={70}
-            className="object-cover object-center opacity-[0.18] sm:opacity-[0.24]"
+            className="object-cover object-center opacity-[0.28] sm:opacity-[0.35]"
           />
           {/* Voile navy — garantit le contraste (textes blancs / or) */}
-          <div className="absolute inset-0 bg-gradient-to-b from-[#0b2f73]/75 via-[#0b2f73]/50 to-[#0a1d3f]/75" />
+          <div className="absolute inset-0 bg-gradient-to-b from-[#0b2f73]/62 via-[#0b2f73]/38 to-[#0a1d3f]/62" />
         </div>
         {/* Décor animé — halos dérivants (conservés au-dessus du fond photo) */}
         <motion.div

@@ -224,9 +224,16 @@ export default function ParentTasksView() {
   const [activeTab, setActiveTab] = useState<string>('all');
   const [selectedChildId, setSelectedChildId] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  // ⭐ 2026-12-14 — écoles bilingues : filtre PAR PISTE (FR/EN) sur la langue
+  //    de la matière (subjectLanguage exposé par l'API parent).
+  const [trackFilter, setTrackFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<string>('dueDate');
   const [tasks, setTasks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Mode bilingue de l'école (payload /parent/children) → afficher le
+  // sélecteur de piste et séparer les travaux anglophones.
+  const bilingualEnabled = children.some((c: any) => c?.bilingualEnabled === true);
 
   // === Auto-sélection du premier enfant ===
   useEffect(() => {
@@ -294,6 +301,14 @@ export default function ParentTasksView() {
   const visibleTasks = useMemo(() => {
     const filter = STATUS_FILTERS.find((f) => f.id === statusFilter);
     let arr = tasks;
+    // ⭐ Piste anglophone : filtre sur la langue de la matière
+    //    (null = héritage FR — même règle que MyClassesTab web).
+    if (bilingualEnabled && trackFilter !== 'all') {
+      arr = arr.filter((t) => {
+        const lang = t.subjectLanguage || 'FR';
+        return lang === trackFilter;
+      });
+    }
     if (filter?.statuses) {
       arr = arr.filter((t) => {
         const st = t.taskStatus?.status || t.hwStatus || 'PENDING';
@@ -317,7 +332,7 @@ export default function ParentTasksView() {
       return 0;
     });
     return arr;
-  }, [tasks, statusFilter, sortBy]);
+  }, [tasks, statusFilter, sortBy, bilingualEnabled, trackFilter]);
 
   // === Notifications : compteur de tâches en attente ou en retard ===
   const notificationsCount = useMemo(() => {
@@ -490,6 +505,29 @@ export default function ParentTasksView() {
       {/* === Barre de filtres + tri === */}
       <div className="flex flex-wrap items-center justify-between gap-3 p-3 sm:p-4 bg-emerald-50/30 rounded-xl border border-emerald-100">
         <div className="flex items-center gap-2 flex-wrap">
+          {bilingualEnabled && (
+            <>
+              {[
+                { id: 'all', label: 'Toutes pistes' },
+                { id: 'FR', label: 'Piste francophone' },
+                { id: 'EN', label: 'Piste anglophone' },
+              ].map((p) => (
+                <button
+                  key={`track-${p.id}`}
+                  onClick={() => setTrackFilter(p.id)}
+                  className={cn(
+                    'px-3 py-1.5 rounded-lg text-xs font-bold transition-colors',
+                    trackFilter === p.id
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-white text-blue-700 border border-blue-200 hover:bg-blue-50',
+                  )}
+                >
+                  {p.label}
+                </button>
+              ))}
+              <span className="w-px h-5 bg-slate-200 mx-1" aria-hidden />
+            </>
+          )}
           {STATUS_FILTERS.map((f) => (
             <button
               key={f.id}

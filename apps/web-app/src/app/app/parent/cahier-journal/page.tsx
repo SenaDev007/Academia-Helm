@@ -22,7 +22,7 @@ import { useAppSession } from "@/contexts/AppSessionContext";
 import { useModuleContext } from "@/hooks/useModuleContext";
 import {
   BookOpen, Loader2, ChevronLeft, ChevronRight, Calendar,
-  CheckCircle2, Clock, AlertCircle, Users,
+  CheckCircle2, Clock, AlertCircle, Users, Globe,
 } from "lucide-react";
 import { format, addDays, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
@@ -198,6 +198,18 @@ export default function ParentCahierJournalPage() {
   const [data, setData] = useState<any>(null);
   const [availableWeeks, setAvailableWeeks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  // ⭐ 2026-12-14 — écoles bilingues : journaux PAR PISTE (FR + EN).
+  const [journalTrack, setJournalTrack] = useState<"FR" | "EN">("FR");
+  const [sowOpen, setSowOpen] = useState(false);
+  const [sowData, setSowData] = useState<any>(null);
+
+  const bilingualEnabled = children.some((c: any) => c?.bilingualEnabled === true);
+  const journals: any[] = Array.isArray(data?.journals) ? data.journals : [];
+  const activeJournal =
+    journals.find((j: any) => j.track === journalTrack) ||
+    journals.find((j: any) => j.track === "FR") ||
+    journals[0] ||
+    null;
 
   // ── Charger les enfants ──
   useEffect(() => {
@@ -257,14 +269,39 @@ export default function ParentCahierJournalPage() {
     loadCahier();
   }, [loadCahier]);
 
+  // ── ⭐ 2026-12-14 — Scheme of Work / Weekly Record de la piste anglophone
+  //    (écoles bilingues) : chargé à la demande via /parent/monthly-plans.
+  useEffect(() => {
+    if (!sowOpen || !classId || !academicYear?.id) return;
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/parent/monthly-plans/${classId}?academicYearId=${academicYear.id}&documentType=SCHEME_OF_WORK`,
+          { credentials: "include" }
+        );
+        setSowData(await res.json());
+      } catch {
+        setSowData(null);
+      }
+    })();
+  }, [sowOpen, classId, academicYear?.id]);
+
+  // ── Bascule du journal actif quand on change de piste ──
+  useEffect(() => {
+    if (journalTrack === "EN" && !journals.some((j) => j.track === "EN")) {
+      setJournalTrack("FR");
+    }
+  }, [journals, journalTrack]);
+
   // ── Navigation entre semaines ──
   const weekStartDate = parseISO(weekStart);
   const weekEndDate = addDays(weekStartDate, 4);
   const prevWeek = format(addDays(weekStartDate, -7), "yyyy-MM-dd");
   const nextWeek = format(addDays(weekStartDate, 7), "yyyy-MM-dd");
 
-  // ── Parser les entries et construire les colonnes ──
-  const entries = parseEntries(data?.entries);
+  // ── Parser les entries et construire les colonnes (journal actif :
+  //    piste FR ou EN en école bilingue) ──
+  const entries = parseEntries(activeJournal?.entries ?? data?.entries);
   const subjectNames = extractSubjects(entries);
   const groupedColumns = buildGroupedColumns(subjectNames);
   const RECTO_COLUMNS = groupedColumns.slice(0, Math.ceil(groupedColumns.length / 2));
@@ -289,6 +326,36 @@ export default function ParentCahierJournalPage() {
                 </option>
               ))}
             </select>
+          </div>
+        )}
+
+        {/* ⭐ 2026-12-14 — Bascule de piste (écoles bilingues) : journal FR
+            ou EN, chacun tenu par l'enseignant de la piste */}
+        {bilingualEnabled && journals.length > 1 && (
+          <div className="flex items-center gap-2">
+            {[
+              { id: "FR", label: "Piste francophone" },
+              { id: "EN", label: "Piste anglophone" },
+            ].map((p) => {
+              const exists = journals.some((j) => j.track === p.id);
+              return (
+                <button
+                  key={p.id}
+                  disabled={!exists}
+                  onClick={() => setJournalTrack(p.id as "FR" | "EN")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                    journalTrack === p.id
+                      ? p.id === "EN"
+                        ? "bg-blue-600 text-white"
+                        : "bg-emerald-600 text-white"
+                      : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
+                  } ${!exists ? "opacity-40 cursor-not-allowed" : ""}`}
+                  title={exists ? undefined : "Pas encore de journal pour cette piste"}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
           </div>
         )}
 
@@ -380,11 +447,16 @@ export default function ParentCahierJournalPage() {
                   <Clock className="h-3 w-3" /> {data.status || "Brouillon"}
                 </span>
               )}
-              {data.teacherName && (
+              {activeJournal?.teacherName || data?.teacherName ? (
                 <span className="text-xs text-slate-500">
-                  · Titulaire : {data.teacherName}
+                  · Titulaire : {activeJournal?.teacherName || data.teacherName}
+                  {journalTrack === "EN" && (
+                    <span className="ml-2 px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold uppercase">
+                      Piste anglophone
+                    </span>
+                  )}
                 </span>
-              )}
+              ) : null}
             </div>
           </div>
 
@@ -548,6 +620,63 @@ export default function ParentCahierJournalPage() {
 
           {/* ⭐ PAS de section signatures dans l'UI parent — retirée */}
           {/* ⭐ PAS d'observations du directeur — retirées pour le parent */}
+        </div>
+      )}
+
+      {/* ⭐ 2026-12-14 — Scheme of Work (piste anglophone, écoles bilingues) :
+          mêmes documents que l'espace pédagogique enseignant EN. */}
+      {bilingualEnabled && (
+        <div className="bg-white rounded-xl border border-blue-200 overflow-hidden">
+          <button
+            onClick={() => setSowOpen((v) => !v)}
+            className="w-full flex items-center justify-between gap-3 p-4 hover:bg-blue-50/50"
+          >
+            <span className="flex items-center gap-2 text-sm font-bold text-blue-700 uppercase">
+              <Globe className="h-4 w-4" />
+              Scheme of Work — Piste anglophone
+            </span>
+            <span className="text-xs text-slate-400">{sowOpen ? "Masquer" : "Afficher"}</span>
+          </button>
+          {sowOpen && (
+            <div className="p-4 pt-0 space-y-3">
+              {!sowData ? (
+                <p className="text-sm text-slate-400">Chargement…</p>
+              ) : !sowData.available || !sowData.plans?.length ? (
+                <p className="text-sm text-slate-400">
+                  Aucun Scheme of Work publié pour cette classe pour le moment.
+                </p>
+              ) : (
+                sowData.plans.map((p: any) => (
+                  <div key={p.subject} className="rounded-xl border border-slate-200 overflow-hidden">
+                    <div className="flex items-center justify-between gap-2 px-3 py-2 bg-blue-50/60">
+                      <span className="text-sm font-bold text-slate-900">{p.subject}</span>
+                      <span className="flex items-center gap-2 text-xs text-slate-500">
+                        {p.track === "EN" && (
+                          <span className="px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold uppercase">
+                            EN
+                          </span>
+                        )}
+                        {p.teacherName || "—"}
+                      </span>
+                    </div>
+                    <div className="divide-y divide-slate-100">
+                      {p.cells.map((cell: any, i: number) => (
+                        <div key={i} className="px-3 py-2 flex gap-3 text-xs">
+                          <span className="font-bold text-blue-700 whitespace-nowrap">
+                            {p.month || ""} · W{cell.weekNumber}
+                          </span>
+                          <span className="font-semibold text-slate-600 whitespace-nowrap">
+                            {cell.subDomain || ""}
+                          </span>
+                          <span className="text-slate-700 flex-1">{cell.content || "—"}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

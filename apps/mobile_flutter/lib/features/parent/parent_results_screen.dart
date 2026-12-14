@@ -126,6 +126,9 @@ class ParentResultsScreen extends ConsumerStatefulWidget {
 class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
   String _tab = 'grades'; // grades | bulletins | national
   bool _loading = true;
+  // ⭐ 2026-12-14 — piste (écoles bilingues) : 'all' | 'FR' | 'EN'.
+  String _trackFilter = 'all';
+  bool _bilingual = false;
   String _error = '';
   List<Map<String, dynamic>> _grades = const <Map<String, dynamic>>[];
   List<Map<String, dynamic>> _bulletins = const <Map<String, dynamic>>[];
@@ -150,6 +153,8 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
       return;
     }
     final String studentId = (children[idx]['id'] ?? '').toString();
+    // ⭐ 2026-12-14 — mode bilingue (payload /parent/children).
+    _bilingual = children[idx]['bilingualEnabled'] == true;
     setState(() {
       _loading = true;
       _error = '';
@@ -340,6 +345,69 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
     if (_error.isNotEmpty) {
       return ErrorPanel(message: _error, onRetry: _load);
     }
+    // ⭐ 2026-12-14 — Filtre par piste (écoles bilingues) au-dessus des onglets.
+    //    ⚠️ rendu DANS un ListView → jamais d'Expanded ici (Column simple).
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        if (_bilingual)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: SizedBox(
+              height: 34,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                shrinkWrap: true,
+                children: <Widget>[
+                  for (final (String, String) p in <(String, String)>[
+                    ('all', 'Toutes pistes'),
+                    ('FR', 'Piste francophone'),
+                    ('EN', 'Piste anglophone'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(HelmRadius.chip),
+                        onTap: () => setState(() => _trackFilter = p.$1),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: _trackFilter == p.$1
+                                ? HelmPalette.navySite
+                                : Colors.white,
+                            borderRadius:
+                                BorderRadius.circular(HelmRadius.chip),
+                            border: Border.all(
+                              color: _trackFilter == p.$1
+                                  ? HelmPalette.navySite
+                                  : HelmPalette.borderLight,
+                            ),
+                          ),
+                          child: Text(
+                            p.$2,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: _trackFilter == p.$1
+                                  ? Colors.white
+                                  : HelmPalette.graphite700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        _tabBody(),
+      ],
+    );
+  }
+
+  Widget _tabBody() {
     switch (_tab) {
       case 'bulletins':
         return _bulletinsTab();
@@ -349,7 +417,6 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
         return _gradesTab();
     }
   }
-
   // ═════════════════════════════════════════════════════════════════════
   // Onglet Notes — trimestres dépliables → évaluations → TABLEAU (web)
   // ═════════════════════════════════════════════════════════════════════
@@ -366,10 +433,23 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
     return false;
   }
 
-  List<Map<String, dynamic>> _evalsOf(Map<String, dynamic> quarter) =>
-      ((quarter['evaluations'] as List?) ?? const <dynamic>[])
-          .whereType<Map<String, dynamic>>()
+  List<Map<String, dynamic>> _evalsOf(Map<String, dynamic> quarter) {
+    final List<Map<String, dynamic>> evals =
+        ((quarter['evaluations'] as List?) ?? const <dynamic>[])
+            .whereType<Map<String, dynamic>>()
+            .toList();
+    // ⭐ 2026-12-14 — écoles bilingues : les groupes d'évaluation sont
+    //    taggés language FR/EN par l'API parent (Evaluation.language) —
+    //    filtrage PAR PISTE pour que le parent voie chaque piste séparément.
+    if (_bilingual && _trackFilter != 'all') {
+      return evals
+          .where((Map<String, dynamic> e) =>
+              ((e['language'] ?? 'FR').toString().toUpperCase()) ==
+              _trackFilter)
           .toList();
+    }
+    return evals;
+  }
 
   List<Map<String, dynamic>> _subjectsOf(Map<String, dynamic> evaluation) =>
       ((evaluation['subjects'] as List?) ?? const <dynamic>[])
@@ -385,6 +465,24 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
             "Les notes apparaîtront ici dès que l'enseignant aura saisi et validé les évaluations.",
       );
     }
+    // ⭐ 2026-12-14 — trimestres filtrés par piste (les groupes vides
+    //    disparaissent) + message dédié quand la piste n'a pas encore de notes.
+    final List<Map<String, dynamic>> quarters =
+        _bilingual && _trackFilter != 'all'
+            ? _grades
+                .where((Map<String, dynamic> q) => _evalsOf(q).isNotEmpty)
+                .toList()
+            : _grades;
+    if (quarters.isEmpty) {
+      return ParentEmptyState(
+        icon: Icons.grade_outlined,
+        title: _trackFilter == 'EN'
+            ? 'Aucune note de la piste anglophone pour le moment.'
+            : 'Aucune note de la piste francophone pour le moment.',
+        message:
+            'Elles apparaîtront dès que l\'enseignant de cette piste aura validé ses évaluations.',
+      );
+    }
     // Auto-expand du 1er trimestre (miroir web — expandedQuarters).
     if (!_autoExpanded && _grades.isNotEmpty) {
       _autoExpanded = true;
@@ -397,12 +495,12 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        for (int i = 0; i < _grades.length; i++)
+        for (int i = 0; i < quarters.length; i++)
           FadeSlideIn(
             delay: Duration(milliseconds: clampIdx(i * 40, 240)),
             child: Padding(
               padding: const EdgeInsets.only(bottom: 12),
-              child: _quarterCard(_grades[i], maternelle),
+              child: _quarterCard(quarters[i], maternelle),
             ),
           ),
       ],
@@ -788,14 +886,34 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
             "Les bulletins seront publiés par l'école après les compositions.",
       );
     }
+    // ⭐ 2026-12-14 — écoles bilingues : bulletins PAR PISTE
+    //    (ReportCard.language exposé par l'API parent).
+    final List<Map<String, dynamic>> bulletins =
+        _bilingual && _trackFilter != 'all'
+            ? _bulletins.where((Map<String, dynamic> rc) {
+                final String lang =
+                    ((rc['language'] ?? 'FR').toString().toUpperCase());
+                return lang == _trackFilter;
+              }).toList()
+            : _bulletins;
+    if (bulletins.isEmpty) {
+      return ParentEmptyState(
+        icon: Icons.description_outlined,
+        title: _trackFilter == 'EN'
+            ? 'Aucun bulletin de la piste anglophone pour le moment.'
+            : 'Aucun bulletin de la piste francophone pour le moment.',
+        message:
+            'Les bulletins de cette piste seront publiés par l\'école après les compositions.',
+      );
+    }
     return Column(
       children: <Widget>[
-        for (int i = 0; i < _bulletins.length; i++)
+        for (int i = 0; i < bulletins.length; i++)
           FadeSlideIn(
             delay: Duration(milliseconds: clampIdx(i * 40, 400)),
             child: Padding(
               padding: const EdgeInsets.only(bottom: 12),
-              child: _bulletinCard(_bulletins[i]),
+              child: _bulletinCard(bulletins[i]),
             ),
           ),
       ],

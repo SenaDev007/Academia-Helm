@@ -89,7 +89,29 @@ class _ParentDashboardScreenState extends ConsumerState<ParentDashboardScreen> {
   Future<void> _loadPayments(
       ParentRepository repo, String studentId, String yearId) async {
     try {
-      final Map<String, dynamic> p = await repo.payments(studentId, yearId);
+      // ⭐ 2026-12-14 — VÉRITÉ FINANCIÈRE (parité module Paiement + web) :
+      //    le dashboard lit le BREAKDOWN `/parent/finance/:id/breakdown`
+      //    (réductions fee_overrides + arriérés RÉELS fee_arrears) au lieu
+      //    des agrégats bruts student_accounts de /parent/payments.
+      Map<String, dynamic> p;
+      try {
+        p = await repo.financeBreakdown(studentId, yearId);
+        if (!p.containsKey('totalDue') && p['totals'] is Map<String, dynamic>) {
+          // Normalisation : aplatit totals.* à la racine pour _financeCard.
+          final Map<String, dynamic> totals =
+              p['totals'] as Map<String, dynamic>;
+          p = <String, dynamic>{
+            ...p,
+            'totalDue': totals['totalDue'],
+            'totalPaid': totals['totalPaid'],
+            'totalRemaining': totals['balance'],
+            'balance': totals['balance'],
+          };
+        }
+      } catch (_) {
+        // Repli : l'ancien endpoint reste la roue de secours hors ligne.
+        p = await repo.payments(studentId, yearId);
+      }
       if (!mounted) return;
       setState(() {
         _payments = p;
@@ -479,6 +501,11 @@ class _ParentDashboardScreenState extends ConsumerState<ParentDashboardScreen> {
         child['teacher'] is Map<String, dynamic>
             ? child['teacher'] as Map<String, dynamic>
             : const <String, dynamic>{};
+    // ⭐ 2026-12-14 — écoles bilingues : titulaire de la piste anglophone.
+    final Map<String, dynamic> teacherEn =
+        child['teacherEn'] is Map<String, dynamic>
+            ? child['teacherEn'] as Map<String, dynamic>
+            : const <String, dynamic>{};
 
     return FadeSlideIn(
       delay: Duration(milliseconds: index * 40),
@@ -574,6 +601,31 @@ class _ParentDashboardScreenState extends ConsumerState<ParentDashboardScreen> {
                       style: TextStyle(
                         fontSize: 11,
                         color: HelmPalette.graphite500.withValues(alpha: 0.95),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            // ⭐ 2026-12-14 — écoles bilingues : enseignant titulaire de la
+            //    piste anglophone affiché sous le titulaire FR.
+            if (teacherEn['name'] != null) ...<Widget>[
+              const SizedBox(height: 4),
+              Row(
+                children: <Widget>[
+                  Icon(Icons.school_outlined,
+                      size: 13, color: HelmPalette.navySite),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Titulaire (piste anglophone) : '
+                      '${(teacherEn['name'] ?? '').toString()}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: HelmPalette.navySite.withValues(alpha: 0.95),
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -855,8 +907,11 @@ class _ParentDashboardScreenState extends ConsumerState<ParentDashboardScreen> {
     }
     final num totalDue = _num(_payments['totalDue']);
     final num totalPaid = _num(_payments['totalPaid']);
-    final num remaining = _num(_payments['totalRemaining']);
-    final num arrears = _num(_payments['arrears']);
+    final num remaining = _num(_payments['totalRemaining'] ?? _payments['balance']);
+    // ⭐ 2026-12-14 — arriérés RÉELS (breakdown : Σ fee_arrears ouverts) et
+    //    réductions appliquées (Σ fee_overrides) — vérité du module Paiement.
+    final num arrears = _num(_payments['actualArrears'] ?? _payments['arrears']);
+    final num reductionTotal = _num(_payments['reductionTotal']) ?? 0;
     final String status = (_payments['status'] ?? 'N/A').toString();
 
     return HelmCard(
@@ -883,6 +938,35 @@ class _ParentDashboardScreenState extends ConsumerState<ParentDashboardScreen> {
               ),
             ],
           ),
+          if (reductionTotal > 0) ...<Widget>[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: HelmPalette.amber.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(HelmRadius.field),
+                border: Border.all(
+                    color: HelmPalette.amber.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Icon(Icons.trending_down_outlined,
+                      size: 16, color: HelmPalette.amber),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Réduction appliquée : −${fmtMoney(reductionTotal)}',
+                      style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: HelmPalette.graphite700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           LayoutBuilder(
             builder: (BuildContext context, BoxConstraints c) {

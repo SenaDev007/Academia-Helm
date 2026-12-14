@@ -13,11 +13,11 @@ import Link from 'next/link';
 import {
   Users, Loader2, GraduationCap, Wallet, CalendarCheck,
   BookOpen, AlertCircle, CheckCircle2, XCircle, Clock,
-  Phone, Mail, TrendingUp, RefreshCw, ChevronRight,
+  Phone, Mail, TrendingUp, TrendingDown, RefreshCw, ChevronRight,
 } from 'lucide-react';
 import { useAppSession } from '@/contexts/AppSessionContext';
 import { useModuleContext } from '@/hooks/useModuleContext';
-import { useParentChildren, useParentToday } from '@/lib/query/parent-hooks';
+import { useParentChildren, useParentToday, useParentFinanceBreakdown } from '@/lib/query/parent-hooks';
 import StudentAvatar from '@/components/parent/StudentAvatar';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
@@ -162,6 +162,7 @@ export default function ParentDashboard() {
           child={selectedChild}
           todayData={todayData}
           loadingToday={loadingToday}
+          academicYearId={academicYear?.id}
         />
       )}
     </div>
@@ -172,9 +173,28 @@ export default function ParentDashboard() {
 // Détail enfant — Suivi journalier + scolarité + assiduité
 // ============================================================================
 
-function ChildDetail({ child, todayData, loadingToday }: { child: any; todayData: any; loadingToday: boolean }) {
+function ChildDetail({ child, todayData, loadingToday, academicYearId }: { child: any; todayData: any; loadingToday: boolean; academicYearId?: string }) {
   const account = child.account || {};
   const balance = account.balance || 0;
+  // ⭐ 2026-12-14 — VÉRITÉ FINANCIÈRE (parité module Paiement) : le
+  //    dashboard lit le breakdown `/parent/finance/:id/breakdown` — mêmes
+  //    totaux, arriérés RÉELS (fee_arrears) et RÉDUCTIONS (fee_overrides)
+  //    que le module Paiement, au lieu des agrégats bruts student_accounts.
+  const { data: finance } = useParentFinanceBreakdown(child.id, academicYearId);
+  const totals = finance?.totals || {};
+  const truthBalance = typeof totals.balance === 'number' ? totals.balance : balance;
+  const truthArrears = typeof finance?.actualArrears === 'number'
+    ? finance.actualArrears
+    : (typeof account.actualArrears === 'number' ? account.actualArrears : (account.arrearsAmount || 0));
+  const truthTotalDue = typeof totals.totalDue === 'number' ? totals.totalDue : (account.totalDue || 0);
+  const truthTotalPaid = typeof totals.totalPaid === 'number' ? totals.totalPaid : (account.totalPaid || 0);
+  // Réductions appliquées (somme des overrides de frais — même calcul que
+  // ParentFinancePanel) : badge « vérité » quand l'enfant a une réduction.
+  const reductions = (finance?.breakdowns || []).filter((b: any) => b.hasOverride);
+  const reductionTotal = reductions.reduce(
+    (sum: number, b: any) => sum + (Number(b.reductionAmount) || 0), 0,
+  ) || Number(account.reductionTotal) || 0;
+  const money = (v: number) => (Number(v) || 0).toLocaleString('fr-FR');
 
   return (
     <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
@@ -258,62 +278,106 @@ function ChildDetail({ child, todayData, loadingToday }: { child: any; todayData
           )}
         </div>
 
-        {/* Scolarité */}
+        {/* Scolarité — ⭐ totaux VÉRIDIQUES (parité module Paiement) */}
         <div>
           <h3 className="text-sm font-bold text-gray-900 uppercase mb-3 flex items-center gap-2">
             <Wallet className="w-4 h-4 text-emerald-600" />
             Scolarité
           </h3>
+          {reductionTotal > 0 && (
+            <div className="mb-3 flex items-center justify-between gap-3 p-3 rounded-xl bg-amber-50 border border-amber-200">
+              <div className="flex items-center gap-2">
+                <TrendingDown className="w-4 h-4 text-amber-600" />
+                <span className="text-sm font-semibold text-amber-700">
+                  Réduction{reductions.length > 1 ? 's' : ''} appliquée{reductions.length > 1 ? 's' : ''}
+                </span>
+              </div>
+              <span className="text-sm font-bold text-amber-700">
+                −{money(reductionTotal)} FCFA
+              </span>
+            </div>
+          )}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <div className="p-3 rounded-xl bg-gray-50">
               <div className="text-xs text-gray-500">Total dû</div>
-              <div className="text-lg font-bold text-gray-900">{(account.totalDue || 0).toLocaleString('fr-FR')}</div>
+              <div className="text-lg font-bold text-gray-900">{money(truthTotalDue)}</div>
               <div className="text-xs text-gray-400">FCFA</div>
             </div>
             <div className="p-3 rounded-xl bg-emerald-50">
               <div className="text-xs text-emerald-600">Payé</div>
-              <div className="text-lg font-bold text-emerald-700">{(account.totalPaid || 0).toLocaleString('fr-FR')}</div>
+              <div className="text-lg font-bold text-emerald-700">{money(truthTotalPaid)}</div>
               <div className="text-xs text-emerald-400">FCFA</div>
             </div>
             <div className="p-3 rounded-xl bg-red-50">
               <div className="text-xs text-red-600">Restant</div>
-              <div className="text-lg font-bold text-red-700">{balance.toLocaleString('fr-FR')}</div>
+              <div className="text-lg font-bold text-red-700">{money(truthBalance)}</div>
               <div className="text-xs text-red-400">FCFA</div>
             </div>
             <div className="p-3 rounded-xl bg-amber-50">
               <div className="text-xs text-amber-600">Arriérés</div>
-              <div className="text-lg font-bold text-amber-700">{(account.arrearsAmount || 0).toLocaleString('fr-FR')}</div>
+              <div className="text-lg font-bold text-amber-700">{money(truthArrears)}</div>
               <div className="text-xs text-amber-400">FCFA</div>
             </div>
           </div>
         </div>
 
-        {/* Enseignant */}
-        {child.teacher && (
+        {/* Enseignants — ⭐ FR + EN (écoles bilingues) */}
+        {(child.teacher || child.teacherEn) && (
           <div>
             <h3 className="text-sm font-bold text-gray-900 uppercase mb-3 flex items-center gap-2">
               <GraduationCap className="w-4 h-4 text-purple-600" />
-              Enseignant titulaire
+              Enseignant{child.teacherEn ? 's' : ''} titulaire{child.teacherEn ? 's' : ''}
             </h3>
-            <div className="p-3 rounded-xl border border-gray-200 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-purple-100 flex items-center justify-center">
-                <GraduationCap className="w-5 h-5 text-purple-600" />
-              </div>
-              <div>
-                <div className="font-semibold text-gray-900">{child.teacher.name}</div>
-                <div className="flex items-center gap-3 text-xs text-gray-500">
-                  {child.teacher.email && (
-                    <span className="flex items-center gap-1">
-                      <Mail className="w-3 h-3" /> {child.teacher.email}
-                    </span>
-                  )}
-                  {child.teacher.phone && (
-                    <span className="flex items-center gap-1">
-                      <Phone className="w-3 h-3" /> {child.teacher.phone}
-                    </span>
-                  )}
+            <div className="space-y-2">
+              {child.teacher && (
+                <div className="p-3 rounded-xl border border-gray-200 flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full bg-purple-100 flex items-center justify-center">
+                    <GraduationCap className="w-5 h-5 text-purple-600" />
+                  </div>
+                  <div>
+                    <div className="font-semibold text-gray-900">{child.teacher.name}</div>
+                    <div className="flex items-center gap-3 text-xs text-gray-500">
+                      {child.teacher.email && (
+                        <span className="flex items-center gap-1">
+                          <Mail className="w-3 h-3" /> {child.teacher.email}
+                        </span>
+                      )}
+                      {child.teacher.phone && (
+                        <span className="flex items-center gap-1">
+                          <Phone className="w-3 h-3" /> {child.teacher.phone}
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 </div>
-              </div>
+              )}
+              {child.teacherEn && (
+                <div className="p-3 rounded-xl border border-blue-200 bg-blue-50 flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
+                    <GraduationCap className="w-5 h-5 text-blue-600" />
+                  </div>
+                  <div>
+                    <div className="font-semibold text-gray-900 flex items-center gap-2">
+                      {child.teacherEn.name}
+                      <span className="px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold uppercase tracking-wide">
+                        Piste anglophone
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 text-xs text-gray-500">
+                      {child.teacherEn.email && (
+                        <span className="flex items-center gap-1">
+                          <Mail className="w-3 h-3" /> {child.teacherEn.email}
+                        </span>
+                      )}
+                      {child.teacherEn.phone && (
+                        <span className="flex items-center gap-1">
+                          <Phone className="w-3 h-3" /> {child.teacherEn.phone}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}

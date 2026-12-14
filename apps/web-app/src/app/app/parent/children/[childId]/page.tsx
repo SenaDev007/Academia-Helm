@@ -483,31 +483,62 @@ function TodayTab({ child, todayData }: { child: any; todayData: any }) {
       </div>
 
       {/* Enseignant titulaire */}
-      {child.teacher && (
+      {(child.teacher || child.teacherEn) && (
         <div className="bg-white rounded-xl border border-slate-200 p-4">
           <h3 className="text-sm font-bold text-slate-700 uppercase mb-3 flex items-center gap-2">
             <GraduationCap className="h-4 w-4 text-purple-600" />
-            Enseignant titulaire
+            Enseignant{child.teacherEn ? 's' : ''} titulaire{child.teacherEn ? 's' : ''}
           </h3>
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-purple-100 flex items-center justify-center">
-              <GraduationCap className="h-5 w-5 text-purple-600" />
-            </div>
-            <div>
-              <div className="font-semibold text-slate-900">{child.teacher.name}</div>
-              <div className="flex items-center gap-3 text-xs text-slate-500">
-                {child.teacher.email && (
-                  <span className="flex items-center gap-1">
-                    <Mail className="h-3 w-3" /> {child.teacher.email}
-                  </span>
-                )}
-                {child.teacher.phone && (
-                  <span className="flex items-center gap-1">
-                    <Phone className="h-3 w-3" /> {child.teacher.phone}
-                  </span>
-                )}
+          <div className="space-y-2">
+            {child.teacher && (
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-purple-100 flex items-center justify-center">
+                  <GraduationCap className="h-5 w-5 text-purple-600" />
+                </div>
+                <div>
+                  <div className="font-semibold text-slate-900">{child.teacher.name}</div>
+                  <div className="flex items-center gap-3 text-xs text-slate-500">
+                    {child.teacher.email && (
+                      <span className="flex items-center gap-1">
+                        <Mail className="h-3 w-3" /> {child.teacher.email}
+                      </span>
+                    )}
+                    {child.teacher.phone && (
+                      <span className="flex items-center gap-1">
+                        <Phone className="h-3 w-3" /> {child.teacher.phone}
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
+            {child.teacherEn && (
+              <div className="flex items-center gap-3 p-3 rounded-xl bg-blue-50 border border-blue-200">
+                <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
+                  <GraduationCap className="h-5 w-5 text-blue-600" />
+                </div>
+                <div>
+                  <div className="font-semibold text-slate-900 flex items-center gap-2">
+                    {child.teacherEn.name}
+                    <span className="px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold uppercase tracking-wide">
+                      Piste anglophone
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3 text-xs text-slate-500">
+                    {child.teacherEn.email && (
+                      <span className="flex items-center gap-1">
+                        <Mail className="h-3 w-3" /> {child.teacherEn.email}
+                      </span>
+                    )}
+                    {child.teacherEn.phone && (
+                      <span className="flex items-center gap-1">
+                        <Phone className="h-3 w-3" /> {child.teacherEn.phone}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

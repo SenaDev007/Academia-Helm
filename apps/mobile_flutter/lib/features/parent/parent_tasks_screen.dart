@@ -89,6 +89,9 @@ class ParentTasksScreen extends ConsumerStatefulWidget {
 class _ParentTasksScreenState extends ConsumerState<ParentTasksScreen> {
   String _tab = 'all';
   String _statusFilter = 'all';
+  // ⭐ 2026-12-14 — piste (écoles bilingues) : 'all' | 'FR' | 'EN'.
+  String _trackFilter = 'all';
+  bool _bilingual = false;
   String _sortBy = 'dueDate'; // dueDate | subject | status
   bool _loading = true;
   String _error = '';
@@ -111,6 +114,8 @@ class _ParentTasksScreenState extends ConsumerState<ParentTasksScreen> {
       return;
     }
     final String studentId = (children[idx]['id'] ?? '').toString();
+    // ⭐ 2026-12-14 — mode bilingue de l'école (payload /parent/children).
+    _bilingual = children[idx]['bilingualEnabled'] == true;
     final _TaskTab tab = _kTabs.firstWhere((_TaskTab t) => t.id == _tab,
         orElse: () => _kTabs.first);
     setState(() {
@@ -164,6 +169,15 @@ class _ParentTasksScreenState extends ConsumerState<ParentTasksScreen> {
       orElse: () => _kStatusFilters.first,
     );
     List<Map<String, dynamic>> arr = _tasks;
+    // ⭐ 2026-12-14 — écoles bilingues : filtre PAR PISTE sur la langue de
+    //    la matière (subjectLanguage ; null = héritage FR).
+    if (_bilingual && _trackFilter != 'all') {
+      arr = arr.where((Map<String, dynamic> t) {
+        final String lang =
+            (t['subjectLanguage'] ?? 'FR').toString().toUpperCase();
+        return lang == _trackFilter;
+      }).toList();
+    }
     if (f.statuses != null) {
       arr = arr.where((Map<String, dynamic> t) {
         final String st = _statusOf(t);
@@ -396,6 +410,56 @@ class _ParentTasksScreenState extends ConsumerState<ParentTasksScreen> {
                 ),
                 child: Column(
                   children: <Widget>[
+                    // ⭐ 2026-12-14 — filtre PAR PISTE (écoles bilingues).
+                    if (_bilingual)
+                      SizedBox(
+                        height: 32,
+                        child: ListView(
+                          scrollDirection: Axis.horizontal,
+                          children: <Widget>[
+                            for (final (String, String) p in <(String, String)>[
+                              ('all', 'Toutes pistes'),
+                              ('FR', 'Piste francophone'),
+                              ('EN', 'Piste anglophone'),
+                            ])
+                              Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: InkWell(
+                                  borderRadius:
+                                      BorderRadius.circular(HelmRadius.pill),
+                                  onTap: () =>
+                                      setState(() => _trackFilter = p.$1),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: _trackFilter == p.$1
+                                          ? HelmPalette.navySite
+                                          : Colors.white,
+                                      borderRadius: BorderRadius.circular(
+                                          HelmRadius.pill),
+                                      border: Border.all(
+                                        color: _trackFilter == p.$1
+                                            ? HelmPalette.navySite
+                                            : HelmPalette.borderLight,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      p.$2,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: _trackFilter == p.$1
+                                            ? Colors.white
+                                            : HelmPalette.graphite700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     SizedBox(
                       height: 32,
                       child: ListView.separated(

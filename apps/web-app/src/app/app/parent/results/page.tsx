@@ -211,6 +211,20 @@ function NotesTab({ studentId, academicYearId, child }: { studentId: string; aca
   const [grades, setGrades] = useState<QuarterGrades[]>([]);
   const [loading, setLoading] = useState(true);
   const [expandedQuarters, setExpandedQuarters] = useState<Set<string>>(new Set());
+  // ⭐ 2026-12-14 — écoles bilingues : séparation des notes PAR PISTE
+  //    (groupe évaluation taggé language FR/EN par l'API parent).
+  const [trackFilter, setTrackFilter] = useState<'all' | 'FR' | 'EN'>('all');
+  const bilingualEnabled = (child as any)?.bilingualEnabled === true;
+
+  const visibleGrades = useMemo<QuarterGrades[]>(() => {
+    if (!bilingualEnabled || trackFilter === 'all') return grades;
+    return grades.map((q: any) => ({
+      ...q,
+      evaluations: (q.evaluations || []).filter(
+        (ev: any) => (ev.language || 'FR') === trackFilter,
+      ),
+    })).filter((q: any) => (q.evaluations || []).length > 0);
+  }, [grades, bilingualEnabled, trackFilter]);
 
   const loadGrades = useCallback(async () => {
     if (!studentId || !academicYearId) return;
@@ -279,9 +293,48 @@ function NotesTab({ studentId, academicYearId, child }: { studentId: string; aca
     );
   }
 
+  // ⭐ Piste filtrée vide → message dédié (notes EN saisies par l'enseignant
+  //    anglophone seulement quand il valide).
+  if (visibleGrades.length === 0) {
+    return (
+      <div className="bg-white rounded-xl border border-slate-200 p-8 text-center">
+        <FileText className="h-8 w-8 text-slate-300 mx-auto mb-2" />
+        <p className="text-sm text-slate-500">
+          Aucune note {trackFilter === 'EN' ? 'de la piste anglophone' : 'de la piste francophone'} pour le moment.
+        </p>
+        <p className="text-xs text-slate-400 mt-1">
+          Elles apparaîtront dès que l'enseignant de cette piste aura validé ses évaluations.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-3">
-      {grades.map((quarter) => {
+      {bilingualEnabled && (
+        <div className="flex items-center gap-2 flex-wrap">
+          {[
+            { id: 'all', label: 'Toutes pistes' },
+            { id: 'FR', label: 'Piste francophone' },
+            { id: 'EN', label: 'Piste anglophone' },
+          ].map((p) => (
+            <button
+              key={p.id}
+              onClick={() => setTrackFilter(p.id as 'all' | 'FR' | 'EN')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                trackFilter === p.id
+                  ? p.id === 'EN'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-emerald-600 text-white'
+                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {visibleGrades.map((quarter) => {
         const isExpanded = expandedQuarters.has(quarter.quarterId);
         return (
           <div key={quarter.quarterId} className="bg-white rounded-xl border border-slate-200 overflow-hidden">
@@ -432,6 +485,14 @@ function NotesTab({ studentId, academicYearId, child }: { studentId: string; aca
 function BulletinsTab({ studentId, academicYearId, child }: { studentId: string; academicYearId?: string; child?: Child }) {
   const [reportCards, setReportCards] = useState<ReportCard[]>([]);
   const [loading, setLoading] = useState(true);
+  // ⭐ 2026-12-14 — écoles bilingues : bulletins PAR PISTE (ReportCard.language).
+  const [trackFilter, setTrackFilter] = useState<'all' | 'FR' | 'EN'>('all');
+  const bilingualEnabled = (child as any)?.bilingualEnabled === true;
+
+  const visibleCards = useMemo<ReportCard[]>(() => {
+    if (!bilingualEnabled || trackFilter === 'all') return reportCards;
+    return reportCards.filter((rc: any) => (rc.language || 'FR') === trackFilter);
+  }, [reportCards, bilingualEnabled, trackFilter]);
 
   useEffect(() => {
     if (!studentId || !academicYearId) return;
@@ -470,9 +531,46 @@ function BulletinsTab({ studentId, academicYearId, child }: { studentId: string;
     );
   }
 
+  if (visibleCards.length === 0) {
+    return (
+      <div className="bg-white rounded-xl border border-slate-200 p-8 text-center">
+        <FileText className="h-8 w-8 text-slate-300 mx-auto mb-2" />
+        <p className="text-sm text-slate-500">
+          Aucun bulletin {trackFilter === 'EN' ? 'de la piste anglophone' : 'de la piste francophone'} pour le moment.
+        </p>
+        <p className="text-xs text-slate-400 mt-1">
+          Les bulletins de cette piste seront publiés par l'école après les compositions.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
-      {reportCards.map((rc) => (
+      {bilingualEnabled && (
+        <div className="flex items-center gap-2 flex-wrap">
+          {[
+            { id: 'all', label: 'Toutes pistes' },
+            { id: 'FR', label: 'Piste francophone' },
+            { id: 'EN', label: 'Piste anglophone' },
+          ].map((p) => (
+            <button
+              key={p.id}
+              onClick={() => setTrackFilter(p.id as 'all' | 'FR' | 'EN')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                trackFilter === p.id
+                  ? p.id === 'EN'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-emerald-600 text-white'
+                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {visibleCards.map((rc) => (
         <div key={rc.id} className="bg-white rounded-xl border border-slate-200 overflow-hidden">
           <div className="px-4 py-3 bg-gradient-to-r from-purple-50 to-blue-50 border-b border-purple-100">
             <div className="flex items-center justify-between">
@@ -483,6 +581,11 @@ function BulletinsTab({ studentId, academicYearId, child }: { studentId: string;
                       intitulé complet, exactement comme dans l'onglet du
                       directeur. */}
                   {rc.quarterName || 'Bulletin'}{rc.evaluationTypeName ? ` — ${rc.evaluationTypeName}` : ''}
+                  {(rc as any).language === 'EN' && (
+                    <span className="ml-2 px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold uppercase align-middle">
+                      Piste anglophone
+                    </span>
+                  )}
                 </h3>
                 <p className="text-xs text-slate-500">
                   {rc.type === 'QUARTERLY' ? 'Bulletin trimestriel' : rc.type}

@@ -97,6 +97,32 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
   String _weekStart = currentWeekStart();
   Map<String, dynamic> _data = const <String, dynamic>{};
   List<Map<String, dynamic>> _weeks = const <Map<String, dynamic>>[];
+  // ⭐ 2026-12-14 — écoles bilingues : piste du journal actif + Scheme of
+  //    Work de la piste anglophone (chargé à la demande).
+  String _journalTrack = 'FR';
+  bool _sowOpen = false;
+  Map<String, dynamic>? _sow;
+
+  Future<void> _loadSow() async {
+    if (_sow != null) return;
+    final List<Map<String, dynamic>> children = ref.read(childrenProvider);
+    final String? yearId = ref.read(parentAcademicYearIdProvider);
+    final int idx =
+        clampIdx(ref.read(selectedChildIndexProvider) ?? 0, children.length - 1);
+    if (children.isEmpty || yearId == null) return;
+    final String classId = (children[idx]['classId'] ?? '').toString();
+    if (classId.isEmpty) return;
+    try {
+      final Map<String, dynamic> sow = await ParentRepository(
+        ref.read(apiClientProvider).dio,
+      ).monthlyPlans(classId, yearId, documentType: 'SCHEME_OF_WORK');
+      if (!mounted) return;
+      setState(() => _sow = sow);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _sow = <String, dynamic>{'available': false});
+    }
+  }
 
   @override
   void initState() {
@@ -173,8 +199,36 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
 
   // ─── Construction des colonnes groupées (miroir buildGroupedColumns) ──────
 
+  // ⭐ 2026-12-14 — écoles bilingues : journaux PAR PISTE (FR + EN).
+  List<Map<String, dynamic>> get _journals {
+    final dynamic raw = _data['journals'];
+    if (raw is List) {
+      return raw.whereType<Map<String, dynamic>>().toList(growable: false);
+    }
+    return const <Map<String, dynamic>>[];
+  }
+
+  bool get _bilingual {
+    final List<Map<String, dynamic>> children = ref.watch(childrenProvider);
+    final int idx = clampIdx(
+        ref.watch(selectedChildIndexProvider) ?? 0, children.length - 1);
+    return children.isNotEmpty && children[idx]['bilingualEnabled'] == true;
+  }
+
+  Map<String, dynamic> get _activeJournal {
+    final List<Map<String, dynamic>> journals = _journals;
+    if (journals.isEmpty) return const <String, dynamic>{};
+    return journals.firstWhere(
+      (Map<String, dynamic> j) =>
+          (j['track'] ?? 'FR').toString() == _journalTrack,
+      orElse: () => journals.first,
+    );
+  }
+
   Map<String, dynamic> get _entries {
-    final dynamic raw = _data['entries'];
+    final Map<String, dynamic> active = _activeJournal;
+    final dynamic raw =
+        (active.isNotEmpty ? active['entries'] : null) ?? _data['entries'];
     if (raw is Map<String, dynamic>) return raw;
     if (raw is String && raw.isNotEmpty) {
       try {
@@ -384,6 +438,62 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
               ),
             ),
 
+            // ── ⭐ 2026-12-14 — Bascule de piste (écoles bilingues) :
+            //    journal FR ou EN, tenu par l'enseignant de la piste ──
+            if (_bilingual && _journals.length > 1) ...<Widget>[
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 34,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: <Widget>[
+                    for (final (String, String, bool) p in <(String, String, bool)>[
+                      ('FR', 'Piste francophone', true),
+                      ('EN', 'Piste anglophone',
+                          _journals.any((Map<String, dynamic> j) =>
+                              (j['track'] ?? 'FR').toString() == 'EN')),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: InkWell(
+                          borderRadius:
+                              BorderRadius.circular(HelmRadius.chip),
+                          onTap: p.$3
+                              ? () => setState(() => _journalTrack = p.$1)
+                              : null,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: _journalTrack == p.$1
+                                  ? HelmPalette.navySite
+                                  : Colors.white,
+                              borderRadius:
+                                  BorderRadius.circular(HelmRadius.chip),
+                              border: Border.all(
+                                color: _journalTrack == p.$1
+                                    ? HelmPalette.navySite
+                                    : HelmPalette.borderLight,
+                              ),
+                            ),
+                            child: Text(
+                              p.$2 + (p.$3 ? '' : ' (à venir)'),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: _journalTrack == p.$1
+                                    ? Colors.white
+                                    : HelmPalette.graphite700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+
             // ── Chips des semaines disponibles ──
             if (_weeks.isNotEmpty) ...<Widget>[
               const SizedBox(height: 10),
@@ -472,7 +582,10 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
     }
 
     final String className = (_data['className'] ?? '—').toString();
-    final String? teacherName = _data['teacherName']?.toString();
+    final Map<String, dynamic> activeJournal = _activeJournal;
+    final String? teacherName = (activeJournal['teacherName'] ??
+            _data['teacherName'])
+        ?.toString();
     final String status = (_data['status'] ?? '').toString();
     final Map<String, dynamic> entries = _entries;
     final List<String> subjectNames = _extractSubjects(entries);
@@ -522,7 +635,8 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
                     child: Text(
-                      'Titulaire : $teacherName',
+                      'Titulaire : $teacherName'
+                      '${_journalTrack == 'EN' ? ' — Piste anglophone' : ''}',
                       style: TextStyle(
                         fontSize: 11,
                         color: HelmPalette.graphite500.withValues(alpha: 0.95),
@@ -602,6 +716,127 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
               _table(entries, verso, weekDate),
             ],
             // ⭐ PAS d'observations du directeur — retirées pour le parent.
+          ],
+
+          // ── ⭐ 2026-12-14 — Scheme of Work (piste anglophone, écoles
+          //    bilingues) : mêmes documents que l'espace pédagogique EN. ──
+          if (_bilingual) ...<Widget>[
+            const SizedBox(height: 16),
+            HelmCard(
+              onTap: () {
+                setState(() => _sowOpen = !_sowOpen);
+                if (_sowOpen) _loadSow();
+              },
+              child: Row(
+                children: <Widget>[
+                  const Icon(Icons.public, size: 18, color: HelmPalette.navySite),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Scheme of Work — Piste anglophone',
+                      style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: HelmPalette.navy900),
+                    ),
+                  ),
+                  Icon(
+                    _sowOpen
+                        ? Icons.keyboard_arrow_up
+                        : Icons.keyboard_arrow_down,
+                    size: 18,
+                    color: HelmPalette.graphite500,
+                  ),
+                ],
+              ),
+            ),
+            if (_sowOpen) ...<Widget>[
+              const SizedBox(height: 10),
+              if (_sow == null)
+                const Center(
+                    child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ))
+              else if (_sow!['available'] != true ||
+                  (_sow!['plans'] as List?)?.isEmpty == true)
+                HelmCard(
+                  child: Text(
+                    'Aucun Scheme of Work publié pour cette classe pour le moment.',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: HelmPalette.graphite500.withValues(alpha: 0.95)),
+                  ),
+                )
+              else
+                for (final Map<String, dynamic> plan
+                    in (_sow!['plans'] as List)
+                        .whereType<Map<String, dynamic>>())
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: HelmCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: Text(
+                                  (plan['subject'] ?? '').toString(),
+                                  style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: HelmPalette.navy900),
+                                ),
+                              ),
+                              Text(
+                                ((plan['teacherName'] ?? '') as String)
+                                        .isNotEmpty
+                                    ? (plan['teacherName'] ?? '').toString()
+                                    : '—',
+                                style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: HelmPalette.graphite500
+                                        .withValues(alpha: 0.95)),
+                              ),
+                            ],
+                          ),
+                          const Divider(height: 12),
+                          for (final Map<String, dynamic> cell
+                              in ((plan['cells'] as List?) ?? const <dynamic>[])
+                                  .whereType<Map<String, dynamic>>())
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  SizedBox(
+                                    width: 92,
+                                    child: Text(
+                                      '${plan['month'] ?? ''} · W${cell['weekNumber'] ?? ''}',
+                                      style: const TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w800,
+                                          color: HelmPalette.navySite),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: Text(
+                                      (cell['content'] ?? '').toString(),
+                                      style: TextStyle(
+                                          fontSize: 10.5,
+                                          color: HelmPalette.graphite700
+                                              .withValues(alpha: 0.95)),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+            ],
           ],
         ],
       ),

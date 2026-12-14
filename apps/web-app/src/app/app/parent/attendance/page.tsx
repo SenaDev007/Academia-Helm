@@ -82,6 +82,11 @@ interface AttendanceRecord {
   date: string;
   status: string;
   notes?: any;
+  // ⭐ 2026-12-14 — écoles bilingues : enseignant ayant enregistré la
+  //    journée (nom + assignedLanguages) → assiduité par piste FR/EN.
+  recorderFirstName?: string | null;
+  recorderLastName?: string | null;
+  recorderLanguages?: string[] | null;
 }
 
 interface MonthGroup {
@@ -132,6 +137,21 @@ export default function ParentAttendancePage() {
   const [children, setChildren] = useState<any[]>([]);
   const [selectedStudent, setSelectedStudent] = useState("");
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  // ⭐ 2026-12-14 — piste (écoles bilingues) : 'all' | 'FR' | 'EN'.
+  const [trackFilter, setTrackFilter] = useState("all");
+  const bilingualEnabled = children.some((c: any) => c?.bilingualEnabled === true);
+
+  // ⭐ Enregistrements filtrés par piste (assignedLanguages de l'enseignant
+  //    enregistreur : EN seul → EN, sinon FR) — utilisés par les stats ET
+  //    la timeline trimestres/mois.
+  const filteredRecords = useMemo<AttendanceRecord[]>(() => {
+    if (!bilingualEnabled || trackFilter === "all") return records;
+    return records.filter((r) => {
+      const langs = Array.isArray(r.recorderLanguages) ? r.recorderLanguages : [];
+      const track = langs.includes("EN") && !langs.includes("FR") ? "EN" : "FR";
+      return track === trackFilter;
+    });
+  }, [records, bilingualEnabled, trackFilter]);
   const [loading, setLoading] = useState(true);
 
   // Collapsible state
@@ -172,7 +192,7 @@ export default function ParentAttendancePage() {
   const trimesterGroups = useMemo<TrimesterGroup[]>(() => {
     const trimesterMap = new Map<number, Map<string, AttendanceRecord[]>>();
 
-    for (const r of records) {
+    for (const r of filteredRecords) {
       const d = new Date(r.date);
       // v4.3.0 — null-safety : une date absente/invalide (reponse partielle
       // hors ligne) ne doit jamais produire un RangeError date-fns ->
@@ -218,7 +238,7 @@ export default function ParentAttendancePage() {
     // Sort trimesters 1, 2, 3
     groups.sort((a, b) => a.trimesterNumber - b.trimesterNumber);
     return groups;
-  }, [records]);
+  }, [filteredRecords]);
 
   // ── Auto-expand first trimester + first month on load ─────────────────────
   useEffect(() => {
@@ -251,7 +271,7 @@ export default function ParentAttendancePage() {
   };
 
   // ── Compute overall stats (all records) ────────────────────────────────────
-  const stats = records.reduce((acc, r) => {
+  const stats = filteredRecords.reduce((acc, r) => {
     acc.total++;
     const display = getAttendanceDisplay(r);
     if (display.label === "Présent") acc.present++;
@@ -281,6 +301,31 @@ export default function ParentAttendancePage() {
               <option key={c.id} value={c.id}>{c.firstName} {c.lastName}</option>
             ))}
           </select>
+        </div>
+      )}
+
+      {/* ⭐ 2026-12-14 — Filtre par piste (écoles bilingues) */}
+      {bilingualEnabled && (
+        <div className="flex items-center gap-2 flex-wrap">
+          {[
+            { id: "all", label: "Toutes pistes" },
+            { id: "FR", label: "Piste francophone" },
+            { id: "EN", label: "Piste anglophone" },
+          ].map((p) => (
+            <button
+              key={p.id}
+              onClick={() => setTrackFilter(p.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                trackFilter === p.id
+                  ? p.id === "EN"
+                    ? "bg-blue-600 text-white"
+                    : "bg-emerald-600 text-white"
+                  : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
         </div>
       )}
 
@@ -399,6 +444,24 @@ export default function ParentAttendancePage() {
                                         <span className="text-sm font-semibold text-slate-900">
                                           {safeFormatDate(r.date)}
                                         </span>
+                                        {/* ⭐ Piste de l'enseignant enregistreur (écoles bilingues) */}
+                                        {(() => {
+                                          const langs = Array.isArray(r.recorderLanguages) ? r.recorderLanguages : [];
+                                          const track = langs.includes("EN") && !langs.includes("FR") ? "EN" : "FR";
+                                          const recorder = [r.recorderFirstName, r.recorderLastName].filter(Boolean).join(" ");
+                                          if (bilingualEnabled && (track === "EN" || recorder)) {
+                                            return (
+                                              <span className={cn(
+                                                "inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold",
+                                                track === "EN" ? "bg-blue-100 text-blue-700" : "bg-emerald-100 text-emerald-700",
+                                              )}>
+                                                {track === "EN" ? "Piste EN" : "Piste FR"}
+                                                {recorder ? ` · ${recorder}` : ""}
+                                              </span>
+                                            );
+                                          }
+                                          return null;
+                                        })()}
                                         <span className={cn(
                                           "inline-flex items-center px-2 py-0.5 rounded text-xs font-bold",
                                           display.color,

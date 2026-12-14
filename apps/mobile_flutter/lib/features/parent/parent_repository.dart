@@ -28,6 +28,11 @@ import '../../core/api/api_exception.dart';
 // ═══════════════════════════════════════════════════════════════════════════
 
 /// Enfant du parent — miroir de la ligne SQL enrichie de `getChildren()`.
+/// ⭐ 2026-12-14 — écoles bilingues : [teacherEn] = enseignant titulaire de la
+/// piste ANGLOPHONE ; [bilingualEnabled] = mode bilingue activé pour
+/// l'école (SettingsBilingual) ; account enrichi avec `actualArrears`
+/// (arriérés RÉELS fee_arrears) + `reductionTotal` (réductions fee_overrides)
+/// — même vérité financière que le module Paiement (breakdown).
 class ParentChild {
   final String id;
   final String firstName;
@@ -46,6 +51,8 @@ class ParentChild {
   final String? relationship;
   final bool isPrimary;
   final Map<String, dynamic> teacher;
+  final Map<String, dynamic> teacherEn;
+  final bool bilingualEnabled;
   final Map<String, dynamic> account;
 
   const ParentChild({
@@ -66,6 +73,8 @@ class ParentChild {
     this.relationship,
     this.isPrimary = false,
     this.teacher = const <String, dynamic>{},
+    this.teacherEn = const <String, dynamic>{},
+    this.bilingualEnabled = false,
     this.account = const <String, dynamic>{},
   });
 
@@ -89,6 +98,10 @@ class ParentChild {
         teacher: json['teacher'] is Map<String, dynamic>
             ? json['teacher'] as Map<String, dynamic>
             : const <String, dynamic>{},
+        teacherEn: json['teacherEn'] is Map<String, dynamic>
+            ? json['teacherEn'] as Map<String, dynamic>
+            : const <String, dynamic>{},
+        bilingualEnabled: json['bilingualEnabled'] == true,
         account: json['account'] is Map<String, dynamic>
             ? json['account'] as Map<String, dynamic>
             : const <String, dynamic>{},
@@ -104,6 +117,17 @@ class ParentChild {
 
   num get balance => _n(account['balance']) ?? 0;
   bool get isPaid => balance <= 0;
+
+  /// Enseignant anglophone présent (école bilingue + affectation EN).
+  bool get hasEnglishTeacher => teacherEn['name'] != null &&
+      '${teacherEn['name']}'.trim().isNotEmpty;
+
+  /// Arriérés RÉELS (Σ fee_arrears ouverts — miroir module Paiement).
+  num get actualArrears =>
+      _n(account['actualArrears']) ?? _n(account['arrearsAmount']) ?? 0;
+
+  /// Total des réductions appliquées (Σ fee_overrides).
+  num get reductionTotal => _n(account['reductionTotal']) ?? 0;
 }
 
 /// Entrée d'emploi du temps — miroir `TimetableEntry` du web.
@@ -365,6 +389,30 @@ class ParentRepository {
       },
     );
     return _asMapList(_payload(res));
+  }
+
+  /// ⭐ 2026-12-14 — Documents pédagogiques PAR PISTE (écoles bilingues) :
+  /// Scheme of Work (documentType=SCHEME_OF_WORK) / Weekly Record
+  /// (WEEKLY_RECORD) / planification mensuelle FR (PLAN) de la classe de
+  /// l'enfant — mêmes données que l'espace pédagogique enseignant.
+  /// Réponse : {available, classLevel, documentType, plans:[{subject,
+  /// teacherName, track, month, status, cells:[…]}]}.
+  Future<Map<String, dynamic>> monthlyPlans(
+    String classId,
+    String academicYearId, {
+    String? documentType,
+    String? month,
+  }) async {
+    final Map<String, dynamic> res = await _getMap(
+      '/parent/monthly-plans/$classId',
+      query: <String, dynamic>{
+        'academicYearId': academicYearId,
+        if (documentType != null && documentType.isNotEmpty)
+          'documentType': documentType,
+        if (month != null && month.isNotEmpty) 'month': month,
+      },
+    );
+    return res;
   }
 
   // ── Résultats ──

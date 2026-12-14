@@ -208,6 +208,11 @@ class _ParentChildrenScreenState extends ConsumerState<ParentChildrenScreen> {
     final Map<String, dynamic> teacher = _detail['teacher'] is Map<String, dynamic>
         ? _detail['teacher'] as Map<String, dynamic>
         : const <String, dynamic>{};
+    // ⭐ 2026-12-14 — écoles bilingues : titulaire piste anglophone.
+    final Map<String, dynamic> teacherEn =
+        _detail['teacherEn'] is Map<String, dynamic>
+            ? _detail['teacherEn'] as Map<String, dynamic>
+            : const <String, dynamic>{};
     final num balance = _num(account['balance']);
 
     return FadeSlideIn(
@@ -404,6 +409,62 @@ class _ParentChildrenScreenState extends ConsumerState<ParentChildrenScreen> {
                         if ((teacher['phone'] ?? '').toString().isNotEmpty)
                           Text(
                             (teacher['phone'] ?? '').toString(),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: HelmPalette.graphite500.withValues(alpha: 0.95),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          // ── ⭐ 2026-12-14 — Enseignant de la piste anglophone (écoles
+          //    bilingues) : nom + email + téléphone, comme le titulaire FR.
+          if (teacherEn.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 14),
+            _sectionTitle('Enseignant — Piste anglophone', Icons.translate),
+            HelmCard(
+              child: Row(
+                children: <Widget>[
+                  Container(
+                    width: 40,
+                    height: 40,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: HelmPalette.navySite.withValues(alpha: 0.08),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.translate,
+                        size: 18, color: HelmPalette.navySite),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          (teacherEn['name'] ?? '').toString(),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: HelmPalette.navy900,
+                          ),
+                        ),
+                        if ((teacherEn['email'] ?? '').toString().isNotEmpty)
+                          Text(
+                            (teacherEn['email'] ?? '').toString(),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: HelmPalette.graphite500.withValues(alpha: 0.95),
+                            ),
+                          ),
+                        if ((teacherEn['phone'] ?? '').toString().isNotEmpty)
+                          Text(
+                            (teacherEn['phone'] ?? '').toString(),
                             style: TextStyle(
                               fontSize: 11,
                               color: HelmPalette.graphite500.withValues(alpha: 0.95),

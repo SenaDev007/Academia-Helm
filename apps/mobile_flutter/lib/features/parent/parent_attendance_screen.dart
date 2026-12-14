@@ -51,6 +51,10 @@ class _ParentAttendanceScreenState
   String _error = '';
   List<Map<String, dynamic>> _records = const <Map<String, dynamic>>[];
 
+  // ⭐ 2026-12-14 — piste (écoles bilingues) : 'all' | 'FR' | 'EN'.
+  String _trackFilter = 'all';
+  bool _bilingual = false;
+
   // Collapsibles — trimestres (int) et mois (monthKey) ouverts.
   final Set<int> _openTrimesters = <int>{};
   final Set<String> _openMonths = <String>{};
@@ -73,6 +77,8 @@ class _ParentAttendanceScreenState
       return;
     }
     final String studentId = (children[idx]['id'] ?? '').toString();
+    // ⭐ 2026-12-14 — mode bilingue (payload /parent/children).
+    _bilingual = children[idx]['bilingualEnabled'] == true;
     setState(() {
       _loading = true;
       _error = '';
@@ -128,7 +134,22 @@ class _ParentAttendanceScreenState
   List<_AttendanceTrimesterGroup> get _groups {
     final Map<int, Map<String, List<Map<String, dynamic>>>> trimesterMap =
         <int, Map<String, List<Map<String, dynamic>>>>{};
-    for (final Map<String, dynamic> r in _records) {
+    // ⭐ 2026-12-14 — écoles bilingues : filtre PAR PISTE via l'enseignant
+    //    enregistreur (assignedLanguages : EN seul → EN, sinon FR).
+    final List<Map<String, dynamic>> records =
+        _bilingual && _trackFilter != 'all'
+            ? _records.where((Map<String, dynamic> r) {
+                final dynamic langs = r['recorderLanguages'];
+                final List<String> list = langs is List
+                    ? langs.whereType<String>().toList()
+                    : const <String>[];
+                final String track = list.contains('EN') && !list.contains('FR')
+                    ? 'EN'
+                    : 'FR';
+                return track == _trackFilter;
+              }).toList()
+            : _records;
+    for (final Map<String, dynamic> r in records) {
       final DateTime? d = DateTime.tryParse((r['date'] ?? '').toString());
       if (d == null) continue;
       final int trim = _trimesterOf(d);
@@ -275,6 +296,61 @@ class _ParentAttendanceScreenState
                 child: ChildSelectorChips(),
               ),
             if (children.length > 1) const SizedBox(height: 14),
+
+            // ⭐ 2026-12-14 — Filtre par piste (écoles bilingues) : les
+            //    journées sont rattachées à l'enseignant enregistreur.
+            if (_bilingual)
+              FadeSlideIn(
+                delay: const Duration(milliseconds: 60),
+                child: SizedBox(
+                  height: 34,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: <Widget>[
+                      for (final (String, String) p in <(String, String)>[
+                        ('all', 'Toutes pistes'),
+                        ('FR', 'Piste francophone'),
+                        ('EN', 'Piste anglophone'),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: InkWell(
+                            borderRadius:
+                                BorderRadius.circular(HelmRadius.chip),
+                            onTap: () => setState(() => _trackFilter = p.$1),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: _trackFilter == p.$1
+                                    ? HelmPalette.navySite
+                                    : Colors.white,
+                                borderRadius:
+                                    BorderRadius.circular(HelmRadius.chip),
+                                border: Border.all(
+                                  color: _trackFilter == p.$1
+                                      ? HelmPalette.navySite
+                                      : HelmPalette.borderLight,
+                                ),
+                              ),
+                              child: Text(
+                                p.$2,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: _trackFilter == p.$1
+                                      ? Colors.white
+                                      : HelmPalette.graphite700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            if (_bilingual) const SizedBox(height: 14),
 
             // ── Stats globales (tous les relevés de l'année — parité web) ──
             FadeSlideIn(

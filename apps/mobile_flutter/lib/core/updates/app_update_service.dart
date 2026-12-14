@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart';
+// Bannière de mise à jour : widgets Material (Material, FilledButton,
+// TextButton, Icons, Colors, LinearProgressIndicator…) — material.dart
+// ré-exporte la totalité de widgets.dart, aucun conflit.
+import 'package:flutter/material.dart';
 import 'package:in_app_update/in_app_update.dart';
 
 import 'windows_update_service.dart';

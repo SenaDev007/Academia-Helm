@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/helm_palette.dart';
 import 'pedagogy_models2.dart';
+import 'pedagogy_repository.dart';
 import 'pedagogy_repository2.dart';
 import 'pedagogy_shared.dart';
 
@@ -716,29 +717,37 @@ class _EnPlanDocViewState extends ConsumerState<_EnPlanDocView> {
                 ),
               ],
             ),
-          ),
-          const SizedBox(height: 12),
-          if (_subject == null)
-            const PedaEmptyState(
-              message: 'Select a subject to edit its content.',
-              icon: Icons.edit_note_outlined,
-            )
-          else
-            _isSow ? _sowGrid() : _weeklyGrid(),
-          const SizedBox(height: 12),
-          // Signatures (miroir web : bandeau signatures).
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: _signatureCard('Teacher\u2019s visa',
-                    _plan.teacherSignature, 'Pending'),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _signatureCard('Head Teacher\u2019s approval',
-                    _plan.directorSignature, 'Pending'),
-              ),
-            ],
+            // ⭐ Contenu du panneau unique : la grille (ou l'état vide) et
+            //    les signatures vivent DANS le PedaPanel (child requis),
+            //    parité avec le FR (pedagogy_space_planning.dart).
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const SizedBox(height: 12),
+                if (_subject == null)
+                  const PedaEmptyState(
+                    message: 'Select a subject to edit its content.',
+                    icon: Icons.edit_note_outlined,
+                  )
+                else
+                  _isSow ? _sowGrid() : _weeklyGrid(),
+                const SizedBox(height: 12),
+                // Signatures (miroir web : bandeau signatures).
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: _signatureCard('Teacher\u2019s visa',
+                          _plan.teacherSignature, 'Pending'),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _signatureCard('Head Teacher\u2019s approval',
+                          _plan.directorSignature, 'Pending'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -749,7 +758,7 @@ class _EnPlanDocViewState extends ConsumerState<_EnPlanDocView> {
   Widget _sowGrid() {
     return PedaPanel(
       title: '$_subject — weekly plan',
-      controls: Column(
+      child: Column(
         children: <Widget>[
           for (int week = 1; week <= 12; week++) ...<Widget>[
             Row(
@@ -857,7 +866,7 @@ class _EnPlanDocViewState extends ConsumerState<_EnPlanDocView> {
   Widget _weeklyGrid() {
     return PedaPanel(
       title: '$_subject — work done per week',
-      controls: Column(
+      child: Column(
         children: <Widget>[
           for (int week = 1; week <= 12; week++) ...<Widget>[
             Row(

@@ -2453,7 +2453,9 @@ class _TeacherBulletinsViewState extends ConsumerState<_TeacherBulletinsView> {
           academicYearId: yearId,
           userId: user.id,
           email: user.email,
-          matricule: user.matricule,
+          // ⭐ UserModel expose le matricule via teacherMatricule (double
+          //    casquette) — matching profil enseignant du signature service.
+          matricule: user.teacherMatricule,
         );
       }
       if (!mounted) return;

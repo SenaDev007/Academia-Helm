@@ -809,6 +809,9 @@ class _BlockDetailSheet extends ConsumerStatefulWidget {
 }
 
 class _BlockDetailSheetState extends ConsumerState<_BlockDetailSheet> {
+  // ⭐ piste anglophone — même getter que l'écran principal (libellés EN).
+  bool get _isEn => ref.watch(helmIsEnglishProvider);
+
   bool _loading = true;
   String? _error;
   PrepBlock? _block;

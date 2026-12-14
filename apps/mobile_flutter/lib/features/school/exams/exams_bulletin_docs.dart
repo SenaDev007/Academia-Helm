@@ -347,7 +347,7 @@ String? _sheetField(Map<String, Map<String, dynamic>> sheet, String key) {
 
 String _subjectNameFrom(BulletinDocsInput input, String subjectId) {
   for (final ClassSubject s in input.subjects) {
-    if (s.subjectId == subjectId) return s.name ?? 'Matière';
+    if (s.subjectId == subjectId) return s.subjectName;
   }
   for (final ExamEvaluation e in input.evals) {
     if (e.subjectId == subjectId && (e.subjectName ?? '').isNotEmpty) {
@@ -1427,6 +1427,19 @@ class PrimaireBulletinCard extends StatelessWidget {
       ]));
     }
     // Ligne « Total général » (fond navy, l.2844-2851) — 9 cellules.
+    // ⭐ Recalcul du total et de la moyenne ici : les variables locales de
+    //    build() ne sont pas visibles dans _buildTable (même logique).
+    num total = 0;
+    int scoredCount = 0;
+    for (final row in rows) {
+      if (row.row?['isAbsent'] == true) continue;
+      final num? v = bNumericScore(row.row);
+      if (v != null) {
+        total += v;
+        scoredCount++;
+      }
+    }
+    final num moyenne = scoredCount > 0 ? total / scoredCount : -1;
     trs.add(TableRow(
       decoration: const BoxDecoration(color: Color(0xFF0A2A5E)),
       children: <Widget>[
@@ -2485,16 +2498,20 @@ class AnglophoneReportCard extends StatelessWidget {
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.only(bottom: 2),
-                  decoration: const BoxDecoration(
-                      border: Border(
-                          bottom: BorderSide(
-                              color: Color(0xFF94A3B8),
-                              style: BorderStyle.dashed))),
-                  child: Text(value,
-                      style: const TextStyle(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.black)),
+                  // ⭐ Flutter n'a pas BorderStyle.dashed (réservé au paquet
+                  //    pdf) — soulignement pointillé via CustomPainter.
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(value,
+                          style: const TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.black)),
+                      const SizedBox(height: 2),
+                      const _DashedLine(),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -2755,4 +2772,49 @@ class AnglophoneReportCard extends StatelessWidget {
       ],
     );
   }
+}
+
+/// ⭐ Ligne pointillée horizontale — Flutter n'offre pas BorderStyle.dashed
+/// pour les BorderSide (c'est une constante du paquet pdf). Utilisée pour les
+/// soulignements de formulaire des documents primaires.
+class _DashedLine extends StatelessWidget {
+  const _DashedLine({this.color = const Color(0xFF94A3B8), this.height = 1});
+
+  final Color color;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: height,
+      width: double.infinity,
+      child: CustomPaint(painter: _DashedLinePainter(color)),
+    );
+  }
+}
+
+class _DashedLinePainter extends CustomPainter {
+  const _DashedLinePainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const double dashWidth = 3;
+    const double gapWidth = 2;
+    final Paint p = Paint()
+      ..color = color
+      ..strokeWidth = size.height;
+    final double y = size.height / 2;
+    double x = 0;
+    while (x < size.width) {
+      final double end = (x + dashWidth).clamp(0.0, size.width);
+      canvas.drawLine(Offset(x, y), Offset(end, y), p);
+      x += dashWidth + gapWidth;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedLinePainter oldDelegate) =>
+      oldDelegate.color != color;
 }

@@ -142,9 +142,10 @@ class _PedagogyAnnualPlanningTabState
         _selectedClass = selected.isEmpty ? null : selected;
         _loading = false;
       });
-    } catch (Object e) {
+    } catch (e) {
       // ⭐ 2026-12-14 — plus d'erreur avalée : la direction SAIT pourquoi la
       //    planification ne s'affiche pas et peut réessayer (parité web).
+      //    (Dart : catch est implicitement Object — on n'annote pas le type.)
       if (mounted) {
         setState(() {
           _error =

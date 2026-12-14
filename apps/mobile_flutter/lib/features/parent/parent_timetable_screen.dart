@@ -174,7 +174,14 @@ class _ParentTimetableScreenState extends ConsumerState<ParentTimetableScreen> {
     } else {
       return null;
     }
-    return list.map(int.tryParse).whereType<int>().toList();
+    // ⭐ Lambda explicite : le tear-off int.tryParse (signature
+    //    int? Function(String, {int? radix})) n'est pas assignable à
+    //    dynamic Function(dynamic) exigé par Iterable.map — et '$e'
+    //    tolère les éléments non-String (ints) dans le JSON brut.
+    return list
+        .map((dynamic e) => int.tryParse('$e'))
+        .whereType<int>()
+        .toList();
   }
 
   List<({String start, String end, String type})>? _parseBlocks(dynamic raw) {

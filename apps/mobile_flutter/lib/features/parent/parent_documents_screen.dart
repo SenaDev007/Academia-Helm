@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:typed_data';
 
 import '../../core/api/api_client.dart';
+// ⭐ apiClientProvider est défini dans auth_controller.dart (Provider<ApiClient>).
+import '../../core/auth/auth_controller.dart';
 import '../../core/export/export_service.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';

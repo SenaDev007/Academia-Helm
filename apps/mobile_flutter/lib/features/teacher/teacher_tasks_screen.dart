@@ -1665,8 +1665,10 @@ class _TaskFormSheetState extends ConsumerState<_TaskFormSheet> {
       TextEditingController(text: widget.existing?.observations ?? '');
 
   late String _taskType = widget.presetTaskType;
-  String? _classId = widget.existing?.classId;
-  String? _subjectId = widget.existing?.subjectId;
+  // ⭐ Initialisés dans initState — les initialisateurs de champs d'instance
+  //    ne peuvent pas accéder à `widget` (membre d'instance).
+  String? _classId;
+  String? _subjectId;
   DateTime? _dueDate;
   DateTime? _presentationDate;
 
@@ -1690,12 +1692,21 @@ class _TaskFormSheetState extends ConsumerState<_TaskFormSheet> {
   @override
   void initState() {
     super.initState();
-    _dueDate = widget.existing?.dueDate != null
-        ? _dateOnly(DateTime.tryParse(widget.existing!.dueDate!))
-        : DateTime.now();
-    _presentationDate = widget.existing?.presentationDate != null
-        ? _dateOnly(DateTime.tryParse(widget.existing!.presentationDate!))
+    // ⭐ Initialisation des champs dépendant de `widget` (cf. déclaration).
+    _classId = widget.existing?.classId;
+    _subjectId = widget.existing?.subjectId;
+    // DateTime.tryParse renvoie DateTime? — fallback DateTime.now() pour la
+    // date d'échéance (jamais nulle), null conservé pour la présentation.
+    final DateTime? parsedDue = widget.existing?.dueDate != null
+        ? DateTime.tryParse(widget.existing!.dueDate!)
         : null;
+    _dueDate = _dateOnly(parsedDue ?? DateTime.now());
+    final DateTime? parsedPresentation =
+        widget.existing?.presentationDate != null
+            ? DateTime.tryParse(widget.existing!.presentationDate!)
+            : null;
+    _presentationDate =
+        parsedPresentation == null ? null : _dateOnly(parsedPresentation);
     _init();
   }
 
@@ -1741,12 +1752,18 @@ class _TaskFormSheetState extends ConsumerState<_TaskFormSheet> {
         break;
       }
     }
-    if (selected != null && selected.subjects.isNotEmpty) {
+    final TeacherClass? selectedClass =
+        (selected != null && selected.subjects.isNotEmpty) ? selected : null;
+    if (selectedClass != null) {
+      // Mappage hors du setState : enregistrements 3 champs (id, name,
+      // language?) vers les 2 champs attendus par _subjects.
+      final List<({String id, String name})> mapped = selectedClass.subjects
+          .map((({String id, String name, String? language}) s) =>
+              (id: s.id, name: s.name))
+          .toList();
       if (!mounted) return;
       setState(() {
-        _subjects = selected.subjects
-            .map((({String id, String name}) s) => (id: s.id, name: s.name))
-            .toList();
+        _subjects = mapped;
       });
       return;
     }
@@ -2291,7 +2308,7 @@ class _NotebooksTabState extends ConsumerState<_NotebooksTab> {
           padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
             children: <Widget>[
-              Icon(Icons.notebook_outlined, size: 16, color: HelmPalette.navy700),
+              Icon(Icons.menu_book_outlined, size: 16, color: HelmPalette.navy700),
               SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -2370,7 +2387,7 @@ class _NotebooksTabState extends ConsumerState<_NotebooksTab> {
             padding: EdgeInsets.all(28),
             child: Column(
               children: <Widget>[
-                Icon(Icons.notebook_outlined, size: 38, color: HelmPalette.borderInput),
+                Icon(Icons.menu_book_outlined, size: 38, color: HelmPalette.borderInput),
                 SizedBox(height: 10),
                 Text(
                   'Aucune leçon pour cette classe',
@@ -2611,7 +2628,9 @@ class _NotebookCheckSheetState extends ConsumerState<_NotebookCheckSheet> {
         final Map<String, String?> d = _drafts[r.id]!;
         final String? status =
             _notebookStatusFrom(d['cahier'], d['lecon']);
-        final String? observation =
+        // Non-nullable : le RHS (d['observation'] ?? '').trim() n'est jamais
+        // nul — déclaré String, la null-check promotion reste possible.
+        final String observation =
             (d['observation'] ?? '').trim();
         final bool changed = (status != null && status != r.status) ||
             (observation.isNotEmpty && observation != (r.observation ?? ''));

@@ -207,8 +207,19 @@ export class ParentPortalController {
     const guardianId = await this.resolveGuardianId(tenantId, userId);
 
     // Récupérer les élèves liés à ce guardian
+    // ⭐ FIX 2026-12-14 — gender normalisé en sortie ('M'/'F'/'MASCULIN'/… →
+    //    'MALE'/'FEMALE') : le web (child.gender === 'MALE' ? 'Garçon' : 'Fille')
+    //    et le mobile affichent ainsi TOUJOURS le bon genre.
     const children: any = await this.prisma.$queryRawUnsafe(
-      `SELECT s."id", s."firstName", s."lastName", s."gender", s."matricule",
+      `SELECT s."id", s."firstName", s."lastName",
+              CASE
+                WHEN UPPER(REPLACE(REPLACE(s."gender", 'É', 'E'), 'Ç', 'C'))
+                     IN ('MALE','M','MASCULIN','HOMME','GARCON','GARÇON') THEN 'MALE'
+                WHEN UPPER(REPLACE(REPLACE(s."gender", 'É', 'E'), 'Ç', 'C'))
+                     IN ('FEMALE','F','FEMININ','FÉMININ','FEMME','FILLE') THEN 'FEMALE'
+                ELSE s."gender"
+              END as "gender",
+              s."matricule",
               s."dateOfBirth", s."photoUrl",
               se."classId", c."name" as "className",
               se."academicClassId", ac."name" as "academicClassName",
@@ -288,8 +299,17 @@ export class ParentPortalController {
     await this.assertStudentBelongsToGuardian(tenantId, user?.id, studentId);
 
     // Infos élève
+    // ⭐ FIX 2026-12-14 — gender normalisé en sortie (même CASE que la liste).
     const students: any = await this.prisma.$queryRawUnsafe(
-      `SELECT s."id", s."firstName", s."lastName", s."gender", s."matricule",
+      `SELECT s."id", s."firstName", s."lastName",
+              CASE
+                WHEN UPPER(REPLACE(REPLACE(s."gender", 'É', 'E'), 'Ç', 'C'))
+                     IN ('MALE','M','MASCULIN','HOMME','GARCON','GARÇON') THEN 'MALE'
+                WHEN UPPER(REPLACE(REPLACE(s."gender", 'É', 'E'), 'Ç', 'C'))
+                     IN ('FEMALE','F','FEMININ','FÉMININ','FEMME','FILLE') THEN 'FEMALE'
+                ELSE s."gender"
+              END as "gender",
+              s."matricule",
               s."dateOfBirth", s."photoUrl", s."placeOfBirth",
               se."classId", c."name" as "className",
               sl."name" as "levelName", sl."code" as "levelCode",
@@ -309,16 +329,27 @@ export class ParentPortalController {
     const student = students[0];
 
     // Effectifs de la classe
+    // ⭐ FIX 2026-12-14 — « zéro fille, zéro garçon » : les élèves inscrits via
+    //    le formulaire d'admission web portent gender='M'/'F' (AdmissionForm.tsx),
+    //    d'autres flux écrivent 'MALE'/'FEMALE' (enum backend) ou les libellés
+    //    FR ('MASCULIN'/'FEMININ', 'HOMME'/'FEMME', 'GARÇON'/'FILLE').
+    //    Le comptage historique ne reconnaissait que MALE/FEMALE → 0 partout.
+    //    On compte désormais TOUTES les variantes (insensible à la casse/accents).
+    //    ⚠️ Ajout du statut 'CONFIRMED' (aligné sur getChildren — il manquait).
     let classStats: any = null;
     if (student.classId) {
       const stats: any = await this.prisma.$queryRawUnsafe(
         `SELECT COUNT(*)::int as "total",
-           COUNT(CASE WHEN s."gender" = 'MALE' THEN 1 END)::int as "boys",
-           COUNT(CASE WHEN s."gender" = 'FEMALE' THEN 1 END)::int as "girls"
+           COUNT(CASE WHEN UPPER(REPLACE(REPLACE(s."gender", 'É', 'E'), 'Ç', 'C'))
+                      IN ('MALE','M','MASCULIN','HOMME','GARCON','GARÇON')
+                      THEN 1 END)::int as "boys",
+           COUNT(CASE WHEN UPPER(REPLACE(REPLACE(s."gender", 'É', 'E'), 'Ç', 'C'))
+                      IN ('FEMALE','F','FEMININ','FÉMININ','FEMME','FILLE')
+                      THEN 1 END)::int as "girls"
          FROM "student_enrollments" se
          INNER JOIN "students" s ON s."id" = se."studentId"
          WHERE se."classId" = $1 AND se."academicYearId" = $2
-         AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED')`,
+         AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED')`,
         student.classId, academicYearId,
       ).catch(() => []);
       classStats = stats?.[0] || null;
@@ -650,8 +681,16 @@ export class ParentPortalController {
   }
 
   /**
-   * GET /parent/attendance/:studentId?month=YYYY-MM
-   * Assiduité d'un enfant par mois.
+   * GET /parent/attendance/:studentId?month=YYYY-MM|YYYY-MM-DD&academicYearId=Y
+   * Assiduité d'un enfant par mois — OU par année scolaire complète.
+   *
+   * ⭐ FIX 2026-12-14 — « erreur du serveur » côté mobile :
+   *   1. Le cast `$3::date` échouait sur 'YYYY-MM' selon la locale/datestyle du
+   *      serveur → 500 systématique dès que `month=` était fourni (le web ne
+   *      l'envoie jamais). Le mois est désormais normalisé en 'YYYY-MM-01'
+   *      côté serveur AVANT tout cast.
+   *   2. Nouveau mode `academicYearId=` → renvoie TOUTE l'année scolaire
+   *      (vue trimestres/mois du web — page attendance auto-générée).
    */
   @Get('attendance/:studentId')
   async getAttendance(
@@ -659,6 +698,7 @@ export class ParentPortalController {
     @CurrentUser() user: any,
     @Param('studentId') studentId: string,
     @Query('month') monthStr?: string,
+    @Query('academicYearId') academicYearId?: string,
   ) {
     await this.assertStudentBelongsToGuardian(tenantId, user?.id, studentId);
 
@@ -667,13 +707,30 @@ export class ParentPortalController {
                  WHERE "studentId" = $1 AND "tenantId" = $2`;
     const params: any[] = [studentId, tenantId];
 
-    if (monthStr) {
-      query += ` AND date_trunc('month', "date") = date_trunc('month', $3::date)`;
-      params.push(monthStr);
+    // Mode 1 — année scolaire complète (vue trimestres du web + mobile).
+    if (academicYearId && academicYearId.trim()) {
+      params.push(academicYearId.trim());
+      const n = params.length;
+      query += ` AND "academicYearId" = $${n}`;
+      query += ` ORDER BY "date" DESC LIMIT 500`;
+    } else if (monthStr && monthStr.trim()) {
+      // ⭐ Normalisation défensive : 'YYYY-MM' → 'YYYY-MM-01', 'YYYYMM' →
+      //    'YYYY-MM-01' — le cast ::date ne peut plus échouer.
+      let month = monthStr.trim();
+      const m = /^(\d{4})-(\d{2})$/.exec(month);
+      if (m) {
+        month = `${m[1]}-${m[2]}-01`;
+      } else if (/^\d{6}$/.test(month)) {
+        month = `${month.substring(0, 4)}-${month.substring(4, 6)}-01`;
+      }
+      params.push(month);
+      const n = params.length;
+      query += ` AND date_trunc('month', "date") = date_trunc('month', $${n}::date)`;
+      query += ` ORDER BY "date" DESC LIMIT 200`;
     } else {
       query += ` AND "date" >= date_trunc('month', CURRENT_DATE)`;
+      query += ` ORDER BY "date" DESC LIMIT 100`;
     }
-    query += ` ORDER BY "date" DESC LIMIT 100`;
 
     return this.prisma.$queryRawUnsafe(query, ...params);
   }

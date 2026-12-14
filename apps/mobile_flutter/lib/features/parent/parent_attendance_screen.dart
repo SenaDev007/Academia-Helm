@@ -9,10 +9,17 @@ import 'parent_repository.dart';
 import 'parent_state.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Module 6 « Présences » — miroir du web /app/parent/attendance :
-//   GET /parent/attendance/:studentId[?month=YYYY-MM]
-// KPIs du mois (absences / retards / présences) + liste chronologique avec
-// badges de statut. Navigation mensuelle réelle (paramètre month du backend).
+// Module 6 « Présences » — PARITÉ WEB COMPLÈTE (/app/parent/attendance) :
+//   GET /parent/attendance/:studentId?academicYearId=  (TOUTE l'année)
+// Collapses hiérarchisés auto-générés depuis les données réelles :
+//   ▼ Trimestre 1 → ▼ Mois → lignes (date · statut · détail)
+// Aucun sélecteur de mois — tout est dépliable/repliable (comme le web).
+// Stats globales calculées via attendanceDisplay (demi-journées incluses).
+//
+// ⭐ FIX 2026-12-14 — « erreur du serveur » : le module appelait
+//   ?month=YYYY-MM et le cast SQL du backend renvoyait 500. Le module passe
+//   désormais par le mode année complète (parité web) ; le mode mois
+//   normalisé côté serveur reste disponible.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class ParentAttendanceScreen extends ConsumerStatefulWidget {
@@ -23,21 +30,41 @@ class ParentAttendanceScreen extends ConsumerStatefulWidget {
       _ParentAttendanceScreenState();
 }
 
-class _ParentAttendanceScreenState extends ConsumerState<ParentAttendanceScreen> {
+class _AttendanceMonthGroup {
+  final String monthKey; // « 2026-09 »
+  final String monthLabel; // « Septembre 2026 »
+  final List<Map<String, dynamic>> records;
+
+  const _AttendanceMonthGroup(this.monthKey, this.monthLabel, this.records);
+}
+
+class _AttendanceTrimesterGroup {
+  final int trimesterNumber;
+  final List<_AttendanceMonthGroup> months;
+
+  const _AttendanceTrimesterGroup(this.trimesterNumber, this.months);
+}
+
+class _ParentAttendanceScreenState
+    extends ConsumerState<ParentAttendanceScreen> {
   bool _loading = true;
   String _error = '';
   List<Map<String, dynamic>> _records = const <Map<String, dynamic>>[];
-  late DateTime _month;
+
+  // Collapsibles — trimestres (int) et mois (monthKey) ouverts.
+  final Set<int> _openTrimesters = <int>{};
+  final Set<String> _openMonths = <String>{};
+  bool _autoExpanded = false;
 
   @override
   void initState() {
     super.initState();
-    _month = DateTime.now();
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
   Future<void> _load() async {
     final List<Map<String, dynamic>> children = ref.read(childrenProvider);
+    final String? yearId = ref.read(parentAcademicYearIdProvider);
     final int idx =
         clampIdx(ref.read(selectedChildIndexProvider) ?? 0, children.length - 1);
     if (children.isEmpty) {
@@ -51,14 +78,19 @@ class _ParentAttendanceScreenState extends ConsumerState<ParentAttendanceScreen>
       _error = '';
     });
     try {
-      final String monthParam =
-          '${_month.year.toString().padLeft(4, '0')}-${_month.month.toString().padLeft(2, '0')}';
       final List<Map<String, dynamic>> records = await ParentRepository(
         ref.read(apiClientProvider).dio,
-      ).attendance(studentId, month: monthParam);
+      ).attendance(
+        studentId,
+        // ⭐ Parité web — année complète (l'API renvoie tous les relevés de
+        //    l'année ; le tri/groupage trimestres-mois est fait côté client
+        //    comme dans attendance/page.tsx). Repli : mois courant.
+        academicYearId: yearId,
+      );
       if (!mounted) return;
       setState(() {
         _records = records;
+        _autoExpanded = false;
         _loading = false;
       });
     } on ApiException catch (e) {
@@ -76,11 +108,84 @@ class _ParentAttendanceScreenState extends ConsumerState<ParentAttendanceScreen>
     }
   }
 
-  void _shiftMonth(int delta) {
-    setState(() {
-      _month = DateTime(_month.year, _month.month + delta, 1);
-    });
-    _load();
+  // ─── Groupage trimestres → mois (miroir trimesterGroups du web) ───────────
+
+  /// T1 : sept–déc · T2 : janv–mars · T3 : avril–juin (juil–août → T1),
+  /// exactement comme getTrimesterNumber du web.
+  int _trimesterOf(DateTime d) {
+    final int m = d.month;
+    if (m >= 9) return 1; // Sep–Dec → T1
+    if (m <= 3) return 2; // Jan–Mar → T2
+    if (m >= 4 && m <= 6) return 3; // Apr–Jun → T3
+    return 1; // Jul–Aug → T1 (préparation année suivante)
+  }
+
+  static const List<String> _kMonths = <String>[
+    'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
+    'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre',
+  ];
+
+  List<_AttendanceTrimesterGroup> get _groups {
+    final Map<int, Map<String, List<Map<String, dynamic>>>> trimesterMap =
+        <int, Map<String, List<Map<String, dynamic>>>>{};
+    for (final Map<String, dynamic> r in _records) {
+      final DateTime? d = DateTime.tryParse((r['date'] ?? '').toString());
+      if (d == null) continue;
+      final int trim = _trimesterOf(d);
+      final String monthKey =
+          '${d.year}-${d.month.toString().padLeft(2, '0')}';
+      trimesterMap
+          .putIfAbsent(trim, () => <String, List<Map<String, dynamic>>>{})
+          .putIfAbsent(monthKey, () => <Map<String, dynamic>>[])
+          .add(r);
+    }
+    final List<_AttendanceTrimesterGroup> out = <_AttendanceTrimesterGroup>[];
+    final List<int> trims = trimesterMap.keys.toList()..sort();
+    for (final int trim in trims) {
+      final Map<String, List<Map<String, dynamic>>> monthMap =
+          trimesterMap[trim]!;
+      final List<_AttendanceMonthGroup> months =
+          <_AttendanceMonthGroup>[];
+      final List<String> keys = monthMap.keys.toList()..sort();
+      for (final String key in keys) {
+        final List<Map<String, dynamic>> recs = monthMap[key]!..sort(
+            (Map<String, dynamic> a, Map<String, dynamic> b) =>
+                (DateTime.tryParse((b['date'] ?? '').toString()) ??
+                        DateTime(2000))
+                    .compareTo(DateTime.tryParse((a['date'] ?? '').toString()) ??
+                        DateTime(2000)));
+        final List<String> p = key.split('-');
+        final int mi = (int.tryParse(p[1]) ?? 1) - 1;
+        months.add(_AttendanceMonthGroup(
+          key,
+          '${_kMonths[clampIdx(mi, 11)]} ${p[0]}',
+          recs,
+        ));
+      }
+      out.add(_AttendanceTrimesterGroup(trim, months));
+    }
+    return out;
+  }
+
+  // Comptes globaux (tous les relevés — identique au web).
+  int _present = 0;
+  int _absent = 0;
+  int _late = 0;
+
+  void _computeStats() {
+    _present = 0;
+    _absent = 0;
+    _late = 0;
+    for (final Map<String, dynamic> r in _records) {
+      final String label = attendanceDisplay(r).label;
+      if (label == 'Présent') {
+        _present++;
+      } else if (label == 'Absent') {
+        _absent++;
+      } else if (label == 'Demi-journée' || label == 'En retard') {
+        _late++;
+      }
+    }
   }
 
   @override
@@ -96,21 +201,17 @@ class _ParentAttendanceScreenState extends ConsumerState<ParentAttendanceScreen>
     final Map<String, dynamic> child =
         children.isNotEmpty ? children[idx] : const <String, dynamic>{};
 
-    int present = 0;
-    int absent = 0;
-    int late = 0;
-    // ⭐ déc. 2026 (parité web EXACTE — stats reduce de la page parent) :
-    //    le décompte passe par getAttendanceDisplay — demi-journées
-    //    (ABSENT_HALF / notes matin-après-midi) comptées dans « retards »,
-    //    jamais perdues (avant : case manquant → KPIs faux).
-    for (final Map<String, dynamic> r in _records) {
-      final String label = attendanceDisplay(r).label;
-      if (label == 'Présent') {
-        present++;
-      } else if (label == 'Absent') {
-        absent++;
-      } else if (label == 'Demi-journée' || label == 'En retard') {
-        late++;
+    final List<_AttendanceTrimesterGroup> groups = _groups;
+    _computeStats();
+
+    // Auto-expand : 1er trimestre + son 1er mois (une seule fois).
+    if (!_autoExpanded && groups.isNotEmpty) {
+      _autoExpanded = true;
+      _openTrimesters.clear();
+      _openMonths.clear();
+      _openTrimesters.add(groups.first.trimesterNumber);
+      if (groups.first.months.isNotEmpty) {
+        _openMonths.add(groups.first.months.first.monthKey);
       }
     }
 
@@ -125,11 +226,11 @@ class _ParentAttendanceScreenState extends ConsumerState<ParentAttendanceScreen>
                   width: 38,
                   height: 38,
                   decoration: BoxDecoration(
-                    color: HelmPalette.emeraldDeep.withValues(alpha: 0.10),
+                    color: HelmPalette.amber.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(HelmRadius.field),
                   ),
                   child: const Icon(Icons.event_available,
-                      size: 20, color: HelmPalette.emeraldDeep),
+                      size: 20, color: HelmPalette.amber),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -175,50 +276,39 @@ class _ParentAttendanceScreenState extends ConsumerState<ParentAttendanceScreen>
               ),
             if (children.length > 1) const SizedBox(height: 14),
 
-            // ── Navigation mois ──
+            // ── Stats globales (tous les relevés de l'année — parité web) ──
             FadeSlideIn(
               delay: const Duration(milliseconds: 80),
-              child: HelmCard(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: Row(
-                  children: <Widget>[
-                    IconButton(
-                      onPressed: () => _shiftMonth(-1),
-                      icon: const Icon(Icons.chevron_left, size: 20),
-                      color: HelmPalette.graphite700,
-                      tooltip: 'Mois précédent',
-                    ),
-                    Expanded(
-                      child: Text(
-                        '${_monthLabel(_month.month)} ${_month.year}',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                          color: HelmPalette.navy900,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: () => _shiftMonth(1),
-                      icon: const Icon(Icons.chevron_right, size: 20),
-                      color: HelmPalette.graphite700,
-                      tooltip: 'Mois suivant',
-                    ),
-                  ],
-                ),
+              child: LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints c) {
+                  final int cols = c.maxWidth >= 600 ? 4 : 2;
+                  final double w = (c.maxWidth - (cols - 1) * 10) / cols;
+                  return Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: <Widget>[
+                      _kpi(w, 'Jours enregistrés', '${_records.length}',
+                          HelmPalette.navy900, Icons.calendar_month),
+                      _kpi(w, 'Présents', '$_present',
+                          HelmPalette.emeraldDeep, Icons.check_circle_outline),
+                      _kpi(w, 'Absents', '$_absent',
+                          HelmPalette.crimson600, Icons.event_busy),
+                      _kpi(w, 'Demi-journées / Retards', '$_late',
+                          HelmPalette.amber, Icons.schedule),
+                    ],
+                  );
+                },
               ),
             ),
-            const SizedBox(height: 12),
-            _body(present, absent, late),
+            const SizedBox(height: 16),
+            _body(groups),
           ],
         ],
       ),
     );
   }
 
-  Widget _body(int present, int absent, int late) {
+  Widget _body(List<_AttendanceTrimesterGroup> groups) {
     if (_loading) {
       return HelmCard(
         child: Column(
@@ -236,130 +326,268 @@ class _ParentAttendanceScreenState extends ConsumerState<ParentAttendanceScreen>
     if (_error.isNotEmpty) {
       return ErrorPanel(message: _error, onRetry: _load);
     }
+    if (groups.isEmpty) {
+      return const ParentEmptyState(
+        icon: Icons.event_available,
+        title: "Aucune donnée d'assiduité enregistrée pour le moment.",
+        message:
+            "Les présences saisies par la surveillance apparaîtront ici, "
+            "groupées par trimestre et par mois.",
+      );
+    }
 
-    return FadeSlideIn(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          // ── KPIs ──
-          LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints c) {
-              final int cols = c.maxWidth >= 600 ? 4 : 2;
-              final double w = (c.maxWidth - (cols - 1) * 10) / cols;
-              return Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: <Widget>[
-                  _kpi(w, 'Présences', '$present', HelmPalette.emeraldDeep,
-                      Icons.check_circle_outline),
-                  _kpi(w, 'Absences', '$absent', HelmPalette.crimson600,
-                      Icons.event_busy),
-                  _kpi(w, 'Retards', '$late', HelmPalette.amber,
-                      Icons.schedule),
-                  _kpi(w, 'Relevés', '${_records.length}', HelmPalette.navySite,
-                      Icons.calendar_month),
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 16),
-
-          // ── Liste chronologique ──
-          Text(
-            'Historique du mois',
-            style: const TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.6,
-              color: HelmPalette.graphite700,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        for (int i = 0; i < groups.length; i++)
+          FadeSlideIn(
+            delay: Duration(milliseconds: clampIdx(i * 40, 240)),
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _trimesterCard(groups[i]),
             ),
           ),
-          const SizedBox(height: 10),
-          if (_records.isEmpty)
-            const ParentEmptyState(
-              icon: Icons.event_available,
-              title: 'Aucun relevé ce mois-ci',
-              message:
-                  "Les présences saisies par la surveillance apparaîtront ici.",
-            )
-          else
-            HelmCard(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Column(
+      ],
+    );
+  }
+
+  // ─── Carte trimestre (dépliable) ────────────────────────────────────────────
+
+  Widget _trimesterCard(_AttendanceTrimesterGroup trim) {
+    final bool open = _openTrimesters.contains(trim.trimesterNumber);
+    final int recordCount = trim.months
+        .fold<int>(0, (int s, _AttendanceMonthGroup m) => s + m.records.length);
+
+    return HelmCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: <Widget>[
+          InkWell(
+            borderRadius: BorderRadius.circular(HelmRadius.card),
+            onTap: () => setState(() {
+              if (open) {
+                _openTrimesters.remove(trim.trimesterNumber);
+              } else {
+                _openTrimesters.add(trim.trimesterNumber);
+              }
+            }),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
                 children: <Widget>[
-                  for (int i = 0; i < _records.length; i++) ...<Widget>[
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 9),
-                      child: Builder(builder: (BuildContext ctx) {
-                        // ⭐ déc. 2026 (parité web) — libellé/couleur/détail
-                        //    calculés comme le web (demi-journées incluses).
-                        final ({String label, Color color, String detail})
-                            disp = attendanceDisplay(_records[i]);
-                        return Row(
-                          children: <Widget>[
-                            Container(
-                              width: 36,
-                              height: 36,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: disp.color.withValues(alpha: 0.10),
-                                borderRadius:
-                                    BorderRadius.circular(HelmRadius.chip),
-                              ),
-                              child: Text(
-                                _dayNum(_records[i]['date']?.toString()),
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                  color: disp.color,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  Text(
-                                    fmtDateShort(
-                                        _records[i]['date']?.toString()),
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: HelmPalette.navy900,
-                                    ),
-                                  ),
-                                  if (disp.detail.isNotEmpty)
-                                    Text(
-                                      disp.detail,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: HelmPalette.graphite500
-                                            .withValues(alpha: 0.95),
-                                      ),
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            statusBadge(
-                              disp.label,
-                              disp.color,
-                              fontSize: 10.5,
-                            ),
-                          ],
-                        );
-                      }),
+                  AnimatedRotation(
+                    turns: open ? 0.25 : 0,
+                    duration: const Duration(milliseconds: 160),
+                    child: const Icon(Icons.chevron_right,
+                        size: 20, color: HelmPalette.graphite500),
+                  ),
+                  const SizedBox(width: 10),
+                  Container(
+                    width: 40,
+                    height: 40,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: HelmPalette.blue500.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(HelmRadius.chip),
                     ),
-                    if (i < _records.length - 1)
-                      const Divider(height: 1, indent: 12, endIndent: 12),
-                  ],
+                    child: Text(
+                      'T${trim.trimesterNumber}',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.navySite,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'Trimestre ${trim.trimesterNumber}',
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: HelmPalette.navy900,
+                          ),
+                        ),
+                        Text(
+                          '${trim.months.length} mois · $recordCount enregistrement(s)',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color:
+                                HelmPalette.graphite500.withValues(alpha: 0.95),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
+          ),
+          if (open) ...<Widget>[
+            const Divider(height: 1),
+            for (int j = 0; j < trim.months.length; j++)
+              _monthSection(trim.months[j]),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ─── Section mois (dépliable) ──────────────────────────────────────────────
+
+  Widget _monthSection(_AttendanceMonthGroup month) {
+    final bool open = _openMonths.contains(month.monthKey);
+    int mp = 0;
+    int ma = 0;
+    int ml = 0;
+    for (final Map<String, dynamic> r in month.records) {
+      final String label = attendanceDisplay(r).label;
+      if (label == 'Présent') {
+        mp++;
+      } else if (label == 'Absent') {
+        ma++;
+      } else if (label == 'Demi-journée' || label == 'En retard') {
+        ml++;
+      }
+    }
+
+    return Column(
+      children: <Widget>[
+        InkWell(
+          onTap: () => setState(() {
+            if (open) {
+              _openMonths.remove(month.monthKey);
+            } else {
+              _openMonths.add(month.monthKey);
+            }
+          }),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: <Widget>[
+                AnimatedRotation(
+                  turns: open ? 0.25 : 0,
+                  duration: const Duration(milliseconds: 160),
+                  child: Icon(Icons.chevron_right,
+                      size: 17, color: HelmPalette.graphite500.withValues(alpha: 0.8)),
+                ),
+                const SizedBox(width: 6),
+                Icon(Icons.calendar_today_outlined,
+                    size: 14, color: HelmPalette.graphite500.withValues(alpha: 0.7)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        month.monthLabel,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: HelmPalette.graphite700,
+                        ),
+                      ),
+                      Text(
+                        '${month.records.length} jour(s) · $mp présent(s) · '
+                        '$ma absent(s) · $ml demi-journée(s)',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color:
+                              HelmPalette.graphite500.withValues(alpha: 0.9),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (open) ...<Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+            child: Column(
+              children: <Widget>[
+                for (int k = 0; k < month.records.length; k++)
+                  _recordRow(month.records[k]),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  // ─── Ligne relevé (icône + date + statut + détail) ─────────────────────────
+
+  Widget _recordRow(Map<String, dynamic> r) {
+    final ({String label, Color color, String detail}) disp =
+        attendanceDisplay(r);
+    final DateTime? d = DateTime.tryParse((r['date'] ?? '').toString());
+    final String dateLabel = d == null
+        ? '—'
+        : fmtDateLong((r['date'] ?? '').toString());
+    final IconData icon = switch (disp.label) {
+      'Présent' => Icons.check_circle_outline,
+      'Absent' => Icons.cancel_outlined,
+      _ => Icons.schedule,
+    };
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: HelmPalette.cloud.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(HelmRadius.chip),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Container(
+            width: 32,
+            height: 32,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: disp.color.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(HelmRadius.chip),
+            ),
+            child: Icon(icon, size: 15, color: disp.color),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  dateLabel,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: HelmPalette.graphite900,
+                  ),
+                ),
+                if (disp.detail.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      disp.detail,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color:
+                            HelmPalette.graphite500.withValues(alpha: 0.95),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          statusBadge(disp.label, disp.color, fontSize: 10),
         ],
       ),
     );
@@ -394,7 +622,7 @@ class _ParentAttendanceScreenState extends ConsumerState<ParentAttendanceScreen>
                 Text(
                   label,
                   style: TextStyle(
-                    fontSize: 10.5,
+                    fontSize: 10,
                     color: HelmPalette.graphite500.withValues(alpha: 0.95),
                   ),
                 ),
@@ -404,19 +632,5 @@ class _ParentAttendanceScreenState extends ConsumerState<ParentAttendanceScreen>
         ],
       ),
     );
-  }
-
-  String _dayNum(String? iso) {
-    final DateTime? d = DateTime.tryParse(iso ?? '');
-    if (d == null) return '—';
-    return '${d.day}';
-  }
-
-  String _monthLabel(int m) {
-    const List<String> months = <String>[
-      'janvier', 'février', 'mars', 'avril', 'mai', 'juin',
-      'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre',
-    ];
-    return months[clampIdx(m - 1, 11)];
   }
 }

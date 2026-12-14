@@ -651,10 +651,23 @@ String _initials(Map<String, dynamic> d) {
 }
 
 String _genderLabel(dynamic g) {
-  switch ((g ?? '').toString()) {
+  // ⭐ déc. 2026 — variantes acceptées : l'API normalise désormais en
+  //    MALE/FEMALE, mais si une version serveur antérieure renvoie encore
+  //    'M'/'F'/'Masculin'/…, le libellé reste correct (parité web « Garçon »).
+  switch ((g ?? '').toString().trim().toUpperCase()) {
     case 'MALE':
+    case 'M':
+    case 'MASCULIN':
+    case 'HOMME':
+    case 'GARCON':
+    case 'GARÇON':
       return 'Garçon';
     case 'FEMALE':
+    case 'F':
+    case 'FEMININ':
+    case 'FÉMININ':
+    case 'FEMME':
+    case 'FILLE':
       return 'Fille';
     default:
       return '—';

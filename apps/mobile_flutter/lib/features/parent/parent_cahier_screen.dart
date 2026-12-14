@@ -11,13 +11,78 @@ import 'parent_repository.dart';
 import 'parent_state.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Module 5 « Cahier journal » — miroir du web /app/parent/cahier-journal :
+// Module 5 « Cahier journal » — PARITÉ WEB STRICTE
+// (/app/parent/cahier-journal, identique au cahier enseignant) :
 //   GET /parent/weeks/:classId?academicYearId=          (semaines dispo)
 //   GET /parent/cahier-journal/:classId?academicYearId=&weekStart=YYYY-MM-DD
-// Navigation semaines (précédent / suivant / chips des semaines existantes),
-// statut de validation, entrées par jour → matière (clés identiques au JSON
-// backend : « lundi », « mardi »…).
+// TABLEAU recto/verso — colonnes MATIÈRES GROUPÉES (Français, Mathématiques,
+// Éducation scientifique et technologique, Éducation sociale, Éducation
+// artistique + matières isolées), lignes LUN→VEN avec dates, contenu HTML
+// affiché en texte riche épuré. Statut de validation + titulaire.
+// ⭐ PAS d'observations du directeur (retirées pour le parent — comme le web).
 // ═══════════════════════════════════════════════════════════════════════════
+
+// ─── Groupes de matières — IDENTIQUES au CahierJournalTab enseignant ────────
+const List<({String groupName, List<String> subjects})> kSubjectGroups =
+    <({String groupName, List<String> subjects})>[
+  (
+    groupName: 'Français',
+    subjects: <String>[
+      'Dictée', 'Grammaire', 'Conjugaison', 'Lecture', 'Vocabulaire',
+      'Orthographe', 'Expression écrite', 'Graphisme', 'Écriture',
+      'Combinatoire', 'Communication orale', 'Exercices structuraux',
+      'Dictee', 'Exercices Structuraux', 'Communication Orale',
+      'Expression Ecrite',
+    ],
+  ),
+  (
+    groupName: 'Mathématiques',
+    subjects: <String>[
+      'Numération', 'Calcul', 'Géométrie', 'Mesure', 'Problèmes',
+      'Calcul mental', 'Mathématiques', 'Maths',
+    ],
+  ),
+  (
+    groupName: 'Éducation scientifique et technologique',
+    subjects: <String>[
+      'Sciences', 'Histoire', 'Géographie', 'EPS', 'Éducation physique',
+      'Éducation scientifique et technologique', 'Leçon de choses',
+      'Sciences et technologie', 'EST', "Sciences d'éveil",
+    ],
+  ),
+  (
+    groupName: 'Éducation sociale',
+    subjects: <String>[
+      'Morale', 'Civisme', 'Histoire', 'Géographie', 'Geographie',
+      'Education sociale', 'Éducation sociale',
+    ],
+  ),
+  (
+    groupName: 'Éducation artistique',
+    subjects: <String>[
+      'Chant', 'Poésie', 'Dessin', 'Compte', 'Couture', 'Atelier',
+      'Art dramatique', 'Éducation artistique plastique',
+      'Éducation artistique vivante', 'Education artistique plastique',
+      'Education artistique vivante', 'Poesie',
+    ],
+  ),
+];
+
+const List<({int id, String key, String label})> kCahierDays =
+    <({int id, String key, String label})>[
+  (id: 1, key: 'lundi', label: 'LUNDI'),
+  (id: 2, key: 'mardi', label: 'MARDI'),
+  (id: 3, key: 'mercredi', label: 'MERCREDI'),
+  (id: 4, key: 'jeudi', label: 'JEUDI'),
+  (id: 5, key: 'vendredi', label: 'VENDREDI'),
+];
+
+/// Une colonne du tableau (groupée ou individuelle) — miroir TableColumn web.
+class _CahierColumn {
+  final String key;
+  final List<String> subLabels;
+  const _CahierColumn(this.key, this.subLabels);
+}
 
 class ParentCahierScreen extends ConsumerStatefulWidget {
   const ParentCahierScreen({super.key});
@@ -104,6 +169,82 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
     } catch (_) {
       // Silencieux : la navigation par chips reste optionnelle.
     }
+  }
+
+  // ─── Construction des colonnes groupées (miroir buildGroupedColumns) ──────
+
+  Map<String, dynamic> get _entries {
+    final dynamic raw = _data['entries'];
+    if (raw is Map<String, dynamic>) return raw;
+    if (raw is String && raw.isNotEmpty) {
+      try {
+        final dynamic parsed = jsonDecode(raw);
+        if (parsed is Map<String, dynamic>) return parsed;
+      } catch (_) {
+        return const <String, dynamic>{};
+      }
+    }
+    return const <String, dynamic>{};
+  }
+
+  List<String> _extractSubjects(Map<String, dynamic> entries) {
+    final List<String> subjects = <String>[];
+    final Set<String> seen = <String>{};
+    for (final String dayKey in entries.keys) {
+      final dynamic dayData = entries[dayKey];
+      if (dayData is Map<String, dynamic>) {
+        for (final String key in dayData.keys) {
+          if (key != 'observations' &&
+              key != 'directorObservation' &&
+              key != '_key' &&
+              seen.add(key)) {
+            subjects.add(key);
+          }
+        }
+      }
+    }
+    return subjects;
+  }
+
+  List<_CahierColumn> _groupedColumns(List<String> subjectNames) {
+    final Set<String> used = <String>{};
+    final List<_CahierColumn> result = <_CahierColumn>[];
+    for (final ({String groupName, List<String> subjects}) group
+        in kSubjectGroups) {
+      final List<String> matching = subjectNames
+          .where((String name) => group.subjects.any((String g) =>
+              g.trim().toLowerCase() == name.trim().toLowerCase()))
+          .toList();
+      if (matching.isNotEmpty) {
+        result.add(_CahierColumn(group.groupName, matching));
+        used.addAll(matching.map((String s) => s.trim().toLowerCase()));
+      }
+    }
+    for (final String s in subjectNames) {
+      if (!used.contains(s.trim().toLowerCase())) {
+        result.add(_CahierColumn(s, const <String>[]));
+      }
+    }
+    return result;
+  }
+
+  String _entryContent(Map<String, dynamic> entries, String dayKey, String colKey) {
+    final dynamic dayData = entries[dayKey];
+    if (dayData is Map<String, dynamic>) {
+      return (dayData[colKey] ?? '').toString();
+    }
+    return '';
+  }
+
+  String _plain(String s) {
+    String r = s
+        .replaceAll(RegExp(r'<br\s*/?>'), '\n')
+        .replaceAll(RegExp(r'</(p|div|li|h[1-6])>'), '\n')
+        .replaceAll(RegExp(r'<[^>]*>'), '')
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&amp;', '&')
+        .trim();
+    return r;
   }
 
   @override
@@ -320,8 +461,6 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
     if (_error.isNotEmpty) {
       return ErrorPanel(message: _error, onRetry: _load);
     }
-    // Le backend renvoie available=false avec un message quand la semaine
-    // n'a pas de cahier (jamais 404) — même logique que le web.
     if (_data.isEmpty || _data['available'] != true) {
       return ParentEmptyState(
         icon: Icons.menu_book_outlined,
@@ -335,7 +474,18 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
     final String className = (_data['className'] ?? '—').toString();
     final String? teacherName = _data['teacherName']?.toString();
     final String status = (_data['status'] ?? '').toString();
-    final Map<String, dynamic> entries = _parseEntries(_data['entries']);
+    final Map<String, dynamic> entries = _entries;
+    final List<String> subjectNames = _extractSubjects(entries);
+    final List<_CahierColumn> columns = _groupedColumns(subjectNames);
+
+    // Recto = 1re moitié des colonnes, Verso = 2de (miroir web).
+    final int half = (columns.length / 2).ceil();
+    final List<_CahierColumn> recto =
+        columns.take(half).toList(growable: false);
+    final List<_CahierColumn> verso =
+        columns.skip(half).toList(growable: false);
+
+    final DateTime? weekDate = DateTime.tryParse(_weekStart);
 
     return FadeSlideIn(
       child: Column(
@@ -384,169 +534,269 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
           ),
           const SizedBox(height: 12),
 
-          // ── Entrées par jour ──
-          if (entries.isEmpty)
+          // ── Titre + infos classe (identique enseignant) ──
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const Text(
+                      'CAHIER JOURNAL',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.4,
+                        color: HelmPalette.navy900,
+                      ),
+                    ),
+                    Text(
+                      'Nom de la classe : $className',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: HelmPalette.graphite500.withValues(alpha: 0.95),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: <Widget>[
+                  Text(
+                    'Semaine du ${fmtDayMonth(_weekStart)}',
+                    style: TextStyle(
+                        fontSize: 11,
+                        color: HelmPalette.graphite500.withValues(alpha: 0.95)),
+                  ),
+                  Text(
+                    'au ${fmtDayMonth(shiftWeek(_weekStart, 4))}',
+                    style: TextStyle(
+                        fontSize: 11,
+                        color: HelmPalette.graphite500.withValues(alpha: 0.95)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          if (columns.isEmpty)
             const ParentEmptyState(
               icon: Icons.menu_book_outlined,
               title: 'Aucune entrée enregistrée',
-              message: "L'enseignant n'a pas encore rempli le cahier cette semaine.",
+              message:
+                  "L'enseignant n'a pas encore rempli le cahier cette semaine.",
             )
-          else
-            ..._buildDays(entries),
+          else ...<Widget>[
+            // ── PAGE 1 — RECTO ──
+            if (recto.isNotEmpty) ...<Widget>[
+              _pageLabel('Page 1 — Recto'),
+              _table(entries, recto, weekDate),
+              const SizedBox(height: 16),
+            ],
+            // ── PAGE 2 — VERSO ──
+            if (verso.isNotEmpty) ...<Widget>[
+              _pageLabel('Page 2 — Verso'),
+              _table(entries, verso, weekDate),
+            ],
+            // ⭐ PAS d'observations du directeur — retirées pour le parent.
+          ],
         ],
       ),
     );
   }
 
-  List<Widget> _buildDays(Map<String, dynamic> entries) {
-    final List<String> order = <String>[
-      'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche',
-    ];
-    final List<String> keys = entries.keys
-        .where((String k) => entries[k] is Map<String, dynamic>)
-        .toList()
-      ..sort((String a, String b) {
-        final int ia = order.indexOf(a.toLowerCase());
-        final int ib = order.indexOf(b.toLowerCase());
-        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
-      });
-    if (keys.isEmpty) {
-      return <Widget>[
-        const ParentEmptyState(
-          icon: Icons.menu_book_outlined,
-          title: 'Aucune entrée enregistrée',
-          message:
-              "L'enseignant n'a pas encore rempli le cahier cette semaine.",
+  Widget _pageLabel(String label) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Text(
+        label.toUpperCase(),
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.7,
+          color: HelmPalette.graphite500.withValues(alpha: 0.9),
         ),
-      ];
-    }
-    final List<Widget> widgets = <Widget>[];
-    for (int i = 0; i < keys.length; i++) {
-      final String day = keys[i];
-      final Map<String, dynamic> subjects =
-          entries[day] as Map<String, dynamic>;
-      final List<String> subjectKeys = subjects.keys
-          .where((String k) =>
-              k != 'observations' &&
-              k != 'directorObservation' &&
-              k != '_key' &&
-              (subjects[k] != null && subjects[k].toString().isNotEmpty))
-          .toList();
-      widgets.add(
-        FadeSlideIn(
-          delay: Duration(milliseconds: i * 40),
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: HelmPalette.navySite.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(HelmRadius.chip),
-                    border: Border(
-                      left: BorderSide(
-                          color: HelmPalette.emerald, width: 3),
-                    ),
-                  ),
-                  child: Text(
-                    _cap(day),
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
-                      color: HelmPalette.navy900,
-                    ),
-                  ),
+      ),
+    );
+  }
+
+  // ═════════════════════════════════════════════════════════════════════
+  // TABLEAU — lignes jours × colonnes matières groupées (miroir web)
+  // ═════════════════════════════════════════════════════════════════════
+
+  static const double _kDayColWidth = 64;
+  static const double _kColWidth = 176;
+
+  Widget _table(Map<String, dynamic> entries, List<_CahierColumn> cols,
+      DateTime? weekDate) {
+    return HelmCard(
+      padding: EdgeInsets.zero,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            // ── En-tête : JOURS + colonnes ──
+            Container(
+              decoration: const BoxDecoration(
+                color: Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.only(
+                  topLeft: Radius.circular(HelmRadius.card),
+                  topRight: Radius.circular(HelmRadius.card),
                 ),
-                const SizedBox(height: 8),
-                if (subjectKeys.isEmpty)
-                  HelmCard(
-                    padding: const EdgeInsets.all(12),
-                    child: Text(
-                      'Rien enregistré pour ce jour.',
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  _cell(
+                    width: _kDayColWidth,
+                    child: const Text(
+                      'JOURS',
                       style: TextStyle(
-                        fontSize: 12,
-                        fontStyle: FontStyle.italic,
-                        color: HelmPalette.graphite500.withValues(alpha: 0.9),
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.graphite700,
                       ),
                     ),
-                  )
-                else
-                  HelmCard(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Column(
-                      children: <Widget>[
-                        for (int j = 0; j < subjectKeys.length; j++) ...<Widget>[
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 8),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                SizedBox(
-                                  width: 112,
-                                  child: Text(
-                                    _cap(subjectKeys[j]),
-                                    style: const TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: HelmPalette.emeraldDeep,
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  child: Text(
-                                    _plain(subjects[subjectKeys[j]]),
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      height: 1.4,
-                                      color: HelmPalette.graphite700
-                                          .withValues(alpha: 0.92),
-                                    ),
-                                  ),
-                                ),
-                              ],
+                  ),
+                  for (final _CahierColumn col in cols)
+                    Container(
+                      width: _kColWidth,
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                            color: HelmPalette.borderLight, width: 0.7),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            col.key.toUpperCase(),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w800,
+                              color: HelmPalette.graphite700,
                             ),
                           ),
-                          if (j < subjectKeys.length - 1)
-                            const Divider(height: 1, indent: 12, endIndent: 12),
+                          if (col.subLabels.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 3),
+                              child: Text(
+                                col.subLabels.join(' · '),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 7.5,
+                                  color: HelmPalette.graphite500
+                                      .withValues(alpha: 0.9),
+                                ),
+                              ),
+                            ),
                         ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            // ── Lignes jours ──
+            for (final ({int id, String key, String label}) day
+                in kCahierDays)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Container(
+                    width: _kDayColWidth,
+                    padding: const EdgeInsets.all(6),
+                    alignment: Alignment.topLeft,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      border: Border.all(
+                          color: HelmPalette.borderLight, width: 0.7),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          day.label,
+                          style: const TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w800,
+                            color: HelmPalette.graphite700,
+                          ),
+                        ),
+                        if (weekDate != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              fmtDayMonth(shiftWeek(
+                                  _weekStart, day.id - 1)),
+                              style: TextStyle(
+                                fontSize: 7.5,
+                                color: HelmPalette.graphite500
+                                    .withValues(alpha: 0.8),
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ),
-              ],
-            ),
-          ),
+                  for (final _CahierColumn col in cols)
+                    Container(
+                      width: _kColWidth,
+                      padding: const EdgeInsets.all(6),
+                      alignment: Alignment.topLeft,
+                      constraints: const BoxConstraints(minHeight: 64),
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                            color: HelmPalette.borderLight, width: 0.7),
+                      ),
+                      child: Builder(builder: (BuildContext ctx) {
+                        final String content =
+                            _plain(_entryContent(entries, day.key, col.key));
+                        if (content.isEmpty) {
+                          return Text(
+                            '—',
+                            style: TextStyle(
+                              fontSize: 9,
+                              color: HelmPalette.graphite500
+                                  .withValues(alpha: 0.45),
+                            ),
+                          );
+                        }
+                        return Text(
+                          content,
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            height: 1.4,
+                            color:
+                                HelmPalette.graphite700.withValues(alpha: 0.95),
+                          ),
+                        );
+                      }),
+                    ),
+                ],
+              ),
+          ],
         ),
-      );
-    }
-    return widgets;
+      ),
+    );
   }
 
-  Map<String, dynamic> _parseEntries(dynamic raw) {
-    if (raw is Map<String, dynamic>) return raw;
-    if (raw is String && raw.isNotEmpty) {
-      try {
-        final dynamic parsed = jsonDecode(raw);
-        if (parsed is Map<String, dynamic>) return parsed;
-      } catch (_) {
-        return const <String, dynamic>{};
-      }
-    }
-    return const <String, dynamic>{};
+  Widget _cell({double? width, required Widget child}) {
+    return Container(
+      width: width,
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        border: Border.all(color: HelmPalette.borderLight, width: 0.7),
+      ),
+      child: child,
+    );
   }
-
-  String _plain(dynamic v) {
-    String s = v?.toString() ?? '';
-    s = s.replaceAll(RegExp(r'<[^>]*>'), ' ').trim();
-    return s.isEmpty ? '—' : s;
-  }
-
-  String _cap(String s) => s.isEmpty
-      ? s
-      : '${s.substring(0, 1).toUpperCase()}${s.substring(1).toLowerCase()}';
 
   String _statusLabel(String status) {
     switch (status) {

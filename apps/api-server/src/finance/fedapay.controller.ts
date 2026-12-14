@@ -3,6 +3,9 @@
  *
  * GET  /finance/payments/fedapay/public-key — récupère la clé publique (pour checkout frontend)
  * POST /finance/payments/fedapay/initiate — stocke les métadonnées avant widget (PaymentInitiation)
+ * POST /finance/payments/fedapay/checkout-link — ⭐ MOBILE : crée la transaction côté
+ *        serveur et renvoie l'URL de paiement hébergée (le mobile l'ouvre dans
+ *        le navigateur — pendant du widget checkout.js du web)
  * GET  /finance/payments/fedapay/:ref/status — vérifie le statut
  * POST /finance/payments/fedapay/webhook — webhook callback (sans auth)
  */
@@ -27,6 +30,31 @@ export class FedapayController {
   @UseGuards(JwtAuthGuard)
   async getPublicKey(@TenantId() tenantId: string) {
     return this.fedapayService.getPublicKey(tenantId);
+  }
+
+  /**
+   * POST /finance/payments/fedapay/checkout-link — ⭐ MOBILE (portail parent)
+   * Crée la transaction FedaPay côté serveur (API v1 + secret key) et renvoie
+   * { paymentUrl, reference } — l'app Flutter ouvre paymentUrl dans le
+   * navigateur (url_launcher) ; le webhook confirme et crée la FinanceTransaction
+   * ; le mobile suit avec GET :reference/status.
+   *
+   * Body: { amount, studentAccountId, academicYearId, studentFirstName?, studentLastName?, studentMatricule? }
+   */
+  @Post('checkout-link')
+  @UseGuards(JwtAuthGuard)
+  async checkoutLink(
+    @TenantId() tenantId: string,
+    @Body() body: {
+      amount: number;
+      studentAccountId: string;
+      academicYearId: string;
+      studentFirstName?: string;
+      studentLastName?: string;
+      studentMatricule?: string;
+    },
+  ) {
+    return this.fedapayService.createCheckoutLink(tenantId, body);
   }
 
   /**

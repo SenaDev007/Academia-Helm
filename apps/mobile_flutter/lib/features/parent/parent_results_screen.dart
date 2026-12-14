@@ -10,16 +10,110 @@ import 'parent_repository.dart';
 import 'parent_state.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Module 8 « Notes et Bulletins » — miroir du web /app/parent/results :
-//   GET /parent/grades/:studentId?academicYearId=      (notes validées par
-//        trimestre → type d'évaluation → matières)
-//   GET /parent/results/:studentId?academicYearId=     (bulletins ReportCard
-//        + items par matière + filePath PDF)
-//   GET /parent/national-exams/:studentId              (CEPD/BEPC — décision,
-//        moyenne, mention, rang) + releve PDF
-// Onglets trimestres côté Notes, moyenne pondérée mise en avant, tableau
-// matières fluide (matière · moyenne · coef · appréciation).
+// Module 8 « Notes et Bulletins » — PARITÉ WEB STRICTE
+// (/app/parent/results — 3 onglets) :
+//   Onglet Notes : trimestres dépliables → évaluations (libellé ENRICHI
+//     « Évaluation mensuelle 1 – mois d'octobre 2026 », miroir
+//     enrichedEvalLabel web) → TABLEAU Matière | Note | Sur | Coef. |
+//     Observation (score BRUT + /maxScore comme le web — plus de conversion
+//     /20), badge ABS si absent, badges TS/S/PS colorés en maternelle.
+//   Onglet Bulletins : ReportCard (moy, rang, publié le, reçu le) + tableau
+//     Matière | Moyenne | Coef. | Rang | Appréciation + PDF partagé.
+//   Onglet Examens nationaux : décision, moyenne /20, rang, mention,
+//     matricule + relevé PDF.
 // ═══════════════════════════════════════════════════════════════════════════
+
+// ─── Libellés enrichis d'évaluation (miroir lib/evaluation-labels.ts) ──────
+
+const Map<String, String> kEvalNamesFr = <String, String>{
+  'EM1': 'Évaluation mensuelle 1',
+  'EM2': 'Évaluation mensuelle 2',
+  'EM3': 'Évaluation mensuelle 3',
+  'EM4': 'Évaluation mensuelle 4',
+  'EC': 'Évaluation certificative',
+  'EP': 'Évaluation de passage',
+  'INT1': 'Interrogation écrite 1',
+  'INT2': 'Interrogation écrite 2',
+  'IE1': 'Interrogation écrite 1',
+  'IE2': 'Interrogation écrite 2',
+  'DS1': 'Devoir surveillé 1',
+  'DS2': 'Devoir surveillé 2',
+  'FCA': 'First CA',
+  'FIRST_CA': 'First CA',
+  'SCA': 'Second CA',
+  'SECOND_CA': 'Second CA',
+  'EXAM': 'Examination',
+  'EXAMINATION': 'Examination',
+};
+
+const List<String> kMonthsFr = <String>[
+  'janvier', 'février', 'mars', 'avril', 'mai', 'juin',
+  'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre',
+];
+
+/// « mois d'octobre 2026 » / « mois de novembre 2026 » (contraction devant
+/// voyelle — miroir monthLabel du web).
+String _monthLabelOf(DateTime d) {
+  final String mois = kMonthsFr[d.month - 1];
+  const String voyelles = 'aàâeéèêëiîïoôuûùyh';
+  final String contraction =
+      voyelles.contains(mois[0]) ? "d'$mois" : 'de $mois';
+  return 'mois $contraction ${d.year}';
+}
+
+/// « Évaluation mensuelle 1 – mois d'octobre 2026 » — miroir
+/// enrichedEvalLabel(code, name, [{evaluationDate}]).
+String _enrichedEvalLabel(String? code, String? name, String? evaluationDate) {
+  String fullName;
+  if (name != null && name.trim().isNotEmpty) {
+    fullName = name.trim();
+  } else if (code != null && kEvalNamesFr.containsKey(code.toUpperCase())) {
+    fullName = kEvalNamesFr[code.toUpperCase()]!;
+  } else {
+    fullName = (name != null && name.isNotEmpty) ? name : (code ?? 'Évaluation');
+  }
+  final DateTime? d = DateTime.tryParse(evaluationDate ?? '');
+  if (d != null) {
+    return '$fullName – ${_monthLabelOf(d)}';
+  }
+  return fullName;
+}
+
+/// Couleur des badges qualitatifs maternelle (TS/S/PS — miroir web).
+Color _qualitativeColor(String code) {
+  switch (code) {
+    case 'TS':
+      return HelmPalette.emeraldDeep;
+    case 'S':
+      return HelmPalette.blue500;
+    case 'PS':
+      return HelmPalette.amber;
+    default:
+      return HelmPalette.graphite500;
+  }
+}
+
+/// Couleur d'appréciation (miroir des classes text-* du web).
+Color _appreciationColor(String a) {
+  switch (a) {
+    case 'Très Bien':
+    case 'Très Satisfaisant':
+      return HelmPalette.emeraldDeep;
+    case 'Bien':
+    case 'Satisfaisant':
+      return HelmPalette.blue500;
+    case 'Assez Bien':
+      return const Color(0xFF0891B2); // cyan-600
+    case 'Passable':
+    case 'Peu Satisfaisant':
+      return HelmPalette.amber;
+    case 'Insuffisant':
+    case 'Absent':
+      return HelmPalette.crimson600;
+    default:
+      return HelmPalette.graphite500;
+  }
+}
 
 class ParentResultsScreen extends ConsumerStatefulWidget {
   const ParentResultsScreen({super.key});
@@ -36,8 +130,8 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
   List<Map<String, dynamic>> _grades = const <Map<String, dynamic>>[];
   List<Map<String, dynamic>> _bulletins = const <Map<String, dynamic>>[];
   Map<String, dynamic> _national = const <String, dynamic>{};
-  int _quarterIndex = 0;
-  bool _nationalTried = false;
+  final Set<String> _openQuarters = <String>{};
+  bool _autoExpanded = false;
 
   @override
   void initState() {
@@ -59,7 +153,6 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
     setState(() {
       _loading = true;
       _error = '';
-      _quarterIndex = 0;
     });
     try {
       final ParentRepository repo =
@@ -74,7 +167,7 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
         _grades = (results[0] as List).cast<Map<String, dynamic>>();
         _bulletins = (results[1] as List).cast<Map<String, dynamic>>();
         _national = results[2] as Map<String, dynamic>;
-        _nationalTried = true;
+        _autoExpanded = false;
         _loading = false;
       });
     } on ApiException catch (e) {
@@ -118,11 +211,11 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
                   width: 38,
                   height: 38,
                   decoration: BoxDecoration(
-                    color: HelmPalette.emeraldDeep.withValues(alpha: 0.10),
+                    color: const Color(0xFF9333EA).withValues(alpha: 0.10),
                     borderRadius: BorderRadius.circular(HelmRadius.field),
                   ),
                   child: const Icon(Icons.description_outlined,
-                      size: 20, color: HelmPalette.emeraldDeep),
+                      size: 20, color: Color(0xFF9333EA)),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -196,12 +289,11 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 9),
           decoration: BoxDecoration(
-            color: active
-                ? HelmPalette.navySite
-                : Colors.white,
+            color: active ? const Color(0xFF7C3AED) : Colors.white,
             borderRadius: BorderRadius.circular(HelmRadius.field),
             border: Border.all(
-              color: active ? HelmPalette.navySite : HelmPalette.borderLight,
+              color:
+                  active ? const Color(0xFF7C3AED) : HelmPalette.borderLight,
             ),
           ),
           child: Row(
@@ -258,318 +350,319 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
     }
   }
 
-  // ═════════════════════════════════════════════════════════════════════════
-  // Onglet Notes — trimestres (chips) → évaluations → matières
-  // ═════════════════════════════════════════════════════════════════════════
+  // ═════════════════════════════════════════════════════════════════════
+  // Onglet Notes — trimestres dépliables → évaluations → TABLEAU (web)
+  // ═════════════════════════════════════════════════════════════════════
+
+  bool get _isMaternelle {
+    // Détection par les données — miroir web : au moins une note qualitative.
+    for (final Map<String, dynamic> q in _grades) {
+      for (final Map<String, dynamic> e in _evalsOf(q)) {
+        for (final Map<String, dynamic> s in _subjectsOf(e)) {
+          if ((s['qualitativeCode'] ?? '').toString().isNotEmpty) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  List<Map<String, dynamic>> _evalsOf(Map<String, dynamic> quarter) =>
+      ((quarter['evaluations'] as List?) ?? const <dynamic>[])
+          .whereType<Map<String, dynamic>>()
+          .toList();
+
+  List<Map<String, dynamic>> _subjectsOf(Map<String, dynamic> evaluation) =>
+      ((evaluation['subjects'] as List?) ?? const <dynamic>[])
+          .whereType<Map<String, dynamic>>()
+          .toList();
 
   Widget _gradesTab() {
     if (_grades.isEmpty) {
       return const ParentEmptyState(
         icon: Icons.grade_outlined,
-        title: 'Aucune note disponible',
+        title: 'Aucune note disponible pour cette période.',
         message:
-            "Les notes validées par l'école apparaîtront ici après les évaluations.",
+            "Les notes apparaîtront ici dès que l'enseignant aura saisi et validé les évaluations.",
       );
     }
-    final int qi = clampIdx(_quarterIndex, _grades.length - 1);
-    final Map<String, dynamic> quarter = _grades[qi];
-    final List<Map<String, dynamic>> evaluations =
-        (quarter['evaluations'] as List? ?? const <dynamic>[])
-            .whereType<Map<String, dynamic>>()
-            .toList();
-    final num? weighted = _quarterAverage(quarter);
+    // Auto-expand du 1er trimestre (miroir web — expandedQuarters).
+    if (!_autoExpanded && _grades.isNotEmpty) {
+      _autoExpanded = true;
+      _openQuarters
+        ..clear()
+        ..add((_grades.first['quarterId'] ?? 'q0').toString());
+    }
+    final bool maternelle = _isMaternelle;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        // ── Onglets trimestres ──
-        SizedBox(
-          height: 36,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: _grades.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 8),
-            itemBuilder: (BuildContext context, int i) {
-              final Map<String, dynamic> q = _grades[i];
-              final bool active = i == qi;
-              return InkWell(
-                borderRadius: BorderRadius.circular(HelmRadius.chip),
-                onTap: () => setState(() => _quarterIndex = i),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                  decoration: BoxDecoration(
-                    color: active ? HelmPalette.navySite : Colors.white,
-                    borderRadius: BorderRadius.circular(HelmRadius.chip),
-                    border: Border.all(
-                      color:
-                          active ? HelmPalette.navySite : HelmPalette.borderLight,
-                    ),
-                  ),
-                  child: Text(
-                    (q['quarterName'] ?? 'Trimestre').toString(),
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: active ? Colors.white : HelmPalette.graphite700,
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        // ── Moyenne mise en avant ──
-        FadeSlideIn(
-          child: HelmCard(
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        (quarter['quarterName'] ?? 'Trimestre').toString(),
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          color: HelmPalette.navy900,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${evaluations.length} évaluation(s) · moyenne pondérée des notes validées',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: HelmPalette.graphite500.withValues(alpha: 0.95),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: <Widget>[
-                    Text(
-                      weighted == null ? '—' : weighted.toStringAsFixed(2),
-                      style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w800,
-                        color: weighted != null && weighted >= 10
-                            ? HelmPalette.emeraldDeep
-                            : HelmPalette.crimson600,
-                      ),
-                    ),
-                    const Text(
-                      '/ 20',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: HelmPalette.graphite500,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+        for (int i = 0; i < _grades.length; i++)
+          FadeSlideIn(
+            delay: Duration(milliseconds: clampIdx(i * 40, 240)),
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _quarterCard(_grades[i], maternelle),
             ),
           ),
-        ),
-        const SizedBox(height: 12),
-
-        // ── Évaluations ──
-        if (evaluations.isEmpty)
-          const ParentEmptyState(
-            icon: Icons.grade_outlined,
-            title: 'Aucune évaluation ce trimestre',
-            message: 'Les notes du trimestre apparaîtront ici.',
-          )
-        else
-          ...List<Widget>.generate(evaluations.length, (int i) {
-            return FadeSlideIn(
-              delay: Duration(milliseconds: clampIdx(i * 40, 400)),
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: _evaluationCard(evaluations[i]),
-              ),
-            );
-          }),
       ],
     );
   }
 
-  num? _quarterAverage(Map<String, dynamic> quarter) {
-    final List<Map<String, dynamic>> evals =
-        (quarter['evaluations'] as List? ?? const <dynamic>[])
-            .whereType<Map<String, dynamic>>()
-            .toList();
-    num sum = 0;
-    num coefSum = 0;
-    bool any = false;
-    for (final Map<String, dynamic> e in evals) {
-      final List<Map<String, dynamic>> subjects =
-          (e['subjects'] as List? ?? const <dynamic>[])
-              .whereType<Map<String, dynamic>>()
-              .toList();
-      for (final Map<String, dynamic> s in subjects) {
-        final dynamic score = s['score'];
-        final num coef = _num(s['coefficient'], fallback: 1);
-        if (score is num && coef > 0) {
-          // Note ramenée sur 20 (maxScore peut varier).
-          final num maxScore = _num(s['maxScore'], fallback: 20);
-          final num on20 = maxScore > 0 ? (score / maxScore) * 20 : score;
-          sum += on20 * coef;
-          coefSum += coef;
-          any = true;
-        }
-      }
-    }
-    if (!any || coefSum == 0) return null;
-    return sum / coefSum;
-  }
-
-  Widget _evaluationCard(Map<String, dynamic> e) {
-    final List<Map<String, dynamic>> subjects =
-        (e['subjects'] as List? ?? const <dynamic>[])
-            .whereType<Map<String, dynamic>>()
-            .toList();
-    final String code = (e['evaluationTypeCode'] ?? 'EVAL').toString();
-    final String name = (e['evaluationTypeName'] ?? 'Évaluation').toString();
+  Widget _quarterCard(Map<String, dynamic> quarter, bool maternelle) {
+    final String qid = (quarter['quarterId'] ?? 'q').toString();
+    final String quarterName = (quarter['quarterName'] ?? 'Trimestre').toString();
+    final List<Map<String, dynamic>> evaluations = _evalsOf(quarter);
+    final bool open = _openQuarters.contains(qid);
 
     return HelmCard(
+      padding: EdgeInsets.zero,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: HelmPalette.navySite.withValues(alpha: 0.10),
-                  borderRadius: BorderRadius.circular(HelmRadius.chip),
-                ),
-                child: Text(
-                  code,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    color: HelmPalette.navySite,
+          InkWell(
+            borderRadius: BorderRadius.circular(HelmRadius.card),
+            onTap: () => setState(() {
+              if (open) {
+                _openQuarters.remove(qid);
+              } else {
+                _openQuarters.add(qid);
+              }
+            }),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: <Widget>[
+                  AnimatedRotation(
+                    turns: open ? 0.25 : 0,
+                    duration: const Duration(milliseconds: 160),
+                    child: const Icon(Icons.chevron_right,
+                        size: 20, color: HelmPalette.graphite500),
                   ),
-                ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          quarterName,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: HelmPalette.navy900,
+                          ),
+                        ),
+                        Text(
+                          '${evaluations.length} évaluation(s)',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color:
+                                HelmPalette.graphite500.withValues(alpha: 0.95),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  name,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: HelmPalette.navy900,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if ((e['evaluationDate'] ?? '').toString().isNotEmpty)
-                Text(
-                  fmtDate(e['evaluationDate']?.toString()),
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    color: HelmPalette.graphite500.withValues(alpha: 0.9),
-                  ),
-                ),
-            ],
+            ),
           ),
-          const SizedBox(height: 10),
-          // Tableau matières — colonnes fluides, jamais de débord.
-          for (int i = 0; i < subjects.length; i++) ...<Widget>[
-            _subjectRow(subjects[i]),
-            if (i < subjects.length - 1)
-              const Divider(height: 1, indent: 8, endIndent: 8),
+          if (open) ...<Widget>[
+            const Divider(height: 1),
+            for (int j = 0; j < evaluations.length; j++)
+              _evaluationSection(evaluations[j], maternelle),
           ],
         ],
       ),
     );
   }
 
-  Widget _subjectRow(Map<String, dynamic> s) {
-    final dynamic score = s['score'];
-    final bool isAbsent = s['isAbsent'] == true;
-    final num maxScore = _num(s['maxScore'], fallback: 20);
-    final num coef = _num(s['coefficient'], fallback: 1);
-    String note;
-    Color noteColor = HelmPalette.graphite700;
-    if (isAbsent) {
-      note = 'Absent';
-      noteColor = HelmPalette.crimson600;
-    } else if (score is num) {
-      final num on20 = maxScore > 0 ? (score / maxScore) * 20 : score;
-      note = on20.toStringAsFixed(2);
-      if (on20 >= 10) {
-        noteColor = HelmPalette.emeraldDeep;
-      } else {
-        noteColor = HelmPalette.crimson600;
-      }
-    } else {
-      note = (s['qualitativeCode'] ?? '—').toString();
-    }
+  // ─── Évaluation : en-tête enrichi + tableau matières (miroir web) ─────────
+
+  Widget _evaluationSection(Map<String, dynamic> e, bool maternelle) {
+    final List<Map<String, dynamic>> subjects = _subjectsOf(e);
+
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      child: Row(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  (s['subjectName'] ?? 'Matière').toString(),
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: HelmPalette.navy900,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+          Row(
+            children: <Widget>[
+              Container(
+                width: 30,
+                height: 30,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF7C3AED).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(HelmRadius.chip),
                 ),
-                if ((s['appreciation'] ?? '').toString().isNotEmpty &&
-                    (s['appreciation'] ?? '—').toString() != '—')
-                  Text(
-                    (s['appreciation'] ?? '').toString(),
-                    style: TextStyle(
-                      fontSize: 10,
-                      color: HelmPalette.graphite500.withValues(alpha: 0.9),
+                child: const Icon(Icons.menu_book_outlined,
+                    size: 15, color: Color(0xFF7C3AED)),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      _enrichedEvalLabel(
+                        (e['evaluationTypeCode'] ?? '').toString(),
+                        (e['evaluationTypeName'] ?? '').toString(),
+                        (e['evaluationDate'] ?? '').toString(),
+                      ),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.graphite900,
+                      ),
+                    ),
+                    if ((e['evaluationDate'] ?? '').toString().isNotEmpty)
+                      Row(
+                        children: <Widget>[
+                          Icon(Icons.calendar_today_outlined,
+                              size: 10,
+                              color: HelmPalette.graphite500
+                                  .withValues(alpha: 0.8)),
+                          const SizedBox(width: 4),
+                          Text(
+                            fmtDateLong((e['evaluationDate'] ?? '').toString()),
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: HelmPalette.graphite500
+                                  .withValues(alpha: 0.9),
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // ── TABLEAU — Matière | Note | Sur | Coef. | Observation ──
+          Container(
+            decoration: BoxDecoration(
+              border: Border.all(color: HelmPalette.borderLight),
+              borderRadius: BorderRadius.circular(HelmRadius.field),
+            ),
+            child: Column(
+              children: <Widget>[
+                // Ligne d'en-têtes
+                Container(
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.only(
+                      topLeft: Radius.circular(HelmRadius.field),
+                      topRight: Radius.circular(HelmRadius.field),
+                    ),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      _th('Matière', flex: 4, left: true),
+                      _th(maternelle ? 'Appréciation' : 'Note', flex: 2),
+                      if (!maternelle) _th('Sur', flex: 2),
+                      _th('Coef.', flex: 2),
+                      _th('Observation', flex: 3, left: true),
+                    ],
+                  ),
+                ),
+                // Lignes matières
+                for (int i = 0; i < subjects.length; i++)
+                  Container(
+                    decoration: BoxDecoration(
+                      border: Border(
+                        top: BorderSide(
+                          color: HelmPalette.borderLight.withValues(alpha: 0.7),
+                          width: 0.7,
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        _td(
+                          flex: 4,
+                          left: true,
+                          child: Text(
+                            (subjects[i]['subjectName'] ?? 'Matière').toString(),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: HelmPalette.graphite900,
+                            ),
+                          ),
+                        ),
+                        _td(
+                          flex: 2,
+                          child: _noteBadge(subjects[i], maternelle),
+                        ),
+                        if (!maternelle)
+                          _td(
+                            flex: 2,
+                            child: Text(
+                              '/${_fmtNum(subjects[i]['maxScore'])}',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: HelmPalette.graphite500
+                                    .withValues(alpha: 0.95),
+                              ),
+                            ),
+                          ),
+                        _td(
+                          flex: 2,
+                          child: Text(
+                            _fmtNum(subjects[i]['coefficient']),
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: HelmPalette.graphite500
+                                  .withValues(alpha: 0.95),
+                            ),
+                          ),
+                        ),
+                        _td(
+                          flex: 3,
+                          left: true,
+                          child: Builder(builder: (BuildContext ctx) {
+                            final String appr =
+                                (subjects[i]['appreciation'] ?? '').toString();
+                            if (appr.isEmpty) {
+                              return Text(
+                                '—',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: HelmPalette.graphite500
+                                      .withValues(alpha: 0.6),
+                                ),
+                              );
+                            }
+                            return Row(
+                              children: <Widget>[
+                                Icon(Icons.emoji_events_outlined,
+                                    size: 10,
+                                    color: _appreciationColor(appr)),
+                                const SizedBox(width: 3),
+                                Expanded(
+                                  child: Text(
+                                    appr,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w600,
+                                      color: _appreciationColor(appr),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            );
+                          }),
+                        ),
+                      ],
                     ),
                   ),
               ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-            decoration: BoxDecoration(
-              color: noteColor.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(HelmRadius.chip),
-            ),
-            child: Text(
-              note,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
-                color: noteColor,
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          SizedBox(
-            width: 44,
-            child: Text(
-              'coef $coef',
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                fontSize: 10.5,
-                color: HelmPalette.graphite500.withValues(alpha: 0.95),
-              ),
             ),
           ),
         ],
@@ -577,9 +670,114 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
     );
   }
 
-  // ═════════════════════════════════════════════════════════════════════════
+  Widget _th(String label, {int flex = 1, bool left = false}) {
+    return Expanded(
+      flex: flex,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+        child: Text(
+          label.toUpperCase(),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: left ? TextAlign.left : TextAlign.center,
+          style: TextStyle(
+            fontSize: 8.5,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.4,
+            color: HelmPalette.graphite500.withValues(alpha: 0.95),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _td({required int flex, required Widget child, bool left = false}) {
+    return Expanded(
+      flex: flex,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+        child: Align(
+          alignment: left ? Alignment.centerLeft : Alignment.center,
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  /// Note — miroir web : ABS si absent ; badges TS/S/PS (maternelle) ;
+  /// sinon score BRUT coloré (≥ 10 émeraude sinon rouge) — plus de
+  /// conversion /20 (la colonne « Sur » affiche le maxScore réel).
+  Widget _noteBadge(Map<String, dynamic> s, bool maternelle) {
+    if (s['isAbsent'] == true) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: HelmPalette.crimson600.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(HelmRadius.chip),
+        ),
+        child: const Text(
+          'ABS',
+          style: TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w800,
+            color: HelmPalette.crimson600,
+          ),
+        ),
+      );
+    }
+    final String qual = (s['qualitativeCode'] ?? '').toString();
+    if (maternelle && qual.isNotEmpty) {
+      final Color c = _qualitativeColor(qual);
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: c.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(HelmRadius.chip),
+        ),
+        child: Text(
+          qual,
+          style: TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w800,
+            color: c,
+          ),
+        ),
+      );
+    }
+    final dynamic score = s['score'];
+    if (score is num) {
+      final Color c = score >= 10 ? HelmPalette.emeraldDeep : HelmPalette.crimson600;
+      return Text(
+        score.toStringAsFixed(2),
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w800,
+          color: c,
+        ),
+      );
+    }
+    return Text(
+      '—',
+      style: TextStyle(
+        fontSize: 11,
+        color: HelmPalette.graphite500.withValues(alpha: 0.7),
+      ),
+    );
+  }
+
+  String _fmtNum(dynamic v) {
+    if (v is num) {
+      return v == v.truncateToDouble()
+          ? v.truncate().toString()
+          : v.toStringAsFixed(2);
+    }
+    if (v is String && v.isNotEmpty) return v;
+    return '—';
+  }
+
+  // ═════════════════════════════════════════════════════════════════════
   // Onglet Bulletins — ReportCards avec moyenne, rang, items, PDF
-  // ═════════════════════════════════════════════════════════════════════════
+  // ═════════════════════════════════════════════════════════════════════
 
   Widget _bulletinsTab() {
     if (_bulletins.isEmpty) {
@@ -637,7 +835,7 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
                     ),
                     Text(
                       '${type == 'QUARTERLY' ? 'Bulletin trimestriel' : (type.isEmpty ? 'Bulletin' : type)}'
-                      ' · Publié le ${fmtDateLong(rc['publishedAt']?.toString() ?? rc['createdAt']?.toString())}'
+                      '${(rc['publishedAt'] ?? '').toString().isNotEmpty ? ' · Publié le ${fmtDateLong(rc['publishedAt']?.toString())}' : ''}'
                       '${rc['status'] == 'PARENT_SENT' && (rc['sentToParentAt'] ?? '').toString().isNotEmpty ? ' · Reçu le ${fmtDateLong(rc['sentToParentAt']?.toString())}' : ''}',
                       style: TextStyle(
                         fontSize: 10.5,
@@ -653,18 +851,100 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
                     HelmPalette.emeraldDeep, fontSize: 10.5),
               if (rank != null) ...<Widget>[
                 const SizedBox(width: 6),
-                statusBadge('Rang $rank', HelmPalette.navySite, fontSize: 10.5),
+                statusBadge('Rang $rank', const Color(0xFF2563EB), fontSize: 10.5),
               ],
             ],
           ),
           if (items.isNotEmpty) ...<Widget>[
             const SizedBox(height: 10),
+            // ── Tableau — Matière | Moyenne | Coef. | Rang | Appréciation ──
+            Row(
+              children: <Widget>[
+                _th('Matière', flex: 4, left: true),
+                _th('Moyenne', flex: 2),
+                _th('Coef.', flex: 2),
+                _th('Rang', flex: 2),
+                _th('Appréciation', flex: 3, left: true),
+              ],
+            ),
             const Divider(height: 1),
-            const SizedBox(height: 6),
             for (int i = 0; i < items.length; i++) ...<Widget>[
-              _bulletinItemRow(items[i]),
-              if (i < items.length - 1)
-                const Divider(height: 1, indent: 8, endIndent: 8),
+              Container(
+                decoration: BoxDecoration(
+                  border: Border(
+                    top: BorderSide(
+                      color: HelmPalette.borderLight.withValues(alpha: 0.7),
+                      width: 0.7,
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    _td(
+                      flex: 4,
+                      left: true,
+                      child: Text(
+                        (items[i]['subjectName'] ?? '—').toString(),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: HelmPalette.graphite900,
+                        ),
+                      ),
+                    ),
+                    _td(
+                      flex: 2,
+                      child: Builder(builder: (BuildContext ctx) {
+                        final num? average =
+                            items[i]['average'] is num ? items[i]['average'] as num : null;
+                        return Text(
+                          average == null ? '—' : average.toStringAsFixed(2),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: HelmPalette.graphite900,
+                          ),
+                        );
+                      }),
+                    ),
+                    _td(
+                      flex: 2,
+                      child: Text(
+                        _fmtNum(items[i]['coefficient']),
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: HelmPalette.graphite500.withValues(alpha: 0.95),
+                        ),
+                      ),
+                    ),
+                    _td(
+                      flex: 2,
+                      child: Text(
+                        _fmtNum(items[i]['rank']),
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: HelmPalette.graphite500.withValues(alpha: 0.95),
+                        ),
+                      ),
+                    ),
+                    _td(
+                      flex: 3,
+                      left: true,
+                      child: Text(
+                        (items[i]['comments'] ?? '—').toString(),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          color: HelmPalette.graphite500.withValues(alpha: 0.95),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ],
           if (filePath.isNotEmpty) ...<Widget>[
@@ -676,65 +956,6 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
               height: 42,
             ),
           ],
-        ],
-      ),
-    );
-  }
-
-  Widget _bulletinItemRow(Map<String, dynamic> item) {
-    final num? average = _numOrNull(item['average']);
-    final num coef = _num(item['coefficient'], fallback: 1);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  (item['subjectName'] ?? 'Matière').toString(),
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: HelmPalette.navy900,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                if ((item['comments'] ?? '').toString().isNotEmpty)
-                  Text(
-                    (item['comments'] ?? '').toString(),
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontStyle: FontStyle.italic,
-                      color: HelmPalette.graphite500.withValues(alpha: 0.9),
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          if (average != null)
-            statusBadge(
-              '${average.toStringAsFixed(2)}',
-              average >= 10 ? HelmPalette.emeraldDeep : HelmPalette.crimson600,
-              fontSize: 11,
-            ),
-          const SizedBox(width: 6),
-          SizedBox(
-            width: 44,
-            child: Text(
-              'coef $coef',
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                fontSize: 10.5,
-                color: HelmPalette.graphite500.withValues(alpha: 0.95),
-              ),
-            ),
-          ),
         ],
       ),
     );
@@ -756,9 +977,9 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
     );
   }
 
-  // ═════════════════════════════════════════════════════════════════════════
+  // ═════════════════════════════════════════════════════════════════════
   // Onglet Examens nationaux — décision, moyenne, mention, rang + relevé PDF
-  // ═════════════════════════════════════════════════════════════════════════
+  // ═════════════════════════════════════════════════════════════════════
 
   Widget _nationalTab() {
     final List<Map<String, dynamic>> exams =
@@ -789,12 +1010,14 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
   }
 
   Widget _nationalCard(Map<String, dynamic> e) {
-    final num? moyenne = _numOrNull(e['moyenne']);
+    final num? moyenne = (e['moyenne'] is num) ? e['moyenne'] as num : null;
     final String decisionLabel =
         (e['decisionLabel'] ?? e['decision'] ?? '—').toString();
     final bool admitted = decisionLabel.toLowerCase().contains('admis') &&
         !decisionLabel.toLowerCase().contains('ajourn');
     final bool releve = e['releveDispatched'] == true;
+    final num? rank = e['rank'] is num ? e['rank'] as num : null;
+    final String totalCandidates = (e['totalCandidates'] ?? '').toString();
 
     return HelmCard(
       child: Column(
@@ -815,12 +1038,20 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
                       ),
                     ),
                     Text(
-                      '${(e['level'] ?? '').toString()}'
-                      '${(e['academicYearLabel'] ?? '').toString().isNotEmpty ? ' · ${(e['academicYearLabel'] ?? '').toString()}' : ''}',
+                      <String>[
+                        if ((e['academicYearLabel'] ?? '').toString().isNotEmpty)
+                          "Session ${(e['academicYearLabel'] ?? '').toString()}",
+                        if ((e['publishedAt'] ?? '').toString().isNotEmpty)
+                          'publié le ${fmtDateLong(e['publishedAt']?.toString())}',
+                        if (totalCandidates.isNotEmpty)
+                          '$totalCandidates candidats',
+                      ].join(' · '),
                       style: TextStyle(
                         fontSize: 10.5,
                         color: HelmPalette.graphite500.withValues(alpha: 0.95),
                       ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
@@ -833,25 +1064,18 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
             ],
           ),
           const SizedBox(height: 10),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
+          Row(
             children: <Widget>[
-              if (moyenne != null)
-                statusBadge('Moy. ${moyenne.toStringAsFixed(2)}',
-                    HelmPalette.navySite, fontSize: 10.5),
-              if ((e['mention'] ?? '').toString().isNotEmpty)
-                statusBadge((e['mention'] ?? '').toString(), HelmPalette.goldText,
-                    fontSize: 10.5),
-              if (e['rank'] != null)
-                statusBadge(
-                    'Rang ${e['rank']}'
-                    '${(e['totalCandidates'] ?? '').toString().isNotEmpty ? ' / ${e['totalCandidates']}' : ''}',
-                    HelmPalette.graphite700,
-                    fontSize: 10.5),
-              if (releve)
-                statusBadge('Relevé distribué', HelmPalette.emeraldDeep,
-                    fontSize: 10.5),
+              _natStat('Moyenne',
+                  moyenne == null ? '—' : '${moyenne.toStringAsFixed(2)} / 20',
+                  admitted ? HelmPalette.emeraldDeep : HelmPalette.crimson600),
+              _natStat('Rang',
+                  rank == null ? '—' : '$rank${totalCandidates.isNotEmpty ? ' / $totalCandidates' : ''}',
+                  HelmPalette.graphite700),
+              _natStat('Mention', (e['mention'] ?? '—').toString(),
+                  HelmPalette.graphite700),
+              _natStat('Matricule', (e['matricule'] ?? '—').toString(),
+                  HelmPalette.graphite700),
             ],
           ),
           if (releve &&
@@ -859,12 +1083,44 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
               (e['examId'] ?? '').toString().isNotEmpty) ...<Widget>[
             const SizedBox(height: 12),
             GradientButton(
-              label: 'Partager le relevé de notes (PDF)',
+              label: 'Télécharger le relevé de notes officiel',
               icon: Icons.picture_as_pdf_outlined,
               onPressed: () => _shareReleve(e),
               height: 42,
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _natStat(String label, String value, Color color) {
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            label.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 8,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.4,
+              color: HelmPalette.graphite500.withValues(alpha: 0.85),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
+              color: color,
+            ),
+          ),
         ],
       ),
     );
@@ -889,16 +1145,4 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
           'Relevé de notes — ${(e['examName'] ?? 'Examen national').toString()}',
     );
   }
-}
-
-num _num(dynamic v, {num fallback = 0}) {
-  if (v is num) return v;
-  if (v is String) return num.tryParse(v) ?? fallback;
-  return fallback;
-}
-
-num? _numOrNull(dynamic v) {
-  if (v is num) return v;
-  if (v is String) return num.tryParse(v);
-  return null;
 }

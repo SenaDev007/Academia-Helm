@@ -58,6 +58,125 @@ export class FedapayService {
   }
 
   /**
+   * ⭐ 2026-12-14 — MOBILE (portail parent) : crée une transaction Fedapay
+   * côté SERVEUR (API v1, secret key) et renvoie l'URL de paiement hébergée
+   * (checkout.redirect_url) que l'app Flutter ouvre dans le navigateur
+   * (url_launcher) — le pendant mobile du widget checkout.js du web.
+   *
+   * Flux complet :
+   *   1. POST /v1/transactions (amount, description, customer)
+   *   2. Réponse { "v1/transaction": { id, reference, ... } }
+   *   3. PaymentInitiation stockée avec la référence FedaPay (comme
+   *      /finance/payments/fedapay/initiate) → le webhook pourra créer
+   *      la FinanceTransaction dès la confirmation (idempotent).
+   *   4. Le mobile ouvre paymentUrl puis interroge GET :reference/status.
+   *
+   * Body : { amount, studentAccountId, academicYearId, studentFirstName,
+   *          studentLastName, studentMatricule }
+   */
+  async createCheckoutLink(
+    tenantId: string,
+    body: {
+      amount: number;
+      studentAccountId: string;
+      academicYearId: string;
+      studentFirstName?: string;
+      studentLastName?: string;
+      studentMatricule?: string;
+    },
+  ): Promise<{ paymentUrl: string; reference: string; transactionId?: string }> {
+    const config = await this.paymentConfigService.getFullConfig(tenantId);
+    if (!config?.fedapaySecretKey) {
+      throw new BadRequestException(
+        "L'école n'a pas configuré FedaPay. Contactez l'administration pour activer le paiement en ligne.",
+      );
+    }
+
+    const amount = Math.floor(Number(body.amount) || 0);
+    if (amount <= 0) {
+      throw new BadRequestException('Montant invalide');
+    }
+
+    const studentName = `${body.studentFirstName || ''} ${body.studentLastName || ''}`.trim() || 'Élève';
+
+    // 1. Création de la transaction FedaPay (API v1 — enveloppe "v1/transaction")
+    const createRes = await fetch(`${FEDAPAY_API_URL}/transactions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.fedapaySecretKey}`,
+        'Content-Type': 'application/json',
+        'X-Idempotency-Key': `mobile-${body.studentAccountId}-${Date.now()}`,
+      },
+      body: JSON.stringify({
+        transaction: {
+          amount,
+          description: `Scolarité ${studentName}`.substring(0, 100),
+          merchant_reference: `MOB-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+        },
+        customer: {
+          firstname: body.studentFirstName || 'Parent',
+          lastname: body.studentLastName || '',
+        },
+        custom_metadata: {
+          studentAccountId: body.studentAccountId,
+          academicYearId: body.academicYearId,
+          studentMatricule: body.studentMatricule || '',
+          source: 'mobile-parent',
+        },
+      }),
+    });
+
+    const createJson: any = await createRes.json().catch(() => ({}));
+    if (!createRes.ok) {
+      this.logger.error(
+        `FedaPay createCheckoutLink: HTTP ${createRes.status} — ${JSON.stringify(createJson).substring(0, 400)}`,
+      );
+      throw new BadRequestException(
+        createJson?.message || 'Impossible de créer la transaction FedaPay',
+      );
+    }
+
+    // Réponse v1 : {"v1/transaction": {...}} — on lit les deux niveaux.
+    const tx = createJson?.['v1/transaction'] || createJson?.transaction || createJson;
+    const reference: string = String(tx?.reference || tx?.id || '');
+    const paymentUrl: string = String(
+      tx?.payment_url || tx?.paymentUrl || tx?.payment_link || tx?.url || '',
+    );
+
+    if (!reference || !paymentUrl) {
+      this.logger.error(
+        `FedaPay createCheckoutLink: réponse inattendue — reference=${reference} paymentUrl=${paymentUrl}`,
+      );
+      throw new BadRequestException('Réponse FedaPay inattendue (URL de paiement manquante)');
+    }
+
+    // 2. Métadonnées d'initiation — le webhook crée la FinanceTransaction
+    //    à la confirmation (même mécanique que le widget web).
+    try {
+      await this.paymentInitiationService.create({
+        tenantId,
+        reference,
+        provider: 'fedapay',
+        studentAccountId: body.studentAccountId,
+        academicYearId: body.academicYearId,
+        studentName,
+        amount,
+      });
+    } catch (err: any) {
+      // Non bloquant : le webhook échouera proprement (« initiation introuvable »)
+      // et l'administration verra le paiement dans le tableau FedaPay.
+      this.logger.warn(
+        `FedaPay createCheckoutLink: initiation non stockée pour ref=${reference}: ${err?.message}`,
+      );
+    }
+
+    this.logger.log(
+      `FedaPay createCheckoutLink OK — ref=${reference} | montant=${amount} | élève=${studentName}`,
+    );
+    return { paymentUrl, reference, transactionId: tx?.id ? String(tx.id) : undefined };
+  }
+
+  /**
    * Vérifie le statut d'une transaction Fedapay.
    * GET /v1/transactions/{id} avec la secret key.
    */

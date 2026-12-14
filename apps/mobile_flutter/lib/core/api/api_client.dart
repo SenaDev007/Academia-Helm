@@ -194,7 +194,11 @@ class ApiClient {
     // ⭐ CACHE-FIRST GET (miroir staleTime 5 min du web) — re-navigation
     //    sur une ressource fraîche = rendu INSTANTANÉ, plus d'attente
     //    réseau visible quand on revient sur un onglet déjà visité.
+    //    ⭐ extra['noCache'] = true → contournement PER-REQUÊTE (polling de
+    //       statut de paiement FedaPay : une réponse « pending » mise en
+    //       cache serait resservie pendant 5 min et bloquerait le suivi).
     if (!ApiClient.bypassCache &&
+        options.extra['noCache'] != true &&
         method == 'GET' &&
         !_isAuthPath(options.path) &&
         options.responseType == ResponseType.json) {
@@ -250,6 +254,7 @@ class ApiClient {
         await _localDb
             .invalidateResponseFamily(responseFamilyPath(_cacheKey(opts)));
       } else if (method == 'GET' &&
+          opts.extra['noCache'] != true &&
           !_isAuthPath(opts.path) &&
           opts.responseType == ResponseType.json &&
           response.statusCode == 200 &&

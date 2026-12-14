@@ -112,24 +112,32 @@ class TimetableSlot {
   final int dayOfWeek;
   final String startTime;
   final String endTime;
+  final String? subjectId;
   final String? subjectName;
   final String? subjectCode;
   final String? className;
   final String? teacherName;
   final String? roomName;
   final String? notes;
+  final String? step;
+  final String? schoolLevelId;
+  final String? academicYearId;
 
   const TimetableSlot({
     required this.id,
     required this.dayOfWeek,
     required this.startTime,
     required this.endTime,
+    this.subjectId,
     this.subjectName,
     this.subjectCode,
     this.className,
     this.teacherName,
     this.roomName,
     this.notes,
+    this.step,
+    this.schoolLevelId,
+    this.academicYearId,
   });
 
   factory TimetableSlot.fromJson(Map<String, dynamic> json) {
@@ -141,11 +149,14 @@ class TimetableSlot {
         json['teacher'] is Map<String, dynamic> ? json['teacher'] as Map<String, dynamic> : null;
     final Map<String, dynamic>? room =
         json['room'] is Map<String, dynamic> ? json['room'] as Map<String, dynamic> : null;
+    final Map<String, dynamic>? tt =
+        json['timetable'] is Map<String, dynamic> ? json['timetable'] as Map<String, dynamic> : null;
     return TimetableSlot(
       id: _s(json['id']) ?? '',
       dayOfWeek: _i(json['dayOfWeek']),
       startTime: _hhmm(json['startTime']),
       endTime: _hhmm(json['endTime']),
+      subjectId: _s(json['subjectId']) ?? (subject != null ? _s(subject['id']) : null),
       subjectName: _s(json['subjectName']) ??
           (subject != null ? _s(subject['name']) : null),
       subjectCode: _s(json['subjectCode']) ??
@@ -158,8 +169,52 @@ class TimetableSlot {
               : null),
       roomName: _s(json['roomName']) ?? (room != null ? _s(room['name']) : null),
       notes: _s(json['notes']),
+      step: _s(json['step']),
+      schoolLevelId: _s(json['schoolLevelId']) ?? (tt != null ? _s(tt['schoolLevelId']) : null),
+      academicYearId: _s(json['academicYearId']) ?? (tt != null ? _s(tt['academicYearId']) : null),
     );
   }
+
+  /// Durée en minutes (8h15-8h45 → 30) — ligne « 30min (8h15-8h45) » du web.
+  int get durationMinutes {
+    final DateTime? s = _parseHm(startTime);
+    final DateTime? e = _parseHm(endTime);
+    if (s == null || e == null) return 0;
+    final int mins = e.difference(s).inMinutes;
+    return mins > 0 ? mins : 0;
+  }
+}
+
+DateTime? _parseHm(String hm) {
+  final List<String> p = hm.split(':');
+  if (p.length < 2) return null;
+  final int? h = int.tryParse(p[0]);
+  final int? m = int.tryParse(p[1]);
+  if (h == null || m == null) return null;
+  return DateTime(2000, 1, 1, h, m);
+}
+
+/// Bloc horaire de la grille EDT — miroir `timeBlocks` du web
+/// (TimetableView : BLOCK / BREAK / LUNCH / CEREMONY…).
+class TimetableTimeBlock {
+  final String start;
+  final String end;
+  final String type;
+
+  const TimetableTimeBlock(this.start, this.end, this.type);
+
+  factory TimetableTimeBlock.fromJson(dynamic json) {
+    if (json is Map<String, dynamic>) {
+      return TimetableTimeBlock(
+        _hhmm(json['start']),
+        _hhmm(json['end']),
+        (json['type'] ?? 'BLOCK').toString(),
+      );
+    }
+    return const TimetableTimeBlock('08:00', '10:00', 'BLOCK');
+  }
+
+  bool get isBreak => type != 'BLOCK';
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -255,15 +310,21 @@ class ParentRepository {
 
   // ── Assiduité ──
 
-  /// Historique {date, status, notes} du mois courant (ou `month` YYYY-MM).
+  /// Historique {date, status, notes} :
+  ///   • academicYearId → TOUTE l'année scolaire (vue trimestres/mois du web) ;
+  ///   • month (YYYY-MM) → un seul mois (navigation) ;
+  ///   • sinon → mois courant (comportement web).
   Future<List<Map<String, dynamic>>> attendance(
     String studentId, {
     String? month,
+    String? academicYearId,
   }) async {
     final dynamic res = await _get(
       '/parent/attendance/$studentId',
       query: <String, dynamic>{
-        if (month != null && month.isNotEmpty) 'month': month,
+        if (academicYearId != null && academicYearId.isNotEmpty)
+          'academicYearId': academicYearId
+        else if (month != null && month.isNotEmpty) 'month': month,
       },
     );
     return _asMapList(_payload(res));
@@ -383,6 +444,78 @@ class ParentRepository {
     return _inner(res);
   }
 
+  /// ⭐ Niveaux scolaires — résolution schoolLevelId (school_levels) →
+  ///    educationLevelId (education_levels, index de timetable_configs),
+  ///    exactement comme le web TimetableView (GET /school-levels).
+  Future<List<Map<String, dynamic>>> schoolLevels() async {
+    final dynamic res = await _get('/school-levels');
+    return _asMapList(_payload(res));
+  }
+
+  /// ⭐ Config EDT (jours d'école + blocs horaires) — miroir du web
+  ///    GET /timetable-engine/config?schoolLevelId=X&academicYearId=Y
+  ///    Renvoie {schoolDays: [1,2,…], timeBlocks: [{start, end, type}, …]}
+  ///    ou une map vide si la config n'existe pas encore (défauts du web).
+  Future<Map<String, dynamic>> timetableConfig(
+    String schoolLevelId,
+    String academicYearId,
+  ) async {
+    try {
+      final Map<String, dynamic> res = await _getMap(
+        '/timetable-engine/config',
+        query: <String, dynamic>{
+          'schoolLevelId': schoolLevelId,
+          'academicYearId': academicYearId,
+        },
+      );
+      return _inner(res);
+    } on ApiException catch (e) {
+      // 404 « config non trouvée » → défauts (le web fait pareil : DEFAULT_TIME_BLOCKS).
+      if (e.statusCode == 404 || e.statusCode == 400) {
+        return const <String, dynamic>{};
+      }
+      rethrow;
+    }
+  }
+
+  /// ⭐ Paiement en ligne (mobile) — transaction FedaPay créée côté serveur
+  ///    + URL de paiement hébergée à ouvrir dans le navigateur (url_launcher),
+  ///    pendant du widget checkout.js du web.
+  Future<Map<String, dynamic>> fedapayCheckoutLink(
+    Map<String, dynamic> body,
+  ) async {
+    try {
+      final Response<dynamic> res = await _dio.post<dynamic>(
+        '/finance/payments/fedapay/checkout-link',
+        data: body,
+        // ⭐ Échec immédiat hors ligne — NE PAS mettre en file d'attente :
+        //    une initiation FedaPay différée créerait un décalage de montant.
+        options: Options(extra: <String, dynamic>{'noOutbox': true}),
+      );
+      final dynamic data = res.data;
+      if (data is Map<String, dynamic>) return _inner(data);
+      return const <String, dynamic>{};
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  /// Statut d'une transaction FedaPay (suivi après paiement mobile).
+  /// ⭐ noCache — le polling doit toujours repartir sur le réseau.
+  Future<Map<String, dynamic>> fedapayStatus(String reference) async {
+    try {
+      final Response<dynamic> res = await _dio.get<dynamic>(
+        '/finance/payments/fedapay/$reference/status',
+        options: Options(extra: <String, dynamic>{'noCache': true, 'noOutbox': true}),
+      );
+      final dynamic data = res.data;
+      if (data is Map<String, dynamic>) return _inner(data);
+      return const <String, dynamic>{};
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
   /// Emploi du temps d'un enfant — transposition de `ParentTimetablePage` :
   ///   1. Résolution classId (physique) → officialClassId (AcademicClass)
   ///   2. EDT de l'année, entries dispatchées vers l'enfant
@@ -412,6 +545,14 @@ class ParentRepository {
       if (ttId == null) continue;
       final Map<String, dynamic> detail = await timetable(ttId);
       final List<Map<String, dynamic>> entries = _asMapList(detail['entries']);
+      // ⭐ Meta du timetable parent (schoolLevelId + academicYearId) injectée
+      //    dans chaque entry — le rendu grille du web utilise cette config.
+      final Map<String, dynamic> ttMeta = <String, dynamic>{
+        'id': ttId,
+        'schoolLevelId': t['schoolLevelId'],
+        'academicYearId': t['academicYearId'] ?? academicYearId,
+        'name': t['name'],
+      };
       for (final Map<String, dynamic> e in entries) {
         final String? entryClassId = _s(e['classId']);
         final Map<String, dynamic>? entryClass =
@@ -423,7 +564,11 @@ class ParentRepository {
             (child.classId != null && entryClassId == child.classId) ||
             (officialClassId != null && entryOfficial == officialClassId);
         if (!belongs) continue;
-        slots.add(TimetableSlot.fromJson(e));
+        final Map<String, dynamic> enriched = <String, dynamic>{
+          ...e,
+          'timetable': ttMeta,
+        };
+        slots.add(TimetableSlot.fromJson(enriched));
       }
     }
     slots.sort((TimetableSlot a, TimetableSlot b) {

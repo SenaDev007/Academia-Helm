@@ -108,7 +108,9 @@ flutter build appbundle --release
 ```
 
 Produit : `build\app\outputs\bundle\release\app-release.aab`
-(sans `keystore.properties` le build reste debug-signé — ne pas livrer tel quel).
+(sans `keystore.properties` le build ÉCHOUE volontairement en quelques
+secondes avec le chemin attendu dans le message — plus aucun AAB
+debug-signé silencieux possible, cf. §Signature Play Store).
 
 Vérifier la signature si besoin :
 

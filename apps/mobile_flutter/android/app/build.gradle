@@ -42,8 +42,9 @@ if (flutterVersionName == null) {
 //   keyAlias=academiahelm
 //   keyPassword=********
 //
-// Copier ce fichier (et le .keystore) depuis apps/mobile/android/ pour
-// produire un AAB signé publiable sur le Play Store existant.
+// Copier keystore.properties à android/ (racine Gradle, gitigné) et le
+// .keystore à android/app/ — procédure Route A dans README-BUILD.md
+// (kit du 2026-10-25 ; ne JAMAIS éditer le keystore.properties du kit).
 // ═══════════════════════════════════════════════════════════════════════════
 def keystorePropertiesFile = rootProject.file("keystore.properties")
 def keystoreProperties = new Properties()
@@ -100,9 +101,20 @@ android {
             if (keystorePropertiesFile.exists()) {
                 signingConfig signingConfigs.release
             } else {
-                // Sans keystore.properties : build debug-signé (compile partout,
-                // ne pas livrer tel quel sur le Play Store).
-                signingConfig signingConfigs.debug
+                // ÉCHEC EXPLICITE (incident 2026-12-14) : l'ancien fallback
+                // debug-signé produisait un AAB systématiquement rejeté par
+                // Play Console (empreinte debug 39:9E ≠ 91:52 attendue) sans
+                // aucun avertissement visible. Un build release sans secrets
+                // de signature ne donne rien d'utilisable → on bloque.
+                throw new GradleException(
+                    "[Academia Helm] keystore.properties introuvable a " +
+                    keystorePropertiesFile.absolutePath +
+                    " : sans lui l'AAB serait debug-signe et REJETE par " +
+                    "Play Console (empreinte attendue 91:52:30:0A...). " +
+                    "Correctif (cf. README-BUILD.md) : copier le kit de " +
+                    "signature verbatim - keystore.properties -> android/ " +
+                    "et academia-helm-release.keystore -> android/app/ - " +
+                    "puis flutter clean + flutter build appbundle --release.")
             }
         }
     }

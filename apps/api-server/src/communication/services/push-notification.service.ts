@@ -41,7 +41,7 @@ export class PushNotificationService {
     if (this.initialized) return;
     const publicKey = this.configService.get<string>('VAPID_PUBLIC_KEY');
     const privateKey = this.configService.get<string>('VAPID_PRIVATE_KEY');
-    const subject = this.configService.get<string>('VAPID_SUBJECT') || 'mailto:contact@academiahelm.com';
+    const subject = this.configService.get<string>('VAPID_SUBJECT') || 'mailto:academiahelm@gmail.com';
 
     if (!publicKey || !privateKey) {
       this.logger.warn('VAPID keys not configured — push notifications disabled. Set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY env vars.');

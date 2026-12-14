@@ -795,7 +795,7 @@ export function MultiSchoolSettingsSection({ user, onSchoolCreated }: MultiSchoo
             5<sup>e</sup> école, le coût d&apos;activation relève d&apos;une <strong>tarification négociée</strong>
             (barème automatique : 1<sup>re</sup> école {formatCurrency(HELM_ACTIVATION_FEE)}, 2<sup>e</sup> −15 %,
             3<sup>e</sup> −20 %, 4<sup>e</sup> −25 %). Contactez{' '}
-            <strong>support@academiahelm.com</strong> pour convenir d&apos;un tarif de groupe — la création en
+            <strong>academiahelm@gmail.com</strong> pour convenir d&apos;un tarif de groupe — la création en
             libre-service est réservée aux 4 premières écoles.
           </p>
         ) : (
@@ -829,7 +829,7 @@ export function MultiSchoolSettingsSection({ user, onSchoolCreated }: MultiSchoo
             }}
             disabled={!eligibility?.eligible || annexNegotiated}
             className="bg-slate-900 hover:bg-slate-800 text-white"
-            title={annexNegotiated ? 'Tarification négociée dès la 5e école — contactez support@academiahelm.com' : undefined}
+            title={annexNegotiated ? 'Tarification négociée dès la 5e école — contactez academiahelm@gmail.com' : undefined}
           >
             <Plus className="w-4 h-4 mr-1" />
             Ajouter une école annexe
@@ -842,7 +842,7 @@ export function MultiSchoolSettingsSection({ user, onSchoolCreated }: MultiSchoo
           {annexNegotiated && !loading && (
             <p className="text-xs text-blue-700">
               À partir de la 5<sup>e</sup> école, la tarification est négociée — contactez{' '}
-              <strong>support@academiahelm.com</strong>.
+              <strong>academiahelm@gmail.com</strong>.
             </p>
           )}
         </div>

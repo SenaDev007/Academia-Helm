@@ -91,7 +91,7 @@ export function DBHealthCheck({ children }: { children: React.ReactNode }) {
               Réessayer
             </button>
             <p className="text-[10px] text-slate-400 mt-4">
-              Si le problème persiste, contactez le support : support@academiahelm.com
+              Si le problème persiste, contactez le support : academiahelm@gmail.com
             </p>
           </div>
         </div>

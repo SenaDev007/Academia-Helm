@@ -460,7 +460,7 @@ export class BillingReceiptService {
       <div class="lbl">Émetteur</div>
       <strong>YEHI OR Tech</strong><br />
       ${input.issuedByName ? `Agent : <strong>${this.esc(input.issuedByName)}</strong><br />` : ''}
-      ${input.issuedByEmail ? `${this.esc(input.issuedByEmail)}<br />` : ''}support@academiahelm.com
+      ${input.issuedByEmail ? `${this.esc(input.issuedByEmail)}<br />` : ''}academiahelm@gmail.com
     </div>
     <div>
       <div class="lbl">Client (payeur)</div>
@@ -506,7 +506,7 @@ export class BillingReceiptService {
       ? 'Ce reçu atteste de l\u2019encaissement des sommes indiquées ci-dessus et tient lieu de quittance. Document généré automatiquement par la plateforme Academia Helm — numéro unique, opposable.'
       : 'Facture émise par YEHI OR Tech au titre de la souscription Academia Helm. TVA non applicable (activité non assujettie). Les règlements en espèces sont attestés par des reçus d\u2019encaissement numérotés.'}
     ${input.note ? ' ' + this.esc(input.note) : ''}
-    contact : support@academiahelm.com · www.academiahelm.com
+    contact : academiahelm@gmail.com · www.academiahelm.com
   </p>
 </body>
 </html>`;

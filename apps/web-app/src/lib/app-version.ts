@@ -20,8 +20,9 @@
  *      (zéro flash, zéro mismatch d'hydratation), puis la remplace par la
  *      version runtime si l'API répond (cache localStorage 1 h).
  *
- *   2. COPYRIGHT — l'année est TOUJOURS calculée à l'exécution :
- *      getCopyrightRange() → « 2021-2027 » etc. Plus jamais de millésime figé.
+ *   2. COPYRIGHT — millésime fixé à 2026 (demande du 2026-12-14 :
+ *      « © 2026 YEHI OR Tech — Tous droits réservés »). getCopyrightRange()
+ *      conserve la mécanique : « 2026 » aujourd'hui, évoluera seul ensuite.
  *
  * ⚠️ CONVENTION ÉQUIPE : à chaque livraison, bumper ENSEMBLE :
  *      apps/web-app/package.json           → "version"
@@ -36,22 +37,22 @@ import { API_BASE_URL } from './api-config';
 /** Version embarquée au build (package.json du web-app). */
 export const BUNDLED_APP_VERSION: string = pkg.version ?? '1.0.0';
 
-/** Première année d'exploitation de la plateforme (YEHI OR Tech). */
-export const COPYRIGHT_START_YEAR = 2021;
+/** Millésime affiché du copyright (demande promoteur : « © 2026 »). */
+export const COPYRIGHT_START_YEAR = 2026;
 
 /** Propriétaire du copyright. */
 export const COPYRIGHT_OWNER = 'YEHI OR Tech';
 
 /**
  * Année(s) du copyright, calculée à l'exécution :
- * « 2021-2026 » (ou simplement « 2026 » si l'année de départ == année courante).
+ * « 2026 » (ou « 2026-2027 » l'année suivante).
  */
 export function getCopyrightRange(startYear: number = COPYRIGHT_START_YEAR): string {
   const current = new Date().getFullYear();
   return current > startYear ? `${startYear}-${current}` : `${startYear}`;
 }
 
-/** Libellé complet du copyright : « © 2021-2026 YEHI OR Tech ». */
+/** Libellé complet du copyright : « © 2026 YEHI OR Tech ». */
 export function getCopyrightLabel(): string {
   return `© ${getCopyrightRange()} ${COPYRIGHT_OWNER}`;
 }

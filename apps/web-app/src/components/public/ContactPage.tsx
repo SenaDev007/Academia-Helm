@@ -178,11 +178,11 @@ export default function ContactPage() {
                 </div>
                 <h3 className="text-lg font-bold mb-2" style={{ color: NAVY }}>Email</h3>
                 <a
-                  href="mailto:support@academiahelm.com"
+                  href="mailto:academiahelm@gmail.com"
                   className="text-sm font-medium hover:underline transition-colors"
                   style={{ color: BLUE }}
                 >
-                  support@academiahelm.com
+                  academiahelm@gmail.com
                 </a>
                 <p className="text-xs text-gray-400 mt-2">Réponse sous 48h ouvrées</p>
               </div>
@@ -434,8 +434,8 @@ export default function ContactPage() {
                     </div>
                     <div>
                       <p className="text-sm font-semibold" style={{ color: NAVY }}>Email</p>
-                      <a href="mailto:support@academiahelm.com" className="text-sm text-gray-500 hover:underline">
-                        support@academiahelm.com
+                      <a href="mailto:academiahelm@gmail.com" className="text-sm text-gray-500 hover:underline">
+                        academiahelm@gmail.com
                       </a>
                     </div>
                   </div>

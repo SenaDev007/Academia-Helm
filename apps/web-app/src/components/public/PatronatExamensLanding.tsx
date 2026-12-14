@@ -867,8 +867,8 @@ export default function PatronatExamensLanding() {
               {
                 icon: 'mail',
                 label: 'Courriel',
-                value: 'support@academiahelm.com',
-                href: 'mailto:support@academiahelm.com',
+                value: 'academiahelm@gmail.com',
+                href: 'mailto:academiahelm@gmail.com',
               },
               {
                 icon: 'phone',
@@ -987,7 +987,7 @@ export default function PatronatExamensLanding() {
 
           <div className="mt-14 pt-8 border-t border-blue-400/10 flex flex-col sm:flex-row justify-between items-center gap-4">
             <p className="text-xs text-blue-100/40">
-              © {new Date().getFullYear()} Academia Helm. Tous droits réservés.
+              © 2026 YEHI OR Tech — Tous droits réservés
             </p>
             <div className="flex gap-6">
               <Link

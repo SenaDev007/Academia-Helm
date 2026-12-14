@@ -54,7 +54,7 @@ export class SiteContentService {
 
   /** Contact statique Academia Helm — ne change jamais */
   private static readonly STATIC_CONTACT = `CONTACT :
-- Email : support@academiahelm.com — Réponse sous 48h ouvrées
+- Email : academiahelm@gmail.com — Réponse sous 48h ouvrées
 - Téléphone : +229 01 41 36 08 03
 - Adresse : Parakou, Bénin — Afrique de l'Ouest
 - WhatsApp : wa.me/2290141360803

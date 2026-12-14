@@ -54,7 +54,7 @@ export default function LegalNoticesPage() {
                 2. Contact
               </h2>
               <p>
-                <strong>Support :</strong> support@academiahub.com
+                <strong>Support :</strong> academiahelm@gmail.com
               </p>
             </section>
 

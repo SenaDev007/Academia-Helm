@@ -726,7 +726,7 @@ export class ContractGenerationService {
     </tr>
   </table>
 
-  <p class="footer-note">YEHI OR Tech — Academia Helm · support@academiahelm.com · www.academiahelm.com · Parakou, République du Bénin</p>
+  <p class="footer-note">YEHI OR Tech — Academia Helm · academiahelm@gmail.com · www.academiahelm.com · Parakou, République du Bénin</p>
 </body>
 </html>`;
   }

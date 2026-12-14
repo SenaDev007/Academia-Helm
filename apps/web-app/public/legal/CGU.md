@@ -367,7 +367,7 @@ Si une clause des présentes CGU est déclarée nulle ou inapplicable, les autre
 Pour toute question relative aux présentes CGU, vous pouvez nous contacter :
 
 **YEHI OR Tech**  
-Email : contact@academiahelm.com  
+Email : academiahelm@gmail.com  
 Site web : www.academiahelm.com
 
 ---

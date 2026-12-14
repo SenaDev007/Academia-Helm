@@ -41,7 +41,7 @@ export class CommunityAuthService {
 
   /** Clé de contact équipe : email de l'admin bootstrap (ou défaut produit) */
   teamContact(): string {
-    return this.config.get<string>('COMMUNITY_ADMIN_EMAIL') ?? 'contact@academiahelm.com';
+    return this.config.get<string>('COMMUNITY_ADMIN_EMAIL') ?? 'academiahelm@gmail.com';
   }
 
   validateRegistration(input: { email: string; password: string; displayName: string }) {

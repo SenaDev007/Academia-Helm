@@ -355,7 +355,7 @@ export function generateOrganizationSchema() {
         '@type': 'ContactPoint',
         contactType: 'customer support',
         telephone: '+2290141360803',
-        email: 'support@academiahelm.com',
+        email: 'academiahelm@gmail.com',
         availableLanguage: ['French', 'English'],
       },
       {

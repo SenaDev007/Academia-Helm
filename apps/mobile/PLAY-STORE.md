@@ -87,7 +87,7 @@ personnel reste utilisable au prix du délai de test fermé.
    organisation selon le type choisi) — les nouvelles règles Google exigent
    cette étape avant toute publication.
 4. Renseigner un **e-mail de contact** public (montré sur la fiche) et un
-   téléphone : utiliser `support@academiahelm.com` **après vérification de
+   téléphone : utiliser `academiahelm@gmail.com` **après vérification de
    la boîte** (voir note §5.7).
 
 ---
@@ -369,9 +369,9 @@ https://academiahelm.com/legal/privacy
 
 La page mentionne le RGPD, le droit de suppression et un e-mail de contact.
 **Point à vérifier avant soumission** : la page indique
-`support@academiahub.com` (Hub, pas Helm). S'assurer que cette adresse
+`academiahelm@gmail.com` (Hub, pas Helm). S'assurer que cette adresse
 existe réellement et est suivie — sinon corriger la page vers
-`support@academiahelm.com` et renseigner la même adresse comme e-mail de
+`academiahelm@gmail.com` et renseigner la même adresse comme e-mail de
 contact Play Console. Les réviseurs testent parfois ces adresses.
 
 ### 5.8 Pays et disponibilité
@@ -524,7 +524,7 @@ la paire (applicationId, clé d'upload) qui identifie la continuité de l'app.
 | Description courte | voir A.2 | 80 ✅ |
 | Description complète | voir A.3 | 4000 ✅ (~1500) |
 | Éditeur (nom développeur) | `Yehiortech` | 30 ✅ (9) |
-| Adresse e-mail | `support@academiahelm.com` (après vérif. §5.7) | — |
+| Adresse e-mail | `academiahelm@gmail.com` (après vérif. §5.7) | — |
 | Téléphone | facultatif | — |
 | Site web | `https://academiahelm.com` | — |
 
@@ -599,7 +599,7 @@ Première version publique d'Academia Helm sur Android.
 |---|---|
 | Éditeur (nom développeur) | `Yehiortech` |
 | Site web | `https://academiahelm.com` |
-| E-mail | `support@academiahelm.com` (après vérification §5.7) |
+| E-mail | `academiahelm@gmail.com` (après vérification §5.7) |
 | Téléphone | facultatif |
 | Package (lecture auto par l'AAB) | `com.yehiortech.academiahelm` |
 

@@ -12,7 +12,7 @@ import '../../core/theme/helm_palette.dart';
 ///
 /// Sources des informations (site public, réelles) :
 ///   • Éditeur / adresse   : Parakou, Bénin — Afrique de l'Ouest
-///   • Email               : support@academiahelm.com  (footer + contact landing)
+///   • Email               : academiahelm@gmail.com  (footer + contact landing)
 ///   • Téléphone           : +229 01 41 36 08 03       (contact landing)
 ///   • Site                : academiahelm.com
 ///   • Conformité          : RGPD · standards internationaux (footer)
@@ -79,7 +79,6 @@ class _AboutSheetState extends State<_AboutSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final int year = DateTime.now().year;
     return SizedBox(
       height: MediaQuery.of(context).size.height * 0.88,
       child: Column(
@@ -199,8 +198,8 @@ class _AboutSheetState extends State<_AboutSheet> {
                 _ContactTile(
                   icon: Icons.mail_outline,
                   label: 'E-mail',
-                  value: 'support@academiahelm.com',
-                  onTap: () => _openLink('mailto:support@academiahelm.com'),
+                  value: 'academiahelm@gmail.com',
+                  onTap: () => _openLink('mailto:academiahelm@gmail.com'),
                 ),
                 _ContactTile(
                   icon: Icons.phone_outlined,
@@ -231,7 +230,7 @@ class _AboutSheetState extends State<_AboutSheet> {
                   child: Column(
                     children: <Widget>[
                       Text(
-                        '© 2021\u2013$year YEHI OR Tech — Tous droits réservés.',
+                        '© 2026 YEHI OR Tech — Tous droits réservés',
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           fontSize: 11,

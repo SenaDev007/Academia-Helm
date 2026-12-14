@@ -182,7 +182,7 @@ export default function PilotageLayout({ user, tenant, children }: PilotageLayou
                 <span className="text-gray-300 hidden sm:inline">|</span>
                 {/* ⭐ 2026-11-27 — copyright AUTOMATIQUE : l'année est calculée
                     à l'exécution (plus de « 2021-2026 » figé dans le code) */}
-                <span className="text-[10px] text-gray-400 hidden sm:inline">© {getCopyrightRange()} YEHI OR Tech</span>
+                <span className="text-[10px] text-gray-400 hidden sm:inline">© 2026 YEHI OR Tech — Tous droits réservés</span>
               </div>
 
               {/* Right: Status indicators */}

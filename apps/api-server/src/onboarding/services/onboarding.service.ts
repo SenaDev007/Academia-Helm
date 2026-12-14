@@ -964,8 +964,8 @@ export class OnboardingService {
       // Appeler la méthode publique de FedaPayService
       await this.fedapayService.sendOnboardingPaymentSuccessEmail(paymentId, transaction, {
         noreplyFrom: process.env.EMAIL_FROM_NOREPLY || 'noreply@academiahelm.com',
-        supportFrom: process.env.EMAIL_FROM_SUPPORT || 'support@academiahelm.com',
-        supportEmail: process.env.EMAIL_FROM_SUPPORT || 'support@academiahelm.com',
+        supportFrom: process.env.EMAIL_FROM_SUPPORT || 'academiahelm@gmail.com',
+        supportEmail: process.env.EMAIL_FROM_SUPPORT || 'academiahelm@gmail.com',
         siteUrl: process.env.FRONTEND_URL || 'https://academiahelm.com',
         portalUrl: `${process.env.FRONTEND_URL || 'https://academiahelm.com'}/portal`,
         signupUrl: `${process.env.FRONTEND_URL || 'https://academiahelm.com'}/signup`,

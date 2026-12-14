@@ -54,8 +54,8 @@ export default function CGVPage() {
                 
                 <p className="text-sm text-slate-600">
                   Pour toute question relative aux CGV, contactez-nous à{' '}
-                  <a href="mailto:contact@academiahub.com" className="text-soft-gold hover:underline">
-                    contact@academiahub.com
+                  <a href="mailto:academiahelm@gmail.com" className="text-soft-gold hover:underline">
+                    academiahelm@gmail.com
                   </a>
                 </p>
               </div>

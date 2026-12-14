@@ -231,7 +231,7 @@ export async function POST(req: Request) {
 
     const emailResult = await getResend().emails.send({
       from: 'Academia Helm Contact <noreply@academiahelm.com>',
-      to: ['support@academiahelm.com'],
+      to: ['academiahelm@gmail.com'],
       replyTo: email.trim(),
       subject: `[Contact] ${subject} — ${name}`,
       html: buildEmailHtml(body),

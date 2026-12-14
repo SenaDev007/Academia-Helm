@@ -201,7 +201,7 @@ export default function PrivacyPolicyPage() {
               Pour toute question ou demande concernant cette politique de confidentialité et
               l&apos;exercice de vos droits, vous pouvez nous contacter à&nbsp;:
               <br />
-              <strong>Email&nbsp;:</strong> support@academiahelm.com
+              <strong>Email&nbsp;:</strong> academiahelm@gmail.com
             </p>
 
             <section className="mt-8 pt-6 border-t border-gray-200">

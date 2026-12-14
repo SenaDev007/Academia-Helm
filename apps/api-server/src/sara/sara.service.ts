@@ -934,7 +934,7 @@ YEHI OR Tech — entreprise technologique béninoise (Parakou, Bénin)
 - Mission : Démocratiser l'accès à une gestion scolaire moderne pour toutes les écoles privées d'Afrique de l'Ouest
 - Vision : Devenir la plateforme de référence pour la gestion éducative en Afrique francophone
 - Valeurs : Innovation adaptée au contexte africain, accessibilité financière, excellence technique, impact social, proximité utilisateurs
-- Contact : contact@yehiortech.com | support@academiahelm.com | +229 01 41 36 08 03
+- Contact : contact@yehiortech.com | academiahelm@gmail.com | +229 01 41 36 08 03
 
 ═══════════════════════════════════════════════════════════
 TECHNIQUES DE CLOSING (UTILISE-LES NATURELLEMENT)

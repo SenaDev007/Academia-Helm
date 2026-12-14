@@ -197,7 +197,7 @@ export function amountToFrenchWords(n: number): string {
 }
 
 const today = new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
-const SUPPORT_EMAIL = 'support@academiahelm.com';
+const SUPPORT_EMAIL = 'academiahelm@gmail.com';
 
 export default function ContractStep({
   draftId, schoolName, promoterName, directorName, schoolAddress, schoolCity,

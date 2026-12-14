@@ -1654,8 +1654,8 @@ const contactCards = [
   {
     icon: Mail,
     label: 'Email',
-    value: 'support@academiahelm.com',
-    href: 'mailto:support@academiahelm.com',
+    value: 'academiahelm@gmail.com',
+    href: 'mailto:academiahelm@gmail.com',
   },
   {
     icon: Phone,

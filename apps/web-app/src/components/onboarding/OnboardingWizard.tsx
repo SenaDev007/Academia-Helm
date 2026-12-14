@@ -2100,7 +2100,7 @@ export default function OnboardingWizard() {
                       disabled={(data.annexes || []).length >= MAX_ANNEXES}
                       className="px-3 py-1.5 text-xs font-semibold rounded-md border border-blue-300 text-blue-700 hover:bg-blue-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1"
                       title={(data.annexes || []).length >= MAX_ANNEXES
-                        ? "Au-delà de 4 écoles, la tarification du coût d'activation est négociée (contactez support@academiahelm.com)"
+                        ? "Au-delà de 4 écoles, la tarification du coût d'activation est négociée (contactez academiahelm@gmail.com)"
                         : 'Ajouter une école annexe'}
                     >
                       <PlusIcon className="w-3.5 h-3.5" />
@@ -2178,7 +2178,7 @@ export default function OnboardingWizard() {
                       {(data.annexes || []).length >= MAX_ANNEXES && (
                         <p className="text-xs text-slate-500">
                           Au-delà de 4 écoles, la tarification du coût d&apos;activation est <strong>négociée</strong> avec
-                          Academia Helm (contactez support@academiahelm.com) — l&apos;ajout d&apos;annexes supplémentaires
+                          Academia Helm (contactez academiahelm@gmail.com) — l&apos;ajout d&apos;annexes supplémentaires
                           est réservé aux groupes de 4 écoles maximum en libre-service.
                         </p>
                       )}

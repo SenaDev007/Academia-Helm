@@ -44,7 +44,6 @@ function SocialIcon({ name }: { name: 'Facebook' | 'LinkedIn' | 'X' | 'YouTube' 
 }
 
 export default function InstitutionalFooter() {
-  const currentYear = new Date().getFullYear();
   const { scrollYProgress } = useScroll();
   const cinematicProgress = useSpring(scrollYProgress, {
     stiffness: 70,
@@ -236,8 +235,8 @@ export default function InstitutionalFooter() {
               <h3 className={`text-lg sm:text-xl text-white mb-4 sm:mb-5 font-semibold`}>Contact</h3>
               <div className="space-y-1.5 sm:space-y-2 mb-5 sm:mb-6">
                 <p className={cn(typo('base'), 'text-white font-medium')}>Support</p>
-                <a href="mailto:support@academiahub.com" className={cn(typo('small'), 'text-white/70 hover:text-gold-500 transition-colors')}>
-                  support@academiahub.com
+                <a href="mailto:academiahelm@gmail.com" className={cn(typo('small'), 'text-white/70 hover:text-gold-500 transition-colors')}>
+                  academiahelm@gmail.com
                 </a>
                 <p className={cn(typo('small'), 'text-white/70')}>Zone d&apos;operation: Afrique de l&apos;Ouest</p>
               </div>
@@ -268,7 +267,7 @@ export default function InstitutionalFooter() {
         <div className={cn('py-4 sm:py-5 border-t border-navy-800', 'flex flex-col md:flex-row items-center justify-between gap-3 sm:gap-4')}>
           <div className="flex flex-col md:flex-row items-center gap-2 md:gap-6 text-center md:text-left">
             <p className={cn(typo('caption'), 'text-white text-center md:text-left')}>
-              © 2021-{currentYear} Academia Helm — Plateforme de pilotage éducatif.
+              © 2026 YEHI OR Tech — Tous droits réservés
             </p>
             <div className="flex flex-wrap items-center justify-center md:justify-start gap-x-3 gap-y-1">
               <span className={cn(typo('caption'), 'text-white')}>Conforme</span>

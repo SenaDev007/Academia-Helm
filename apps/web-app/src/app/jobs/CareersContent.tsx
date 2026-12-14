@@ -1583,7 +1583,7 @@ export function CareersContent({
 
       {/* Simple copyright footer */}
       <footer className="bg-[#0b2f73] text-white/60 py-6 border-t border-[#1d4fa5]/30 text-center text-xs">
-        <p>© {new Date().getFullYear()} Academia Helm. Tous droits réservés.</p>
+        <p>© 2026 YEHI OR Tech — Tous droits réservés</p>
       </footer>
     </div>
   );

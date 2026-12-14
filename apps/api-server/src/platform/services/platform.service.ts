@@ -1835,7 +1835,7 @@ export class PlatformService {
   async getSettings() {
     const result: Record<string, any> = {
       platformName: 'Academia Helm',
-      supportEmail: 'support@academiahelm.com',
+      supportEmail: 'academiahelm@gmail.com',
       billingEmail: 'billing@academiahelm.com',
       defaultPlan: 'SEED',
       trialDurationDays: 30,

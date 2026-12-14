@@ -766,7 +766,7 @@ export class ContractController {
     <p style="font-size:13px;">Cordialement,<br/><strong>L'équipe YEHI OR Tech</strong></p>
   </div>
   <div style="background:#0a1d3f;padding:16px;border-radius:0 0 8px 8px;text-align:center;">
-    <p style="color:#bfdbfe;font-size:11px;margin:0;">YEHI OR Tech — Academia Helm · support@academiahelm.com · www.academiahelm.com</p>
+    <p style="color:#bfdbfe;font-size:11px;margin:0;">YEHI OR Tech — Academia Helm · academiahelm@gmail.com · www.academiahelm.com</p>
   </div>
 </body></html>`;
 
@@ -1156,7 +1156,7 @@ export class ContractController {
 
     <p style="font-size: 13px; line-height: 1.6;">
       Pour toute question, notre équipe support est disponible à
-      <a href="mailto:support@academiahelm.com" style="color: #0b2f73;">support@academiahelm.com</a>
+      <a href="mailto:academiahelm@gmail.com" style="color: #0b2f73;">academiahelm@gmail.com</a>
       ou via WhatsApp au +229 00 00 00 00.
     </p>
 
@@ -1168,7 +1168,7 @@ export class ContractController {
 
   <div style="background: #0a1d3f; padding: 16px; border-radius: 0 0 8px 8px; text-align: center;">
     <p style="color: #bfdbfe; font-size: 11px; margin: 0;">
-      YEHI OR Tech — Academia Helm · support@academiahelm.com · www.academiahelm.com<br>
+      YEHI OR Tech — Academia Helm · academiahelm@gmail.com · www.academiahelm.com<br>
       Parakou, République du Bénin · © 2026
     </p>
   </div>
@@ -1259,7 +1259,7 @@ export class ContractController {
     </p>
     <p style="font-size: 12px; color: #6b7280; line-height: 1.6;">
       Ce lien est valable 7 jours. Si vous avez des questions, contactez-nous à
-      <a href="mailto:support@academiahelm.com" style="color: #0b2f73;">support@academiahelm.com</a>.
+      <a href="mailto:academiahelm@gmail.com" style="color: #0b2f73;">academiahelm@gmail.com</a>.
     </p>
     <p style="font-size: 13px;">
       Cordialement,<br>
@@ -1269,7 +1269,7 @@ export class ContractController {
 
   <div style="background: #0a1d3f; padding: 16px; border-radius: 0 0 8px 8px; text-align: center;">
     <p style="color: #bfdbfe; font-size: 11px; margin: 0;">
-      YEHI OR Tech — Academia Helm · support@academiahelm.com · www.academiahelm.com
+      YEHI OR Tech — Academia Helm · academiahelm@gmail.com · www.academiahelm.com
     </p>
   </div>
 </body>

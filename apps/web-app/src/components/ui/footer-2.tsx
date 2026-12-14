@@ -134,8 +134,8 @@ const socialLinks = [
 const contactInfo = [
   {
     icon: <Mail size={18} className="text-[#f5b335]" />,
-    text: "support@academiahelm.com",
-    href: "mailto:support@academiahelm.com",
+    text: "academiahelm@gmail.com",
+    href: "mailto:academiahelm@gmail.com",
   },
   {
     icon: <Phone size={18} className="text-[#f5b335]" />,
@@ -150,7 +150,6 @@ const contactInfo = [
 
 export function Footer2() {
   // ⭐ Année du copyright AUTOMATIQUE (recalculée à chaque rendu).
-  const currentYear = new Date().getFullYear();
   // ⭐ Version applicative DYNAMIQUE : bundlée au 1er rendu puis révalidée
   //    depuis /health de l'API — plus aucune version figée dans le code.
   const appVersion = useAppVersion();
@@ -260,7 +259,7 @@ export function Footer2() {
                 sans cadre circulaire ni fond blanc (exigence promoteur). */}
             <LogoCircle size={28} animated={false} framed={false} />
             <p className="text-xs text-white/50">
-              © {currentYear} Academia<span className="text-amber-300">Helm</span>. Tous droits réservés.
+              © 2026 YEHI OR Tech — Tous droits réservés
             </p>
             {/* ⭐ 2026-11-27 — version DYNAMIQUE de la plateforme (même source
                 que le footer de l'application : /health de l'API) */}

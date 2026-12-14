@@ -112,4 +112,4 @@ export const ANNEX_NEGOTIATED_MESSAGE =
   "À partir de la 5e école, la tarification du coût d'activation est négociée " +
   'avec Academia Helm (barème automatique limité à 4 établissements : ' +
   '500 000 FCFA la 1re école, −15 % la 2e, −20 % la 3e, −25 % la 4e). ' +
-  'Contactez support@academiahelm.com pour convenir d\'un tarif de groupe.';
+  'Contactez academiahelm@gmail.com pour convenir d\'un tarif de groupe.';

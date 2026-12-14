@@ -187,7 +187,7 @@ Cette documentation couvre la stratégie IA complète d'Academia Hub, incluant O
 Pour toute question sur la stratégie IA :
 
 **YEHI OR Tech**  
-Email : contact@academiahub.com
+Email : academiahelm@gmail.com
 
 ---
 

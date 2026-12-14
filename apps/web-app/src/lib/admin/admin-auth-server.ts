@@ -442,7 +442,7 @@ export async function sendOtpEmail(
   const fromEmail =
     process.env.ADMIN_EMAIL_FROM ||
     'Academia Helm <noreply@academiahelm.com>';
-  const replyTo = process.env.ADMIN_EMAIL_REPLY_TO || 'support@academiahelm.com';
+  const replyTo = process.env.ADMIN_EMAIL_REPLY_TO || 'academiahelm@gmail.com';
 
   try {
     const resend = new Resend(resendApiKey);

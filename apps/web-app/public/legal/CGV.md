@@ -18,7 +18,7 @@ Ces CGV s'appliquent à tous les établissements d'enseignement privés souhaita
 
 **YEHI OR Tech**  
 Siège social : [Adresse à compléter]  
-Email : contact@academiahelm.com  
+Email : academiahelm@gmail.com  
 Site web : www.academiahelm.com
 
 ---
@@ -196,7 +196,7 @@ Conformément à la législation en vigueur, l'Établissement dispose d'un déla
 ### 8.2. Exercice du Droit de Rétractation
 
 Pour exercer son droit de rétractation, l'Établissement doit :
-- Envoyer un email à contact@academiahelm.com
+- Envoyer un email à academiahelm@gmail.com
 - Indiquer clairement sa volonté de se rétracter
 - Fournir les informations de commande
 
@@ -311,7 +311,7 @@ Une documentation complète est disponible sur la plateforme pour guider l'utili
 
 ### 14.1. Réclamations
 
-Toute réclamation doit être adressée par email à contact@academiahelm.com. L'Éditeur s'engage à répondre dans un délai de 5 jours ouvrables.
+Toute réclamation doit être adressée par email à academiahelm@gmail.com. L'Éditeur s'engage à répondre dans un délai de 5 jours ouvrables.
 
 ### 14.2. Médiation
 
@@ -348,7 +348,7 @@ Le fait pour l'une des parties de ne pas se prévaloir d'une clause des présent
 Pour toute question relative aux présentes CGV, vous pouvez nous contacter :
 
 **YEHI OR Tech**  
-Email : contact@academiahelm.com  
+Email : academiahelm@gmail.com  
 Site web : www.academiahelm.com
 
 ---

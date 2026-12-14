@@ -37,6 +37,7 @@
  */
 
 import { useEffect } from 'react';
+import { PWA_ENABLED } from '@/lib/pwa/pwa-config';
 
 /** Garde-fou anti-boucle de rechargement (une guérison max / 60 s). */
 const HEAL_FLAG = 'ah_sw_heal_reload';
@@ -127,6 +128,11 @@ async function purgeAhCaches(): Promise<void> {
 
 export function SWVersionGuard() {
   useEffect(() => {
+    // ⛔ PWA DÉSACTIVÉE (2026-12-14, demande promoteur — voir
+    //    src/lib/pwa/pwa-config.ts) : ce composant ré-enregistrerait /sw.js,
+    //    ce qui contredirait la désactivation — il ne fait donc plus rien.
+    //    Code conservé pour réactivation.
+    if (!PWA_ENABLED) return;
     if (typeof window === 'undefined') return;
     if (!('serviceWorker' in navigator)) return;
     if (process.env.NODE_ENV !== 'production') return;

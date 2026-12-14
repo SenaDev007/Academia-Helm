@@ -27,12 +27,47 @@
  */
 
 import { useEffect } from 'react';
+import { PWA_ENABLED } from '@/lib/pwa/pwa-config';
 
 export function UniversalSWRegister() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (!('serviceWorker' in navigator)) return;
     if (process.env.NODE_ENV !== 'production') return;
+
+    // ⛔ PWA DÉSACTIVÉE (2026-12-14, demande promoteur — voir
+    //    src/lib/pwa/pwa-config.ts) : on n'enregistre PLUS le Service
+    //    Worker, et on désenregistre ceux déjà installés + purge les caches
+    //    offline pour que la PWA soit réellement éteinte chez les visiteurs
+    //    existants (desktop ET mobile). Le code d'enregistrement est
+    //    conservé intact pour une réactivation en un seul flag.
+    if (!PWA_ENABLED) {
+      (async () => {
+        try {
+          const registrations = await navigator.serviceWorker.getRegistrations();
+          for (const reg of registrations) {
+            const swUrl = reg.active?.scriptURL || '';
+            // Partytown (Google Analytics dans un Web Worker) a besoin de son
+            // propre SW sur /~partytown/ — il n'a PAS de rapport avec la PWA,
+            // on le laisse donc en place.
+            if (swUrl.includes('partytown')) continue;
+            console.log('[SW] PWA désactivée — désenregistrement de:', swUrl || 'SW');
+            await reg.unregister();
+          }
+          // Purger les caches créés par le SW (offline shell, pré-cache
+          // modules, etc.) — sans SW, ils ne serviraient qu'à occuper de
+          // l'espace et à servir des ressources périmées.
+          const cacheNames = await caches.keys();
+          await Promise.all(cacheNames.map((name) => caches.delete(name)));
+          if (cacheNames.length > 0) {
+            console.log('[SW] PWA désactivée — caches purgés:', cacheNames.join(', '));
+          }
+        } catch (err) {
+          console.warn('[SW] Désactivation PWA — nettoyage impossible:', err);
+        }
+      })();
+      return;
+    }
 
     (async () => {
       try {

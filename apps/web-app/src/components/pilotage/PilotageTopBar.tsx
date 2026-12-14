@@ -41,7 +41,10 @@ import { LanguageSwitcher } from '@/contexts/I18nContext';
 // import { useOffline, useSyncStatus } from '@/hooks/useOffline';
 import InAppReviewModal from '@/components/reviews/InAppReviewModal';
 import NotificationDropdown from '@/components/notifications/NotificationDropdown';
-import { DesktopUpdateBadge } from '@/components/header/DesktopUpdateBadge';
+// ⛔ 2026-12-14 (demande promoteur) — bouton « Desktop » SUPPRIMÉ du header de
+//    l'application. DesktopUpdateBadge n'est plus monté (le composant reste
+//    dans src/components/header/DesktopUpdateBadge.tsx pour une réactivation
+//    éventuelle). La page /downloads reste accessible pour les téléchargements.
 // ⭐ Double casquette : bascule instantanée vers l'UI Enseignant sans déconnexion
 import PortalSwitchButton from '@/components/auth/PortalSwitchButton';
 // ⛔ OFFLINE-FIRST DÉSACTIVÉ — SyncButton supprimé
@@ -526,8 +529,8 @@ export default function PilotageTopBar({ user, tenant, onMenuClick, mobileDrawer
             {/* Notifications in-app (cloche avec dropdown) — admissions, candidatures, etc. */}
             <NotificationDropdown />
 
-            {/* ── Bouton "Télécharger l'app desktop" — visible UNIQUEMENT par le PROMOTER ── */}
-            <DesktopUpdateBadge userRole={user.role} />
+            {/* ⛔ 2026-12-14 (demande promoteur) — bouton « Desktop » supprimé
+                du header de l'application : <DesktopUpdateBadge userRole={user.role} /> */}
 
             {/* ⛔ OFFLINE-FIRST DÉSACTIVÉ — SyncButton supprimé */}
             {/* <SyncButton /> */}

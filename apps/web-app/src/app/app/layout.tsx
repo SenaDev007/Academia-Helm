@@ -59,12 +59,14 @@ const PilotageLayout = dynamic(
  * Deux apps installables côte à côte sur PC et mobile.
  */
 export const metadata: Metadata = {
-  manifest: '/manifest-app.webmanifest',
-  appleWebApp: {
-    capable: true,
-    statusBarStyle: 'default',
-    title: 'Academia Helm',
-  },
+  // ⛔ PWA DÉSACTIVÉE (2026-12-14, demande promoteur — voir
+  //    src/lib/pwa/pwa-config.ts). Réactiver pour rouvrir l'installation :
+  // manifest: '/manifest-app.webmanifest',
+  // appleWebApp: {
+  //   capable: true,
+  //   statusBarStyle: 'default',
+  //   title: 'Academia Helm',
+  // },
 };
 
 export default async function AppLayout({

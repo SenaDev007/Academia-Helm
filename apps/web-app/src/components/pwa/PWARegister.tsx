@@ -25,9 +25,14 @@
  */
 
 import { useEffect } from 'react';
+import { PWA_ENABLED } from '@/lib/pwa/pwa-config';
 
 export function PWARegister() {
   useEffect(() => {
+    // ⛔ PWA DÉSACTIVÉE (2026-12-14, demande promoteur — voir
+    //    src/lib/pwa/pwa-config.ts) : plus d'enregistrement de SW ni de
+    //    capture de beforeinstallprompt. Code conservé pour réactivation.
+    if (!PWA_ENABLED) return;
     if (typeof window === 'undefined') return;
     if (!('serviceWorker' in navigator)) return;
     if (process.env.NODE_ENV !== 'production') return;

@@ -52,7 +52,6 @@ import {
   Crown,
   Smartphone,
   MonitorSmartphone,
-  FileText,
   // IA
   Sparkles,
   Brain,
@@ -70,6 +69,20 @@ import { LoadingScreen } from '@/components/loading/LoadingScreen';
 import { LoadingScreenMobile } from '@/components/loading/LoadingScreenMobile';
 
 const SaraWidget = dynamic(() => import('./SaraWidget'), {
+  ssr: false,
+  loading: () => null,
+});
+
+// ⭐ TÉMOIGNAGES — section rétablie à la demande du promoteur (2026-12-14).
+//    Composants d'origine de la landing (avis RÉELS de la plateforme,
+//    chargés côté client) : carrousel d'avis publiés + grille des
+//    témoignages mis en avant. Imports dynamiques pour ne pas alourdir le
+//    bundle initial de la landing.
+const AnimatedTestimonials = dynamic(() => import('./AnimatedTestimonials'), {
+  ssr: false,
+  loading: () => null,
+});
+const TestimonialsSection = dynamic(() => import('./TestimonialsSection'), {
   ssr: false,
   loading: () => null,
 });
@@ -937,6 +950,23 @@ const MODULE_SCREENSHOT_PRELOADS = [
   '/images/landing/modules/bulletin-secondaire.webp',
 ];
 
+/**
+ * Captures de l'application mobile fournies par le promoteur (déjà
+ * présentées sous forme de mockup par ses soins) — préchargées au montage
+ * pour que la 1ʳᵉ rotation du carrousel soit instantanée.
+ */
+const MOBILE_SCREENSHOT_PRELOADS = [
+  '/images/landing/mobile/app-01-splash.webp',
+  '/images/landing/mobile/app-02-accueil.webp',
+  '/images/landing/mobile/app-03-selection-ecole.webp',
+  '/images/landing/mobile/app-04-portail.webp',
+  '/images/landing/mobile/app-05-connexion.webp',
+  '/images/landing/mobile/app-06-tableau-pilotage.webp',
+  '/images/landing/mobile/app-07-organisation-pedagogique.webp',
+  '/images/landing/mobile/app-08-module-examens.webp',
+  '/images/landing/mobile/app-09-carte-benin.webp',
+];
+
 /* ── Carrousel du module Examens — écrans réels, défilement automatique ─────
 
  * Écrans du module Examens présentés en CARROUSEL (demande du promoteur) :
@@ -1127,6 +1157,194 @@ function ExamensCarousel() {
   );
 }
 
+/* ── Carrousel de l'application mobile — VRAIES captures du promoteur ──────
+
+ * Captures réelles de l'app mobile (réalisées en mockup par le promoteur,
+ * fournies le 2026-12-14) présentées en CARROUSEL : aucune châssis ni
+ * maquette simulée n'est ajoutée — l'image s'affiche telle quelle.
+ * Auto-avance toutes les 3 secondes (demande promoteur), suspendue au
+ * survol ; navigation libre par flèches et pastilles.
+ */
+const MOBILE_SLIDES: {
+  src: string;
+  alt: string;
+  caption: string;
+}[] = [
+  {
+    src: '/images/landing/mobile/app-01-splash.webp',
+    alt: "Écran de démarrage de l'application mobile Academia Helm — portail officiel sécurisé",
+    caption: 'Écran de démarrage — Portail officiel sécurisé',
+  },
+  {
+    src: '/images/landing/mobile/app-02-accueil.webp',
+    alt: "Accueil de l'application mobile Academia Helm — plateforme de pilotage éducatif",
+    caption: 'Accueil — Plateforme de pilotage éducatif',
+  },
+  {
+    src: '/images/landing/mobile/app-03-selection-ecole.webp',
+    alt: "Sélection de l'école dans l'application mobile — liste des établissements officiels",
+    caption: "Sélection de l'école — Établissements officiels",
+  },
+  {
+    src: '/images/landing/mobile/app-04-portail.webp',
+    alt: "Accéder à votre portail — école, enseignant, parent et public",
+    caption: 'Accéder à votre portail — École, enseignant, parent',
+  },
+  {
+    src: '/images/landing/mobile/app-05-connexion.webp',
+    alt: "Connexion école dans l'application mobile — accès sécurisé",
+    caption: 'Connexion école — Accès sécurisé',
+  },
+  {
+    src: '/images/landing/mobile/app-06-tableau-pilotage.webp',
+    alt: "Tableau de pilotage du promoteur — effectifs, assiduité, recettes et alertes",
+    caption: 'Tableau de pilotage — Effectifs & finances',
+  },
+  {
+    src: '/images/landing/mobile/app-07-organisation-pedagogique.webp',
+    alt: "Organisation pédagogique — niveaux, emplois du temps, salles et production",
+    caption: 'Organisation pédagogique — Niveaux & salles',
+  },
+  {
+    src: '/images/landing/mobile/app-08-module-examens.webp',
+    alt: 'Module Examens sur mobile — maternelle, primaire et secondaire, filières française et anglaise',
+    caption: 'Module Examens — FR & EN par niveau',
+  },
+  {
+    src: '/images/landing/mobile/app-09-carte-benin.webp',
+    alt: "Carte du Bénin — données éducatives officielles par département",
+    caption: 'Carte du Bénin — Données éducatives officielles',
+  },
+];
+
+function MobileScreensCarousel() {
+  const total = MOBILE_SLIDES.length;
+  const [index, setIndex] = useState(0);
+  const [direction, setDirection] = useState(1);
+  const [paused, setPaused] = useState(false);
+  const [timerKey, setTimerKey] = useState(0);
+
+  const goTo = (target: number, dir: number) => {
+    setDirection(dir);
+    setIndex((target + total) % total);
+    // Interaction manuelle → redémarre le compte à rebours des 3 s
+    setTimerKey((k) => k + 1);
+  };
+
+  // ⏱ Auto-avance : toutes les 3 secondes (suspendue pendant le survol)
+  useEffect(() => {
+    if (paused) return;
+    const id = window.setInterval(() => {
+      setDirection(1);
+      setIndex((i) => (i + 1) % total);
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, [paused, total]);
+
+  const slide = MOBILE_SLIDES[index];
+
+  return (
+    <motion.div
+      animate={{ y: [0, -7, 0] }}
+      transition={{ duration: 7, repeat: Infinity, ease: 'easeInOut' }}
+      className="relative w-fit mx-auto rounded-[1.5rem] border border-white/25 bg-white/[0.06] backdrop-blur-sm p-3 sm:p-4 shadow-[0_32px_80px_-24px_rgba(7,29,73,0.7)]"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+    >
+      {/* Fenêtre du carrousel — les captures basculent toutes les 3 s.
+          Les images du promoteur sont déjà des mockups complets : aucune
+          châssis simulé n'est ajouté autour. */}
+      <div className="relative mx-auto w-[236px] sm:w-[260px] overflow-hidden rounded-xl border border-white/15 bg-[#0a1d3f]/50">
+        <div className="relative aspect-[420/900]">
+          <AnimatePresence initial={false}>
+            <motion.div
+              key={index}
+              initial={{ opacity: 0, x: direction * 44 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: direction * -44 }}
+              transition={{ duration: 0.4, ease: 'easeOut' }}
+              className="absolute inset-0"
+            >
+              <Image
+                src={slide.src}
+                alt={slide.alt}
+                width={420}
+                height={900}
+                sizes="(max-width: 1024px) 60vw, 260px"
+                priority={index === 0}
+                className="h-full w-full object-cover"
+              />
+            </motion.div>
+          </AnimatePresence>
+
+          {/* Barre de progression — le compte à rebours de 3 s est visible */}
+          <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-black/35">
+            {paused ? (
+              <div className="h-full w-1/3 bg-[#f5b335]/45" />
+            ) : (
+              <motion.div
+                key={`progress-${index}-${timerKey}`}
+                initial={{ scaleX: 0 }}
+                animate={{ scaleX: 1 }}
+                transition={{ duration: 3, ease: 'linear' }}
+                className="h-full w-full origin-left bg-gradient-to-r from-[#f5b335] to-[#ffd166]"
+              />
+            )}
+          </div>
+
+          {/* Flèches — navigation libre autour des captures */}
+          <button
+            type="button"
+            onClick={() => goTo(index - 1, -1)}
+            aria-label="Capture précédente"
+            className="absolute left-1.5 top-1/2 z-10 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-white/30 bg-[#0b2f73]/75 text-white shadow-lg backdrop-blur-md transition hover:border-[#f5b335]/70 hover:bg-[#0b2f73] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5b335]/70"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => goTo(index + 1, 1)}
+            aria-label="Capture suivante"
+            className="absolute right-1.5 top-1/2 z-10 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-white/30 bg-[#0b2f73]/75 text-white shadow-lg backdrop-blur-md transition hover:border-[#f5b335]/70 hover:bg-[#0b2f73] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5b335]/70"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Légende + compteur */}
+      <div className="flex items-center justify-between gap-3 px-1 pt-2.5 w-[236px] sm:w-[260px] mx-auto">
+        <span className="min-w-0 truncate text-[11px] font-bold text-blue-100/85">
+          {slide.caption}
+        </span>
+        <span className="shrink-0 text-[10px] font-bold tabular-nums text-blue-100/60">
+          {index + 1} / {total}
+        </span>
+      </div>
+
+      {/* Pastilles cliquables (9 écrans) */}
+      <div
+        className="flex items-center justify-center gap-1.5 pt-2 w-[236px] sm:w-[260px] mx-auto flex-wrap"
+        role="tablist"
+        aria-label="Écrans de l'application mobile"
+      >
+        {MOBILE_SLIDES.map((s, i) => (
+          <button
+            key={s.src}
+            type="button"
+            onClick={() => goTo(i, i > index ? 1 : -1)}
+            aria-label={s.caption}
+            aria-current={i === index}
+            className={`h-1.5 rounded-full transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5b335]/70 ${
+              i === index ? 'w-5 bg-[#f5b335]' : 'w-1.5 bg-white/30 hover:bg-white/60'
+            }`}
+          />
+        ))}
+      </div>
+    </motion.div>
+  );
+}
+
 /** Cadre « navigateur » élégant qui présente une vraie capture d'écran du produit. */
 function ScreenshotFrame({
   src,
@@ -1215,68 +1433,12 @@ function TabVisual({ kind }: { kind: TabVisualKind }) {
   }
 
   if (kind === 'mobile') {
-    return (
-      <div className={`${shell} flex justify-center`}>
-        {/* Châssis smartphone */}
-        <motion.div
-          initial={{ opacity: 0, y: 28, rotate: -2 }}
-          whileInView={{ opacity: 1, y: 0, rotate: 0 }}
-          viewport={{ once: true, amount: 0.4 }}
-          transition={{ duration: 0.7, ease: 'easeOut' }}
-          className="relative w-[240px] rounded-[2.2rem] border-[6px] border-[#0a1d3f] bg-gradient-to-b from-[#0b2f73] to-[#103e91] shadow-2xl overflow-hidden"
-        >
-          {/* Encoche */}
-          <div className="absolute top-0 left-1/2 -translate-x-1/2 h-5 w-28 rounded-b-2xl bg-[#0a1d3f] z-10" />
-          <div className="px-4 pt-9 pb-5">
-            <div className="flex items-center justify-between mb-3">
-              <div>
-                <p className="text-[9px] uppercase tracking-wider text-blue-200/70 font-semibold">Cockpit école</p>
-                <p className="text-white text-sm font-bold leading-tight">Aujourd&apos;hui</p>
-              </div>
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/15 border border-emerald-300/30 px-2 py-0.5">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                <span className="text-[8px] font-bold text-emerald-300 uppercase tracking-wide">Sync</span>
-              </span>
-            </div>
-            {/* KPI animés */}
-            <div className="grid grid-cols-2 gap-2 mb-3">
-              <div className="rounded-xl bg-white/10 border border-white/15 p-2.5">
-                <p className="text-[8px] text-blue-200/70 uppercase tracking-wide font-semibold">Présents</p>
-                <p className="text-lg font-extrabold text-white tabular-nums"><StatCounter value={486} /></p>
-              </div>
-              <div className="rounded-xl bg-[#f5b335]/15 border border-[#f5b335]/30 p-2.5">
-                <p className="text-[8px] text-amber-200/80 uppercase tracking-wide font-semibold">Recouvrement</p>
-                <p className="text-lg font-extrabold text-[#f5b335] tabular-nums"><StatCounter value={87} suffix="%" /></p>
-              </div>
-            </div>
-            {/* Liste animée */}
-            <div className="space-y-2">
-              {['Bulletins — Terminale A', 'Absences — 6ᵉ B', 'Paiements reçus'].map((label, i) => (
-                <motion.div
-                  key={label}
-                  initial={{ opacity: 0, x: -14 }}
-                  whileInView={{ opacity: 1, x: 0 }}
-                  viewport={{ once: true, amount: 0.4 }}
-                  transition={{ duration: 0.45, delay: 0.35 + i * 0.15 }}
-                  className="flex items-center gap-2 rounded-lg bg-white/[0.07] border border-white/10 px-2.5 py-2"
-                >
-                  <span className="h-6 w-6 rounded-md bg-[#f5b335]/20 border border-[#f5b335]/30 flex items-center justify-center">
-                    {i === 2 ? <Banknote className="h-3 w-3 text-[#f5b335]" /> : i === 0 ? <FileText className="h-3 w-3 text-[#f5b335]" /> : <Users className="h-3 w-3 text-[#f5b335]" />}
-                  </span>
-                  <span className="text-[9px] text-blue-50/90 font-medium truncate">{label}</span>
-                </motion.div>
-              ))}
-            </div>
-          </div>
-          {/* Barre nav */}
-          <div className="absolute bottom-0 inset-x-0 h-8 bg-[#0a1d3f]/90 border-t border-white/10 flex items-center justify-around px-4">
-            {[0, 1, 2].map((i) => (
-              <span key={i} className={`h-1.5 w-6 rounded-full ${i === 0 ? 'bg-[#f5b335]' : 'bg-white/20'}`} />
-            ))}
-          </div>
-        </motion.div>
-      </div>
-    );
+    // ⭐ 2026-12-14 (demande promoteur) — VRAIES captures de l'application
+    //    mobile (images déjà réalisées en mockup par le promoteur) en
+    //    carrousel qui bascule automatiquement toutes les 3 secondes. Plus
+    //    de châssis smartphone simulé : les captures s'affichent telles
+    //    quelles, avec légende, flèches, pastilles et barre de progression.
+    return <MobileScreensCarousel />;
   }
 
   if (kind === 'desktop') {
@@ -1536,6 +1698,10 @@ export default function PremiumLandingPage({
       const img = new window.Image();
       img.src = src;
     });
+    MOBILE_SCREENSHOT_PRELOADS.forEach((src) => {
+      const img = new window.Image();
+      img.src = src;
+    });
   }, []);
 
   // Détecter mobile pour le loading screen
@@ -1639,8 +1805,25 @@ export default function PremiumLandingPage({
       {/* HERO — copywriting Academia Helm INCHANGÉ + compteurs animés (Logeco) */}
       {/* ═════════════════════════════════════════════════════════════════════ */}
       <section className="relative overflow-hidden bg-gradient-to-br from-[#0b2f73] via-[#103e91] to-[#1d4fa5]">
-        {/* Décor animé — halos dérivants (fond d'origine, rétabli à la demande
-            du promoteur : l'image de campus générée a été retirée) */}
+        {/* 📸 Fond photographique — école africaine moderne high-tech (image
+            générée, demande promoteur 2026-12-14) : posée AU-DESSUS du
+            dégradé avec une OPACITÉ RÉDUITE et un voile navy, pour que les
+            titres, la bande de stats et les boutons restent parfaitement
+            lisibles. Objets décoratifs dessous → pointer-events-none. */}
+        <div className="absolute inset-0 pointer-events-none" aria-hidden>
+          <Image
+            src="/images/hero/hero-bg-ecole-moderne.webp"
+            alt=""
+            fill
+            priority
+            sizes="100vw"
+            quality={70}
+            className="object-cover object-center opacity-[0.18] sm:opacity-[0.24]"
+          />
+          {/* Voile navy — garantit le contraste (textes blancs / or) */}
+          <div className="absolute inset-0 bg-gradient-to-b from-[#0b2f73]/75 via-[#0b2f73]/50 to-[#0a1d3f]/75" />
+        </div>
+        {/* Décor animé — halos dérivants (conservés au-dessus du fond photo) */}
         <motion.div
           animate={{ y: [0, 24, 0], x: [0, -12, 0] }}
           transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
@@ -2452,6 +2635,66 @@ export default function PremiumLandingPage({
               <span className="text-xs font-bold text-emerald-300 uppercase tracking-wider">Live — discutez avec elle ↓</span>
             </span>
           </motion.div>
+        </div>
+      </section>
+
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      {/* SECTION TÉMOIGNAGES — RÉTABLIE à la demande du promoteur (2026-12-14) */}
+      {/* Avis RÉELS de la plateforme (API reviews) : carrousel animé + grille */}
+      {/* des témoignages mis en avant — composants d'origine de la landing.   */}
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      <section className="relative py-20 md:py-28 bg-gradient-to-b from-white via-[#f8fafc] to-white overflow-hidden">
+        <div className="absolute inset-0 pointer-events-none">
+          <div className="absolute top-24 -left-32 w-[420px] h-[420px] rounded-full bg-[radial-gradient(circle,rgba(11,47,115,0.08),transparent_70%)]" />
+          <div className="absolute bottom-24 -right-32 w-[400px] h-[400px] rounded-full bg-[radial-gradient(circle,rgba(245,179,53,0.12),transparent_70%)]" />
+        </div>
+
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          {/* En-tête */}
+          <motion.div
+            variants={staggerContainer}
+            initial="hidden"
+            whileInView="show"
+            viewport={{ once: true, amount: 0.3 }}
+            className="max-w-3xl mx-auto text-center mb-12 md:mb-16"
+          >
+            <motion.span
+              variants={fadeUp}
+              className="inline-flex items-center gap-2 rounded-full bg-[#0b2f73]/8 border border-[#0b2f73]/15 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-[#0b2f73] mb-5"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              Témoignages
+            </motion.span>
+
+            <motion.h2
+              variants={fadeUp}
+              className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-[#0b2f73] leading-[1.15] tracking-tight"
+            >
+              <AnimatedHeadline text="Ils pilotent leur établissement avec Academia Helm" delay={0.04} />
+            </motion.h2>
+
+            <motion.p
+              variants={fadeUp}
+              className="mt-5 text-base md:text-lg text-slate-600 leading-relaxed"
+            >
+              Directions, enseignants, parents : découvrez ce que la communauté éducative
+              dit de la plateforme — des avis réels, vérifiés puis publiés.
+            </motion.p>
+
+            <motion.div variants={fadeUp} className="mt-6 flex justify-center">
+              <HandNote tone="gold" align="center">
+                merci pour votre confiance
+              </HandNote>
+            </motion.div>
+          </motion.div>
+
+          {/* Carrousel des avis publiés (composant d'origine de la landing) */}
+          <AnimatedTestimonials />
+
+          {/* Grille des témoignages mis en avant (composant d'origine) */}
+          <div className="mt-12 md:mt-16">
+            <TestimonialsSection limit={3} featured={true} />
+          </div>
         </div>
       </section>
 

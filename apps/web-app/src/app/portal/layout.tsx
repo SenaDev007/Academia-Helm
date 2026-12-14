@@ -12,12 +12,14 @@ import type { Metadata } from 'next';
 import { PWAInstallPrompt } from '@/components/pwa/PWAInstallPrompt';
 
 export const metadata: Metadata = {
-  manifest: '/manifest-app.webmanifest',
-  appleWebApp: {
-    capable: true,
-    statusBarStyle: 'default',
-    title: 'Academia Helm',
-  },
+  // ⛔ PWA DÉSACTIVÉE (2026-12-14, demande promoteur — voir
+  //    src/lib/pwa/pwa-config.ts). Réactiver pour rouvrir l'installation :
+  // manifest: '/manifest-app.webmanifest',
+  // appleWebApp: {
+  //   capable: true,
+  //   statusBarStyle: 'default',
+  //   title: 'Academia Helm',
+  // },
 };
 
 export default function PortalLayout({

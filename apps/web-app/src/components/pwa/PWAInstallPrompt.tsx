@@ -54,6 +54,7 @@ import {
 import { useL } from '@/lib/i18n/bilingual';
 import { isNativeApp } from '@/lib/pwa/is-native-app';
 import { isMobileDevice } from '@/lib/pwa/mobile-experience';
+import { PWA_ENABLED } from '@/lib/pwa/pwa-config';
 
 const STORAGE_KEY = 'ah_pwa_prompt_v3';
 const SESSION_KEY = 'ah_pwa_prompt_shown_v3';
@@ -168,7 +169,19 @@ function canInstallPWA(device: DeviceType, browser: BrowserType): boolean {
 
 // ─── Composant principal ────────────────────────────────────────────────────
 
+/**
+ * ⛔ PWA DÉSACTIVÉE (2026-12-14, demande promoteur — voir
+ *    src/lib/pwa/pwa-config.ts) : aucune bannière d'installation, sur
+ *    ordinateur comme sur mobile. Le composant complet est conservé intact
+ *    dans PWAInstallPromptInner : remettre PWA_ENABLED = true le réactive
+ *    partout (landing, portails, app) sans autre modification.
+ */
 export function PWAInstallPrompt({ appName = 'Academia Helm' }: { appName?: string }) {
+  if (!PWA_ENABLED) return null;
+  return <PWAInstallPromptInner appName={appName} />;
+}
+
+function PWAInstallPromptInner({ appName }: { appName: string }) {
   const L = useL();
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [showBanner, setShowBanner] = useState(false);

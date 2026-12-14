@@ -168,11 +168,15 @@ export async function generateMetadata(): Promise<Metadata> {
     publisher: BRAND.name,
     category: 'technology',
     ...(verification ? { verification } : {}),
-    appleWebApp: {
-      capable: true,
-      statusBarStyle: 'default',
-      title: mainDomain ? 'Academia Helm' : `${tenantSubdomain} — Academia Helm`,
-    },
+    // ⛔ PWA DÉSACTIVÉE (2026-12-14, demande promoteur — voir
+    //    src/lib/pwa/pwa-config.ts) : plus de meta apple-mobile-web-app ni de
+    //    manifest lié → le site n'est plus installable (PC ET mobile).
+    //    Réactiver ces deux blocs pour rouvrir l'installation PWA.
+    // appleWebApp: {
+    //   capable: true,
+    //   statusBarStyle: 'default',
+    //   title: mainDomain ? 'Academia Helm' : `${tenantSubdomain} — Academia Helm`,
+    // },
     icons: {
       icon: [
         { url: '/favicon.ico', sizes: 'any' },
@@ -181,7 +185,7 @@ export async function generateMetadata(): Promise<Metadata> {
       apple: [{ url: appleTouchIcon }],
       shortcut: '/favicon.ico',
     },
-    manifest: manifestUrl,
+    // manifest: manifestUrl,
     openGraph: {
       type: 'website',
       locale: 'fr_FR',

@@ -30,7 +30,9 @@ const footerLinks = [
     title: "Produit",
     links: [
       { href: "/modules", label: "Fonctionnalités" },
-      { href: "/tarification", label: "Tarification" },
+      // ⛔ 2026-12-14 (demande promoteur) — Tarification DÉSACTIVÉE dans le
+      //    footer (la page /tarification reste en ligne, simplement non liée) :
+      // { href: "/tarification", label: "Tarification" },
       { href: "/modules#offline", label: "Mode offline" },
       { href: "/jobs", label: "Recrutement" },
     ],
@@ -50,7 +52,8 @@ const footerLinks = [
     links: [
       { href: "/contact", label: "Centre d'aide" },
       { href: "/contact", label: "Documentation API" },
-      { href: "/tarification#faq", label: "FAQ" },
+      // ⛔ 2026-12-14 — FAQ désactivée (renvoyait vers /tarification#faq) :
+      // { href: "/tarification#faq", label: "FAQ" },
       { href: "/contact", label: "Signaler un problème" },
     ],
   },

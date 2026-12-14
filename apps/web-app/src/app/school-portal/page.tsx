@@ -78,13 +78,10 @@ export async function generateMetadata(): Promise<Metadata> {
     title,
     description,
     // ⭐ PWA — manifest du site institutionnel de l'école (branding dynamique :
-    // nom, logo, couleurs résolus par la route). ⚠️ OBLIGATOIRE ici : le
-    // fichier app/manifest.json (convention Next.js) ÉCRASE le champ
-    // `manifest` du ROOT layout (mergeStaticMetadata) — seule une
-    // déclaration explicite au niveau PAGE prend le dessus.
-    // (cf. (auth)/layout.tsx et portal/layout.tsx qui font de même avec
-    // /manifest-app.webmanifest)
-    manifest: '/manifest-site.webmanifest',
+    // nom, logo, couleurs résolus par la route).
+    // ⛔ PWA DÉSACTIVÉE (2026-12-14, demande promoteur — voir
+    //    src/lib/pwa/pwa-config.ts) : réactiver pour rouvrir l'installation :
+    // manifest: '/manifest-site.webmanifest',
     alternates: { canonical: canonicalUrl },
     openGraph: {
       title,

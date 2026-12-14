@@ -93,7 +93,9 @@ function useCameFromApp(): { cameFromApp: boolean; appReturnUrl: string } {
 const navItems = [
   { label: 'Accueil', href: '/', isInstitutional: false },
   { label: 'Modules', href: '/modules', isInstitutional: false },
-  { label: 'Tarification', href: '/tarification', isInstitutional: false },
+  // ⛔ 2026-12-14 (demande promoteur) — Tarification DÉSACTIVÉE dans la navbar
+  //    (la page /tarification reste en ligne, simplement non liée) :
+  // { label: 'Tarification', href: '/tarification', isInstitutional: false },
   { label: 'Recrutement', href: '/jobs', isInstitutional: false },
   { label: 'Academia Federis', href: 'https://academiafederis.academiahelm.com', isInstitutional: true, external: true },
   // ⭐ Academia Community — l'espace clients/prospects DANS le produit (funnel marketing)

@@ -70,7 +70,9 @@ export async function generateMetadata(): Promise<Metadata> {
     // ⭐ PWA — cette page est l'entrée de L'APPLICATION de l'école :
     // manifest de l'app (branding école, start_url /login), distinct du
     // manifest du site institutionnel (racine du sous-domaine).
-    manifest: '/manifest-app.webmanifest',
+    // ⛔ PWA DÉSACTIVÉE (2026-12-14, demande promoteur — voir
+    //    src/lib/pwa/pwa-config.ts) : réactiver pour rouvrir l'installation :
+    // manifest: '/manifest-app.webmanifest',
     robots: {
       index: true,
       follow: true,

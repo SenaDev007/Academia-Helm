@@ -233,8 +233,9 @@ export class BilingualSettingsService {
       //    qui existe déjà. Ne lance PAS d'erreur si le seed échoue partiellement
       //    (l'utilisateur peut relancer manuellement via l'endpoint dédié).
       //
-      //    ⚠️ NB : les matières EN ne sont PAS créées ici — elles sont spécifiques
-      //    à la piste EN et créées manuellement par l'admin dans le module Pédagogie.
+      //    ⚠️ NB (2026-12-14) : le seed crée AUSSI les matières EN + les cartes
+      //    matières EN (class_subjects) — généralisation pour toutes les écoles
+      //    bilingues (avant : création manuelle → école bloquée sans matière EN).
       if (data.isEnabled && !existing.isEnabled) {
         try {
           const stats = await this.bilingualStructureService.seedEnglishStructureForTenant(tenantId);

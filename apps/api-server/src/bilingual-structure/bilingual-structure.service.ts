@@ -112,6 +112,28 @@ export class BilingualStructureService {
     CM1: 'Primary 5',
     CM2: 'Primary 6',
   };
+  /**
+   * ⭐ 2026-12-14 — Catalogue matières EN canonique (14) — miroir exact de
+   * l'école démo et du backfill prod vérifié (commit 26c319d8). Programme
+   * anglophone nigérian/béninois standard, Maternelle + Primaire.
+   */
+  private static readonly EN_SUBJECTS: Array<{ code: string; name: string; abbr: string }> = [
+    { code: 'MATH-EN-01', name: 'Mathematics', abbr: 'MATH' },
+    { code: 'ENG-EN-02', name: 'English Language', abbr: 'ENG' },
+    { code: 'BS-EN-03', name: 'Basic Science', abbr: 'BS' },
+    { code: 'SST-EN-04', name: 'Social Studies', abbr: 'SST' },
+    { code: 'AGR-EN-05', name: 'Agricultural Science', abbr: 'AGR' },
+    { code: 'CS-EN-06', name: 'Computer Science', abbr: 'CS' },
+    { code: 'CIV-EN-07', name: 'Civic Education', abbr: 'CIV' },
+    { code: 'VR-EN-08', name: 'Verbal Reasoning', abbr: 'VR' },
+    { code: 'QR-EN-09', name: 'Quantitative Reasoning', abbr: 'QR' },
+    { code: 'CCA-EN-10', name: 'Cultural and Creative Arts (CCA)', abbr: 'CCA' },
+    { code: 'CRK-EN-11', name: 'Christian Religious Knowledge (CRK)', abbr: 'CRK' },
+    { code: 'HW-EN-12', name: 'Handwriting', abbr: 'HW' },
+    { code: 'DRW-EN-13', name: 'Drawing', abbr: 'DRW' },
+    { code: 'PHE-EN-14', name: 'Physical and Health Education (PHE)', abbr: 'PHE' },
+  ];
+
 
   /**
    * Traduit un nom de classe FR en nom EN.
@@ -173,13 +195,18 @@ export class BilingualStructureService {
    *
    * ⚠️ Ne crée PAS :
    *   - Les sections physiques (Class) — créées à la volée par l'utilisateur
-   *   - Les élèves (les élèves restent inscrits en section FR — ils sont reconnus
    *     automatiquement dans la section EN jumelle via le système de piste)
    *   - Les TeacherClassAssignment — l'utilisateur assigne les teachers manuellement
-   *   - Les Subjects EN — les matières anglophones sont SPÉCIFIQUES à la piste EN
-   *     et créées manuellement par l'admin (elles ne sont PAS des traductions des
-   *     matières FR). Ne PAS créer de matières EN automatiquement.
-   *   - Les ClassSubject EN — liés aux matières EN créées manuellement par l'admin.
+   *
+   * ⭐ 2026-12-14 — GÉNÉRALISATION : le seed crée AUSSI les matières EN (catalogue
+   *   canonique 14 matières × Maternelle/Primaire) et les cartes matières EN
+   *   (class_subjects) sur chaque AcademicClass FR du scope bilingue.
+   *   AVANT : « matières EN créées manuellement par l'admin » → une école bilingue
+   *   sans matières EN était BLOQUÉE : impossible d'affecter son enseignant
+   *   anglophone nulle part → la carte « Piste anglophone » du dashboard parent
+   *   (web + mobile) n'apparaissait JAMAIS (cf. CSPEBE, débloquée par backfill
+   *   manuel — commit 26c319d8). Désormais AUTOMATIQUE pour TOUTES les écoles
+   *   bilingues, à l'activation comme au re-lancement manuel.
    */
   async seedEnglishStructureForTenant(tenantId: string): Promise<{
     educationLevelsCreated: number;
@@ -190,6 +217,9 @@ export class BilingualStructureService {
     academicCyclesCreated: number;
     academicClassesCreated: number;
     skipped: number;
+    // ⭐ 2026-12-14 — matières EN (généralisation)
+    enSubjectsCreated: number;
+    enClassSubjectsCreated: number;
   }> {
     this.logger.log(`[BilingualStructure] Seeding EN structure for tenant ${tenantId}`);
 
@@ -202,6 +232,9 @@ export class BilingualStructureService {
       academicCyclesCreated: 0,
       academicClassesCreated: 0,
       skipped: 0,
+      // ⭐ 2026-12-14 — matières EN (généralisation, cf. seedEnglishSubjectsForTenant)
+      enSubjectsCreated: 0,
+      enClassSubjectsCreated: 0,
     };
 
     // ─── Étape 1-3 : EducationLevel + EducationCycle + EducationGrade EN ───
@@ -517,23 +550,262 @@ export class BilingualStructureService {
       }
     }
 
-    // ⭐ NOTE : On ne crée PAS automatiquement les Subjects EN ni les ClassSubject EN.
-    //    Les matières anglophones sont SPÉCIFIQUES à la piste EN et sont créées
-    //    manuellement par l'admin dans le module Pédagogie (section Matières).
-    //    Elles ne sont PAS des traductions des matières FR.
-    //    Une fois les matières EN créées manuellement, l'admin peut les lier aux
-    //    AcademicClass EN via l'interface de gestion des matières.
+    // ⭐ 2026-12-14 — GÉNÉRALISATION : matières EN + cartes matières EN.
+    //    Voir seedEnglishSubjectsForTenant ci-dessous. Non-bloquant : la
+    //    structure EN déjà créée plus haut reste valable même si cette étape échoue.
+    try {
+      const subjStats = await this.seedEnglishSubjectsForTenant(tenantId);
+      stats.enSubjectsCreated = subjStats.subjectsCreated;
+      stats.enClassSubjectsCreated = subjStats.classSubjectsCreated;
+    } catch (subjErr: any) {
+      this.logger.warn(
+        `[BilingualStructure] EN subject seeding failed for tenant ${tenantId} (non-bloquant): ${subjErr.message}`,
+      );
+    }
 
     this.logger.log(
       `[BilingualStructure] Seed complete for tenant ${tenantId}: ` +
-      `${stats.educationLevelsCreated} levels, ${stats.educationCyclesCreated} cycles, ` +
-      `${stats.educationGradesCreated} grades, ${stats.classroomsCreated} classrooms, ` +
-      `${stats.academicLevelsCreated} academic levels, ${stats.academicCyclesCreated} academic cycles, ` +
-      `${stats.academicClassesCreated} academic classes, ` +
-      `${stats.skipped} skipped (out of scope)`,
+        `${stats.educationLevelsCreated} levels, ${stats.educationCyclesCreated} cycles, ` +
+        `${stats.educationGradesCreated} grades, ${stats.classroomsCreated} classrooms, ` +
+        `${stats.academicLevelsCreated} academic levels, ${stats.academicCyclesCreated} academic cycles, ` +
+        `${stats.academicClassesCreated} academic classes, ` +
+        `${stats.enSubjectsCreated} EN subjects, ${stats.enClassSubjectsCreated} EN class_subjects, ` +
+        `${stats.skipped} skipped (out of scope)`,
     );
 
     return stats;
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Phase 1bis — 2026-12-14 — Matières EN : généralisation pour TOUTES les
+  // écoles bilingues (fini le backfill manuel école par école)
+  // ─────────────────────────────────────────────────────────────────────────
+
+  /**
+   * ⭐ 2026-12-14 — Seed des matières anglophones + cartes matières (class_subjects).
+   *
+   * POURQUOI : resolveClassTeachers (parent-portal) résout l'enseignant EN via
+   * les TCA posées sur les matières EN des classes FR (pattern école démo) ou
+   * via la section EN miroir. Sans matières EN dans le catalogue du tenant,
+   * l'école ne peut affecter son enseignant anglophone NULLE PART → teacherEn
+   * reste null → la carte « Piste anglophone » du dashboard parent (web + mobile)
+   * n'apparaît jamais. Ce seed garantit que CHAQUE école bilingue dispose du
+   * catalogue et des cartes, à l'activation du mode bilingue comme au
+   * re-lancement manuel (POST /settings/bilingual/seed-en-structure).
+   *
+   * IDÉMPOTENT — ne recrée rien de ce qui existe déjà (mêmes règles que le
+   * backfill vérifié en prod, commit 26c319d8) :
+   *   1. Catalogue EN canonique (14 matières, programme anglophone
+   *      nigérian/béninois standard) par niveau existant (Maternelle et/ou
+   *      Primaire — chaque niveau est traité indépendamment) ;
+   *   2. class_subjects EN sur chaque AcademicClass FR du scope bilingue
+   *      (MAT1, MAT2, CI…CM2, suffixes _… acceptés), weeklyHours/coefficient
+   *      en miroir des lignes FR de la classe.
+   * Ne crée PAS d'affectations (TCA) — l'école affecte ses enseignants dans
+   * Enseignants & Affectations (bascule « Piste EN ») ; la carte parent
+   * apparaît dès qu'un enseignant est affecté.
+   */
+  async seedEnglishSubjectsForTenant(tenantId: string): Promise<{
+    subjectsCreated: number;
+    classSubjectsCreated: number;
+  }> {
+    const stats = { subjectsCreated: 0, classSubjectsCreated: 0 };
+
+    // Année courante du tenant — même convention que le backfill vérifié :
+    // l'année qui porte le plus de class_subjects, sinon la dernière par label.
+    const grouped = await this.prisma.classSubject.groupBy({
+      by: ['academicYearId'],
+      where: { tenantId },
+      _count: { academicYearId: true },
+    });
+    let yearId: string | undefined;
+    if (grouped.length) {
+      yearId = [...grouped].sort(
+        (a, b) => b._count.academicYearId - a._count.academicYearId,
+      )[0].academicYearId;
+    }
+    if (!yearId) {
+      const y = await this.prisma.academicYear.findFirst({
+        where: { tenantId },
+        orderBy: { label: 'desc' },
+      });
+      yearId = y?.id;
+    }
+    if (!yearId) {
+      this.logger.warn(
+        `[BilingualStructure] No academic year for tenant ${tenantId} — EN subject seeding skipped`,
+      );
+      return stats;
+    }
+
+    // 1. Catalogue EN par niveau existant (Maternelle et/ou Primaire,
+    //    indépendamment — une école sans maternelle reçoit quand même sa
+    //    piste EN sur le Primaire).
+    const levels = await this.prisma.schoolLevel.findMany({
+      where: { tenantId },
+      select: { id: true, name: true },
+    });
+    const maternelle = levels.find((l) => (l.name || '').toLowerCase().startsWith('matern'));
+    const primaire = levels.find((l) => (l.name || '').toLowerCase().startsWith('prima'));
+    for (const level of [maternelle, primaire]) {
+      if (!level) continue;
+      const { created } = await this.ensureEnSubjectCatalogForLevel(tenantId, yearId, level);
+      stats.subjectsCreated += created;
+    }
+
+    // 2. Cartes matières EN sur chaque AcademicClass FR du scope bilingue.
+    const allFr = await this.prisma.academicClass.findMany({
+      where: {
+        tenantId,
+        academicYearId: yearId,
+        OR: [{ languageTrack: null }, { languageTrack: 'FR' }],
+      },
+      select: { id: true, code: true },
+    });
+    const inScope = allFr.filter((ac) =>
+      BilingualStructureService.lookupCI(
+        BilingualStructureService.GRADE_FR_TO_EN,
+        (ac.code || '').split('_')[0] || ac.code || '',
+      ) != null,
+    );
+    for (const ac of inScope) {
+      stats.classSubjectsCreated += await this.ensureEnSubjectCardsForFrClass(tenantId, yearId, ac.id);
+    }
+
+    this.logger.log(
+      `[BilingualStructure] EN subjects seeded for tenant ${tenantId}: ` +
+        `${stats.subjectsCreated} subjects, ${stats.classSubjectsCreated} class_subjects ` +
+        `(${inScope.length} FR class(es) in scope: ${inScope.map((c) => c.code).join(', ')})`,
+    );
+    return stats;
+  }
+
+  /**
+   * Catalogue EN canonique d'un niveau — 14 matières (miroir exact de l'école
+   * démo / du backfill prod vérifié). Idempotent : conserve les lignes
+   * existantes, ne touche jamais aux matières EN personnalisées de l'école.
+   */
+  private async ensureEnSubjectCatalogForLevel(
+    tenantId: string,
+    academicYearId: string,
+    level: { id: string; name: string },
+  ): Promise<{ subjects: Array<{ id: string }>; created: number }> {
+    // weeklyHours du Subject : miroir des matières FR du niveau, sinon 120/240.
+    const frRows = await this.prisma.subject.findMany({
+      where: { tenantId, academicYearId, schoolLevelId: level.id, language: 'FR' },
+      select: { weeklyHours: true },
+    });
+    const wh =
+      frRows.map((r) => r.weeklyHours).find((v) => v != null) ??
+      ((level.name || '').toLowerCase().startsWith('matern') ? 120 : 240);
+
+    const subjects: Array<{ id: string }> = [];
+    let created = 0;
+    for (const s of BilingualStructureService.EN_SUBJECTS) {
+      const existing = await this.prisma.subject.findFirst({
+        where: { tenantId, academicYearId, schoolLevelId: level.id, code: s.code },
+        select: { id: true },
+      });
+      if (existing) {
+        subjects.push(existing);
+        continue;
+      }
+      const row = await this.prisma.subject.create({
+        data: {
+          ...prismaCreateDefaults(),
+          tenantId,
+          academicYearId,
+          schoolLevelId: level.id,
+          academicTrackId: null,
+          name: s.name,
+          code: s.code,
+          abbreviation: s.abbr,
+          coefficient: 1,
+          language: 'EN',
+          weeklyHours: wh,
+          description: null,
+        },
+      });
+      created++;
+      subjects.push(row);
+    }
+    return { subjects, created };
+  }
+
+  /**
+   * Cartes matières EN (class_subjects) d'une AcademicClass FR — posées sur la
+   * classe FR (pattern école démo : academicClassId → classe officielle FR,
+   * classId null), weeklyHours/coefficient en miroir des lignes FR de la
+   * classe. Idempotent. Crée le catalogue du niveau au besoin (généralisation :
+   * fonctionne même si le seed complet n'a jamais été re-lancé). Retourne le
+   * nombre de cartes créées.
+   */
+  private async ensureEnSubjectCardsForFrClass(
+    tenantId: string,
+    academicYearId: string,
+    frAcademicClassId: string,
+  ): Promise<number> {
+    // Classe FR + scope (grade bilingue MAT1…CM2, préfixe du code avant '_')
+    const frAc = await this.prisma.academicClass.findFirst({
+      where: { id: frAcademicClassId, tenantId },
+      select: { id: true, code: true },
+    });
+    if (!frAc) return 0;
+    const gradeCode = (frAc.code || '').split('_')[0] || frAc.code || '';
+    if (!BilingualStructureService.lookupCI(BilingualStructureService.GRADE_FR_TO_EN, gradeCode)) return 0;
+
+    // Niveau de la classe : via les matières FR liées (schoolLevelId), sinon
+    // heuristique du code (MAT* → Maternelle, sinon Primaire).
+    const levels = await this.prisma.schoolLevel.findMany({
+      where: { tenantId },
+      select: { id: true, name: true },
+    });
+    const maternelle = levels.find((l) => (l.name || '').toLowerCase().startsWith('matern'));
+    const primaire = levels.find((l) => (l.name || '').toLowerCase().startsWith('prima'));
+    const linked = await this.prisma.classSubject.findFirst({
+      where: { academicClassId: frAc.id, subject: { language: 'FR' } },
+      include: { subject: { select: { schoolLevelId: true } } },
+    });
+    const linkedLevelId = linked?.subject.schoolLevelId;
+    const level =
+      linkedLevelId === maternelle?.id ? maternelle :
+      linkedLevelId === primaire?.id ? primaire :
+      /^MAT/i.test(frAc.code || '') ? maternelle : primaire;
+    if (!level) return 0;
+
+    // Catalogue EN du niveau (créé si absent — d'où la généralisation)
+    const { subjects } = await this.ensureEnSubjectCatalogForLevel(tenantId, academicYearId, level);
+
+    // Valeurs miroir FR de la classe (MIN des lignes FR, comme le backfill)
+    const agg = await this.prisma.classSubject.aggregate({
+      where: { academicClassId: frAc.id, subject: { language: 'FR' } },
+      _min: { weeklyHours: true, coefficient: true },
+    });
+    const wh = agg._min.weeklyHours ?? 0;
+    const coef = agg._min.coefficient ?? 1;
+
+    let created = 0;
+    for (const subj of subjects) {
+      const existing = await this.prisma.classSubject.findFirst({
+        where: { academicClassId: frAc.id, subjectId: subj.id, academicYearId },
+        select: { id: true },
+      });
+      if (existing) continue;
+      await this.prisma.classSubject.create({
+        data: {
+          ...prismaCreateDefaults(),
+          tenantId,
+          classId: null,
+          subjectId: subj.id,
+          academicYearId,
+          weeklyHours: wh,
+          academicClassId: frAc.id,
+          coefficient: coef,
+        },
+      });
+      created++;
+    }
+    return created;
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -624,6 +896,15 @@ export class BilingualStructureService {
     const bilingualEnabled = await this.isBilingualEnabled(tenantId);
     if (!bilingualEnabled) return null;
 
+    // ⭐ 2026-12-14 — GÉNÉRALISATION : garantir les cartes matières EN sur la
+    // classe FR nouvellement créée (catalogue créé au besoin) pour que l'école
+    // puisse affecter immédiatement un enseignant anglophone à cette classe.
+    try {
+      await this.ensureEnSubjectCardsForFrClass(tenantId, frAcademicClass.academicYearId, frAcademicClass.id);
+    } catch (e: any) {
+      this.logger.warn(`[BilingualStructure] Failed to ensure EN subject cards for ${frAcademicClass.code}: ${e.message}`);
+    }
+
     const frLevel = await this.prisma.academicLevel.findUnique({
       where: { id: frAcademicClass.levelId },
     });
@@ -695,6 +976,15 @@ export class BilingualStructureService {
       where: { id: frSection.officialClassId, tenantId },
     });
     if (!frAcademicClass) return null;
+
+    // ⭐ 2026-12-14 — GÉNÉRALISATION : idem pour une nouvelle section FR —
+    // sa classe officielle FR doit porter les cartes matières EN (catalogue
+    // créé au besoin), sinon l'école ne peut y affecter aucun enseignant EN.
+    try {
+      await this.ensureEnSubjectCardsForFrClass(tenantId, frSection.academicYearId, frAcademicClass.id);
+    } catch (e: any) {
+      this.logger.warn(`[BilingualStructure] Failed to ensure EN subject cards for ${frAcademicClass.code}: ${e.message}`);
+    }
 
     const frGradeCode = frAcademicClass.code?.split('_')[0] || frAcademicClass.code;
     const enGradeInfo = BilingualStructureService.GRADE_FR_TO_EN[frGradeCode];

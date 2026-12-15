@@ -249,10 +249,20 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
   /// (l.110-142) : septembre → la 1re semaine démarre au 2e lundi
   /// (pré-rentrée) ; autres mois → lundi de la semaine contenant le 1er.
   /// Chaque semaine = lundi → vendredi. 4 semaines en maternelle.
+  /// Année civile du mois scolaire : Septembre→Décembre = année en cours ;
+  /// Janvier→Août = année suivante (année scolaire Sept→Juillet).
+  int get _planningYear {
+    final int y = DateTime.now().year;
+    const List<String> afterNewYear = <String>[
+      'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août',
+    ];
+    return afterNewYear.contains(_month) ? y + 1 : y;
+  }
+
   List<(String, String)> get _weekRanges {
     final int monthIdx = _schoolMonths.indexOf(_month) + 1;
     if (monthIdx == 0) return const <(String, String)>[];
-    final DateTime first = DateTime(_year, monthIdx, 1);
+    final DateTime first = DateTime(_planningYear, monthIdx, 1);
     DateTime mondayOf(DateTime d) {
       final int wd = d.weekday; // 1 = lundi … 7 = dimanche
       if (wd == 1) return d;
@@ -642,7 +652,7 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
                           ),
                           for (final (String, String, Color, List<String>, String, Map<String, String>) champ in _rows)
                             if (champ.$4.isEmpty)
-                              _planRow(champ.$1, champ.$2, champ.$3, '', champ.$5, true)
+                              _planRow(champ.$1, champ.$2, champ.$3, '', const <String, String>{}, true)
                             else ...<Widget>[
                               for (int i = 0; i < champ.$4.length; i++)
                                 _planRow(champ.$1, champ.$2, champ.$3,

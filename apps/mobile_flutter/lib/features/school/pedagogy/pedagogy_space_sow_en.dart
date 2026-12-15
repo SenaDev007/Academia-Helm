@@ -1031,7 +1031,7 @@ class _PedagogyWeeklyRecordEnContainerState
         ),
         Expanded(
           child: _subTab == 'catalogue' && _showCatalogue
-              ? _EnWeeklyCatalogueView(api: widget.api)
+              ? _EnWeeklyCatalogueView(api: widget.api, profile: widget.profile)
               : _EnPlanDocView(
                   api: widget.api,
                   profile: widget.profile,
@@ -1048,9 +1048,10 @@ class _PedagogyWeeklyRecordEnContainerState
 /// Catalogue EN — WeeklyRecordCatalogueTab.tsx : arbre Class → Academic year
 /// → Term, actions View / PDF / Reuse (duplicate-to-year → Brouillon).
 class _EnWeeklyCatalogueView extends ConsumerStatefulWidget {
-  const _EnWeeklyCatalogueView({required this.api});
+  const _EnWeeklyCatalogueView({required this.api, required this.profile});
 
   final PedagogyApi2 api;
+  final PedaProfileFull? profile;
 
   @override
   ConsumerState<_EnWeeklyCatalogueView> createState() =>

@@ -149,7 +149,7 @@ class _ExamsEducmasterImportTabState
       ]).timeout(const Duration(seconds: 60));
       if (!mounted) return;
       final List<Map<String, dynamic>> levelRows =
-          (res[0] as List<Map<String, dynamic>?) ?? const <Map<String, dynamic>>[];
+          (res[0] as List<Map<String, dynamic>>?) ?? const <Map<String, dynamic>>[];
       final List<Map<String, dynamic>> classes =
           (res[1] as List<Map<String, dynamic>>?) ?? const <Map<String, dynamic>>[];
       final List<ExamPeriod> periods =

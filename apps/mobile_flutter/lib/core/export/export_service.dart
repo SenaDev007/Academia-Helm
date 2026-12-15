@@ -777,7 +777,7 @@ class _PdfViewerDialogState extends State<_PdfViewerDialog> {
                         panEnabled: true,
                         scaleEnabled: true,
                         child: GestureDetector(
-                          onDoubleTapDown: (TapDragDownDetails d) {
+                          onDoubleTapDown: (TapDownDetails d) {
                             final Matrix4 m = _zoomCtrl.value.clone();
                             if (m.getMaxScaleOnAxis() > 1.05) {
                               _zoomCtrl.value = Matrix4.identity();

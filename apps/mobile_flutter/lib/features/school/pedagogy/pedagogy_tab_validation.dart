@@ -821,7 +821,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                         color: Color(0xFF1E293B)),
                   ),
                 ),
-                if (sig != null && sig.isNotEmpty)
+                if (sig?.isNotEmpty == true)
                   InkWell(
                     onTap: () => setModal(() => sig = null),
                     child: const Text('Effacer',
@@ -832,13 +832,13 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                   ),
               ]),
               const SizedBox(height: 5),
-              if (sig != null && sig.isNotEmpty)
+                if (sig?.isNotEmpty == true)
                 Container(
                   decoration: BoxDecoration(
                     border: Border.all(color: const Color(0xFF6EE7B7), width: 1.6),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: pedaImageFromDataUrl(sig, height: 70),
+                  child: pedaImageFromDataUrl(sig ?? '', height: 70),
                 )
               else
                 PedaSignaturePad(
@@ -880,7 +880,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
     }
     String? signature;
     if (signatureRequired && action == 'VALIDATED') {
-      if (sig != null && sig.isNotEmpty) {
+      if (sig?.isNotEmpty == true) {
         signature = sig;
       } else {
         signature = await padKey.currentState?.export();
@@ -1049,7 +1049,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
     };
     if (labels.containsKey(key)) return labels[key]!;
     final String spaced = key
-        .replaceAllMapped(RegExp(r'([A-Z])'), (RegExpMatch m) => ' ${m[1]!.toLowerCase()}')
+        .replaceAllMapped(RegExp(r'([A-Z])'), (Match m) => ' ${m[1]!.toLowerCase()}')
         .trim();
     return spaced.isEmpty ? key : spaced;
   }
@@ -1080,7 +1080,9 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
     const List<String> dayOrder = <String>[
       'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi',
     ];
-    final List<MapEntry<String, dynamic>> dayEntries = entries.entries
+    final List<MapEntry<String, dynamic>> dayEntries = (entries as Map)
+        .entries
+        .whereType<MapEntry<String, dynamic>>()
         .where((MapEntry<String, dynamic> e) => e.value is Map)
         .toList()
       ..sort((MapEntry<String, dynamic> a, MapEntry<String, dynamic> b) {
@@ -1113,9 +1115,10 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                     fontWeight: FontWeight.w900,
                     color: HelmPalette.navy800)),
             const SizedBox(height: 5),
-            for (final MapEntry<dynamic, dynamic> col in cols.entries) ...<Widget>[
-              if ('${col.key}'.startsWith('__') || '${col.key}' == 'directorObservation')
-                continue,
+            for (final MapEntry<dynamic, dynamic> col
+                in cols.entries.where((MapEntry<dynamic, dynamic> c) =>
+                    !'${c.key}'.startsWith('__') &&
+                    '${c.key}' != 'directorObservation')) ...<Widget>[
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[

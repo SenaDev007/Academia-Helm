@@ -1659,7 +1659,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
       return t;
     }
 
-    final List<int> totals = <int>[for (final Map<String, dynamic> r in rows) totalOf(r)];
+    final List<int> totals = <int>[for (final Map<String, Map<String, dynamic>> r in rows) totalOf(r)];
     totals.sort((int a, int b) => b - a);
     final int mine = totalOf(row);
     return totals.indexOf(mine) + 1;
@@ -1715,8 +1715,11 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
     }
     final List<String> studentIds = meta.keys.toList()
       ..sort((String a, String b) =>
-          ('${meta[a]!['studentName']}').toLowerCase().compareTo(
-              '${meta[b]!['studentName']}').toLowerCase());
+          '${(meta[a] ?? const <String, dynamic>{})['studentName']}'
+              .toLowerCase()
+              .compareTo(
+                  '${(meta[b] ?? const <String, dynamic>{})['studentName']}'
+                      .toLowerCase()));
     final bool allValidated = group.every((Map<String, dynamic> e) =>
         e['status'] == 'VALIDATED' || e['status'] == 'LOCKED');
     final bool allSubmitted = group.every((Map<String, dynamic> e) =>
@@ -1994,11 +1997,11 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
         ]), kWPres, bg: rowBg),
         for (final Map<String, dynamic> ev in subjectEvals) ...<Widget>[
           if (isMaternelle)
-            td(_matCell(scores[(ev['subject'] is Map<String, dynamic> ? (ev['subject'] as Map<String, dynamic>)['id'] : ev['subjectId']) ?? '']), kWTotal, bg: rowBg)
+            td(_matCell(scores[(ev['subject'] is Map<String, dynamic> ? (ev['subject'] as Map<String, dynamic>)['id'] : ev['subjectId']) ?? ''], kWTotal), kWTotal, bg: rowBg)
           else ...<Widget>[
-            td(_cmCell(scores[(ev['subject'] is Map<String, dynamic> ? (ev['subject'] as Map<String, dynamic>)['id'] : ev['subjectId']) ?? '']), kWCm, bg: rowBg),
-            td(_cpCell(scores[(ev['subject'] is Map<String, dynamic> ? (ev['subject'] as Map<String, dynamic>)['id'] : ev['subjectId']) ?? '']), kWCp, bg: rowBg),
-            td(_totalCell(scores[(ev['subject'] is Map<String, dynamic> ? (ev['subject'] as Map<String, dynamic>)['id'] : ev['subjectId']) ?? '']), kWTotal, bg: rowBg),
+            td(_cmCell(scores[(ev['subject'] is Map<String, dynamic> ? (ev['subject'] as Map<String, dynamic>)['id'] : ev['subjectId']) ?? ''], kWCm), kWCm, bg: rowBg),
+            td(_cpCell(scores[(ev['subject'] is Map<String, dynamic> ? (ev['subject'] as Map<String, dynamic>)['id'] : ev['subjectId']) ?? ''], kWCp), kWCp, bg: rowBg),
+            td(_totalCell(scores[(ev['subject'] is Map<String, dynamic> ? (ev['subject'] as Map<String, dynamic>)['id'] : ev['subjectId']) ?? ''], kWTotal), kWTotal, bg: rowBg),
           ],
         ],
         if (!isMaternelle)
@@ -2107,7 +2110,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
     final num? cm = sc?['cm'] as num?;
     final num? cp = sc?['cp'] as num?;
     if (cm == null && cp == null) return _plainCell('—', w, const Color(0xFF94A3B8), bg);
-    final double t = (cm ?? 0) + (cp ?? 0);
+    final double t = ((cm ?? 0) + (cp ?? 0)).toDouble();
     return _plainCell(t.toStringAsFixed(2), w, const Color(0xFF0F172A),
         const Color(0xFFF8FAFC), bold: true);
   }
@@ -2165,8 +2168,9 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
       'Génération du PDF de l\'évaluation…',
       'PDF de l\'évaluation enregistré dans Téléchargements.',
       () async {
-        final Map<String, dynamic>? grades =
-            _gradesCache[evalId] ?? await widget.api.evaluationGrades(evalId);
+        final Map<String, dynamic>? grades = _gradesCache.containsKey(evalId)
+            ? <String, dynamic>{'grades': _gradesCache[evalId]}
+            : await widget.api.evaluationGrades(evalId);
         final List<Map<String, dynamic>> raw = <Map<String, dynamic>>[
           if (grades?['grades'] is List)
             ...(grades!['grades'] as List)
@@ -2592,7 +2596,8 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
                   busy: _busy,
                   // ⭐ PARITÉ WEB (Settings save disabled when read-only,
                   //    l.1544) : plus d'écriture sur un registre soumis/validé.
-                  onPressed: locked
+                  onPressed: (_register?['status']?.toString() == 'SUBMITTED' ||
+                          _register?['status']?.toString() == 'VALIDATED')
                       ? null
                       : () => _saveRegister(context),
                 ),

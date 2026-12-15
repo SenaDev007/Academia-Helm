@@ -186,15 +186,15 @@ String _pedaLineToRichHtml(String line) {
   var s = _pedaEscape(line);
   // Gras + souligné (** … **) — DOIT précéder * … *.
   s = s.replaceAllMapped(
-      RegExp(r'\*\*(.+?)\*\*'), (RegExpMatch m) => '<b><u>${m[1]}</u></b>');
+      RegExp(r'\*\*(.+?)\*\*'), (Match m) => '<b><u>${m[1]}</u></b>');
   // Gras simple (* … *).
   s = s.replaceAllMapped(
-      RegExp(r'(?<!\*)\*([^*]+)\*(?!\*)'), (RegExpMatch m) => '<b>${m[1]}</b>');
+      RegExp(r'(?<!\*)\*([^*]+)\*(?!\*)'), (Match m) => '<b>${m[1]}</b>');
   // Exposant / indice.
   s = s.replaceAllMapped(
-      RegExp(r'\^\{([^}]*)\}'), (RegExpMatch m) => '<sup>${m[1]}</sup>');
+      RegExp(r'\^\{([^}]*)\}'), (Match m) => '<sup>${m[1]}</sup>');
   s = s.replaceAllMapped(
-      RegExp(r'_\{([^}]*)\}'), (RegExpMatch m) => '<sub>${m[1]}</sub>');
+      RegExp(r'_\{([^}]*)\}'), (Match m) => '<sub>${m[1]}</sub>');
   return s;
 }
 

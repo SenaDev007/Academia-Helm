@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -21,6 +24,241 @@ import 'pedagogy_shared.dart';
 //   • Catalogue : GET /pedagogy-space/catalogue (arbre classe→année→trim→mois)
 // ═══════════════════════════════════════════════════════════════════════════
 
+// ═══════════════════════════════════════════════════════════════════════════
+// ⭐ HELPERS PARTAGÉS — miroirs EXACTS du web (cahier-sous-matieres.ts +
+//    maternelle-domaines.ts). Ces fonctions pilotent : les libellés abrégés
+//    EST/EPS, les suggestions de sous-matières, le marquage auto MATH/EPS/EST,
+//    la grille maternelle (domaines officiels) et la résolution du type de
+//    fiche maternelle (DOMAINE_1..5 automatique selon la matière).
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Normalisation web (cahier-sous-matieres.ts normalizeSousMatiere) :
+/// minuscules + accents retirés + parenthèses/non-alnum → espaces.
+String pedaNormFr(String s) {
+  String out = s.toLowerCase();
+  final StringBuffer b = StringBuffer();
+  const Map<String, String> accents = <String, String>{
+    'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e', 'à': 'a', 'â': 'a', 'ä': 'a',
+    'ù': 'u', 'û': 'u', 'ü': 'u', 'î': 'i', 'ï': 'i', 'ô': 'o', 'ö': 'o',
+    'ç': 'c', 'ÿ': 'y', 'æ': 'ae', 'œ': 'oe',
+  };
+  for (final int rune in out.runes) {
+    b.write(accents[String.fromCharCode(rune)] ?? String.fromCharCode(rune));
+  }
+  out = b.toString().replaceAll(RegExp(r'\([^)]*\)'), ' ');
+  out = out.replaceAll(RegExp(r'[^a-z0-9]+'), ' ');
+  return out.replaceAll(RegExp(r'\s+'), ' ').trim();
+}
+
+/// Affichage abrégé (affichageMatiere web) : EST / EPS — AFFICHAGE seul, les
+/// clés de données restent les noms complets.
+String pedaAffichageMatiere(String nom) {
+  final String n = pedaNormFr(nom);
+  if (n.isEmpty) return nom;
+  if (n == 'education scientifique et technologique' || n == 'est') return 'EST';
+  if (n == 'education physique et sportive' || n == 'eps') return 'EPS';
+  return nom;
+}
+
+/// Matières « fiche sans sous-matière » (estMatiereFicheSansSousMatiere web) :
+/// MATH / EPS / EST → marquage « Fiche à préparer » EN UN CLIC, sans nom.
+bool pedaMatiereFicheSansSousMatiere(String colonneMatiere) {
+  final String n = pedaNormFr(colonneMatiere);
+  if (n.isEmpty) return false;
+  final bool isMath = RegExp(r'\bmath').hasMatch(n) ||
+      n.contains('calcul') ||
+      n.contains('numeratio') ||
+      n.contains('geometrie') ||
+      n == 'maths';
+  final bool isEps = RegExp(r'\beps\b').hasMatch(n) ||
+      n.contains('education physique') ||
+      n.contains('physical') ||
+      n.contains('sport') ||
+      n.contains('athletis') ||
+      n.contains('gymnastiq');
+  final bool isEst = n.contains('education scientifique') ||
+      n.contains('scientifique') ||
+      n.contains('technologi') ||
+      n.contains('science') ||
+      RegExp(r'\best\b').hasMatch(n);
+  return isMath || isEps || isEst;
+}
+
+/// Catalogue canonique des sous-matières (SOUS_MATIERES_CATALOGUE web) :
+/// colonnes → (sheetType, sous-matières officielles + variantes).
+const List<(String, List<String>, List<String>)> _pedaSousMatieresCatalogue =
+    <(String, List<String>, List<String>)>[
+  (
+    'FRANCAIS',
+    <String>['Français', 'Francais'],
+    <String>[
+      'Dictée', 'Grammaire', 'Conjugaison', 'Communication orale',
+      'Orthographe', 'Lecture', 'Expression écrite', 'Graphisme/Écriture',
+      'Combinatoire', 'Expression écrite (imprégnation)',
+      'Expression écrite (premier jet)',
+      // Variantes d'autocomplétion :
+      'Lecture oralisée', 'Lecture silencieuse', 'Dictée préparée',
+      'Dictée-recherche', 'Vocabulaire thématique', 'Vocabulaire systématique',
+      'Vocabulaire fonctionnel',
+    ],
+  ),
+  (
+    'ES',
+    <String>['Éducation sociale', 'Education sociale'],
+    <String>['Morale', 'Civisme', 'Histoire', 'Géographie'],
+  ),
+  (
+    'EA',
+    <String>[
+      'Éducation artistique', 'Education artistique',
+      'Éducation artistique plastique', 'Éducation artistique vivante',
+    ],
+    <String>['Chant', 'Poésie', 'Dessin', 'Conte', 'Couture', 'Atelier',
+      'Art dramatique'],
+  ),
+];
+
+/// Suggestions de sous-matières pour une colonne du cahier journal
+/// (resoudreSousMatieres web) — [] pour MATH/EPS/EST/Anglais/Informatique.
+List<String> pedaSuggestionsSousMatieres(String colonneMatiere) {
+  final String n = pedaNormFr(colonneMatiere);
+  if (n.isEmpty) return const <String>[];
+  for (final (String, List<String>, List<String>) e
+      in _pedaSousMatieresCatalogue) {
+    final bool match = e.$2.any((String c) {
+      final String cn = pedaNormFr(c);
+      return cn == n || n.contains(cn) || cn.contains(n);
+    });
+    if (match) return e.$3;
+  }
+  return const <String>[];
+}
+
+/// Normalise la valeur brute de entries.__fichesAPreparer__
+/// (normaliserValeurFichesAPreparer web) : true → [{nom:''}], strings → {nom},
+/// false/null → [].
+List<Map<String, String>> pedaNormaliserFichesAPreparer(dynamic raw) {
+  if (raw == null || raw == false) return const <Map<String, String>>[];
+  if (raw == true) return <Map<String, String>>[<String, String>{'nom': ''}];
+  if (raw is List) {
+    return raw
+        .map<Map<String, String>?>((dynamic item) {
+          if (item is String) {
+            return item.trim().isNotEmpty
+                ? <String, String>{'nom': item.trim()}
+                : null;
+          }
+          if (item is Map && item['nom'] is String) {
+            return <String, String>{'nom': (item['nom'] as String)};
+          }
+          return null;
+        })
+        .whereType<Map<String, String>>()
+        .toList();
+  }
+  return const <Map<String, String>>[];
+}
+
+// ── MODÈLE MATERNELLE OFFICIEL (maternelle-domaines.ts) ─────────────────────
+
+class _MatSubCol {
+  final String label;
+  final List<String> aliases;
+  const _MatSubCol(this.label, [this.aliases = const <String>[]]);
+}
+
+class _MatDomaine {
+  final int number;
+  final String roman;
+  final String headerLabel;
+  final List<_MatSubCol> subColumns;
+  const _MatDomaine(this.number, this.roman, this.headerLabel, this.subColumns);
+}
+
+const List<_MatDomaine> _maternelleDomaines = <_MatDomaine>[
+  _MatDomaine(1, 'I', 'DOMAINE I', <_MatSubCol>[
+    _MatSubCol('Education pour la santé',
+        <String>['education', 'education sante', 'sante', 'hygiene', 'reflexes de sante', 'soin de sante']),
+  ]),
+  _MatDomaine(2, 'II', 'DOMAINE II', <_MatSubCol>[
+    _MatSubCol('Expression corporelle',
+        <String>['motricite', 'psychomotricite', 'education psychomotrice', 'expression et motricite corporelle']),
+  ]),
+  _MatDomaine(3, 'III', 'DOMAINE III', <_MatSubCol>[
+    _MatSubCol('Pré lecture', <String>['prelecture', 'lecture', 'preparation a la lecture']),
+    _MatSubCol('Pré écriture', <String>['preecriture', 'ecriture', 'graphisme', 'preparation a l ecriture']),
+    _MatSubCol('Pré mathématiques', <String>['premathematiques', 'mathematiques', 'maths', 'math', 'calcul', 'pre mathematique']),
+    _MatSubCol('Observations', <String>['observation', 'eveil scientifique', 'eveil', 'decouverte du monde', 'observation du milieu']),
+    _MatSubCol('Education sensorielle', <String>['education sensoriele', 'activites sensorielles']),
+    _MatSubCol('Travaux manuels', <String>['travaux manuel', 'travail manuel']),
+  ]),
+  _MatDomaine(4, 'IV', 'DOMAINE IV', <_MatSubCol>[
+    _MatSubCol('Expression émotionnelle',
+        <String>['education emotionnelle', 'sante emotionnelle', 'expression des emotions']),
+    _MatSubCol('Expression plastique',
+        <String>['arts plastiques', 'art plastique', 'dessin', 'activites plastiques']),
+  ]),
+  _MatDomaine(5, 'V', 'DOMAINE V', <_MatSubCol>[
+    _MatSubCol('Communication orale', <String>['langage', 'langage et communication', 'communication', 'oral']),
+    _MatSubCol('Conte', <String>['contes', 'lecture de conte']),
+    _MatSubCol('Poésie chant comptine',
+        <String>['poesie', 'chant', 'comptine', 'poesie et chant', 'chant et poesie', 'poesie chant', 'chant comptine']),
+    _MatSubCol('Activités libres', <String>['activite libre', 'jeu libre', 'jeux libres', 'activites libre']),
+  ]),
+];
+
+/// Clé réservée du backend pour la colonne « Observations » du DOMAINE III.
+const String _maternelleObsKey = 'obs_dom';
+
+/// Résolution matière → domaine officiel (resolveDomaineForMatiere web).
+({int number, String roman, String columnLabel})? pedaResolveDomaineForMatiere(
+    String? matiereName) {
+  final String n = pedaNormFr(matiereName ?? '');
+  if (n.isEmpty) return null;
+  // 1) Correspondance exacte.
+  for (final _MatDomaine d in _maternelleDomaines) {
+    for (final _MatSubCol sc in d.subColumns) {
+      final List<String> cands = <String>[sc.label, ...sc.aliases]
+          .map(pedaNormFr)
+          .toList();
+      if (cands.contains(n)) {
+        return (number: d.number, roman: d.roman, columnLabel: sc.label);
+      }
+    }
+  }
+  // 2) Correspondance par inclusion — la plus longue d'abord.
+  ({int number, String roman, String columnLabel, int len})? best;
+  for (final _MatDomaine d in _maternelleDomaines) {
+    for (final _MatSubCol sc in d.subColumns) {
+      for (final String c
+          in <String>[sc.label, ...sc.aliases].map(pedaNormFr).toList()) {
+        if (c.isEmpty) continue;
+        final bool matched = n == c || n.contains(c) || c.contains(n);
+        if (matched && (best == null || c.length > best.len)) {
+          best =
+              (number: d.number, roman: d.roman, columnLabel: sc.label, len: c.length);
+        }
+      }
+    }
+  }
+  if (best != null) {
+    return (
+      number: best.number,
+      roman: best.roman,
+      columnLabel: best.columnLabel,
+    );
+  }
+  return null;
+}
+
+/// Type de fiche maternelle pour une matière (resolveFicheTypeForMatiere web) :
+/// domaine 2 → DOMAINE_2 ; domaines 1/3/4/5 → DOMAINE_n (numéro auto).
+String? pedaMaternelleSheetTypeFor(String? matiereName) {
+  final match = pedaResolveDomaineForMatiere(matiereName);
+  if (match == null) return null;
+  return 'DOMAINE_${match.number}';
+}
+
 class PedagogyJournalContainer extends ConsumerStatefulWidget {
   const PedagogyJournalContainer({
     super.key,
@@ -41,7 +279,6 @@ class PedagogyJournalContainer extends ConsumerStatefulWidget {
 class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContainer> {
   bool _loading = true;
   bool _busy = false;
-  bool _autosaved = false;
   String _subTab = 'journal';
   List<PedaMyClass> _classes = const <PedaMyClass>[];
   String? _classId;
@@ -57,8 +294,19 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
   //    éditable avec marqueurs légers (**…**, *…*, ^{}…, |…|).
   final Map<String, String> _cellHtml = <String, String>{};
   final TextEditingController _obsCtrl = TextEditingController();
+  // ⭐ 2026-12-15 — Zone droite du pied maternelle (entries.__footerRight__,
+  //    miroir CahierJournalMaternelleGrid l.356-415) + état « fiches à
+  //    préparer » (entries.__fichesAPreparer__ — sous-matières par cellule).
+  final TextEditingController _footerRightCtrl = TextEditingController();
+  final Map<String, dynamic> _fichesAPreparer = <String, dynamic>{};
   String? _journalId;
   String? _signature;
+
+  // ⭐ 2026-12-15 — AUTOSAVE 10 s (useAutoSave web l.443-519) : PUT silencieux
+  //    ?source=autosave si l'état a changé ; indicateur « Enregistré à HH:MM ».
+  Timer? _autosaveTimer;
+  String _autosaveSnapshot = '';
+  DateTime? _lastSavedAt;
 
   static DateTime _mondayOf(DateTime d) =>
       DateTime(d.year, d.month, d.day).subtract(Duration(days: d.weekday - 1));
@@ -74,11 +322,16 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
   void initState() {
     super.initState();
     _load();
+    // ⭐ AUTOSAVE 10 s — miroir useAutoSave web (intervalMs 10_000) : PUT
+    //    silencieux si l'état a changé, désactivé si verrouillé.
+    _autosaveTimer = Timer.periodic(const Duration(seconds: 10), (_) => _autosaveTick());
   }
 
   @override
   void dispose() {
     _obsCtrl.dispose();
+    _footerRightCtrl.dispose();
+    _autosaveTimer?.cancel();
     super.dispose();
   }
 
@@ -112,6 +365,13 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
 
   PedaMyClass? get _currentClass =>
       _classes.where((PedaMyClass c) => (c.classId ?? c.id) == _classId).firstOrNull;
+
+  /// Classe maternelle (niveau du journal ou de la classe) — grille officielle
+  /// par domaines (web isMaternelleClass l.680-691).
+  bool get _isMaternelleView =>
+      '${_journal?['schoolLevelCode'] ?? ''}'.toUpperCase().contains('MATERN') ||
+      '${_journal?['schoolLevelName'] ?? ''}'.toLowerCase() == 'maternelle' ||
+      (_currentClass?.className ?? '').toUpperCase().contains('MAT');
 
   String get _weekIso => _weekStart.toIso8601String().substring(0, 10);
 
@@ -181,6 +441,29 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                 pedaHtmlToPlain(col.value?.toString() ?? '');
           }
         }
+        _footerRightCtrl.text =
+            raw['__footerRight__']?.toString() ?? '';
+        // ⭐ Sous-matières « fiches à préparer » (entries.__fichesAPreparer__ —
+        //    {jour: {colonne: [{nom}]}}), format booléen/strings normalisé.
+        _fichesAPreparer
+          ..clear();
+        final dynamic fap = raw['__fichesAPreparer__'];
+        if (fap is Map) {
+          fap.forEach((dynamic day, dynamic cols) {
+            if (cols is Map) {
+              cols.forEach((dynamic col, dynamic list) {
+                final List<Map<String, String>> rows =
+                    pedaNormaliserFichesAPreparer(list);
+                if (rows.isNotEmpty) {
+                  (_fichesAPreparer[day.toString()] ??=
+                          <String, dynamic>{})[col.toString()] = rows;
+                }
+              });
+            }
+          });
+        }
+        // ⭐ Baseline autosave : ne rien écrire tant que rien n'a changé.
+        _autosaveSnapshot = jsonEncode(_autosaveState());
         _busy = false;
       });
     } catch (e) {
@@ -236,7 +519,17 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
       case 'journal':
         return _journalView(status);
       case 'fiches':
-        return PedagogyFichesTab(api: widget.api, profile: widget.profile, journalId: _journalId);
+        return PedagogyFichesTab(
+          api: widget.api,
+          profile: widget.profile,
+          journalId: _journalId,
+          fichesInfo: _fichesInfo,
+          weekStart: _weekIso,
+          initialClassId: _classId,
+          classes: _classes,
+          subjectsAvail: _subjectsAvail,
+          onSaved: _loadJournal,
+        );
       case 'catalogue':
         return PedagogyCatalogueTab(api: widget.api);
       default:
@@ -312,12 +605,18 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                   children: <Widget>[
                     _statusBadge(status),
                     const Spacer(),
-                    if (_autosaved)
-                      const Text('Enregistré ✓',
-                          style: TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF047857))),
+                    // ⭐ Indicateur autosave web (AutosaveIndicator) :
+                    //    « Enregistré à HH:MM » après save manuel ou auto.
+                    if (_lastSavedAt != null)
+                      Text(
+                        'Enregistré à '
+                        '${_lastSavedAt!.hour.toString().padLeft(2, '0')}:'
+                        '${_lastSavedAt!.minute.toString().padLeft(2, '0')}',
+                        style: const TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF047857)),
+                      ),
                   ],
                 ),
                 if (status == 'REJECTED') ...<Widget>[
@@ -358,7 +657,10 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                       small: true,
                       bg: const Color(0xFF0E9F6E),
                       busy: _busy,
-                      onPressed: locked ? null : () => _submitModal(context),
+                      // ⭐ Verrou web (CahierJournalTab l.1387) : Soumettre
+                      //    UNIQUEMENT depuis le statut DRAFT.
+                      onPressed:
+                          status == 'DRAFT' ? () => _submitModal(context) : null,
                     ),
                     PedaButton(
                       label: 'Export PDF',
@@ -411,7 +713,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                       fontSize: 10, color: HelmPalette.graphite500),
                 ),
                 const SizedBox(height: 10),
-                if (_subjectsAvail.isEmpty)
+                if (_subjectsAvail.isEmpty && !_isMaternelleView)
                   const PedaEmptyState(
                     message: 'Aucune matière configurée pour cette classe.',
                     icon: Icons.menu_book_outlined,
@@ -420,34 +722,38 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                   _journalGrid(locked),
                 const SizedBox(height: 12),
 
-                // ── Observations générales ──
-                Text(
-                  status == 'VALIDATED' || status == 'REJECTED'
-                      ? 'Observation générale du Directeur'
-                      : 'Observations générales de la semaine',
-                  style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w900,
-                      color: status == 'VALIDATED' || status == 'REJECTED'
-                          ? const Color(0xFF9F1239)
-                          : HelmPalette.graphite500),
-                ),
-                const SizedBox(height: 5),
-                TextFormField(
-                  controller: _obsCtrl,
-                  maxLines: 3,
-                  enabled: !locked,
-                  style: const TextStyle(fontSize: 11.5),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: 'Observations générales de la semaine…',
-                    fillColor: const Color(0xFFF8FAFC),
-                    filled: true,
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: BorderSide(color: HelmPalette.borderLight)),
+                // ── Observations générales (primaire — la maternelle a ses
+                //    DEUX zones de pied de page dans la grille officielle) ──
+                if (!_isMaternelleView) ...<Widget>[
+                  Text(
+                    status == 'VALIDATED' || status == 'REJECTED'
+                        ? 'Observation générale du Directeur'
+                        : 'Observations générales de la semaine',
+                    style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w900,
+                        color: status == 'VALIDATED' || status == 'REJECTED'
+                            ? const Color(0xFF9F1239)
+                            : HelmPalette.graphite500),
                   ),
-                ),
+                  const SizedBox(height: 5),
+                  TextFormField(
+                    controller: _obsCtrl,
+                    maxLines: 3,
+                    enabled: !locked,
+                    style: const TextStyle(fontSize: 11.5),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'Observations générales de la semaine…',
+                      fillColor: const Color(0xFFF8FAFC),
+                      filled: true,
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide:
+                              BorderSide(color: HelmPalette.borderLight)),
+                    ),
+                  ),
+                ],
 
                 // ── Signatures ──
                 const SizedBox(height: 12),
@@ -587,6 +893,14 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
     final bool isMaternelle =
         '${_journal?['schoolLevelCode'] ?? ''}'.toUpperCase().contains('MATERN') ||
             (_currentClass?.className ?? '').toUpperCase().contains('MAT');
+    if (isMaternelle) {
+      // ⭐ 2026-12-15 — GRILLE MATERNELLE OFFICIELLE (CahierJournalMaternelleGrid
+      //    + maternelle-domaines.ts) : colonnes FIXES du modèle ministériel
+      //    (DOMAINE I → V), liaison dynamique des matières paramétrées, clé
+      //    obs_dom, footers Observations gauche/droite, toggle « Fiche à
+      //    préparer » manuel par activité.
+      return _maternelleGrid(locked);
+    }
     return Column(
       children: <Widget>[
         _journalPageTable(_rectoColumns, 'Page 1 — Recto', locked, isMaternelle),
@@ -647,7 +961,8 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                     ),
                     padding: const EdgeInsets.all(3),
                     child: Column(children: <Widget>[
-                      Text(col.$1.toUpperCase(),
+                      // ⭐ Affichage abrégé web (affichageMatiere) : EST/EPS.
+                      Text(pedaAffichageMatiere(col.$1).toUpperCase(),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -785,14 +1100,13 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
     );
   }
 
-  /// Cellule journal — contenu de séance + badge fiche préparée/à préparer
-  /// (largeur fixe, JOURS en lignes — parité web).
+  /// Cellule journal — contenu de séance + BARRE SOUS-MATIÈRES « fiches à
+  /// préparer » (largeur fixe, JOURS en lignes — parité web).
   Widget _journalCell(String subj, int dayIdx, bool locked, bool isMaternelle) {
     // ⭐ Les entrées web sont indexées par jour MINUSULE + clé de colonne
     //    (nom du groupe ou nom de matière) — même clé en écriture.
     final String key = '${_days[dayIdx]}|$subj';
     final String text = _cellContent[key] ?? '';
-    final bool ficheReady = _ficheReadyFor(subj, _dayLabels[dayIdx]);
     return Container(
       width: _kSubjectColW,
       height: 96,
@@ -826,50 +1140,393 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
             ),
           ),
           if (!isMaternelle)
-            GestureDetector(
-              onTap: () => setState(() => _subTab = 'fiches'),
-              child: Container(
-                width: double.infinity,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 3, vertical: 1.5),
-                decoration: BoxDecoration(
-                  color: ficheReady
-                      ? const Color(0xFFDCFCE7)
-                      : const Color(0xFFFEF3C7),
-                ),
-                child: Text(
-                  ficheReady ? '✓ Fiche préparée' : 'Fiche à préparer +',
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 6.5,
-                      fontWeight: FontWeight.w900,
-                      color: ficheReady
-                          ? const Color(0xFF166534)
-                          : const Color(0xFFB45309)),
-                ),
-              ),
-            ),
+            _sousMatieresBar(subj, _dayLabels[dayIdx], _days[dayIdx], locked),
         ],
       ),
     );
   }
 
-  /// Fiche préparée pour (matière, jour) — depuis les stats du backend.
-  bool _ficheReadyFor(String subject, String day) {
+  /// Statut de la fiche d'une (jour × matière × sous-matière) depuis les
+  /// stats backend (getFicheStatut web l.822-839) : null = à préparer,
+  /// 'DRAFT'/'SUBMITTED' = préparée, 'VALIDATED' = validée.
+  String? _ficheStatutFor(String day, String matiere, String nom) {
     final dynamic mp = _fichesInfo?['matieresPlanifiees'];
-    if (mp is Map<String, dynamic>) {
-      final String d = day.toLowerCase(); // stats indexées jour minuscule
-      final dynamic dayInfo = mp[day] ?? mp[d] ?? mp['${d[0].toUpperCase()}${d.substring(1)}'];
-      if (dayInfo is List) {
-        for (final Map<String, dynamic> m in dayInfo
-            .whereType<Map<String, dynamic>>()) {
-          if ((m['matiere']?.toString() ?? '') == subject) {
-            return m['fichePreparede'] == true || m['ficheId'] != null;
+    if (mp is! Map<String, dynamic>) return null;
+    final String dl = day.toLowerCase();
+    final dynamic dayInfo = mp[day] ?? mp[dl] ?? mp['${dl[0].toUpperCase()}${dl.substring(1)}'];
+    if (dayInfo is! List) return null;
+    for (final Map<String, dynamic> m
+        in dayInfo.whereType<Map<String, dynamic>>()) {
+      if ((m['matiere']?.toString() ?? '') != matiere) continue;
+      // 1) Statut porté par la sous-matière correspondante.
+      final dynamic sous = m['sousMatieres'];
+      if (sous is List) {
+        for (final Map<String, dynamic> sm
+            in sous.whereType<Map<String, dynamic>>()) {
+          final String sn = sm['nom']?.toString() ?? '';
+          if (sn == nom || (sn.isEmpty && nom.isEmpty)) {
+            if (sm['ficheId'] != null) {
+              return sm['ficheStatut']?.toString() ??
+                  (sm['fichePreparede'] == true ? 'DRAFT' : null);
+            }
+            return null;
           }
         }
       }
+      // 2) Fiche de la matière (sous-matière vide → nom vide).
+      if (nom.isEmpty && m['ficheId'] != null) {
+        return m['fichePreparede'] == true ? 'DRAFT' : null;
+      }
     }
-    return false;
+    return null;
+  }
+
+  /// ⭐ 2026-12-15 — BARRE SOUS-MATIÈRES DE CELLULE — miroir EXACT du
+  ///    SousMatieresFichesBar web (CahierJournalTab l.194-369) : chips ambre
+  ///    (à préparer) / vert clair (préparée) / vert plein + ✓ (validée), X de
+  ///    retrait, « + » d'ajout, compteur « N fiche(s) ✓ », barre verte quand
+  ///    tout est préparé, formulaire inline avec suggestions du catalogue,
+  ///    marquage EN UN CLIC pour MATH/EPS/EST (fiche sans sous-matière).
+  Widget _sousMatieresBar(
+      String matiere, String dayLabel, String dayKey, bool locked) {
+    final Map<String, dynamic> dayMap =
+        (_fichesAPreparer[dayKey] as Map<String, dynamic>?) ??
+            const <String, dynamic>{};
+    final List<Map<String, String>> sous =
+        pedaNormaliserFichesAPreparer(dayMap[matiere]);
+    final bool ficheSansNom = pedaMatiereFicheSansSousMatiere(matiere);
+    final List<String?> statuts = sous
+        .map((Map<String, String> sm) =>
+            _ficheStatutFor(dayKey, matiere, sm['nom'] ?? ''))
+        .toList();
+    final bool toutesPreparees =
+        sous.isNotEmpty && statuts.every((String? s) => s != null);
+    final Color bgSkin =
+        toutesPreparees ? const Color(0x4FECFDF5) : const Color(0x4FFFFBEB);
+
+    Widget emptyClosed() {
+      final bool direct = ficheSansNom && !locked;
+      return InkWell(
+        onTap: direct
+            ? () => setState(() {
+                  (_fichesAPreparer[dayKey] ??= <String, dynamic>{})[matiere] =
+                      <Map<String, String>>[<String, String>{'nom': ''}];
+                })
+            : null,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+          color: bgSkin,
+          child: Row(children: <Widget>[
+            Icon(Icons.checklist_rounded,
+                size: 11,
+                color: toutesPreparees
+                    ? const Color(0xFF10B981)
+                    : const Color(0xFFF59E0B)),
+            const SizedBox(width: 3),
+            Expanded(
+              child: Text(
+                direct
+                    ? 'Fiche à préparer +'
+                    : 'Fiche(s) à préparer — sous-matière +',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: 7.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFFB45309)),
+              ),
+            ),
+          ]),
+        ),
+      );
+    }
+
+    return GestureDetector(
+      onTap: locked ? null : () => _sousMatieresSheet(matiere, dayKey),
+      behavior: HitTestBehavior.opaque,
+      child: sous.isEmpty
+          ? emptyClosed()
+          : Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              color: bgSkin,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Wrap(
+                    spacing: 3,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[
+                      Icon(Icons.checklist_rounded,
+                          size: 11,
+                          color: toutesPreparees
+                              ? const Color(0xFF10B981)
+                              : const Color(0xFFF59E0B)),
+                      for (int i = 0; i < sous.length; i++)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 5, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: statuts[i] == 'VALIDATED'
+                                ? const Color(0xFF059669)
+                                : statuts[i] != null
+                                    ? const Color(0xFFD1FAE5)
+                                    : const Color(0xFFFEF3C7),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                                color: statuts[i] == 'VALIDATED'
+                                    ? const Color(0xFF047857)
+                                    : statuts[i] != null
+                                        ? const Color(0xFF6EE7B7)
+                                        : const Color(0xFFFCD34D)),
+                          ),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: <Widget>[
+                            if (statuts[i] != null)
+                              Icon(Icons.check_circle_rounded,
+                                  size: 9,
+                                  color: statuts[i] == 'VALIDATED'
+                                      ? const Color(0xFFA7F3D0)
+                                      : const Color(0xFF059669)),
+                            const SizedBox(width: 2),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 96),
+                              child: Text(
+                                sous[i]['nom']!.isEmpty
+                                    ? pedaAffichageMatiere(matiere)
+                                    : sous[i]['nom']!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 7,
+                                    fontWeight: FontWeight.w800,
+                                    color: statuts[i] != null
+                                        ? (statuts[i] == 'VALIDATED'
+                                            ? Colors.white
+                                            : const Color(0xFF065F46))
+                                        : const Color(0xFF92400E)),
+                              ),
+                            ),
+                          ]),
+                        ),
+                      Text(
+                        '${sous.length} fiche${sous.length > 1 ? 's' : ''}'
+                        '${toutesPreparees ? ' ✓' : ''}',
+                        style: TextStyle(
+                            fontSize: 7,
+                            fontWeight: FontWeight.w800,
+                            color: toutesPreparees
+                                ? const Color(0xFF059669)
+                                : const Color(0xFFD97706)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+    );
+  }
+
+  /// Feuille d'édition des sous-matières d'une cellule — ajout avec
+  /// suggestions du catalogue (datalist web), retrait, marquage matière.
+  Future<void> _sousMatieresSheet(String matiere, String dayKey) async {
+    await pedaSheet<void>(
+      context,
+      title: '${pedaAffichageMatiere(matiere)} — '
+          '${_dayLabels[_days.indexOf(dayKey)]}',
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext ctx, void Function(void Function()) setModal) {
+          final List<Map<String, String>> sous = pedaNormaliserFichesAPreparer(
+              ((_fichesAPreparer[dayKey] as Map<String, dynamic>?) ??
+                  const <String, dynamic>{})[matiere]);
+          final List<String> suggestions =
+              pedaSuggestionsSousMatieres(matiere);
+          final bool ficheSansNom = pedaMatiereFicheSansSousMatiere(matiere);
+          final TextEditingController ctrl = TextEditingController();
+          void add(String nom) {
+            final Map<String, dynamic> dayMap =
+                (_fichesAPreparer[dayKey] ??= <String, dynamic>{})
+                    as Map<String, dynamic>;
+            final List<Map<String, String>> list =
+                (dayMap[matiere] ??= <Map<String, String>>[])
+                    as List<Map<String, String>>;
+            list.add(<String, String>{'nom': nom});
+            setModal(() {});
+          }
+
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+            shrinkWrap: true,
+            children: <Widget>[
+              Text(
+                ficheSansNom
+                    ? 'MATH/EPS/EST : tout le contenu figure sur la fiche de '
+                        'préparation — marquage possible sans sous-matière.'
+                    : 'Chaque sous-matière renseignée = UNE fiche pédagogique '
+                        'à préparer pour cette séance.',
+                style: const TextStyle(
+                    fontSize: 10.5, color: HelmPalette.graphite500),
+              ),
+              const SizedBox(height: 10),
+              if (sous.isEmpty)
+                const Text('Aucune sous-matière — Fiche à préparer non marquée.',
+                    style: TextStyle(
+                        fontSize: 11, fontStyle: FontStyle.italic,
+                        color: HelmPalette.graphite500))
+              else
+                ...sous.asMap().entries.map((MapEntry<int, Map<String, String>> e) {
+                  final String? st =
+                      _ficheStatutFor(dayKey, matiere, e.value['nom'] ?? '');
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: st == 'VALIDATED'
+                          ? const Color(0xFFECFDF5)
+                          : st != null
+                              ? const Color(0xFFF0FDF4)
+                              : const Color(0xFFFFFBEB),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                          color: st == 'VALIDATED'
+                              ? const Color(0xFF6EE7B7)
+                              : st != null
+                                  ? const Color(0xFFA7F3D0)
+                                  : const Color(0xFFFCD34D)),
+                    ),
+                    child: Row(children: <Widget>[
+                      if (st != null)
+                        const Icon(Icons.check_circle_rounded,
+                            size: 14, color: Color(0xFF059669)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          (e.value['nom'] ?? '').isEmpty
+                              ? '${pedaAffichageMatiere(matiere)} (fiche de la matière)'
+                              : e.value['nom']!,
+                          style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: HelmPalette.graphite900),
+                        ),
+                      ),
+                      Text(
+                        st == 'VALIDATED'
+                            ? 'Fiche VALIDÉE'
+                            : st != null
+                                ? 'Fiche préparée'
+                                : 'À préparer',
+                        style: TextStyle(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                            color: st == 'VALIDATED'
+                                ? const Color(0xFF047857)
+                                : st != null
+                                    ? const Color(0xFF059669)
+                                    : const Color(0xFFB45309)),
+                      ),
+                      if (st == null)
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Retirer cette sous-matière',
+                          onPressed: () {
+                            sous.removeAt(e.key);
+                            final Map<String, dynamic> dayMap =
+                                (_fichesAPreparer[dayKey] ??
+                                        <String, dynamic>{})
+                                    as Map<String, dynamic>;
+                            dayMap[matiere] = sous;
+                            if (sous.isEmpty) dayMap.remove(matiere);
+                            setModal(() {});
+                          },
+                          icon: const Icon(Icons.close_rounded,
+                              size: 16, color: Color(0xFFE11D48)),
+                        ),
+                    ]),
+                  );
+                }),
+              const SizedBox(height: 10),
+              Row(children: <Widget>[
+                Expanded(
+                  child: PedaField(
+                    label: suggestions.isNotEmpty
+                        ? 'Sous-matière (ex : ${suggestions.first})…'
+                        : 'Sous-matière…',
+                    controller: ctrl,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                PedaButton(
+                  label: 'Ajouter',
+                  small: true,
+                  bg: const Color(0xFFF59E0B),
+                  onPressed: () {
+                    final String nom = ctrl.text.trim();
+                    if (nom.isNotEmpty) add(nom);
+                  },
+                ),
+              ]),
+              if (suggestions.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 5,
+                  runSpacing: 5,
+                  children: <Widget>[
+                    for (final String s in suggestions)
+                      InkWell(
+                        onTap: () => add(s),
+                        borderRadius: BorderRadius.circular(999),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFFBEB),
+                            borderRadius: BorderRadius.circular(999),
+                            border:
+                                Border.all(color: const Color(0xFFFCD34D)),
+                          ),
+                          child: Text(s,
+                              style: const TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF92400E))),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+              if (ficheSansNom && sous.isEmpty) ...<Widget>[
+                const SizedBox(height: 10),
+                PedaButton(
+                  label: 'Marquer « Fiche à préparer » sans sous-matière',
+                  icon: Icons.checklist_rounded,
+                  small: true,
+                  bg: const Color(0xFFF59E0B),
+                  onPressed: () => add(''),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: <Widget>[
+                  PedaButton(
+                    label: 'Fermer',
+                    small: true,
+                    bg: const Color(0xFFF1F5F9),
+                    fg: HelmPalette.graphite700,
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    // Rafraîchit la barre de la cellule après édition des sous-matières.
+    if (mounted) setState(() {});
   }
 
   Future<void> _editCell(BuildContext context, String key, String subj, int dayIdx) async {
@@ -911,6 +1568,23 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                     setState(() {
                       _cellContent[key] = ctrl.text.trim();
                       _cellHtml[key] = pedaPlainToHtmlRich(ctrl.text.trim());
+                      // ⭐ AUTO-MARQUAGE web (l.1191-1214) : MATH/EPS/EST —
+                      //    dès que la cellule est REMPLIE, la séance est
+                      //    automatiquement « fiche à préparer » (sans nom),
+                      //    sauf si l'enseignant a déjà marqué des fiches.
+                      if (pedaMatiereFicheSansSousMatiere(subj) &&
+                          ctrl.text.trim().isNotEmpty) {
+                        final Map<String, dynamic> dayMap =
+                            (_fichesAPreparer[_days[dayIdx]] ??=
+                                <String, dynamic>{}) as Map<String, dynamic>;
+                        final List<Map<String, String>> existing =
+                            pedaNormaliserFichesAPreparer(dayMap[subj]);
+                        if (existing.isEmpty) {
+                          dayMap[subj] = <Map<String, String>>[
+                            <String, String>{'nom': ''}
+                          ];
+                        }
+                      }
                     });
                     Navigator.of(ctx).pop();
                   },
@@ -923,9 +1597,392 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
     );
   }
 
+  // ═════════════════════════════════════════════════════════════════════════
+  // ⭐ GRILLE MATERNELLE OFFICIELLE — miroir CahierJournalMaternelleGrid +
+  //    maternelle-domaines.ts : colonnes FIXES du modèle ministériel
+  //    ( reproduction EXACTE même sans matière paramétrée — jamais de
+  //    colonne « autre matière »), liaison dynamique des matières
+  //    paramétrées (badge vert ↳), clé obs_dom pour la colonne Observations,
+  //    toggle « Fiche à préparer » manuel par activité, observation du
+  //    directeur par jour en rouge, pieds de page Observations G/D.
+  // ═════════════════════════════════════════════════════════════════════════
+
+  /// Liaison matières paramétrées → colonnes fixes du modèle
+  /// (bindDynamicSubjectsToColumns web) : Map<columnLabel, [subjectNames]>.
+  Map<String, List<String>> get _maternelleBinding {
+    final Map<String, List<String>> binding = <String, List<String>>{};
+    for (final Map<String, dynamic> s in _subjectsAvail) {
+      final String n =
+          s['subjectName']?.toString() ?? s['name']?.toString() ?? '';
+      if (n.isEmpty) continue;
+      final match = pedaResolveDomaineForMatiere(n);
+      if (match == null) continue; // hors domaines → ignorée (aucune colonne créée)
+      (binding[match.columnLabel] ??= <String>[]).add(n);
+    }
+    return binding;
+  }
+
+  /// Clés d'entrées d'une colonne (buildMaternelleEntryKeyResolver web) :
+  /// Observations → obs_dom ; liée → [matières liées..., libellé] ; sinon
+  /// [libellé du modèle].
+  List<String> _maternelleKeys(String columnLabel) {
+    if (columnLabel == 'Observations') return <String>[_maternelleObsKey];
+    final List<String> bound = _maternelleBinding[columnLabel] ?? const <String>[];
+    if (bound.isNotEmpty) return <String>[...bound, columnLabel];
+    return <String>[columnLabel];
+  }
+
+  /// Première clé d'ÉCRITURE d'une colonne (matière liée principale d'abord —
+  /// compatibilité backend matières planifiées / fiches par subjectId).
+  String _maternelleWriteKey(String columnLabel) =>
+      _maternelleKeys(columnLabel).first;
+
+  /// Valeur LUE avec repli (readEntry web) : première clé non vide.
+  String _maternelleRead(String columnLabel, int dayIdx) {
+    for (final String k in _maternelleKeys(columnLabel)) {
+      final String v = _cellContent['${_days[dayIdx]}|$k'] ?? '';
+      if (v.trim().isNotEmpty) return v;
+    }
+    return '';
+  }
+
+  Widget _maternelleGrid(bool locked) {
+    final List<(String, List<_MatSubCol>)> pages =
+        <(String, List<_MatSubCol>)>[
+      (
+        'Page 1 — Recto',
+        <_MatSubCol>[
+          _maternelleDomaines[0].subColumns[0], // Education pour la santé
+          _maternelleDomaines[1].subColumns[0], // Expression corporelle
+          _maternelleDomaines[2].subColumns[0], // Pré lecture
+          _maternelleDomaines[2].subColumns[1], // Pré écriture
+          _maternelleDomaines[2].subColumns[2], // Pré mathématiques
+          _maternelleDomaines[2].subColumns[3], // Observations
+        ],
+      ),
+      (
+        'Page 2 — Verso',
+        <_MatSubCol>[
+          _maternelleDomaines[2].subColumns[4], // Education sensorielle
+          _maternelleDomaines[2].subColumns[5], // Travaux manuels
+          _maternelleDomaines[3].subColumns[0], // Expression émotionnelle
+          _maternelleDomaines[3].subColumns[1], // Expression plastique
+          _maternelleDomaines[4].subColumns[0], // Communication orale
+          _maternelleDomaines[4].subColumns[1], // Conte
+          _maternelleDomaines[4].subColumns[2], // Poésie chant comptine
+          _maternelleDomaines[4].subColumns[3], // Activités libres
+        ],
+      ),
+    ];
+    Widget page(String label, List<_MatSubCol> cols) {
+      Widget th(String label, double w, {bool left = false}) => Container(
+            width: w,
+            padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 5),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF1F5F9),
+              border: Border.all(color: const Color(0xFFCBD5E1), width: 0.6),
+            ),
+            alignment: left ? Alignment.centerLeft : Alignment.center,
+            child: Text(label,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    fontSize: 8,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF334155))),
+          );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(label.toUpperCase(),
+              style: const TextStyle(
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.4,
+                  color: Color(0xFF64748B))),
+          const SizedBox(height: 5),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(children: <Widget>[
+                  th('DATE', _kDayColW),
+                  for (final _MatSubCol sc in cols)
+                    Container(
+                      width: _kSubjectColW,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF1F5F9),
+                        border: Border.all(
+                            color: const Color(0xFFCBD5E1), width: 0.6),
+                      ),
+                      padding: const EdgeInsets.all(3),
+                      child: Column(children: <Widget>[
+                        Text(
+                          sc.label.toUpperCase(),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                              fontSize: 7,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF334155)),
+                        ),
+                        // ⭐ Badge de liaison (web l.287-291) : matière
+                        //    paramétrée liée à cette colonne du modèle.
+                        ...(_maternelleBinding[sc.label] ?? const <String>[])
+                            .map((String subj) => Text(
+                                  '↳ $subj${(_maternelleBinding[sc.label]!.length > 1 ? ' (+${_maternelleBinding[sc.label]!.length - 1})' : '')}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontSize: 5.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF059669)),
+                                )),
+                      ]),
+                    ),
+                ]),
+                for (int d = 0; d < 5; d++) ...<Widget>[
+                  Row(children: <Widget>[
+                    Container(
+                      width: _kDayColW,
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        border: Border.all(
+                            color: const Color(0xFFCBD5E1), width: 0.6),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(_dayLabels[d],
+                              style: const TextStyle(
+                                  fontSize: 8,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFF334155))),
+                          Text(pedaDate(_weekStart
+                                  .add(Duration(days: d))
+                                  .toIso8601String()
+                                  .substring(0, 10)),
+                              style: const TextStyle(
+                                  fontSize: 6.5, color: Color(0xFF94A3B8))),
+                        ],
+                      ),
+                    ),
+                    for (final _MatSubCol sc in cols)
+                      _maternelleCell(sc, d, locked),
+                  ]),
+                  // ⭐ Observation du DIRECTEUR par jour (web l.297-306) :
+                  //    ligne rouge « Dir. » colSpan sous chaque jour.
+                  if (pedaHtmlToPlain(_entriesRaw[_days[d]] is Map<String, dynamic>
+                              ? (((_entriesRaw[_days[d]]
+                                      as Map<String, dynamic>)['directorObservation'] ??
+                                      '')
+                                      .toString())
+                              : '')
+                          .trim()
+                          .isNotEmpty)
+                    Container(
+                      width: _kDayColW + cols.length * _kSubjectColW,
+                      padding: const EdgeInsets.all(5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF2F2),
+                        border: Border.all(color: const Color(0xFFFECACA)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          const Text('Dir. — Observation du Directeur',
+                              style: TextStyle(
+                                  fontSize: 7,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFFDC2626))),
+                          Text(
+                            pedaHtmlToPlain(((_entriesRaw[_days[d]]
+                                        as Map<String, dynamic>)['directorObservation'] ??
+                                    '')
+                                .toString()),
+                            style: const TextStyle(
+                                fontSize: 7.5,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF7F1D1D)),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        page(pages[0].$1, pages[0].$2),
+        const SizedBox(height: 14),
+        page(pages[1].$1, pages[1].$2),
+        // ⭐ Pieds de page (web l.356-415) : zone « Observations » gauche
+        //    (champ observations) + zone droite (entries.__footerRight__).
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Text('Observations',
+                      style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                          color: HelmPalette.graphite700)),
+                  const SizedBox(height: 5),
+                  TextFormField(
+                    controller: _obsCtrl,
+                    maxLines: 3,
+                    enabled: !locked,
+                    style: const TextStyle(fontSize: 11.5),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'Observations de la semaine…',
+                      fillColor: const Color(0xFFF8FAFC),
+                      filled: true,
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Text('Observations (droite)',
+                      style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                          color: HelmPalette.graphite700)),
+                  const SizedBox(height: 5),
+                  TextFormField(
+                    controller: _footerRightCtrl,
+                    maxLines: 3,
+                    enabled: !locked,
+                    style: const TextStyle(fontSize: 11.5),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'Observations…',
+                      fillColor: const Color(0xFFF8FAFC),
+                      filled: true,
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// Cellule maternelle : zone riche + toggle « Fiche à préparer »/« Fiche »
+  /// (marquage MANUEL par activité — primaire seul a l'auto-marquage).
+  Widget _maternelleCell(_MatSubCol sc, int dayIdx, bool locked) {
+    final String key =
+        '${_days[dayIdx]}|${_maternelleWriteKey(sc.label)}';
+    final String text = _maternelleRead(sc.label, dayIdx);
+    final bool htmlEmpty =
+        (_cellHtml[key] ?? '').trim().isEmpty;
+    final Map<String, dynamic> dayMap =
+        (_fichesAPreparer[_days[dayIdx]] as Map<String, dynamic>?) ??
+            const <String, dynamic>{};
+    final bool ficheMarquee =
+        pedaNormaliserFichesAPreparer(dayMap[sc.label]).isNotEmpty;
+    return Container(
+      width: _kSubjectColW,
+      height: 96,
+      decoration: BoxDecoration(
+        border: Border.all(color: const Color(0xFFCBD5E1), width: 0.6),
+      ),
+      child: Column(
+        children: <Widget>[
+          Expanded(
+            child: InkWell(
+              onTap: locked
+                  ? null
+                  : () => _editCell(context, key, sc.label, dayIdx),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(3),
+                  child: PedaHtmlText(
+                    html: !htmlEmpty
+                        ? _cellHtml[key]!
+                        : pedaPlainToHtmlRich(text),
+                    fontSize: 7.5,
+                    weight: FontWeight.w600,
+                    maxLines: 5,
+                    color: text.isEmpty
+                        ? const Color(0xFFCBD5E1)
+                        : HelmPalette.graphite700,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          // ⭐ Toggle « Fiche à préparer »/« Fiche » ambre/vert (web l.106-140).
+          InkWell(
+            onTap: locked
+                ? null
+                : () => setState(() {
+                      final Map<String, dynamic> dm =
+                          (_fichesAPreparer[_days[dayIdx]] ??=
+                              <String, dynamic>{}) as Map<String, dynamic>;
+                      if (ficheMarquee) {
+                        dm.remove(sc.label);
+                      } else {
+                        dm[sc.label] = <Map<String, String>>[
+                          <String, String>{'nom': ''}
+                        ];
+                      }
+                    }),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1.5),
+              color: ficheMarquee
+                  ? const Color(0xFFDCFCE7)
+                  : const Color(0xFFFEF3C7),
+              child: Text(
+                ficheMarquee ? 'Fiche ✓' : 'Fiche à préparer',
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 6.5,
+                    fontWeight: FontWeight.w900,
+                    color: ficheMarquee
+                        ? const Color(0xFF166534)
+                        : const Color(0xFFB45309)),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _signatureRow(String status) {
     final String directorName =
         _journal?['directorName']?.toString() ?? 'Le Directeur / La Directrice';
+    final String? directorSig =
+        status == 'VALIDATED'
+            ? (_journal?['directorSignature']?.toString() ??
+                _journal?['directorSig']?.toString() ?? '')
+            : '';
     return Row(
       children: <Widget>[
         Expanded(
@@ -940,19 +1997,25 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                     color: HelmPalette.graphite700),
               ),
               const SizedBox(height: 4),
-              Text(
-                status == 'VALIDATED'
-                    ? 'Cahier journal validé — signature apposée'
-                    : status == 'SUBMITTED'
-                        ? 'Cahier journal soumis — en attente…'
-                        : status == 'REJECTED'
-                            ? 'Rejeté — à corriger'
-                            : 'La signature du directeur apparaîtra après validation',
-                style: const TextStyle(
-                    fontSize: 9,
-                    fontStyle: FontStyle.italic,
-                    color: HelmPalette.graphite500),
-              ),
+              // ⭐ Parité web (CahierJournalTab l.1947-1966) : la signature du
+              //    directeur n'est visible QUE si VALIDATED ; badge Signé/En
+              //    attente sinon.
+              if (directorSig != null && directorSig.isNotEmpty)
+                PedaSignatureImage(dataUrl: directorSig, height: 40)
+              else
+                Text(
+                  status == 'VALIDATED'
+                      ? 'Cahier journal validé — signature apposée'
+                      : status == 'SUBMITTED'
+                          ? 'Cahier journal soumis — en attente…'
+                          : status == 'REJECTED'
+                              ? 'Rejeté — à corriger'
+                              : 'La signature du directeur apparaîtra après validation',
+                  style: const TextStyle(
+                      fontSize: 9,
+                      fontStyle: FontStyle.italic,
+                      color: HelmPalette.graphite500),
+                ),
             ],
           ),
         ),
@@ -1261,9 +2324,63 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
   }
 
   // ── Sauvegarde / soumission ──
+  /// Snapshot de l'état pour l'autosave (web useAutoSave l.468-475).
+  Map<String, dynamic> _autosaveState() => <String, dynamic>{
+        'entries': _buildEntriesPayload(),
+        'observations': _obsCtrl.text.trim(),
+        'footerRight': _footerRightCtrl.text.trim(),
+      };
+
+  /// ⭐ AUTOSAVE 10 s — PUT silencieux ?source=autosave si l'état a changé
+  ///    (web useAutoSave l.477-519) ; jamais sur registre verrouillé.
+  Future<void> _autosaveTick() async {
+    if (!mounted || _journalId == null || _busy || _loading) return;
+    final String status = _journal?['status']?.toString() ?? 'DRAFT';
+    if (status == 'SUBMITTED' || status == 'VALIDATED') return;
+    final String snap = jsonEncode(_autosaveState());
+    if (snap == _autosaveSnapshot) return;
+    _autosaveSnapshot = snap;
+    try {
+      await widget.api.updateCahierJournal(
+        _journalId!,
+        _journalSavePayload(),
+        autosave: true,
+      );
+      if (mounted) setState(() => _lastSavedAt = DateTime.now());
+    } catch (_) {
+      // Silencieux — l'indicateur web est resté discret sur erreur aussi.
+    }
+  }
+
+  /// ⭐ 2026-12-15 — PAYLOAD DE SAVE FORME WEB (CahierJournalTab l.1058-1069) :
+  ///    {entries(+__fichesAPreparer__/__footerRight__), observations,
+  ///    directorName, teacherSignature, directorSignature} — la signature du
+  ///    titulaire part avec le cahier (le directeur la voit + PDF), et le
+  ///    directorSignature renvoyé intact évite tout écrasement.
+  Map<String, dynamic> _journalSavePayload() => <String, dynamic>{
+        'entries': _buildEntriesPayload(),
+        'observations': _obsCtrl.text.trim(),
+        'directorName': _journal?['directorName']?.toString() ?? '',
+        'teacherSignature': _signature ?? '',
+        'directorSignature':
+            _journal?['directorSignature']?.toString() ?? '',
+      };
+
+  /// Anti-vide web (l.1026-1042) : « aucun contenu » = aucune cellule ET
+  /// aucune observation ET aucune signature ET aucune fiche marquée.
+  bool get _journalVide {
+    final bool cellules =
+        _cellContent.values.any((String v) => v.trim().isNotEmpty);
+    final bool obs = _obsCtrl.text.trim().isNotEmpty ||
+        _footerRightCtrl.text.trim().isNotEmpty;
+    final bool sig = (_signature ?? '').trim().isNotEmpty;
+    final bool fiches = _fichesAPreparer.isNotEmpty;
+    return !cellules && !obs && !sig && !fiches;
+  }
+
   Future<void> _saveJournal(BuildContext context) async {
     if (_journalId == null) return;
-    if (_cellContent.values.every((String v) => v.trim().isEmpty)) {
+    if (_journalVide) {
       pedaToast(context,
           'Aucun contenu à enregistrer… Remplissez au moins une cellule',
           error: true);
@@ -1271,17 +2388,17 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
     }
     setState(() => _busy = true);
     try {
-      await widget.api.updateCahierJournal(
-        _journalId!,
-        <String, dynamic>{
-          'entries': _buildEntriesPayload(),
-          'observations': _obsCtrl.text.trim(),
-        },
-      );
+      await widget.api.updateCahierJournal(_journalId!, _journalSavePayload());
       if (!mounted) return;
-      setState(() => _autosaved = true);
+      setState(() {
+        _lastSavedAt = DateTime.now();
+        _autosaveSnapshot = jsonEncode(_autosaveState());
+      });
       pedaToast(context, 'Cahier journal enregistré');
       await _loadJournal();
+      // ⭐ Parité web (handleJournalSaved l.134-152) : après Enregistrer,
+      //    bascule automatique vers l'onglet Fiches Pédagogiques.
+      if (mounted) setState(() => _subTab = 'fiches');
     } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     } finally {
@@ -1293,6 +2410,8 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
   ///    html}} avec les clés réservées conservées telles quelles. Le texte
   ///    saisi sur mobile est converti en HTML sûr (\n → <br>) pour rester
   ///    lisible par l'éditeur riche du web — et réciproquement au chargement.
+  ///    Inclut __fichesAPreparer__ (sous-matières par cellule) et
+  ///    __footerRight__ (zone droite maternelle) — miroir web l.477-492.
   Map<String, dynamic> _buildEntriesPayload() {
     final Map<String, dynamic> out = <String, dynamic>{
       for (final MapEntry<String, dynamic> e in _entriesRaw.entries)
@@ -1321,6 +2440,17 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
         }
       }
       out[day] = dayMap;
+    }
+    // Clés réservées pilotées par l'état mobile :
+    final Map<String, dynamic> fap = <String, dynamic>{};
+    _fichesAPreparer.forEach((String day, dynamic cols) {
+      if (cols is Map<String, dynamic> && cols.isNotEmpty) {
+        fap[day] = Map<String, dynamic>.from(cols);
+      }
+    });
+    if (fap.isNotEmpty) out['__fichesAPreparer__'] = fap;
+    if (_footerRightCtrl.text.trim().isNotEmpty) {
+      out['__footerRight__'] = pedaPlainToHtmlRich(_footerRightCtrl.text.trim());
     }
     return out;
   }
@@ -1411,14 +2541,26 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                     setState(() => _busy = true);
                     try {
                       await _saveJournalInternal();
-                      await widget.api.submitCahierJournalWithFiches(
-                          _journalId!, days.toList());
+                      final Map<String, dynamic>? resp = await widget.api
+                          .submitCahierJournalWithFiches(
+                              _journalId!, days.toList());
                       if (mounted) {
-                        pedaToast(context,
-                            'Cahier journal + fiches soumis — le directeur a été notifié');
+                        // ⭐ Toasts web (l.1141-1143) : soumission + fiches
+                        //    comptées côté backend.
+                        final int totalFiches =
+                            (resp?['totalFiches'] as num?)?.toInt() ?? 0;
+                        pedaToast(
+                            context, 'Cahier journal soumis au directeur');
+                        if (totalFiches > 0) {
+                          pedaToast(context,
+                              '$totalFiches fiche(s) pédagogique(s) soumise(s) — le directeur a été notifié');
+                        }
                       }
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       await _loadJournal();
+                      // ⭐ Parité web (handleJournalSubmitted) : bascule vers
+                      //    l'onglet Fiches après soumission.
+                      if (mounted) setState(() => _subTab = 'fiches');
                     } catch (e) {
                       if (ctx.mounted) pedaToast(ctx, '$e', error: true);
                     } finally {
@@ -1436,13 +2578,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
 
   Future<void> _saveJournalInternal() async {
     if (_journalId == null) return;
-    await widget.api.updateCahierJournal(
-      _journalId!,
-      <String, dynamic>{
-        'entries': _buildEntriesPayload(),
-        'observations': _obsCtrl.text.trim(),
-      },
-    );
+    await widget.api.updateCahierJournal(_journalId!, _journalSavePayload());
   }
 
   Future<void> _pdf(BuildContext context) async {
@@ -1466,11 +2602,28 @@ class PedagogyFichesTab extends ConsumerStatefulWidget {
     required this.api,
     required this.profile,
     this.journalId,
+    this.fichesInfo,
+    this.weekStart,
+    this.initialClassId,
+    this.classes,
+    this.subjectsAvail,
+    this.onSaved,
   });
 
   final PedagogyApi2 api;
   final PedaProfileFull? profile;
   final String? journalId;
+  // ⭐ 2026-12-15 — contexte du cahier journal : stats « fiches à préparer »
+  //    (matieresPlanifiees), semaine, classe courante → bloc FichesAPreparer
+  //    (miroir CJFC l.546-852) + pré-remplissage des fiches (jour/matière).
+  final Map<String, dynamic>? fichesInfo;
+  final String? weekStart;
+  final String? initialClassId;
+  final List<PedaMyClass>? classes;
+  // ⭐ Matières disponibles (sélecteur « Matière / Domaine d'activité » des
+  //    fiches maternelle + auto-remplissage du n° de domaine — web l.588-605).
+  final List<Map<String, dynamic>>? subjectsAvail;
+  final VoidCallback? onSaved;
 
   @override
   ConsumerState<PedagogyFichesTab> createState() => _PedagogyFichesTabState();
@@ -1493,12 +2646,19 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
     'EPS': 'EPS',
     'STANDARD': 'Anglais / Informatique (fiche standard)',
     'DOMAINE': 'Domaine (n° à renseigner)',
+    'DOMAINE_1': 'Domaine 1',
     'DOMAINE_2': 'Domaine 2',
+    'DOMAINE_3': 'Domaine 3',
+    'DOMAINE_4': 'Domaine 4',
+    'DOMAINE_5': 'Domaine 5',
   };
 
   @override
   void initState() {
     super.initState();
+    // ⭐ Classe courante du cahier journal transmise par le conteneur (web
+    //    initialClassId — CJFC l.366-380).
+    _classId = widget.initialClassId;
     _load();
   }
 
@@ -1510,7 +2670,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
       return;
     }
     try {
-      final List<PedaMyClass> classes = await widget.api
+      final List<PedaMyClass> classes = widget.classes ?? await widget.api
           .getRaw('/pedagogy-space/my-classes',
               <String, dynamic>{'teacherId': widget.profile?.teacherId ?? pedaUserId(ref), 'academicYearId': yearId})
           .then((dynamic d) => (d is List
@@ -1534,6 +2694,254 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
     }
   }
 
+  PedaMyClass? get _currentClass => _classes
+      .where((PedaMyClass c) => (c.classId ?? c.id) == _classId)
+      .firstOrNull;
+
+  /// Classe maternelle ? (détection web PedagogicalSheetsTab l.579-583 +
+  /// CahierJournalTab l.680-691 : niveau de la classe).
+  bool get _isMaternelleClass {
+    final PedaMyClass? c = _currentClass;
+    final String level =
+        '${c?.schoolLevelName ?? ''} ${c?.className ?? ''}'.toUpperCase();
+    return level.contains('MATERN') || level.contains('MAT '); 
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // ⭐ BLOC « FICHES À PRÉPARER » — miroir FichesAPreparer web (CJFC
+  //    l.546-852) : récap + liste jour → matière → sous-matière avec boutons
+  //    « Préparer » / « Voir » + « Créer une fiche libre ».
+  // ═════════════════════════════════════════════════════════════════════════
+
+  static const List<String> _dayKeysLower =
+      <String>['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi'];
+
+  /// Date ISO du jour de la semaine courante du cahier journal.
+  String? _dateForDay(String jour) {
+    final String? ws = widget.weekStart;
+    if (ws == null || ws.length < 10) return null;
+    final int idx = _dayKeysLower.indexOf(jour.toLowerCase());
+    if (idx < 0) return null;
+    final DateTime d = DateTime.parse(ws).add(Duration(days: idx));
+    return d.toIso8601String().substring(0, 10);
+  }
+
+  /// Type de fiche déduit d'une matière (mapping conteneur web l.510-515 +
+  /// groupes du cahier journal ; maternelle → DOMAINE_n automatique).
+  String _sheetTypeForMatiere(String matiere) {
+    if (_isMaternelleClass) {
+      return pedaMaternelleSheetTypeFor(matiere) ?? 'DOMAINE';
+    }
+    final String n = pedaNormFr(matiere);
+    if (n.contains('francais')) return 'FRANCAIS';
+    if (RegExp(r'\bmath').hasMatch(n)) return 'MATH';
+    if (n.contains('education sociale') || n.contains('morale') ||
+        n.contains('civisme') || n.contains('histoire') ||
+        n.contains('geographie')) {
+      return 'ES';
+    }
+    if (n.contains('education artistique') || n.contains('chant') ||
+        n.contains('poesie') || n.contains('dessin') || n.contains('couture')) {
+      return 'EA';
+    }
+    if (n == 'eps' || n.contains('education physique')) return 'EPS';
+    if (n == 'est' || n.contains('scientifique') || n.contains('technologi')) {
+      return 'EST';
+    }
+    return 'STANDARD';
+  }
+
+  /// Ouvre l'éditeur pré-rempli pour une (jour × matière × sous-matière).
+  Future<void> _prepareFiche({
+    required String jour,
+    required String matiere,
+    String sousMatiere = '',
+    Map<String, dynamic>? existing,
+  }) async {
+    final bool saved = await _ficheEditor(context, existing,
+        initialSheetType: _sheetTypeForMatiere(matiere),
+        initialMatiereSpecifique: sousMatiere,
+        initialLessonDate: _dateForDay(jour));
+    if (saved) {
+      await _load();
+      widget.onSaved?.call();
+    }
+  }
+
+  Widget _fichesAPreparerBlock() {
+    final Map<String, dynamic>? info = widget.fichesInfo;
+    if (info == null) return const SizedBox.shrink();
+    final dynamic stats = info['stats'];
+    if (stats is! Map<String, dynamic>) return const SizedBox.shrink();
+    final int manquantes =
+        (stats['totalFichesManquantes'] as num?)?.toInt() ?? 0;
+    final int preparees =
+        (stats['totalFichesPreparees'] as num?)?.toInt() ?? 0;
+    final int total = (stats['totalFiches'] as num?)?.toInt() ?? 0;
+    final bool allReady = stats['toutesFichesPreparees'] == true;
+    final dynamic mp = info['matieresPlanifiees'];
+
+    // Index fiches par id pour l'action « Voir ».
+    final Map<String, Map<String, dynamic>> byId = <String, Map<String, dynamic>>{
+      for (final Map<String, dynamic> f in _fiches)
+        f['id']?.toString() ?? '': f,
+    };
+
+    final List<Widget> rows = <Widget>[];
+    if (mp is Map<String, dynamic>) {
+      for (final String jour in _dayKeysLower) {
+        final dynamic dayInfo =
+            mp[jour] ?? mp['${jour[0].toUpperCase()}${jour.substring(1)}'];
+        if (dayInfo is! List) continue;
+        for (final Map<String, dynamic> m
+            in dayInfo.whereType<Map<String, dynamic>>()) {
+          final String matiere = m['matiere']?.toString() ?? '';
+          if (matiere.isEmpty) continue;
+          final String? ficheId = m['ficheId']?.toString();
+          final dynamic sous = m['sousMatieres'];
+          final List<Map<String, String>> sousList =
+              pedaNormaliserFichesAPreparer(sous);
+          if (sousList.isEmpty) {
+            rows.add(_fapRow(jour, matiere, '', m, ficheId, byId));
+          } else {
+            for (final Map<String, String> sm in sousList) {
+              rows.add(_fapRow(jour, matiere, sm['nom'] ?? '', m, ficheId, byId));
+            }
+          }
+        }
+      }
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: allReady ? const Color(0xFFF0FDF4) : const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+            color:
+                allReady ? const Color(0xFF86EFAC) : const Color(0xFFFCD34D)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            allReady
+                ? 'Toutes les fiches pédagogiques sont préparées ✨'
+                : '$manquantes fiche(s) pédagogique(s) à préparer pour cette semaine',
+            style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w900,
+                color:
+                    allReady ? const Color(0xFF166534) : const Color(0xFF92400E)),
+          ),
+          const SizedBox(height: 4),
+          Text('$preparees/$total fiches préparées',
+              style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: allReady
+                      ? const Color(0xFF166534)
+                      : const Color(0xFFB45309))),
+          if (rows.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 8),
+            ...rows,
+          ],
+          const SizedBox(height: 8),
+          PedaButton(
+            label: 'Créer une fiche libre',
+            icon: Icons.add_rounded,
+            small: true,
+            onPressed: () => _prepareFiche(
+                jour: _dayKeysLower.first, matiere: ''),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _fapRow(String jour, String matiere, String sous,
+      Map<String, dynamic> m, String? ficheId,
+      Map<String, Map<String, dynamic>> byId) {
+    final String label = sous.isEmpty
+        ? '${pedaAffichageMatiere(matiere)} — '
+            '${jour[0].toUpperCase()}${jour.substring(1)}'
+        : '${pedaAffichageMatiere(matiere)} · $sous — '
+            '${jour[0].toUpperCase()}${jour.substring(1)}';
+    String? st;
+    if (sous.isEmpty) {
+      st = (m['fichePreparede'] == true || m['ficheId'] != null) ? 'DRAFT' : null;
+    } else {
+      final dynamic sList = m['sousMatieres'];
+      if (sList is List) {
+        for (final Map<String, dynamic> sm
+            in sList.whereType<Map<String, dynamic>>()) {
+          if ((sm['nom']?.toString() ?? '') == sous && sm['ficheId'] != null) {
+            st = sm['ficheStatut']?.toString() ?? 'DRAFT';
+          }
+        }
+      }
+    }
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: st == 'VALIDATED'
+            ? const Color(0xFFECFDF5)
+            : st != null
+                ? const Color(0xFFF0FDF4)
+                : Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+            color: st == 'VALIDATED'
+                ? const Color(0xFF6EE7B7)
+                : st != null
+                    ? const Color(0xFFA7F3D0)
+                    : const Color(0xFFFCD34D)),
+      ),
+      child: Row(children: <Widget>[
+        Expanded(
+          child: Text(label,
+              style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: HelmPalette.graphite900)),
+        ),
+        if (st == null)
+          PedaButton(
+            label: 'Préparer',
+            small: true,
+            busy: _busy,
+            onPressed: () => _prepareFiche(
+                jour: jour, matiere: matiere, sousMatiere: sous),
+          )
+        else ...<Widget>[
+          PedaStatusBadge(
+            label: st == 'VALIDATED' ? 'Validée' : 'Préparée',
+            bg: st == 'VALIDATED'
+                ? const Color(0xFFDCFCE7)
+                : const Color(0xFFD1FAE5),
+            fg: st == 'VALIDATED'
+                ? const Color(0xFF166534)
+                : const Color(0xFF065F46),
+          ),
+          const SizedBox(width: 6),
+          PedaButton(
+            label: 'Voir',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () {
+              final Map<String, dynamic>? f =
+                  ficheId != null ? byId[ficheId] : null;
+              if (f != null) _prepareFiche(jour: jour, matiere: matiere, existing: f);
+            },
+          ),
+        ],
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -1544,6 +2952,8 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
         children: <Widget>[
+          // ⭐ Bloc « Fiches à préparer » (miroir web CJFC FichesAPreparer).
+          _fichesAPreparerBlock(),
           if (_classId == null)
             const PedaEmptyState(
               message: 'Sélectionnez une classe pour afficher les fiches.',
@@ -1629,6 +3039,39 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
     final String type = f['sheetType']?.toString() ?? 'STANDARD';
     final String status = f['status']?.toString() ?? 'DRAFT';
     final String title = f['titre']?.toString() ?? f['title']?.toString() ?? 'Fiche';
+    final bool maternelle =
+        type == 'DOMAINE' || RegExp(r'^DOMAINE_[1-5]$').hasMatch(type);
+    // ⭐ Ligne méta web (PedagogicalSheetsTab l.2877-2892) : date leçon +
+    //    variante selon le type de fiche.
+    final String metaDate = pedaDate(
+        f['lessonDate']?.toString() ?? f['adminDate']?.toString() ?? f['createdAt']?.toString());
+    String metaType;
+    if (maternelle) {
+      final dynamic mc = f['maternelleContent'];
+      final String num =
+          mc is Map ? (mc['domainNumber']?.toString() ?? '') : '';
+      metaType = num.isEmpty ? 'Domaine' : 'Domaine $num';
+    } else if (type == 'FRANCAIS') {
+      final String ms = f['matiereSpecifique']?.toString() ?? '';
+      final String u = f['unite']?.toString() ?? '';
+      final String e = f['etape']?.toString() ?? '';
+      metaType = <String>[
+        if (ms.isNotEmpty) ms,
+        if (u.isNotEmpty) 'Unité $u',
+        if (e.isNotEmpty) 'Étape $e',
+      ].join(' · ');
+    } else if ((f['matiereSpecifique']?.toString() ?? '').isNotEmpty) {
+      metaType = f['matiereSpecifique']!.toString();
+    } else {
+      final String fn = f['fn']?.toString() ?? '';
+      final String san = f['san']?.toString() ?? '';
+      final String seance = f['seance']?.toString() ?? '';
+      metaType = <String>[
+        if (fn.isNotEmpty) 'Fn°$fn',
+        if (san.isNotEmpty) 'SA N°$san',
+        if (seance.isNotEmpty) 'Séance $seance',
+      ].join(' · ');
+    }
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
@@ -1650,13 +3093,29 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
               const SizedBox(width: 6),
               _statusBadge(status),
               const Spacer(),
-              Text(
-                pedaDate(f['lessonDate']?.toString() ?? f['adminDate']?.toString() ?? f['createdAt']?.toString()),
-                style: const TextStyle(fontSize: 9.5, color: HelmPalette.graphite500),
-              ),
+              Text(metaDate,
+                  style: const TextStyle(
+                      fontSize: 9.5, color: HelmPalette.graphite500)),
             ],
           ),
-          const SizedBox(height: 6),
+          if (metaType.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 6),
+            Text(metaType,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w700,
+                    color: HelmPalette.navy700)),
+          ],
+          if ((f['theme'] ?? f['THEME'])?.toString().isNotEmpty == true)
+            Text(
+              'Thème : ${pedaHtmlToPlain(f['theme']?.toString() ?? f['THEME']!.toString())}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
+            ),
+          const SizedBox(height: 4),
           Text(
             title,
             maxLines: 2,
@@ -1666,13 +3125,13 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
                 fontWeight: FontWeight.w900,
                 color: HelmPalette.graphite900),
           ),
-          if ((f['competence'] ?? f['theme']) != null)
-            Text(
-              'Thème : ${pedaHtmlToPlain('${f['competence'] ?? f['theme']}')}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
-            ),
+          const SizedBox(height: 3),
+          // ⭐ Ligne web l.2899 : {classe} • {effectif} élèves.
+          Text(
+            '${f['className']?.toString() ?? _currentClass?.className ?? '—'} • '
+            '${(f['totalStudents'] as num?)?.toInt() ?? _currentClass?.studentsCount ?? 0} élèves',
+            style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
+          ),
           const SizedBox(height: 8),
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
@@ -1680,10 +3139,14 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
               PedaIconBtn(
                 icon: Icons.edit_outlined,
                 tooltip: 'Modifier',
-                onPressed: () => _ficheEditor(context, f),
+                onPressed: () => _prepareFiche(
+                    jour: _dayKeysLower.first,
+                    matiere: f['sheetType']?.toString() ?? '',
+                    existing: f),
               ),
               const SizedBox(width: 6),
-              if (status == 'DRAFT' || status == 'REJECTED')
+              // ⭐ Verrou web (l.2902) : Soumettre UNIQUEMENT en DRAFT.
+              if (status == 'DRAFT')
                 PedaButton(
                   label: 'Soumettre',
                   small: true,
@@ -1816,219 +3279,47 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
     }
   }
 
-  /// Éditeur de fiche — en-tête par type + sections I / II / III / RETENONS.
-  /// ⭐ 2026-12-15 — les champs du web stockent du HTML (RichTextEditor) :
-  ///    chargement → pedaHtmlToPlain (fin des « balises et écritures
-  ///    bizarres » dans les fiches déjà remplies) ; enregistrement →
-  ///    pedaPlainToHtml (lisible des deux côtés).
-  Future<void> _ficheEditor(BuildContext context, Map<String, dynamic>? existing) async {
-    final TextEditingController titreCtrl =
-        TextEditingController(text: existing?['titre']?.toString() ?? existing?['title']?.toString() ?? '');
-    final TextEditingController themeCtrl =
-        TextEditingController(text: pedaHtmlToPlain(existing?['theme']?.toString() ?? existing?['THEME']?.toString() ?? ''));
-    final TextEditingController compCtrl =
-        TextEditingController(text: pedaHtmlToPlain(existing?['competence']?.toString() ?? ''));
-    final TextEditingController objectifsCtrl =
-        TextEditingController(text: pedaHtmlToPlain(existing?['objectifs']?.toString() ?? ''));
-    final TextEditingController deroulementCtrl =
-        TextEditingController(text: pedaHtmlToPlain(existing?['deroulement']?.toString() ?? ''));
-    final TextEditingController strategieCtrl =
-        TextEditingController(text: pedaHtmlToPlain(existing?['strategie']?.toString() ?? existing?['methodes']?.toString() ?? ''));
-    final TextEditingController evaluationCtrl =
-        TextEditingController(text: pedaHtmlToPlain(existing?['evaluationPrevue']?.toString() ?? existing?['evaluation']?.toString() ?? ''));
-    final TextEditingController retenonsCtrl =
-        TextEditingController(text: pedaHtmlToPlain(existing?['retenons']?.toString() ?? ''));
-    final TextEditingController materielCtrl =
-        TextEditingController(text: pedaHtmlToPlain(existing?['materiel']?.toString() ?? existing?['moyensDidactiques']?.toString() ?? ''));
-    String sheetType = existing?['sheetType']?.toString() ?? 'MATH';
+  /// Éditeur de fiche — feuille plein écran déléguée à _FicheEditorSheet
+  /// (structure ministérielle web EXACTE : en-tête par type, I- 7 zones
+  /// enrichies, I.bis par matière, II- Déroulement en tableau à lignes
+  /// ajoutables, III- Retour et projection en tableau, IV- Retenons, fiche
+  /// maternelle DOMAINE/DOMAINE_2, verrous de statut, payload web complet).
+  /// Retourne true si la fiche a été enregistrée.
+  Future<bool> _ficheEditor(
+    BuildContext context,
+    Map<String, dynamic>? existing, {
+    String initialSheetType = 'MATH',
+    String initialMatiereSpecifique = '',
+    String? initialLessonDate,
+  }) async {
     final String? yearId = pedaAcademicYearId(ref);
-    await pedaSheet<void>(
+    if (_classId == null || yearId == null) {
+      pedaToast(context, 'Sélectionnez une classe et une année académique',
+          error: true);
+      return false;
+    }
+    final bool saved = (await pedaSheet<bool>(
       context,
       title: existing == null ? 'Nouvelle fiche pédagogique' : 'Modifier la fiche',
       full: true,
-      builder: (BuildContext ctx) => StatefulBuilder(
-        builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-          children: <Widget>[
-            Text(
-              'Type de fiche pédagogique',
-              style: const TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w800,
-                  color: HelmPalette.graphite700),
-            ),
-            const SizedBox(height: 6),
-            PedaChipMulti(
-              options: <(String, String)>[
-                for (final MapEntry<String, String> e in _sheetTypeLabels.entries)
-                  (e.key, e.key),
-              ],
-              selected: <String>{sheetType},
-              onToggle: (String id) => setModal(() => sheetType = id),
-            ),
-            const SizedBox(height: 10),
-            PedaField(
-              label: 'Titre de la fiche *',
-              controller: titreCtrl,
-              hint: 'Ex : Additions posées avec retenue',
-            ),
-            const SizedBox(height: 10),
-            PedaField(
-              label: 'Thème / DOSSIER N°',
-              controller: themeCtrl,
-              hint: 'Ex : Les nombres de 0 à 99',
-            ),
-            const SizedBox(height: 10),
-            PedaRichField(
-              label: 'Compétence visée',
-              controller: compCtrl,
-              minLines: 2,
-              maxLines: 5,
-            ),
-            const SizedBox(height: 10),
-            PedaRichField(
-              label: 'Objectifs pédagogiques',
-              controller: objectifsCtrl,
-              minLines: 3,
-              maxLines: 8,
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'I- Éléments de planification',
-              style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w900,
-                  color: HelmPalette.navy700),
-            ),
-            const SizedBox(height: 6),
-            PedaRichField(
-              label: 'Stratégie d\u2019enseignement / apprentissage / évaluation',
-              controller: strategieCtrl,
-              minLines: 3,
-              maxLines: 8,
-            ),
-            const SizedBox(height: 8),
-            PedaRichField(
-              label: 'Matériel',
-              controller: materielCtrl,
-              minLines: 2,
-              maxLines: 5,
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'II- Déroulement',
-              style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w900,
-                  color: HelmPalette.navy700),
-            ),
-            const SizedBox(height: 6),
-            PedaRichField(
-              label: 'Consignes et résultats attendus',
-              controller: deroulementCtrl,
-              minLines: 5,
-              maxLines: 12,
-              hint: 'N° / Consignes / Résultats attendus — une ligne par étape',
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'III- Retour et projection',
-              style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w900,
-                  color: HelmPalette.navy700),
-            ),
-            const SizedBox(height: 6),
-            PedaRichField(
-              label: 'Évaluation',
-              controller: evaluationCtrl,
-              minLines: 3,
-              maxLines: 8,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'RETENONS',
-              style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w900,
-                  color: Color(0xFFB45309)),
-            ),
-            const SizedBox(height: 6),
-            PedaRichField(
-              label: 'La leçon à retenir de la séance…',
-              controller: retenonsCtrl,
-              minLines: 3,
-              maxLines: 8,
-            ),
-            const SizedBox(height: 14),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: existing == null ? 'Créer la fiche' : 'Mettre à jour',
-                  busy: _busy,
-                  onPressed: () async {
-                    if (titreCtrl.text.trim().isEmpty) {
-                      pedaToast(ctx, 'Titre obligatoire', error: true);
-                      return;
-                    }
-                    setState(() => _busy = true);
-                    try {
-                      final Map<String, dynamic> body = <String, dynamic>{
-                        'sheetType': sheetType,
-                        'titre': titreCtrl.text.trim(),
-                        'title': titreCtrl.text.trim(),
-                        'theme': themeCtrl.text.trim(),
-                        'THEME': themeCtrl.text.trim(),
-                        // ⭐ Champs riches = HTML sûr (parité RichTextEditor web).
-                        'competence': pedaPlainToHtmlRich(compCtrl.text.trim()),
-                        'objectifs': pedaPlainToHtmlRich(objectifsCtrl.text.trim()),
-                        'strategie': pedaPlainToHtmlRich(strategieCtrl.text.trim()),
-                        'methodes': pedaPlainToHtmlRich(strategieCtrl.text.trim()),
-                        'deroulement': pedaPlainToHtmlRich(deroulementCtrl.text.trim()),
-                        'evaluationPrevue': pedaPlainToHtmlRich(evaluationCtrl.text.trim()),
-                        'evaluation': pedaPlainToHtmlRich(evaluationCtrl.text.trim()),
-                        'retenons': pedaPlainToHtmlRich(retenonsCtrl.text.trim()),
-                        'materiel': pedaPlainToHtmlRich(materielCtrl.text.trim()),
-                        'moyensDidactiques': pedaPlainToHtmlRich(materielCtrl.text.trim()),
-                      };
-                      if (existing == null) {
-                        await widget.api.createFiche(<String, dynamic>{
-                          ...body,
-                          'academicYearId': yearId,
-                          'teacherId': widget.profile?.teacherId ?? pedaUserId(ref),
-                          'classId': _classId,
-                          'cahierJournalId': widget.journalId,
-                        });
-                        if (mounted) pedaToast(context, 'Fiche créée');
-                      } else {
-                        await widget.api.updateFiche(
-                            existing['id']?.toString() ?? '', body);
-                        if (mounted) pedaToast(context, 'Fiche mise à jour');
-                      }
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
-          ],
-        ),
+      builder: (BuildContext ctx) => _FicheEditorSheet(
+        api: widget.api,
+        profile: widget.profile,
+        yearId: yearId,
+        classes: _classes,
+        initialClassId: _classId!,
+        journalId: widget.journalId,
+        existing: existing,
+        maternelleClass: _isMaternelleClass,
+        subjectsAvail: widget.subjectsAvail ?? const <Map<String, dynamic>>[],
+        initialSheetType: initialSheetType,
+        initialMatiereSpecifique: initialMatiereSpecifique,
+        initialLessonDate: initialLessonDate,
+        teacherId: widget.profile?.teacherId ?? pedaUserId(ref) ?? '',
+        setBusy: (bool v) => _busy = v,
       ),
-    );
+    )) == true;
+    return saved == true;
   }
 
   Future<void> _submitFiche(BuildContext context, Map<String, dynamic> f) async {
@@ -2443,6 +3734,1588 @@ class _PedagogyCatalogueTabState extends ConsumerState<PedagogyCatalogueTab> {
       pedaToast(context, '✅ Fiche réutilisée — Statut : Brouillon');
     } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
+    }
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ÉDITEUR DE FICHE PÉDAGOGIQUE — PARITÉ WEB STRICTE (PedagogicalSheetsTab.tsx)
+// ═══════════════════════════════════════════════════════════════════════════
+// Structure ministérielle EXACTE :
+//   • En-tête par type (FRANCAIS / MATH / ES / EST / EA / EPS / STANDARD) —
+//     libellés et clés identiques au web (Fn°, SA N°, Séquence, Séance,
+//     DOSSIER N°, THEME, Thème sous-thème SA, Unité, Étape, Matière
+//     spécifique…).
+//   • I- Éléments de planification — 7 zones riches (clé « evaluation » =
+//     « Matériel » — même piège que le web).
+//   • I.bis — sections spécifiques par matière (Phases préparatoires MATH,
+//     Exercice structural FRANÇAIS avec 3 tableaux riches, Activités
+//     préliminaires EST/ES/STANDARD, Proposition de nouvelles acquisitions
+//     EA/EPS).
+//   • II- Déroulement — tableau N° | Consignes | Résultats attendus, lignes
+//     ajoutables/supprimables (deroulement = ARRAY JSONB {etape, consignes,
+//     resultats} — le mobile écrivait une STRING : les tableaux web perdaient
+//     les saisies mobiles).
+//   • III- Retour et projection — 3 lignes fixes (Objectivation / Évaluation
+//     / Projection) × Consignes + Résultats attendus.
+//   • IV- Retenons + Observation générale du Directeur (HTML rendu).
+//   • Fiche MATERNELLE (DOMAINE / DOMAINE_2) — en-tête ÉCOLE MATERNELLE,
+//     matière→domaine automatique, DÉROULEMENT (3 lignes × Consignes/
+//     Résultats ou tableau 5 colonnes Plan/Durée/Description/Formation
+//     Evolution/Dosage), INTRODUCTION, RÉALISATION (+ Situation problème,
+//     Question de compréhension, Activités 1/2/3 + NB), RETOUR ET PROJECTION,
+//     RANGEMENT, Notes personnelles, Retenons — miroir maternelleContent.
+//   • VERROUS web (l.1351) : fiche en lecture seule dès que statut ≠ DRAFT.
+//   • Payload = contrat web exact (fieldMap backend confirmé).
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Clés RICHES (zones enrichies RichTextEditor web) — texte édité en marqueurs
+/// légers, enregistré en HTML (pedaPlainToHtmlRich), chargé via
+/// pedaHtmlToPlain.
+const Set<String> _ficheRichKeys = <String>{
+  'competence', 'habilete', 'prealable', 'contenu', 'methodes',
+  'moyensDidactiques', 'evaluation',
+  'ibis_1', 'ibis_2', 'ibis_3', 'ibis_4', 'ibis_5',
+  'phase_intro_ens1', 'phase_intro_ens2', 'phase_syst_ens', 'phase_syst_app',
+  'app_col1', 'app_col2', 'app_col3',
+  'objectivation', 'objectivationResultat', 'evalRetour',
+  'evalRetourResultat', 'projection', 'projectionResultat', 'retenons',
+};
+
+class _FicheEditorSheet extends StatefulWidget {
+  const _FicheEditorSheet({
+    required this.api,
+    required this.profile,
+    required this.yearId,
+    required this.classes,
+    required this.initialClassId,
+    required this.maternelleClass,
+    required this.subjectsAvail,
+    required this.setBusy,
+    required this.teacherId,
+    this.journalId,
+    this.existing,
+    this.initialSheetType = 'MATH',
+    this.initialMatiereSpecifique = '',
+    this.initialLessonDate,
+  });
+
+  final PedagogyApi2 api;
+  final PedaProfileFull? profile;
+  final String yearId;
+  final List<PedaMyClass> classes;
+  final String initialClassId;
+  final bool maternelleClass;
+  final List<Map<String, dynamic>> subjectsAvail;
+  final ValueChanged<bool> setBusy;
+  final String teacherId;
+  final String? journalId;
+  final Map<String, dynamic>? existing;
+  final String initialSheetType;
+  final String initialMatiereSpecifique;
+  final String? initialLessonDate;
+
+  @override
+  State<_FicheEditorSheet> createState() => _FicheEditorSheetState();
+}
+
+class _FicheEditorSheetState extends State<_FicheEditorSheet> {
+  static const List<(String, String)> _primaireTypes = <(String, String)>[
+    ('MATH', 'Mathématiques'),
+    ('FRANCAIS', 'Français'),
+    ('EST', 'EST'),
+    ('ES', 'Éducation Sociale'),
+    ('EA', 'Éducation Artistique'),
+    ('EPS', 'EPS'),
+    ('STANDARD', 'Anglais / Informatique'),
+  ];
+
+  /// Clés texte (jamais de HTML).
+  static const Set<String> _ficheTextKeys = <String>{
+    'titre', 'theme', 'dossier', 'saTheme', 'matiereSpecifique', 'duree',
+    'fn', 'san', 'sequence', 'seance', 'unite', 'etape', 'lessonDate',
+    'cours', 'className',
+  };
+
+  late Map<String, dynamic> _form;
+  Map<String, dynamic> _maternelle = <String, dynamic>{};
+  List<Map<String, dynamic>> _deroulement = <Map<String, dynamic>>[];
+  final Map<String, TextEditingController> _ctrl = <String, TextEditingController>{};
+  final Map<String, TextEditingController> _mCtrl = <String, TextEditingController>{};
+  bool _saving = false;
+  String get _status => _form['status']?.toString() ?? 'DRAFT';
+  bool get _readOnly => _status != 'DRAFT';
+
+  PedaMyClass? _cls(String? id) => widget.classes
+      .where((PedaMyClass c) => (c.classId ?? c.id) == id)
+      .firstOrNull;
+
+  bool get _isMaternelleFiche {
+    final String t = _form['sheetType']?.toString() ?? '';
+    return t == 'DOMAINE' || RegExp(r'^DOMAINE_[1-5]$').hasMatch(t);
+  }
+
+  // ── Contrôleurs (créés paresseusement, pré-remplis depuis _form) ──
+  TextEditingController c(String k) => _ctrl.putIfAbsent(
+      k, () => TextEditingController(text: _form[k]?.toString() ?? ''));
+
+  TextEditingController m(String k) => _mCtrl.putIfAbsent(
+      k, () => TextEditingController(text: _maternelle[k]?.toString() ?? ''));
+
+  @override
+  void initState() {
+    super.initState();
+    _initForm();
+  }
+
+  void _initForm() {
+    final PedaMyClass? cls0 = _cls(widget.initialClassId);
+    // Forme web vide (emptyForm PedagogicalSheetsTab l.491-562).
+    _form = <String, dynamic>{
+      'classId': widget.initialClassId,
+      'sheetType': widget.maternelleClass ? 'DOMAINE' : widget.initialSheetType,
+      'schoolName': '',
+      'className': cls0?.className ?? '',
+      'academicYearLabel': '',
+      'san': '', 'sequence': '', 'lessonDate': '',
+      'cours': '', 'titre': '', 'duree': '', 'fn': '', 'dossier': '',
+      'theme': '', 'saTheme': '', 'seance': '', 'unite': '', 'etape': '',
+      'matiereSpecifique': widget.initialMatiereSpecifique,
+      'competence': '', 'habilete': '', 'prealable': '', 'contenu': '',
+      'methodes': '', 'moyensDidactiques': '', 'evaluation': '',
+      'ibis_1': '', 'ibis_2': '', 'ibis_3': '', 'ibis_4': '', 'ibis_5': '',
+      'phase_intro_ens1': '', 'phase_intro_ens2': '',
+      'phase_syst_ens': '', 'phase_syst_app': '',
+      'app_col1': '', 'app_col2': '', 'app_col3': '',
+      'objectivation': '', 'evalRetour': '', 'projection': '',
+      'objectivationResultat': '', 'evalRetourResultat': '',
+      'projectionResultat': '', 'retenons': '',
+      'boysCount': cls0?.boys ?? 0,
+      'girlsCount': cls0?.girls ?? 0,
+      'totalStudents': cls0?.studentsCount ?? 0,
+      'boysPresent': cls0?.boys ?? 0,
+      'girlsPresent': cls0?.girls ?? 0,
+      'totalPresent': cls0?.studentsCount ?? 0,
+      'boysAbsent': 0, 'girlsAbsent': 0, 'totalAbsent': 0,
+      'status': 'DRAFT',
+      'directorObservation': '', 'rejectionReason': '',
+    };
+    _deroulement = <Map<String, dynamic>>[];
+    _maternelle = <String, dynamic>{};
+
+    final Map<String, dynamic> ex = widget.existing ?? const <String, dynamic>{};
+    // Fusion web (handleEdit l.1250-1309) : {...emptyForm, ...fiche}.
+    ex.forEach((String k, dynamic v) {
+      if (k == 'id' || k == 'maternelleContent' || k == 'deroulement') return;
+      if (_ficheRichKeys.contains(k)) {
+        _form[k] = pedaHtmlToPlain(v?.toString() ?? '');
+      } else if (_ficheTextKeys.contains(k) || v is String || v is num) {
+        _form[k] = v?.toString() ?? '';
+      }
+    });
+    if (widget.existing == null) {
+      _form['lessonDate'] = widget.initialLessonDate ??
+          DateTime.now().toIso8601String().substring(0, 10);
+      if (widget.maternelleClass) {
+        // ⭐ Web l.2774-2791 : « FICHE DE » pré-rempli avec le nom connecté.
+        final String me = widget.profile?.teacherName ?? '';
+        _maternelle['ficheDe'] = me;
+        _maternelle['domainNumber'] = '';
+        _maternelle['domaineDu'] = '';
+        _maternelle['composante'] = '';
+        _maternelle['sousComposante'] = '';
+        _maternelle['activiteNumero'] = '';
+        _maternelle['theme'] = '';
+        _maternelle['titre'] = '';
+        _maternelle['section'] = '';
+        _maternelle['duree'] = '';
+        _maternelle['materiel'] = '';
+        _maternelle['competence'] = '';
+        _maternelle['capacite'] = '';
+        _maternelle['habiletes'] = '';
+        _maternelle['strategies'] = '';
+        _maternelle['der5'] = <Map<String, String>>[];
+        _maternelle['deroulementIntro'] = <String, dynamic>{
+          'miseEnSituation': <String, String>{'consignes': '', 'resultats': ''},
+          'acquisAnterieurs': <String, String>{'consignes': '', 'resultats': ''},
+          'annonceApprentissage': <String, String>{'consignes': '', 'resultats': ''},
+        };
+        _maternelle['intro'] = <String, String>{
+          'miseEnSituation': '', 'acquisAnterieurs': '', 'annonceApprentissage': '',
+        };
+        _maternelle['realisation'] = '';
+        _maternelle['situationProbleme'] = '';
+        _maternelle['questionComprehension'] = '';
+        _maternelle['activites'] = <String, String>{
+          'a1': '', 'nb2': '', 'a2': '', 'nb3': '', 'a3': '',
+        };
+        _maternelle['retour'] = '';
+        _maternelle['evaluation'] = '';
+        _maternelle['connexion'] = '';
+        _maternelle['projection'] = '';
+        _maternelle['rangement'] = '';
+        _maternelle['notesPersonnelles'] = '';
+      }
+    }
+    // DEROULEMENT — accepté ARRAY ou JSON string (web l.1293-1294) ;
+    // legacy STRING HTML → une ligne « consignes ». Chaque ligne porte ses
+    // contrôleurs (source de vérité pour le payload).
+    final dynamic der = ex['deroulement'];
+    List<Map<String, dynamic>> parsedRows = <Map<String, dynamic>>[];
+    void rowsFrom(List<Map> src) {
+      parsedRows = src
+          .map((Map r) => <String, dynamic>{
+                'consignes': r['consignes']?.toString() ?? '',
+                'resultats': r['resultats']?.toString() ?? '',
+              })
+          .toList();
+    }
+
+    if (der is List) {
+      rowsFrom(der.whereType<Map>().toList());
+    } else if (der is String && der.trim().isNotEmpty) {
+      try {
+        final dynamic parsed = jsonDecode(der);
+        if (parsed is List) {
+          rowsFrom(parsed.whereType<Map>().toList());
+        } else {
+          parsedRows = <Map<String, dynamic>>[
+            <String, dynamic>{'consignes': der, 'resultats': ''}
+          ];
+        }
+      } catch (_) {
+        parsedRows = <Map<String, dynamic>>[
+          <String, dynamic>{'consignes': der, 'resultats': ''}
+        ];
+      }
+    }
+    _deroulement = parsedRows
+        .map((Map<String, dynamic> r) => <String, dynamic>{
+              'consignes': pedaHtmlToPlain(r['consignes']!.toString()),
+              'resultats': pedaHtmlToPlain(r['resultats']!.toString()),
+              'cCons': TextEditingController(text: r['consignes'].toString()),
+              'cRes': TextEditingController(text: r['resultats'].toString()),
+            })
+        .toList();
+    // FRANÇAIS legacy (web l.1291-1292) : phases texte → 1re colonne.
+    if ((_form['sheetType'] ?? '') == 'FRANCAIS') {
+      final String introLegacy = ex['phase_introductive']?.toString() ?? '';
+      final String systLegacy = ex['phase_systematisation']?.toString() ?? '';
+      if ((_form['phase_intro_ens1'] as String).isEmpty && introLegacy.isNotEmpty) {
+        _form['phase_intro_ens1'] = pedaHtmlToPlain(introLegacy);
+      }
+      if ((_form['phase_syst_ens'] as String).isEmpty && systLegacy.isNotEmpty) {
+        _form['phase_syst_ens'] = pedaHtmlToPlain(systLegacy);
+      }
+    }
+    // MATERNELLE — maternelleContent JSONB ou string (web l.1274-1306).
+    final dynamic mc = ex['maternelleContent'];
+    if (mc != null) {
+      dynamic parsed = mc;
+      if (mc is String && mc.trim().isNotEmpty) {
+        try {
+          parsed = jsonDecode(mc);
+        } catch (_) {
+          parsed = null;
+        }
+      }
+      if (parsed is Map) {
+        parsed.forEach((dynamic k, dynamic v) {
+          final String key = k.toString();
+          final bool rich = key == 'competence' ||
+              key == 'capacite' ||
+              key == 'habiletes' ||
+              key == 'strategies' ||
+              key == 'realisation' ||
+              key == 'situationProbleme' ||
+              key == 'questionComprehension' ||
+              key == 'retour' ||
+              key == 'evaluation' ||
+              key == 'connexion' ||
+              key == 'projection' ||
+              key == 'rangement' ||
+              key.startsWith('intro.') ||
+              key.startsWith('deroulementIntro.') ||
+              RegExp(r'^activites\.(a1|a2|a3)$').hasMatch(key);
+          if (v is Map) {
+            final Map<String, dynamic> sub = <String, dynamic>{};
+            v.forEach((dynamic k2, dynamic v2) {
+              sub[k2.toString()] = pedaHtmlToPlain(v2?.toString() ?? '');
+            });
+            _maternelle[key] = sub;
+          } else if (key == 'der5' && v is List) {
+            _maternelle[key] = v
+                .whereType<Map>()
+                .map((Map r) => <String, String>{
+                      for (final MapEntry<dynamic, dynamic> e in r.entries)
+                        e.key.toString(): e.value?.toString() ?? '',
+                    })
+                .toList();
+          } else {
+            _maternelle[key] = rich ? pedaHtmlToPlain(v?.toString() ?? '') : (v?.toString() ?? '');
+          }
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final TextEditingController t in _ctrl.values) {
+      t.dispose();
+    }
+    for (final TextEditingController t in _mCtrl.values) {
+      t.dispose();
+    }
+    for (final TextEditingController t in _d3Ctrl.values) {
+      t.dispose();
+    }
+    for (final Map<String, dynamic> r in _deroulement) {
+      (r['cCons'] as TextEditingController?)?.dispose();
+      (r['cRes'] as TextEditingController?)?.dispose();
+    }
+    super.dispose();
+  }
+
+  // ── Observations du directeur (affichage web l.2533-2707) ──
+  Map<String, dynamic> get _dirSections {
+    final dynamic raw = widget.existing?['directorSectionObservations'];
+    dynamic parsed = raw;
+    if (raw is String && raw.trim().isNotEmpty) {
+      try {
+        parsed = jsonDecode(raw);
+      } catch (_) {
+        parsed = null;
+      }
+    }
+    return parsed is Map<String, dynamic> ? parsed : const <String, dynamic>{};
+  }
+
+  String _dirObs(String section) =>
+      pedaHtmlToPlain(_dirSections[section]?.toString() ?? '');
+
+  Widget _obsBox(String label, String text) {
+    if (text.trim().isEmpty) return const SizedBox.shrink();
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF2F2),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFFECACA)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text('Observation du Directeur — $label',
+              style: const TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w900,
+                  color: Color(0xFFDC2626))),
+          const SizedBox(height: 3),
+          Text(text,
+              style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF7F1D1D))),
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionTitle(String t, {Color? color}) => Padding(
+        padding: const EdgeInsets.only(top: 14, bottom: 6),
+        child: Text(t,
+            style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w900,
+                color: color ?? HelmPalette.navy700)),
+      );
+
+  Widget _rich(String label, String key, {int minLines = 3, int maxLines = 8}) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: PedaRichField(
+          label: label,
+          controller: c(key),
+          minLines: minLines,
+          maxLines: maxLines,
+          enabled: !_readOnly,
+        ),
+      );
+
+  Widget _text(String label, String key,
+      {String? hint, TextInputType? keyboard}) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: PedaField(
+          label: label,
+          controller: c(key),
+          hint: hint,
+          keyboardType: keyboard,
+          enabled: !_readOnly,
+        ),
+      );
+
+  /// Tableau 2/3 colonnes à cellules riches (tableaux FRANÇAIS I.bis).
+  Widget _richTable(String title, List<String> headers, List<String> keys) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(title,
+                style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w900,
+                    color: HelmPalette.graphite700)),
+            const SizedBox(height: 5),
+            Container(
+              decoration: BoxDecoration(
+                border: Border.all(color: const Color(0xFFCBD5E1)),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      for (final String h in headers)
+                        Expanded(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 5),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFF1F5F9),
+                              border: Border(
+                                  right: BorderSide(color: Color(0xFFCBD5E1))),
+                            ),
+                            child: Text(h,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                    fontSize: 8.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: Color(0xFF334155))),
+                          ),
+                        ),
+                    ],
+                  ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      for (int i = 0; i < keys.length; i++)
+                        Expanded(
+                          child: Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: const BoxDecoration(
+                              border: Border(
+                                  right: BorderSide(color: Color(0xFFCBD5E1))),
+                            ),
+                            child: PedaRichField(
+                              label: '',
+                              controller: c(keys[i]),
+                              minLines: 4,
+                              maxLines: 10,
+                              enabled: !_readOnly,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final String sheetType = _form['sheetType']?.toString() ?? 'MATH';
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+      children: <Widget>[
+        // ── VERROUS / RETOURS DU DIRECTEUR ──
+        if (_readOnly)
+          PedaBanner(
+            text: 'Fiche en lecture seule (statut : $_status) — '
+                'seul le directeur peut la faire évoluer.',
+            bg: const Color(0xFFF1F5F9),
+            fg: const Color(0xFF64748B),
+            icon: Icons.lock_outline_rounded,
+          ),
+        if (_status == 'REJECTED' &&
+            (_form['rejectionReason']?.toString() ?? '').trim().isNotEmpty)
+          PedaBanner(
+            text: 'Motif du rejet : ${_form['rejectionReason']}',
+            bg: const Color(0xFFFFF1F2),
+            fg: const Color(0xFF9F1239),
+            icon: Icons.warning_amber_outlined,
+          ),
+        if (_status != 'DRAFT' &&
+            pedaHtmlToPlain(_form['directorObservation']?.toString() ?? '')
+                .trim()
+                .isNotEmpty) ...<Widget>[
+          const SizedBox(height: 8),
+          _obsBox('générale',
+              pedaHtmlToPlain(_form['directorObservation']!.toString())),
+        ],
+
+        // ── TYPE DE FICHE ──
+        _sectionTitle('Type de fiche pédagogique',
+            color: HelmPalette.graphite700),
+        if (widget.maternelleClass) ...<Widget>[
+          PedaChipMulti(
+            options: const <(String, String)>[
+              ('DOMAINE', 'Fiche pédagogique domaine'),
+              ('DOMAINE_2', 'Fiche pédagogique domaine 2'),
+            ],
+            selected: <String>{sheetType},
+            onToggle: (String id) =>
+                setState(() => _form['sheetType'] = id),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Domaines 1, 3, 4 et 5 : le numéro du domaine est attribué '
+            'automatiquement selon la matière choisie.',
+            style: TextStyle(fontSize: 9.5, color: HelmPalette.graphite500),
+          ),
+        ] else
+          PedaChipMulti(
+            options: _primaireTypes,
+            selected: <String>{sheetType},
+            onToggle: (String id) =>
+                setState(() => _form['sheetType'] = id),
+          ),
+
+        // ── DOCUMENT ──
+        const SizedBox(height: 10),
+        if (_isMaternelleFiche)
+          _maternelleDocument()
+        else ...<Widget>[
+          _primaireHeader(sheetType),
+          _obsBox('En-tête', _dirObs('en_tete')),
+          _sectionTitle('I- Éléments de planification'),
+          _rich('Compétences disciplinaires', 'competence'),
+          _rich('Compétences transversales', 'habilete'),
+          _rich('Compétences transdisciplinaires', 'prealable'),
+          _rich('Connaissances et techniques', 'contenu'),
+          _rich('Stratégie objet d\u2019apprentissage', 'methodes'),
+          _rich(
+              'Stratégie d\u2019enseignement/apprentissage/évaluation',
+              'moyensDidactiques'),
+          // ⭐ Piège web : la clé « evaluation » stocke « Matériel ».
+          _rich('Matériel', 'evaluation'),
+          _primaireIbis(sheetType),
+          _sectionTitle('II- Déroulement'),
+          _deroulementTable(),
+          _obsBox('Déroulement', _dirObs('deroulement')),
+          _sectionTitle('III- Retour et projection'),
+          _rich('Objectivation — Consignes', 'objectivation'),
+          _rich('Objectivation — Résultats attendus', 'objectivationResultat'),
+          _rich('Évaluation — Consignes', 'evalRetour'),
+          _rich('Évaluation — Résultats attendus', 'evalRetourResultat'),
+          _rich('Projection — Consignes', 'projection'),
+          _rich('Projection — Résultats attendus', 'projectionResultat'),
+          _obsBox('Retour et projection', _dirObs('retour_projection')),
+          _sectionTitle('IV- Retenons', color: const Color(0xFFB45309)),
+          _rich('La leçon à retenir de la séance…', 'retenons',
+              minLines: 4, maxLines: 10),
+        ],
+
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: <Widget>[
+            PedaButton(
+              label: 'Annuler',
+              small: true,
+              bg: const Color(0xFFF1F5F9),
+              fg: HelmPalette.graphite700,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            const SizedBox(width: 8),
+            PedaButton(
+              label: widget.existing == null
+                  ? 'Créer la fiche'
+                  : 'Mettre à jour',
+              icon: Icons.save_outlined,
+              busy: _saving,
+              onPressed: _readOnly ? null : _save,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // EN-TÊTE PRIMAIRE PAR TYPE (web l.2215-2411)
+  // ═════════════════════════════════════════════════════════════════════════
+
+  Widget _classDropdown() => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: PedaDropdown(
+          label: 'Classe',
+          value: _form['classId']?.toString(),
+          items: <(String, String)>[
+            for (final PedaMyClass cl in widget.classes)
+              ((cl.classId ?? cl.id), cl.className ?? 'Classe'),
+            // Classe orpheline conservée (web l.2248-2265).
+            if (widget.classes
+                    .where((PedaMyClass cl) =>
+                        (cl.classId ?? cl.id) ==
+                        (_form['classId'] ?? '').toString())
+                    .isEmpty &&
+                (_form['className'] ?? '').toString().isNotEmpty)
+              ((_form['classId'] ?? '').toString(), _form['className'].toString()),
+          ],
+          onChanged: (String? v) {
+                  final PedaMyClass cls = _cls(v) ?? _cls(_form['classId'])!;
+                  setState(() {
+                    _form['classId'] = v;
+                    _form['className'] = cls.className ?? '';
+                    _form['cours'] = _form['cours'].toString().isEmpty
+                        ? (cls.className ?? '')
+                        : _form['cours'];
+                    // Effectifs auto-remplis (web onClassChange l.1345-1348).
+                    _form['boysCount'] = cls.boys;
+                    _form['girlsCount'] = cls.girls;
+                    _form['totalStudents'] = cls.studentsCount;
+                    _form['boysPresent'] = cls.boys;
+                    _form['girlsPresent'] = cls.girls;
+                    _form['totalPresent'] = cls.studentsCount;
+                    _form['boysAbsent'] = 0;
+                    _form['girlsAbsent'] = 0;
+                    _form['totalAbsent'] = 0;
+                  });
+                },
+          enabled: !_readOnly,
+        ),
+      );
+
+  Widget _primaireHeader(String sheetType) {
+    final List<Widget> rows;
+    final String titreLabel = sheetType == 'MATH'
+        ? 'FICHE DE MATHÉMATIQUE'
+        : sheetType == 'FRANCAIS'
+            ? 'FICHE DE FRANÇAIS'
+            : 'FICHE PÉDAGOGIQUE';
+    switch (sheetType) {
+      case 'FRANCAIS':
+        rows = <Widget>[
+          _text('Matière spécifique', 'matiereSpecifique',
+              hint: 'Ex : Dictée, Grammaire, Lecture oralisée, Conjugaison…'),
+          _suggestionChips(pedaSuggestionsSousMatieres('Français'),
+              'matiereSpecifique'),
+          _grid2(<Widget>[
+            _text('Durée', 'duree'),
+            _text('Unité N°', 'unite'),
+          ]),
+          _grid2(<Widget>[
+            _text('Étape N°', 'etape'),
+            _text('Date', 'lessonDate'),
+          ]),
+          _classDropdown(),
+        ];
+        break;
+      case 'MATH':
+        rows = <Widget>[
+          _grid2(<Widget>[_text('Fn°', 'fn'), _text('SA N°', 'san')]),
+          _grid2(<Widget>[
+            _text('Séquence N°', 'sequence'),
+            _text('Séance N°', 'seance'),
+          ]),
+          _grid2(<Widget>[_text('Durée', 'duree'), _text('Date', 'lessonDate')]),
+          _classDropdown(),
+          _text('Sous-matière', 'matiereSpecifique', hint: 'facultatif'),
+          _grid2(<Widget>[
+            _text('DOSSIER N°', 'dossier'),
+            _text('THEME', 'theme'),
+          ]),
+          _text('Thème (sous-thème de la SA)', 'saTheme'),
+        ];
+        break;
+      default:
+        final String hint = switch (sheetType) {
+          'ES' => 'Morale, Civisme, Histoire, Géographie',
+          'EA' => 'Chant, Poésie, Dessin, Conte, Couture, Atelier, Art dramatique',
+          _ => 'facultatif',
+        };
+        rows = <Widget>[
+          _grid2(<Widget>[_text('Fn°', 'fn'), _text('SA N°', 'san')]),
+          _grid2(<Widget>[
+            _text('Séance N°', 'seance'),
+            _text('Durée', 'duree'),
+          ]),
+          _text('Date', 'lessonDate'),
+          _classDropdown(),
+          _text('Sous-matière', 'matiereSpecifique', hint: hint),
+          _text('THEME', 'theme'),
+        ];
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(titreLabel,
+            style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.5,
+                color: HelmPalette.graphite900)),
+        const SizedBox(height: 10),
+        ...rows,
+        _text('Titre', 'titre'),
+      ],
+    );
+  }
+
+  Widget _suggestionChips(List<String> suggestions, String key) {
+    if (suggestions.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Wrap(
+        spacing: 5,
+        runSpacing: 5,
+        children: <Widget>[
+          for (final String s in suggestions.take(10))
+            InkWell(
+              onTap: () =>
+                  setState(() => _form[key] = s),
+              borderRadius: BorderRadius.circular(999),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: (_form[key]?.toString() == s)
+                      ? const Color(0xFFDBEAFE)
+                      : const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                      color: (_form[key]?.toString() == s)
+                          ? const Color(0xFF93C5FD)
+                          : HelmPalette.borderLight),
+                ),
+                child: Text(s,
+                    style: const TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                        color: HelmPalette.navy800)),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _grid2(List<Widget> children) => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          for (int i = 0; i < children.length; i++) ...<Widget>[
+            Expanded(child: children[i]),
+            if (i < children.length - 1) const SizedBox(width: 8),
+          ],
+        ],
+      );
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // I.bis — SECTION SPÉCIFIQUE PAR MATIÈRE (web SHEET_TYPE_CONFIG l.361-447)
+  // ═════════════════════════════════════════════════════════════════════════
+
+  Widget _primaireIbis(String sheetType) {
+    switch (sheetType) {
+      case 'MATH':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            _sectionTitle('I.bis- Phases préparatoires'),
+            _rich('Calcule à brûle pourpoint', 'ibis_1'),
+            _rich('Comptage/Décomptage ou table de multiplication', 'ibis_2'),
+            _rich(
+                'Cadran opératoire (en rapport avec les opérations étudiées)',
+                'ibis_3'),
+            _rich('Calcul mental', 'ibis_4'),
+            _rich('Deux problèmes à résoudre mentalement', 'ibis_5'),
+            _obsBox('Phases préparatoires', _dirObs('phase_preparatoire')),
+          ],
+        );
+      case 'FRANCAIS':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            _sectionTitle('I.bis- Exercice structural'),
+            _grid2(<Widget>[
+              _text('Unité N°', 'ibis_1'),
+              _text('Structure', 'ibis_2'),
+            ]),
+            _grid2(<Widget>[
+              _text('Objectif', 'ibis_3'),
+              _text('Fiche N°', 'ibis_4'),
+            ]),
+            _text('Durée (10 minutes)', 'ibis_5'),
+            const SizedBox(height: 4),
+            _richTable('Phase introductive',
+                <String>['Enseignant', 'Enseignant'],
+                <String>['phase_intro_ens1', 'phase_intro_ens2']),
+            _richTable('Phase de systématisation',
+                <String>['Enseignant', 'Apprenant'],
+                <String>['phase_syst_ens', 'phase_syst_app']),
+            _richTable(
+                'Phase d\u2019application',
+                <String>[
+                  'Entrées Enseignant(e) ou élève',
+                  'Structure Élève 1',
+                  'Réduction Élève 2',
+                ],
+                <String>['app_col1', 'app_col2', 'app_col3']),
+          ],
+        );
+      case 'EST':
+      case 'ES':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            _sectionTitle('I.bis- Activités préliminaires'),
+            _rich('Rappel de la leçon précédente', 'ibis_1'),
+          ],
+        );
+      case 'EA':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            _sectionTitle('I.bis- Proposition de nouvelles acquisitions'),
+            _rich('Annoncer l\u2019objet d\u2019apprentissage (titre du chant/dessin)',
+                'ibis_1'),
+            _rich('Pré-conception', 'ibis_2'),
+          ],
+        );
+      case 'EPS':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            _sectionTitle('I.bis- Proposition de nouvelles acquisitions'),
+            _rich(
+                'Annoncer l\u2019objet d\u2019apprentissage (titre de l\u2019activité physique et sportive)',
+                'ibis_1'),
+            _rich('Pré-conception', 'ibis_2'),
+          ],
+        );
+      default: // STANDARD
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            _sectionTitle('I.bis- Activités préliminaires'),
+            _rich('Rappel de la leçon précédente', 'ibis_1'),
+            _rich('Vocabulaire / notions nouvelles de la séance', 'ibis_2'),
+          ],
+        );
+    }
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // II- DÉROULEMENT — tableau N° | Consignes | Résultats attendus (web
+  //     l.2546-2595) : lignes ajoutables/supprimables, cellules riches.
+  // ═════════════════════════════════════════════════════════════════════════
+
+  Widget _deroulementTable() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Container(
+          decoration: BoxDecoration(
+            border: Border.all(color: const Color(0xFFCBD5E1)),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Column(
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  const SizedBox(
+                    width: 30,
+                    child: Text('N°',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFF334155))),
+                  ),
+                  const Expanded(
+                    flex: 62,
+                    child: Text('Consignes',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFF334155))),
+                  ),
+                  const Expanded(
+                    flex: 38,
+                    child: Text('Résultats attendus',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFF334155))),
+                  ),
+                  if (!_readOnly) const SizedBox(width: 34),
+                ],
+              ),
+              if (_deroulement.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Text(
+                      'Aucune ligne. Cliquez sur « Ajouter une ligne ».',
+                      style: TextStyle(
+                          fontSize: 10,
+                          fontStyle: FontStyle.italic,
+                          color: Color(0xFF94A3B8))),
+                )
+              else
+                for (int i = 0; i < _deroulement.length; i++)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      SizedBox(
+                        width: 30,
+                        child: Text('${i + 1}',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF64748B))),
+                      ),
+                      Expanded(
+                        flex: 62,
+                        child: Padding(
+                          padding: const EdgeInsets.all(5),
+                          child: PedaRichField(
+                            label: '',
+                            controller:
+                                _deroulement[i]['cCons'] as TextEditingController,
+                            minLines: 2,
+                            maxLines: 8,
+                            enabled: !_readOnly,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 38,
+                        child: Padding(
+                          padding: const EdgeInsets.all(5),
+                          child: PedaRichField(
+                            label: '',
+                            controller:
+                                _deroulement[i]['cRes'] as TextEditingController,
+                            minLines: 2,
+                            maxLines: 8,
+                            enabled: !_readOnly,
+                          ),
+                        ),
+                      ),
+                      if (!_readOnly)
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => setState(() {
+                            (_deroulement[i]['cCons'] as TextEditingController)
+                                .dispose();
+                            (_deroulement[i]['cRes'] as TextEditingController)
+                                .dispose();
+                            _deroulement.removeAt(i);
+                          }),
+                          icon: const Icon(Icons.delete_outline_rounded,
+                              size: 16, color: Color(0xFFE11D48)),
+                        ),
+                    ],
+                  ),
+            ],
+          ),
+        ),
+        if (!_readOnly)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: PedaButton(
+              label: 'Ajouter une ligne',
+              icon: Icons.add_rounded,
+              small: true,
+              bg: const Color(0xFFF1F5F9),
+              fg: HelmPalette.navy800,
+              onPressed: () => setState(() => _deroulement.add(
+                  <String, dynamic>{
+                    'consignes': '',
+                    'resultats': '',
+                    'cCons': TextEditingController(),
+                    'cRes': TextEditingController(),
+                  })),
+            ),
+          ),
+      ],
+    );
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // DOCUMENT MATERNELLE (web l.1565-2118)
+  // ═════════════════════════════════════════════════════════════════════════
+
+  static const List<String> _romans = <String>['I', 'II', 'III', 'IV', 'V'];
+
+  void _onMatiereSelected(String? subjectName) {
+    final match = pedaResolveDomaineForMatiere(subjectName);
+    setState(() {
+      _maternelle['_matiere'] = subjectName ?? '';
+      if (match != null) {
+        // ⭐ Web l.1666-1717 : auto-remplissage du n° romain du domaine +
+        //    bascule DOMAINE_2 pour « Expression corporelle » (domaine II).
+        _maternelle['domainNumber'] = _romans[match.number - 1];
+        _maternelle['domaineDu'] = match.columnLabel;
+        _form['sheetType'] = match.number == 2 ? 'DOMAINE_2' : 'DOMAINE';
+      }
+    });
+  }
+
+  Widget _mText(String label, String key, {String? hint}) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: PedaField(
+          label: label,
+          controller: m(key),
+          hint: hint,
+          enabled: !_readOnly,
+        ),
+      );
+
+  Widget _mRich(String label, String key, {int minLines = 2, int maxLines = 6}) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: PedaRichField(
+          label: label,
+          controller: m(key),
+          minLines: minLines,
+          maxLines: maxLines,
+          enabled: !_readOnly,
+        ),
+      );
+
+  Widget _maternelleDocument() {
+    final bool d2 = (_form['sheetType']?.toString() ?? '') == 'DOMAINE_2';
+    final List<Map<String, dynamic>> subjects = widget.subjectsAvail;
+    final String currentMatiere =
+        _maternelle['_matiere']?.toString() ?? '';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        // En-tête ÉCOLE MATERNELLE (web l.1656-1661).
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0F172A),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Column(
+            children: <Widget>[
+              const Text('ÉCOLE MATERNELLE',
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.8,
+                      color: Colors.white)),
+              const SizedBox(height: 2),
+              Text(
+                'Fiche pédagogique — '
+                '${d2 ? 'DOMAINE 2' : 'DOMAINE'} · '
+                '${_form['className']?.toString() ?? '—'}',
+                style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white.withOpacity(0.8)),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (subjects.isEmpty)
+          const PedaBanner(
+            text: 'Aucune matière configurée pour cette classe — l\u2019'
+                'administration doit d\u2019abord paramétrer les matières.',
+            bg: const Color(0xFFFFFBEB),
+            fg: const Color(0xFF92400E),
+            icon: Icons.info_outline_rounded,
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: PedaDropdown(
+              label: 'Matière / Domaine d\u2019activité',
+              value: currentMatiere.isEmpty ? null : currentMatiere,
+              items: <(String, String)>[
+                for (final Map<String, dynamic> s in subjects)
+                  (s['subjectName']?.toString() ?? s['name']?.toString() ?? '',
+                   s['subjectName']?.toString() ?? s['name']?.toString() ?? ''),
+              ],
+              onChanged: _onMatiereSelected,
+              enabled: !_readOnly,
+            ),
+          ),
+        _classDropdown(),
+        _mText('FICHE DE :', 'ficheDe',
+            hint: 'Nom de l\u2019enseignante'),
+        const SizedBox(height: 4),
+        Row(
+          children: <Widget>[
+            PedaStatusBadge(
+              label: 'DOMAINE',
+              bg: const Color(0xFFE0E7FF),
+              fg: const Color(0xFF3730A3),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: d2
+                  ? const Padding(
+                      padding: EdgeInsets.only(bottom: 8),
+                      child: Text('II',
+                          style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w900,
+                              color: HelmPalette.graphite900)))
+                  : PedaField(
+                      label: 'N° du domaine (à renseigner)',
+                      controller: m('domainNumber'),
+                      enabled: !_readOnly,
+                    ),
+            ),
+          ],
+        ),
+        _mText('Domaine du :', 'domaineDu'),
+        _grid2(<Widget>[
+          _mText('Composante :', 'composante'),
+          _mText('Sous-composante :', 'sousComposante'),
+        ]),
+        _grid2(<Widget>[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: PedaField(
+              label: 'Date :',
+              controller: c('lessonDate'),
+              enabled: !_readOnly,
+            ),
+          ),
+          Row(
+            children: <Widget>[
+              PedaStatusBadge(
+                label: d2 ? 'ACTIVITÉ D\u2019APPRENTISSAGE' : 'ACTIVITÉS D\u2019APPRENTISSAGE',
+                bg: const Color(0xFFCCFBF1),
+                fg: const Color(0xFF115E59),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: PedaField(
+                  label: 'N°',
+                  controller: m('activiteNumero'),
+                  enabled: !_readOnly,
+                ),
+              ),
+            ],
+          ),
+        ]),
+        _sectionTitle('Champs de la fiche',
+            color: HelmPalette.graphite700),
+        _mText('Thème :', 'theme'),
+        _mText('Titre :', 'titre'),
+        _mText('Section :', 'section'),
+        _mText('Durée :', 'duree'),
+        _mText(d2 ? 'Matériels :' : 'Matériel :', 'materiel'),
+        _mRich('Compétence :', 'competence'),
+        _mRich(d2 ? 'Capacités :' : 'Capacité :', 'capacite'),
+        _mRich('Habilités :', 'habiletes'),
+        _mRich('Stratégies D\u2019ens/Apprent/Eval :', 'strategies'),
+        _sectionTitle('DÉROULEMENT'),
+        if (!d2) ...<Widget>[
+          // DOMAINE — 3 lignes × Consignes/Résultats (web l.1883-1910).
+          _mRichTable3(),
+        ] else ...<Widget>[
+          // DOMAINE_2 — tableau 5 colonnes (web l.1843-1875).
+          _der5Table(),
+          const SizedBox(height: 8),
+          _sectionTitle('INTRODUCTION'),
+          _mRich('Mise en situation', 'intro.miseEnSituation', minLines: 3),
+          _mRich('Prise en compte des acquis antérieurs',
+              'intro.acquisAnterieurs', minLines: 3),
+          _mRich('Annonce de l\u2019apprentissage du jour',
+              'intro.annonceApprentissage', minLines: 3),
+        ],
+        _sectionTitle('RÉALISATION — Construction de nouveaux savoirs'),
+        _mRich('Réalisation', 'realisation', minLines: 4, maxLines: 10),
+        if (d2) ...<Widget>[
+          _mRich('Situation problème :', 'situationProbleme'),
+          _mRich('Question de compréhension :', 'questionComprehension'),
+          _mRich('Activité n° 1', 'activites.a1'),
+          _mText('NB :', 'activites.nb2'),
+          _mRich('Activité n° 2', 'activites.a2'),
+          _mText('NB :', 'activites.nb3'),
+          _mRich('Activité n° 3', 'activites.a3'),
+        ],
+        _sectionTitle('RETOUR ET PROJECTION'),
+        _mRich('Retour :', 'retour'),
+        _mRich('Evaluation :', 'evaluation'),
+        _mRich('Connexion :', 'connexion'),
+        _mRich('Projection :', 'projection'),
+        _sectionTitle('RANGEMENT'),
+        _mRich('Rangement', 'rangement'),
+        _mText('Notes personnelles :', 'notesPersonnelles'),
+        _sectionTitle('IV- Retenons', color: const Color(0xFFB45309)),
+        _rich('La leçon à retenir de la séance…', 'retenons',
+            minLines: 4, maxLines: 10),
+        _obsBox('Réalisations', _dirObs('realisation')),
+        _obsBox('Rangement', _dirObs('rangement')),
+        _obsBox('Générale',
+            pedaHtmlToPlain(_form['directorObservation']?.toString() ?? '')),
+      ],
+    );
+  }
+
+  /// DÉROULEMENT DOMAINE : bandeau INTRODUCTION + 3 lignes ×
+  /// (Consignes 62% | Résultats Attendus 38%) — miroir deroulementIntro.
+  final Map<String, TextEditingController> _d3Ctrl =
+      <String, TextEditingController>{};
+
+  TextEditingController _d3(String section, String field) {
+    final String k = '$section.$field';
+    return _d3Ctrl.putIfAbsent(k, () {
+      final dynamic v =
+          (_maternelle['deroulementIntro'] as Map<String, dynamic>?)?[section];
+      final String text = v is Map<String, dynamic>
+          ? pedaHtmlToPlain(v[field]?.toString() ?? '')
+          : '';
+      return TextEditingController(text: text);
+    });
+  }
+
+  Widget _mRichTable3() {
+    final List<(String, String)> rows = <(String, String)>[
+      ('Mise en situation :', 'miseEnSituation'),
+      ('Prise en compte des acquis antérieurs :', 'acquisAnterieurs'),
+      ('Annonce de l\u2019apprentissage du jour :', 'annonceApprentissage'),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(vertical: 5),
+          decoration: BoxDecoration(
+            color: const Color(0xFFE0E7FF),
+            border: Border.all(color: const Color(0xFFCBD5E1)),
+          ),
+          child: const Text('INTRODUCTION',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w900,
+                  color: Color(0xFF3730A3))),
+        ),
+        for (final (String, String) r in rows) ...<Widget>[
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 2),
+            child: Text(r.$1,
+                style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: HelmPalette.graphite700)),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: PedaRichField(
+              label: '',
+              controller: _d3(r.$2, 'consignes'),
+              minLines: 2,
+              maxLines: 6,
+              enabled: !_readOnly,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: PedaRichField(
+              label: 'Résultats attendus',
+              controller: _d3(r.$2, 'resultats'),
+              minLines: 2,
+              maxLines: 6,
+              enabled: !_readOnly,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// DÉROULEMENT DOMAINE_2 : tableau 5 colonnes Plan | Durée | Description
+  /// des activités | Formation Evolution | Dosage — lignes ajoutables.
+  Widget _der5Table() {
+    final List<Map<String, String>> rows =
+        (_maternelle['der5'] as List<Map<String, String>>?) ??
+            <Map<String, String>>[];
+    const List<String> cols = <String>[
+      'Plan', 'Durée', 'Description des activités', 'Formation Evolution', 'Dosage'
+    ];
+    void ensure() {
+      _maternelle['der5'] = rows;
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(children: <Widget>[
+                for (final String h in cols)
+                  Container(
+                    width: 130,
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      border:
+                          Border.all(color: const Color(0xFFCBD5E1), width: 0.6),
+                    ),
+                    child: Text(h,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            fontSize: 8,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFF334155))),
+                  ),
+                if (!_readOnly) const SizedBox(width: 34),
+              ]),
+              for (int i = 0; i < rows.length; i++)
+                Row(children: <Widget>[
+                  for (int j = 0; j < cols.length; j++)
+                    Container(
+                      width: 130,
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                            color: const Color(0xFFCBD5E1), width: 0.6),
+                      ),
+                      child: TextFormField(
+                        initialValue: rows[i][cols[j]] ?? '',
+                        enabled: !_readOnly,
+                        style: const TextStyle(fontSize: 10.5),
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          border: InputBorder.none,
+                        ),
+                        onChanged: (String v) {
+                          rows[i][cols[j]] = v;
+                          ensure();
+                        },
+                      ),
+                    ),
+                  if (!_readOnly)
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => setState(() {
+                        rows.removeAt(i);
+                        ensure();
+                      }),
+                      icon: const Icon(Icons.delete_outline_rounded,
+                          size: 16, color: Color(0xFFE11D48)),
+                    ),
+                ]),
+            ],
+          ),
+        ),
+        if (!_readOnly)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: PedaButton(
+              label: 'Ajouter une ligne',
+              icon: Icons.add_rounded,
+              small: true,
+              bg: const Color(0xFFF1F5F9),
+              fg: HelmPalette.navy800,
+              onPressed: () => setState(() {
+                rows.add(<String, String>{
+                  for (final String h in cols) h: '',
+                });
+                ensure();
+              }),
+            ),
+          ),
+      ],
+    );
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // SAUVEGARDE — payload = contrat web EXACT (createPedagogicalFiche
+  // fieldMap backend) + anti-vide web (l.1144-1184).
+  // ═════════════════════════════════════════════════════════════════════════
+
+  /// Clés NUMÉRIQUES du payload (effectifs web).
+  static const Set<String> _ficheNumKeys = <String>{
+    'boysCount', 'girlsCount', 'totalStudents',
+    'boysPresent', 'girlsPresent', 'totalPresent',
+    'boysAbsent', 'girlsAbsent', 'totalAbsent',
+  };
+
+  Map<String, dynamic> _buildPayload() {
+    final Map<String, dynamic> body = <String, dynamic>{};
+    // ⭐ Zones riches → HTML (lisible par le RichTextEditor web) ; zones texte
+    // → brut ; effectifs → nombres. Whitelist stricte = contrat web exact
+    // (fieldMap createPedagogicalFiche / allowedFields updatePedagogicalFiche).
+    for (final String k in _ficheRichKeys) {
+      body[k] = pedaPlainToHtmlRich(c(k).text.trim());
+    }
+    for (final String k in _ficheTextKeys) {
+      body[k] = c(k).text.trim();
+    }
+    for (final String k in _ficheNumKeys) {
+      body[k] = num.tryParse('${_form[k] ?? 0}') ?? 0;
+    }
+    // Round-trip des retours directeur (jamais édités côté enseignant).
+    body['directorObservation'] =
+        widget.existing?['directorObservation']?.toString() ?? '';
+    body['rejectionReason'] =
+        widget.existing?['rejectionReason']?.toString() ?? '';
+    // Déroulement = ARRAY JSONB {etape, consignes, resultats}.
+    body['deroulement'] = <Map<String, dynamic>>[
+      for (int i = 0; i < _deroulement.length; i++)
+        <String, dynamic>{
+          'etape': i + 1,
+          'consignes': pedaPlainToHtmlRich(
+              (_deroulement[i]['cCons'] as TextEditingController).text.trim()),
+          'resultats': pedaPlainToHtmlRich(
+              (_deroulement[i]['cRes'] as TextEditingController).text.trim()),
+        },
+    ];
+    // Statut inchangé (la soumission passe par POST /submit).
+    body['status'] = _status;
+    if (_isMaternelleFiche) {
+      // ⭐ Miroir maternelle (web l.1197-1202) : titre/duree/competence +
+      // maternelleContent (JSONB).
+      final Map<String, dynamic> mat = <String, dynamic>{};
+      String mHtml(String key) =>
+          pedaPlainToHtmlRich(m(key).text.trim());
+      String mPlain(String key) => m(key).text.trim();
+      mat['ficheDe'] = mPlain('ficheDe');
+      mat['domainNumber'] = mPlain('domainNumber');
+      mat['domaineDu'] = mPlain('domaineDu');
+      mat['composante'] = mPlain('composante');
+      mat['sousComposante'] = mPlain('sousComposante');
+      mat['activiteNumero'] = mPlain('activiteNumero');
+      mat['theme'] = mPlain('theme');
+      mat['titre'] = mPlain('titre');
+      mat['section'] = mPlain('section');
+      mat['duree'] = mPlain('duree');
+      mat['materiel'] = mPlain('materiel');
+      mat['competence'] = mHtml('competence');
+      mat['capacite'] = mHtml('capacite');
+      mat['habiletes'] = mHtml('habiletes');
+      mat['strategies'] = mHtml('strategies');
+      mat['der5'] = <Map<String, String>>[
+        for (final Map<String, String> r
+            in (_maternelle['der5'] as List<Map<String, String>>?) ??
+                const <Map<String, String>>[])
+          Map<String, String>.from(r),
+      ];
+      mat['deroulementIntro'] = <String, dynamic>{
+        for (final String k
+            in const <String>['miseEnSituation', 'acquisAnterieurs', 'annonceApprentissage'])
+          k: <String, String>{
+            'consignes':
+                pedaPlainToHtmlRich(_d3(k, 'consignes').text.trim()),
+            'resultats':
+                pedaPlainToHtmlRich(_d3(k, 'resultats').text.trim()),
+          },
+      };
+      mat['intro'] = <String, String>{
+        'miseEnSituation': mHtml('intro.miseEnSituation'),
+        'acquisAnterieurs': mHtml('intro.acquisAnterieurs'),
+        'annonceApprentissage': mHtml('intro.annonceApprentissage'),
+      };
+      mat['realisation'] = mHtml('realisation');
+      mat['situationProbleme'] = mHtml('situationProbleme');
+      mat['questionComprehension'] = mHtml('questionComprehension');
+      mat['activites'] = <String, String>{
+        'a1': mHtml('activites.a1'),
+        'nb2': mPlain('activites.nb2'),
+        'a2': mHtml('activites.a2'),
+        'nb3': mPlain('activites.nb3'),
+        'a3': mHtml('activites.a3'),
+      };
+      mat['retour'] = mHtml('retour');
+      mat['evaluation'] = mHtml('evaluation');
+      mat['connexion'] = mHtml('connexion');
+      mat['projection'] = mHtml('projection');
+      mat['rangement'] = mHtml('rangement');
+      mat['notesPersonnelles'] = mPlain('notesPersonnelles');
+
+      body['maternelleContent'] = mat;
+      if (mat['titre']!.toString().trim().isNotEmpty) {
+        body['titre'] = mat['titre'];
+      }
+      if (mat['duree']!.toString().trim().isNotEmpty) {
+        body['duree'] = mat['duree'];
+      }
+      body['competence'] = mat['competence'];
+    }
+    return body;
+  }
+
+  /// Anti-vide web (l.1144-1184) : « aucun contenu à enregistrer ».
+  bool _formVide() {
+    for (final String k in _ficheRichKeys) {
+      if (c(k).text.trim().isNotEmpty) return false;
+    }
+    for (final String k in _ficheTextKeys) {
+      if (k == 'lessonDate' || k == 'className' || k == 'cours') continue;
+      if (c(k).text.trim().isNotEmpty) return false;
+    }
+    if (_deroulement.isNotEmpty) return false;
+    if (_isMaternelleFiche) {
+      for (final TextEditingController t in _mCtrl.values) {
+        if (t.text.trim().isNotEmpty) return false;
+      }
+    }
+    return true;
+  }
+
+  Future<void> _save() async {
+    final String? classId = _form['classId']?.toString();
+    final String sheetType = _form['sheetType']?.toString() ?? '';
+    if (classId == null || classId.isEmpty || sheetType.isEmpty) {
+      pedaToast(context, 'Veuillez sélectionner une classe et un type de fiche',
+          error: true);
+      return;
+    }
+    if (_formVide()) {
+      pedaToast(context, 'Aucun contenu à enregistrer…', error: true);
+      return;
+    }
+    setState(() => _saving = true);
+    widget.setBusy(true);
+    try {
+      final Map<String, dynamic> body = _buildPayload();
+      if (widget.existing == null) {
+        // Création — web l.1190-1203.
+        await widget.api.createFiche(<String, dynamic>{
+          ...body,
+          'academicYearId': widget.yearId,
+          'teacherId': widget.teacherId,
+          'classId': classId,
+          if (widget.journalId != null) 'cahierJournalId': widget.journalId,
+        });
+        if (mounted) pedaToast(context, '✅ Fiche créée');
+      } else {
+        // Mise à jour — web l.1190-1203.
+        await widget.api.updateFiche(
+            widget.existing!['id']?.toString() ?? '', body);
+        if (mounted) pedaToast(context, '✅ Fiche mise à jour');
+      }
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (mounted) pedaToast(context, '$e', error: true);
+    } finally {
+      widget.setBusy(false);
+      if (mounted) setState(() => _saving = false);
     }
   }
 }

@@ -17957,3 +17957,69 @@ générable dans la sandbox — OOM schéma 18k lignes — erreurs préexistante
 identiques) ; production Neon interrogée en LECTURE SEULE pour le
 diagnostic (aucune écriture). Locks (pubspec.lock / package-lock.json)
 rétablis à HEAD — changements liés au SDK de validation uniquement.
+
+---
+
+## 2026-12-15 — Mobile Module Examens : FIN des pages grises (évaluations, saisie des notes, validation, rattrapage) + tableau de bord blanc (bump 1.0.83+91)
+
+Problème (retour promoteur/direction, à régler « une fois pour toutes ») :
+sur la version MOBILE Flutter, l'onglet Évaluations affiche une page grise
+dès son ouverture ; les onglets Saisie des notes, Validation et Rattrapage
+passent en page grise APRÈS sélection du trimestre et de la classe ; le
+tableau de bord du module reste « blanc ». Le promoteur et le directeur ne
+voient rien dans ces onglets.
+
+CAUSE RACINE (prouvée sur le code source du package intl 0.20.3, archive
+pub.dev inspectée) : main() n'appelait JAMAIS initializeDateFormatting(),
+or le module Examens formate les dates avec la locale FR explicite :
+- exams_tab_evaluations.dart : top-level `_fmtDay = DateFormat('d MMM
+  yyyy', 'fr')` (première lecture dans _PeriodCard._fmtDate → étape 1,
+  grille des trimestres → page grise immédiate) + _EvaluationProgramCard ;
+- exams_shared.dart GradingSessionCard (ligne ~780 : DateFormat('d MMM
+  yyyy', 'fr')) — carte affichée après trimestre+classe dans Saisie des
+  notes ET Rattrapage ;
+- exams_tab_validation.dart _SessionCard (ligne ~347, même motif).
+  Dans intl, `UninitializedLocaleData.containsKey('fr')` lève
+  LocaleDataException tant que les symboles de dates ne sont pas chargés
+  (seule 'en_US' possède un repli intégré) → l'exception interrompt le
+  build du widget → écran gris en release. La preuve interne existait déjà :
+  connect_chat_view.dart:26 (« ⚠️ Sans initializeDateFormatting : noms
+  français MANUELS (intl sans locale initialisée lèverait
+  LocaleDataException au runtime) ») — le piège était contourné à la main
+  dans Connect mais resté actif dans Examens. NumberFormat (dashboard,
+  UI promoteur) n'est PAS touché (numberFormatSymbols est une map statique
+  complète, aucune init requise).
+
+CORRECTIONS (5 fichiers + version) :
+1. main.dart — `await initializeDateFormatting()` (import
+   intl/date_symbol_data_local.dart, faisant partie du package intl déjà
+   en dépendance ^0.20.3 → AUCUN changement pubspec) : charge les symboles
+   de TOUTES les locales hors ligne, une fois pour toutes, avant runApp —
+   répare les 4 onglets ET immunise toute future utilisation localisée
+   dans toute l'app.
+2. exams_shared.dart — helpers défensifs examDayFormat() / examDateRange()
+   (localisés FR/EN, try/catch avec repli DateFormat('dd/MM/yyyy') sans
+   locale) : plus JAMAIS un problème de locale ne pourra effacer un onglet.
+   GradingSessionCard migre sur examDateRange.
+3. exams_tab_validation.dart — _SessionCard migre sur examDateRange ;
+   import intl devenu inutilisé retiré.
+4. exams_tab_evaluations.dart — top-level _fmtDay SUPPRIMÉ ;
+   _PeriodCard._fmtDate → examDayFormat ; _EvaluationProgramCard._dateRange
+   → examDateRange.
+5. exams_tab_dashboard.dart (page blanche) — (a) état de chargement
+   explicite (titre + spinner doré + « Chargement des données examens de
+   ce niveau… ») remplaçant les 2 seuls ShimmerBox #EEF2F8/#F8FAFD quasi
+   invisibles sur fond blanc pendant la latence API (jusqu'à 30 s) ;
+   (b) trou corrigé : un échec strict des évaluations (null) affiche
+   désormais le message d'erreur + bouton Réessayer QUEL QUE SOIT le
+   résultat de l'enrichissement (avant : KPI à zéro sans aucune
+   explication si la complétion/alertes réussissaient — « je ne vois
+   rien »).
+6. pubspec.yaml — version 1.0.82+90 → 1.0.83+91.
+
+Vérifications : aucun DateFormat(pattern, '<locale>') ne subsiste hors
+helpers protégés (grep exhaustif lib/) ; équilibre délimiteurs/chaînes
+des 5 fichiers validé par script (flutter analyze indisponible dans la
+sandbox — SDK absent ; relecture manuelle ligne à ligne des diffs).
+Périmètre : MOBILE uniquement (le web n'utilise pas intl/DateFormat pour
+ses dates — dayjs côté web, non concerné).

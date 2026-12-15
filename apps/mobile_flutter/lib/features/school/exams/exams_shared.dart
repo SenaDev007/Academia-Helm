@@ -31,6 +31,43 @@ String? examsAcademicYearId(WidgetRef ref) {
   return ref.read(authControllerProvider).tenant?.academicYearId;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// ⭐ 2026-12-15 — FORMATAGE DES DATES DU MODULE (défense en profondeur).
+// CAUSE RACINE des « pages grises » (évaluations, saisie des notes,
+// validation, rattrapage) : DateFormat(pattern, 'fr') lève LocaleDataException
+// quand initializeDateFormatting() n'a pas été appelé (corrigé dans main.dart).
+// Ces helpers garantissent que plus JAMAIS un problème de locale intl ne
+// pourra effacer un onglet entier : en cas d'échec du formatage localisé,
+// repli sûr sur le motif sans locale (toujours disponible).
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Date localisée selon la piste : FR « 5 janv. 2027 » / EN « Jan 5, 2027 ».
+/// Repli sûr : DateFormat('dd/MM/yyyy') (locale par défaut, sans données).
+String examDayFormat(DateTime d, {required bool isEN}) {
+  try {
+    return isEN
+        ? DateFormat('MMM d, yyyy', 'en_US').format(d)
+        : DateFormat('d MMM yyyy', 'fr').format(d);
+  } catch (_) {
+    return DateFormat('dd/MM/yyyy').format(d);
+  }
+}
+
+/// Intervalle de dates d'une session, localisé :
+/// FR « Le X » / « Du X au Y » · EN « On X » / « From X to Y ».
+/// `sd` null → « Date non définie » / « Date not set ».
+String examDateRange(DateTime? sd, DateTime? ed, {required bool isEN}) {
+  if (sd == null) return isEN ? 'Date not set' : 'Date non définie';
+  final String fs = examDayFormat(sd, isEN: isEN);
+  final bool sameDay = ed != null &&
+      sd.year == ed.year && sd.month == ed.month && sd.day == ed.day;
+  if (sameDay || ed == null) {
+    return isEN ? 'On $fs' : 'Le $fs';
+  }
+  final String fe = examDayFormat(ed, isEN: isEN);
+  return isEN ? 'From $fs to $fe' : 'Du $fs au $fe';
+}
+
 /// Badges statut d'évaluation — mapping exact du web (sub-modules exams).
 const Map<String, ({String label, Color bg, Color fg})> kEvalStatusBadges =
     <String, ({String label, Color bg, Color fg})>{
@@ -775,19 +812,10 @@ class GradingSessionCard extends StatelessWidget {
 
     final DateTime? sd = DateTime.tryParse(first.startDate ?? first.evaluationDate);
     final DateTime? ed = DateTime.tryParse(first.endDate ?? first.startDate ?? first.evaluationDate);
-    String dateRange = isEN ? 'Date not set' : 'Date non définie';
-    if (sd != null) {
-      final DateFormat f = isEN ? DateFormat('MMM d, yyyy', 'en_US') : DateFormat('d MMM yyyy', 'fr');
-      final bool sameDay = ed != null &&
-          sd.year == ed.year && sd.month == ed.month && sd.day == ed.day;
-      if (sameDay || ed == null) {
-        dateRange = isEN ? 'On ${f.format(sd)}' : 'Le ${f.format(sd)}';
-      } else {
-        dateRange = isEN
-            ? 'From ${f.format(sd)} to ${f.format(ed)}'
-            : 'Du ${f.format(sd)} au ${f.format(ed)}';
-      }
-    }
+    // ⭐ 2026-12-15 — examDateRange (helper localisé avec repli sûr) :
+    //    DateFormat('d MMM yyyy', 'fr') direct levait LocaleDataException
+    //    (intl non initialisé) → page grise après sélection trimestre+classe.
+    final String dateRange = examDateRange(sd, ed, isEN: isEN);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),

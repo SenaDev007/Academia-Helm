@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -12,6 +13,22 @@ import 'core/desktop/desktop_platform.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // ⭐ 2026-12-15 — CRASH « PAGE GRISE » MODULE EXAMENS (évaluations, saisie
+  //    des notes, validation, rattrapage) : intl exige initializeDateFormatting()
+  //    AVANT toute utilisation de DateFormat(pattern, 'fr') — sans elle,
+  //    UninitializedLocaleData.containsKey('fr') lève LocaleDataException
+  //    (source intl 0.20.3 : seule 'en_US' possède un repli intégré). Le module
+  //    Examens formate les dates des sessions/trimestres avec la locale 'fr'
+  //    (exams_tab_evaluations _fmtDay, exams_shared GradingSessionCard,
+  //    exams_tab_validation _SessionCard) → l'exception interrompait le build
+  //    des onglets → écran gris (release). L'appel ci-dessous charge les
+  //    symboles de TOUTES les locales, hors ligne, une fois pour toutes —
+  //    la ligne 26 de connect_chat_view.dart (« intl sans locale initialisée
+  //    lèverait LocaleDataException ») documentait déjà ce piège, contourné
+  //    manuellement dans Connect : la racine est désormais corrigée pour
+  //    toute l'application.
+  await initializeDateFormatting();
   // Style par défaut : fond clair → icônes de barre d'état sombres.
   // Les écrans à fond navy (splash, portail, promoteur) passent en
   // icônes claires via AnnotatedRegion local.

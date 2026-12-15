@@ -207,10 +207,14 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
           _completion = completion;
           _alerts = alerts;
           _orion = orion;
-          // Bannière d'erreur UNIQUEMENT si TOUT a échoué : évaluations en
-          // échec strict (null) ET aucun enrichissement disponible (miroir
-          // web — une liste vide réelle reste un dashboard légitime).
-          if (evals == null && completion.isEmpty && alerts.isEmpty) {
+          // ⭐ 2026-12-15 — TROU CORRIGÉ : avant, l'erreur n'était affichée QUE
+          //    si l'enrichissement échouait AUSSI. Un échec des évaluations
+          //    (source primaire des KPI) avec un enrichissement réussi
+          //    produisait des KPI à zéro SANS AUCUNE explication (« je ne vois
+          //    rien », retour promoteur/direction). Désormais : évaluations en
+          //    échec strict (null) → message explicite + bouton Réessayer,
+          //    quel que soit le résultat de l'enrichissement.
+          if (evals == null) {
             _error = 'Impossible de charger les données examens — vérifiez la connexion puis réessayez.';
           }
         });
@@ -347,12 +351,49 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
       );
     }
     if (_loading) {
+      // ⭐ 2026-12-15 — FIN DE LA « PAGE BLANCHE » (retour promoteur/direction) :
+      //    les 2 seuls ShimmerBox (#EEF2F8/#F8FAFD) étaient quasi invisibles
+      //    sur fond blanc — pendant la latence API (jusqu'à 30 s), le
+      //    tableau de bord paraissait VIDE. État de chargement explicite :
+      //    titre + spinner + message, l'utilisateur voit que ça charge.
+      final bool isEN = _scope?.isEN ?? false;
       return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: <Widget>[
-          const ShimmerBox(width: double.infinity, height: 120, radius: 16),
+          SectionHeader(
+              title: isEN ? 'Exams dashboard' : 'Tableau de bord'),
+          const SizedBox(height: 18),
+          Center(
+            child: Column(
+              children: <Widget>[
+                const SizedBox(
+                  width: 26,
+                  height: 26,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.6,
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                        HelmPalette.gold500),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  isEN
+                      ? 'Loading exams data for this level…'
+                      : 'Chargement des données examens de ce niveau…',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: HelmPalette.graphite500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          const ShimmerBox(width: double.infinity, height: 110, radius: 16),
           const SizedBox(height: 12),
-          const ShimmerBox(width: double.infinity, height: 220, radius: 16),
+          const ShimmerBox(width: double.infinity, height: 200, radius: 16),
         ],
       );
     }

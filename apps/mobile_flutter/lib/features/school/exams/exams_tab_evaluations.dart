@@ -34,7 +34,12 @@ import 'exams_shared.dart';
 //    exact du web). Maternelle → QUE maternelle ; Nursery → QUE nursery.
 // ═══════════════════════════════════════════════════════════════════════════
 
-final DateFormat _fmtDay = DateFormat('d MMM yyyy', 'fr');
+// ⭐ 2026-12-15 — SUPPRIMÉ : `final DateFormat _fmtDay = DateFormat('d MMM
+//    yyyy', 'fr')` top-level. Sans initializeDateFormatting() (ajouté dans
+//    main.dart le même jour), sa simple PREMIÈRE LECTURE levait
+//    LocaleDataException → l'onglet Évaluations entier passait en page grise
+//    dès la grille des trimestres. Les dates passent désormais par
+//    examDayFormat/examDateRange (exams_shared.dart) : localisées + repli sûr.
 
 /// Session d'évaluation regroupée — miroir GroupedEvaluation web
 /// (classe × type × période × startDate × endDate).
@@ -1063,9 +1068,13 @@ class _PeriodCard extends StatelessWidget {
   String _fmtDate(String? d) {
     final DateTime? dt = DateTime.tryParse(d ?? '');
     if (dt == null) return '—';
+    // ⭐ 2026-12-15 — examDayFormat (localisé + repli sûr) : l'ancien
+    //    _fmtDay = DateFormat('d MMM yyyy', 'fr') top-level levait
+    //    LocaleDataException (intl non initialisé) → PAGE GRISE dès la
+    //    grille des trimestres (étape 1 de l'onglet Évaluations).
     return isEN
         ? DateFormat('dd/MM/yyyy').format(dt)
-        : _fmtDay.format(dt);
+        : examDayFormat(dt, isEN: false);
   }
 
   @override
@@ -1340,20 +1349,14 @@ class _EvaluationProgramCard extends StatelessWidget {
   final bool isEN;
   final void Function(String action) onAction;
 
-  String get _dateRange {
-    final DateTime? sd = DateTime.tryParse(group.startDate ?? '');
-    final DateTime? ed = DateTime.tryParse(group.endDate ?? '');
-    if (sd == null) return isEN ? 'Date not set' : 'Date non définie';
-    final bool sameDay = ed != null &&
-        sd.year == ed.year && sd.month == ed.month && sd.day == ed.day;
-    String f(DateTime d) => isEN
-        ? DateFormat('MMM d, yyyy', 'en_US').format(d)
-        : _fmtDay.format(d);
-    if (sameDay || ed == null) {
-      return isEN ? 'On ${f(sd)}' : 'Le ${f(sd)}';
-    }
-    return isEN ? 'From ${f(sd)} to ${f(ed)}' : 'Du ${f(sd)} au ${f(ed)}';
-  }
+  // ⭐ 2026-12-15 — examDateRange (helper localisé avec repli sûr) :
+  //    DateFormat('d MMM yyyy', 'fr') direct (_fmtDay) levait
+  //    LocaleDataException (intl non initialisé) → page grise de l'onglet.
+  String get _dateRange => examDateRange(
+        DateTime.tryParse(group.startDate ?? ''),
+        DateTime.tryParse(group.endDate ?? ''),
+        isEN: isEN,
+      );
 
   @override
   Widget build(BuildContext context) {

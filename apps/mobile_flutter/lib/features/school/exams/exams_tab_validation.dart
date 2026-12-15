@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/year_helpers.dart';
@@ -342,15 +341,10 @@ class _SessionCard extends StatelessWidget {
     final DateTime? sd = DateTime.tryParse(group.startDate ?? group.evaluations.first.evaluationDate);
     final DateTime? ed = DateTime.tryParse(
         group.endDate ?? group.startDate ?? group.evaluations.first.evaluationDate);
-    String dateRange = 'Date non définie';
-    if (sd != null) {
-      final DateFormat f = DateFormat('d MMM yyyy', 'fr');
-      final bool sameDay = ed != null &&
-          sd.year == ed.year && sd.month == ed.month && sd.day == ed.day;
-      dateRange = (sameDay || ed == null)
-          ? 'Le ${f.format(sd)}'
-          : 'Du ${f.format(sd)} au ${f.format(ed)}';
-    }
+    // ⭐ 2026-12-15 — examDateRange (helper localisé avec repli sûr) :
+    //    DateFormat('d MMM yyyy', 'fr') direct levait LocaleDataException
+    //    (intl non initialisé) → page grise sur l'onglet Validation.
+    final String dateRange = examDateRange(sd, ed, isEN: isEN);
     final String className = isEN ? translateClassName(group.className) : group.className;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),

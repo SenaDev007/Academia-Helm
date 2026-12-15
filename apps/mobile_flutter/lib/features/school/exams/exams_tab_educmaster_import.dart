@@ -1014,31 +1014,36 @@ class _ModeSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Expanded(
-          child: _modeCard(
-            selected: mode == 'template',
-            icon: Icons.upload_file,
-            title: 'Remplir le template',
-            subtitle: 'Template EduMaster téléchargé (élèves + matricules)',
-            badge: 'Recommandé',
-            onTap: () => onChanged('template'),
+    // ⭐ IntrinsicHeight obligatoire : Row.stretch sous hauteur non bornée
+    //    (ListView de l'onglet) force les cartes à height = ∞ en release →
+    //    page blanche infinie. Borne la ligne à la carte la plus haute.
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Expanded(
+            child: _modeCard(
+              selected: mode == 'template',
+              icon: Icons.upload_file,
+              title: 'Remplir le template',
+              subtitle: 'Template EduMaster téléchargé (élèves + matricules)',
+              badge: 'Recommandé',
+              onTap: () => onChanged('template'),
+            ),
           ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _modeCard(
-            selected: mode == 'direct',
-            icon: Icons.bolt_outlined,
-            title: 'Génération directe',
-            subtitle: 'Avancé — fichiers générés par la plateforme',
-            badge: null,
-            onTap: () => onChanged('direct'),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _modeCard(
+              selected: mode == 'direct',
+              icon: Icons.bolt_outlined,
+              title: 'Génération directe',
+              subtitle: 'Avancé — fichiers générés par la plateforme',
+              badge: null,
+              onTap: () => onChanged('direct'),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 

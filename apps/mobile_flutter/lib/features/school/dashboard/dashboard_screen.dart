@@ -2324,35 +2324,44 @@ class _LevelGradesTile extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Expanded(
-                child: _AverageBox(
-                  caption: 'PLUS FORTE',
-                  value: level.highestAverage?.value ?? '—',
-                  name: level.highestAverage?.studentName ?? '—',
-                  className: level.highestAverage?.className ?? '',
-                  bg: _Tw.emerald50,
-                  border: _Tw.emerald100,
-                  captionColor: _Tw.emerald600,
-                  valueColor: const Color(0xFF065F46),
+          // ⭐ FIX « page blanche à l'infini après la dernière section » :
+          //    Row.stretch sous hauteur non bornée (ListView du tableau de
+          //    pilotage) force chaque boîte à height = ∞ en release (asserts
+          //    strippés) — les sections suivantes (Accès rapide, sync) sont
+          //    repoussées à l'infini et la page défile dans le blanc.
+          //    IntrinsicHeight borne la ligne à la boîte la plus haute
+          //    (hauteurs égales préservées, layout fini).
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Expanded(
+                  child: _AverageBox(
+                    caption: 'PLUS FORTE',
+                    value: level.highestAverage?.value ?? '—',
+                    name: level.highestAverage?.studentName ?? '—',
+                    className: level.highestAverage?.className ?? '',
+                    bg: _Tw.emerald50,
+                    border: _Tw.emerald100,
+                    captionColor: _Tw.emerald600,
+                    valueColor: const Color(0xFF065F46),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _AverageBox(
-                  caption: 'PLUS FAIBLE',
-                  value: level.lowestAverage?.value ?? '—',
-                  name: level.lowestAverage?.studentName ?? '—',
-                  className: level.lowestAverage?.className ?? '',
-                  bg: _Tw.red50,
-                  border: _Tw.red100,
-                  captionColor: _Tw.red600,
-                  valueColor: const Color(0xFF7F1D1D),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _AverageBox(
+                    caption: 'PLUS FAIBLE',
+                    value: level.lowestAverage?.value ?? '—',
+                    name: level.lowestAverage?.studentName ?? '—',
+                    className: level.lowestAverage?.className ?? '',
+                    bg: _Tw.red50,
+                    border: _Tw.red100,
+                    captionColor: _Tw.red600,
+                    valueColor: const Color(0xFF7F1D1D),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           if (level.topStudents.isNotEmpty) ...<Widget>[
             const SizedBox(height: 10),
@@ -2809,45 +2818,52 @@ class _HrSection extends StatelessWidget {
         padding: const EdgeInsets.all(14),
         child: Column(
           children: <Widget>[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Expanded(
-                  child: _StaffCard(
-                    badge: 'ADMINISTRATION',
-                    label: 'Personnel administratif',
-                    value: _formatNumber(d.adminStaffCount),
-                    note: d.totalStaff > 0
-                        ? '${((d.adminStaffCount / d.totalStaff) * 100).round()}% du personnel'
-                        : '—',
-                    icon: Icons.manage_accounts_outlined,
-                    bg: const <Color>[_Tw.rose50, _Tw.rose100],
-                    border: _Tw.rose200,
-                    iconBg: _Tw.rose100,
-                    iconColor: _Tw.rose700,
-                    badgeColor: _Tw.rose600,
-                    valueColor: const Color(0xFF881337),
+            // ⭐ FIX « page blanche à l'infini après Personnel de
+            //    l'établissement » — même cause racine que le reste du
+            //    fichier : Row.stretch sous hauteur non bornée (ListView)
+            //    force les cartes à height = ∞ en release. IntrinsicHeight
+            //    borne la ligne (hauteurs égales préservées).
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Expanded(
+                    child: _StaffCard(
+                      badge: 'ADMINISTRATION',
+                      label: 'Personnel administratif',
+                      value: _formatNumber(d.adminStaffCount),
+                      note: d.totalStaff > 0
+                          ? '${((d.adminStaffCount / d.totalStaff) * 100).round()}% du personnel'
+                          : '—',
+                      icon: Icons.manage_accounts_outlined,
+                      bg: const <Color>[_Tw.rose50, _Tw.rose100],
+                      border: _Tw.rose200,
+                      iconBg: _Tw.rose100,
+                      iconColor: _Tw.rose700,
+                      badgeColor: _Tw.rose600,
+                      valueColor: const Color(0xFF881337),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _StaffCard(
-                    badge: 'ENSEIGNANTS',
-                    label: 'Corps enseignant',
-                    value: _formatNumber(d.teachersCount),
-                    note: d.totalStaff > 0
-                        ? '${((d.teachersCount / d.totalStaff) * 100).round()}% du personnel'
-                        : '—',
-                    icon: Icons.school_outlined,
-                    bg: const <Color>[_Tw.blue50, _Tw.blue100],
-                    border: _Tw.blue200,
-                    iconBg: _Tw.blue100,
-                    iconColor: _Tw.blue700,
-                    badgeColor: _Tw.blue600,
-                    valueColor: _Tw.blue900Header,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _StaffCard(
+                      badge: 'ENSEIGNANTS',
+                      label: 'Corps enseignant',
+                      value: _formatNumber(d.teachersCount),
+                      note: d.totalStaff > 0
+                          ? '${((d.teachersCount / d.totalStaff) * 100).round()}% du personnel'
+                          : '—',
+                      icon: Icons.school_outlined,
+                      bg: const <Color>[_Tw.blue50, _Tw.blue100],
+                      border: _Tw.blue200,
+                      iconBg: _Tw.blue100,
+                      iconColor: _Tw.blue700,
+                      badgeColor: _Tw.blue600,
+                      valueColor: _Tw.blue900Header,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
             if (d.teachersByLevel.isNotEmpty) ...<Widget>[
               const SizedBox(height: 14),

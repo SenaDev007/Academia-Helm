@@ -1024,25 +1024,30 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: HelmPalette.borderLight)),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          SizedBox(
-            width: 88,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-              child: Text(
-                '${_fmtTime(b.start)}-${_fmtTime(b.end)}',
-                style: const TextStyle(
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w900,
-                    color: HelmPalette.graphite700),
+      // ⭐ IntrinsicHeight obligatoire : Row.stretch sous hauteur non bornée
+      //    (scroll de l'emploi du temps) force les cellules à height = ∞ en
+      //    release → page blanche. Borne la ligne à la cellule la plus haute.
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            SizedBox(
+              width: 88,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                child: Text(
+                  '${_fmtTime(b.start)}-${_fmtTime(b.end)}',
+                  style: const TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w900,
+                      color: HelmPalette.graphite700),
+                ),
               ),
             ),
-          ),
-          for (final int d in days)
-            Expanded(child: _gridCell(context, d, b, entries)),
-        ],
+            for (final int d in days)
+              Expanded(child: _gridCell(context, d, b, entries)),
+          ],
+        ),
       ),
     );
   }

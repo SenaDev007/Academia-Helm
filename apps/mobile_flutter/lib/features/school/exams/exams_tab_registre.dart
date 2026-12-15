@@ -741,7 +741,11 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: cells,
     );
-    if (height == null) return row;
+    // ⭐ Ligne sans hauteur fixe : IntrinsicHeight obligatoire — Row.stretch
+    //    sous hauteur non bornée (SingleChildScrollView vertical) force les
+    //    cellules à height = ∞ en release → page blanche. Hauteur = cellule
+    //    la plus haute (bordures alignées, même rendu que le web).
+    if (height == null) return IntrinsicHeight(child: row);
     return SizedBox(height: height, child: row);
   }
 

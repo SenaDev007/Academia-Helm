@@ -784,42 +784,48 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
 
   // ── Actions rapides (3 cartes — comme le web) ──
   Widget _buildQuickActions() {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Expanded(
-          child: _QuickAction(
-            icon: Icons.post_add_outlined,
-            title: 'Créer une évaluation',
-            subtitle: 'Planifier une nouvelle évaluation',
-            color: HelmPalette.navy700,
-            bg: const Color(0xFFEFF6FF),
-            onTap: () => widget.onNavigate?.call('evaluations'),
+    // ⭐ IntrinsicHeight obligatoire : Row.stretch sous hauteur non bornée
+    //    (ListView du tableau de bord Examens) force les cartes à
+    //    height = ∞ en release (asserts strippés) → page blanche infinie.
+    //    Borne la ligne à la carte la plus haute (hauteurs égales).
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Expanded(
+            child: _QuickAction(
+              icon: Icons.post_add_outlined,
+              title: 'Créer une évaluation',
+              subtitle: 'Planifier une nouvelle évaluation',
+              color: HelmPalette.navy700,
+              bg: const Color(0xFFEFF6FF),
+              onTap: () => widget.onNavigate?.call('evaluations'),
+            ),
           ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _QuickAction(
-            icon: Icons.shield_outlined,
-            title: 'Valider les notes',
-            subtitle: '$_submittedEvals évaluation(s) en attente',
-            color: const Color(0xFFB45309),
-            bg: const Color(0xFFFEF3C7),
-            onTap: () => widget.onNavigate?.call('validation'),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _QuickAction(
+              icon: Icons.shield_outlined,
+              title: 'Valider les notes',
+              subtitle: '$_submittedEvals évaluation(s) en attente',
+              color: const Color(0xFFB45309),
+              bg: const Color(0xFFFEF3C7),
+              onTap: () => widget.onNavigate?.call('validation'),
+            ),
           ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _QuickAction(
-            icon: Icons.workspace_premium_outlined,
-            title: 'Générer les bulletins',
-            subtitle: 'Bulletins par évaluation',
-            color: const Color(0xFF047857),
-            bg: const Color(0xFFECFDF5),
-            onTap: () => widget.onNavigate?.call('bulletins'),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _QuickAction(
+              icon: Icons.workspace_premium_outlined,
+              title: 'Générer les bulletins',
+              subtitle: 'Bulletins par évaluation',
+              color: const Color(0xFF047857),
+              bg: const Color(0xFFECFDF5),
+              onTap: () => widget.onNavigate?.call('bulletins'),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

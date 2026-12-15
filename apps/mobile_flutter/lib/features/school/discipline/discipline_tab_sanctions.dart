@@ -690,16 +690,25 @@ class _StudentsGrid extends StatelessWidget {
         for (int i = 0; i < tiles.length; i += 2) {
           final bool hasSecond = i + 1 < tiles.length;
           rows.add(
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Expanded(child: tiles[i]),
-                const SizedBox(width: 6),
-                if (hasSecond)
-                  Expanded(child: tiles[i + 1])
-                else
-                  const Expanded(child: SizedBox.shrink()),
-              ],
+            // ⭐ FIX « écran blanc à l'infini » (release) : Row.stretch sous
+            //    une hauteur NON BORNÉE (ListView → Column) force chaque
+            //    tuile à height = ∞ — les asserts BoxConstraints sont
+            //    strippés en release → contenu visible au sommet puis page
+            //    blanche infinie dès que les élèves arrivent. IntrinsicHeight
+            //    borne la ligne à la hauteur de la tuile la plus haute
+            //    (hauteurs égales préservées, layout fini).
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Expanded(child: tiles[i]),
+                  const SizedBox(width: 6),
+                  if (hasSecond)
+                    Expanded(child: tiles[i + 1])
+                  else
+                    const Expanded(child: SizedBox.shrink()),
+                ],
+              ),
             ),
           );
           rows.add(const SizedBox(height: 6));

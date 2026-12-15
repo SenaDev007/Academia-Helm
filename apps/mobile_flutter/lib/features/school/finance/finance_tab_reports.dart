@@ -3037,16 +3037,22 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
         for (int i = 0; i < cards.length; i += 2)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Expanded(child: cards[i]),
-                const SizedBox(width: 10),
-                if (i + 1 < cards.length)
-                  Expanded(child: cards[i + 1])
-                else
-                  const Expanded(child: SizedBox()),
-              ],
+            // ⭐ IntrinsicHeight : Row.stretch sous hauteur non bornée
+            //    (SingleChildScrollView de l'onglet) force les cartes KPI à
+            //    height = ∞ en release → page blanche. Ligne bornée à la
+            //    carte la plus haute (hauteurs égales préservées).
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Expanded(child: cards[i]),
+                  const SizedBox(width: 10),
+                  if (i + 1 < cards.length)
+                    Expanded(child: cards[i + 1])
+                  else
+                    const Expanded(child: SizedBox()),
+                ],
+              ),
             ),
           ),
       ],

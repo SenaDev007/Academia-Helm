@@ -941,7 +941,13 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
             // ── Lignes jours ──
             for (final ({int id, String key, String label}) day
                 in kCahierDays)
-              Row(
+              // ⭐ FIX : Row.stretch sous hauteur non bornée (ListView →
+              //    HelmCard → scroll horizontal → Column) force chaque cellule
+              //    du tableau à height = ∞ en release (asserts strippés) →
+              //    page blanche infinie sous le cahier. IntrinsicHeight borne
+              //    chaque ligne à la cellule la plus haute.
+              IntrinsicHeight(
+                child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   Container(
@@ -1015,6 +1021,7 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
                       }),
                     ),
                 ],
+                ),
               ),
           ],
         ),

@@ -535,41 +535,46 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: HelmPalette.borderLight)),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          SizedBox(
-            width: _isMaternelle ? 120 : 96,
-            child: Padding(
-              padding: const EdgeInsets.all(5),
-              child: Text(
-                showDomain ? domain : '',
-                style: const TextStyle(
-                    fontSize: 8,
-                    fontWeight: FontWeight.w900,
-                    color: Color(0xFF3730A3)),
-              ),
-            ),
-          ),
-          SizedBox(
-            width: _isMaternelle ? 90 : 80,
-            child: Padding(
-              padding: const EdgeInsets.all(5),
-              child: Text(
-                sub,
-                style: const TextStyle(
-                    fontSize: 7.5,
-                    fontWeight: FontWeight.w700,
-                    color: HelmPalette.graphite700),
-              ),
-            ),
-          ),
-          for (int wi = 0; wi < _weeks.length; wi++)
+      // ⭐ IntrinsicHeight obligatoire : Row.stretch sous hauteur non bornée
+      //    (scroll de la planification) force les cellules à height = ∞ en
+      //    release → page blanche. Borne la ligne à la cellule la plus haute.
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
             SizedBox(
-              width: 104,
-              child: _cell(domain, sub, wi + 1),
+              width: _isMaternelle ? 120 : 96,
+              child: Padding(
+                padding: const EdgeInsets.all(5),
+                child: Text(
+                  showDomain ? domain : '',
+                  style: const TextStyle(
+                      fontSize: 8,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF3730A3)),
+                ),
+              ),
             ),
-        ],
+            SizedBox(
+              width: _isMaternelle ? 90 : 80,
+              child: Padding(
+                padding: const EdgeInsets.all(5),
+                child: Text(
+                  sub,
+                  style: const TextStyle(
+                      fontSize: 7.5,
+                      fontWeight: FontWeight.w700,
+                      color: HelmPalette.graphite700),
+                ),
+              ),
+            ),
+            for (int wi = 0; wi < _weeks.length; wi++)
+              SizedBox(
+                width: 104,
+                child: _cell(domain, sub, wi + 1),
+              ),
+          ],
+        ),
       ),
     );
   }

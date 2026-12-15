@@ -27,8 +27,10 @@ const String kQueuedWriteMessage =
 ///    offline-business.service.ts web, V17/V18) :
 ///      – HORS LIGNE : court-circuit INSTANTANÉ (aucune attente de timeout) —
 ///        GET servi du cache local (response_cache, y compris PÉRIMÉ — le web
-///        sert la copie périmée « mieux que rien ») ; écriture mise en file
-///        OUTBOX + copie locale _isDirty (write-through) → visible
+///        sert la copie périmée « mieux que rien ») puis, à défaut de copie
+///        URL, du CASCADE des stores d'entités (data_cache posé par le
+///        bootstrap/pull — miroir readLocalData web étapes 1+2+3) ; écriture
+///        mise en file OUTBOX + copie locale _isDirty (write-through) → visible
 ///        immédiatement dans les listes, replay exact à la reconnexion ;
 ///      – EN LIGNE : chaque réponse GET est mise en cache (staleTime 5 min,
 ///        miroir QueryClient web) ; les écritures locales en attente (_isDirty)
@@ -163,11 +165,29 @@ class ApiClient {
               statusCode: (cached['status'] as int?) ?? 200,
             ));
           }
+          // ⭐ CASCADE STORES ENTITÉS (fix 2026-12-15 « les données ne
+          //    chargent pas hors ligne ») : aucune copie response_cache pour
+          //    cette URL (jamais visitée en ligne sous CETTE forme de query)
+          //    → servir les enregistrements bruts du data_cache posés par le
+          //    bootstrap / le pull — miroir readLocalData web étape 3, déjà
+          //    présent dans _onError mais ABSENT ici : hors ligne, une URL
+          //    inconnue du cache URL tombait en erreur SÈCHE avant même la
+          //    cascade. Le merge des écritures locales s'applique aussi.
+          final List<Map<String, dynamic>>? cascade =
+              await _entityCascade(options.uri);
+          if (cascade != null && cascade.isNotEmpty) {
+            final dynamic merged = await _mergePendingForUrl(options.uri, cascade);
+            return handler.resolve(Response<dynamic>(
+              requestOptions: options,
+              data: merged,
+              statusCode: 200,
+            ));
+          }
         } catch (_) {
           // Le cache ne doit JAMAIS bloquer le flux offline.
         }
-        // Aucune copie locale → erreur réseau IMMÉDIATE (cascade stores
-        // entités tentée dans _onError — jamais d'attente réseau).
+        // Aucune copie locale → erreur réseau IMMÉDIATE (jamais d'attente
+        // réseau).
         return handler.reject(DioException(
           requestOptions: options,
           type: DioExceptionType.connectionError,
@@ -197,8 +217,12 @@ class ApiClient {
     //    ⭐ extra['noCache'] = true → contournement PER-REQUÊTE (polling de
     //       statut de paiement FedaPay : une réponse « pending » mise en
     //       cache serait resservie pendant 5 min et bloquerait le suivi).
+    //    ⭐ extra['ahRevalidate'] = true → requête de RÉVALIDATION en
+    //       arrière-plan (voir _revalidateInBackground) : elle doit TOUJOURS
+    //       aller au réseau, jamais être resservie du cache.
     if (!ApiClient.bypassCache &&
         options.extra['noCache'] != true &&
+        options.extra['ahRevalidate'] != true &&
         method == 'GET' &&
         !_isAuthPath(options.path) &&
         options.responseType == ResponseType.json) {
@@ -208,6 +232,22 @@ class ApiClient {
         if (cached != null) {
           final dynamic merged =
               await _mergePendingForUrl(options.uri, cached['body']);
+          // ⭐ STALE-WHILE-REVALIDATE pendant l'INDÉTERMINATION réseau (fix
+          //    2026-12-15 « les données ne chargent pas hors ligne ») : au
+          //    démarrage à froid ou sur un wifi sans internet réel, le statut
+          //    reste « checking » pendant que le ping décide (jusqu'à ~8 s).
+          //    Avant, une copie PÉRIMÉE laissait la requête partir sur le
+          //    réseau → jusqu'à 30 s de squelette PAR écran, l'utilisateur
+          //    voyait « rien ne charge ». Désormais la copie locale s'affiche
+          //    INSTANTANÉMENT et une révalidation silencieuse rafraîchit le
+          //    cache pour l'écran suivant (miroir SW stale-while-revalidate
+          //    web v5.0.0). Statut ONLINE inchangé : le réseau prime pour la
+          //    fraîcheur (la cascade de _onError sert le cache en cas de
+          //    panne réelle).
+          if (cached['stale'] == true &&
+              NetworkService.lastKnownStatus == NetworkStatus.checking) {
+            _revalidateInBackground(options);
+          }
           return handler.resolve(Response<dynamic>(
             requestOptions: options,
             data: merged,
@@ -220,6 +260,38 @@ class ApiClient {
     }
 
     handler.next(options);
+  }
+
+  /// ⭐ RÉVALIDATION SILENCIEUSE (stale-while-revalidate) : rejoue la requête
+  ///    en arrière-plan pour rafraîchir response_cache pendant que l'écran
+  ///    affiche déjà sa copie locale. Ne JAMAIS faire échouer l'appelant :
+  ///    tout est best-effort, l'échec réseau est ignoré (le cache reste
+  ///    servi). Le garde `ahRevalidate` dans _onRequest garantit que la
+  ///    requête de révalidation part au réseau et ne re-boucle pas sur le
+  ///    cache.
+  void _revalidateInBackground(RequestOptions original) {
+    final RequestOptions opts = RequestOptions(
+      path: original.path,
+      method: original.method,
+      baseUrl: original.baseUrl,
+      queryParameters: Map<String, dynamic>.from(original.queryParameters),
+      data: original.data,
+      headers: Map<String, dynamic>.from(original.headers),
+      extra: <String, dynamic>{
+        ...original.extra,
+        'ahRevalidate': true,
+      },
+      responseType: original.responseType,
+      validateStatus: original.validateStatus,
+    );
+    Future<void>.microtask(() async {
+      try {
+        // Passe par les intercepteurs : _onResponse mettra le cache à jour.
+        await _dio.fetch<dynamic>(opts);
+      } catch (_) {
+        // Réseau toujours absent → la copie locale reste la vérité d'affichage.
+      }
+    });
   }
 
   /// La requête précise-t-elle déjà cet identifiant en query ou en body ?
@@ -293,7 +365,11 @@ class ApiClient {
 
   bool _isAuthPath(String path) =>
       path.contains('/auth/') ||
-      path.contains('/sync') ||
+      // ⭐ précis : uniquement les endpoints DE SYNC (/sync/pull, /sync/push…)
+      //    — `contains('/sync')` capturait aussi des routes métier contenant
+      //    « sync » (ex. /settings/whatsapp/sync-templates) qui n'étaient
+      //    JAMAIS mises en cache → indisponibles hors ligne.
+      path.startsWith('/sync') ||
       path.contains('/health');
 
   // ─────────────────────────────────────────────────────────────────────────

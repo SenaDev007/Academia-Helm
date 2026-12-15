@@ -10,6 +10,16 @@ import '../../core/theme/helm_palette.dart';
 ///    informations de contact clés du footer du site public, rédigées comme
 ///    une page « grand éditeur » (ghostwriting pro, aucune info inventée).
 ///
+/// ⭐ 2026-12-15 — RETOURS PROMOTEUR (À propos épuré) :
+///   • le logo est posé DIRECTEMENT sur le fond blanc de la feuille —
+///     plus AUCUN conteneur (ni navy, ni blanc, ni bordure, ni ombre) ;
+///   • plus de nom « YEHI OR Tech » sous le logo (il est déjà lisible
+///     DANS le logo) et plus de slogan/badge redondants ;
+///   • la version s'affiche SANS le numéro de build (« Academia Helm
+///     1.0.89 », pas « (build 97) ») ;
+///   • les sections « Notre mission » et « Nos engagements » sont
+///     supprimées — reste : éditeur, contacts, copyright.
+///
 /// Sources des informations (site public, réelles) :
 ///   • Éditeur / adresse   : Parakou, Bénin — Afrique de l'Ouest
 ///   • Email               : academiahelm@gmail.com  (footer + contact landing)
@@ -44,7 +54,6 @@ class _AboutSheet extends StatefulWidget {
 
 class _AboutSheetState extends State<_AboutSheet> {
   String _version = '';
-  String _build = '';
 
   @override
   void initState() {
@@ -57,8 +66,9 @@ class _AboutSheetState extends State<_AboutSheet> {
       final PackageInfo info = await PackageInfo.fromPlatform();
       if (!mounted) return;
       setState(() {
+        // ⭐ Version SANS numéro de build (retour promoteur 2026-12-15 :
+        //    « je ne voudrais pas que tu mettes le nombre de builds »).
         _version = info.version;
-        _build = info.buildNumber;
       });
     } catch (_) {
       // Version indisponible (cas extrême) : la feuille reste utile sans elle.
@@ -132,53 +142,6 @@ class _AboutSheetState extends State<_AboutSheet> {
                   'fiables au service des institutions africaines. Elle édite '
                   'et maintient Academia Helm, la plateforme de pilotage '
                   'éducatif nouvelle génération.',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    height: 1.55,
-                    color: HelmPalette.graphite700,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                const Text(
-                  'Notre mission',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: HelmPalette.navy900,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Notre conviction : une école bien informée est une école '
-                  'bien gouvernée. Academia Helm réunit dans un espace unique '
-                  'la finance, la scolarité, les examens, les ressources '
-                  'humaines et la communication, afin que chaque décision '
-                  'repose sur des données justes, fraîches et sûres — du '
-                  'tableau de bord du directeur au bulletin du parent.',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    height: 1.55,
-                    color: HelmPalette.graphite700,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                const Text(
-                  'Nos engagements',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: HelmPalette.navy900,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'La confidentialité et la sécurité de vos données '
-                  'd\u2019abord : architecture multi-établissements stricte et '
-                  'conformité RGPD. La simplicité ensuite : une interface '
-                  'pensée pour tous les métiers de l\u2019école, du secrétariat '
-                  'à la comptabilité. Enfin, la proximité : une amélioration '
-                  'continue nourrie par le quotidien des établissements '
-                  'd\u2019Afrique de l\u2019Ouest.',
                   style: TextStyle(
                     fontSize: 12.5,
                     height: 1.55,
@@ -260,103 +223,28 @@ class _AboutSheetState extends State<_AboutSheet> {
     );
   }
 
-  // ── En-tête : logo officiel sur carte blanche, fond navy de marque ────────
+  // ── En-tête : le logo DIRECTEMENT sur le fond blanc de la feuille ────────
+  // ⭐ 2026-12-15 (retour promoteur) : plus AUCUN conteneur — ni fond navy,
+  //    ni carte blanche, ni bordure, ni ombre. Le logo officiel (qui porte
+  //    déjà le nom et le slogan YEHI OR Tech) est posé nu, centré, sur le
+  //    blanc : « tu supprimes le fond, le conteneur navy, le conteneur
+  //    blanc que tu as fait pour que le logo puisse rester directement sur
+  //    la page ». Pas de texte sous le logo non plus.
   Widget _buildHeader() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[
-            Color(0xFF071D4B), // navy profond (même famille que le site)
-            HelmPalette.navySite,
-            Color(0xFF123B86),
-          ],
-        ),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        children: <Widget>[
-          Container(
-            width: 148,
-            height: 148,
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: HelmPalette.goldSite.withValues(alpha: 0.85),
-                width: 2,
-              ),
-              boxShadow: <BoxShadow>[
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.25),
-                  blurRadius: 18,
-                  offset: const Offset(0, 6),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: Image.asset(
-                'assets/brand/logo_yehi_or_tech.png',
-                fit: BoxFit.contain,
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          const Text(
-            'YEHI OR Tech',
-            style: TextStyle(
-              fontSize: 19,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
-              letterSpacing: 0.4,
-            ),
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            'Des idées lumineuses, des solutions encore plus brillantes !',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 11,
-              fontStyle: FontStyle.italic,
-              height: 1.4,
-              color: Color(0xFFF7C359), // goldSiteHover — lisible sur navy
-            ),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: HelmPalette.goldSite.withValues(alpha: 0.6),
-              ),
-            ),
-            child: const Text(
-              'Éditeur officiel d\u2019Academia Helm',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
-              ),
-            ),
-          ),
-        ],
+    return const Center(
+      child: Image.asset(
+        'assets/brand/logo_yehi_or_tech.png',
+        width: 170,
+        fit: BoxFit.contain,
       ),
     );
   }
 
-  // ── Carte version de l'application ────────────────────────────────────────
+  // ── Carte version de l'application — SANS numéro de build ────────────────
   Widget _buildVersionCard() {
     String label = 'Application Academia Helm';
     if (_version.isNotEmpty) {
       label = 'Academia Helm $_version';
-      if (_build.isNotEmpty) label += ' (build $_build)';
     }
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),

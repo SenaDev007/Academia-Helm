@@ -51,6 +51,10 @@ class _ExamsEducmasterImportTabState
     extends ConsumerState<ExamsEducmasterImportTab> {
   _EduNotesRepository? _repo;
 
+  /// ⭐ FIX 2026-12-15 — loaders ÉPROUVÉS du module (niveaux/classes/
+  ///    trimestres, pagination parallèle, erreurs non avalées) — voir _load.
+  ExamsRepository? _examsRepo;
+
   bool _loading = true;
   String? _error;
   String _yearId = '';
@@ -126,27 +130,41 @@ class _ExamsEducmasterImportTabState
         return;
       }
       _yearId = year;
-      final _EduNotesRepository repo = _ensureRepo();
-      // ⭐ FIX (EXAMS-A) — squelette borné : timeout global sur les 3 requêtes
-      //    (sinon un appel qui traîne laissait le ShimmerBox à l'infini).
+      // ⭐ FIX « onglet EducMaster gris / sans données » (retour promoteur
+      //    2026-12-15) — l'ANCIEN chargement passait par un dépôt LOCAL
+      //    (_EduNotesRepository) dont _getRaw AVALAIT toutes les erreurs
+      //    (return null) avec une pagination SÉQUENTIELLE jusqu'à 25 pages :
+      //    la moindre 403/404/ralentissement réseau laissait l'onglet GRIS
+      //    sans aucune donnée ni message. Désormais les MÊMES loaders éprouvés
+      //    que les autres onglets du module (ExamsRepository — pagination
+      //    parallèle, timeouts bornés) alimentent niveaux / classes /
+      //    trimestres ; l'erreur réseau sort et s'affiche (panneau + bouton
+      //    réessayer) au lieu d'un écran vide.
+      final ExamsRepository repo =
+          _examsRepo ??= ExamsRepository(ref.read(apiClientProvider).dio);
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
         repo.schoolLevels(),
-        repo.classesAll(year),
+        repo.classes(year),
         repo.periods(year),
-      ]).timeout(const Duration(seconds: 45));
+      ]).timeout(const Duration(seconds: 60));
       if (!mounted) return;
-      final List<_EduLevelOption> levels =
-          (res[0] as List<_EduLevelOption>?) ?? const <_EduLevelOption>[];
+      final List<Map<String, dynamic>> levelRows =
+          (res[0] as List<Map<String, dynamic>?) ?? const <Map<String, dynamic>>[];
       final List<Map<String, dynamic>> classes =
           (res[1] as List<Map<String, dynamic>>?) ?? const <Map<String, dynamic>>[];
       final List<ExamPeriod> periods =
           (res[2] as List<ExamPeriod>?) ?? const <ExamPeriod>[];
+      final List<_EduLevelOption> levels = levelRows
+          .map(_EduLevelOption.fromJson)
+          .whereType<_EduLevelOption>()
+          .toList();
       // ⭐ Niveau imposé par la portée du module (ÉTAPE 1) + classes
       //    isolées niveau + piste (miroir filterClassesForLevel web).
       final ExamScope? scope = examScopeOf(ref);
       final List<Map<String, dynamic>> levelClasses = scope != null && scope.levelId.isNotEmpty
           ? filterClassesForLevel(classes, scope.levelId, scope.language)
           : classes;
+      sortClassesPedagogically(levelClasses, isEN: scope?.isEN ?? false);
       setState(() {
         _levels = levels;
         _classes = levelClasses;
@@ -190,13 +208,39 @@ class _ExamsEducmasterImportTabState
   List<Map<String, dynamic>> get _filteredClasses {
     if (_selectedLevel.isEmpty) return _classes;
     final String target = _selectedLevel.toUpperCase();
-    return _classes.where((Map<String, dynamic> c) {
+    // Id du niveau sélectionné (source /school-levels) — les classes peuvent
+    // porter schoolLevelId (plat), schoolLevel.id (imbriqué) ou uniquement
+    // schoolLevel.code : on matche TOUTES les formes (miroir web
+    // filterClassesForLevel qui accepte les deux premières).
+    String? selectedLevelId;
+    for (final _EduLevelOption l in _levels) {
+      if (l.code.toUpperCase() == target) {
+        selectedLevelId = l.id;
+        break;
+      }
+    }
+    final List<Map<String, dynamic>> strict = _classes.where((Map<String, dynamic> c) {
       final dynamic lvl = c['schoolLevel'];
-      final String code = lvl is Map
-          ? '${(lvl as Map<String, dynamic>)['code'] ?? ''}'
-          : '';
-      return code.toUpperCase() == target;
+      final String code = (lvl is Map
+              ? '${(lvl as Map)['code'] ?? ''}'
+              : '${c['schoolLevelCode'] ?? ''}')
+          .toUpperCase();
+      final String lvlId = (lvl is Map
+              ? '${(lvl as Map)['id'] ?? ''}'
+              : '${c['schoolLevelId'] ?? ''}');
+      if (code == target) return true;
+      return selectedLevelId != null &&
+          selectedLevelId.isNotEmpty &&
+          lvlId == selectedLevelId;
     }).toList();
+    if (strict.isNotEmpty) return strict;
+    // ⭐ FIX « onglet gris / aucune classe » (retour promoteur 2026-12-15) :
+    //    _classes vient DÉJÀ de filterClassesForLevel (niveau + piste du
+    //    module). Si la forme du payload schoolLevel ne matche aucune des
+    //    formes attendues (code/id), on AFFICHE QUAND MÊME les classes du
+    //    module au lieu d'un espace vide — l'école voit ses données comme
+    //    sur le web.
+    return _classes;
   }
 
   void _toast(String message, {bool ok = true}) {

@@ -599,6 +599,9 @@ class _PdfViewerDialogState extends State<_PdfViewerDialog> {
   List<Uint8List> _pages = <Uint8List>[];
   String? _error;
   int _renderToken = 0;
+  // ⭐ FIX « rendu flou, couleurs pâles » (retour promoteur 2026-12-15) :
+  //    contrôleur de transformation du zoom pincement.
+  final TransformationController _zoomCtrl = TransformationController();
 
   @override
   void initState() {
@@ -606,13 +609,37 @@ class _PdfViewerDialogState extends State<_PdfViewerDialog> {
     _render();
   }
 
+  @override
+  void dispose() {
+    _zoomCtrl.dispose();
+    super.dispose();
+  }
+
+  /// ⭐ FIX 2026-12-15 (retour promoteur : « le rendu est flou, ce n'est pas
+  ///    net comme sur l'ordinateur, les couleurs sont pâles ») — l'ANCIEN
+  ///    raster à 96 dpi était étiré ×3 par les écrans modernes (devicePixel-
+  ///    Ratio) → texte baveux et couleurs diluées par l'interpolation. Le
+  ///    rendu suit désormais la DENSITÉ RÉELLE de l'écran (96 dpi × DPR ×
+  ///    1,35, borné 160-260) : la page rendue est TOUJOURS plus grande que
+  ///    la zone affichée → rendu natif net, couleurs identiques au web.
+  double get _renderDpi {
+    double dpr = 3.0;
+    try {
+      dpr = MediaQuery.of(context).devicePixelRatio;
+    } catch (_) {
+      // contexte pas encore monté — repli écran haute densité
+    }
+    return (96.0 * dpr * 1.35).clamp(160.0, 260.0);
+  }
+
   Future<void> _render() async {
     final int token = ++_renderToken;
     try {
       final List<Uint8List> pages = <Uint8List>[];
-      // 96 dpi ≈ qualité écran (le PDF est vectoriel : texte net, dégradés OK).
+      // ⭐ Haute densité (voir _renderDpi) — le PDF est vectoriel : texte net,
+      //    aplats fidèles, dégradés OK.
       await for (final PdfRaster page
-          in Printing.raster(widget.bytes, dpi: 96.0)) {
+          in Printing.raster(widget.bytes, dpi: _renderDpi)) {
         if (!mounted || token != _renderToken) return;
         final Uint8List png = await page.toPng();
         pages.add(png);
@@ -738,29 +765,57 @@ class _PdfViewerDialogState extends State<_PdfViewerDialog> {
                           ],
                         ),
                       )
-                    : ListView.builder(
-                        padding: const EdgeInsets.all(12),
-                        itemCount: _pages.length,
-                        itemBuilder: (BuildContext _, int i) => Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(6),
-                              boxShadow: const <BoxShadow>[
-                                BoxShadow(
-                                  color: Color(0x1A0F172A),
-                                  blurRadius: 8,
-                                  offset: Offset(0, 2),
+                    : InteractiveViewer(
+                        // ⭐ FIX 2026-12-15 — ZOOM ÉCRAN dans les documents :
+                        //    pincement pour agrandir une zone du bulletin
+                        //    (demande promoteur « le zoom d'écran doit
+                        //    fonctionner à tous les niveaux »), double-tap
+                        //    pour revenir à la taille normale.
+                        transformationController: _zoomCtrl,
+                        minScale: 1.0,
+                        maxScale: 5.0,
+                        panEnabled: true,
+                        scaleEnabled: true,
+                        child: GestureDetector(
+                          onDoubleTapDown: (TapDragDownDetails d) {
+                            final Matrix4 m = _zoomCtrl.value.clone();
+                            if (m.getMaxScaleOnAxis() > 1.05) {
+                              _zoomCtrl.value = Matrix4.identity();
+                            } else {
+                              m.translate(
+                                -d.localPosition.dx * 1.6,
+                                -d.localPosition.dy * 1.6,
+                              );
+                              m.scale(1.6);
+                              _zoomCtrl.value = m;
+                            }
+                          },
+                          child: ListView.builder(
+                            padding: const EdgeInsets.all(12),
+                            itemCount: _pages.length,
+                            itemBuilder: (BuildContext _, int i) => Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(6),
+                                  boxShadow: const <BoxShadow>[
+                                    BoxShadow(
+                                      color: Color(0x1A0F172A),
+                                      blurRadius: 8,
+                                      offset: Offset(0, 2),
+                                    ),
+                                  ],
                                 ),
-                              ],
-                            ),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(6),
-                              child: Image.memory(
-                                _pages[i],
-                                fit: BoxFit.fitWidth,
-                                gaplessPlayback: true,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: Image.memory(
+                                    _pages[i],
+                                    fit: BoxFit.fitWidth,
+                                    filterQuality: FilterQuality.high,
+                                    gaplessPlayback: true,
+                                  ),
+                                ),
                               ),
                             ),
                           ),

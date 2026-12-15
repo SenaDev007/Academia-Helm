@@ -695,12 +695,15 @@ export class BulletinsController {
     //    persistées par le workflow (générer → signer → activer). Si aucune
     //    fiche n'existe encore, erreur explicite invitant à générer d'abord.
     if (!Array.isArray(body?.subjects) && body?.studentId && body?.periodId) {
-      const hydrated = await this.hydrateWhatsAppBodyFromReportCard(
+      const hydrated = await this.hydrateBulletinBody(
         resolvedTenantId, academicYearId, body,
       );
       if (!hydrated) {
         throw new ForbiddenException(
-          "Aucun bulletin généré pour cet élève et cette période — lancez d'abord « Générer les bulletins » (module Examens → Bulletins), puis réessayez.",
+          "Aucun bulletin disponible pour cet élève et cette période — vérifiez "
+          + "que les notes de l'évaluation sont VALIDÉES (module Examens → "
+          + "Validation), ou lancez d'abord « Générer les bulletins » "
+          + "(module Examens → Bulletins), puis réessayez.",
         );
       }
     }
@@ -777,12 +780,15 @@ export class BulletinsController {
     //    persistées par le workflow (générer → signer → envoyer). Si aucune
     //    fiche n'existe encore, erreur explicite invitant à générer d'abord.
     if (!Array.isArray(body?.subjects) && body?.studentId && body?.periodId) {
-      const hydrated = await this.hydrateWhatsAppBodyFromReportCard(
+      const hydrated = await this.hydrateBulletinBody(
         resolvedTenantId, academicYearId, body,
       );
       if (!hydrated) {
         throw new ForbiddenException(
-          "Aucun bulletin généré pour cet élève et cette période — lancez d'abord « Générer les bulletins » (module Examens → Bulletins), puis réessayez l'envoi WhatsApp.",
+          "Aucun bulletin disponible pour cet élève et cette période — vérifiez "
+          + "que les notes de l'évaluation sont VALIDÉES (module Examens → "
+          + "Validation), ou lancez d'abord « Générer les bulletins » "
+          + "(module Examens → Bulletins), puis réessayez l'envoi WhatsApp.",
         );
       }
     }
@@ -1200,6 +1206,25 @@ export class BulletinsController {
     user: any,
     body: any,
   ) {
+    // ⭐ FIX 2026-12-15 (retour promoteur : « l'envoi groupé API ne fonctionne
+    //    pas ») — l'envoi unitaire ET l'envoi groupé (LOT 225) partent d'un
+    //    corps SANS subjects : il doit être HYDRATÉ comme generate-pdf /
+    //    whatsapp-link (fiche ReportCard, repli notes VALIDÉES) — sinon le
+    //    PDF rendu était VIDE (aucune matière) et le parent recevait un
+    //    document sans notes.
+    if (!Array.isArray(body?.subjects) && body?.studentId && body?.periodId) {
+      const hydrated = await this.hydrateBulletinBody(
+        resolvedTenantId, academicYearId, body,
+      );
+      if (!hydrated) {
+        return {
+          success: false,
+          error: "Aucun bulletin disponible pour cet élève et cette période — "
+            + "notes non validées ou bulletin jamais généré.",
+        };
+      }
+    }
+
     const { pdfData, filename, studentId, schoolLevelId } =
       await this.buildBulletinPdfPayload(resolvedTenantId, academicYearId, body);
 
@@ -1404,8 +1429,23 @@ export class BulletinsController {
    *    { studentId, periodId, scopeLang? } : cette méthode reconstruit
    *    subjects / moyenne / rang / classe / période depuis la ReportCard +
    *    ReportCardItems persistées par le workflow bulletins (générer →
-   *    signer → envoyer). Retourne false si aucune fiche n'existe encore —
-   *    l'appelant jette alors une erreur explicite.
+   *    signer → envoyer).
+   *
+   *    ⭐ FIX 2026-12-15 (retour promoteur : « le bouton Aperçu / Enregistrer
+   *    PDF / WhatsApp / Toute la classe ne fonctionne pas » — sous-onglet
+   *    Bulletin d'évaluation, mobile) — CONTRAT DU GABARIT PDF respecté :
+   *    - subjects = { name, score, qualitativeCode, isAbsent, appreciation,
+   *      cm, cp, coefficient } — l'ANCIEN mapping émettait
+   *      `average`/`weightedAverage`, clés que bulletin-pdf.service ne lit
+   *      JAMAIS (il lit `score`/`cm`/`cp`) → bulletin rendu VIDE ;
+   *    - stats complètes : classAverage / highestAverage / lowestAverage /
+   *      totalStudents calculées sur les fiches de la CLASSE (même période),
+   *      plus classSize ;
+   *    - evaluationTypeId / evaluationTypeName / evaluationTypeCode propagés
+   *      depuis la ReportCard (le libellé du PDF ne restera plus brut).
+   *    Retourne false si aucune fiche n'existe — l'appelant tente alors le
+   *    repli « depuis les notes VALIDÉES » (hydrateWhatsAppBodyFromValidated
+   *    Grades) puis jette une erreur explicite si les deux échouent.
    */
   private async hydrateWhatsAppBodyFromReportCard(
     resolvedTenantId: string | undefined,
@@ -1428,7 +1468,7 @@ export class BulletinsController {
       .catch(() => null);
     if (!card) return false;
 
-    const [student, enrollment, quarter, academicYear] = await Promise.all([
+    const [student, enrollment, quarter, academicYear, classmates] = await Promise.all([
       this.prisma.student
         .findUnique({
           where: { id: body.studentId },
@@ -1450,41 +1490,73 @@ export class BulletinsController {
       this.prisma.academicYear
         .findFirst({ where: { id: academicYearId }, select: { label: true, name: true } })
         .catch(() => null),
+      // ⭐ FIX 2026-12-15 — stats de la CLASSE : fiches de la même période +
+      //    même niveau (miroir du compteur web « sur N »).
+      this.prisma.reportCard
+        .findMany({
+          where: {
+            tenantId: resolvedTenantId,
+            academicYearId,
+            quarterId: body.periodId,
+            schoolLevelId: (card as any).schoolLevelId,
+          },
+          select: { studentId: true, overallAverage: true },
+        })
+        .catch(() => [] as Array<{ studentId: string; overallAverage: number }>),
     ]);
 
     const items: any[] = Array.isArray((card as any).items) ? (card as any).items : [];
     const subjects = items
-      .map((it: any) => ({
-        name: it.subject?.name ?? 'Matière',
-        coefficient: Number(it.coefficient ?? 1),
-        average: Number(it.average ?? 0),
-        weightedAverage: Number(it.average ?? 0) * Number(it.coefficient ?? 1),
-        rank: it.rank ?? null,
-        appreciation: it.comments ?? '',
-      }))
+      .map((it: any) => {
+        // comments peut contenir le JSON {cm, cp, comment} persisté par la
+        // saisie CM/CP du primaire — on le déplie comme grades.service.
+        let cm: number | null = null;
+        let cp: number | null = null;
+        let appreciation: string = it.comments ?? '';
+        if (appreciation && appreciation.startsWith('{') && appreciation.includes('"cm"')) {
+          try {
+            const parsed = JSON.parse(appreciation);
+            cm = parsed.cm ?? null;
+            cp = parsed.cp ?? null;
+            appreciation = parsed.comment ?? '';
+          } catch {
+            // texte libre — conservé tel quel
+          }
+        }
+        return {
+          name: it.subject?.name ?? 'Matière',
+          // ⭐ CONTRAT PDF : `score` (et non `average`) — bulletin-pdf.service
+          //    lit s.score / s.cm / s.cp / s.qualitativeCode / s.isAbsent.
+          score: it.average == null ? null : Number(it.average),
+          qualitativeCode: null,
+          isAbsent: false,
+          appreciation: appreciation || '',
+          cm: cm == null ? null : Number(cm),
+          cp: cp == null ? null : Number(cp),
+          coefficient: Number(it.coefficient ?? 1),
+          rank: it.rank ?? null,
+        };
+      })
       .sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)));
     const totalCoefficient = subjects.reduce(
       (s: number, x: any) => s + (Number(x.coefficient) || 0), 0,
     );
     const totalWeighted = subjects.reduce(
-      (s: number, x: any) => s + (Number(x.weightedAverage) || 0), 0,
+      (s: number, x: any) => s + (Number(x.score) || 0) * (Number(x.coefficient) || 0), 0,
     );
 
-    // Taille de classe : fiches de la même période + même niveau (approx.
-    // fidèle au compteur web « sur N » du message).
-    let classSize: number | null = null;
-    try {
-      classSize = await this.prisma.reportCard.count({
-        where: {
-          tenantId: resolvedTenantId,
-          academicYearId,
-          quarterId: body.periodId,
-          schoolLevelId: (card as any).schoolLevelId,
-        },
-      });
-    } catch {
-      classSize = null;
-    }
+    // ⭐ FIX 2026-12-15 — stats complètes de la classe (moyenne de classe,
+    //    plus forte / plus faible, effectif) — champs lus par le gabarit PDF.
+    const averages: number[] = (classmates as any[])
+      .map((c: any) => Number(c?.overallAverage))
+      .filter((v: number) => Number.isFinite(v));
+    const classAverage =
+      averages.length > 0
+        ? averages.reduce((s: number, v: number) => s + v, 0) / averages.length
+        : null;
+    const highestAverage = averages.length > 0 ? Math.max(...averages) : null;
+    const lowestAverage = averages.length > 0 ? Math.min(...averages) : null;
+    const classSize = averages.length || null;
 
     const levelCode = String(enrollment?.schoolLevel?.code ?? '').toUpperCase();
     const isMaternelle = levelCode.includes('MAT');
@@ -1493,6 +1565,9 @@ export class BulletinsController {
     body.subjects = subjects;
     body.generalAverage = card.overallAverage;
     body.classRank = (card as any).rank ?? null;
+    body.classAverage = body.classAverage ?? classAverage;
+    body.highestAverage = body.highestAverage ?? highestAverage;
+    body.lowestAverage = body.lowestAverage ?? lowestAverage;
     body.classSize = classSize;
     body.totalStudents = classSize;
     body.totalCoefficient = totalCoefficient;
@@ -1500,6 +1575,17 @@ export class BulletinsController {
     body.isMaternelle = isMaternelle;
     body.isSecondaryLevel = isSecondaryLevel;
     body.isSecondary = isSecondaryLevel && body.scopeLang !== 'EN';
+    // ⭐ FIX 2026-12-15 — libellé du type d'évaluation propagé (le PDF n'a
+    //    plus un titre vide / code brut quand il vient du mode hydraté).
+    if (!(body.evaluationTypeName) && (card as any).evaluationTypeName) {
+      body.evaluationTypeName = (card as any).evaluationTypeName;
+    }
+    if (!(body.evaluationTypeId) && (card as any).evaluationTypeId) {
+      body.evaluationTypeId = (card as any).evaluationTypeId;
+    }
+    if (!(body.evaluationTypeCode) && (card as any).evaluationTypeCode) {
+      body.evaluationTypeCode = (card as any).evaluationTypeCode;
+    }
     body.studentName =
       body.studentName ||
       [student?.firstName, student?.lastName].filter(Boolean).join(' ') ||
@@ -1512,6 +1598,431 @@ export class BulletinsController {
     body.academicYearName =
       body.academicYearName || academicYear?.label || academicYear?.name || '';
     return true;
+  }
+
+  /**
+   * ⭐ NEW 2026-12-15 — hydrateWhatsAppBodyFromValidatedGrades — REPLI au
+   *    mode « fiche persistée » : reconstruit le bulletin d'évaluation depuis
+   *    les évaluations VALIDÉES de la classe (exam_grades), SANS exiger que
+   *    « Générer les bulletins » (workflow ReportCard) ait été lancé.
+   *    C'est exactement la donnée affichée à l'écran par le sous-onglet
+   *    « Bulletin d'évaluation » du mobile (évaluations VALIDATED → grilles
+   *    batchées → bulletin par élève) — le PDF correspond donc à ce que la
+   *    direction voit, et les boutons Aperçu / Enregistrer PDF / WhatsApp /
+   *    Toute la classe fonctionnent même sans workflow.
+   *
+   *    Mapping par niveau (miroir du rendu écran exams_bulletin_docs.dart) :
+   *    - maternelle FR : qualitativeCode TS/S/PS → subjects[].qualitativeCode ;
+   *    - primaire FR : score = CM + CP (grade.comment JSON) → score + cm/cp ;
+   *    - secondaire FR : slots INT1/INT2/DS1/DS2 (sec*) ou évaluation simple ;
+   *    - piste EN : composants FCA/SCA/EXAM → firstCA/secondCA/exam/total.
+   */
+  private async hydrateWhatsAppBodyFromValidatedGrades(
+    resolvedTenantId: string | undefined,
+    academicYearId: string,
+    body: any,
+  ): Promise<boolean> {
+    if (!resolvedTenantId || !body?.studentId || !body?.periodId) return false;
+
+    // 1. Classe de l'élève (enrollment, repli class_students piste anglophone).
+    const enrollment = await this.prisma.studentEnrollment
+      .findFirst({
+        where: { tenantId: resolvedTenantId, academicYearId, studentId: body.studentId },
+        select: {
+          classId: true,
+          schoolLevel: { select: { code: true } },
+          class: { select: { name: true } },
+        },
+      })
+      .catch(() => null);
+    let classId: string | null = enrollment?.classId ?? null;
+    let levelCode = String(enrollment?.schoolLevel?.code ?? '').toUpperCase();
+    if (!classId) {
+      const cs = await this.prisma.classStudent
+        .findFirst({
+          where: {
+            tenantId: resolvedTenantId,
+            academicYearId,
+            studentId: body.studentId,
+            status: 'ACTIVE',
+          },
+          select: { classId: true, schoolLevel: { select: { code: true } } },
+        })
+        .catch(() => null);
+      if (cs?.classId) {
+        classId = cs.classId;
+        levelCode = String(cs.schoolLevel?.code ?? '').toUpperCase();
+      }
+    }
+    if (!classId) return false;
+
+    // 2. Évaluations VALIDÉES de la classe pour la période (source écran).
+    const evals = await this.prisma.evaluation
+      .findMany({
+        where: {
+          tenantId: resolvedTenantId,
+          academicYearId,
+          classId,
+          periodId: body.periodId,
+          status: 'VALIDATED',
+        },
+        include: {
+          subject: { select: { name: true } },
+          evaluationType: { select: { id: true, name: true, code: true } },
+        },
+        orderBy: { createdAt: 'asc' },
+      })
+      .catch(() => [] as any[]);
+    if (evals.length === 0) return false;
+
+    // 3. Notes de ces évaluations (toute la classe — pour moyennes/rangs).
+    const grades = await this.prisma.grade
+      .findMany({
+        where: {
+          tenantId: resolvedTenantId,
+          evaluationId: { in: evals.map((e: any) => e.id) },
+        },
+        select: {
+          studentId: true,
+          evaluationId: true,
+          subjectId: true,
+          score: true,
+          qualitativeCode: true,
+          isAbsent: true,
+          absenceType: true,
+          comment: true,
+        },
+      })
+      .catch(() => [] as any[]);
+    const byStudent = new Map<string, Map<string, any>>();
+    for (const g of grades as any[]) {
+      if (!g?.studentId || !g?.evaluationId) continue;
+      const rec = byStudent.get(g.studentId) ?? new Map<string, any>();
+      rec.set(g.evaluationId, g);
+      byStudent.set(g.studentId, rec);
+    }
+    const rows = byStudent.get(body.studentId);
+    if (!rows || rows.size === 0) return false;
+
+    // 4. Slot par évaluation (miroir secondaryNoteKey mobile/web) + composant
+    //    EN (FCA/SCA/EXAM).
+    const SECONDARY_SLOTS = ['INT1', 'INT2', 'DS1', 'DS2'];
+    const slotOf = (ev: any): string | null => {
+      const code = String(ev?.evaluationType?.code ?? '').toUpperCase().trim();
+      const name = String(ev?.evaluationType?.name ?? '').toUpperCase().trim();
+      if (code === 'INT1' || code === 'IE1') return 'INT1';
+      if (code === 'INT2' || code === 'IE2') return 'INT2';
+      if (code === 'DS1') return 'DS1';
+      if (code === 'DS2') return 'DS2';
+      if (name.includes('INTERROGATION') && name.includes('1')) return 'INT1';
+      if (name.includes('INTERROGATION') && name.includes('2')) return 'INT2';
+      if (name.includes('DEVOIR SURVEILL') && name.includes('1')) return 'DS1';
+      if (name.includes('DEVOIR SURVEILL') && name.includes('2')) return 'DS2';
+      return null;
+    };
+    const enComponentOf = (ev: any): 'CA1' | 'CA2' | 'EXAM' | null => {
+      const code = String(ev?.evaluationType?.code ?? '').toUpperCase().trim();
+      const name = String(ev?.evaluationType?.name ?? '').toUpperCase().trim();
+      if (code === 'FCA' || name.includes('FIRST')) return 'CA1';
+      if (code === 'SCA' || name.includes('SECOND')) return 'CA2';
+      if (code === 'EXAM' || name.includes('EXAM')) return 'EXAM';
+      return null;
+    };
+    const cmCpOf = (g: any): { cm: number | null; cp: number | null; text: string } => {
+      const raw = typeof g?.comment === 'string' ? g.comment : '';
+      if (raw.startsWith('{') && raw.includes('"cm"')) {
+        try {
+          const p = JSON.parse(raw);
+          return {
+            cm: p.cm == null ? null : Number(p.cm),
+            cp: p.cp == null ? null : Number(p.cp),
+            text: p.comment ?? '',
+          };
+        } catch {
+          // JSON invalide — traité comme texte libre
+        }
+      }
+      return { cm: null, cp: null, text: raw };
+    };
+    const numOrNull = (v: any): number | null =>
+      v == null ? null : (typeof v === 'number' ? v : Number(v) || null);
+
+    // 5. Agrégation par matière — évaluation principale (non typée) + slots.
+    const isEn = String(body.scopeLang ?? '').toUpperCase() === 'EN';
+    const mainBySubject = new Map<string, any>();
+    const slotsBySubject = new Map<string, Map<string, { ev: any; g: any }>>();
+    const enBySubject = new Map<string, Map<string, { ev: any; g: any }>>();
+    for (const ev of evals as any[]) {
+      const sid = String(ev.subjectId ?? '');
+      if (!sid) continue;
+      const g = rows.get(ev.id);
+      const slot = slotOf(ev);
+      const comp = enComponentOf(ev);
+      if (isEn && comp) {
+        const rec = enBySubject.get(sid) ?? new Map<string, { ev: any; g: any }>();
+        rec.set(comp, { ev, g });
+        enBySubject.set(sid, rec);
+      } else if (slot && SECONDARY_SLOTS.includes(slot)) {
+        const rec = slotsBySubject.get(sid) ?? new Map<string, { ev: any; g: any }>();
+        rec.set(slot, { ev, g });
+        slotsBySubject.set(sid, rec);
+      } else if (g) {
+        mainBySubject.set(sid, { ev, g });
+      }
+    }
+
+    // 6. Ordre des matières : gabarit de la classe (class_subjects — lié à la
+    //    classe physique OU à sa classe officielle, miroir mobile), repli
+    //    ordre d'arrivée (miroir bBuildStudents écran).
+    let orderedSubjects: Array<{ id: string; name: string }> = [];
+    try {
+      const physical = await this.prisma.class
+        .findUnique({ where: { id: classId }, select: { officialClassId: true, name: true } })
+        .catch(() => null);
+      const csWhere: any = {
+        tenantId: resolvedTenantId,
+        academicYearId,
+        OR: [
+          { classId },
+          ...(physical?.officialClassId
+            ? [{ academicClassId: physical.officialClassId }]
+            : []),
+        ],
+      };
+      const csRows = await this.prisma.classSubject
+        .findMany({
+          where: csWhere,
+          select: { subjectId: true },
+          orderBy: { createdAt: 'asc' },
+        })
+        .catch(() => [] as any[]);
+      const seen = new Set<string>();
+      for (const cs of csRows as any[]) {
+        const sid = String(cs.subjectId ?? '');
+        if (sid && !seen.has(sid)) {
+          seen.add(sid);
+          orderedSubjects.push({ id: sid, name: '' });
+        }
+      }
+    } catch {
+      // repli : ordre d'arrivée ci-dessous
+    }
+    for (const sid of [...mainBySubject.keys(), ...slotsBySubject.keys(), ...enBySubject.keys()]) {
+      if (!orderedSubjects.some((s) => s.id === sid)) {
+        orderedSubjects.push({ id: sid, name: '' });
+      }
+    }
+
+    const subjectName = (sid: string, ev: any): string =>
+      String(ev?.subject?.name ?? ev?.evaluationType?.name ?? 'Matière');
+
+    const enGradeFor = (t: number | null): string | null => {
+      if (t == null) return null;
+      if (t >= 90) return 'A+';
+      if (t >= 80) return 'A';
+      if (t >= 70) return 'B';
+      if (t >= 60) return 'C';
+      if (t >= 50) return 'D';
+      return 'F';
+    };
+    const enRemarkFor = (t: number | null): string => {
+      if (t == null) return '—';
+      if (t >= 90) return 'Outstanding';
+      if (t >= 80) return 'Very Good';
+      if (t >= 70) return 'Good';
+      if (t >= 60) return 'Fair';
+      if (t >= 50) return 'Pass';
+      if (t >= 40) return 'Weak';
+      return 'Very Weak';
+    };
+
+    const subjects: any[] = [];
+    for (const subj of orderedSubjects) {
+      const sid = subj.id;
+      const main = mainBySubject.get(sid);
+      const slots = slotsBySubject.get(sid);
+      const en = enBySubject.get(sid);
+      if (isEn && en && en.size > 0) {
+        // Piste EN — Report Book /100 (1st CA + 2nd CA + Exam).
+        const fca = numOrNull(en.get('CA1')?.g?.score);
+        const sca = numOrNull(en.get('CA2')?.g?.score);
+        const exm = numOrNull(en.get('EXAM')?.g?.score);
+        const parts = [fca, sca, exm].filter((v): v is number => v != null);
+        const total = parts.length > 0 ? parts.reduce((s, v) => s + v, 0) : null;
+        const ev0 = (en.get('CA1') ?? en.get('CA2') ?? en.get('EXAM'))?.ev;
+        const g0 = (en.get('CA1') ?? en.get('CA2') ?? en.get('EXAM'))?.g;
+        subjects.push({
+          id: sid,
+          name: subjectName(sid, ev0),
+          score: total,
+          qualitativeCode: null,
+          isAbsent: parts.length === 0 && (g0?.isAbsent ?? false),
+          absenceType: g0?.absenceType ?? null,
+          appreciation: cmCpOf(g0).text || '—',
+          cm: null,
+          cp: null,
+          firstCA: fca,
+          secondCA: sca,
+          exam: exm,
+          total,
+          grade: enGradeFor(total),
+          remark: enRemarkFor(total),
+        });
+      } else if (main) {
+        const cc = cmCpOf(main.g);
+        const sc = numOrNull(main.g.score);
+        const score = sc != null ? sc : (cc.cm != null || cc.cp != null ? (cc.cm ?? 0) + (cc.cp ?? 0) : null);
+        subjects.push({
+          id: sid,
+          name: subjectName(sid, main.ev),
+          score,
+          qualitativeCode: main.g.qualitativeCode ?? null,
+          isAbsent: main.g.isAbsent === true,
+          absenceType: main.g.absenceType ?? null,
+          appreciation: cc.text || '',
+          cm: cc.cm,
+          cp: cc.cp,
+        });
+      } else if (slots && slots.size > 0) {
+        // Secondaire consolidé — moyenne INT1/INT2 puis (MoyInt+DS1+DS2)/3.
+        const slotVal = (key: string): number | null => numOrNull(slots.get(key)?.g?.score);
+        const int1 = slotVal('INT1');
+        const int2 = slotVal('INT2');
+        const ds1 = slotVal('DS1');
+        const ds2 = slotVal('DS2');
+        const moyInter =
+          int1 != null && int2 != null ? (int1 + int2) / 2 : (int1 ?? int2);
+        const present = [moyInter, ds1, ds2].filter((v): v is number => v != null);
+        const moyenne =
+          present.length > 0 ? present.reduce((s, v) => s + v, 0) / present.length : null;
+        const ev0 = (slots.get('INT1') ?? slots.get('INT2') ?? slots.get('DS1') ?? slots.get('DS2'))!.ev;
+        const g0 = (slots.get('INT1') ?? slots.get('INT2') ?? slots.get('DS1') ?? slots.get('DS2'))!.g;
+        subjects.push({
+          id: sid,
+          name: subjectName(sid, ev0),
+          score: moyenne,
+          qualitativeCode: null,
+          isAbsent: present.length === 0 && (g0?.isAbsent ?? false),
+          absenceType: g0?.absenceType ?? null,
+          appreciation: cmCpOf(g0).text || '',
+          cm: null,
+          cp: null,
+          secInt1: int1,
+          secInt2: int2,
+          secDs1: ds1,
+          secDs2: ds2,
+          secMoyInter: moyInter,
+          secMoyenne: moyenne,
+          secHasSlot: true,
+        });
+      }
+    }
+    if (subjects.length === 0) return false;
+
+    // 7. Moyennes / rang / stats de classe (miroir _averageOf écran :
+    //    moyenne simple des notes /20 par matière présente).
+    const averagesByStudent = new Map<string, number>();
+    for (const [sid, rec] of byStudent.entries()) {
+      const vals: number[] = [];
+      for (const ev of evals as any[]) {
+        const g = rec.get(ev.id);
+        if (!g || g.isAbsent === true) continue;
+        const cc = cmCpOf(g);
+        const sc = numOrNull(g.score);
+        const v = sc != null ? sc : (cc.cm != null || cc.cp != null ? (cc.cm ?? 0) + (cc.cp ?? 0) : null);
+        if (v != null) vals.push(v);
+      }
+      if (vals.length > 0) {
+        averagesByStudent.set(sid, vals.reduce((s, v) => s + v, 0) / vals.length);
+      }
+    }
+    const ranked = [...averagesByStudent.entries()]
+      .sort((a, b) => b[1] - a[1]);
+    const rank = ranked.findIndex(([sid]) => sid === body.studentId) + 1;
+    const classAvg =
+      ranked.length > 0 ? ranked.reduce((s, [, v]) => s + v, 0) / ranked.length : null;
+    const highest = ranked.length > 0 ? ranked[0][1] : null;
+    const lowest = ranked.length > 0 ? ranked[ranked.length - 1][1] : null;
+    const totalStudents = ranked.length;
+
+    // 8. Libellés : période + type d'évaluation enrichi (même règle que le
+    //    web : nom du type quand toutes les évaluations partagent le même).
+    const [quarter, academicYear] = await Promise.all([
+      this.prisma.quarter
+        .findFirst({ where: { id: body.periodId }, select: { name: true } })
+        .catch(() => null),
+      this.prisma.academicYear
+        .findFirst({ where: { id: academicYearId }, select: { label: true, name: true } })
+        .catch(() => null),
+    ]);
+    const typeIds = new Set<string>(evals.map((e: any) => String(e.evaluationTypeId ?? '')));
+    let evalTypeName: string | null = null;
+    let evalTypeId: string | null = null;
+    let evalTypeCode: string | null = null;
+    if (typeIds.size === 1) {
+      const t = evals[0]?.evaluationType;
+      evalTypeId = t?.id ?? null;
+      evalTypeName = t?.name ?? null;
+      evalTypeCode = t?.code ?? null;
+    }
+
+    const levelIsMat = levelCode.includes('MAT');
+    const levelIsSec = levelCode.includes('SEC');
+    const hasSlots = subjects.some((s) => s.secHasSlot === true);
+
+    const student = await this.prisma.student
+      .findUnique({
+        where: { id: body.studentId },
+        select: { firstName: true, lastName: true, gender: true, matricule: true },
+      })
+      .catch(() => null);
+
+    body.subjects = subjects;
+    body.numberOfSubjects = subjects.length;
+    body.generalAverage = averagesByStudent.get(body.studentId) ?? null;
+    body.classRank = rank > 0 ? rank : null;
+    body.classAverage = classAvg;
+    body.highestAverage = highest;
+    body.lowestAverage = lowest;
+    body.totalStudents = totalStudents;
+    body.classSize = totalStudents;
+    body.isMaternelle = levelIsMat;
+    body.isSecondaryLevel = levelIsSec;
+    // Secondaire : bulletin consolidé (slots INT/DS) sinon bulletin
+    // d'évaluation simple (Discipline | Note /20 | Rang | Appréciation).
+    body.isSecondary = levelIsSec && hasSlots && body.scopeLang !== 'EN';
+    body.isSecondaryEval = levelIsSec && !hasSlots && body.scopeLang !== 'EN';
+    body.evaluationTypeId = body.evaluationTypeId ?? evalTypeId;
+    body.evaluationTypeName = body.evaluationTypeName ?? evalTypeName;
+    body.evaluationTypeCode = body.evaluationTypeCode ?? evalTypeCode;
+    body.studentName =
+      body.studentName ||
+      [student?.firstName, student?.lastName].filter(Boolean).join(' ') ||
+      null;
+    body.studentMatricule = body.studentMatricule || student?.matricule || null;
+    body.studentGender = body.studentGender || student?.gender || null;
+    body.admissionNumber = body.admissionNumber || student?.matricule || null;
+    body.className = body.className || enrollment?.class?.name || null;
+    body.periodName = body.periodName || quarter?.name || null;
+    body.academicYearName =
+      body.academicYearName || academicYear?.label || academicYear?.name || '';
+    return true;
+  }
+
+  /**
+   * ⭐ NEW 2026-12-15 — hydrateBulletinBody — point d'entrée unique du mode
+   *    « corps minimal » : fiche persistée (ReportCard) d'abord, repli
+   *    notes VALIDÉES ensuite. Retourne true si le corps a été hydraté.
+   */
+  private async hydrateBulletinBody(
+    resolvedTenantId: string | undefined,
+    academicYearId: string,
+    body: any,
+  ): Promise<boolean> {
+    if (await this.hydrateWhatsAppBodyFromReportCard(resolvedTenantId, academicYearId, body)) {
+      return true;
+    }
+    return this.hydrateWhatsAppBodyFromValidatedGrades(resolvedTenantId, academicYearId, body);
   }
 
   /**

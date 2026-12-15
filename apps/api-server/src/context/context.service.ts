@@ -208,9 +208,31 @@ export class ContextService {
             isSecondary: true,
           })
         : null;
+      // ⭐ FIX 2026-12-15 (retour promoteur : « le mobile récupère l'ANCIENNE
+      //    version du logo, le web a toujours la dernière ») — l'identité
+      //    GLOBALE doit venir du profil d'identité ACTIF
+      //    (tenant_identity_profiles — Paramètres → Identité, VERSIONNÉ :
+      //    la dernière version enregistrée gagne) et NON du champ logo
+      //    historique de la ligne schools (première version, jamais mise à
+      //    jour). MÊME SOURCE que le web (GET /settings/identity →
+      //    getActiveProfile) : le mobile affiche désormais la dernière
+      //    version, avec repli legacy sur schools.logo.
+      let globalIdentityProfile: any = null;
+      try {
+        globalIdentityProfile = await this.prisma.tenantIdentityProfile.findFirst({
+          where: { tenantId, isActive: true },
+          select: { schoolName: true, logoUrl: true, version: true },
+        });
+      } catch {
+        globalIdentityProfile = null;
+      }
+      const effectiveGlobalName: string =
+        globalIdentityProfile?.schoolName || globalName || '';
+      const effectiveGlobalLogo: string | null =
+        globalIdentityProfile?.logoUrl || globalLogo || null;
       identity = {
-        schoolName: overlay?.schoolName || globalName || '',
-        logoUrl: overlay?.logoUrl || globalLogo || null,
+        schoolName: overlay?.schoolName || effectiveGlobalName || '',
+        logoUrl: overlay?.logoUrl || effectiveGlobalLogo || null,
         source: overlay ? 'secondary' : 'global',
       };
     } catch (e: any) {

@@ -574,6 +574,42 @@ class ExamsRepository {
 
   final Dio _dio;
 
+  /// ⭐ FIX 2026-12-15 (retour promoteur : « le bouton aperçu / enregistrer
+  /// PDF / WhatsApp ne fonctionne pas » sans AUCUNE explication) — dernier
+  /// message d'erreur renvoyé par le SERVEUR sur les endpoints bulletins
+  /// (generate-pdf, whatsapp-link, send-cloud, send-cloud-group) : les
+  /// snackbars du module Bulletins affichent la VRAIE cause (403 « notes non
+  /// validées », quota WhatsApp, 500, réseau…) au lieu d'un échec muet.
+  String? lastBulletinError;
+
+  /// Extrait le message d'erreur lisible d'une exception Dio (réponse JSON
+  /// {message} | {error}, corps texte court, sinon un libellé réseau générique).
+  static String? serverMessageOf(Object e) {
+    if (e is DioException) {
+      final dynamic d = e.response?.data;
+      if (d is Map<String, dynamic>) {
+        final dynamic msg = d['message'] ?? d['error'];
+        if (msg is String && msg.trim().isNotEmpty) return msg.trim();
+        if (msg is List && msg.isNotEmpty) return msg.join(' ').trim();
+      } else if (d is String) {
+        final String t = d.trim();
+        if (t.isNotEmpty && t.length < 400 && !t.startsWith('<')) return t;
+      }
+      switch (e.type) {
+        case DioExceptionType.connectionTimeout:
+        case DioExceptionType.sendTimeout:
+        case DioExceptionType.receiveTimeout:
+          return 'Délai dépassé — la connexion réseau est trop lente, réessayez.';
+        case DioExceptionType.connectionError:
+          return 'Connexion au serveur impossible — vérifiez le réseau.';
+        default:
+          break;
+      }
+      return null;
+    }
+    return null;
+  }
+
   // ── Tableau de bord ──
   // ⭐ Parité web — les endpoints dashboard sont scopés par NIVEAU scolaire
   // (@SchoolLevelId côté API) : on transmet schoolLevelId + language
@@ -1117,18 +1153,23 @@ class ExamsRepository {
   /// ⭐ WhatsApp par élève (parité web) — POST /institutional-exams/bulletins/
   ///    whatsapp-link. Le mobile envoie un corps minimal
   ///    { studentId, periodId, scopeLang } : le backend reconstruit le
-  ///    bulletin depuis les ReportCards persistées par le workflow, génère le
-  ///    PDF, l'archive et renvoie le lien wa.me pré-rempli (message
-  ///    « Bonjour Monsieur/Madame » + lien PDF public).
+  ///    bulletin (fiche ReportCard du workflow, repli notes VALIDÉES —
+  ///    fix 2026-12-15), génère le PDF, l'archive et renvoie le lien wa.me
+  ///    pré-rempli (message « Bonjour Monsieur/Madame » + lien PDF public).
   ///    Réponse : { url, phone, parentName, hasPhone, message, pdfUrl }.
+  ///    ⭐ FIX 2026-12-15 — plus aucun catch muet : la VRAIE cause serveur
+  ///    (403 « notes non validées », 500, réseau…) est exposée via
+  ///    [lastBulletinError] pour un affichage exact dans les snackbars.
   Future<Map<String, dynamic>?> bulletinWhatsAppLink(Map<String, dynamic> body) async {
+    lastBulletinError = null;
     try {
       final Response<dynamic> res = await _dio
           .post<dynamic>('/institutional-exams/bulletins/whatsapp-link', data: body)
           .timeout(const Duration(seconds: 120));
       final dynamic data = res.data;
       return data is Map<String, dynamic> ? data : null;
-    } catch (_) {
+    } catch (e) {
+      lastBulletinError = serverMessageOf(e);
       return null;
     }
   }
@@ -1139,8 +1180,11 @@ class ExamsRepository {
   ///    MINIMAL { studentId, periodId, scopeLang } — depuis le hotfix API du
   ///    même jour, cet endpoint accepte la même hydratation serveur que
   ///    whatsapp-link (ReportCard persistée → payload complet → Puppeteer).
-  ///    Renvoie les octets PDF (à partager via ExportService), null sinon.
+  ///    Renvoie les octets PDF (à partager via ExportService), null sinon —
+  ///    la cause exacte est dans [lastBulletinError] (fix 2026-12-15 : fin
+  ///    des échecs muets « le bouton ne fonctionne pas » sans explication).
   Future<Uint8List?> bulletinGeneratePdf(Map<String, dynamic> body) async {
+    lastBulletinError = null;
     try {
       final Response<dynamic> res = await _dio.post<List<int>>(
         '/institutional-exams/bulletins/generate-pdf',
@@ -1153,7 +1197,8 @@ class ExamsRepository {
           : d is List<int>
               ? Uint8List.fromList(d)
               : null;
-    } catch (_) {
+    } catch (e) {
+      lastBulletinError = serverMessageOf(e);
       return null;
     }
   }
@@ -1162,14 +1207,17 @@ class ExamsRepository {
   ///    Meta, modèle approuvé bulletin_disponible) — POST
   ///    /institutional-exams/bulletins/whatsapp-send-cloud. Réponse :
   ///    { success, status?, parentName?, phone?, error? }.
+  ///    Erreur transport : [lastBulletinError] renseigné (fix 2026-12-15).
   Future<Map<String, dynamic>?> bulletinWhatsAppSendCloud(Map<String, dynamic> body) async {
+    lastBulletinError = null;
     try {
       final Response<dynamic> res = await _dio
           .post<dynamic>('/institutional-exams/bulletins/whatsapp-send-cloud', data: body)
           .timeout(const Duration(seconds: 120));
       final dynamic data = res.data;
       return data is Map<String, dynamic> ? data : null;
-    } catch (_) {
+    } catch (e) {
+      lastBulletinError = serverMessageOf(e);
       return null;
     }
   }
@@ -1177,14 +1225,17 @@ class ExamsRepository {
   /// ⭐ Parité web (LOT 225) — ENVOI GROUPÉ WhatsApp Cloud de la classe —
   ///    POST /institutional-exams/bulletins/whatsapp-send-cloud-group.
   ///    Réponse : { success, started?, status?, excludedNoPhone?, message?, error? }.
+  ///    Erreur transport : [lastBulletinError] renseigné (fix 2026-12-15).
   Future<Map<String, dynamic>?> bulletinWhatsAppSendCloudGroup(Map<String, dynamic> body) async {
+    lastBulletinError = null;
     try {
       final Response<dynamic> res = await _dio
           .post<dynamic>('/institutional-exams/bulletins/whatsapp-send-cloud-group', data: body)
           .timeout(const Duration(seconds: 60));
       final dynamic data = res.data;
       return data is Map<String, dynamic> ? data : null;
-    } catch (_) {
+    } catch (e) {
+      lastBulletinError = serverMessageOf(e);
       return null;
     }
   }

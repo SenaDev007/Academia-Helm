@@ -25,6 +25,7 @@ import 'features/public/pre_inscription_screen.dart';
 import 'features/school/school_shell.dart';
 import 'features/splash/splash_screen.dart';
 import 'features/teacher/teacher_shell.dart';
+import 'shared/widgets/screen_zoom.dart';
 
 /// Pont entre l'état Riverpod et le routeur (refreshListenable).
 class _AuthListenable extends ChangeNotifier {
@@ -256,8 +257,15 @@ class AcademiaHelmApp extends ConsumerWidget {
         // ⭐ 2026-12-14 — bandeau de mise à jour WINDOWS (canal flutter) :
         //    le host vit SOUS MaterialApp pour disposer d'un contexte de
         //    navigation (MaterialBanner / dialogues).
-        builder: (BuildContext context, Widget? child) =>
-            AppUpdateBannerHost(child: child ?? const SizedBox.shrink()),
+        // ⭐ 2026-12-15 — ZOOM ÉCRAN GLOBAL (demande promoteur : « le zoom
+        //    d'écran doit fonctionner à tous les niveaux de l'application ») :
+        //    pincement pour agrandir n'importe quel écran, module, tableau ou
+        //    document — ScreenZoom enveloppe le Navigateur ENTIER (y compris
+        //    les dialogues/documents plein écran), sous le bandeau de mise à
+        //    jour qui reste à taille fixe.
+        builder: (BuildContext context, Widget? child) => AppUpdateBannerHost(
+          child: ScreenZoom(child: child ?? const SizedBox.shrink()),
+        ),
       ),
     );
   }

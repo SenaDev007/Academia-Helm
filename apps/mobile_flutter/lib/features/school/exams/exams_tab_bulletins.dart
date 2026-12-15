@@ -285,13 +285,13 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
   Future<void> _generateAllPdf(
       BulletinWorkflow wf, List<Map<String, dynamic>> students) async {
     if (students.isEmpty) return;
+    final ExamsRepository repo =
+        _repo ?? ExamsRepository(ref.read(apiClientProvider).dio);
     ExportService.showExportLoader(context,
         'Génération des PDF de la classe ${wf.className}…');
     final List<String> paths = <String>[];
     for (final Map<String, dynamic> st in students) {
-      final Uint8List? bytes = await (_repo ??
-              ExamsRepository(ref.read(apiClientProvider).dio))
-          .bulletinGeneratePdf(<String, dynamic>{
+      final Uint8List? bytes = await repo.bulletinGeneratePdf(<String, dynamic>{
         'studentId': '${st['id']}',
         'periodId': _periodId,
         // ⭐ Piste de la CLASSE (parité web) — pas du profil.
@@ -312,9 +312,11 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
     final int saved = await ExportService.saveGeneratedFiles(paths);
     if (!mounted) return;
     ExportService.hideExportLoader(context);
+    final String failMsg = repo.lastBulletinError ??
+        "Aucun bulletin généré — lancez d'abord « Générer les bulletins ».";
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(paths.isEmpty
-          ? "Aucun bulletin généré — lancez d'abord « Générer les bulletins »."
+          ? failMsg
           : '$saved bulletin(s) enregistré(s) dans Téléchargements.'),
       backgroundColor: paths.isEmpty ? HelmPalette.crimson500 : HelmPalette.emeraldDeep,
       behavior: SnackBarBehavior.floating,
@@ -327,8 +329,9 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
   ///    envoie de façon groupée ; quota insuffisant → refus explicite.
   Future<void> _cloudGroupSend(BulletinWorkflow wf) async {
     setState(() => _busy.add(wf.classId));
-    final Map<String, dynamic>? data = await (_repo ??
-            ExamsRepository(ref.read(apiClientProvider).dio))
+    final ExamsRepository repo =
+        _repo ?? ExamsRepository(ref.read(apiClientProvider).dio);
+    final Map<String, dynamic>? data = await repo
         .bulletinWhatsAppSendCloudGroup(<String, dynamic>{
       'classId': wf.classId,
       'periodId': _periodId,
@@ -369,9 +372,10 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
       ));
       return;
     }
+    final String failMsg = repo.lastBulletinError ??
+        "Échec de l'envoi groupé — ${data?['error'] ?? 'Erreur inconnue'}";
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(
-          "Échec de l'envoi groupé — ${data?['error'] ?? 'Erreur inconnue'}"),
+      content: Text(failMsg),
       backgroundColor: HelmPalette.crimson500,
       behavior: SnackBarBehavior.floating,
     ));
@@ -447,17 +451,6 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
                               fontSize: 11, fontWeight: FontWeight.w700)),
                     ),
                   ],
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  'Le message professionnel (« Bonjour Monsieur/Madame ») et le '
-                  'lien du PDF visé sont préparés par le serveur — WhatsApp '
-                  "s'ouvre pré-rempli, cliquez sur « Envoyer ».",
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    color: HelmPalette.graphite500,
-                    height: 1.35,
-                  ),
                 ),
                 const SizedBox(height: 10),
                 Flexible(
@@ -1367,10 +1360,13 @@ class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
     if (!mounted) return;
     setState(() => _previewBusy = false);
     if (bytes == null || bytes.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      // ⭐ FIX 2026-12-15 — la VRAIE cause serveur est affichée (notes non
+      //    validées, réseau…) au lieu d'un échec silencieux.
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(
-          "Génération impossible — générez d'abord les bulletins de la classe "
-          '(module Examens → Bulletins), puis réessayez.',
+          widget.repo.lastBulletinError ??
+              "Génération impossible — vérifiez que les notes de l'évaluation "
+              'sont validées (module Examens → Validation), puis réessayez.',
         ),
         backgroundColor: HelmPalette.crimson500,
         behavior: SnackBarBehavior.floating,
@@ -1395,10 +1391,12 @@ class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
     if (!mounted) return;
     if (bytes == null || bytes.isEmpty) {
       setState(() => _saveBusy = false);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      // ⭐ FIX 2026-12-15 — cause serveur exacte dans le snackbar.
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(
-          "Génération impossible — générez d'abord les bulletins de la classe "
-          '(module Examens → Bulletins), puis réessayez.',
+          widget.repo.lastBulletinError ??
+              "Génération impossible — vérifiez que les notes de l'évaluation "
+              'sont validées (module Examens → Validation), puis réessayez.',
         ),
         backgroundColor: HelmPalette.crimson500,
         behavior: SnackBarBehavior.floating,
@@ -1435,10 +1433,11 @@ class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
     final String parent = (data?['parentName'] as String?) ?? 'le parent';
 
     if (data == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(
-          'Génération impossible — générez d\'abord les bulletins de la classe '
-          '(module Examens → Bulletins), puis réessayez.',
+          widget.repo.lastBulletinError ??
+              "Génération impossible — vérifiez que les notes de l'évaluation "
+              'sont validées (module Examens → Validation), puis réessayez.',
         ),
         backgroundColor: HelmPalette.crimson500,
         behavior: SnackBarBehavior.floating,

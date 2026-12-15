@@ -1035,19 +1035,59 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
       final dynamic data =
           await _repo().rawGet('/context/bootstrap');
       if (data is Map<String, dynamic>) {
+        // ⭐ FIX 2026-12-15 (retour promoteur : « le mobile récupère
+        //    l'ANCIENNE version du logo, le web a toujours la dernière ») —
+        //    l'identité école (nom + logo) doit venir du bloc `identity` du
+        //    bootstrap : résolu SERVEUR depuis le profil d'identité ACTIF
+        //    versionné (Paramètres → Identité, même source que le web
+        //    /settings/identity) — plus jamais le champ logo historique de la
+        //    ligne schools (première version enregistrée). Repli : identité
+        //    → schools → tenant.
+        final dynamic identity =
+            data['identity'] is Map<String, dynamic> ? data['identity'] : null;
         final dynamic tenant = data['tenant'] is Map<String, dynamic>
             ? data['tenant']
             : (data['school'] is Map<String, dynamic> ? data['school'] : null);
-        if (tenant is Map<String, dynamic>) {
-          return <String, dynamic>{
-            'schoolName': tenant['name'],
-            'schoolLogo': tenant['logoUrl'],
-            'schoolAddress': tenant['address'],
-            'schoolPhone': tenant['phone'],
-            'schoolEmail': tenant['email'],
-            'schoolSlogan': tenant['slogan'],
-          };
+        final dynamic school = tenant is Map<String, dynamic>
+            ? (tenant['school'] is Map<String, dynamic> ? tenant['school'] : null)
+            : null;
+        String? logo;
+        String? name;
+        String? address;
+        String? phone;
+        String? email;
+        String? slogan;
+        if (identity is Map<String, dynamic>) {
+          logo = identity['logoUrl']?.toString();
+          name = identity['schoolName']?.toString();
         }
+        if ((logo == null || logo.isEmpty) && school is Map<String, dynamic>) {
+          logo = school['logo']?.toString();
+        }
+        if ((logo == null || logo.isEmpty) && tenant is Map<String, dynamic>) {
+          logo = tenant['logoUrl']?.toString();
+        }
+        if (school is Map<String, dynamic>) {
+          name ??= school['name']?.toString();
+          address ??= school['address']?.toString();
+          phone ??= (school['primaryPhone'] ?? school['phone'])?.toString();
+          email ??= (school['primaryEmail'] ?? school['email'])?.toString();
+        }
+        if (tenant is Map<String, dynamic>) {
+          name ??= tenant['name']?.toString();
+          address ??= tenant['address']?.toString();
+          phone ??= tenant['phone']?.toString();
+          email ??= tenant['email']?.toString();
+          slogan ??= tenant['slogan']?.toString();
+        }
+        return <String, dynamic>{
+          'schoolName': (name != null && name.isNotEmpty) ? name : null,
+          'schoolLogo': (logo != null && logo.isNotEmpty) ? logo : null,
+          'schoolAddress': address,
+          'schoolPhone': phone,
+          'schoolEmail': email,
+          'schoolSlogan': slogan,
+        };
       }
     } catch (_) {}
     return <String, dynamic>{'schoolName': null};

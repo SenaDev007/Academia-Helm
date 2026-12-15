@@ -51,6 +51,11 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
   List<Map<String, dynamic>> _subjectsAvail = const <Map<String, dynamic>>[];
   List<Map<String, dynamic>> _tasks = const <Map<String, dynamic>>[];
   final Map<String, String> _cellContent = <String, String>{};
+  // ⭐ 2026-12-15 — ZONES ENRICHIES : HTML BRUT conservé pour l'APERÇU riche
+  //    (gras/souligné/puces/tableaux via PedaHtmlText — miroir du
+  //    dangerouslySetInnerHTML web) pendant que _cellContent reste le TEXTE
+  //    éditable avec marqueurs légers (**…**, *…*, ^{}…, |…|).
+  final Map<String, String> _cellHtml = <String, String>{};
   final TextEditingController _obsCtrl = TextEditingController();
   String? _journalId;
   String? _signature;
@@ -171,6 +176,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
           final Map<String, dynamic> dayMap =
               day.value as Map<String, dynamic>;
           for (final MapEntry<String, dynamic> col in dayMap.entries) {
+            _cellHtml['${day.key}|${col.key}'] = col.value?.toString() ?? '';
             _cellContent['${day.key}|${col.key}'] =
                 pedaHtmlToPlain(col.value?.toString() ?? '');
           }
@@ -761,15 +767,18 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
             : () => _editCell(context, key, 'Observations', dayIdx),
         child: Padding(
           padding: const EdgeInsets.all(4),
-          child: Text(
-            text.isEmpty ? '—' : text,
-            style: TextStyle(
-                fontSize: 7.5,
-                height: 1.3,
-                fontWeight: FontWeight.w600,
-                color: text.isEmpty
-                    ? const Color(0xFFCBD5E1)
-                    : HelmPalette.graphite700),
+          // ⭐ APERÇU RICHE — HTML web réel si disponible, sinon conversion
+          //    des marqueurs mobiles (gras/souligné/puces) — miroir du web.
+          child: PedaHtmlText(
+            html: (_cellHtml[key] != null && _cellHtml[key]!.isNotEmpty)
+                ? _cellHtml[key]!
+                : pedaPlainToHtmlRich(text),
+            fontSize: 7.5,
+            weight: FontWeight.w600,
+            maxLines: 6,
+            color: text.isEmpty
+                ? const Color(0xFFCBD5E1)
+                : HelmPalette.graphite700,
           ),
         ),
       ),
@@ -798,18 +807,19 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
               child: Center(
                 child: Padding(
                   padding: const EdgeInsets.all(3),
-                  child: Text(
-                    text.isEmpty ? '—' : text,
+                  // ⭐ APERÇU RICHE — HTML web réel si disponible, sinon
+                  //    conversion des marqueurs mobiles (miroir du
+                  //    dangerouslySetInnerHTML web, CahierJournalTab l.2593).
+                  child: PedaHtmlText(
+                    html: (_cellHtml[key] != null && _cellHtml[key]!.isNotEmpty)
+                        ? _cellHtml[key]!
+                        : pedaPlainToHtmlRich(text),
+                    fontSize: 7.5,
+                    weight: FontWeight.w600,
                     maxLines: 5,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.left,
-                    style: TextStyle(
-                        fontSize: 7.5,
-                        height: 1.3,
-                        fontWeight: FontWeight.w600,
-                        color: text.isEmpty
-                            ? const Color(0xFFCBD5E1)
-                            : HelmPalette.graphite700),
+                    color: text.isEmpty
+                        ? const Color(0xFFCBD5E1)
+                        : HelmPalette.graphite700,
                   ),
                 ),
               ),
@@ -873,10 +883,14 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
           shrinkWrap: true,
           children: <Widget>[
-            PedaField(
+            // ⭐ 2026-12-15 — ZONE ENRICHIE (miroir du RichTextEditor web) :
+            //    barre d'insertions Titre souligné / Gras / exposant / indice /
+            //    listes / Tableau / Symboles mathématiques.
+            PedaRichField(
               label: 'Séance de la journée',
               controller: ctrl,
-              maxLines: 4,
+              minLines: 5,
+              maxLines: 14,
               hint: 'Contenu / activités de la séance…',
             ),
             const SizedBox(height: 12),
@@ -894,7 +908,10 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                 PedaButton(
                   label: 'OK',
                   onPressed: () {
-                    setState(() => _cellContent[key] = ctrl.text.trim());
+                    setState(() {
+                      _cellContent[key] = ctrl.text.trim();
+                      _cellHtml[key] = pedaPlainToHtmlRich(ctrl.text.trim());
+                    });
                     Navigator.of(ctx).pop();
                   },
                 ),
@@ -1300,7 +1317,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
         } else if (cellCol == 'directorObservation') {
           dayMap[cellCol] = e.value.trim(); // texte brut du directeur
         } else {
-          dayMap[cellCol] = pedaPlainToHtml(e.value.trim());
+          dayMap[cellCol] = pedaPlainToHtmlRich(e.value.trim());
         }
       }
       out[day] = dayMap;
@@ -1862,16 +1879,18 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
               hint: 'Ex : Les nombres de 0 à 99',
             ),
             const SizedBox(height: 10),
-            PedaField(
+            PedaRichField(
               label: 'Compétence visée',
               controller: compCtrl,
-              maxLines: 2,
+              minLines: 2,
+              maxLines: 5,
             ),
             const SizedBox(height: 10),
-            PedaField(
+            PedaRichField(
               label: 'Objectifs pédagogiques',
               controller: objectifsCtrl,
-              maxLines: 3,
+              minLines: 3,
+              maxLines: 8,
             ),
             const SizedBox(height: 12),
             Text(
@@ -1882,16 +1901,18 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
                   color: HelmPalette.navy700),
             ),
             const SizedBox(height: 6),
-            PedaField(
+            PedaRichField(
               label: 'Stratégie d\u2019enseignement / apprentissage / évaluation',
               controller: strategieCtrl,
-              maxLines: 3,
+              minLines: 3,
+              maxLines: 8,
             ),
             const SizedBox(height: 8),
-            PedaField(
+            PedaRichField(
               label: 'Matériel',
               controller: materielCtrl,
-              maxLines: 2,
+              minLines: 2,
+              maxLines: 5,
             ),
             const SizedBox(height: 12),
             Text(
@@ -1902,10 +1923,11 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
                   color: HelmPalette.navy700),
             ),
             const SizedBox(height: 6),
-            PedaField(
+            PedaRichField(
               label: 'Consignes et résultats attendus',
               controller: deroulementCtrl,
-              maxLines: 5,
+              minLines: 5,
+              maxLines: 12,
               hint: 'N° / Consignes / Résultats attendus — une ligne par étape',
             ),
             const SizedBox(height: 12),
@@ -1917,10 +1939,11 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
                   color: HelmPalette.navy700),
             ),
             const SizedBox(height: 6),
-            PedaField(
+            PedaRichField(
               label: 'Évaluation',
               controller: evaluationCtrl,
-              maxLines: 3,
+              minLines: 3,
+              maxLines: 8,
             ),
             const SizedBox(height: 8),
             Text(
@@ -1931,10 +1954,11 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
                   color: Color(0xFFB45309)),
             ),
             const SizedBox(height: 6),
-            PedaField(
+            PedaRichField(
               label: 'La leçon à retenir de la séance…',
               controller: retenonsCtrl,
-              maxLines: 3,
+              minLines: 3,
+              maxLines: 8,
             ),
             const SizedBox(height: 14),
             Row(
@@ -1965,16 +1989,16 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
                         'theme': themeCtrl.text.trim(),
                         'THEME': themeCtrl.text.trim(),
                         // ⭐ Champs riches = HTML sûr (parité RichTextEditor web).
-                        'competence': pedaPlainToHtml(compCtrl.text.trim()),
-                        'objectifs': pedaPlainToHtml(objectifsCtrl.text.trim()),
-                        'strategie': pedaPlainToHtml(strategieCtrl.text.trim()),
-                        'methodes': pedaPlainToHtml(strategieCtrl.text.trim()),
-                        'deroulement': pedaPlainToHtml(deroulementCtrl.text.trim()),
-                        'evaluationPrevue': pedaPlainToHtml(evaluationCtrl.text.trim()),
-                        'evaluation': pedaPlainToHtml(evaluationCtrl.text.trim()),
-                        'retenons': pedaPlainToHtml(retenonsCtrl.text.trim()),
-                        'materiel': pedaPlainToHtml(materielCtrl.text.trim()),
-                        'moyensDidactiques': pedaPlainToHtml(materielCtrl.text.trim()),
+                        'competence': pedaPlainToHtmlRich(compCtrl.text.trim()),
+                        'objectifs': pedaPlainToHtmlRich(objectifsCtrl.text.trim()),
+                        'strategie': pedaPlainToHtmlRich(strategieCtrl.text.trim()),
+                        'methodes': pedaPlainToHtmlRich(strategieCtrl.text.trim()),
+                        'deroulement': pedaPlainToHtmlRich(deroulementCtrl.text.trim()),
+                        'evaluationPrevue': pedaPlainToHtmlRich(evaluationCtrl.text.trim()),
+                        'evaluation': pedaPlainToHtmlRich(evaluationCtrl.text.trim()),
+                        'retenons': pedaPlainToHtmlRich(retenonsCtrl.text.trim()),
+                        'materiel': pedaPlainToHtmlRich(materielCtrl.text.trim()),
+                        'moyensDidactiques': pedaPlainToHtmlRich(materielCtrl.text.trim()),
                       };
                       if (existing == null) {
                         await widget.api.createFiche(<String, dynamic>{
@@ -2212,13 +2236,15 @@ class _PedagogyCatalogueTabState extends ConsumerState<PedagogyCatalogueTab> {
                 color: HelmPalette.navy700),
           ),
           const SizedBox(height: 8),
-          ...years.map((Map<String, dynamic> y) => _yearSection(className, y)),
+          ...years.map((Map<String, dynamic> y) =>
+              _yearSection(className, y, isCurrentYear: '${y['academicYear']?['id'] ?? ''}' == (pedaAcademicYearId(ref) ?? ''))),
         ],
       ),
     );
   }
 
-  Widget _yearSection(String className, Map<String, dynamic> y) {
+  Widget _yearSection(String className, Map<String, dynamic> y,
+      {required bool isCurrentYear}) {
     final String yearLabel = y['academicYear']?['label']?.toString() ??
         y['academicYearLabel']?.toString() ??
         'Année';
@@ -2284,6 +2310,20 @@ class _PedagogyCatalogueTabState extends ConsumerState<PedagogyCatalogueTab> {
                                     color: HelmPalette.graphite700),
                               ),
                             ),
+                            // ⭐ 2026-12-15 — PARITÉ WEB (CatalogueTab
+                            //    l.245-268) : bouton « Réutiliser » → copie du
+                            //    cahier journal en Brouillon pour l'année
+                            //    courante (masqué sur l'année courante).
+                            if (!isCurrentYear)
+                              PedaIconBtn(
+                                icon: Icons.copy_rounded,
+                                size: 24,
+                                iconSize: 12,
+                                color: const Color(0xFF1D4ED8),
+                                bg: const Color(0xFFEFF6FF),
+                                tooltip: 'Réutiliser',
+                                onPressed: () => _reuseJournal(cj['id'].toString()),
+                              ),
                             PedaIconBtn(
                               icon: Icons.picture_as_pdf_outlined,
                               size: 24,
@@ -2311,6 +2351,19 @@ class _PedagogyCatalogueTabState extends ConsumerState<PedagogyCatalogueTab> {
                                         color: HelmPalette.graphite700),
                                   ),
                                 ),
+                                // ⭐ PARITÉ WEB (CatalogueTab l.282-302) :
+                                //    « Réutiliser » fiche → dupliquée en
+                                //    Brouillon pour l'année courante.
+                                if (!isCurrentYear)
+                                  PedaIconBtn(
+                                    icon: Icons.copy_rounded,
+                                    size: 24,
+                                    iconSize: 12,
+                                    color: const Color(0xFF1D4ED8),
+                                    bg: const Color(0xFFEFF6FF),
+                                    tooltip: 'Réutiliser',
+                                    onPressed: () => _reuseFiche(f['id'].toString()),
+                                  ),
                                 PedaIconBtn(
                                   icon: Icons.picture_as_pdf_outlined,
                                   size: 24,
@@ -2333,5 +2386,63 @@ class _PedagogyCatalogueTabState extends ConsumerState<PedagogyCatalogueTab> {
         }),
       ],
     );
+  }
+
+  /// ⭐ 2026-12-15 — PARITÉ WEB (CatalogueTab l.245-268) : « Réutiliser ce
+  ///    cahier journal pour l'année courante ? » → POST duplicate-to-year
+  ///    {targetAcademicYearId, targetTeacherId} → Brouillon dans l'onglet
+  ///    Cahier Journal.
+  Future<void> _reuseJournal(String journalId) async {
+    final bool ok = await pedaConfirm(
+      context,
+      title: 'Réutiliser ce cahier journal',
+      message: 'Réutiliser ce cahier journal pour l\'année courante ? '
+          'Une copie sera créée en Brouillon — vous pourrez la modifier '
+          'puis la soumettre au directeur.',
+      confirmLabel: 'Réutiliser',
+    );
+    if (!ok) return;
+    final String? yearId = pedaAcademicYearId(ref);
+    final String? teacherId = pedaUserId(ref);
+    if (yearId == null || teacherId == null) return;
+    try {
+      await widget.api.postRaw(
+          '/pedagogy-space/cahier-journal/$journalId/duplicate-to-year',
+          <String, dynamic>{
+            'targetAcademicYearId': yearId,
+            'targetTeacherId': teacherId,
+          });
+      if (!mounted) return;
+      pedaToast(context, '✅ Cahier journal réutilisé — Statut : Brouillon');
+    } catch (e) {
+      if (mounted) pedaToast(context, '$e', error: true);
+    }
+  }
+
+  /// ⭐ PARITÉ WEB (CatalogueTab l.282-302) : duplication d'une fiche vers
+  ///    l'année courante (statut Brouillon).
+  Future<void> _reuseFiche(String ficheId) async {
+    final bool ok = await pedaConfirm(
+      context,
+      title: 'Réutiliser cette fiche',
+      message: 'Réutiliser cette fiche pédagogique pour l\'année courante ? '
+          'Une copie sera créée en Brouillon.',
+      confirmLabel: 'Réutiliser',
+    );
+    if (!ok) return;
+    final String? yearId = pedaAcademicYearId(ref);
+    final String? teacherId = pedaUserId(ref);
+    if (yearId == null || teacherId == null) return;
+    try {
+      await widget.api.postRaw('/pedagogy-space/fiches/$ficheId/duplicate-to-year',
+          <String, dynamic>{
+            'targetAcademicYearId': yearId,
+            'targetTeacherId': teacherId,
+          });
+      if (!mounted) return;
+      pedaToast(context, '✅ Fiche réutilisée — Statut : Brouillon');
+    } catch (e) {
+      if (mounted) pedaToast(context, '$e', error: true);
+    }
   }
 }

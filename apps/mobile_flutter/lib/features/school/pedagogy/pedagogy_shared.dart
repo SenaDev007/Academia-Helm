@@ -122,7 +122,11 @@ String pedaDecodeHtmlEntities(String s) {
 String pedaHtmlToPlain(String? html) {
   if (html == null) return '';
   var s = html;
-  // Blocs → retours à la ligne (avant le strip des balises).
+  // ⭐ 2026-12-15 — insertions MÉDIA du RichTextEditor web : une image
+  //    devient un repère visible 🖼 (avant : silencieusement supprimée) et
+  //    les cellules de tableaux restent lisibles séparées par « | ».
+  s = s.replaceAll(RegExp(r'<img[^>]*>', caseSensitive: false), ' 🖼 ');
+  s = s.replaceAll(RegExp(r'</t[dh]>', caseSensitive: false), ' | ');
   s = s.replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n');
   s = s.replaceAll(RegExp(r'</(p|div|li|tr|h[1-6])>', caseSensitive: false), '\n');
   s = s.replaceAll(RegExp(r'<li[^>]*>', caseSensitive: false), '• ');
@@ -159,6 +163,82 @@ String pedaPlainToHtml(String? text) {
       .replaceAll('\n', '<br>');
 }
 
+// ── ⭐ 2026-12-15 — ZONES ENRICHIES MOBILES (parité « insertions » du web) ──
+// Le RichTextEditor web (2506 l.) permet gras/souligné/listes/tableaux/
+// symboles/fractions. Sur mobile, l'édition reste du TEXTE mais avec des
+// MARQUEURS légers convertis en HTML web-conforme à l'enregistrement :
+//   **texte**    → <b><u>texte</u></b>  (titre de séance souligné, miroir de
+//                  l'insertion web « <p><b><u>…</u></b></p> » l.1255-1277)
+//   *texte*      → <b>texte</b>
+//   ^{texte}     → <sup>texte</sup>   ·  _{texte} → <sub>texte</sub>
+//   lignes « | a | b | » consécutives → <table> professionnelle (l'éditeur
+//                  insère une grille de tableau via son bouton ⊞)
+// Les listes à puces « • » restent du texte (rendu identique web/mobile).
+
+/// Échappement local d'une cellule de texte (sans toucher aux marqueurs).
+String _pedaEscape(String s) => s
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+
+/// Conversion ligne simple : marqueurs → HTML (après échappement).
+String _pedaLineToRichHtml(String line) {
+  var s = _pedaEscape(line);
+  // Gras + souligné (** … **) — DOIT précéder * … *.
+  s = s.replaceAllMapped(
+      RegExp(r'\*\*(.+?)\*\*'), (RegExpMatch m) => '<b><u>${m[1]}</u></b>');
+  // Gras simple (* … *).
+  s = s.replaceAllMapped(
+      RegExp(r'(?<!\*)\*([^*]+)\*(?!\*)'), (RegExpMatch m) => '<b>${m[1]}</b>');
+  // Exposant / indice.
+  s = s.replaceAllMapped(
+      RegExp(r'\^\{([^}]*)\}'), (RegExpMatch m) => '<sup>${m[1]}</sup>');
+  s = s.replaceAllMapped(
+      RegExp(r'_\{([^}]*)\}'), (RegExpMatch m) => '<sub>${m[1]}</sub>');
+  return s;
+}
+
+/// Texte enrichi (marqueurs mobiles) → HTML web-conforme : tableaux
+/// professionnels, gras/souligné, exposants/indices, retours à la ligne.
+/// Utilisé par PedaRichField pour ÉCRIRE exactement ce que le web lira.
+String pedaPlainToHtmlRich(String? text) {
+  if (text == null) return '';
+  final List<String> srcLines = text.split('\n');
+  final List<String> out = <String>[];
+  int i = 0;
+  while (i < srcLines.length) {
+    final String raw = srcLines[i].trim();
+    // ── Grille de tableau : lignes consécutives « | … | … | » ──
+    if (raw.startsWith('|') && raw.endsWith('|') && raw.length > 2) {
+      final List<List<String>> rows = <List<String>>[];
+      while (i < srcLines.length) {
+        final String l = srcLines[i].trim();
+        if (!l.startsWith('|') || !l.endsWith('|') || l.length <= 2) break;
+        final String body = l.substring(1, l.length - 1);
+        rows.add(body
+            .split('|')
+            .map((String c) => _pedaLineToRichHtml(c.trim()))
+            .toList());
+        i++;
+      }
+      final StringBuffer tb = StringBuffer('<table class="ah-table">');
+      for (int r = 0; r < rows.length; r++) {
+        tb.write('<tr>');
+        for (final String cell in rows[r]) {
+          tb.write(r == 0 ? '<th>$cell</th>' : '<td>$cell</td>');
+        }
+        tb.write('</tr>');
+      }
+      tb.write('</table>');
+      out.add(tb.toString());
+      continue;
+    }
+    out.add(_pedaLineToRichHtml(srcLines[i]));
+    i++;
+  }
+  return out.join('<br>');
+}
+
 /// Vide au sens web (strip <br>, balises, &nbsp; puis trim) ?
 bool pedaHtmlIsEmpty(String? html) => pedaHtmlToPlain(html).trim().isEmpty;
 
@@ -187,6 +267,424 @@ Widget pedaImageFromDataUrl(String src, {double height = 64, double? width}) {
         errorBuilder: (_, __, ___) => const SizedBox.shrink());
   }
   return const SizedBox.shrink();
+}
+
+// ── ⭐ 2026-12-15 — ÉDITEUR ENRICHI MOBILE + RENDU HTML (parité web) ────────
+
+/// Champ d'édition ENRICHI — miroir mobile du RichTextEditor web. La saisie
+/// reste du texte lisible ; la barre d'outils insère :
+///   • **Titre souligné** (miroir de l'insertion web « <p><b><u>…</u></b></p> »)
+///   • **Gras** · x² exposant · x₂ indice (marqueurs convertis au save)
+///   • Listes à puces / numérotées (préfixe chaque ligne sélectionnée)
+///   • ⊞ Tableau (grille lignes×colonnes insérée en texte, convertie en
+///     <table> professionnelle à l'enregistrement — web TableDialog)
+///   • ± Symboles mathématiques (sheet du web MathPanel : opérations,
+///     comparaisons, géométrie, ensembles, fractions usuelles)
+/// L'enregistrement passe par pedaPlainToHtmlRich → HTML compris par le WEB.
+class PedaRichField extends StatelessWidget {
+  const PedaRichField({
+    super.key,
+    required this.label,
+    required this.controller,
+    this.minLines = 3,
+    this.maxLines = 8,
+    this.hint,
+    this.enabled = true,
+    this.onChanged,
+  });
+
+  final String label;
+  final TextEditingController controller;
+  final int minLines;
+  final int maxLines;
+  final String? hint;
+  final bool enabled;
+  final ValueChanged<String>? onChanged;
+
+  static const List<String> _symbols = <String>[
+    '+', '−', '×', '÷', '=', '≠', '<', '>', '≤', '≥', '±', '√', 'π',
+    'α', 'β', 'γ', 'Δ', 'θ', '°', '′', '″', '≅', '≈', '∥', '⊥', '∠',
+    '∈', '∉', '⊂', '∪', '∩', '∅', '∞', '…', '→', '⇒',
+    '½', '⅓', '⅔', '¼', '¾', '⅕', '⅖', '⅗', '⅘', '⅙', '⅚', '⅛', '⅜', '⅝', '⅞',
+  ];
+
+  void _insert(BuildContext context, String snippet) {
+    final TextEditingValue v = controller.value;
+    final TextSelection sel = v.selection;
+    final int pos =
+        (sel.start >= 0 && sel.end >= 0) ? sel.end : v.text.length;
+    final String next = v.text.replaceRange(pos, pos, snippet);
+    controller.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: pos + snippet.length),
+    );
+  }
+
+  void _wrap(String open, String close) {
+    final TextEditingValue v = controller.value;
+    final TextSelection sel = v.selection;
+    int start = sel.start < 0 ? v.text.length : sel.start;
+    int end = sel.end < 0 ? v.text.length : sel.end;
+    if (start > end) {
+      final int t = start;
+      start = end;
+      end = t;
+    }
+    final String inner = v.text.substring(start, end);
+    final String next =
+        v.text.replaceRange(start, end, '$open$inner$close');
+    controller.value = TextEditingValue(
+      text: next,
+      selection: TextSelection(
+          baseOffset: start + open.length,
+          extentOffset: start + open.length + inner.length),
+    );
+  }
+
+  void _prefixLines(String Function(int index) prefixFor) {
+    final TextEditingValue v = controller.value;
+    final TextSelection sel = v.selection;
+    int start = sel.start < 0 ? v.text.length : sel.start;
+    int end = sel.end < 0 ? v.text.length : sel.end;
+    if (start > end) {
+      final int t = start;
+      start = end;
+      end = t;
+    }
+    // Bornes de lignes couvertes par la sélection (ou ligne du curseur).
+    while (start > 0 && v.text.substring(start - 1, start) != '\n') {
+      start--;
+    }
+    final List<String> lines =
+        v.text.substring(start, end).split('\n');
+    final StringBuffer buf = StringBuffer();
+    for (int i = 0; i < lines.length; i++) {
+      final String line = lines[i];
+      buf.write(line.startsWith('• ') || RegExp(r'^\d+\.\s').hasMatch(line)
+          ? line
+          : '${prefixFor(i)}$line');
+      if (i < lines.length - 1) buf.write('\n');
+    }
+    final String next =
+        v.text.replaceRange(start, end, buf.toString());
+    controller.value = TextEditingValue(
+      text: next,
+      selection: TextSelection(
+          baseOffset: start, extentOffset: start + buf.length),
+    );
+  }
+
+  Future<void> _symbolsSheet(BuildContext context) async {
+    final String? s = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (BuildContext ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Text('Symboles et opérations mathématiques',
+                  style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w900,
+                      color: HelmPalette.graphite900)),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: <Widget>[
+                  for (final String s in _symbols)
+                    InkWell(
+                      onTap: () => Navigator.pop(ctx, s),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        width: 42,
+                        height: 36,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(8),
+                          border:
+                              Border.all(color: HelmPalette.borderLight),
+                        ),
+                        child: Text(s,
+                            style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: HelmPalette.graphite900)),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (s != null) _insert(context, s);
+  }
+
+  Future<void> _tableDialog(BuildContext context) async {
+    int rows = 3;
+    int cols = 3;
+    final List<String>? grid = await showModalBottomSheet<List<String>>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext ctx2, void Function(void Function()) setM) =>
+            SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Text('Tableau professionnel',
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w900,
+                        color: HelmPalette.graphite900)),
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    const Text('Lignes :',
+                        style: TextStyle(fontSize: 11.5)),
+                    IconButton(
+                      onPressed: () =>
+                          setM(() => rows = (rows - 1).clamp(1, 12)),
+                      icon: const Icon(Icons.remove_circle_outline, size: 18),
+                    ),
+                    Text('$rows',
+                        style: const TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w900)),
+                    IconButton(
+                      onPressed: () =>
+                          setM(() => rows = (rows + 1).clamp(1, 12)),
+                      icon: const Icon(Icons.add_circle_outline, size: 18),
+                    ),
+                    const SizedBox(width: 18),
+                    const Text('Colonnes :',
+                        style: TextStyle(fontSize: 11.5)),
+                    IconButton(
+                      onPressed: () =>
+                          setM(() => cols = (cols - 1).clamp(1, 8)),
+                      icon: const Icon(Icons.remove_circle_outline, size: 18),
+                    ),
+                    Text('$cols',
+                        style: const TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w900)),
+                    IconButton(
+                      onPressed: () =>
+                          setM(() => cols = (cols + 1).clamp(1, 8)),
+                      icon: const Icon(Icons.add_circle_outline, size: 18),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: PedaButton(
+                    label: 'Insérer le tableau',
+                    icon: Icons.table_chart_outlined,
+                    onPressed: () => Navigator.pop(
+                      ctx,
+                      List<String>.generate(
+                        rows,
+                        (int r) =>
+                            '| ${List<String>.filled(cols, '').join(' | ')} |',
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (grid != null) _insert(context, '\n${grid.join('\n')}\n');
+  }
+
+  Widget _toolBtn(BuildContext context, String label, String tooltip,
+      VoidCallback onTap) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        borderRadius: BorderRadius.circular(7),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: HelmPalette.borderLight),
+          ),
+          child: Text(label,
+              style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w900,
+                  color: HelmPalette.navy800)),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(label,
+            style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: HelmPalette.graphite700)),
+        const SizedBox(height: 4),
+        if (enabled) ...<Widget>[
+          Wrap(
+            spacing: 5,
+            runSpacing: 5,
+            children: <Widget>[
+              _toolBtn(context, 'T̲', 'Titre souligné (insertion web)',
+                  () => _wrap('**', '**')),
+              _toolBtn(context, 'G', 'Gras', () => _wrap('*', '*')),
+              _toolBtn(context, 'x²', 'Exposant', () => _wrap('^{', '}')),
+              _toolBtn(context, 'x₂', 'Indice', () => _wrap('_{', '}')),
+              _toolBtn(context, '• Liste', 'Liste à puces',
+                  () => _prefixLines((int i) => '• ')),
+              _toolBtn(context, '1. Liste', 'Liste numérotée',
+                  () => _prefixLines((int i) => '${i + 1}. ')),
+              _toolBtn(context, '⊞ Tableau', 'Insérer un tableau',
+                  () => _tableDialog(context)),
+              _toolBtn(context, '± Symboles',
+                  'Symboles et opérations mathématiques',
+                  () => _symbolsSheet(context)),
+            ],
+          ),
+          const SizedBox(height: 4),
+        ],
+        TextFormField(
+          controller: controller,
+          enabled: enabled,
+          minLines: minLines,
+          maxLines: maxLines,
+          onChanged: onChanged,
+          style: const TextStyle(fontSize: 12.5, height: 1.35),
+          decoration: InputDecoration(
+            hintText: hint ?? '—',
+            fillColor: const Color(0xFFF8FAFC),
+            filled: true,
+            border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10)),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Rendu HTML LÉGER en lecture seule — miroir du dangerouslySetInnerHTML web
+/// (cahier journal l.2593, fiches l.3463) : gras/italique/souligné,
+/// exposants/indices, puces <li>, tableaux lisibles « a | b | c », images →
+/// repère 🖼. Sans dépendance externe (aucun flutter_html — build Windows sûr).
+class PedaHtmlText extends StatelessWidget {
+  const PedaHtmlText(
+      {super.key,
+      this.html,
+      this.fontSize = 11,
+      this.color,
+      this.weight,
+      this.maxLines});
+
+  final String? html;
+  final double fontSize;
+  final Color? color;
+  final FontWeight? weight;
+  final int? maxLines;
+
+  List<InlineSpan> _build(String src, TextStyle base) {
+    final List<InlineSpan> spans = <InlineSpan>[];
+    final List<TextStyle> stack = <TextStyle>[base];
+    final RegExp tag = RegExp(r'<[^>]+>');
+    int pos = 0;
+    void pushText(String s) {
+      if (s.isEmpty) return;
+      spans.add(TextSpan(text: s, style: stack.last));
+    }
+
+    for (final RegExpMatch m in tag.allMatches(src)) {
+      if (m.start > pos) pushText(pedaDecodeHtmlEntities(src.substring(pos, m.start)));
+      final String t = m[0]!.toLowerCase();
+      final TextStyle cur = stack.last;
+      if (t == '<br>' || t.startsWith('<br ')) {
+        pushText('\n');
+      } else if (t.startsWith('<img')) {
+        pushText(' 🖼 ');
+      } else if (t.startsWith('<li')) {
+        pushText('• ');
+      } else if (t.startsWith('</li') ||
+          t.startsWith('</p') ||
+          t.startsWith('</div') ||
+          t.startsWith('</h') ||
+          t.startsWith('</tr')) {
+        pushText('\n');
+      } else if (t.startsWith('</t')) {
+        pushText('  |  ');
+      } else if (t.startsWith('</')) {
+        if (stack.length > 1) stack.removeLast();
+      } else if (t == '<b>' || t == '<strong>') {
+        stack.add(cur.copyWith(fontWeight: FontWeight.w800));
+      } else if (t == '<i>' || t == '<em>') {
+        stack.add(cur.copyWith(fontStyle: FontStyle.italic));
+      } else if (t == '<u>') {
+        stack.add(cur.copyWith(decoration: TextDecoration.underline));
+      } else if (t == '<sup>') {
+        stack.add(cur.copyWith(
+            fontSize: (fontSize * 0.72),
+            height: 1.0));
+      } else if (t == '<sub>') {
+        stack.add(cur.copyWith(
+            fontSize: (fontSize * 0.72),
+            height: 1.0));
+      }
+      // balises ouvertes neutres (<p>, <div>, <table>, <tr>, <td>, <span>…)
+      // : le style courant reste appliqué.
+      pos = m.end;
+    }
+    if (pos < src.length) {
+      pushText(pedaDecodeHtmlEntities(src.substring(pos)));
+    }
+    return spans;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String src = html ?? '';
+    if (src.trim().isEmpty) {
+      return Text('—',
+          style: TextStyle(fontSize: fontSize, color: HelmPalette.graphite500));
+    }
+    final TextStyle base = TextStyle(
+      fontSize: fontSize,
+      height: 1.35,
+      color: color ?? HelmPalette.graphite900,
+      fontWeight: weight ?? FontWeight.w500,
+    );
+    return Text.rich(
+      TextSpan(children: _build(src, base)),
+      style: base,
+      maxLines: maxLines,
+      overflow: maxLines == null ? null : TextOverflow.ellipsis,
+    );
+  }
 }
 
 // ── Mode bilingue (piste anglophone) ─────────────────────────────────────────

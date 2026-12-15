@@ -54,7 +54,11 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
   // ⭐ 2026-12-14 — élèves du REGISTRE (forme web studentsData : numero,
   //    nom, prenom, sexe, absences[{week, day, marked}], motif, totaux).
   List<_RegStudent> _regStudents = const <_RegStudent>[];
-  List<int> _holidays = const <int>[];
+  // ⭐ 2026-12-15 — PARITÉ WEB/BACKEND : les fériés sont stockés en DATES ISO
+  //    « YYYY-MM-DD » (web holidays: string[] l.254 + PUT l.541 ; l'ancien code
+  //    mobile envoyait des entiers « jour du mois » → fériés perdus d'un côté à
+  //    l'autre). Les entiers hérités sont convertis au chargement.
+  List<String> _holidayDates = const <String>[];
   Map<String, dynamic>? _summaries;
   List<Map<String, dynamic>> _evaluations = const <Map<String, dynamic>>[];
   // ⭐ 2026-12-15 — notes des évaluations du mois (evaluationId → lignes),
@@ -126,6 +130,41 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
       } catch (_) {}
     }
     return null;
+  }
+
+  /// Fériés — parse tolérant du champ registre : DATES ISO web (« YYYY-MM-DD »)
+  /// OU entiers hérités « jour du mois » (ancienne écriture mobile) — les deux
+  /// sont normalisés en ISO pour l'enregistrement (web l.299-305).
+  List<String> _parseHolidayDates(dynamic raw) {
+    if (raw is! List) return const <String>[];
+    final String mm = _month.toString().padLeft(2, '0');
+    final List<String> out = <String>[];
+    for (final dynamic e in raw) {
+      final String s = '$e'.trim();
+      if (s.isEmpty) continue;
+      final DateTime? d = DateTime.tryParse(s);
+      if (d != null) {
+        out.add(
+            '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}');
+        continue;
+      }
+      final int? n = int.tryParse(s);
+      if (n != null && n >= 1 && n <= 31) {
+        out.add('${_year.toString().padLeft(4, '0')}-$mm-${n.toString().padLeft(2, '0')}');
+      }
+    }
+    return out..sort();
+  }
+
+  /// Jours du mois COURANT marqués fériés (grille + récapitulatif).
+  List<int> get _holidayDays {
+    final String mm = _month.toString().padLeft(2, '0');
+    final List<int> days = <int>[
+      for (final String iso in _holidayDates)
+        if (iso.length >= 10 && iso.substring(0, 7) == '${_year.toString().padLeft(4, '0')}-$mm')
+          int.tryParse(iso.substring(8, 10)) ?? 0,
+    ]..sort();
+    return days;
   }
 
   /// monthlyData[] du récapitulatif annuel — chaîne JSON côté API (web :
@@ -254,8 +293,8 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
       final PedaMyClass? curCls = _classes
           .where((PedaMyClass c) => (c.classId ?? c.id) == _classId)
           .firstOrNull;
-      final int effF = reg?['effectifJourFilles'] is num
-          ? (reg!['effectifJourFilles'] as num).toInt()
+      final int effF = (reg?['effectifJourGirls'] ?? reg?['effectifJourFilles']) is num
+          ? ((reg?['effectifJourGirls'] ?? reg?['effectifJourFilles']) as num).toInt()
           : regs.where((_RegStudent s) => s.sexe == 'F').length;
       final int effG = reg?['effectifJourGarcons'] is num
           ? (reg!['effectifJourGarcons'] as num).toInt()
@@ -284,12 +323,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
         _regStudents = regs;
         _summaries = summaries;
         _evaluations = evals;
-        _holidays = reg?['holidays'] is List
-            ? (reg!['holidays'] as List)
-                .map((dynamic e) => int.tryParse('$e') ?? 0)
-                .where((int e) => e > 0)
-                .toList()
-            : const <int>[];
+        _holidayDates = _parseHolidayDates(reg?['holidays']);
         _syncObsCtrls(summaries);
         _busy = false;
       });
@@ -477,6 +511,13 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
     final bool locked =
         _register?['status']?.toString() == 'SUBMITTED' ||
             _register?['status']?.toString() == 'VALIDATED';
+    // ⭐ PARITÉ WEB (l.894-902) : « Soumettre » actif UNIQUEMENT en DRAFT
+    //    (l'ancien mobile permettait aussi REJECTED) ; « Enregistrer » reste
+    //    actif jusqu'à la VALIDATION (web : Save toujours actif, le backend
+    //    fusionne les marques — anti-écrasement l.7449-7470).
+    final String status = _register?['status']?.toString() ?? 'DRAFT';
+    final bool canSubmit = status == 'DRAFT';
+    final bool canSave = status != 'VALIDATED';
     final List<_RegStudent> students = _regStudents;
     final PedaMyClass? cls = _classes
         .where((PedaMyClass c) => (c.classId ?? c.id) == _classId)
@@ -517,7 +558,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
                       icon: Icons.save_outlined,
                       small: true,
                       busy: _busy,
-                      onPressed: locked ? null : () => _saveRegister(context),
+                      onPressed: canSave ? () => _saveRegister(context) : null,
                     ),
                     PedaButton(
                       label: 'Soumettre au directeur',
@@ -525,9 +566,9 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
                       small: true,
                       bg: const Color(0xFF0E9F6E),
                       busy: _busy,
-                      onPressed: locked
-                          ? null
-                          : () => _submitUnified(context),
+                      onPressed: canSubmit
+                          ? () => _submitUnified(context)
+                          : null,
                     ),
                     PedaButton(
                       label: 'Notifier',
@@ -602,7 +643,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
                         )
                       else
                         _absenceGrid(students),
-                      if (_holidays.isNotEmpty) ...<Widget>[
+                      if (_holidayDays.isNotEmpty) ...<Widget>[
                         const SizedBox(height: 10),
                         Container(
                           width: double.infinity,
@@ -625,7 +666,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
                                 spacing: 6,
                                 runSpacing: 4,
                                 children: <Widget>[
-                                  for (final int h in _holidays)
+                                  for (final int h in _holidayDays)
                                     Container(
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: 7, vertical: 3),
@@ -751,7 +792,9 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
   /// Signatures — résolution AUTOMATIQUE comme le web (l.1221-1333) :
   /// signature + cachet du directeur (Paramètres direction, résolus par
   /// niveau), signature du titulaire (« Ma signature numérique »),
-  /// dessin manuel en repli (persisté dans le registre).
+  /// dessin manuel en repli (persisté dans le registre — web SignatureCanvas
+  /// l.1238-1244/1286-1292). Badges « Signé » / « En attente » + chip
+  /// « auto — Paramètres » comme le web (l.1208-1219).
   Widget _registerSignatures(bool locked) {
     final String? directorSig = _sigDirector ??
         _officialSeals?['directorSignature']?.toString();
@@ -759,9 +802,61 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
         _officialSeals?['stampRectangular']?.toString();
     final String? teacherSig =
         _sigTeacher ?? _settingsTeacherSignature;
-    Widget sigBox(String? dataUrl, {bool showStamp = false}) {
+    final bool directorAuto = _sigDirector == null &&
+        (_officialSeals?['directorSignature']?.toString() ?? '').isNotEmpty;
+    final bool teacherAuto =
+        _sigTeacher == null && (_settingsTeacherSignature ?? '').isNotEmpty;
+    Future<void> draw(bool isDirector) async {
+      final GlobalKey<PedaSignaturePadState> padKey =
+          GlobalKey<PedaSignaturePadState>();
+      final String? result = await showDialog<String>(
+        context: context,
+        builder: (BuildContext ctx) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: Text(
+              isDirector
+                  ? 'Signature du Directeur'
+                  : 'Signature du Titulaire',
+              style: const TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w900)),
+          content: SingleChildScrollView(
+            child: PedaSignaturePad(
+              key: padKey,
+              width: 300,
+              height: 130,
+              initial: isDirector ? _sigDirector : _sigTeacher,
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Annuler')),
+            TextButton(
+              onPressed: () async {
+                final String? data = await padKey.currentState?.export();
+                if (!ctx.mounted) return;
+                Navigator.pop(ctx, data);
+              },
+              child: const Text('Valider',
+                  style: TextStyle(fontWeight: FontWeight.w900)),
+            ),
+          ],
+        ),
+      );
+      if (result == null || !mounted) return;
+      setState(() {
+        if (isDirector) {
+          _sigDirector = result;
+        } else {
+          _sigTeacher = result;
+        }
+      });
+    }
+    Widget sigBox(String? dataUrl, {bool showStamp = false, bool auto = false, required bool isDirector}) {
+      final Widget body;
       if (dataUrl != null && dataUrl.isNotEmpty) {
-        return Container(
+        body = Container(
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
             border: Border.all(color: const Color(0xFF6EE7B7), width: 1.6),
@@ -771,7 +866,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
           child: Column(
             children: <Widget>[
               for (final String part in <String>[
-                if (dataUrl.startsWith('data:image')) dataUrl,
+                if (dataUrl.startsWith('data:image') || dataUrl.startsWith('http')) dataUrl,
                 if (showStamp && stamp != null && stamp.isNotEmpty) stamp,
               ])
                 Padding(
@@ -781,24 +876,79 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
             ],
           ),
         );
+      } else {
+        body = Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+          decoration: BoxDecoration(
+            border: Border.all(
+                color: const Color(0xFFCBD5E1),
+                width: 1.2,
+                style: BorderStyle.solid),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Column(
+            children: <Widget>[
+              const Text(
+                'Signature en attente',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 9, color: Color(0xFF94A3B8)),
+              ),
+              if (!locked) ...<Widget>[
+                const SizedBox(height: 6),
+                PedaButton(
+                  label: '✍️ Dessiner',
+                  icon: Icons.edit_outlined,
+                  small: true,
+                  onPressed: () => draw(isDirector),
+                ),
+              ],
+            ],
+          ),
+        );
       }
-      return Container(
-        height: 64,
-        width: double.infinity,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          border: Border.all(
-              color: const Color(0xFFCBD5E1),
-              width: 1.2,
-              style: BorderStyle.solid),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Text(
-          'Signature en attente (dessin possible via « Enregistrer »)',
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-              fontSize: 9, color: Color(0xFF94A3B8)),
-        ),
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          body,
+          const SizedBox(height: 5),
+          Row(children: <Widget>[
+            PedaStatusBadge(
+              label: dataUrl != null && dataUrl.isNotEmpty ? 'Signé' : 'En attente',
+              bg: dataUrl != null && dataUrl.isNotEmpty
+                  ? const Color(0xFFDCFCE7)
+                  : const Color(0xFFF1F5F9),
+              fg: dataUrl != null && dataUrl.isNotEmpty
+                  ? const Color(0xFF166534)
+                  : const Color(0xFF64748B),
+            ),
+            if (auto) ...<Widget>[
+              const SizedBox(width: 6),
+              const PedaStatusBadge(
+                label: 'auto — Paramètres',
+                bg: Color(0xFFEFF6FF),
+                fg: Color(0xFF1D4ED8),
+              ),
+            ],
+            if (!locked && dataUrl != null && dataUrl.isNotEmpty && !auto) ...<Widget>[
+              const Spacer(),
+              InkWell(
+                onTap: () => setState(() {
+                  if (isDirector) {
+                    _sigDirector = null;
+                  } else {
+                    _sigTeacher = null;
+                  }
+                }),
+                child: const Text('Effacer',
+                    style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFFDC2626))),
+              ),
+            ],
+          ]),
+        ],
       );
     }
 
@@ -822,7 +972,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
                     fontSize: 9, color: Color(0xFF64748B)),
               ),
               const SizedBox(height: 6),
-              sigBox(directorSig, showStamp: true),
+              sigBox(directorSig, showStamp: true, auto: directorAuto, isDirector: true),
             ],
           ),
         ),
@@ -837,12 +987,12 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
                       fontWeight: FontWeight.w900,
                       color: Color(0xFF1E293B))),
               Text(
-                '${_profile?.teacherName ?? 'Nom du titulaire'}',
+                '${widget.profile?.teacherName ?? 'Nom du titulaire'}',
                 style: const TextStyle(
                     fontSize: 9, color: Color(0xFF64748B)),
               ),
               const SizedBox(height: 6),
-              sigBox(teacherSig),
+              sigBox(teacherSig, auto: teacherAuto, isDirector: false),
             ],
           ),
         ),
@@ -857,7 +1007,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
     int count = 0;
     for (int d = 1; d <= daysInMonth; d++) {
       final int wd = DateTime(_year, _month, d).weekday;
-      if (wd <= 5 && !_holidays.contains(d)) count += wd == 3 ? 1 : 2;
+      if (wd <= 5 && !_holidayDays.contains(d)) count += wd == 3 ? 1 : 2;
     }
     return count;
   }
@@ -882,21 +1032,27 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
     );
   }
 
-  /// ⭐ 2026-12-14 — Semaines CALENDARIQUES (parité web getCellDate l.143-164)
-  ///    : grille démarrant le lundi de la 1re semaine du mois, 5 lignes ×
-  ///    lun-ven, valeur = jour du mois (null = hors mois).
+  /// ⭐ 2026-12-15 — PARITÉ WEB/BACKEND STRICTE (getCellDate web l.143-164 =
+  ///    computeMonthCells API l.7420-7442) : la SEMAINE 1 commence au PREMIER
+  ///    jour ouvré du mois (même un mercredi) ; on passe à la semaine suivante
+  ///    à la transition VENDREDI → LUNDI ; week-ends ignorés. L'ANCIEN code
+  ///    (lundi calendaire) laissait la semaine 1 vide quand le mois démarre
+  ///    un samedi/dimanche et REPOUSSAIT les derniers jours hors de la grille
+  ///    → marques (semaine, jour) désalignées du web et du backend.
   List<List<int?>> _buildWeeks() {
     final List<List<int?>> weeks = <List<int?>>[
       for (int w = 0; w < 5; w++) <int?>[for (int d = 0; d < 5; d++) null],
     ];
-    final int offset = DateTime(_year, _month, 1).weekday - 1; // lundi = 0
     final int total = DateTime(_year, _month + 1, 0).day;
-    final int start = 1 - offset;
-    for (int w = 0; w < 5; w++) {
-      for (int d = 0; d < 5; d++) {
-        final int dom = start + w * 7 + d;
-        if (dom >= 1 && dom <= total) weeks[w][d] = dom;
-      }
+    int currentWeek = 1;
+    int lastDow = -1;
+    for (int day = 1; day <= total; day++) {
+      final int dow = DateTime(_year, _month, day).weekday; // 1=lun … 5=ven
+      if (dow < 1 || dow > 5) continue; // week-ends ignorés
+      if (lastDow == 5 && dow == 1) currentWeek++;
+      if (currentWeek > 5) continue;
+      weeks[currentWeek - 1][dow - 1] = day;
+      lastDow = dow;
     }
     return weeks;
   }
@@ -928,8 +1084,9 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
   String _weekRangeLabel(List<int?> week) {
     final List<int> days = week.whereType<int>().toList();
     if (days.isEmpty) return '';
+    // Format web getWeekDateRanke l.184 : « 01/12 → 05/12 ».
     return '${days.first.toString().padLeft(2, '0')}/${_month.toString().padLeft(2, '0')}'
-        ' – ${days.last.toString().padLeft(2, '0')}/${_month.toString().padLeft(2, '0')}';
+        ' → ${days.last.toString().padLeft(2, '0')}/${_month.toString().padLeft(2, '0')}';
   }
 
   Widget _th(String label,
@@ -1091,7 +1248,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
             style: TextStyle(fontSize: 8, color: Color(0xFF94A3B8))),
       );
     }
-    if (_holidays.contains(dom)) {
+    if (_holidayDays.contains(dom)) {
       return Container(
         width: _kWDay,
         height: 30,
@@ -1103,7 +1260,11 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
         child: const Text('🎉', style: TextStyle(fontSize: 10)),
       );
     }
-    final String mark = s.absences[(week, day)] ?? '·';
+    // ⭐ PARITÉ BACKEND (pedagogical-space.service l.2186-2212) : les marques
+    //    stockées sont ASCII « - » (matin) / « | » (après-midi) / « + » (journée)
+    //    / « E » (excusé) — les glyphes « −  │ » ne sont que du rendu. Les
+    //    anciennes marques Unicode mobiles sont encore COLORÉES (lecture).
+    final String mark = _displayMark(s.absences[(week, day)] ?? '');
     const Map<String, Color> bgs = <String, Color>{
       '−': Color(0xFFFEF3C7),
       '│': Color(0xFFFEF3C7),
@@ -1125,12 +1286,26 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
         color: bgs[mark] ?? Colors.white,
         border: Border.all(color: const Color(0xFFCBD5E1), width: 0.6),
       ),
-      child: Text(mark,
+      child: Text(
+          mark.isEmpty ? '·' : mark,
           style: TextStyle(
               fontSize: 10,
               fontWeight: FontWeight.w900,
               color: fgs[mark] ?? const Color(0xFF94A3B8))),
     );
+  }
+
+  /// Glyphes d'affichage : ASCII stocké → symbole visuel (comme le web
+  /// l.1056-1068). Les marques Unicode héritées passent telles quelles.
+  static String _displayMark(String raw) {
+    switch (raw) {
+      case '-':
+        return '−';
+      case '|':
+        return '│';
+      default:
+        return raw;
+    }
   }
 
   /// Champ texte de cellule (Motif / Observation) — édition par dialogue,
@@ -1331,8 +1506,8 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
           _recapRow('Présence possible', '$possible'),
           _recapRow('Total absences', '$totalAbs'),
           _recapRow('Total présences effectives', '$effective'),
-          _recapRow('% présences', '${pctPresence.toStringAsFixed(1)}%'),
-          _recapRow('% absences', '${pctAbsence.toStringAsFixed(1)}%'),
+          _recapRow('% présences', '${pctPresence.toStringAsFixed(2)}%'),
+          _recapRow('% absences', '${pctAbsence.toStringAsFixed(2)}%'),
         ],
       ),
     );
@@ -2353,15 +2528,18 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
                 children: <Widget>[
                   for (final int d in workDays)
                     Material(
-                      color: _holidays.contains(d)
+                      color: _holidayDays.contains(d)
                           ? const Color(0xFFFECDD3)
                           : Colors.white,
                       borderRadius: BorderRadius.circular(9),
                       child: InkWell(
+                        // ⭐ Bascule en DATE ISO (parité web l.254/541).
                         onTap: () => setState(() {
-                          _holidays.contains(d)
-                              ? _holidays = _holidays.where((int e) => e != d).toList()
-                              : _holidays = <int>[..._holidays, d]..sort();
+                          final String iso = '${_year.toString().padLeft(4, '0')}-'
+                              '${_month.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}';
+                          _holidayDates.contains(iso)
+                              ? _holidayDates = _holidayDates.where((String e) => e != iso).toList()
+                              : _holidayDates = <String>[..._holidayDates, iso]..sort();
                         }),
                         borderRadius: BorderRadius.circular(9),
                         child: Container(
@@ -2370,18 +2548,18 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(9),
                             border: Border.all(
-                                color: _holidays.contains(d)
+                                color: _holidayDays.contains(d)
                                     ? const Color(0xFFE11D48)
                                     : HelmPalette.borderLight),
                           ),
                           child: Text(
-                            _holidays.contains(d)
+                            _holidayDays.contains(d)
                                 ? '${kPedaWeekDays[DateTime(_year, _month, d).weekday - 1].substring(0, 3)} $d · 🎉 Férié'
                                 : '${kPedaWeekDays[DateTime(_year, _month, d).weekday - 1].substring(0, 3)} $d',
                             style: TextStyle(
                                 fontSize: 9.5,
                                 fontWeight: FontWeight.w800,
-                                color: _holidays.contains(d)
+                                color: _holidayDays.contains(d)
                                     ? const Color(0xFF9F1239)
                                     : HelmPalette.graphite700),
                           ),
@@ -2400,7 +2578,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
                 child: Column(
                   children: <Widget>[
                     _recapRow('Demi-jours bruts', '$brut'),
-                    _recapRow('Jours fériés déclarés', '${_holidays.length}'),
+                    _recapRow('Jours fériés déclarés', '${_holidayDays.length}'),
                     _recapRow('Demi-jours déduits', '${brut - _demiJournees}'),
                     _recapRow('Total demi-jours du mois', '$_demiJournees'),
                   ],
@@ -2412,7 +2590,11 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
                   label: 'Enregistrer les paramètres',
                   icon: Icons.save_outlined,
                   busy: _busy,
-                  onPressed: () => _saveRegister(context),
+                  // ⭐ PARITÉ WEB (Settings save disabled when read-only,
+                  //    l.1544) : plus d'écriture sur un registre soumis/validé.
+                  onPressed: locked
+                      ? null
+                      : () => _saveRegister(context),
                 ),
               ),
             ],
@@ -2483,16 +2665,18 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
     }
   }
 
-  /// AM&PM absents → '+' (2 dj) · AM absent → '−' · PM absent → '│' ·
-  /// excusé → 'E' · présent → '' (rien).
+  /// AM&PM absents → '+' (2 dj) · AM absent → '-' · PM absent → '|' ·
+  /// excusé → 'E' · présent → '' (rien). ⭐ MARQUES ASCII identiques au
+  /// backend (syncAttendanceToRegister l.7484-7488) — l'ancien code écrivait
+  /// « −  │ » Unicode que le web et l'API ne comptent PAS → totaux à 0.
   static String _absMarkFor(String morning, String afternoon) {
     final bool mAbs = pedaStatusCode(morning) == 'ABSENT';
     final bool aAbs = pedaStatusCode(afternoon) == 'ABSENT';
     final bool mExc = pedaStatusCode(morning) == 'EXCUSED';
     final bool aExc = pedaStatusCode(afternoon) == 'EXCUSED';
     if (mAbs && aAbs) return '+';
-    if (mAbs) return '−';
-    if (aAbs) return '│';
+    if (mAbs) return '-';
+    if (aAbs) return '|';
     if (mExc || aExc) return 'E';
     return '';
   }
@@ -2529,12 +2713,15 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
         'totalPresencesEffectivesMois': effective,
         'pourcentagePresences': double.parse(pctP.toStringAsFixed(2)),
         'pourcentageAbsences': double.parse(pctA.toStringAsFixed(2)),
-        'holidays': _holidays,
-        // ⭐ 2026-12-15 — phrase d'arrêt PERSISTÉE (web l.1192-1216) + signatures.
+        'holidays': _holidayDates,
+        // ⭐ 2026-12-15 — phrase d'arrêt PERSISTÉE + PARITÉ CLÉ WEB :
+        //    le web lit « effectifJourGirls » (l.1184-1192) — l'ancien mobile
+        //    n'envoyait que « effectifJourFilles » → l'effectif filles ne
+        //    faisait jamais l'aller-retour entre les deux interfaces.
         'arreteDate': _arreteDateCtrl.text.trim(),
         'arreteHeure': _arreteHeureCtrl.text.trim(),
-        'effectifJourFilles':
-            int.tryParse(_effFillesCtrl.text.trim()) ?? effFilles,
+        'effectifJourGirls': int.tryParse(_effFillesCtrl.text.trim()) ?? effFilles,
+        'effectifJourFilles': int.tryParse(_effFillesCtrl.text.trim()) ?? effFilles,
         'effectifJourGarcons':
             int.tryParse(_effGarconsCtrl.text.trim()) ?? effGarcons,
         'teacherSignature': _sigTeacher,
@@ -2738,11 +2925,16 @@ class _RegStudent {
 
   String get fullName => ('$nom $prenom').trim();
 
-  /// Total d'absences en demi-journées : −/│ = 1, + = 2, E excusé = 0.
+  /// Total d'absences en demi-journées (backend l.7508) : '-'/'|' = 1,
+  /// '+' = 2, 'E' excusé = 0. Tolérant aux marques Unicode héritées.
   int get absenceCount {
     int t = 0;
-    for (final String m in absences.values) {
-      t += (m == '−' || m == '│') ? 1 : (m == '+') ? 2 : 0;
+    for (final String raw in absences.values) {
+      if (raw == '+' || raw == '−') {
+        t += 2;
+      } else if (raw == '-' || raw == '|' || raw == '│') {
+        t += 1;
+      }
     }
     return t;
   }
@@ -2780,8 +2972,13 @@ class _AppelSheetState extends State<_AppelSheet> {
   void initState() {
     super.initState();
     _rows = List<PedaAttendanceRow>.from(widget.initialStudents);
+    // ⭐ PARITÉ WEB (AppelModal l.1758-1762) : élèves triés ALPHABÉTIQUEMENT.
+    _rows.sort(_byName);
     _load();
   }
+
+  static int _byName(PedaAttendanceRow a, PedaAttendanceRow b) =>
+      (a.name ?? '').toLowerCase().compareTo((b.name ?? '').toLowerCase());
 
   Future<void> _load() async {
     setState(() => _loading = true);
@@ -2792,7 +2989,8 @@ class _AppelSheetState extends State<_AppelSheet> {
       if (!mounted) return;
       setState(() {
         if (rows.isNotEmpty) {
-          _rows = rows.map(PedaAttendanceRow.fromJson).toList();
+          _rows = rows.map(PedaAttendanceRow.fromJson).toList()
+            ..sort(_byName);
         }
         _loading = false;
       });
@@ -2801,7 +2999,7 @@ class _AppelSheetState extends State<_AppelSheet> {
     }
   }
 
-  void _replace(int idx, {String? morning, String? afternoon}) {
+  void _replace(int idx, {String? morning, String? afternoon, bool? late}) {
     final PedaAttendanceRow s = _rows[idx];
     setState(() {
       _rows[idx] = PedaAttendanceRow(
@@ -2812,7 +3010,7 @@ class _AppelSheetState extends State<_AppelSheet> {
         morningStatus: morning ?? s.morningStatus,
         afternoonStatus: afternoon ?? s.afternoonStatus,
         eveningStatus: s.eveningStatus,
-        late: s.late,
+        late: late ?? s.late,
         notes: s.notes,
       );
     });
@@ -2891,7 +3089,7 @@ class _AppelSheetState extends State<_AppelSheet> {
                         lastDate: DateTime(_date.year + 1),
                       );
                       if (picked != null) {
-                        _date = picked;
+                        setState(() => _date = picked);
                         _load();
                       }
                     },
@@ -2999,13 +3197,59 @@ class _AppelSheetState extends State<_AppelSheet> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Text(
-            '${idx + 1}. ${s.name ?? 'Élève'}${s.late ? ' · ⏰ retard' : ''}',
+            '${idx + 1}. ${s.name ?? 'Élève'}',
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w800,
                 color: HelmPalette.graphite900),
           ),
+          const SizedBox(height: 4),
+          // ⭐ PARITÉ WEB (AppelModal l.1659-1661/1784-1786) : bascule « Late ».
+          Row(children: <Widget>[
+            InkWell(
+              onTap: () => _replace(idx, late: !s.late),
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                decoration: BoxDecoration(
+                  color: s.late
+                      ? const Color(0xFFF5A623)
+                      : const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                      color: s.late
+                          ? const Color(0xFFF5A623)
+                          : HelmPalette.borderLight),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: <Widget>[
+                  Icon(Icons.schedule_rounded,
+                      size: 12,
+                      color: s.late
+                          ? Colors.white
+                          : HelmPalette.graphite500),
+                  const SizedBox(width: 4),
+                  Text('⏰ En retard',
+                      style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          color: s.late
+                              ? Colors.white
+                              : HelmPalette.graphite700)),
+                ]),
+              ),
+            ),
+            if (s.late)
+              const Padding(
+                padding: EdgeInsets.only(left: 6),
+                child: Text('· statut LATE',
+                    style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFF5A623))),
+              ),
+          ]),
           const SizedBox(height: 7),
           Row(
             children: <Widget>[

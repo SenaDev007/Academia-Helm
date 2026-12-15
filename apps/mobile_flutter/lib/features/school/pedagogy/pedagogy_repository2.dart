@@ -840,4 +840,11 @@ class PedagogyApi2 {
   /// brut (Map OU List) ; les appelants testent déjà `d is List`.
   Future<dynamic> getRaw(String path, Map<String, dynamic> query) =>
       _get(path, query);
+
+  /// POST générique public — ⭐ 2026-12-15 « Réutiliser » du catalogue
+  /// (web CatalogueTab l.250-295 : duplicate-to-year cahiers journaux +
+  /// fiches pédagogiques vers l'année courante).
+  Future<Map<String, dynamic>?> postRaw(String path, Map<String, dynamic> body,
+      {Map<String, dynamic> query = const <String, dynamic>{}}) =>
+      _post(path, body, query: query);
 }

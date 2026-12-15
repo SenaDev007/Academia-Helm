@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -181,6 +183,13 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
         ('plans', en ? 'Scheme of Work' : 'Planifications Mensuelles'),
       if (!en && !hideMatPri)
         ('cahiers', 'Cahiers Journal & Fiches'),
+      // ⭐ 2026-12-15 — PARITÉ WEB (Dashboard → Fiches Pédagogiques) : l'onglet
+      //    « fiches » existait (carte KPI cliquable) mais AUCUN case dans
+      //    _content() → le tap retombait sur le tableau de bord : les fiches
+      //    étaient INVISIBLES et INVALIDABLES sur mobile. Web l.288/1007-1395 :
+      //    même liste + validation (sans signature, web l.3347-3349).
+      if (!en && !hideMatPri)
+        ('fiches', 'Fiches Pédagogiques'),
       if (!hideMatPri)
         ('registres', en ? 'Attendance Registers' : 'Registres d\u2019Appel'),
       if (!en && !hideMatPri)
@@ -261,6 +270,8 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
         return _plansView();
       case 'cahiers':
         return _docListView(_cahiers, 'Cahiers Journal', 'cahier-journals');
+      case 'fiches':
+        return _docListView(_fiches, 'Fiches Pédagogiques', 'fiches');
       case 'registres':
         return _docListView(_registers, 'Registres d\u2019Appel', 'registers');
       case 'evaluations':
@@ -654,13 +665,26 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
   }
 
   /// Modal de validation générique (Valider / Rejeter + motif obligatoire).
+  /// ⭐ 2026-12-15 — PARITÉ WEB : signature du directeur OBLIGATOIRE pour
+  ///    VALIDER un cahier journal / registre / évaluation (web l.2458-2463,
+  ///    l.3167, l.3952 — SignatureCanvas) ; PAS de signature sur les fiches
+  ///    (supprimées du web l.3347-3349) ; observation générale du directeur
+  ///    sur les cahiers journals (web l.2888-2897 directorGeneralObservation).
   Future<void> _validationModal(
       BuildContext context, PedaPendingDoc d, String kind) async {
     final TextEditingController reasonCtrl = TextEditingController();
+    final TextEditingController obsCtrl = TextEditingController();
     String action = 'VALIDATED';
+    String? sig = _directorSignature;
+    final bool signatureRequired =
+        kind != 'fiches'; // web : fiches SANS signature
+    final GlobalKey<PedaSignaturePadState> padKey =
+        GlobalKey<PedaSignaturePadState>();
     final bool? ok = await pedaSheet<bool>(
       context,
-      title: 'Cahier journal — ${d.className ?? 'validation'}',
+      // ⭐ FIX : le titre affichait « Cahier journal — » pour TOUTES les
+      //    catégories (l.663) → libellé réel de la catégorie.
+      title: '${kPedaDocTypeLabels[kind] ?? 'Document'} — ${d.className ?? 'validation'}',
       full: true,
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
@@ -759,6 +783,71 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
               ),
               const SizedBox(height: 12),
             ],
+            // ⭐ PARITÉ WEB — Observation générale du directeur (cahiers
+            //    journals uniquement, web l.2888-2897) : enregistrée avec la
+            //    décision (directorObservation).
+            if (kind == 'cahier-journals') ...<Widget>[
+              Text(
+                'Observation générale du directeur',
+                style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: HelmPalette.graphite700),
+              ),
+              const SizedBox(height: 5),
+              TextFormField(
+                controller: obsCtrl,
+                maxLines: 3,
+                style: const TextStyle(fontSize: 12),
+                decoration: InputDecoration(
+                  hintText: 'Observation visible par l\'enseignant (facultative)…',
+                  fillColor: const Color(0xFFF8FAFC),
+                  filled: true,
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            // ⭐ PARITÉ WEB — SIGNATURE obligatoire pour valider (sauf fiches).
+            if (signatureRequired && action == 'VALIDATED') ...<Widget>[
+              Row(children: <Widget>[
+                const Expanded(
+                  child: Text(
+                    'Signature du Directeur (obligatoire pour valider)',
+                    style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF1E293B)),
+                  ),
+                ),
+                if (sig != null && sig.isNotEmpty)
+                  InkWell(
+                    onTap: () => setModal(() => sig = null),
+                    child: const Text('Effacer',
+                        style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFFDC2626))),
+                  ),
+              ]),
+              const SizedBox(height: 5),
+              if (sig != null && sig.isNotEmpty)
+                Container(
+                  decoration: BoxDecoration(
+                    border: Border.all(color: const Color(0xFF6EE7B7), width: 1.6),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: pedaImageFromDataUrl(sig, height: 70),
+                )
+              else
+                PedaSignaturePad(
+                  key: padKey,
+                  width: 340,
+                  height: 130,
+                ),
+              const SizedBox(height: 12),
+            ],
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: <Widget>[
@@ -789,12 +878,28 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
       pedaToast(context, 'Motif du rejet obligatoire', error: true);
       return;
     }
+    String? signature;
+    if (signatureRequired && action == 'VALIDATED') {
+      if (sig != null && sig.isNotEmpty) {
+        signature = sig;
+      } else {
+        signature = await padKey.currentState?.export();
+      }
+      if (signature == null || signature.isEmpty) {
+        pedaToast(context,
+            'Signature du directeur requise pour valider', error: true);
+        return;
+      }
+    }
     setState(() => _busy = true);
     try {
       final Map<String, dynamic> body = <String, dynamic>{
         'action': action,
         'validatedBy': pedaUserId(ref),
         if (action == 'REJECTED') 'rejectionReason': reasonCtrl.text.trim(),
+        if (signature != null) 'directorSignature': signature,
+        if (kind == 'cahier-journals' && obsCtrl.text.trim().isNotEmpty)
+          'directorObservation': obsCtrl.text.trim(),
       };
       switch (kind) {
         case 'cahier-journals':
@@ -890,19 +995,157 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
 
   List<Widget> _detailFields(Map<String, dynamic> detail) {
     const Set<String> skip = <String>{'id', 'createdAt', 'updatedAt', '__v'};
-    return detail.entries
-        .where((MapEntry<String, dynamic> e) =>
-            !skip.contains(e.key) &&
-            e.value != null &&
-            e.value.toString().isNotEmpty)
-        .take(14)
-        .map((MapEntry<String, dynamic> e) => PedaInfoRow(
-              label: e.key,
-              value: e.value is Map || e.value is List
-                  ? '[…]'
-                  : e.value.toString(),
-            ))
-        .toList();
+    final List<Widget> out = <Widget>[];
+    // ⭐ 2026-12-15 — FIN DES « BALISES ET ÉCRITURES BIZARRES » : les valeurs
+    //    HTML produites par l'éditeur web (RichTextEditor) passent par
+    //    pedaHtmlToPlain (miroir du dangerouslySetInnerHTML web l.2593/3463).
+    for (final MapEntry<String, dynamic> e in detail.entries) {
+      if (skip.contains(e.key) || e.value == null) continue;
+      final dynamic v = e.value;
+      if (v is Map) {
+        // Cahier journal : entries = { jour: { colonne: html } } → grille
+        // lisible jour par jour (web CahierJournalDirectorDetail l.2403+).
+        if (e.key == 'entries') {
+          out.addAll(_journalEntriesWidgets(v));
+          continue;
+        }
+        out.add(PedaInfoRow(label: _detailLabel(e.key), value: '[${v.length} champ(s)]'));
+        continue;
+      }
+      if (v is List) {
+        out.add(PedaInfoRow(label: _detailLabel(e.key), value: '${v.length} élément(s)'));
+        continue;
+      }
+      final String s = v.toString();
+      if (s.isEmpty) continue;
+      out.add(PedaInfoRow(label: _detailLabel(e.key), value: pedaHtmlToPlain(s)));
+    }
+    return out.take(30).toList();
+  }
+
+  /// Libellés lisibles des champs de détail (camelCase → libellé).
+  String _detailLabel(String key) {
+    const Map<String, String> labels = <String, String>{
+      'status': 'Statut', 'className': 'Classe', 'classLevel': 'Classe',
+      'teacherName': 'Enseignant', 'weekStartDate': 'Semaine du',
+      'weekEndDate': 'au', 'month': 'Mois', 'year': 'Année',
+      'observations': 'Observations', 'observationsHtml': 'Observations',
+      'directorGeneralObservation': 'Observation du directeur',
+      'directorObservation': 'Observation du directeur',
+      'rejectionReason': 'Motif du rejet', 'submittedAt': 'Soumis le',
+      'validatedAt': 'Validé le', 'validatedBy': 'Validé par',
+      'titre': 'Titre', 'title': 'Titre', 'theme': 'Thème', 'THEME': 'Thème',
+      'sheetType': 'Type de fiche', 'lessonDate': 'Date de la leçon',
+      'duree': 'Durée', 'competence': 'Compétence', 'habilete': 'Compétences transversales',
+      'prealable': 'Compétences transdisciplinaires', 'contenu': 'Connaissances et techniques',
+      'methodes': 'Stratégie d\'apprentissage', 'moyensDidactiques': 'Stratégie d\'enseignement/évaluation',
+      'evaluation': 'Matériel', 'evaluationPrevue': 'Évaluation prévue',
+      'retenons': 'Retenons', 'materiel': 'Matériel', 'objectifs': 'Objectifs pédagogiques',
+      'seuilReussite': 'Seuil de réussite', 'studentsData': 'Élèves',
+      'holidays': 'Jours fériés', 'demiJourneeMois': 'Demi-journées du mois',
+      'effectifJourGirls': 'Effectif filles du jour', 'effectifJourGarcons': 'Effectif garçons du jour',
+      'arreteDate': 'Date d\'arrêté', 'arreteHeure': 'Heure d\'arrêté',
+      'className_FR': 'Classe',
+    };
+    if (labels.containsKey(key)) return labels[key]!;
+    final String spaced = key
+        .replaceAllMapped(RegExp(r'([A-Z])'), (RegExpMatch m) => ' ${m[1]!.toLowerCase()}')
+        .trim();
+    return spaced.isEmpty ? key : spaced;
+  }
+
+  /// Grille cahier journal lisible pour le directeur : un bloc par jour,
+  /// une ligne par colonne (matière), contenu HTML nettoyé.
+  List<Widget> _journalEntriesWidgets(dynamic entries) {
+    final List<Widget> out = <Widget>[
+      const SizedBox(height: 8),
+      Text('Contenu du cahier journal',
+          style: const TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w900,
+              color: HelmPalette.graphite900)),
+      const SizedBox(height: 6),
+    ];
+    if (entries is String && entries.trim().isNotEmpty) {
+      try {
+        final dynamic decoded = jsonDecode(entries);
+        if (decoded is Map) return _journalEntriesWidgets(decoded);
+      } catch (_) {}
+    }
+    if (entries is! Map) {
+      out.add(const Text('Aucun contenu journalisé.',
+          style: TextStyle(fontSize: 10.5, color: HelmPalette.graphite500)));
+      return out;
+    }
+    const List<String> dayOrder = <String>[
+      'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi',
+    ];
+    final List<MapEntry<String, dynamic>> dayEntries = entries.entries
+        .where((MapEntry<String, dynamic> e) => e.value is Map)
+        .toList()
+      ..sort((MapEntry<String, dynamic> a, MapEntry<String, dynamic> b) {
+        final int ia = dayOrder.indexOf(a.key.toLowerCase());
+        final int ib = dayOrder.indexOf(b.key.toLowerCase());
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+      });
+    if (dayEntries.isEmpty) {
+      out.add(const Text('Aucun contenu journalisé.',
+          style: TextStyle(fontSize: 10.5, color: HelmPalette.graphite500)));
+      return out;
+    }
+    for (final MapEntry<String, dynamic> day in dayEntries) {
+      final Map<dynamic, dynamic> cols = day.value as Map<dynamic, dynamic>;
+      out.add(Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: HelmPalette.borderLight),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(day.key.toUpperCase(),
+                style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w900,
+                    color: HelmPalette.navy800)),
+            const SizedBox(height: 5),
+            for (final MapEntry<dynamic, dynamic> col in cols.entries) ...<Widget>[
+              if ('${col.key}'.startsWith('__') || '${col.key}' == 'directorObservation')
+                continue,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  SizedBox(
+                    width: 104,
+                    child: Text(
+                      '${col.key}',
+                      style: const TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          color: HelmPalette.graphite700),
+                    ),
+                  ),
+                  Expanded(
+                    // ⭐ RENDU RICHE (gras/souligné/puces) — miroir du
+                    //    dangerouslySetInnerHTML web, fin du texte plat.
+                    child: PedaHtmlText(
+                      html: '${col.value ?? ''}',
+                      fontSize: 10,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 3),
+            ],
+          ],
+        ),
+      ));
+    }
+    return out;
   }
 
   // ═════════════════════════════════════════════════════════════════════════
@@ -1633,6 +1876,18 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                   value: '${pedaDate(c.weekStartDate)} → ${pedaDate(c.weekEndDate)}'),
               PedaInfoRow(label: 'Classes', value: c.classNames.join(', ')),
               PedaInfoRow(label: 'Statut', value: c.status),
+              // ⭐ PARITÉ WEB (SemainierDirectorDetail l.4687-4716) : la
+              //    signature du semainier était invisible sur mobile.
+              if ((c.teacherSignature ?? '').isNotEmpty) ...<Widget>[
+                const SizedBox(height: 8),
+                Text('Signature du Semainier',
+                    style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w900,
+                        color: HelmPalette.graphite700)),
+                const SizedBox(height: 4),
+                pedaImageFromDataUrl(c.teacherSignature!, height: 56),
+              ],
               const SizedBox(height: 12),
               for (int i = 0; i < 5; i++) ...<Widget>[
                 _reportCard('Rapport ${kPedaWeekDays[i]}', reports[i]),

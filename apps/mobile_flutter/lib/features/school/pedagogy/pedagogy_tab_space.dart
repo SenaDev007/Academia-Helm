@@ -281,9 +281,12 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
           isDirector: _globalAccess,
         );
       case 'journal':
-        // ⭐ EN : « Weekly Record of Work » (documentType=WEEKLY_RECORD).
+        // ⭐ EN : « Weekly Record of Work » — CONTENEUR web 2 sous-onglets
+        //    (Weekly Record of Work / Catalogue, CahierJournalFichesContainer
+        //    EN l.40-113) : l'ancien montage du document seul laissait la
+        //    piste anglophone SANS catalogue.
         if (widget.isEnglishTrack) {
-          return PedagogyWeeklyRecordEnView(
+          return PedagogyWeeklyRecordEnContainer(
             api: _api!,
             profile: _profile,
             reload: _load,

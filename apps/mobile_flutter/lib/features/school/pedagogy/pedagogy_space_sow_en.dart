@@ -330,7 +330,10 @@ class _EnPlanDocViewState extends ConsumerState<_EnPlanDocView> {
         ..clear()
         ..addAll(<String, String>{
           for (final PedaPlanCell c in _plan.cells)
-            _cellKey(c): c.content ?? '',
+            // ⭐ 2026-12-15 — ZONES ENRICHIES : le contenu serveur est du HTML
+            //    (RichTextEditor web) → TEXTE propre pour l'édition (fin des
+            //    balises visibles dans les cellules EN).
+            _cellKey(c): pedaHtmlToPlain(c.content ?? ''),
         });
       // Matières découvertes dans les cellules (repli si my-classes vide).
       if (_subjects.isEmpty) {
@@ -373,7 +376,9 @@ class _EnPlanDocViewState extends ConsumerState<_EnPlanDocView> {
               'subDomain': e.key.split('|').elementAt(1),
               'weekNumber':
                   _isSow ? (int.tryParse(e.key.split('|').last) ?? 1) : 0,
-              'content': e.value.trim(),
+              // ⭐ PARITÉ WEB : contenu HTML (l'ancien mobile envoyait du
+              //    texte brut — le web affichait alors les \n littéraux).
+              'content': pedaPlainToHtmlRich(e.value.trim()),
               'isCustom': true,
             },
       ],
@@ -503,15 +508,14 @@ class _EnPlanDocViewState extends ConsumerState<_EnPlanDocView> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            TextField(
+            // ⭐ ZONE ENRICHIE (miroir du RichTextEditor web) : insertions
+            //    Titre souligné / Gras / listes / Tableau / Symboles.
+            PedaRichField(
+              label: label,
               controller: _cellCtl,
-              maxLines: 6,
-              minLines: 3,
-              autofocus: true,
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(),
-                hintText: 'Enter content…',
-              ),
+              minLines: 4,
+              maxLines: 12,
+              hint: 'Enter content…',
             ),
             const SizedBox(height: 12),
             Row(
@@ -806,6 +810,13 @@ class _EnPlanDocViewState extends ConsumerState<_EnPlanDocView> {
 
   /// Feuille d'édition d'une semaine SOW : les 5 colonnes.
   void _openWeekColumnsSheet(int week) {
+    // Contrôleurs par colonne — écriture de retour au « Save week ».
+    final Map<String, TextEditingController> weekCtrls =
+        <String, TextEditingController>{
+      for (final String col in kSowColumns)
+        col: TextEditingController(
+            text: _cellContent[_keyFor(_subject!, col, week)] ?? ''),
+    };
     pedaSheet<void>(
       context,
       title: 'Week $week — $_subject',
@@ -814,30 +825,15 @@ class _EnPlanDocViewState extends ConsumerState<_EnPlanDocView> {
         shrinkWrap: true,
         children: <Widget>[
           for (final String col in kSowColumns) ...<Widget>[
-            Text(col,
-                style: const TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w900,
-                    color: HelmPalette.graphite500,
-                    letterSpacing: 1.1)),
-            const SizedBox(height: 6),
-            TextField(
-              controller: TextEditingController(
-                  text: _cellContent[_keyFor(_subject!, col, week)] ?? ''),
-              maxLines: 3,
+            // ⭐ ZONES ENRICHIES (miroir du RichTextEditor web) : chaque
+            //    colonne Scheme of Work devient une zone enrichie.
+            PedaRichField(
+              label: col,
+              controller: weekCtrls[col]!,
               minLines: 2,
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-              onChanged: (String v) {
-                final String key = _keyFor(_subject!, col, week);
-                if (v.trim().isEmpty) {
-                  _cellContent.remove(key);
-                } else {
-                  _cellContent[key] = v.trim();
-                }
-              },
+              maxLines: 6,
+              hint: '—',
+              enabled: true,
             ),
             const SizedBox(height: 12),
           ],
@@ -850,7 +846,18 @@ class _EnPlanDocViewState extends ConsumerState<_EnPlanDocView> {
                 small: true,
                 busy: _busy,
                 onPressed: () async {
-                  setState(() {}); // rafraîchit l'aperçu
+                  // ⭐ Écriture de retour dans _cellContent (5 colonnes).
+                  setState(() {
+                    for (final String col in kSowColumns) {
+                      final String key = _keyFor(_subject!, col, week);
+                      final String v = weekCtrls[col]!.text.trim();
+                      if (v.isEmpty) {
+                        _cellContent.remove(key);
+                      } else {
+                        _cellContent[key] = v;
+                      }
+                    }
+                  });
                   Navigator.of(ctx).pop();
                   await _autoSave();
                 },
@@ -968,5 +975,550 @@ class _EnPlanDocViewState extends ConsumerState<_EnPlanDocView> {
         ],
       ),
     );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⭐ 2026-12-15 — PARITÉ WEB (CahierJournalFichesContainer.tsx EN, 114 l.) :
+// l'onglet « Weekly Record of Work » de la piste anglophone est un CONTENEUR
+// à 2 sous-onglets — 1. « Weekly Record of Work » (grille) ; 2. « Catalogue »
+// (archive hiérarchique des Weekly Records des années antérieures,
+// WeeklyRecordCatalogueTab.tsx 636 l.). L'ANCIEN mobile montait le document
+// SEUL : aucun sous-onglet, AUCUN catalogue EN.
+// Catalogue masqué pour un compte secondaire-only sans accès global
+// (miroir showCatalogue = !isSecondaryLevel || hasGlobalAccess, l.66).
+// ═══════════════════════════════════════════════════════════════════════════
+class PedagogyWeeklyRecordEnContainer extends ConsumerStatefulWidget {
+  const PedagogyWeeklyRecordEnContainer({
+    super.key,
+    required this.api,
+    required this.profile,
+    required this.reload,
+    this.isDirector = false,
+  });
+
+  final PedagogyApi2 api;
+  final PedaProfileFull? profile;
+  final VoidCallback reload;
+  final bool isDirector;
+
+  @override
+  ConsumerState<PedagogyWeeklyRecordEnContainer> createState() =>
+      _PedagogyWeeklyRecordEnContainerState();
+}
+
+class _PedagogyWeeklyRecordEnContainerState
+    extends ConsumerState<PedagogyWeeklyRecordEnContainer> {
+  String _subTab = 'cahier';
+
+  bool get _showCatalogue => !pedaHideMatPrimaireOnly(ref);
+
+  @override
+  Widget build(BuildContext context) {
+    final List<(String, String)> tabs = <(String, String)>[
+      ('cahier', 'Weekly Record of Work'),
+      if (_showCatalogue) ('catalogue', 'Catalogue'),
+    ];
+    return Column(
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          child: PedaSubTabBar(
+            tabs: tabs,
+            active: _subTab,
+            onSelect: (String id) => setState(() => _subTab = id),
+          ),
+        ),
+        Expanded(
+          child: _subTab == 'catalogue' && _showCatalogue
+              ? _EnWeeklyCatalogueView(api: widget.api)
+              : _EnPlanDocView(
+                  api: widget.api,
+                  profile: widget.profile,
+                  reload: widget.reload,
+                  isDirector: widget.isDirector,
+                  mode: _EnDocMode.weeklyRecord,
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Catalogue EN — WeeklyRecordCatalogueTab.tsx : arbre Class → Academic year
+/// → Term, actions View / PDF / Reuse (duplicate-to-year → Brouillon).
+class _EnWeeklyCatalogueView extends ConsumerStatefulWidget {
+  const _EnWeeklyCatalogueView({required this.api});
+
+  final PedagogyApi2 api;
+
+  @override
+  ConsumerState<_EnWeeklyCatalogueView> createState() =>
+      _EnWeeklyCatalogueViewState();
+}
+
+class _EnWeeklyCatalogueViewState extends ConsumerState<_EnWeeklyCatalogueView> {
+  bool _loading = true;
+  bool _busy = false;
+  Map<String, dynamic>? _data;
+  String _search = '';
+  final Set<String> _openYears = <String>{};
+  final Set<String> _openClasses = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final String? userId = widget.profile?.teacherId ?? pedaUserId(ref);
+      final dynamic res = await widget.api.getRaw(
+          '/pedagogy-space/weekly-record-catalogue',
+          <String, dynamic>{'teacherId': userId});
+      if (!mounted) return;
+      setState(() {
+        _data = res is Map<String, dynamic> ? res : null;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  String _statusLabel(String? status) => switch (status) {
+        'VALIDATED' => 'Validated',
+        'SUBMITTED' => 'Submitted',
+        'REJECTED' => 'Rejected',
+        _ => 'Draft',
+      };
+
+  (Color, Color) _statusColors(String? status) => switch (status) {
+        'VALIDATED' => (const Color(0xFFDCFCE7), const Color(0xFF166534)),
+        'SUBMITTED' => (const Color(0xFFDBEAFE), const Color(0xFF1E40AF)),
+        'REJECTED' => (const Color(0xFFFEE2E2), const Color(0xFF991B1B)),
+        _ => (const Color(0xFFF1F5F9), HelmPalette.graphite700),
+      };
+
+  List<Map<String, dynamic>> get _classes {
+    final dynamic c = _data?['classes'];
+    return c is List
+        ? c.whereType<Map<String, dynamic>>().toList()
+        : const <Map<String, dynamic>>[];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const PedaCenterLoader(message: 'Loading Weekly Record catalogue…');
+    }
+    final List<Map<String, dynamic>> classes = _search.trim().isEmpty
+        ? _classes
+        : _classes
+            .where((Map<String, dynamic> c) =>
+                '${c['name'] ?? c['classLevel'] ?? ''}'
+                    .toLowerCase()
+                    .contains(_search.trim().toLowerCase()))
+            .toList();
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        children: <Widget>[
+          PedaPanel(
+            title: 'Catalogue',
+            controls: TextField(
+              onChanged: (String v) => setState(() => _search = v),
+              decoration: InputDecoration(
+                hintText: 'Search a class…',
+                prefixIcon: const Icon(Icons.search, size: 18),
+                isDense: true,
+                filled: true,
+                fillColor: Colors.white,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: HelmPalette.borderLight),
+                ),
+              ),
+            ),
+            child: classes.isEmpty
+                ? const PedaEmptyState(
+                    message: 'Catalogue empty — No Weekly Record of Work found '
+                        'for your account yet. Start by saving a Weekly Record '
+                        'in the main tab.',
+                    icon: Icons.folder_off_outlined,
+                  )
+                : Column(children: <Widget>[
+                    for (final Map<String, dynamic> c in classes)
+                      _classCard(c),
+                  ]),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _classCard(Map<String, dynamic> c) {
+    final String name =
+        '${c['name'] ?? c['classLevel'] ?? 'Class'}';
+    final String key = 'class:$name';
+    final List<Map<String, dynamic>> years = c['academicYears'] is List
+        ? (c['academicYears'] as List).whereType<Map<String, dynamic>>().toList()
+        : const <Map<String, dynamic>>[];
+    final bool open = _openClasses.contains(key);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          InkWell(
+            onTap: () => setState(() => open
+                ? _openClasses.remove(key)
+                : _openClasses.add(key)),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                    open
+                        ? Icons.folder_open_rounded
+                        : Icons.folder_rounded,
+                    size: 17,
+                    color: const Color(0xFFB45309)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(name,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w900,
+                          color: HelmPalette.graphite900)),
+                ),
+                Icon(
+                    open
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    size: 18,
+                    color: HelmPalette.graphite500),
+              ],
+            ),
+          ),
+          Text('${years.length} year(s) with records',
+              style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: HelmPalette.navy700)),
+          if (open) ...<Widget>[
+            const SizedBox(height: 8),
+            ...years.map(_yearCard),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _yearCard(Map<String, dynamic> y) {
+    final String yearId = '${y['id'] ?? ''}';
+    final String label = '${y['label'] ?? 'Academic year'}';
+    final bool active = y['isActive'] == true;
+    final String key = 'year:$yearId:$label';
+    final List<Map<String, dynamic>> terms = y['terms'] is List
+        ? (y['terms'] as List).whereType<Map<String, dynamic>>().toList()
+        : const <Map<String, dynamic>>[];
+    final bool open = _openYears.contains(key);
+    final bool isCurrentYear =
+        yearId == (pedaAcademicYearId(ref) ?? '');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        InkWell(
+          onTap: () => setState(() =>
+              open ? _openYears.remove(key) : _openYears.add(key)),
+          child: Row(
+            children: <Widget>[
+              const Text('📂',
+                  style: TextStyle(fontSize: 12)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(label,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF3730A3))),
+              ),
+              if (active)
+                const PedaStatusBadge(
+                    label: 'CURRENT',
+                    bg: Color(0xFFDCFCE7),
+                    fg: Color(0xFF166534)),
+              Icon(
+                  open
+                      ? Icons.expand_less_rounded
+                      : Icons.expand_more_rounded,
+                  size: 16,
+                  color: HelmPalette.graphite500),
+            ],
+          ),
+        ),
+        if (open) ...<Widget>[
+          const SizedBox(height: 6),
+          if (terms.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(left: 18, bottom: 6),
+              child: Text('No Weekly Record for this academic year.',
+                  style: TextStyle(
+                      fontSize: 10,
+                      fontStyle: FontStyle.italic,
+                      color: HelmPalette.graphite500)),
+            )
+          else
+            ...terms.map((Map<String, dynamic> t) => _termRow(
+                  t,
+                  yearId: yearId,
+                  yearLabel: label,
+                  isCurrentYear: isCurrentYear,
+                )),
+        ],
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+
+  Widget _termRow(Map<String, dynamic> t,
+      {required String yearId,
+      required String yearLabel,
+      required bool isCurrentYear}) {
+    final String month = '${t['month'] ?? t['term'] ?? ''}';
+    final String classLevel =
+        '${t['classLevel'] ?? t['className'] ?? ''}';
+    final String? status = t['status']?.toString();
+    final (Color bg, Color fg) = _statusColors(status);
+    final int cells = t['cellCount'] is num ? (t['cellCount'] as num).toInt() : 0;
+    final String teacher = '${t['teacherName'] ?? t['teacher'] ?? ''}';
+    return Container(
+      margin: const EdgeInsets.only(left: 12, bottom: 6),
+      padding: const EdgeInsets.all(9),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  '$month — ${enClassCodeLabel(classLevel)}',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w900,
+                      color: HelmPalette.graphite900),
+                ),
+              ),
+              PedaStatusBadge(
+                  label: _statusLabel(status), bg: bg, fg: fg),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            '$cells entries'
+            '${teacher.isNotEmpty ? ' · Teacher: $teacher' : ''}'
+            '${(t['headTeacherInitials'] ?? '').toString().isNotEmpty ? ' · Head Teacher: ${t['headTeacherInitials']}' : ''}',
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+                fontSize: 9.5, color: HelmPalette.graphite700),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: <Widget>[
+              PedaButton(
+                label: 'View',
+                icon: Icons.visibility_outlined,
+                small: true,
+                onPressed: () => _viewTerm(month, classLevel),
+              ),
+              PedaButton(
+                label: 'PDF',
+                icon: Icons.picture_as_pdf_outlined,
+                small: true,
+                bg: const Color(0xFFDC2626),
+                onPressed: () => pedaPdfShare(
+                    context,
+                    'Weekly Record $month ${enClassCodeLabel(classLevel)}',
+                    '/pedagogy/monthly-plans/export-pdf'
+                    '?academicYearId=$yearId&classLevel=$classLevel'
+                    '&month=${Uri.encodeComponent(month)}'
+                    '&teacherId=${t['teacherId'] ?? pedaUserId(ref) ?? ''}'
+                    '&documentType=WEEKLY_RECORD'),
+              ),
+              // ⭐ Parité web (l.456-461) : « Reuse » masqué sur l'année
+              //    courante — l'enregistrement est déjà dans le main tab.
+              if (!isCurrentYear)
+                PedaButton(
+                  label: 'Reuse',
+                  icon: Icons.copy_rounded,
+                  small: true,
+                  bg: const Color(0xFF1D4ED8),
+                  busy: _busy,
+                  onPressed: () => _reuseTerm(t, yearId, month, classLevel),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Visionneuse inline (web WeeklyRecordViewer l.477-636) : grille
+  /// subjects × 12 semaines, lecture seule.
+  Future<void> _viewTerm(String month, String classLevel) async {
+    final String? yearId = pedaAcademicYearId(ref);
+    if (yearId == null) return;
+    await pedaSheet<void>(
+      context,
+      title: 'Weekly Record of Work — $month',
+      full: true,
+      builder: (BuildContext ctx) => FutureBuilder<Map<String, dynamic>?>(
+        future: widget.api.getRaw('/pedagogy/monthly-plans',
+            <String, dynamic>{
+          'academicYearId': yearId,
+          'classLevel': classLevel,
+          'month': month,
+          'teacherId': widget.profile?.teacherId ?? pedaUserId(ref) ?? '',
+          'documentType': 'WEEKLY_RECORD',
+        }).then((dynamic d) => d is Map<String, dynamic> ? d : null),
+        builder: (BuildContext ctx2,
+            AsyncSnapshot<Map<String, dynamic>?> snap) {
+          if (snap.connectionState == ConnectionState.waiting) {
+            return const PedaCenterLoader(message: 'Loading…');
+          }
+          final Map<String, dynamic>? plan = snap.data;
+          final Map<String, String> bySubjectWeek =
+              <String, String>{};
+          final Set<String> subjects = <String>{};
+          final dynamic cells = plan?['data'] is Map<String, dynamic>
+              ? (plan!['data'] as Map<String, dynamic>)['cells']
+              : plan?['cells'];
+          if (cells is List) {
+            for (final Map<String, dynamic> cell
+                in cells.whereType<Map<String, dynamic>>()) {
+              final String subj = '${cell['domain'] ?? ''}';
+              final String week = '${cell['subDomain'] ?? ''}';
+              subjects.add(subj);
+              bySubjectWeek['$subj|$week'] =
+                  pedaHtmlToPlain('${cell['content'] ?? ''}');
+            }
+          }
+          final List<String> subjList = subjects.toList()..sort();
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+            children: <Widget>[
+              PedaInfoRow(label: 'Term', value: month),
+              PedaInfoRow(label: 'Class', value: enClassCodeLabel(classLevel)),
+              if (subjList.isEmpty)
+                const PedaEmptyState(
+                    message: 'No entries found in this record.',
+                    icon: Icons.inbox_outlined)
+              else ...<Widget>[
+                for (final String subj in subjList) ...<Widget>[
+                  Text(subj.toUpperCase(),
+                      style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w900,
+                          color: HelmPalette.navy800)),
+                  const SizedBox(height: 5),
+                  for (int w = 1; w <= 12; w++)
+                    if ((bySubjectWeek['$subj|$w'] ?? '').isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 5),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            SizedBox(
+                              width: 96,
+                              child: Text('Week $w',
+                                  style: const TextStyle(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: HelmPalette.graphite700)),
+                            ),
+                            Expanded(
+                              child: Text(bySubjectWeek['$subj|$w'] ?? '',
+                                  style: const TextStyle(
+                                      fontSize: 10,
+                                      color: HelmPalette.graphite900)),
+                            ),
+                          ],
+                        ),
+                      ),
+                  const SizedBox(height: 8),
+                ],
+                // ⭐ Parité web (l.605) : note de semaine fermée.
+                Text(
+                  'NOTE: WHEN THE SCHOOL IS SHUT DURING A COMPLETE WEEK '
+                  'NO ENTRY SHOULD BE MADE',
+                  style: const TextStyle(
+                      fontSize: 9,
+                      fontStyle: FontStyle.italic,
+                      color: HelmPalette.graphite500),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// Reuse → POST /pedagogy/monthly-plans/duplicate-to-year (web l.209-235) :
+  /// copie en Draft pour l'année courante, modifiable dans le main tab.
+  Future<void> _reuseTerm(Map<String, dynamic> t, String yearId,
+      String month, String classLevel) async {
+    final bool ok = await pedaConfirm(
+      context,
+      title: 'Reuse this Weekly Record',
+      message: 'A copy will be created as a Draft for $month — '
+          '${enClassCodeLabel(classLevel)}. You can then edit it and submit '
+          'it to the director.',
+      confirmLabel: 'Reuse',
+    );
+    if (!ok) return;
+    final String? targetYearId = pedaAcademicYearId(ref);
+    final String? teacherId =
+        widget.profile?.teacherId ?? pedaUserId(ref);
+    if (targetYearId == null || teacherId == null) return;
+    setState(() => _busy = true);
+    try {
+      await widget.api.postRaw('/pedagogy/monthly-plans/duplicate-to-year',
+          <String, dynamic>{
+        'academicYearId': yearId,
+        'classLevel': classLevel,
+        'month': month,
+        'teacherId': t['teacherId'] ?? teacherId,
+        'targetAcademicYearId': targetYearId,
+        'targetTeacherId': teacherId,
+      });
+      if (!mounted) return;
+      pedaToast(context,
+          '✅ Weekly Record reused — Status: Draft. Edit it in the '
+          '"Weekly Record of Work" tab.');
+    } catch (e) {
+      if (mounted) pedaToast(context, '$e', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 }

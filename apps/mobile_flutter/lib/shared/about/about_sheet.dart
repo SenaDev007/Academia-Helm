@@ -16,7 +16,7 @@ import '../../core/theme/helm_palette.dart';
 ///   • plus de nom « YEHI OR Tech » sous le logo (il est déjà lisible
 ///     DANS le logo) et plus de slogan/badge redondants ;
 ///   • la version s'affiche SANS le numéro de build (« Academia Helm
-///     1.0.89 », pas « (build 97) ») ;
+///     1.0.90 », pas « (build 98) ») ;
 ///   • les sections « Notre mission » et « Nos engagements » sont
 ///     supprimées — reste : éditeur, contacts, copyright.
 ///
@@ -231,7 +231,8 @@ class _AboutSheetState extends State<_AboutSheet> {
   //    blanc que tu as fait pour que le logo puisse rester directement sur
   //    la page ». Pas de texte sous le logo non plus.
   Widget _buildHeader() {
-    return const Center(
+    // ⚠️ PAS de `const` ici : Image.asset n'est pas un constructeur const.
+    return Center(
       child: Image.asset(
         'assets/brand/logo_yehi_or_tech.png',
         width: 170,

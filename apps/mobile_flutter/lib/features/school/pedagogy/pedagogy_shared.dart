@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/api/api_client.dart';
 import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/user_scope.dart';
@@ -81,6 +82,145 @@ bool pedaSecondaryOnly(WidgetRef ref) {
 /// → masqué pour un compte secondaire-only sans accès global.
 bool pedaHideMatPrimaireOnly(WidgetRef ref) =>
     pedaSecondaryOnly(ref) && !pedaGlobalAccess(ref);
+
+/// ⭐ 2026-12-15 (retour promoteur) — « l'école POSÈDE le secondaire » :
+///   base du filtrage de l'onglet Cahier de Texte — si l'école n'a PAS
+///   activé le secondaire (bootstrap tenant.school.educationLevels),
+///   l'onglet ne doit PAS apparaître, même pour la direction (web
+///   PedagogicalSpaceWorkspace même règle). Repli : périmètre utilisateur
+///   (levelCodes) quand les niveaux école ne sont pas encore résolus.
+bool pedaSchoolHasSecondary(WidgetRef ref) {
+  final UserScope? scope = ref.read(userScopeProvider);
+  if (scope == null) return true; // fail-open (comme le web)
+  if (scope.schoolLevelCodes.isNotEmpty) return scope.schoolHasSecondary;
+  return scope.levelCodes.any((String c) =>
+      RegExp('SECOND|COLLEGE|LYCEE', caseSensitive: false).hasMatch(c));
+}
+
+// ── Contenu riche (HTML) — parité RichTextEditor web ─────────────────────────
+// Le web stocke les cellules du cahier journal / planification / fiches en
+// HTML (contentEditable : <br>, <p>, <b>, <u>, &nbsp;…). Le mobile :
+//   • affiche du texte PROPRE (pedaHtmlToPlain) — fin des « balises et
+//     écritures bizarres » dans les champs des fiches déjà remplies ;
+//   • enregistre du HTML SÛR (pedaPlainToHtml) pour ne pas casser le web.
+
+/// Décodage des entités HTML les plus courantes.
+String pedaDecodeHtmlEntities(String s) {
+  return s
+      .replaceAll('&nbsp;', ' ')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#39;', "'")
+      .replaceAll('&apos;', "'");
+}
+
+/// HTML → texte lisible multi-lignes : <br>/<p>/<div>/<li> = retours à la
+/// ligne, toutes les autres balises supprimées, entités décodées, espaces
+/// multiples compactés (les lignes restent intactes).
+String pedaHtmlToPlain(String? html) {
+  if (html == null) return '';
+  var s = html;
+  // Blocs → retours à la ligne (avant le strip des balises).
+  s = s.replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n');
+  s = s.replaceAll(RegExp(r'</(p|div|li|tr|h[1-6])>', caseSensitive: false), '\n');
+  s = s.replaceAll(RegExp(r'<li[^>]*>', caseSensitive: false), '• ');
+  s = s.replaceAll(RegExp(r'<(script|style)[^>]*>.*?</\1>', dotAll: true), '');
+  s = s.replaceAll(RegExp(r'<[^>]*>'), '');
+  s = pedaDecodeHtmlEntities(s);
+  // Espaces multiples par ligne + lignes vides en double supprimées.
+  final List<String> lines = s
+      .split('\n')
+      .map((String l) => l.replaceAll(RegExp(r'[ \t\u00A0]+'), ' ').trim())
+      .toList();
+  final List<String> out = <String>[];
+  for (final String l in lines) {
+    if (l.isEmpty && out.isNotEmpty && out.last.isEmpty) continue;
+    out.add(l);
+  }
+  while (out.isNotEmpty && out.first.isEmpty) {
+    out.removeAt(0);
+  }
+  while (out.isNotEmpty && out.last.isEmpty) {
+    out.removeLast();
+  }
+  return out.join('\n');
+}
+
+/// Texte multi-lignes → HTML sûr pour le backend (web RichTextEditor) :
+/// échappement &, <, > puis \n → <br>.
+String pedaPlainToHtml(String? text) {
+  if (text == null) return '';
+  return text
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('\n', '<br>');
+}
+
+/// Vide au sens web (strip <br>, balises, &nbsp; puis trim) ?
+bool pedaHtmlIsEmpty(String? html) => pedaHtmlToPlain(html).trim().isEmpty;
+
+/// Image depuis un dataURL (signature/cachet « data:image/png;base64,… »)
+/// ou une URL http(s) — repli discret si le format est inconnu.
+Widget pedaImageFromDataUrl(String src, {double height = 64, double? width}) {
+  Widget buildImage(String uri) => Image.memory(
+        Uri.parse(uri).data?.contentAsBytes() ??
+            base64Decode(
+                uri.contains(',') ? uri.split(',')[1] : uri),
+        height: height,
+        width: width,
+        fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+      );
+  if (src.startsWith('data:image')) {
+    try {
+      return buildImage(src);
+    } catch (_) {
+      return const SizedBox.shrink();
+    }
+  }
+  if (src.startsWith('http')) {
+    return Image.network(src, height: height, width: width,
+        fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => const SizedBox.shrink());
+  }
+  return const SizedBox.shrink();
+}
+
+// ── Mode bilingue (piste anglophone) ─────────────────────────────────────────
+// ⭐ 2026-12-15 (retour promoteur) : les onglets « Pedagogical Space » et
+//    « Director Validation » (piste EN) n'apparaissent que si l'école a
+//    ACTIVÉ le mode bilingue (Paramètres → Option bilingue). Source unique :
+//    GET /tenant-features/check/BILINGUAL_TRACK — le backend synchronise ce
+//    flag avec SettingsBilingual.isEnabled (même source que le web
+//    useFeature(FeatureCode.BILINGUAL_TRACK)). Cache mémoire 5 min.
+
+const Duration _kBilingualCacheTtl = Duration(minutes: 5);
+bool? _bilingualCache;
+DateTime? _bilingualCacheAt;
+
+/// Mode bilingue activé pour l'école courante ? (fail-open : erreur réseau →
+/// true pour ne jamais masquer brutalement un module déjà utilisé.)
+Future<bool> pedaBilingualEnabled(WidgetRef ref) async {
+  final bool? cached = _bilingualCache;
+  final DateTime? at = _bilingualCacheAt;
+  if (cached != null && at != null &&
+      DateTime.now().difference(at) < _kBilingualCacheTtl) {
+    return cached;
+  }
+  try {
+    final Response<dynamic> res = await ref.read(apiClientProvider).dio
+        .get<dynamic>('/tenant-features/check/BILINGUAL_TRACK');
+    final bool enabled = res.data == true || '${res.data}'.trim() == 'true';
+    _bilingualCache = enabled;
+    _bilingualCacheAt = DateTime.now();
+    return enabled;
+  } catch (_) {
+    return true; // fail-open : ne jamais casser l'accès existant
+  }
+}
 
 /// Format date FR court (yyyy-MM-dd → dd/MM/yyyy).
 String pedaDate(String? iso) {

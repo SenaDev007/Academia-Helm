@@ -84,35 +84,145 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
   static const List<String> _matWeeks = <String>[
     '1ère semaine', '2ème semaine', '3ème semaine', '4ème semaine',
   ];
-  // Lignes de la fiche STANDARD (domain → sous-domaines).
-  static const List<(String, List<String>)> _standardRows = <(String, List<String>)>[
-    ('FRANÇAIS', <String>[
-      'Vocabulaire thématique', 'Communication orale', 'Lecture',
-      'Expression Écrite', 'Dictée', 'Vocabulaire', 'Grammaire',
-      'Orthographe', 'Écriture', 'Conjugaison',
-    ]),
-    ('MATH', <String>['Arithmétique', 'Mesure', 'Géométrie']),
-    ('EST', <String>['Séance unique']),
-    ('ÉA', <String>['Chant', 'Atelier', 'Dessin', 'Contes', 'Poésie']),
-    ('ÉS', <String>['Morale', 'Civisme', 'Compétence 2 (Histoire)', 'Compétence 3 (Géographie)']),
-    ('EPS', <String>['Séance unique']),
-    ('Petit Projet', <String>['Séance unique']),
+  // ── Fiches de planification (parité EXACTE web MonthlyPlanningTab,
+  //    FICHE_* l.206-292) : codes = clés backend (domain), couleurs web,
+  //    modèles de cellule vide (cellTemplate / subRowTemplates).
+
+  /// Champ de fiche : code (domain backend), libellé, couleur, sous-lignes,
+  /// modèle de cellule vide (web cellTemplate / subRowTemplates).
+  static const List<(String, String, Color, List<String>, String, Map<String, String>)>
+      _ficheStandard = <(String, String, Color, List<String>, String, Map<String, String>)>[
+    (
+      'FRANÇAIS', 'FRANÇAIS', Color(0xFF2563EB),
+      <String>[
+        'Vocab théma', 'Comm Orale', 'Lecture', 'Expression Écrite',
+        'Dictée', 'Vocab', 'Grammaire', 'Orthographe', 'Écriture',
+        'Conjugaison',
+      ],
+      '', const <String, String>{},
+    ),
+    ('MATH', 'MATH', Color(0xFF059669),
+      <String>['Arithmétique', 'Mesure', 'Géométrie'], '', const <String, String>{}),
+    ('EST', 'EST', Color(0xFFD97706), <String>[], '', const <String, String>{}),
+    ('EA', 'ÉA', Color(0xFF9333EA),
+      <String>['Chant', 'Atelier', 'Dessin', 'Contes', 'Poésie'], '',
+      const <String, String>{}),
+    ('ES', 'ÉS', Color(0xFF4F46E5),
+      <String>['Morale', 'Civisme', 'Compétence 2 (Histoire)', 'Compétence 3 (Géographie)'],
+      '', const <String, String>{}),
+    ('EPS', 'EPS', Color(0xFFE11D48), <String>[], '', const <String, String>{}),
+    ('PETIT_PROJET', 'Petit Projet', Color(0xFF475569), <String>[],
+      '', const <String, String>{}),
   ];
-  // Domaines maternelle D1→D5.
-  static const List<(String, List<String>)> _matRows = <(String, List<String>)>[
-    ('D1 — Santé et environnement', <String>[
-      'Education pour la santé', 'Passage aux toilettes', 'Lavage des mains', 'Goûter',
-    ]),
-    ('D2 — Expression corporelle', <String>['Séances du domaine']),
-    ('D3 — Pré-apprentissages', <String>[
-      'Pré-lecture', 'Pré-écriture', 'Pré-mathématique', 'Observation',
-      'Education sensorielle', 'Travaux manuels', 'Expression plastique',
-    ]),
-    ('D4 — Santé Émotionnelle', <String>['Séances du domaine']),
-    ('D5 — Relations et langage', <String>[
-      'Poésie', 'Chant', 'Devinette', 'Comptine', 'Conte', 'Langage',
-    ]),
+
+  static const List<(String, String, Color, List<String>, String, Map<String, String>)>
+      _ficheImmersion = <(String, String, Color, List<String>, String, Map<String, String>)>[
+    (
+      'FRANÇAIS', 'Français', Color(0xFF2563EB), <String>[],
+      'Thème : \n\nCommunication orale : Acquisition et utilisation des mots :\n\n\nInitiation à la lecture : \nGraphisme : \nLecture récréative : ',
+      const <String, String>{},
+    ),
+    (
+      'MATHEMATIQUE', 'Mathématique', Color(0xFF059669), <String>[],
+      'SA N° \n\nFiche N°1 : \n\nFiche N°2 : \n\nFiche N°3 : \n\nFiche N°4 :\n\nFiche N°5 : ',
+      const <String, String>{},
+    ),
+    ('INITIATION_EST', 'Initiation à l\'EST', Color(0xFFD97706), <String>[],
+      '', const <String, String>{}),
+    ('INITIATION_ES', 'Initiation à l\'ES', Color(0xFF4F46E5), <String>[],
+      '', const <String, String>{}),
+    ('EA', 'EA', Color(0xFF9333EA),
+      <String>['Chant', 'Comptine', 'Dessin'], '', const <String, String>{}),
+    ('EPS', 'EPS', Color(0xFFE11D48), <String>[], '', const <String, String>{}),
+    ('PETIT_PROJET', 'Petit Projet', Color(0xFF475569), <String>[],
+      '', const <String, String>{}),
   ];
+
+  static const List<(String, String, Color, List<String>, String, Map<String, String>)>
+      _ficheSystematique = <(String, String, Color, List<String>, String, Map<String, String>)>[
+    (
+      'FRANÇAIS', 'Français', Color(0xFF2563EB),
+      <String>['Communication orale', 'Lecture – écriture'],
+      '',
+      <String, String>{
+        'Communication orale': 'Thème/Sous-thème : \n\n',
+        'Lecture – écriture':
+            'LECTURE-ECRITURE : Leçon \nTitre : Etude de \n\nSTRUCTURE DE LANGUE : Leçon \nTitre : \n\nLECTURE-ECRITURE : Leçon \nTitre : Etude de ',
+      },
+    ),
+    (
+      'MATHEMATIQUE', 'Mathématique', Color(0xFF059669), <String>[],
+      'SA N° \n\nFiche N°1 : \n\nFiche N°2 : \n\nFiche N°3 : \n\nFiche N°4 :\n\nFiche N°5 : ',
+      const <String, String>{},
+    ),
+    ('EST', 'EST', Color(0xFFD97706), <String>[], '', const <String, String>{}),
+    ('ES', 'ES', Color(0xFF4F46E5),
+      <String>['Morale', 'Civisme', 'Compétence'], '', const <String, String>{}),
+    ('EA', 'EA', Color(0xFF9333EA),
+      <String>['Chant', 'Poésie', 'Dessin', 'Conte'], '', const <String, String>{}),
+    ('EPS', 'EPS', Color(0xFFE11D48), <String>[], '', const <String, String>{}),
+    ('PETIT_PROJET', 'Petit Projet', Color(0xFF475569), <String>[],
+      '', const <String, String>{}),
+  ];
+
+  static const List<(String, String, Color, List<String>, String, Map<String, String>)>
+      _ficheMaternelle = <(String, String, Color, List<String>, String, Map<String, String>)>[
+    (
+      'I', 'D1 : Santé et environnement', Color(0xFF059669),
+      <String>[
+        'Education pour la santé', 'Passage aux toilettes', 'Lavage des mains',
+        'Goûter',
+      ],
+      '', const <String, String>{},
+    ),
+    (
+      'II', 'D2 : Expression corporelle', Color(0xFFE11D48),
+      <String>['Expression corporelle'], '', const <String, String>{},
+    ),
+    (
+      'III', 'D3 : Pré-apprentissages', Color(0xFF2563EB),
+      <String>[
+        'Pré-lecture', 'Pré-écriture', 'Pré-mathématique', 'Observation',
+        'Education sensorielle', 'Travaux manuels', 'Expression plastique',
+      ],
+      '', const <String, String>{},
+    ),
+    (
+      'IV', 'D4 : Santé Emotionnelle', Color(0xFF9333EA),
+      <String>['Expression émotionnelle'], '', const <String, String>{},
+    ),
+    (
+      'V', 'D5 : Relations et de l\'Interaction Sociale et socio-affective',
+      Color(0xFF4F46E5),
+      <String>['Poésie', 'Chant', 'Devinette', 'Comptine', 'Conte', 'Langage'],
+      '', const <String, String>{},
+    ),
+  ];
+
+  bool get _isImmersionClass => _classLevel == 'CI' || _classLevel == 'CP';
+  bool get _isImmersionPeriod => const <String>{
+    'Septembre', 'Octobre', 'Novembre', 'Décembre'
+  }.contains(_month);
+
+  List<(String, String, Color, List<String>, String, Map<String, String>)>
+      get _fiche {
+    if (_isMaternelle) return _ficheMaternelle;
+    if (_isImmersionClass && _isImmersionPeriod) return _ficheImmersion;
+    if (_isImmersionClass && !_isImmersionPeriod) return _ficheSystematique;
+    return _ficheStandard;
+  }
+
+  /// Libellé de fiche (web sheetLabel l.379-385).
+  String get _sheetLabel {
+    if (_isMaternelle) return 'Maternelle (5 domaines × 4 semaines)';
+    if (_isImmersionClass && _isImmersionPeriod) {
+      return 'Période d\'immersion (T1 — Septembre → Décembre)';
+    }
+    if (_isImmersionClass && !_isImmersionPeriod) {
+      return 'Période systématique (T2+T3 — Janvier → Juin)';
+    }
+    return 'Fiche standard (CE1 → CM2)';
+  }
 
   @override
   void initState() {
@@ -133,10 +243,48 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
     return code.toUpperCase().contains('MATERN');
   }
 
-  List<(String, List<String>)> get _rows =>
-      _isMaternelle ? _matRows : _standardRows;
-
   List<String> get _weeks => _isMaternelle ? _matWeeks : _primWeeks;
+
+  /// Plages de dates des semaines — règle web computeWeekRangesForMonth
+  /// (l.110-142) : septembre → la 1re semaine démarre au 2e lundi
+  /// (pré-rentrée) ; autres mois → lundi de la semaine contenant le 1er.
+  /// Chaque semaine = lundi → vendredi. 4 semaines en maternelle.
+  List<(String, String)> get _weekRanges {
+    final int monthIdx = _schoolMonths.indexOf(_month) + 1;
+    if (monthIdx == 0) return const <(String, String)>[];
+    final DateTime first = DateTime(_year, monthIdx, 1);
+    DateTime mondayOf(DateTime d) {
+      final int wd = d.weekday; // 1 = lundi … 7 = dimanche
+      if (wd == 1) return d;
+      return d.subtract(Duration(days: wd == 7 ? 6 : wd - 1));
+    }
+
+    DateTime weekStart;
+    if (_month == 'Septembre') {
+      // 2e lundi du mois = 1er lundi + 7 jours.
+      final DateTime firstMonday = mondayOf(first);
+      weekStart = firstMonday.isBefore(first)
+          ? firstMonday.add(const Duration(days: 7))
+          : firstMonday.add(const Duration(days: 14));
+      if (firstMonday.day > 7) {
+        weekStart = firstMonday.add(const Duration(days: 7));
+      }
+    } else {
+      weekStart = mondayOf(first);
+    }
+    final List<(String, String)> out = <(String, String)>[];
+    for (int i = 0; i < 5; i++) {
+      final DateTime end = weekStart.add(const Duration(days: 4));
+      String f(DateTime d) =>
+          '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
+      out.add((f(weekStart), f(end)));
+      weekStart = end.add(const Duration(days: 3)); // vendredi + 3 = lundi
+    }
+    return out;
+  }
+
+  List<(String, String, Color, List<String>, String, Map<String, String>)> get _rows =>
+      _fiche;
 
   Future<void> _load() async {
     setState(() => _loading = true);
@@ -426,46 +574,80 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
+                          // ⭐ En-tête 2 lignes (web l.959-1025) : ligne 1
+                          //    « Champ de Formation » + libellés de semaines ;
+                          //    ligne 2 « Du DD/MM au DD/MM » (plages web).
                           Container(
-                            color: const Color(0xFFF8FAFC),
+                            color: const Color(0xFF334155),
                             padding:
-                                const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                                const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
                             child: Row(
                               children: <Widget>[
                                 SizedBox(
                                   width: _isMaternelle ? 120 : 96,
                                   child: Text(
                                     _isMaternelle ? 'Domaines' : 'Champ de Formation',
+                                    textAlign: TextAlign.center,
                                     style: const TextStyle(
-                                        fontSize: 8.5,
+                                        fontSize: 8,
                                         fontWeight: FontWeight.w900,
-                                        color: HelmPalette.graphite700),
+                                        color: Colors.white),
                                   ),
                                 ),
                                 SizedBox(width: _isMaternelle ? 90 : 80,
-                                    child: const Text('Sous-domaine',
-                                        style: TextStyle(
-                                            fontSize: 8.5,
-                                            fontWeight: FontWeight.w900,
-                                            color: HelmPalette.graphite700))),
-                                for (final String w in _weeks)
+                                    child: const Text('',
+                                        style: TextStyle(fontSize: 8))),
+                                for (int wi = 0; wi < _weeks.length; wi++)
                                   SizedBox(
                                     width: 104,
                                     child: Text(
-                                      w,
+                                      _weeks[wi],
                                       textAlign: TextAlign.center,
                                       style: const TextStyle(
-                                          fontSize: 8,
+                                          fontSize: 7.5,
                                           fontWeight: FontWeight.w900,
-                                          color: Color(0xFF3730A3)),
+                                          color: Colors.white),
                                     ),
                                   ),
                               ],
                             ),
                           ),
-                          for (final (String domain, List<String> subs) in _rows)
-                            for (int i = 0; i < subs.length; i++)
-                              _planRow(domain, subs[i], i == 0),
+                          Container(
+                            color: const Color(0xFF475569),
+                            padding: const EdgeInsets.symmetric(vertical: 3),
+                            child: Row(
+                              children: <Widget>[
+                                SizedBox(width: _isMaternelle ? 120 : 96,
+                                    child: const Text('',
+                                        style: TextStyle(fontSize: 6))),
+                                SizedBox(width: _isMaternelle ? 90 : 80,
+                                    child: const Text('',
+                                        style: TextStyle(fontSize: 6))),
+                                for (int wi = 0; wi < _weeks.length; wi++)
+                                  SizedBox(
+                                    width: 104,
+                                    child: Text(
+                                      wi < _weekRanges.length
+                                          ? 'Du ${_weekRanges[wi].$1} au ${_weekRanges[wi].$2}'
+                                          : '',
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                          fontSize: 6.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.white),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          for (final (String, String, Color, List<String>, String, Map<String, String>) champ in _rows)
+                            if (champ.$4.isEmpty)
+                              _planRow(champ.$1, champ.$2, champ.$3, '', champ.$5, true)
+                            else ...<Widget>[
+                              for (int i = 0; i < champ.$4.length; i++)
+                                _planRow(champ.$1, champ.$2, champ.$3,
+                                    champ.$4[i], champ.$6, i == 0),
+                            ],
                         ],
                       ),
                     ),
@@ -505,17 +687,22 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
   }
 
   String _ficheTypeText() {
+    // Textes EXACTS du web (MonthlyPlanningTab l.923-954).
     if (_isMaternelle) {
-      return 'Planification des activités pédagogiques — 5 domaines × 4 '
-          'semaines (grille officielle maternelle).';
+      return 'Maternelle (5 domaines × 4 semaines) — Planification des '
+          'activités pédagogiques.';
     }
-    final bool isImmersion = _monthNumber == 9;
-    if (_month == 'Septembre') {
-      return 'Fiche d\u2019immersion CI/CP pour le 1er trimestre — structure '
-          'adaptée à la rentrée.';
+    if (_isImmersionClass && _isImmersionPeriod) {
+      return 'Période d\'immersion (T1 — Septembre → Décembre) — Fiche '
+          'd\'immersion CI/CP pour le 1er trimestre (accueil, exploration, '
+          'initiation).';
     }
-    return 'Fiche systématique CI/CP pour les 2e et 3e trimestres — Fiche '
-        'standard CE1-CM2.';
+    if (_isImmersionClass && !_isImmersionPeriod) {
+      return 'Période systématique (T2+T3 — Janvier → Juin) — Fiche '
+          'systématique CI/CP pour les 2e et 3e trimestres (leçons '
+          'structurées).';
+    }
+    return 'Fiche standard (CE1 → CM2) — Fiche standard CE1-CM2.';
   }
 
   Widget _statusBadge(String status) {
@@ -530,48 +717,63 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
     return PedaStatusBadge(label: label, bg: bg, fg: fg);
   }
 
-  Widget _planRow(String domain, String sub, bool showDomain) {
+  Widget _planRow(String code, String label, Color color, String subRow,
+      Map<String, String> subTemplates, bool firstSubRow) {
+    // ⭐ Parité web (l.995-1014) : 1re sous-ligne = cellule DOMAIN
+    //    colorée (couleur du champ) ; sous-lignes suivantes = « ↳ sous-
+    //    domaine » sur fond gris. IntrinsicHeight obligatoire (Row.stretch
+    //    sous hauteur non bornée → page blanche en release, cf. c99cad3b0).
     return Container(
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: HelmPalette.borderLight)),
       ),
-      // ⭐ IntrinsicHeight obligatoire : Row.stretch sous hauteur non bornée
-      //    (scroll de la planification) force les cellules à height = ∞ en
-      //    release → page blanche. Borne la ligne à la cellule la plus haute.
       child: IntrinsicHeight(
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            SizedBox(
+            Container(
               width: _isMaternelle ? 120 : 96,
-              child: Padding(
-                padding: const EdgeInsets.all(5),
-                child: Text(
-                  showDomain ? domain : '',
-                  style: const TextStyle(
-                      fontSize: 8,
-                      fontWeight: FontWeight.w900,
-                      color: Color(0xFF3730A3)),
-                ),
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: firstSubRow ? color : const Color(0xFFF8FAFC),
+                border: Border(
+                    right: BorderSide(color: HelmPalette.borderLight)),
               ),
-            ),
-            SizedBox(
-              width: _isMaternelle ? 90 : 80,
-              child: Padding(
-                padding: const EdgeInsets.all(5),
-                child: Text(
-                  sub,
-                  style: const TextStyle(
-                      fontSize: 7.5,
-                      fontWeight: FontWeight.w700,
-                      color: HelmPalette.graphite700),
-                ),
-              ),
+              alignment: Alignment.center,
+              child: firstSubRow
+                  ? Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        Text(
+                          label,
+                          textAlign: TextAlign.center,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 8,
+                              fontWeight: FontWeight.w900,
+                              color: Colors.white),
+                        ),
+                      ],
+                    )
+                  : Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '↳ $subRow',
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 7,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF475569)),
+                      ),
+                    ),
             ),
             for (int wi = 0; wi < _weeks.length; wi++)
               SizedBox(
                 width: 104,
-                child: _cell(domain, sub, wi + 1),
+                child: _cell(code, subRow, wi + 1,
+                    template: subRow.isEmpty ? _templateOf(code) : subTemplates[subRow] ?? ''),
               ),
           ],
         ),
@@ -579,7 +781,29 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
     );
   }
 
+  /// Modèle de cellule vide du champ (web cellTemplate) rendu lisible
+  /// (HTML → texte propre, parité RichTextEditor).
+  String _templateOf(String code) {
+    for (final (String, String, Color, List<String>, String, Map<String, String>) champ
+        in _rows) {
+      if (champ.$1 == code) return pedaHtmlToPlain(champ.$5);
+    }
+    return '';
+  }
+
   PedaPlanCell? _cellOf(String domain, String sub, int week) {
+    // ⭐ 2026-12-15 — match EXACT d'abord (parité web findCell :
+    //    c.domain === champCode && c.subDomain === sub) — l'ancien
+    //    `contains` faisait matcher le domaine « I » sur « III »/« IV »
+    //    (maternelle) et « ES » sur « INITIATION_ES ». Repli contains
+    //    uniquement pour les données historiques aux libellés variés.
+    final List<PedaPlanCell> exact = _plan.cells
+        .where((PedaPlanCell c) =>
+            (c.domain ?? '') == domain &&
+            ((c.subDomain ?? '') == sub || (sub.isEmpty && (c.subDomain ?? '').isEmpty)) &&
+            c.weekNumber == week)
+        .toList();
+    if (exact.isNotEmpty) return exact.first;
     return _plan.cells
         .where((PedaPlanCell c) =>
             (c.domain ?? '').toLowerCase().contains(domain.toLowerCase()) &&
@@ -588,11 +812,13 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
         .firstOrNull;
   }
 
-  Widget _cell(String domain, String sub, int week) {
+  Widget _cell(String domain, String sub, int week, {String template = ''}) {
     final String key = '$domain|$sub|$week';
     final PedaPlanCell? c = _cellOf(domain, sub, week);
     final bool auto = c?.isAutoProposed == true;
     final bool custom = c?.isCustom == true || _cellContent[key] != null;
+    final String content =
+        pedaHtmlToPlain(_cellContent[key] ?? c?.content ?? '');
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
@@ -609,9 +835,11 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
         onTap: () => _editCell(context, key, c),
         child: Center(
           child: Text(
-            (_cellContent[key] ?? c?.content ?? '').isEmpty
-                ? '+ ajouter'
-                : _cellContent[key] ?? c?.content ?? '',
+            content.isEmpty
+                // ⭐ Parité web : cellule vide → modèle du champ (web
+                //    cellTemplate, ex. « SA N° / Fiche N°1 : … ») ou « + ajouter ».
+                ? (template.isEmpty ? '+ ajouter' : template)
+                : content,
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
@@ -619,8 +847,10 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
                 fontSize: 7.5,
                 height: 1.3,
                 fontWeight: FontWeight.w600,
-                color: (_cellContent[key] ?? c?.content ?? '').isEmpty
-                    ? const Color(0xFFCBD5E1)
+                color: content.isEmpty
+                    ? (template.isEmpty
+                        ? const Color(0xFFCBD5E1)
+                        : const Color(0xFF94A3B8))
                     : HelmPalette.graphite700),
           ),
         ),

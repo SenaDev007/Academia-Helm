@@ -28,6 +28,7 @@ class UserScope {
     this.staffId,
     this.teacherId,
     this.classIds = const <String>[],
+    this.schoolLevelCodes = const <String>[],
   });
 
   final List<String> levelCodes;
@@ -40,6 +41,21 @@ class UserScope {
   final String? staffId;
   final String? teacherId;
   final List<String> classIds;
+
+  /// ⭐ 2026-12-15 (retour promoteur) — NIVEAUX DE L'ÉCOLE (bootstrap
+  ///    tenant.school.educationLevels) : périmètre COMPLET de
+  ///    l'établissement, indépendant du périmètre de l'utilisateur
+  ///    (levelCodes). Utilisé pour masquer les fonctionnalités d'un niveau
+  ///    que l'école n'a pas activé (ex. onglet Cahier de Texte quand
+  ///    l'école n'a PAS le secondaire — règle web
+  ///    PedagogicalSpaceWorkspace + exige du promoteur : la direction ne
+  ///    voit pas un onglet vide).
+  final List<String> schoolLevelCodes;
+
+  /// L'école possède-t-elle le secondaire ? (codes SECOND/COLLEGE/LYCEE)
+  bool get schoolHasSecondary => schoolLevelCodes
+      .any((String c) =>
+          RegExp('SECOND|COLLEGE|LYCEE', caseSensitive: false).hasMatch(c));
 
   bool get resolved =>
       levelCodes.isNotEmpty || levelIds.isNotEmpty || allLevels;
@@ -89,6 +105,7 @@ class UserScope {
       staffId: json['staffId']?.toString(),
       teacherId: json['teacherId']?.toString(),
       classIds: strList(json['classIds']),
+      schoolLevelCodes: strList(json['schoolLevelCodes']),
     );
   }
 }
@@ -196,6 +213,47 @@ class UserScopeNotifier extends StateNotifier<UserScope?> {
         state = scopeNode is Map<String, dynamic>
             ? UserScope.fromJson(scopeNode)
             : null;
+        // ⭐ 2026-12-15 — niveaux COMPLETS de l'école (tenant.school
+        //    .educationLevels du bootstrap) → scope.schoolLevelCodes : base
+        //    du filtrage « l'école n'a pas ce niveau » (Cahier de Texte sans
+        //    secondaire, etc.). Même source que le web (TenantContext).
+        final List<String> schoolLevels = <String>[];
+        final dynamic edu = d['tenant'] is Map<String, dynamic>
+            ? (d['tenant'] as Map<String, dynamic>)['school']
+            : null;
+        final dynamic levelsNode = edu is Map<String, dynamic>
+            ? edu['educationLevels']
+            : null;
+        if (levelsNode is List) {
+          for (final dynamic lv in levelsNode) {
+            if (lv is Map<String, dynamic>) {
+              final String code =
+                  (lv['code'] ?? lv['name'] ?? '')?.toString().toUpperCase() ?? '';
+              if (code.isNotEmpty && !schoolLevels.contains(code)) {
+                schoolLevels.add(code);
+              }
+            } else if (lv != null && '$lv'.trim().isNotEmpty) {
+              final String code = '$lv'.trim().toUpperCase();
+              if (!schoolLevels.contains(code)) schoolLevels.add(code);
+            }
+          }
+        }
+        final UserScope? currentScope = state;
+        if (currentScope != null && schoolLevels.isNotEmpty) {
+          state = UserScope(
+            levelCodes: currentScope.levelCodes,
+            levelIds: currentScope.levelIds,
+            allLevels: currentScope.allLevels,
+            trackCodes: currentScope.trackCodes,
+            allTracks: currentScope.allTracks,
+            locale: currentScope.locale,
+            isTeacher: currentScope.isTeacher,
+            staffId: currentScope.staffId,
+            teacherId: currentScope.teacherId,
+            classIds: currentScope.classIds,
+            schoolLevelCodes: schoolLevels,
+          );
+        }
         // ⭐ Année académique du bootstrap → contexte global (si vide).
         final dynamic yearNode = d['academicYear'];
         if (yearNode is Map<String, dynamic>) {

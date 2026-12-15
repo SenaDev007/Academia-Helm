@@ -146,6 +146,22 @@ export function PedagogicalSpaceWorkspaceEN({
   const userRole = (user?.role || '').toUpperCase();
   const hasGlobalAccess = GLOBAL_ACCESS_ROLES.has(userRole);
 
+  // ⭐ 2026-12-15 (retour promoteur) — « l'école doit POSSÉDER le secondaire » :
+  //    même règle que le workspace FR (schoolHasSecondary depuis
+  //    tenant.school.educationLevels) — une école sans secondaire ne voit
+  //    JAMAIS l'onglet Text Log / Cahier de Texte, même la direction.
+  const schoolLevels: string[] = Array.isArray(
+    (tenant?.school as any)?.educationLevels,
+  )
+    ? ((tenant!.school as any).educationLevels as any[]).map((lv: any) =>
+        String(typeof lv === 'string' ? lv : (lv?.code ?? lv?.name ?? ''))
+          .toUpperCase(),
+      )
+    : [];
+  const schoolHasSecondary =
+    schoolLevels.length === 0 ||
+    schoolLevels.some((c) => /SECOND|COLLEGE|LYCEE/i.test(c));
+
   // ⭐ 2026-09-15 — fallback robuste : pas de niveau sélectionné (contexte en
   //    cours de chargement, enseignant sans sélecteur) → déduire du périmètre
   //    SERVEUR (accréditations user, sinon scope bootstrap) : si TOUTES les
@@ -170,8 +186,10 @@ export function PedagogicalSpaceWorkspaceEN({
   //    - maternellePrimaireOnly=true → masqué si isSecondaryLevel (sauf accès global)
   //    Le PROMOTEUR voit tous les onglets quel que soit le niveau sélectionné.
   const TABS = ALL_TABS.filter(t => {
-    // Onglets secondaire-only (Cahier de Texte) : visibles si niveau secondaire OU accès global
-    if (t.secondaryOnly && !isSecondaryLevel && !hasGlobalAccess) return false;
+    // Onglets secondaire-only (Text Log) : visibles si niveau secondaire OU
+    // accès global — ET si l'ÉCOLE possède réellement le secondaire
+    // (⭐ 2026-12-15, même règle web FR + mobile).
+    if (t.secondaryOnly && ((!isSecondaryLevel && !hasGlobalAccess) || !schoolHasSecondary)) return false;
     // ⭐ Onglets maternelle/primaire-only (Cahier Journal, Fiches, Registre) :
     //    masqués si niveau secondaire ET pas d'accès global
     if (t.maternellePrimaireOnly && isSecondaryLevel && !hasGlobalAccess) return false;

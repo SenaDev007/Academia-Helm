@@ -12,6 +12,7 @@ import { ModuleContainer } from '@/components/modules/blueprint';
 import { useVisiblePedagogyTabs } from '@/hooks/usePedagogyTabs';
 import { useModuleContext } from '@/hooks/useModuleContext';
 import { DirectorPedagogyControlEN } from '@/components/pedagogy/production-en/DirectorPedagogyControlEN';
+import { BilingualGuard } from '@/components/pedagogy/BilingualGuard';
 
 export default function ControlENPage() {
   const pedagogyVisibleTabs = useVisiblePedagogyTabs();
@@ -41,7 +42,11 @@ export default function ControlENPage() {
       }}
       content={{
         layout: 'custom',
-        children: <DirectorPedagogyControlEN />,
+        children: (
+          <BilingualGuard>
+            <DirectorPedagogyControlEN />
+          </BilingualGuard>
+        ),
       }}
     />
   );

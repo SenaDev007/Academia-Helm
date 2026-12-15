@@ -160,6 +160,11 @@ export interface PedagogySubmoduleTab {
    *  retiré de la navigation et du dashboard tant que hidden est true.
    *  La route reste accessible en URL directe et le code est intact. */
   hidden?: boolean;
+  /** ⭐ 2026-12-15 (retour promoteur) : onglet réservé aux ÉCOLES
+   *  BILINGUES (mode activé dans Paramètres → Option bilingue,
+   *  feature flag BILINGUAL_TRACK). Masqué pour toutes les autres
+   *  écoles — navigation ET accès direct. */
+  bilingualOnly?: boolean;
 }
 
 export const PEDAGOGY_SUBMODULE_TABS: readonly PedagogySubmoduleTab[] = [
@@ -315,6 +320,9 @@ export const PEDAGOGY_SUBMODULE_TABS: readonly PedagogySubmoduleTab[] = [
     labelEn: 'Pedagogical Space',
     path: '/app/pedagogy/production-en',
     icon: NotebookPen,
+    // ⭐ 2026-12-15 (retour promoteur) : visible UNIQUEMENT si le mode
+    //    bilingue est activé dans le module Paramètres de l'école.
+    bilingualOnly: true,
     roles: [
       'TEACHER', 'TEACHER_RESP',
       'SUPER_DIRECTOR', 'director', 'admin',
@@ -330,6 +338,9 @@ export const PEDAGOGY_SUBMODULE_TABS: readonly PedagogySubmoduleTab[] = [
     labelEn: 'Director Validation',
     path: '/app/pedagogy/control-en',
     icon: ShieldCheck,
+    // ⭐ 2026-12-15 (retour promoteur) : visible UNIQUEMENT si le mode
+    //    bilingue est activé dans le module Paramètres de l'école.
+    bilingualOnly: true,
     roles: [
       'SUPER_DIRECTOR', 'PLATFORM_OWNER', 'SCHOOL_OWNER', 'SCHOOL_ADMIN',
       'director', 'admin',
@@ -388,12 +399,16 @@ export function tabMatchesRole(tab: PedagogySubmoduleTab, userRole: string | und
  */
 export function getVisiblePedagogyTabs(
   userRole: string | undefined | null,
-  opts?: { secondaryOnly?: boolean },
+  opts?: { secondaryOnly?: boolean; bilingualEnabled?: boolean },
 ): PedagogySubmoduleTab[] {
   return PEDAGOGY_SUBMODULE_TABS.filter((tab) => {
     // ⭐ 2026-12-02 : onglets masqués (hidden: true) — retirés de la
     //    navigation et des raccourcis dashboard, code préservé.
     if (tab.hidden) return false;
+    // ⭐ 2026-12-15 (retour promoteur) : onglets bilingue-only — les
+    //    écoles qui n'ont PAS activé le mode bilingue ne voient PAS
+    //    « Pedagogical Space » ni « Director Validation ».
+    if (tab.bilingualOnly && opts?.bilingualEnabled !== true) return false;
     if (opts?.secondaryOnly && tab.maternellePrimaireOnly) return false;
     return tabMatchesRole(tab, userRole);
   });

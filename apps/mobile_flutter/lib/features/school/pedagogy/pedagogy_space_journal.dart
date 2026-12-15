@@ -58,6 +58,10 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
   static DateTime _mondayOf(DateTime d) =>
       DateTime(d.year, d.month, d.day).subtract(Duration(days: d.weekday - 1));
 
+  // ⭐ 2026-12-15 — copies brutes des entries (clés réservées web incluses :
+  //    __fichesAPreparer__, __footerRight__, directorObservation par jour)
+  //    renvoyées INTACTES au save — jamais d'écrasement des données web.
+  final Map<String, dynamic> _entriesRaw = <String, dynamic>{};
   static const List<String> _days = <String>['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi'];
   static const List<String> _dayLabels = <String>['LUNDI', 'MARDI', 'MERCREDI', 'JEUDI', 'VENDREDI'];
 
@@ -143,15 +147,34 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
         _signature = sig?['signatureDataUrl']?.toString() ??
             sig?['signatureUrl']?.toString();
         _obsCtrl.text = j?['observations']?.toString() ?? '';
-        _cellContent
+        // ⭐ 2026-12-15 — FORME WEB STRICTE des entries (JSONB imbriqué
+        //    {jour: {colonne: html}} — CahierJournalTab l.477-492) :
+        //    • lecture NESTED : entries[day][columnKey] ;
+        //    • contenu HTML (RichTextEditor web) → texte propre
+        //      (pedaHtmlToPlain) — FIN des « balises et écritures bizarres » ;
+        //    • clés réservées (__fichesAPreparer__, __footerRight__…)
+        //      PRÉSERVÉES dans _entriesRaw et renvoyées telles quelles au
+        //      save — l'ancien save écrasait les fiches à préparer et les
+        //      observations du directeur du web !
+        final Map<String, dynamic> raw = j?['entries'] is Map<String, dynamic>
+            ? Map<String, dynamic>.from(j!['entries'] as Map<String, dynamic>)
+            : <String, dynamic>{};
+        _entriesRaw
           ..clear()
-          ..addAll(<String, String>{
-            for (final MapEntry<String, dynamic> e
-                in (j?['entries'] is Map<String, dynamic>
-                    ? j!['entries'] as Map<String, dynamic>
-                    : <String, dynamic>{}).entries)
-              e.key: e.value?.toString() ?? '',
-          });
+          ..addAll(raw);
+        _cellContent
+          ..clear();
+        for (final MapEntry<String, dynamic> day in raw.entries) {
+          if (day.key.startsWith('__') || day.value is! Map<String, dynamic>) {
+            continue;
+          }
+          final Map<String, dynamic> dayMap =
+              day.value as Map<String, dynamic>;
+          for (final MapEntry<String, dynamic> col in dayMap.entries) {
+            _cellContent['${day.key}|${col.key}'] =
+                pedaHtmlToPlain(col.value?.toString() ?? '');
+          }
+        }
         _busy = false;
       });
     } catch (e) {
@@ -366,7 +389,16 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                       color: HelmPalette.graphite900),
                 ),
                 Text(
-                  'Effectif : ${_currentClass?.studentsCount ?? 0} élèves · '
+                  'Nom de la classe : ${_currentClass?.className ?? '—'} — '
+                  'Effectif : ${_currentClass?.studentsCount ?? 0} élèves '
+                  '(${_currentClass?.boys ?? 0} G, ${_currentClass?.girls ?? 0} F)',
+                  style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF334155)),
+                ),
+                const SizedBox(height: 2),
+                Text(
                   'Semaine du ${pedaDate(_weekIso)} au '
                   '${pedaDate(_weekStart.add(const Duration(days: 4)).toIso8601String())}',
                   style: const TextStyle(
@@ -444,99 +476,319 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
     return PedaStatusBadge(label: label, bg: bg, fg: fg);
   }
 
-  /// Grille journal : matière en ligne, jours en colonnes (cellules éditables).
+  // ⭐ 2026-12-15 — GRILLE WEB STRICTE (CahierJournalTab l.572-655 + 1468-1610)
+  //    : JOURS en LIGNES (Lundi→Vendredi avec dates), COLONNES = matières
+  //    dynamiques GROUPÉES (Français / Éducation sociale / Éducation
+  //    artistique + matières isolées), réparties en 2 pages RECTO/VERSO
+  //    (moitié/moitié), + colonne OBSERVATIONS ; badge « Fiche à préparer »
+  //    par cellule et observation du DIRECTEUR en rouge sous chaque jour.
+  //    (L'ancienne grille matière-en-ligne était une simplification.)
+  static const List<(String, List<String>)> _subjectGroups = <(String, List<String>)>[
+    (
+      'Français',
+      <String>[
+        'Dictée', 'Grammaire', 'Exercices structuraux', 'Conjugaison',
+        'Communication orale', 'Orthographe', 'Lecture', 'Vocabulaire',
+        'Expression écrite', 'Graphisme', 'Écriture', 'Combinatoire',
+        'Dictee', 'Exercices Structuraux', 'Communication Orale',
+        'Expression Ecrite', 'Conte', 'Récitation',
+      ],
+    ),
+    (
+      'Éducation sociale',
+      <String>['Morale', 'Civisme', 'Histoire', 'Géographie', 'Geographie',
+        'Education sociale', 'Éducation sociale'],
+    ),
+    (
+      'Éducation artistique',
+      <String>[
+        'Chant', 'Poésie', 'Dessin', 'Compte', 'Couture', 'Atelier',
+        'Art dramatique', 'Éducation artistique plastique',
+        'Éducation artistique vivante', 'Education artistique plastique',
+        'Education artistique vivante', 'Poesie',
+        'Éducation Artistique (EA) Plastique', 'Éducation Artistique (EA) Vivant',
+        'Education Artistique (EA) Plastique', 'Education Artistique (EA) Vivant',
+        'Éducation artistique plastique (EA)', 'Éducation artistique vivante (EA)',
+        'Éducation artistique vivant', 'Education artistique vivant',
+      ],
+    ),
+  ];
+
+  /// Normalisation web (l.610-617) : minuscules + accents retirés +
+  /// parenthèses retirées + espaces compactés.
+  static String _normalizeSubject(String s) {
+    String out = s.toLowerCase();
+    final StringBuffer b = StringBuffer();
+    // NFD approximatif : retire les diacritiques courants FR.
+    const Map<String, String> accents = <String, String>{
+      'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e', 'à': 'a', 'â': 'a', 'ä': 'a',
+      'ù': 'u', 'û': 'u', 'ü': 'u', 'î': 'i', 'ï': 'i', 'ô': 'o', 'ö': 'o',
+      'ç': 'c', 'ÿ': 'y', 'æ': 'ae', 'œ': 'oe',
+    };
+    for (final int rune in out.runes) {
+      final String ch = String.fromCharCode(rune);
+      b.write(accents[ch] ?? ch);
+    }
+    out = b.toString();
+    out = out.replaceAll(RegExp(r'\([^)]*\)'), ' ');
+    out = out.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return out;
+  }
+
+  /// Colonnes groupées (web groupedColumns l.625-650).
+  List<(String, List<Map<String, dynamic>>)> get _groupedColumns {
+    final List<(String, List<Map<String, dynamic>>)> cols =
+        <(String, List<Map<String, dynamic>>)>[];
+    final Set<String> used = <String>{};
+    for (final (String, List<String>) g in _subjectGroups) {
+      final List<Map<String, dynamic>> match = <Map<String, dynamic>>[];
+      for (final Map<String, dynamic> s in _subjectsAvail) {
+        final String n =
+            s['subjectName']?.toString() ?? s['name']?.toString() ?? '';
+        if (n.isEmpty) continue;
+        final String norm = _normalizeSubject(n);
+        if (g.$2.any((String m) => _normalizeSubject(m) == norm)) {
+          match.add(s);
+          used.add('${s['subjectId'] ?? n}');
+        }
+      }
+      if (match.isNotEmpty) cols.add((g.$1, match));
+    }
+    for (final Map<String, dynamic> s in _subjectsAvail) {
+      final String n =
+          s['subjectName']?.toString() ?? s['name']?.toString() ?? '';
+      if (n.isEmpty) continue;
+      if (!used.contains('${s['subjectId'] ?? n}')) {
+        cols.add((n, <Map<String, dynamic>>[s]));
+      }
+    }
+    return cols;
+  }
+
+  List<(String, List<Map<String, dynamic>>)> get _rectoColumns {
+    final List<(String, List<Map<String, dynamic>>)> all = _groupedColumns;
+    final int half = (all.length + 1) ~/ 2; // Math.ceil — web l.653
+    return all.sublist(0, half);
+  }
+
+  List<(String, List<Map<String, dynamic>>)> get _versoColumns {
+    final List<(String, List<Map<String, dynamic>>)> all = _groupedColumns;
+    final int half = (all.length + 1) ~/ 2;
+    return all.sublist(half);
+  }
+
   Widget _journalGrid(bool locked) {
     final bool isMaternelle =
         '${_journal?['schoolLevelCode'] ?? ''}'.toUpperCase().contains('MATERN') ||
             (_currentClass?.className ?? '').toUpperCase().contains('MAT');
-    // Matières groupées : maternelle = domaines ; sinon liste plate.
-    final List<String> subjects = <String>[];
-    for (final Map<String, dynamic> s in _subjectsAvail) {
-      final String n = s['name']?.toString() ?? s['subjectName']?.toString() ?? '';
-      if (n.isNotEmpty && !subjects.contains(n)) subjects.add(n);
-    }
-    return SizedBox(
-      height: 430,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.vertical,
-        child: SingleChildScrollView(
+    return Column(
+      children: <Widget>[
+        _journalPageTable(_rectoColumns, 'Page 1 — Recto', locked, isMaternelle),
+        if (_versoColumns.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 14),
+          _journalPageTable(_versoColumns, 'Page 2 — Verso', locked, isMaternelle),
+        ],
+      ],
+    );
+  }
+
+  static const double _kDayColW = 92;
+  static const double _kSubjectColW = 150;
+  static const double _kObsColW = 150;
+
+  Widget _journalPageTable(
+      List<(String, List<Map<String, dynamic>>)> cols, String pageLabel,
+      bool locked, bool isMaternelle) {
+    Widget th(String label, double w, {bool left = false}) => Container(
+          width: w,
+          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 5),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF1F5F9),
+            border: Border.all(color: const Color(0xFFCBD5E1), width: 0.6),
+          ),
+          alignment: left ? Alignment.centerLeft : Alignment.center,
+          child: Text(label, textAlign: TextAlign.center,
+              style: const TextStyle(
+                  fontSize: 8,
+                  fontWeight: FontWeight.w900,
+                  color: Color(0xFF334155))),
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(pageLabel.toUpperCase(),
+            style: const TextStyle(
+                fontSize: 8.5,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.4,
+                color: Color(0xFF64748B))),
+        const SizedBox(height: 5),
+        SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 620),
-            child: Column(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Container(
-                color: const Color(0xFFF8FAFC),
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(
-                  children: <Widget>[
-                    const SizedBox(
-                      width: 130,
-                      child: Text('Matières',
-                          style: TextStyle(
-                              fontSize: 8.5,
-                              fontWeight: FontWeight.w900,
-                              color: HelmPalette.graphite700)),
+              // En-tête : JOURS | colonnes (groupe + sous-libellés) | OBSERVATIONS
+              Row(children: <Widget>[
+                th('JOURS', _kDayColW),
+                for (final (String, List<Map<String, dynamic>>) col in cols)
+                  Container(
+                    width: _kSubjectColW,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      border:
+                          Border.all(color: const Color(0xFFCBD5E1), width: 0.6),
                     ),
-                    for (final String d in _dayLabels)
-                      Expanded(
-                        child: Text(d,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                                fontSize: 8.5,
-                                fontWeight: FontWeight.w900,
-                                color: Color(0xFF3730A3))),
-                      ),
-                  ],
-                ),
-              ),
-              for (final String subj in subjects)
-                Container(
-                  height: 46,
-                  decoration: BoxDecoration(
-                    border: Border(top: BorderSide(color: HelmPalette.borderLight)),
+                    padding: const EdgeInsets.all(3),
+                    child: Column(children: <Widget>[
+                      Text(col.$1.toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 7.5,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF334155))),
+                      if (col.$2.length > 1)
+                        Text(
+                          col.$2
+                              .map((Map<String, dynamic> s) =>
+                                  s['subjectName']?.toString() ??
+                                      s['name']?.toString() ?? '')
+                              .join(' · '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                              fontSize: 5.5, color: Color(0xFF94A3B8)),
+                        ),
+                    ]),
                   ),
-                  child: Row(
-                    children: <Widget>[
-                      SizedBox(
-                        width: 130,
-                        child: Padding(
-                          padding: const EdgeInsets.only(left: 5, right: 3),
-                          child: Text(
-                            subj,
-                            overflow: TextOverflow.ellipsis,
-                            maxLines: 2,
+                th('OBSERVATIONS', _kObsColW),
+              ]),
+              // Lignes jours (1 ligne = 1 jour + dates).
+              for (int d = 0; d < 5; d++) ...<Widget>[
+                Row(children: <Widget>[
+                  Container(
+                    width: _kDayColW,
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      border:
+                          Border.all(color: const Color(0xFFCBD5E1), width: 0.6),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(_dayLabels[d],
                             style: const TextStyle(
                                 fontSize: 8,
-                                fontWeight: FontWeight.w800,
-                                color: HelmPalette.graphite700),
-                          ),
-                        ),
-                      ),
-                      for (int d = 0; d < 5; d++)
-                        Expanded(child: _journalCell(subj, d, locked, isMaternelle)),
-                    ],
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFF334155))),
+                        Text(pedaDate(_weekStart
+                                .add(Duration(days: d))
+                                .toIso8601String()
+                                .substring(0, 10)),
+                            style: const TextStyle(
+                                fontSize: 6.5, color: Color(0xFF94A3B8))),
+                      ],
+                    ),
                   ),
-                ),
+                  for (final (String, List<Map<String, dynamic>>) col in cols)
+                    _journalCell(col.$1, d, locked, isMaternelle),
+                  _observationsCell(d, locked),
+                ]),
+                // ⭐ Observation du DIRECTEUR (web l.1553-1559) — bloc rouge.
+                if (pedaHtmlToPlain(_entriesRaw[_days[d]]
+                            is Map<String, dynamic>
+                        ? (((_entriesRaw[_days[d]]
+                                as Map<String, dynamic>)['directorObservation'] ??
+                                '')
+                                .toString())
+                            : '')
+                        .trim()
+                        .isNotEmpty)
+                  Container(
+                    width: _kDayColW +
+                        cols.length * _kSubjectColW +
+                        _kObsColW,
+                    padding: const EdgeInsets.all(5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF2F2),
+                      border: Border.all(color: const Color(0xFFFECACA)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        const Text('Observation du Directeur',
+                            style: TextStyle(
+                                fontSize: 7,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFFDC2626))),
+                        Text(
+                          pedaHtmlToPlain(((_entriesRaw[_days[d]]
+                                      as Map<String, dynamic>)['directorObservation'] ??
+                                  '')
+                              .toString()),
+                          style: const TextStyle(
+                              fontSize: 7.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF7F1D1D)),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
             ],
           ),
         ),
+      ],
+    );
+  }
+
+  /// Colonne OBSERVATIONS d'un jour (web l.1544-1559).
+  Widget _observationsCell(int dayIdx, bool locked) {
+    final String key = '${_days[dayIdx]}|observations';
+    final String text = _cellContent[key] ?? '';
+    return Container(
+      width: _kObsColW,
+      height: 96,
+      decoration: BoxDecoration(
+        border: Border.all(color: const Color(0xFFCBD5E1), width: 0.6),
+      ),
+      child: InkWell(
+        onTap: locked
+            ? null
+            : () => _editCell(context, key, 'Observations', dayIdx),
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Text(
+            text.isEmpty ? '—' : text,
+            style: TextStyle(
+                fontSize: 7.5,
+                height: 1.3,
+                fontWeight: FontWeight.w600,
+                color: text.isEmpty
+                    ? const Color(0xFFCBD5E1)
+                    : HelmPalette.graphite700),
+          ),
         ),
       ),
     );
   }
 
-  /// Cellule journal — texte de séance + badge fiche préparée/à préparer.
+  /// Cellule journal — contenu de séance + badge fiche préparée/à préparer
+  /// (largeur fixe, JOURS en lignes — parité web).
   Widget _journalCell(String subj, int dayIdx, bool locked, bool isMaternelle) {
-    final String key = '${_dayLabels[dayIdx]}|$subj';
+    // ⭐ Les entrées web sont indexées par jour MINUSULE + clé de colonne
+    //    (nom du groupe ou nom de matière) — même clé en écriture.
+    final String key = '${_days[dayIdx]}|$subj';
     final String text = _cellContent[key] ?? '';
     final bool ficheReady = _ficheReadyFor(subj, _dayLabels[dayIdx]);
     return Container(
-      padding: const EdgeInsets.all(2.5),
+      width: _kSubjectColW,
+      height: 96,
       decoration: BoxDecoration(
-        border: Border(
-            right: BorderSide(color: HelmPalette.borderLight.withValues(alpha: 0.5)),
-            top: BorderSide(color: HelmPalette.borderLight.withValues(alpha: 0.3))),
+        border: Border.all(color: const Color(0xFFCBD5E1), width: 0.6),
       ),
       child: Column(
         children: <Widget>[
@@ -544,35 +796,40 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
             child: InkWell(
               onTap: locked ? null : () => _editCell(context, key, subj, dayIdx),
               child: Center(
-                child: Text(
-                  text.isEmpty ? '+ ajouter' : text,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                      fontSize: 7.5,
-                      fontWeight: FontWeight.w600,
-                      color: text.isEmpty
-                          ? const Color(0xFFCBD5E1)
-                          : HelmPalette.graphite700),
+                child: Padding(
+                  padding: const EdgeInsets.all(3),
+                  child: Text(
+                    text.isEmpty ? '—' : text,
+                    maxLines: 5,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.left,
+                    style: TextStyle(
+                        fontSize: 7.5,
+                        height: 1.3,
+                        fontWeight: FontWeight.w600,
+                        color: text.isEmpty
+                            ? const Color(0xFFCBD5E1)
+                            : HelmPalette.graphite700),
+                  ),
                 ),
               ),
             ),
           ),
-          if (!isMaternelle && text.isNotEmpty)
+          if (!isMaternelle)
             GestureDetector(
               onTap: () => setState(() => _subTab = 'fiches'),
               child: Container(
+                width: double.infinity,
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+                    const EdgeInsets.symmetric(horizontal: 3, vertical: 1.5),
                 decoration: BoxDecoration(
                   color: ficheReady
                       ? const Color(0xFFDCFCE7)
                       : const Color(0xFFFEF3C7),
-                  borderRadius: BorderRadius.circular(4),
                 ),
                 child: Text(
-                  ficheReady ? '✓ fiche prête' : 'fiche à préparer +',
+                  ficheReady ? '✓ Fiche préparée' : 'Fiche à préparer +',
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                       fontSize: 6.5,
                       fontWeight: FontWeight.w900,
@@ -591,7 +848,8 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
   bool _ficheReadyFor(String subject, String day) {
     final dynamic mp = _fichesInfo?['matieresPlanifiees'];
     if (mp is Map<String, dynamic>) {
-      final dynamic dayInfo = mp[day] ?? mp[day.toLowerCase()];
+      final String d = day.toLowerCase(); // stats indexées jour minuscule
+      final dynamic dayInfo = mp[day] ?? mp[d] ?? mp['${d[0].toUpperCase()}${d.substring(1)}'];
       if (dayInfo is List) {
         for (final Map<String, dynamic> m in dayInfo
             .whereType<Map<String, dynamic>>()) {
@@ -999,10 +1257,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
       await widget.api.updateCahierJournal(
         _journalId!,
         <String, dynamic>{
-          'entries': <String, dynamic>{
-            for (final MapEntry<String, String> e in _cellContent.entries)
-              if (e.value.trim().isNotEmpty) e.key: e.value.trim(),
-          },
+          'entries': _buildEntriesPayload(),
           'observations': _obsCtrl.text.trim(),
         },
       );
@@ -1015,6 +1270,42 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// ⭐ 2026-12-15 — payload entries FORME WEB (l.477-492) : {jour: {colonne:
+  ///    html}} avec les clés réservées conservées telles quelles. Le texte
+  ///    saisi sur mobile est converti en HTML sûr (\n → <br>) pour rester
+  ///    lisible par l'éditeur riche du web — et réciproquement au chargement.
+  Map<String, dynamic> _buildEntriesPayload() {
+    final Map<String, dynamic> out = <String, dynamic>{
+      for (final MapEntry<String, dynamic> e in _entriesRaw.entries)
+        if (e.key.startsWith('__')) e.key: e.value,
+    };
+    // Jours de la semaine : fusion raw + cellules éditées.
+    for (int i = 0; i < _days.length; i++) {
+      final String day = _days[i];
+      final Map<String, dynamic> dayMap = <String, dynamic>{};
+      final dynamic rawDay = _entriesRaw[day];
+      if (rawDay is Map<String, dynamic>) {
+        dayMap.addAll(rawDay);
+      }
+      for (final MapEntry<String, String> e in _cellContent.entries) {
+        final int sep = e.key.indexOf('|');
+        if (sep <= 0) continue;
+        final String cellDay = e.key.substring(0, sep);
+        final String cellCol = e.key.substring(sep + 1);
+        if (cellDay != day) continue;
+        if (e.value.trim().isEmpty) {
+          dayMap.remove(cellCol);
+        } else if (cellCol == 'directorObservation') {
+          dayMap[cellCol] = e.value.trim(); // texte brut du directeur
+        } else {
+          dayMap[cellCol] = pedaPlainToHtml(e.value.trim());
+        }
+      }
+      out[day] = dayMap;
+    }
+    return out;
   }
 
   /// Modal « Soumettre au directeur » — cases Lun/Ven + avertissement.
@@ -1131,10 +1422,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
     await widget.api.updateCahierJournal(
       _journalId!,
       <String, dynamic>{
-        'entries': <String, dynamic>{
-          for (final MapEntry<String, String> e in _cellContent.entries)
-            if (e.value.trim().isNotEmpty) e.key: e.value.trim(),
-        },
+        'entries': _buildEntriesPayload(),
         'observations': _obsCtrl.text.trim(),
       },
     );
@@ -1363,7 +1651,7 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
           ),
           if ((f['competence'] ?? f['theme']) != null)
             Text(
-              'Thème : ${f['competence'] ?? f['theme']}',
+              'Thème : ${pedaHtmlToPlain('${f['competence'] ?? f['theme']}')}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500),
@@ -1512,25 +1800,29 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
   }
 
   /// Éditeur de fiche — en-tête par type + sections I / II / III / RETENONS.
+  /// ⭐ 2026-12-15 — les champs du web stockent du HTML (RichTextEditor) :
+  ///    chargement → pedaHtmlToPlain (fin des « balises et écritures
+  ///    bizarres » dans les fiches déjà remplies) ; enregistrement →
+  ///    pedaPlainToHtml (lisible des deux côtés).
   Future<void> _ficheEditor(BuildContext context, Map<String, dynamic>? existing) async {
     final TextEditingController titreCtrl =
         TextEditingController(text: existing?['titre']?.toString() ?? existing?['title']?.toString() ?? '');
     final TextEditingController themeCtrl =
-        TextEditingController(text: existing?['theme']?.toString() ?? existing?['THEME']?.toString() ?? '');
+        TextEditingController(text: pedaHtmlToPlain(existing?['theme']?.toString() ?? existing?['THEME']?.toString() ?? ''));
     final TextEditingController compCtrl =
-        TextEditingController(text: existing?['competence']?.toString() ?? '');
+        TextEditingController(text: pedaHtmlToPlain(existing?['competence']?.toString() ?? ''));
     final TextEditingController objectifsCtrl =
-        TextEditingController(text: existing?['objectifs']?.toString() ?? '');
+        TextEditingController(text: pedaHtmlToPlain(existing?['objectifs']?.toString() ?? ''));
     final TextEditingController deroulementCtrl =
-        TextEditingController(text: existing?['deroulement']?.toString() ?? '');
+        TextEditingController(text: pedaHtmlToPlain(existing?['deroulement']?.toString() ?? ''));
     final TextEditingController strategieCtrl =
-        TextEditingController(text: existing?['strategie']?.toString() ?? '');
+        TextEditingController(text: pedaHtmlToPlain(existing?['strategie']?.toString() ?? existing?['methodes']?.toString() ?? ''));
     final TextEditingController evaluationCtrl =
-        TextEditingController(text: existing?['evaluationPrevue']?.toString() ?? '');
+        TextEditingController(text: pedaHtmlToPlain(existing?['evaluationPrevue']?.toString() ?? existing?['evaluation']?.toString() ?? ''));
     final TextEditingController retenonsCtrl =
-        TextEditingController(text: existing?['retenons']?.toString() ?? '');
+        TextEditingController(text: pedaHtmlToPlain(existing?['retenons']?.toString() ?? ''));
     final TextEditingController materielCtrl =
-        TextEditingController(text: existing?['materiel']?.toString() ?? '');
+        TextEditingController(text: pedaHtmlToPlain(existing?['materiel']?.toString() ?? existing?['moyensDidactiques']?.toString() ?? ''));
     String sheetType = existing?['sheetType']?.toString() ?? 'MATH';
     final String? yearId = pedaAcademicYearId(ref);
     await pedaSheet<void>(
@@ -1672,13 +1964,17 @@ class _PedagogyFichesTabState extends ConsumerState<PedagogyFichesTab> {
                         'title': titreCtrl.text.trim(),
                         'theme': themeCtrl.text.trim(),
                         'THEME': themeCtrl.text.trim(),
-                        'competence': compCtrl.text.trim(),
-                        'objectifs': objectifsCtrl.text.trim(),
-                        'strategie': strategieCtrl.text.trim(),
-                        'deroulement': deroulementCtrl.text.trim(),
-                        'evaluationPrevue': evaluationCtrl.text.trim(),
-                        'retenons': retenonsCtrl.text.trim(),
-                        'materiel': materielCtrl.text.trim(),
+                        // ⭐ Champs riches = HTML sûr (parité RichTextEditor web).
+                        'competence': pedaPlainToHtml(compCtrl.text.trim()),
+                        'objectifs': pedaPlainToHtml(objectifsCtrl.text.trim()),
+                        'strategie': pedaPlainToHtml(strategieCtrl.text.trim()),
+                        'methodes': pedaPlainToHtml(strategieCtrl.text.trim()),
+                        'deroulement': pedaPlainToHtml(deroulementCtrl.text.trim()),
+                        'evaluationPrevue': pedaPlainToHtml(evaluationCtrl.text.trim()),
+                        'evaluation': pedaPlainToHtml(evaluationCtrl.text.trim()),
+                        'retenons': pedaPlainToHtml(retenonsCtrl.text.trim()),
+                        'materiel': pedaPlainToHtml(materielCtrl.text.trim()),
+                        'moyensDidactiques': pedaPlainToHtml(materielCtrl.text.trim()),
                       };
                       if (existing == null) {
                         await widget.api.createFiche(<String, dynamic>{

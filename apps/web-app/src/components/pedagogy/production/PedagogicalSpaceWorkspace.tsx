@@ -167,6 +167,24 @@ export function PedagogicalSpaceWorkspace({
   const userRole = (user?.role || '').toUpperCase();
   const hasGlobalAccess = GLOBAL_ACCESS_ROLES.has(userRole);
 
+  // ⭐ 2026-12-15 (retour promoteur) — « l'école doit POSSÉDER le secondaire » :
+  //    si le secondaire n'est pas activé dans l'établissement (niveaux
+  //    déclarés dans l'école — tenant.school.educationLevels), l'onglet
+  //    Cahier de Texte ne doit PAS apparaître, même pour la direction.
+  //    Source : même payload que le mobile (GET /context/bootstrap →
+  //    tenant.school.educationLevels).
+  const schoolLevels: string[] = Array.isArray(
+    (tenant?.school as any)?.educationLevels,
+  )
+    ? ((tenant!.school as any).educationLevels as any[]).map((lv: any) =>
+        String(typeof lv === 'string' ? lv : (lv?.code ?? lv?.name ?? ''))
+          .toUpperCase(),
+      )
+    : [];
+  const schoolHasSecondary =
+    schoolLevels.length === 0 ||
+    schoolLevels.some((c) => /SECOND|COLLEGE|LYCEE/i.test(c));
+
   // ⭐ 2026-09-15 — fallback robuste : pas de niveau sélectionné (contexte en
   //    cours de chargement, enseignant sans sélecteur, niveau 'ALL' du
   //    périmètre multi-niveaux) → déduire du périmètre SERVEUR : si toutes les
@@ -195,8 +213,11 @@ export function PedagogicalSpaceWorkspace({
   //    Le PROMOTEUR voit tous les onglets quel que soit le niveau sélectionné.
   const TABS = ALL_TABS.filter(t => {
     if (isHelmEnseignant && t.id === 'materiel') return false;
-    // Onglets secondaire-only (Cahier de Texte) : visibles si niveau secondaire OU accès global
-    if (t.secondaryOnly && !isSecondaryLevel && !hasGlobalAccess) return false;
+    // Onglets secondaire-only (Cahier de Texte) : visibles si niveau secondaire
+    // OU accès global — ET si l'ÉCOLE possède réellement le secondaire
+    // (⭐ 2026-12-15 : une école sans secondaire ne voit jamais l'onglet,
+    // même la direction — web ET mobile même règle).
+    if (t.secondaryOnly && (!isSecondaryLevel && !hasGlobalAccess || !schoolHasSecondary)) return false;
     // ⭐ Onglets maternelle/primaire-only (Cahier Journal, Fiches, Registre) :
     //    masqués si niveau secondaire ET pas d'accès global
     if (t.maternellePrimaireOnly && isSecondaryLevel && !hasGlobalAccess) return false;

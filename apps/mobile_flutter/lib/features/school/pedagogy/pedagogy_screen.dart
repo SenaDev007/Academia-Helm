@@ -51,6 +51,11 @@ class PedagogyModuleScreen extends ConsumerStatefulWidget {
 
 class _PedagogyModuleScreenState extends ConsumerState<PedagogyModuleScreen> {
   String _activeTab = 'dashboard';
+  // ⭐ 2026-12-15 (retour promoteur) — les 2 onglets piste EN (« Pedagogical
+  //    Space » / « Director Validation ») n'apparaissent que pour les écoles
+  //    BILINGUES (mode activé dans Paramètres → Option bilingue). Même règle
+  //    que le web (getVisiblePedagogyTabs opts.bilingualEnabled).
+  bool _bilingual = true; // fail-open : on affiche tant que le check n'a pas répondu
 
   @override
   void initState() {
@@ -59,19 +64,35 @@ class _PedagogyModuleScreenState extends ConsumerState<PedagogyModuleScreen> {
     if (t != null && kPedagogyTabs.any((({String id, String label}) e) => e.id == t)) {
       _activeTab = t;
     }
+    _checkBilingual();
+  }
+
+  Future<void> _checkBilingual() async {
+    final bool enabled = await pedaBilingualEnabled(ref);
+    if (!mounted) return;
+    setState(() => _bilingual = enabled);
+    // Onglet actif devenu invisible (école non bilingue) → retour Dashboard.
+    if (!_bilingual &&
+        (_activeTab == 'teacher-space-en' || _activeTab == 'director-space-en')) {
+      _activeTab = 'dashboard';
+    }
   }
 
   /// Onglets visibles — miroir `getVisiblePedagogyTabs` web : l'onglet
   /// « Planification annuelle » (maternellePrimaireOnly) est masqué pour un
   /// compte restreint au SEUL secondaire sans accès global (⭐ 2026-12-11
   /// parité 1:1 — le web le masquait, le mobile l'affichait toujours).
+  /// ⭐ 2026-12-15 — les onglets piste EN sont réservés aux écoles bilingues.
   List<({String id, String label})> _visibleTabs() {
     final bool hideMatPri = pedaHideMatPrimaireOnly(ref);
-    if (!hideMatPri) return kPedagogyTabs;
     return kPedagogyTabs
-        .where((({String id, String label}) t) => t.id != 'annual-planning')
+        .where((({String id, String label}) t) =>
+            !(t.id == 'annual-planning' && hideMatPri) &&
+            !(hideEnTabs && (t.id == 'teacher-space-en' || t.id == 'director-space-en')))
         .toList();
   }
+
+  bool get hideEnTabs => !_bilingual;
 
   @override
   Widget build(BuildContext context) {

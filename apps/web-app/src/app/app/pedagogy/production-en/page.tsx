@@ -12,6 +12,7 @@ import { ModuleContainer } from '@/components/modules/blueprint';
 import { useVisiblePedagogyTabs } from '@/hooks/usePedagogyTabs';
 import { PedagogicalSpaceWorkspaceEN } from '@/components/pedagogy/production-en/PedagogicalSpaceWorkspaceEN';
 import { useModuleContext } from '@/hooks/useModuleContext';
+import { BilingualGuard } from '@/components/pedagogy/BilingualGuard';
 
 export default function ProductionENPage() {
   const pedagogyVisibleTabs = useVisiblePedagogyTabs();
@@ -41,7 +42,11 @@ export default function ProductionENPage() {
       }}
       content={{
         layout: 'custom',
-        children: <PedagogicalSpaceWorkspaceEN />,
+        children: (
+          <BilingualGuard>
+            <PedagogicalSpaceWorkspaceEN />
+          </BilingualGuard>
+        ),
       }}
     />
   );

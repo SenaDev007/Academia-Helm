@@ -70,8 +70,13 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
     //   • Cahier de Texte (secondaire-only) visible si secondaire OU global.
     // ⭐ 2026-12-11 — libellés EXACTS du web (PedagogicalSpaceWorkspace.tsx
     //    FR + PedagogicalSpaceWorkspaceEN.tsx EN) : parité 100 % des onglets.
+    // ⭐ 2026-12-15 (retour promoteur) — l'école doit POSÉDER le secondaire :
+    //    si le secondaire n'est pas activé dans l'établissement, l'onglet
+    //    Cahier de Texte ne s'affiche PAS, même pour la direction (règle web
+    //    schoolHasSecondary — « tant au niveau web qu'au niveau mobile »).
     final bool matPriVisible = !_secondaryOnly || _globalAccess;
-    final bool secondaryVisible = _secondaryOnly || _globalAccess;
+    final bool secondaryVisible = (_secondaryOnly || _globalAccess) &&
+        pedaSchoolHasSecondary(ref);
     return <(String, String)>[
       ('classes', en ? 'My Classes' : 'Mes Classes'),
       ('attendance', en ? 'Attendance' : 'Appel'),

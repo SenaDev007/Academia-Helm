@@ -425,6 +425,19 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                     (MapEntry<int, PedaTimeBlock> e) =>
                         _blockRow(context, e.key, e.value),
                   ),
+              // ⭐ 2026-12-16 — PARITÉ WEB (l.520-523) : note explicative sous
+              //    les créneaux (libellé exact du web).
+              const SizedBox(height: 4),
+              const Text(
+                '💡 Les créneaux de type « Cours » sont planifiés par le moteur. '
+                'Les autres types (Pause, Déjeuner, Récréation, Étude, Activité, '
+                'Assemblée, ou personnalisé) sont des pauses non planifiables '
+                'insérées dans la journée.',
+                style: TextStyle(
+                    fontSize: 9.5,
+                    fontStyle: FontStyle.italic,
+                    color: HelmPalette.graphite500),
+              ),
               const SizedBox(height: 12),
               Center(
                 child: PedaButton(
@@ -446,6 +459,13 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
         TextEditingController(text: b.start ?? '08:00');
     final TextEditingController endCtrl =
         TextEditingController(text: b.end ?? '10:00');
+    // ⭐ 2026-12-16 — PARITÉ WEB (l.425-458) : type « Personnalisé… » avec
+    //    saisie libre + sélecteur de jours pour le Cérémonial des couleurs.
+    final bool isCustomType =
+        !kPedaTimeBlockLabels.containsKey(b.type);
+    final bool isCeremony = b.type == 'CEREMONY';
+    final List<int> activeDays =
+        b.activeDays.isNotEmpty ? b.activeDays : _schoolDays;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(10),
@@ -453,8 +473,10 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
         color: const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(10),
       ),
-      child: Row(
+      child: Column(
         children: <Widget>[
+          Row(
+            children: <Widget>[
           Expanded(
             child: TextFormField(
               controller: startCtrl,
@@ -493,7 +515,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
           Expanded(
             flex: 2,
             child: DropdownButtonFormField<String>(
-              value: b.type,
+              value: isCustomType ? '__CUSTOM__' : b.type,
               isExpanded: true,
               style: const TextStyle(
                   fontSize: 10.5,
@@ -504,14 +526,20 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                 border: InputBorder.none,
                 contentPadding: EdgeInsets.symmetric(vertical: 6),
               ),
-              items: kPedaTimeBlockLabels.entries
-                  .map((MapEntry<String, String> e) => DropdownMenuItem<String>(
+              items: <DropdownMenuItem<String>>[
+                for (final MapEntry<String, String> e in kPedaTimeBlockLabels.entries)
+                  DropdownMenuItem<String>(
                         value: e.key,
                         child: Text(e.value, overflow: TextOverflow.ellipsis),
-                      ))
-                  .toList(),
-              onChanged: (String? v) => setState(() => _blocks[idx] =
-                  PedaTimeBlock(start: b.start, end: b.end, type: v ?? 'BLOCK', activeDays: b.activeDays)),
+                      ),
+                const DropdownMenuItem<String>(
+                    value: '__CUSTOM__', child: Text('Personnalisé…')),
+              ],
+              onChanged: (String? v) => setState(() => _blocks[idx] = PedaTimeBlock(
+                  start: b.start,
+                  end: b.end,
+                  type: v == '__CUSTOM__' ? 'custom' : (v ?? 'BLOCK'),
+                  activeDays: b.activeDays)),
             ),
           ),
           const SizedBox(width: 6),
@@ -523,6 +551,91 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
             bg: const Color(0xFFFFF1F2),
             onPressed: () => setState(() => _blocks.removeAt(idx)),
           ),
+        ],
+          ),
+          if (isCustomType)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: TextFormField(
+                initialValue: isCustomType ? b.type : '',
+                autofocus: false,
+                style: const TextStyle(fontSize: 11.5),
+                decoration: const InputDecoration(
+                  isDense: true,
+                  filled: true,
+                  fillColor: Color(0xFFEFF6FF),
+                  hintText: 'Saisir un type…',
+                  contentPadding:
+                      EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (String v) => _blocks[idx] = PedaTimeBlock(
+                    start: b.start, end: b.end, type: v, activeDays: b.activeDays),
+              ),
+            ),
+          // ⭐ PARITÉ WEB (l.462-490) : « Jours : » — l'école choisit quels
+          //    jours le cérémonial s'applique (Lundi seulement, Lundi+Vendredi,
+          //    etc.). Par défaut = tous les jours configurés.
+          if (isCeremony)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(
+                children: <Widget>[
+                  const Text('Jours : ',
+                      style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                          color: HelmPalette.graphite500)),
+                  Expanded(
+                    child: Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: <Widget>[
+                        for (int d = 1; d <= 6; d++)
+                          InkWell(
+                            onTap: () => setState(() {
+                              final List<int> cur =
+                                  b.activeDays.isNotEmpty
+                                      ? b.activeDays
+                                      : _schoolDays;
+                              _blocks[idx] = PedaTimeBlock(
+                                  start: b.start,
+                                  end: b.end,
+                                  type: b.type,
+                                  activeDays: cur.contains(d)
+                                      ? cur.where((int x) => x != d).toList()
+                                      : <int>[...cur, d]..sort());
+                            }),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: activeDays.contains(d)
+                                    ? const Color(0xFFF97316)
+                                    : Colors.white,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                    color: activeDays.contains(d)
+                                        ? const Color(0xFFF97316)
+                                        : HelmPalette.borderLight),
+                              ),
+                              child: Text(
+                                kPedaWeekDays[d - 1].substring(0, 3),
+                                style: TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w900,
+                                    color: activeDays.contains(d)
+                                        ? Colors.white
+                                        : HelmPalette.graphite500),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -965,10 +1078,14 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                 ),
               ),
               // ── Lignes créneaux ──
+              // ⭐ 2026-12-16 — PARITÉ WEB (TimetablesWorkspace l.2268) : le
+              //    CEREMONY n'est PAS rendu comme une ligne séparée — il est
+              //    intégré DANS la cellule du BLOCK dont l'intervalle horaire
+              //    le contient (chip orange + drapeau du Bénin).
               for (final PedaTimeBlock b in blocks)
                 if (b.type == 'BLOCK')
                   _gridRow(context, days, b, entries)
-                else
+                else if (b.type != 'CEREMONY')
                   _fullWidthRow(b),
             ],
           ),
@@ -988,12 +1105,21 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
       ];
 
   Widget _fullWidthRow(PedaTimeBlock b) {
+    // ⭐ 2026-12-16 — PARITÉ WEB (TimetablesWorkspace l.2251-2259) : libellés
+    //    + icônes de la grille d'édition (BREAK s'affiche « Récréation » dans
+    //    la grille, même si le type reste « Pause » dans la Configuration).
+    final String label = switch (b.type) {
+      'LUNCH' => 'Déjeuner',
+      'BREAK' || 'RECESS' => 'Récréation',
+      'STUDY' => 'Étude',
+      'ACTIVITY' => 'Activité',
+      'ASSEMBLY' => 'Assemblée',
+      _ => kPedaTimeBlockLabels[b.type] ?? b.type,
+    };
     final IconData icon = switch (b.type) {
       'LUNCH' => Icons.restaurant_rounded,
-      'RECESS' => Icons.sports_soccer_rounded,
       'STUDY' => Icons.menu_book_rounded,
-      'ACTIVITY' => Icons.emoji_events_rounded,
-      'ASSEMBLY' => Icons.groups_rounded,
+      'ACTIVITY' || 'ASSEMBLY' => Icons.groups_rounded,
       _ => Icons.coffee_rounded,
     };
     return Container(
@@ -1007,7 +1133,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
           Icon(icon, size: 13, color: HelmPalette.graphite500),
           const SizedBox(width: 6),
           Text(
-            '${_fmtTime(b.start)} – ${_fmtTime(b.end)} · ${kPedaTimeBlockLabels[b.type] ?? b.type}',
+            '${_fmtTime(b.start)} – ${_fmtTime(b.end)} · $label',
             style: const TextStyle(
                 fontSize: 10,
                 fontWeight: FontWeight.w800,
@@ -1054,16 +1180,34 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
 
   Widget _gridCell(BuildContext context, int day, PedaTimeBlock b,
       List<PedaTimetableEntry> entries) {
-    // Séance qui chevauche ce bloc
-    final PedaTimetableEntry? entry = entries.where((PedaTimetableEntry e) {
+    final int bStart = _minutes(b.start ?? '00:00');
+    final int bEnd = _minutes(b.end ?? '00:00');
+    // ⭐ 2026-12-16 — PARITÉ WEB (getCellEntries l.1440) : TOUTES les séances
+    //    qui tombent dans l'intervalle du bloc (plus une seule par cellule).
+    final List<PedaTimetableEntry> cellEntries =
+        entries.where((PedaTimetableEntry e) {
       if (e.dayOfWeek != day) return false;
       final int start = _minutes(e.startTime ?? '00:00');
-      return start >= _minutes(b.start ?? '00:00') &&
-          start < _minutes(b.end ?? '00:00');
-    }).firstOrNull;
+      return start >= bStart && start < bEnd;
+    }).toList();
+    // ⭐ PARITÉ WEB (l.2283-2320) : Cérémonial des couleurs intégré en HAUT de
+    //    la cellule BLOCK (chip orange + drapeau du Bénin) — uniquement les
+    //    jours actifs du cérémonial (activeDays, défaut = jours d'école).
+    final List<PedaTimeBlock> ceremonies =
+        (_blocks.isNotEmpty ? _blocks : _defaultBlocks)
+            .where((PedaTimeBlock c) =>
+                c.type == 'CEREMONY' &&
+                _minutes(c.start ?? '00:00') >= bStart &&
+                _minutes(c.end ?? '00:00') <= bEnd)
+            .where((PedaTimeBlock c) {
+      final List<int> d =
+          c.activeDays.isNotEmpty ? c.activeDays : _schoolDays;
+      return d.contains(day);
+    }).toList();
 
     if (_cellForm == (day, b.start)) {
-      return _cellFormView(context, day, b, entry);
+      return _cellFormView(context, day, b,
+          cellEntries.isNotEmpty ? cellEntries.first : null);
     }
     return Container(
       constraints: const BoxConstraints(minHeight: 62),
@@ -1073,71 +1217,132 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
             right: BorderSide(color: HelmPalette.borderLight),
             left: BorderSide(color: HelmPalette.borderLight)),
       ),
-      child: entry != null
-          ? Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: _entryColor(entry.subjectName ?? '').withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                    color: _entryColor(entry.subjectName ?? ''), width: 1.2),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    entry.subjectName ?? '—',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w900,
-                        color: _entryColor(entry.subjectName ?? '')),
-                  ),
-                  if (entry.step != null)
-                    Text('· ${entry.step}',
-                        style: TextStyle(
-                            fontSize: 8, color: _entryColor(entry.subjectName ?? ''))),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${entry.duration}min (${_fmtTime(entry.startTime)}-${_fmtTime(entry.endTime)})',
-                    style: const TextStyle(
-                        fontSize: 7.5, color: HelmPalette.graphite500),
-                  ),
-                  const SizedBox(height: 3),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: <Widget>[
-                      InkWell(
-                        onTap: () => setState(() {
-                          _editingEntry = entry;
-                          _cellForm = (day, b.start ?? '');
-                        }),
-                        child: Icon(Icons.edit_outlined,
-                            size: 11,
-                            color: _entryColor(entry.subjectName ?? '')),
-                      ),
-                      const SizedBox(width: 4),
-                      InkWell(
-                        onTap: () => _deleteEntry(context, entry),
-                        child: const Icon(Icons.close_rounded,
-                            size: 12, color: Color(0xFFE11D48)),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            )
-          : Center(
-              child: InkWell(
-                onTap: () => setState(() {
-                  _editingEntry = null;
-                  _cellForm = (day, b.start ?? '');
-                }),
-                child: const Icon(Icons.add_rounded,
-                    size: 16, color: Color(0xFFCBD5E1)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          for (final PedaTimeBlock cer in ceremonies) _ceremonyChip(cer),
+          for (final PedaTimetableEntry entry in cellEntries)
+            _entryCard(context, day, b, entry),
+          if (cellEntries.isEmpty)
+            Expanded(
+              child: Center(
+                child: InkWell(
+                  onTap: () => setState(() {
+                    _editingEntry = null;
+                    _cellForm = (day, b.start ?? '');
+                  }),
+                  child: const Icon(Icons.add_rounded,
+                      size: 16, color: Color(0xFFCBD5E1)),
+                ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+
+  /// ⭐ Chip « Cérémonial des couleurs » (miroir web l.2306-2320) — drapeau du
+  ///    Bénin + plage horaire compacte, non éditable.
+  Widget _ceremonyChip(PedaTimeBlock cer) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF7ED),
+        border: Border.all(color: const Color(0xFFFDBA74)),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: const LinearGradient(
+                colors: <Color>[
+                  Color(0xFF00A651), // vert
+                  Color(0xFFFFDC00), // jaune
+                  Color(0xFFE31B23), // rouge
+                ],
+              ),
+              border: Border.all(color: Colors.white, width: 0.8),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              '${_fmtTime(cer.start)}-${_fmtTime(cer.end)} · Cérémonial des couleurs',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 8.5,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFFC2410C),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Carte d'une séance (ex-bloc unique de _gridCell — réutilisé N fois).
+  Widget _entryCard(BuildContext context, int day, PedaTimeBlock b,
+      PedaTimetableEntry entry) {
+    return Container(
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: _entryColor(entry.subjectName ?? '').withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+            color: _entryColor(entry.subjectName ?? ''), width: 1.2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            entry.subjectName ?? '—',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w900,
+                color: _entryColor(entry.subjectName ?? '')),
+          ),
+          if (entry.step != null)
+            Text('· ${entry.step}',
+                style: TextStyle(
+                    fontSize: 8, color: _entryColor(entry.subjectName ?? ''))),
+          const SizedBox(height: 2),
+          Text(
+            '${entry.duration}min (${_fmtTime(entry.startTime)}-${_fmtTime(entry.endTime)})',
+            style: const TextStyle(
+                fontSize: 7.5, color: HelmPalette.graphite500),
+          ),
+          const SizedBox(height: 3),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: <Widget>[
+              InkWell(
+                onTap: () => setState(() {
+                  _editingEntry = entry;
+                  _cellForm = (day, b.start ?? '');
+                }),
+                child: Icon(Icons.edit_outlined,
+                    size: 11,
+                    color: _entryColor(entry.subjectName ?? '')),
+              ),
+              const SizedBox(width: 4),
+              InkWell(
+                onTap: () => _deleteEntry(context, entry),
+                child: const Icon(Icons.close_rounded,
+                    size: 12, color: Color(0xFFE11D48)),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -1171,61 +1376,174 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
         children: <Widget>[
           StatefulBuilder(
             builder: (BuildContext ctx, void Function(void Function()) setCell) {
-              final List<(String, String)> subjectOptions = <(String, String)>[
-                ('__none__', '— Aucune —'),
-                ..._subjects.map((PedaSubject s) => (s.id, s.name ?? '—') as (String, String)),
-                ('__CUSTOM__', '✏️ Autre (saisir…)'),
-              ];
+              String _subjectLabel(String? id) {
+                if (id == null || id == '__none__') return '— Aucune —';
+                if (id == '__CUSTOM__') return '✏️ Autre (saisir…)';
+                if (id.startsWith('__CAT__')) return id.replaceFirst('__CAT__', '');
+                final PedaSubject? s =
+                    _subjects.where((PedaSubject x) => x.id == id).firstOrNull;
+                return s?.name ?? 'Matière';
+              }
+
               return Column(
                 children: <Widget>[
-                  DropdownButtonFormField<String>(
-                    value: subjectId,
-                    isExpanded: true,
-                    style: const TextStyle(fontSize: 9.5, color: HelmPalette.graphite900),
-                    decoration: InputDecoration(
-                      isDense: true,
-                      filled: true,
-                      fillColor: Colors.white,
-                      hintText: 'Matière',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(HelmRadius.field),
+                  // ⭐ 2026-12-16 — PARITÉ WEB (TimetablesWorkspace l.2380-2500) :
+                  //    sélecteur de matière GROUPÉ par catalogue de sous-matières
+                  //    (FR + EN), matières DB non cataloguées dédupliquées,
+                  //    suggestions anti-doublons et indicateur « nouvelle matière ».
+                  InkWell(
+                    onTap: () => _openSubjectPicker(ctx, subjectId,
+                        (String v) => setCell(() => subjectId = v)),
+                    borderRadius: BorderRadius.circular(HelmRadius.field),
+                    child: Container(
+                      width: double.infinity,
+                      padding:
+                          const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius:
+                            BorderRadius.circular(HelmRadius.field),
+                        border:
+                            Border.all(color: HelmPalette.borderLight),
                       ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(HelmRadius.field),
-                        borderSide: BorderSide(color: HelmPalette.borderLight),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              _subjectLabel(subjectId),
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 9.5,
+                                  color: HelmPalette.graphite900),
+                            ),
+                          ),
+                          const Icon(Icons.expand_more_rounded,
+                              size: 14, color: HelmPalette.graphite500),
+                        ],
                       ),
-                      contentPadding:
-                          EdgeInsets.symmetric(vertical: 4, horizontal: 6),
                     ),
-                    items: subjectOptions
-                        .map(((String, String) o) => DropdownMenuItem<String>(
-                              value: o.$1,
-                              child: Text(o.$2, overflow: TextOverflow.ellipsis),
-                            ))
-                        .toList(),
-                    onChanged: (String? v) => setCell(() => subjectId = v),
                   ),
                   if (subjectId == '__CUSTOM__')
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
-                      child: TextFormField(
-                        controller: customCtrl,
-                        style: const TextStyle(fontSize: 9.5),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          filled: true,
-                          fillColor: Colors.white,
-                          hintText: 'Nom de la matière',
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(HelmRadius.field),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(HelmRadius.field),
-                            borderSide: BorderSide(color: HelmPalette.borderLight),
-                          ),
-                          contentPadding:
-                              EdgeInsets.symmetric(vertical: 4, horizontal: 6),
-                        ),
+                      child: StatefulBuilder(
+                        builder: (BuildContext sCtx,
+                            void Function(void Function()) setCust) {
+                          final String typed = customCtrl.text.trim();
+                          final String normalized =
+                              pedaNormalizeSubjectName(typed);
+                          final bool exists = _subjects.any(
+                              (PedaSubject s) =>
+                                  pedaNormalizeSubjectName(s.name) ==
+                                  normalized);
+                          // ⭐ Suggestions web (l.2453-2473) : matières DB dont le
+                          //    nom normalisé CONTIENT la saisie (max 4) + exact.
+                          final List<PedaSubject> matches = typed.length < 2
+                              ? const <PedaSubject>[]
+                              : _subjects
+                                  .where((PedaSubject s) =>
+                                      pedaNormalizeSubjectName(s.name)
+                                          .contains(normalized) &&
+                                      pedaNormalizeSubjectName(s.name) !=
+                                          normalized)
+                                  .take(4)
+                                  .toList();
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              TextFormField(
+                                controller: customCtrl,
+                                autofocus: true,
+                                onChanged: (_) => setCust(() {}),
+                                style: const TextStyle(fontSize: 9.5),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  filled: true,
+                                  fillColor: Colors.white,
+                                  hintText:
+                                      'Ex: Lecture-Écriture, Poésie-Chant…',
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(
+                                        HelmRadius.field),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(
+                                        HelmRadius.field),
+                                    borderSide: BorderSide(
+                                        color: HelmPalette.borderLight),
+                                  ),
+                                  contentPadding: EdgeInsets.symmetric(
+                                      vertical: 4, horizontal: 6),
+                                ),
+                              ),
+                              if (exists)
+                                InkWell(
+                                  onTap: () {
+                                    final PedaSubject exact = _subjects
+                                        .firstWhere((PedaSubject s) =>
+                                            pedaNormalizeSubjectName(
+                                                s.name) ==
+                                            normalized);
+                                    customCtrl.clear();
+                                    setCell(() => subjectId = exact.id);
+                                  },
+                                  child: Container(
+                                    width: double.infinity,
+                                    margin:
+                                        const EdgeInsets.only(top: 3),
+                                    padding: const EdgeInsets.all(5),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFECFDF5),
+                                      borderRadius:
+                                          BorderRadius.circular(6),
+                                      border: Border.all(
+                                          color:
+                                              const Color(0xFFA7F3D0)),
+                                    ),
+                                    child: Text(
+                                      '✓ Existant : ${_subjects.firstWhere((PedaSubject s) => pedaNormalizeSubjectName(s.name) == normalized).name} '
+                                      '(cliquer pour réutiliser)',
+                                      style: const TextStyle(
+                                          fontSize: 8.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFF047857)),
+                                    ),
+                                  ),
+                                )
+                              else
+                                for (final PedaSubject s in matches)
+                                  InkWell(
+                                    onTap: () {
+                                      customCtrl.clear();
+                                      setCell(() => subjectId = s.id);
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(
+                                          top: 3, left: 4),
+                                      child: Text(
+                                        '↳ ${s.name}',
+                                        style: const TextStyle(
+                                            fontSize: 8.5,
+                                            color:
+                                                HelmPalette.graphite700),
+                                      ),
+                                    ),
+                                  ),
+                              if (typed.length >= 2 && !exists)
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.only(top: 2, left: 4),
+                                  child: Text(
+                                    '⚑ Nouvelle matière — sera créée (dédup auto activée)',
+                                    style: TextStyle(
+                                        fontSize: 8,
+                                        fontStyle: FontStyle.italic,
+                                        color: Colors.blue.shade600),
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   const SizedBox(height: 4),
@@ -1235,12 +1553,13 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                         child: TextFormField(
                           controller: durCtrl,
                           keyboardType: TextInputType.number,
+                          onChanged: (_) => setCell(() {}),
                           style: const TextStyle(fontSize: 9.5),
                           decoration: InputDecoration(
                             isDense: true,
                             filled: true,
                             fillColor: Colors.white,
-                            hintText: 'Durée (min)',
+                            hintText: 'Durée',
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(HelmRadius.field),
                             ),
@@ -1255,6 +1574,44 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
                       ),
                     ],
                   ),
+                  // ⭐ 2026-12-16 — PARITÉ WEB (l.2500-2531) : durée saisie →
+                  //    heures calculées automatiquement + durée restante dans
+                  //    le créneau (restant vert / dépassement rouge).
+                  Builder(builder: (BuildContext bctx) {
+                    final int dur = int.tryParse(durCtrl.text) ?? 30;
+                    final String st = _calcStartTime(day, b);
+                    final String et = _calcEndTime(st, dur);
+                    final int total = _minutes(b.end ?? '00:00') -
+                        _minutes(b.start ?? '00:00');
+                    final int used = _usedDurationMin(day, b);
+                    final int remaining = total - used;
+                    final bool exceeds = dur > remaining;
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            '→ ${_fmtTime(st)}–${_fmtTime(et)}',
+                            style: const TextStyle(
+                                fontSize: 8.5,
+                                color: HelmPalette.graphite500),
+                          ),
+                          Text(
+                            exceeds
+                                ? '⚠ Dépassement de ${dur - remaining} min (reste $remaining min)'
+                                : 'Reste ${remaining - dur} min dans ce créneau',
+                            style: TextStyle(
+                                fontSize: 8.5,
+                                fontWeight: FontWeight.w800,
+                                color: exceeds
+                                    ? const Color(0xFFE11D48)
+                                    : const Color(0xFF059669)),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
                   if (isLectureOrWriting)
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
@@ -1342,6 +1699,214 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // ⭐ 2026-12-16 — PARITÉ WEB : helpers horaires (calcStartTime/calcEndTime/
+  //    usedDurationMin, TimetablesWorkspace l.1505-1560) + sélecteur de
+  //    matière groupé par catalogue (SUB_SUBJECT_CATALOG).
+  // ═════════════════════════════════════════════════════════════════════════
+
+  /// Heure de début calculée = fin de la dernière séance du créneau (ou début
+  /// du bloc), en partant APRÈS la fin du cérémonial actif ce jour-là.
+  String _calcStartTime(int day, PedaTimeBlock b) {
+    final int bStart = _minutes(b.start ?? '00:00');
+    final int bEnd = _minutes(b.end ?? '00:00');
+    final List<PedaTimeBlock> blocks =
+        _blocks.isNotEmpty ? _blocks : _defaultBlocks;
+    final List<PedaTimetableEntry> cellEntries =
+        _visibleEntries.where((PedaTimetableEntry e) {
+      if (e.dayOfWeek != day) return false;
+      final int start = _minutes(e.startTime ?? '00:00');
+      return start >= bStart && start < bEnd;
+    }).toList();
+    String latestEnd = b.start ?? '08:00';
+    for (final PedaTimeBlock cer in blocks) {
+      if (cer.type != 'CEREMONY') continue;
+      if (_minutes(cer.start ?? '00:00') < bStart ||
+          _minutes(cer.end ?? '00:00') > bEnd) {
+        continue;
+      }
+      final List<int> d =
+          cer.activeDays.isNotEmpty ? cer.activeDays : _schoolDays;
+      if (d.contains(day) &&
+          (cer.end ?? '').compareTo(latestEnd) > 0) {
+        latestEnd = cer.end ?? latestEnd;
+      }
+    }
+    for (final PedaTimetableEntry e in cellEntries) {
+      if ((e.endTime ?? '').compareTo(latestEnd) > 0) {
+        latestEnd = e.endTime ?? latestEnd;
+      }
+    }
+    return latestEnd;
+  }
+
+  /// Heure de fin = startTime + durée en minutes (miroir calcEndTime web).
+  String _calcEndTime(String startTime, int durationMin) {
+    final int total = _minutes(startTime) + durationMin;
+    return '${(total ~/ 60).toString().padLeft(2, '0')}:${(total % 60).toString().padLeft(2, '0')}';
+  }
+
+  /// Durée déjà occupée dans la cellule (séances + cérémonial actif ce jour).
+  int _usedDurationMin(int day, PedaTimeBlock b) {
+    final int bStart = _minutes(b.start ?? '00:00');
+    final int bEnd = _minutes(b.end ?? '00:00');
+    int total = 0;
+    for (final PedaTimetableEntry e in _visibleEntries) {
+      if (e.dayOfWeek != day) continue;
+      final int s = _minutes(e.startTime ?? '00:00');
+      if (s < bStart || s >= bEnd) continue;
+      total += _minutes(e.endTime ?? e.startTime ?? '00:00') - s;
+    }
+    for (final PedaTimeBlock cer
+        in (_blocks.isNotEmpty ? _blocks : _defaultBlocks)) {
+      if (cer.type != 'CEREMONY') continue;
+      if (_minutes(cer.start ?? '00:00') < bStart ||
+          _minutes(cer.end ?? '00:00') > bEnd) {
+        continue;
+      }
+      final List<int> d =
+          cer.activeDays.isNotEmpty ? cer.activeDays : _schoolDays;
+      if (d.contains(day)) {
+        total += _minutes(cer.end ?? '00:00') - _minutes(cer.start ?? '00:00');
+      }
+    }
+    return total;
+  }
+
+  /// ⭐ Sélecteur de matière GROUPÉ (miroir web l.2380-2500) : groupes du
+  ///    catalogue FR/EN (items absents de la DB → création à la volée),
+  ///    matières DB non cataloguées dédupliquées (« 📋 Autres (non
+  ///    cataloguées) ») et « ✏️ Autre (saisir…) ».
+  Future<void> _openSubjectPicker(
+    BuildContext sheetCtx,
+    String? current,
+    void Function(String) onSelect,
+  ) async {
+    // Matières DB déjà présentes dans le catalogue (dédup par nom normalisé).
+    final Set<String> catalogNorms =
+        kPedaAllSubSubjects.map(pedaNormalizeSubjectName).toSet();
+    final List<PedaSubject> uncatalogued = <PedaSubject>[];
+    final Set<String> seen = <String>{};
+    for (final PedaSubject s in _subjects) {
+      final String norm = pedaNormalizeSubjectName(s.name);
+      if (catalogNorms.contains(norm)) continue;
+      if (seen.contains(norm)) continue;
+      seen.add(norm);
+      uncatalogued.add(s);
+    }
+    await pedaSheet<String>(
+      sheetCtx,
+      title: 'Sélectionner une matière',
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext ctx, void Function(void Function()) setModal) =>
+            ListView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+          shrinkWrap: true,
+          children: <Widget>[
+            // ── Séances existantes (DB) ──
+            for (final PedaSubject s in _subjects)
+              _subjectRow(
+                label: s.name ?? '—',
+                selected: current == s.id,
+                onTap: () => Navigator.of(ctx).pop(s.id),
+              ),
+            // ── Groupes du catalogue (items absents de la DB) ──
+            for (final PedaSubSubjectGroup g in kPedaSubSubjectCatalog) ...<Widget>[
+              Padding(
+                padding: const EdgeInsets.only(top: 10, bottom: 3),
+                child: Text(
+                  g.label,
+                  style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w900,
+                      color: HelmPalette.graphite500),
+                ),
+              ),
+              for (final String item in g.items)
+                if (!_subjects.any((PedaSubject s) =>
+                    pedaNormalizeSubjectName(s.name) ==
+                    pedaNormalizeSubjectName(item)))
+                  _subjectRow(
+                    label: item,
+                    badge: '⚑ sera créée',
+                    selected: current == '__CAT__$item',
+                    onTap: () => Navigator.of(ctx).pop('__CAT__$item'),
+                  ),
+            ],
+            // ── Matières DB non cataloguées (dédupliquées) ──
+            if (uncatalogued.isNotEmpty) ...<Widget>[
+              const Padding(
+                padding: EdgeInsets.only(top: 10, bottom: 3),
+                child: Text(
+                  '📋 Autres (non cataloguées)',
+                  style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w900,
+                      color: HelmPalette.graphite500),
+                ),
+              ),
+              for (final PedaSubject s in uncatalogued)
+                _subjectRow(
+                  label: s.name ?? '—',
+                  selected: current == s.id,
+                  onTap: () => Navigator.of(ctx).pop(s.id),
+                ),
+            ],
+            // ── Personnalisée ──
+            const SizedBox(height: 10),
+            _subjectRow(
+              label: '✏️ Autre (saisir…)',
+              selected: current == '__CUSTOM__',
+              onTap: () => Navigator.of(ctx).pop('__CUSTOM__'),
+            ),
+          ],
+        ),
+      ),
+    ).then((String? v) {
+      if (v != null) onSelect(v);
+    });
+  }
+
+  Widget _subjectRow({
+    required String label,
+    required VoidCallback onTap,
+    bool selected = false,
+    String? badge,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 4),
+        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 10),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFFEFF6FF) : Colors.white,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+              color: selected ? HelmPalette.navy700 : HelmPalette.borderLight),
+        ),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(label,
+                  style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: selected
+                          ? HelmPalette.navy700
+                          : HelmPalette.graphite900)),
+            ),
+            if (badge != null)
+              Text(badge,
+                  style: const TextStyle(
+                      fontSize: 8.5,
+                      fontStyle: FontStyle.italic,
+                      color: Color(0xFF2563EB))),
+          ],
+        ),
       ),
     );
   }
@@ -1623,12 +2188,17 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
       pedaToast(context, 'Choisissez une matière', error: true);
       return;
     }
-    // Matière à la volée (✏️ Autre)
+    // Matière à la volée (✏️ Autre ou ⚑ item du catalogue) — miroir web
+    // l.1599-1650 : __CUSTOM__ ET __CAT__ créent la matière puis utilisent son ID.
     String? subjId = subjectId;
-    if (subjectId == '__CUSTOM__') {
-      final String name = customName.trim();
+    if (subjectId == '__CUSTOM__' || subjectId.startsWith('__CAT__')) {
+      final String name = subjectId == '__CUSTOM__'
+          ? customName.trim()
+          : subjectId.replaceFirst('__CAT__', '').trim();
       if (name.isEmpty) {
-        pedaToast(context, 'Saisissez le nom de la matière', error: true);
+        pedaToast(context, subjectId == '__CUSTOM__'
+            ? 'Saisissez le nom de la matière'
+            : 'Matière invalide', error: true);
         return;
       }
       try {
@@ -1650,12 +2220,15 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
         return;
       }
     }
-    final int startMin = _minutes(b.start ?? '00:00');
+    // ⭐ 2026-12-16 — PARITÉ WEB (calcStartTime l.1505) : la séance démarre
+    //    APRÈS la dernière séance du créneau (et après le cérémonial actif),
+    //    pas au début brut du bloc.
+    final String startStr = _calcStartTime(day, b);
+    final int startMin = _minutes(startStr);
     final int endMin = startMin + duration;
     final String startTime =
         '${(startMin ~/ 60).toString().padLeft(2, '0')}:${(startMin % 60).toString().padLeft(2, '0')}';
-    final String endTime =
-        '${(endMin ~/ 60).toString().padLeft(2, '0')}:${(endMin % 60).toString().padLeft(2, '0')}';
+    final String endTime = _calcEndTime(startStr, duration);
     setState(() => _busy = true);
     try {
       // ⭐ 2026-12-14 — PARITÉ WEB (~1757-1761) : ROUTAGE PAR CLASSE — chaque

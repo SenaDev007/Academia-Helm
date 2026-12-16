@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:collection/collection.dart';
 
 import '../../core/auth/academic_year_controller.dart';
 import '../../core/i18n/helm_l10n.dart';
@@ -8,6 +9,7 @@ import '../../core/auth/year_helpers.dart';
 import '../../core/theme/helm_motion.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
+import '../../shared/widgets/timetable_grid.dart';
 import 'teacher_repository.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -15,7 +17,11 @@ import 'teacher_repository.dart';
 //   GET /pedagogy/teacher-profiles → matching user (email/matricule/userId)
 //   GET /pedagogy/teacher-class-assignments → classes officielles
 //   GET /timetables?academicYearId → GET /timetables/:id → entries filtrées
-//   (classe du teacher OU entrée globale). Grille semaine empilée par jour.
+//   (classe du teacher OU entrée globale).
+// ⭐ 2026-12-16 — PARITÉ WEB STRICTE : la grille lecture-seule = TimetableView
+//   web (TimetableGridView partagé) : « Horaire » + jours configurés +
+//   créneaux de la config + cérémonial intégré + « 30min (8h15-8h45) » +
+//   enseignant · salle. Une grille PAR classe (groupe officialClassId).
 // ═══════════════════════════════════════════════════════════════════════════
 
 class TeacherTimetableScreen extends ConsumerStatefulWidget {
@@ -36,9 +42,10 @@ class _TeacherTimetableScreenState extends ConsumerState<TeacherTimetableScreen>
   TeacherTimetableData? _data;
   String? _selectedClassId; // null = « Toutes mes classes »
 
-  static const List<String> _dayNames = <String>[
-    '', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche',
-  ];
+  /// ⭐ PARITÉ WEB : configs de grille par schoolLevelId (TimetableView
+  ///    fetch /timetable-engine/config pour CHAQUE timetable).
+  final Map<String, (List<int>, List<TimetableGridBlock>)> _gridConfigs =
+      <String, (List<int>, List<TimetableGridBlock>)>{};
 
   @override
   void initState() {
@@ -76,6 +83,7 @@ class _TeacherTimetableScreenState extends ConsumerState<TeacherTimetableScreen>
       if (!mounted) return;
       setState(() {
         _data = data;
+        _gridConfigs.clear();
         // Auto-sélection web : une seule classe ⇒ sélectionnée par défaut.
         if (data.teacherClasses.length == 1) {
           _selectedClassId = data.teacherClasses.first.id;
@@ -84,6 +92,7 @@ class _TeacherTimetableScreenState extends ConsumerState<TeacherTimetableScreen>
         }
         _loading = false;
       });
+      await _loadGridConfigs();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -100,6 +109,40 @@ class _TeacherTimetableScreenState extends ConsumerState<TeacherTimetableScreen>
         .where((TeacherTimetableEntry e) =>
             e.isGlobal || e.officialClassId == _selectedClassId)
         .toList();
+  }
+
+  /// Fetch des configs de grille (miroir TimetableView web) — silencieux :
+  /// la grille retombe sur les défauts web si la config est absente.
+  Future<void> _loadGridConfigs() async {
+    final Set<String> levelIds = <String>{
+      for (final TeacherTimetableEntry e in _data?.entries ?? const <TeacherTimetableEntry>[])
+        if (e.schoolLevelId != null && e.schoolLevelId!.isNotEmpty) e.schoolLevelId!,
+    };
+    final String? yearId = academicYearIdFrom(ref) ?? ref.read(authControllerProvider).tenant?.academicYearId;
+    if (_repo == null || yearId == null || levelIds.isEmpty) return;
+    for (final String levelId in levelIds) {
+      if (_gridConfigs.containsKey(levelId)) continue;
+      try {
+        final (List<int>, List<({String start, String end, String type, List<int> activeDays})>) res =
+            await _repo!.timetableConfig(schoolLevelId: levelId, academicYearId: yearId);
+        if (!mounted) return;
+        setState(() {
+          _gridConfigs[levelId] = (
+            res.$1,
+            [
+              for (final ({String start, String end, String type, List<int> activeDays}) b in res.$2)
+                TimetableGridBlock(
+                    start: b.start,
+                    end: b.end,
+                    type: b.type,
+                    activeDays: b.activeDays),
+            ],
+          );
+        });
+      } catch (_) {
+        // Silencieux — défauts web.
+      }
+    }
   }
 
   @override
@@ -298,6 +341,14 @@ class _TeacherTimetableScreenState extends ConsumerState<TeacherTimetableScreen>
         child: _TimetableGroupCard(
           title: name,
           entries: entries,
+          // ⭐ PARITÉ WEB : config de grille du schoolLevelId du groupe
+          //    (TimetableView fetch la config par timetable).
+          gridConfig: entries
+              .map((TeacherTimetableEntry e) => e.schoolLevelId)
+              .whereType<String>()
+              .map((String l) => _gridConfigs[l])
+              .whereType<(List<int>, List<TimetableGridBlock>)>()
+              .firstOrNull,
         ),
       ));
       out.add(const SizedBox(height: 12));
@@ -359,28 +410,26 @@ class _ClassChip extends StatelessWidget {
 }
 
 class _TimetableGroupCard extends StatelessWidget {
-  const _TimetableGroupCard({required this.title, required this.entries});
+  const _TimetableGroupCard({
+    required this.title,
+    required this.entries,
+    required this.gridConfig,
+  });
 
   final String? title;
   final List<TeacherTimetableEntry> entries;
 
-  Map<int, List<TeacherTimetableEntry>> get _byDay {
-    final Map<int, List<TeacherTimetableEntry>> map =
-        <int, List<TeacherTimetableEntry>>{};
-    for (final TeacherTimetableEntry e in entries) {
-      map.putIfAbsent(e.dayOfWeek, () => <TeacherTimetableEntry>[]);
-      map[e.dayOfWeek]!.add(e);
-    }
-    final List<int> keys = map.keys.toList()..sort();
-    return <int, List<TeacherTimetableEntry>>{
-      for (final int k in keys) k: map[k]!,
-    };
-  }
+  /// (schoolDays, blocks) résolus pour le schoolLevelId du groupe.
+  final (List<int>, List<TimetableGridBlock>)? gridConfig;
 
   @override
   Widget build(BuildContext context) {
+    // ⭐ 2026-12-16 — PARITÉ WEB (TimetableView) : la grille lecture-seule
+    //    IDENTIQUE au web — en-tête « Horaire » + jours configurés, créneaux
+    //    de la config, cérémonial intégré aux cellules, séance = matière +
+    //    durée/plage + enseignant · salle.
     return HelmCard(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -401,166 +450,30 @@ class _TimetableGroupCard extends StatelessWidget {
             ),
             const SizedBox(height: 12),
           ],
-          ..._byDay.entries.expand((MapEntry<int, List<TeacherTimetableEntry>> d) sync* {
-            yield Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(
-                children: <Widget>[
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: HelmPalette.navy700.withValues(alpha: 0.10),
-                      borderRadius: BorderRadius.circular(HelmRadius.chip),
-                    ),
-                    child: Text(
-                      _TeacherTimetableScreenState._dayNames[
-                          d.key.clamp(1, 7)],
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: HelmPalette.navy700,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  const Expanded(child: Divider(color: HelmPalette.borderLight)),
-                ],
-              ),
-            );
-            final List<TeacherTimetableEntry> list = d.value;
-            for (int i = 0; i < list.length; i++) {
-              final TeacherTimetableEntry e = list[i];
-              yield Padding(
-                padding: EdgeInsets.only(bottom: i == list.length - 1 ? 0 : 8),
-                child: FadeSlideIn(
-                  delay: Duration(milliseconds: (i * 40).clamp(0, 200)),
-                  child: _SessionTile(
-                    key: ValueKey<String>(e.id),
-                    entry: e,
-                    showClass: true,
-                  ),
+          TimetableGridView(
+            slots: <TimetableGridSlot>[
+              for (final TeacherTimetableEntry e in entries)
+                TimetableGridSlot(
+                  dayOfWeek: e.dayOfWeek,
+                  startTime: e.startTime,
+                  endTime: e.endTime,
+                  subjectName: e.subjectName,
+                  subjectId: e.subjectId,
+                  className: e.className,
+                  officialClassId: e.officialClassId,
+                  isGlobal: e.isGlobal,
+                  roomName: e.roomName,
+                  teacherName: e.teacherName,
+                  notes: e.notes,
+                  step: e.step,
                 ),
-              );
-            }
-          }),
-        ],
-      ),
-    );
-  }
-}
-
-class _SessionTile extends StatelessWidget {
-  const _SessionTile({super.key, required this.entry, required this.showClass});
-
-  final TeacherTimetableEntry entry;
-  final bool showClass;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: HelmPalette.cloud,
-        borderRadius: BorderRadius.circular(HelmRadius.field),
-        border: Border.all(color: HelmPalette.borderLight),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Container(
-            width: 74,
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            decoration: BoxDecoration(
-              color: HelmPalette.navy700,
-              borderRadius: BorderRadius.circular(HelmRadius.chip),
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              entry.timeRange,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 10.5,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  entry.subjectName ?? 'Matière',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: HelmPalette.navy900,
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 4,
-                  children: <Widget>[
-                    if (showClass && entry.className != null)
-                      _MiniTag(
-                        icon: Icons.class_outlined,
-                        label: entry.className!,
-                      ),
-                    if (entry.roomName != null && entry.roomName!.isNotEmpty)
-                      _MiniTag(icon: Icons.room_outlined, label: entry.roomName!),
-                    if (entry.step != null && entry.step!.isNotEmpty)
-                      _MiniTag(icon: Icons.info_outline, label: entry.step!),
-                  ],
-                ),
-                if (entry.notes != null && entry.notes!.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 6),
-                  Text(
-                    entry.notes!,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: HelmPalette.graphite500.withValues(alpha: 0.9),
-                      fontStyle: FontStyle.italic,
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ],
-            ),
+            ],
+            schoolDays: gridConfig?.$1 ?? const <int>[1, 2, 3, 4, 5],
+            blocks: gridConfig?.$2 ?? const <TimetableGridBlock>[],
+            showClass: true,
           ),
         ],
       ),
-    );
-  }
-}
-
-class _MiniTag extends StatelessWidget {
-  const _MiniTag({required this.icon, required this.label});
-
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Icon(icon, size: 12, color: HelmPalette.graphite500),
-        const SizedBox(width: 3),
-        Flexible(
-          child: Text(
-            label,
-            style: const TextStyle(fontSize: 10.5, color: HelmPalette.graphite500),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ],
     );
   }
 }

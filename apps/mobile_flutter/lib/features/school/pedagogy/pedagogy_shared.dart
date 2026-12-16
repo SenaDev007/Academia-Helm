@@ -37,6 +37,19 @@ String? pedaAcademicYearId(WidgetRef ref) {
   return ref.read(authControllerProvider).tenant?.academicYearId;
 }
 
+/// ⭐ 2026-12-16 — Libellé de l'année scolaire active (miroir web
+///    `academicYear?.label || academicYear?.name` — en-tête Cahier Journal).
+String pedaAcademicYearLabel(WidgetRef ref) {
+  final AcademicYearState ys = ref.read(academicYearProvider);
+  final String? name = ys.yearName;
+  if (name != null && name.isNotEmpty) return name;
+  final String? tenantName = ref
+      .read(authControllerProvider)
+      .tenant
+      ?.academicYearName;
+  return tenantName ?? '';
+}
+
 /// Id de l'utilisateur courant (espace pédagogie enseignant).
 String? pedaUserId(WidgetRef ref) =>
     ref.read(authControllerProvider).user?.id;

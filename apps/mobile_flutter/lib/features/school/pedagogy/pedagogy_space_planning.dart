@@ -672,11 +672,154 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
                     _legendDot(const Color(0xFFFEF3C7), const Color(0xFFB45309), 'Personnalisé'),
                   ],
                 ),
+                // ⭐ 2026-12-16 — PARITÉ WEB (MonthlyPlanningTab l.1144-1210) :
+                //    visas « Visa du Titulaire » + « Visa du Directeur » —
+                //    signature titulaire (image si enregistrée) et signature
+                //    directeur visible SEULEMENT après validation, badge « Signé ».
+                const SizedBox(height: 14),
+                _visasBlock(),
               ],
             ),
           ),
         ],
       ),
+    );
+  }
+
+  /// ⭐ PARITÉ WEB — bloc visas de la planification (l.1144-1210).
+  Widget _visasBlock() {
+    final String status = _plan.status ?? 'DRAFT';
+    final String? teacherSig = _plan.teacherSignature;
+    final String? directorSig = _plan.directorSignature;
+    final String directorHint =
+        status == 'VALIDATED' ? 'Signature et cachet' : 'Signature disponible après validation';
+    final bool teacherSigned = teacherSig != null && teacherSig.isNotEmpty;
+    final Widget titulaireBody = teacherSigned
+        ? Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              border: Border.all(color: const Color(0xFF6EE7B7), width: 1.6),
+              color: const Color(0xFFECFDF5),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: pedaImageFromDataUrl(teacherSig, height: 64),
+          )
+        : Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                  color: const Color(0xFFCBD5E1),
+                  width: 1.2,
+                  style: BorderStyle.solid),
+              color: const Color(0xFFF8FAFC),
+            ),
+            child: Text(
+              status == 'DRAFT' || status == 'REJECTED'
+                  ? 'Sera signé lors de la soumission (canvas de signature)'
+                  : 'Signature enregistrée à la soumission',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  fontSize: 9.5,
+                  fontStyle: FontStyle.italic,
+                  color: Color(0xFF94A3B8)),
+            ),
+          );
+    final Widget directeurBody = (status == 'VALIDATED' &&
+            directorSig != null &&
+            directorSig.isNotEmpty)
+        ? Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              border: Border.all(color: const Color(0xFF6EE7B7), width: 1.6),
+              color: const Color(0xFFECFDF5),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: pedaImageFromDataUrl(directorSig, height: 64),
+          )
+        : Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                  color: const Color(0xFFE2E8F0),
+                  width: 1.2,
+                  style: BorderStyle.solid),
+              color: const Color(0xFFF8FAFC),
+            ),
+            child: const Text(
+              'La signature du directeur sera apposée après validation',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 9.5,
+                  fontStyle: FontStyle.italic,
+                  color: Color(0xFF94A3B8)),
+            ),
+          );
+    Widget visa(String title, String subtitle, Widget body, {bool signed = false}) {
+      return Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(title,
+                          style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF1E293B))),
+                      Text(subtitle,
+                          style: const TextStyle(
+                              fontSize: 9, color: Color(0xFF64748B))),
+                    ],
+                  ),
+                ),
+                if (signed)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFDCFCE7),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: const Text(
+                      '✓ Signé',
+                      style: TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF166534)),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            body,
+          ],
+        ),
+      );
+    }
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        visa('Visa du Titulaire',
+            status == 'VALIDATED' ? 'Signature' : 'Signature du titulaire',
+            titulaireBody,
+            signed: teacherSigned),
+        const SizedBox(width: 12),
+        visa('Visa du Directeur', directorHint, directeurBody,
+            signed: status == 'VALIDATED' &&
+                directorSig != null &&
+                directorSig.isNotEmpty),
+      ],
     );
   }
 

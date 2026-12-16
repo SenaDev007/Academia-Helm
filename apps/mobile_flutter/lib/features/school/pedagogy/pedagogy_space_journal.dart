@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../core/theme/helm_palette.dart';
 import 'pedagogy_models2.dart';
@@ -598,6 +599,19 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                       },
                       icon: const Icon(Icons.chevron_right_rounded),
                     ),
+                    // ⭐ 2026-12-16 — PARITÉ WEB (CahierJournalTab l.1357) :
+                    //    bouton « Cette semaine » (retour à la semaine courante).
+                    IconButton(
+                      onPressed: () async {
+                        final DateTime now = DateTime.now();
+                        setState(() => _weekStart =
+                            now.subtract(Duration(days: now.weekday - 1)));
+                        await _loadJournal();
+                      },
+                      tooltip: 'Cette semaine',
+                      icon: const Icon(Icons.calendar_today_outlined,
+                          size: 18, color: Color(0xFF2563EB)),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 6),
@@ -712,6 +726,14 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                   style: const TextStyle(
                       fontSize: 10, color: HelmPalette.graphite500),
                 ),
+                // ⭐ 2026-12-16 — PARITÉ WEB (CahierJournalTab l.1443) :
+                //    « Année académique {label} » dans l'en-tête du document.
+                if (pedaAcademicYearLabel(ref).isNotEmpty)
+                  Text(
+                    'Année académique ${pedaAcademicYearLabel(ref)}',
+                    style: const TextStyle(
+                        fontSize: 10, color: HelmPalette.graphite500),
+                  ),
                 const SizedBox(height: 10),
                 if (_subjectsAvail.isEmpty && !_isMaternelleView)
                   const PedaEmptyState(
@@ -3615,6 +3637,17 @@ class _PedagogyCatalogueTabState extends ConsumerState<PedagogyCatalogueTab> {
                                 tooltip: 'Réutiliser',
                                 onPressed: () => _reuseJournal(cj['id'].toString()),
                               ),
+                            // ⭐ 2026-12-16 — PARITÉ WEB (CatalogueTab l.796-802) :
+                            //    « Voir le cahier journal (grille hebdo) ».
+                            PedaIconBtn(
+                              icon: Icons.visibility_outlined,
+                              size: 24,
+                              iconSize: 12,
+                              color: const Color(0xFF1D4ED8),
+                              bg: const Color(0xFFEFF6FF),
+                              tooltip: 'Voir le cahier journal (grille hebdo)',
+                              onPressed: () => _viewJournal(cj),
+                            ),
                             PedaIconBtn(
                               icon: Icons.picture_as_pdf_outlined,
                               size: 24,
@@ -3655,6 +3688,17 @@ class _PedagogyCatalogueTabState extends ConsumerState<PedagogyCatalogueTab> {
                                     tooltip: 'Réutiliser',
                                     onPressed: () => _reuseFiche(f['id'].toString()),
                                   ),
+                                // ⭐ 2026-12-16 — PARITÉ WEB (CatalogueTab
+                                //    l.869-875) : « Voir la fiche en détail ».
+                                PedaIconBtn(
+                                  icon: Icons.visibility_outlined,
+                                  size: 24,
+                                  iconSize: 12,
+                                  color: const Color(0xFF1D4ED8),
+                                  bg: const Color(0xFFEFF6FF),
+                                  tooltip: 'Voir la fiche en détail',
+                                  onPressed: () => _viewFiche(f),
+                                ),
                                 PedaIconBtn(
                                   icon: Icons.picture_as_pdf_outlined,
                                   size: 24,
@@ -3735,6 +3779,62 @@ class _PedagogyCatalogueTabState extends ConsumerState<PedagogyCatalogueTab> {
     } catch (e) {
       if (mounted) pedaToast(context, '$e', error: true);
     }
+  }
+
+  /// ⭐ 2026-12-16 — PARITÉ WEB (CatalogueTab l.796-802 + CahierJournalViewer) :
+  ///    « Voir le cahier journal (grille hebdo) » — visionneuse lecture-seule.
+  Future<void> _viewJournal(Map<String, dynamic> cj) async {
+    final String id = cj['id']?.toString() ?? '';
+    Map<String, dynamic> journal = cj;
+    if (id.isNotEmpty) {
+      try {
+        final Map<String, dynamic>? detail = await widget.api
+            .getRaw('/pedagogy-space/cahier-journal/$id', const <String, dynamic>{})
+            .then((dynamic d) => d is Map<String, dynamic> ? d : null);
+        if (detail != null) {
+          journal = detail['journal'] is Map<String, dynamic>
+              ? detail['journal'] as Map<String, dynamic>
+              : detail;
+        }
+      } catch (_) {
+        // Repli : données du catalogue (id/status/className).
+      }
+    }
+    if (!mounted) return;
+    await pedaSheet<void>(
+      context,
+      title: 'Voir le cahier journal (grille hebdo)',
+      full: true,
+      builder: (BuildContext ctx) => _CatalogueJournalViewer(journal: journal),
+    );
+  }
+
+  /// ⭐ 2026-12-16 — PARITÉ WEB (CatalogueTab l.869-875) :
+  ///    « Voir la fiche en détail » — visionneuse lecture-seule.
+  Future<void> _viewFiche(Map<String, dynamic> f) async {
+    final String id = f['id']?.toString() ?? '';
+    Map<String, dynamic> fiche = f;
+    if (id.isNotEmpty) {
+      try {
+        final Map<String, dynamic>? detail = await widget.api
+            .getRaw('/pedagogy-space/fiches/$id', const <String, dynamic>{})
+            .then((dynamic d) => d is Map<String, dynamic> ? d : null);
+        if (detail != null) {
+          fiche = detail['fiche'] is Map<String, dynamic>
+              ? detail['fiche'] as Map<String, dynamic>
+              : detail;
+        }
+      } catch (_) {
+        // Repli : données du catalogue.
+      }
+    }
+    if (!mounted) return;
+    await pedaSheet<void>(
+      context,
+      title: 'Voir la fiche en détail',
+      full: true,
+      builder: (BuildContext ctx) => _CatalogueFicheViewer(fiche: fiche),
+    );
   }
 }
 
@@ -3853,6 +3953,86 @@ class _FicheEditorSheetState extends State<_FicheEditorSheet> {
   bool get _isMaternelleFiche {
     final String t = _form['sheetType']?.toString() ?? '';
     return t == 'DOMAINE' || RegExp(r'^DOMAINE_[1-5]$').hasMatch(t);
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // ⭐ 2026-12-16 — PARITÉ WEB : « Extraire depuis des captures (IA) »
+  //    (FicheAiExtractionModal.tsx) — v3 ASYNCHRONE : POST rend un jobId
+  //    immédiat (le modèle vision peut prendre 1 à 2 min), puis polling du
+  //    statut toutes les 2,5 s pendant au plus 5 min. Les champs extraits
+  //    (contrat = clés du formulaire + maternelle.* + deroulement) sont
+  //    prévisualisés puis appliqués au formulaire.
+  // ═════════════════════════════════════════════════════════════════════════
+
+  Future<void> _extractAi(BuildContext context) async {
+    final Map<String, dynamic>? fields = await pedaSheet<Map<String, dynamic>>(
+      context,
+      title: 'Extraire le contenu d\'une fiche existante depuis des captures',
+      full: true,
+      builder: (BuildContext ctx) => _FicheAiExtractSheet(
+        api: widget.api,
+        sheetType: _form['sheetType']?.toString() ?? 'STANDARD',
+        isMaternelle: _isMaternelleFiche,
+        className: _form['className']?.toString() ?? '',
+        matiereSpecifique: _form['matiereSpecifique']?.toString() ?? '',
+        domainNumber: (_maternelle['domainNumber'] ?? '').toString(),
+      ),
+    );
+    if (fields == null || !mounted) return;
+    _applyAiFields(fields);
+  }
+
+  /// Applique les champs extraits (clés = contrat formulaire web).
+  void _applyAiFields(Map<String, dynamic> fields) {
+    // Aplatir « maternelle.* » comme la web flattenFieldsForPreview.
+    final Map<String, dynamic> flat = <String, dynamic>{};
+    fields.forEach((String k, dynamic v) {
+      if (k == 'maternelle' && v is Map<String, dynamic>) {
+        v.forEach((String mk, dynamic mv) => flat['maternelle.$mk'] = mv);
+      } else {
+        flat[k] = v;
+      }
+    });
+    setState(() {
+      flat.forEach((String k, dynamic v) {
+        if (k == 'deroulement' && v is List) {
+          _deroulement = v
+              .whereType<Map<String, dynamic>>()
+              .map((Map<String, dynamic> r) => <String, dynamic>{
+                    'etape': (r['etape'] ?? r['n'] ?? '').toString(),
+                    'consignes':
+                        pedaHtmlToPlain((r['consignes'] ?? '').toString()),
+                    'resultats':
+                        pedaHtmlToPlain((r['resultats'] ?? '').toString()),
+                  })
+                  .toList();
+          return;
+        }
+        if (k.startsWith('maternelle.')) {
+          final String mk = k.substring('maternelle.'.length);
+          if (mk == 'der5' || mk == 'deroulementIntro') {
+            _maternelle[mk] = v;
+          } else if (v is String || v is num) {
+            _maternelle[mk] = pedaHtmlToPlain((v ?? '').toString());
+          } else if (v is Map) {
+            _maternelle[mk] = v.map((Object key, Object value) =>
+                MapEntry(key.toString(), value));
+          }
+          return;
+        }
+        if (k == 'sheetType') return; // type choisi côté éditeur
+        if (_ficheRichKeys.contains(k)) {
+          _form[k] = pedaHtmlToPlain((v ?? '').toString());
+        } else if (_ficheTextKeys.contains(k) || v is String || v is num) {
+          _form[k] = v?.toString() ?? '';
+        }
+      });
+    });
+    // ⭐ Les controllers paresseux (_ctrl / _mCtrl) portent l'ancien texte :
+    //    on les recycle pour que c(k) / m(k) relisent _form / _maternelle
+    //    (sans dispose — attachés au widget courant jusqu'au rebuild).
+    _ctrl.clear();
+    _mCtrl.clear();
   }
 
   // ── Contrôleurs (créés paresseusement, pré-remplis depuis _form) ──
@@ -4285,6 +4465,24 @@ class _FicheEditorSheetState extends State<_FicheEditorSheet> {
             onToggle: (String id) =>
                 setState(() => _form['sheetType'] = id),
           ),
+
+        // ⭐ 2026-12-16 — PARITÉ WEB (FicheAiExtractionModal, l.1645-1648) :
+        //    « Extraire depuis des captures (IA) » — le contexte déclaré
+        //    (niveau × type × sous-matière × domaine × classe) construit le
+        //    prompt d'extraction ; POST asynchrone + polling du jobId.
+        if (!_readOnly) ...<Widget>[
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: PedaButton(
+              label: 'Extraire depuis des captures (IA)',
+              icon: Icons.auto_awesome_outlined,
+              small: true,
+              bg: const Color(0xFF7C3AED),
+              onPressed: () => _extractAi(context),
+            ),
+          ),
+        ],
 
         // ── DOCUMENT ──
         const SizedBox(height: 10),
@@ -5319,3 +5517,705 @@ class _FicheEditorSheetState extends State<_FicheEditorSheet> {
     }
   }
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⭐ 2026-12-16 — VISIONNEUSES DU CATALOGUE (parité CahierJournalViewer web) :
+//    lecture-seule, mêmes contenus que la grille d'édition.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Visionneuse « Cahier journal » — en-tête document + grille jour × matières
+/// (entries {jour: {colonne: html}}), observations + signatures.
+class _CatalogueJournalViewer extends StatelessWidget {
+  const _CatalogueJournalViewer({required this.journal});
+
+  final Map<String, dynamic> journal;
+
+  static const List<String> _kDays = <String>[
+    'LUNDI', 'MARDI', 'MERCREDI', 'JEUDI', 'VENDREDI', 'SAMEDI', 'DIMANCHE',
+  ];
+
+  /// Cellules d'un jour → widgets (colonne matière + contenu HTML).
+  List<Widget> _cellsFor(dynamic raw) {
+    if (raw is! Map<String, dynamic> || raw.isEmpty) {
+      return <Widget>[
+        const Text('Aucun contenu ce jour-là.',
+            style: TextStyle(
+                fontSize: 9.5,
+                fontStyle: FontStyle.italic,
+                color: HelmPalette.graphite500)),
+      ];
+    }
+    return <Widget>[
+      for (final String col in raw.keys)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                col,
+                style: const TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w900,
+                    color: HelmPalette.navy700),
+              ),
+              const SizedBox(height: 3),
+              PedaHtmlText(html: raw[col]?.toString() ?? ''),
+            ],
+          ),
+        ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Map<String, dynamic> entries = journal['entries'] is Map<String, dynamic>
+        ? journal['entries'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+    final List<String> days = entries.keys
+        .where((String k) => !k.startsWith('__'))
+        .toList()
+      ..sort((String a, String b) =>
+          _kDays.indexOf(a.toUpperCase()) -
+          _kDays.indexOf(b.toUpperCase()));
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      children: <Widget>[
+        Text(
+          'CAHIER JOURNAL — ${journal['className'] ?? journal['class']?['name'] ?? '—'}',
+          style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.6,
+              color: HelmPalette.graphite900),
+        ),
+        Text(
+          'Nom de la classe : ${journal['className'] ?? '—'}'
+          ' · Statut : ${journal['status'] ?? 'Brouillon'}',
+          style: const TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF334155)),
+        ),
+        if ((journal['weekStartDate'] ?? '').toString().isNotEmpty)
+          Text(
+            'Semaine du ${pedaDate((journal['weekStartDate'] ?? '').toString())}'
+            '${(journal['weekEndDate'] ?? '').toString().isNotEmpty ? ' au ${pedaDate((journal['weekEndDate'] ?? '').toString())}' : ''}',
+            style: const TextStyle(
+                fontSize: 10, color: HelmPalette.graphite500),
+          ),
+        const SizedBox(height: 12),
+        if (entries.isEmpty)
+          const PedaEmptyState(
+            message: 'Ce cahier journal ne contient aucun contenu.',
+            icon: Icons.info_outline_rounded,
+          )
+        else
+          for (final String day in days)
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: HelmPalette.borderLight),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 6),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.only(
+                        topLeft: Radius.circular(10),
+                        topRight: Radius.circular(10),
+                      ),
+                    ),
+                    child: Text(
+                      day.toUpperCase(),
+                      style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w900,
+                          color: HelmPalette.graphite700),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: _cellsFor(entries[day]),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        if ((journal['observations'] ?? '').toString().isNotEmpty) ...<Widget>[
+          const Text('OBSERVATIONS',
+              style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w900,
+                  color: HelmPalette.graphite500)),
+          const SizedBox(height: 4),
+          PedaHtmlText(html: (journal['observations'] ?? '').toString()),
+        ],
+        if ((journal['directorObservation'] ?? '').toString().isNotEmpty) ...<Widget>[
+          const SizedBox(height: 8),
+          Text('Observation du Directeur',
+              style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w900,
+                  color: const Color(0xFF9F1239))),
+          const SizedBox(height: 4),
+          PedaHtmlText(
+              html: (journal['directorObservation'] ?? '').toString()),
+        ],
+      ],
+    );
+  }
+}
+
+/// Visionneuse « Fiche pédagogique » — en-tête par type + sections
+/// I / I.bis / II (tableau) / III / IV + maternelle, lecture-seule.
+class _CatalogueFicheViewer extends StatelessWidget {
+  const _CatalogueFicheViewer({required this.fiche});
+
+  final Map<String, dynamic> fiche;
+
+  Widget _section(String title, String? html) {
+    if ((html ?? '').trim().isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(title,
+            style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w900,
+                color: HelmPalette.navy700)),
+        const SizedBox(height: 4),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: HelmPalette.borderLight),
+          ),
+          child: PedaHtmlText(html: html),
+        ),
+        const SizedBox(height: 12),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Map<String, dynamic> maternelle =
+        fiche['maternelle'] is Map<String, dynamic>
+            ? fiche['maternelle'] as Map<String, dynamic>
+            : const <String, dynamic>{};
+    final List<Map<String, dynamic>> deroulement =
+        fiche['deroulement'] is List
+            ? (fiche['deroulement'] as List)
+                .whereType<Map<String, dynamic>>()
+                .toList()
+            : const <Map<String, dynamic>>[];
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      children: <Widget>[
+        Text(
+          '${fiche['sheetType'] == 'MATH' ? 'FICHE DE MATHÉMATIQUE' : fiche['sheetType'] == 'FRANCAIS' ? 'FICHE DE FRANÇAIS' : fiche['sheetType'] == 'DOMAINE' || fiche['sheetType'] == 'DOMAINE_2' ? 'ÉCOLE MATERNELLE — Fiche pédagogique' : 'FICHE PÉDAGOGIQUE'}',
+          style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.6,
+              color: HelmPalette.graphite900),
+        ),
+        Text(
+          'Titre : ${fiche['titre'] ?? fiche['title'] ?? '—'}'
+          ' · Statut : ${fiche['status'] ?? 'Brouillon'}'
+          '${(fiche['className'] ?? '').toString().isNotEmpty ? ' · Classe : ${fiche['className']}' : ''}',
+          style: const TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF334155)),
+        ),
+        const SizedBox(height: 12),
+        _section('I- Éléments de planification',
+            'Compétences disciplinaires : ${fiche['competencesDisciplinaires'] ?? ''}\n'
+            'Compétences transversales : ${fiche['competencesTransversales'] ?? ''}\n'
+            'Compétences transdisciplinaires : ${fiche['competencesTransdisciplinaires'] ?? ''}\n'
+            'Connaissances et techniques : ${fiche['connaissancesTechniques'] ?? ''}\n'
+            "Stratégie objet d'apprentissage : ${fiche['strategieObjet'] ?? ''}\n"
+            "Stratégie d'enseignement/apprentissage/évaluation : ${fiche['strategieEns'] ?? ''}\n"
+            'Matériel : ${fiche['evaluation'] ?? ''}'),
+        if (maternelle.isNotEmpty) ...<Widget>[
+          _section('Domaine du / Composante',
+              'Domaine du : ${maternelle['domaineDu'] ?? ''}\n'
+              'Composante : ${maternelle['composante'] ?? ''}\n'
+              'Sous-composante : ${maternelle['sousComposante'] ?? ''}\n'
+              'Section : ${maternelle['section'] ?? ''} · Durée : ${maternelle['duree'] ?? ''}'),
+          _section('Champs de la fiche',
+              'Thème : ${maternelle['theme'] ?? ''}\nTitre : ${maternelle['titre'] ?? ''}\n'
+              'Compétence : ${maternelle['competence'] ?? ''}\nCapacités : ${maternelle['capacites'] ?? ''}'),
+        ],
+        if (deroulement.isNotEmpty) ...<Widget>[
+          const Text('II- Déroulement',
+              style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w900,
+                  color: HelmPalette.navy700)),
+          const SizedBox(height: 4),
+          for (int i = 0; i < deroulement.length; i++)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(color: HelmPalette.borderLight),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text('${i + 1}. ${deroulement[i]['etape'] ?? ''}',
+                      style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                          color: HelmPalette.graphite900)),
+                  const SizedBox(height: 3),
+                  PedaHtmlText(html: deroulement[i]['consignes']?.toString() ?? ''),
+                  if ((deroulement[i]['resultats'] ?? '').toString().isNotEmpty)
+                    PedaHtmlText(
+                        html:
+                            '→ ${deroulement[i]['resultats']?.toString() ?? ''}'),
+                ],
+              ),
+            ),
+          const SizedBox(height: 4),
+        ],
+        _section('III- Retour et projection',
+            'Objectivation : ${fiche['objectivation'] ?? ''} / ${fiche['objectivationResultat'] ?? ''}\n'
+            'Évaluation : ${fiche['evalRetour'] ?? ''} / ${fiche['evalRetourResultat'] ?? ''}\n'
+            'Projection : ${fiche['projection'] ?? ''} / ${fiche['projectionResultat'] ?? ''}'),
+        _section('IV- Retenons', fiche['retenons']?.toString()),
+        if ((fiche['directorObservation'] ?? fiche['observationDirecteur'] ?? '')
+            .toString()
+            .isNotEmpty) ...<Widget>[
+          Text('Observation générale du Directeur',
+              style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w900,
+                  color: const Color(0xFF9F1239))),
+          const SizedBox(height: 4),
+          PedaHtmlText(
+              html: (fiche['directorObservation'] ??
+                      fiche['observationDirecteur'] ??
+                      '')
+                  .toString()),
+        ],
+        if ((fiche['rejectionReason'] ?? '').toString().isNotEmpty) ...<Widget>[
+          Text('Motif du rejet',
+              style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w900,
+                  color: const Color(0xFF9F1239))),
+          const SizedBox(height: 4),
+          PedaHtmlText(html: (fiche['rejectionReason'] ?? '').toString()),
+        ],
+      ],
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⭐ 2026-12-16 — EXTRACTION IA DES FICHES (parité FicheAiExtractionModal.tsx)
+//    POST /pedagogy-space/fiches/extract-ai {sheetType, level, className,
+//    matiereSpecifique, domainNumber, images[dataUrl]} → jobId (async) →
+//    polling GET /extract-ai/{jobId} toutes les 2,5 s (max 5 min) →
+//    {status:'done', fields} → prévisualisation → « Appliquer au formulaire ».
+// ═══════════════════════════════════════════════════════════════════════════
+
+class _FicheAiExtractSheet extends StatefulWidget {
+  const _FicheAiExtractSheet({
+    required this.api,
+    required this.sheetType,
+    required this.isMaternelle,
+    required this.className,
+    required this.matiereSpecifique,
+    required this.domainNumber,
+  });
+
+  final PedagogyApi2 api;
+  final String sheetType;
+  final bool isMaternelle;
+  final String className;
+  final String matiereSpecifique;
+  final String domainNumber;
+
+  @override
+  State<_FicheAiExtractSheet> createState() => _FicheAiExtractSheetState();
+}
+
+class _FicheAiExtractSheetState extends State<_FicheAiExtractSheet> {
+  final List<({String name, String dataUrl})> _images =
+      <({String name, String dataUrl})>[];
+  bool _extracting = false;
+  int _elapsedSec = 0;
+  String? _error;
+  List<MapEntry<String, String>>? _preview;
+  Map<String, dynamic>? _rawFields;
+  Timer? _ticker;
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _pickImages() async {
+    try {
+      final ImagePicker picker = ImagePicker();
+      final List<XFile> picked = await picker.pickMultiImage(imageQuality: 80);
+      if (picked.isEmpty) return;
+      final List<({String name, String dataUrl})> next =
+          <({String name, String dataUrl})>[];
+      for (final XFile x in picked.take(8)) {
+        final String ext = x.name.contains('.')
+            ? x.name.split('.').last.toLowerCase()
+            : 'jpg';
+        final String mime =
+            ext == 'png' ? 'image/png' : ext == 'webp' ? 'image/webp' : 'image/jpeg';
+        final List<int> bytes = await x.readAsBytes();
+        next.add((
+          name: x.name,
+          dataUrl: 'data:$mime;base64,${base64Encode(bytes)}',
+        ));
+      }
+      setState(() {
+        _images.addAll(next.take(8 - _images.length));
+        _error = null;
+      });
+    } catch (e) {
+      setState(() => _error = '$e');
+    }
+  }
+
+  Future<void> _launch() async {
+    if (_images.isEmpty) {
+      setState(() => _error = 'Ajoutez au moins une capture de la fiche.');
+      return;
+    }
+    setState(() {
+      _extracting = true;
+      _error = null;
+      _preview = null;
+      _rawFields = null;
+      _elapsedSec = 0;
+    });
+    _ticker?.cancel();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (Timer t) {
+      if (mounted) setState(() => _elapsedSec = t.tick);
+    });
+    try {
+      // ⭐ Contexte déclaré = prompt d'extraction dynamique côté backend.
+      final Map<String, dynamic>? res = await widget.api
+          .postRaw('/pedagogy-space/fiches/extract-ai', <String, dynamic>{
+        'sheetType': widget.sheetType,
+        'level': widget.isMaternelle ? 'Maternelle' : 'Primaire',
+        'className': widget.className,
+        'matiereSpecifique': widget.matiereSpecifique,
+        'domainNumber': widget.domainNumber,
+        'images': <String>[for (final img in _images) img.dataUrl],
+      }).then((dynamic d) => d is Map<String, dynamic> ? d : null);
+      if (!mounted) return;
+      Map<String, dynamic> data = res ?? const <String, dynamic>{};
+      final String inner = data['data'] is Map<String, dynamic>
+          ? 'data'
+          : '';
+      if (inner.isNotEmpty) {
+        data = (data['data'] as Map<String, dynamic>).cast<String, dynamic>();
+      }
+      final String? jobId = data['jobId']?.toString();
+      if (data['fields'] is Map && (data['fields'] as Map).isNotEmpty) {
+        // Mode synchrone (forward-compat web l.436-455).
+        _finish(data);
+        return;
+      }
+      if (jobId == null || jobId.isEmpty) {
+        throw Exception(
+            'Réponse inattendue du serveur (jobId manquant). Réessayez.');
+      }
+      // ── Polling du job (2,5 s, max ~5 min) — miroir web l.460-500 ──
+      await Future.doWhile(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 2500));
+        if (!mounted) return false;
+        try {
+          final Map<String, dynamic>? j = await widget.api
+              .getRaw('/pedagogy-space/fiches/extract-ai/$jobId',
+                  const <String, dynamic>{})
+              .then((dynamic d) => d is Map<String, dynamic> ? d : null);
+          if (!mounted) return false;
+          Map<String, dynamic> job = j ?? const <String, dynamic>{};
+          if (job['data'] is Map<String, dynamic>) {
+            job = (job['data'] as Map<String, dynamic>).cast<String, dynamic>();
+          }
+          final String status = job['status']?.toString() ?? '';
+          if (status == 'done' && job['fields'] is Map) {
+            _finish(job);
+            return false;
+          }
+          if (status == 'error' || status == 'failed') {
+            throw Exception(
+                job['message']?.toString() ??
+                    'L\'extraction IA a échoué. Réessayez.');
+          }
+        } catch (e) {
+          if (!mounted) return false;
+          setState(() {
+            _extracting = false;
+            _error = '$e';
+          });
+          _ticker?.cancel();
+          return false;
+        }
+        if (_elapsedSec > 300) {
+          setState(() {
+            _extracting = false;
+            _error =
+                'Le modèle de vision IA n\'a pas répondu assez vite. Réessayez '
+                'dans quelques instants — si le problème persiste, utilisez une '
+                'capture unique, nette et bien cadrée.';
+          });
+          _ticker?.cancel();
+          return false;
+        }
+        return true;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _extracting = false;
+        _error = '$e';
+      });
+      _ticker?.cancel();
+    }
+  }
+
+  void _finish(Map<String, dynamic> data) {
+    _ticker?.cancel();
+    final Map<String, dynamic> fields =
+        (data['fields'] as Map).cast<String, dynamic>();
+    final List<MapEntry<String, String>> flat = <MapEntry<String, String>>[];
+    fields.forEach((String key, dynamic value) {
+      if (key == 'deroulement' || key == 'maternelle.der5') {
+        if (value is List && value.isNotEmpty) {
+          final String firstJson = jsonEncode(value.first);
+          flat.add(MapEntry<String, String>(
+              key,
+              '${value.length} étape(s)/ligne(s) — ex: '
+              '${firstJson.length > 120 ? firstJson.substring(0, 120) : firstJson}…'));
+        }
+      } else if (key == 'maternelle.deroulementIntro' && value is Map) {
+        if ((value as Map).isNotEmpty) {
+          flat.add(MapEntry<String, String>(
+              key, '${value.keys.length} phase(s) d\'introduction remplies'));
+        }
+      } else {
+        final String text = (value ?? '').toString().trim();
+        if (text.isNotEmpty) flat.add(MapEntry<String, String>(key, text));
+      }
+    });
+    setState(() {
+      _extracting = false;
+      if (flat.isEmpty) {
+        _error = 'Aucun champ n\'a pu être extrait de ces captures. Essayez des '
+            'images plus nettes et mieux cadrées.';
+      } else {
+        _preview = flat;
+        _rawFields = fields;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      children: <Widget>[
+        // ── Contexte déclaré (prompt dynamique) ──
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFAF5FF),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFFDDD6FE)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Text(
+                'Contexte de la fiche (le prompt d\'extraction est construit '
+                'à partir de cette structure EXACTE) :',
+                style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF5B21B6)),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Niveau : ${widget.isMaternelle ? 'Maternelle' : 'Primaire'}'
+                ' · Type : ${widget.sheetType}'
+                '${widget.className.isNotEmpty ? ' · Classe : ${widget.className}' : ''}'
+                '${widget.matiereSpecifique.isNotEmpty ? ' · Sous-matière : ${widget.matiereSpecifique}' : ''}'
+                '${widget.domainNumber.isNotEmpty ? ' · Domaine : ${widget.domainNumber}' : ''}',
+                style: const TextStyle(
+                    fontSize: 10, color: Color(0xFF4C1D95)),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        // ── Captures ──
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                'Captures de la fiche (${_images.length}/8)',
+                style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    color: HelmPalette.graphite700),
+              ),
+            ),
+            PedaButton(
+              label: 'Ajouter des captures',
+              icon: Icons.add_photo_alternate_outlined,
+              small: true,
+              onPressed: _images.length >= 8 || _extracting
+                  ? null
+                  : _pickImages,
+            ),
+          ],
+        ),
+        if (_images.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 92,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _images.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 6),
+              itemBuilder: (BuildContext c, int i) => Stack(
+                children: <Widget>[
+                  Container(
+                    width: 74,
+                    height: 92,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(8),
+                      border:
+                          Border.all(color: HelmPalette.borderLight),
+                    ),
+                    child: pedaImageFromDataUrl(_images[i].dataUrl,
+                        height: 92),
+                  ),
+                  Positioned(
+                    top: 2,
+                    right: 2,
+                    child: InkWell(
+                      onTap: () => setState(() => _images.removeAt(i)),
+                      child: Container(
+                        padding: const EdgeInsets.all(2),
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFE11D48),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.close_rounded,
+                            size: 10, color: Colors.white),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        Center(
+          child: PedaButton(
+            label: _extracting
+                ? 'Extraction en cours… (${_elapsedSec}s)'
+                : 'Lancer l\'extraction IA',
+            icon: Icons.auto_awesome_outlined,
+            busy: _extracting,
+            bg: const Color(0xFF7C3AED),
+            onPressed: _extracting ? null : _launch,
+          ),
+        ),
+        if (_error != null) ...<Widget>[
+          const SizedBox(height: 10),
+          PedaBanner(
+            text: _error!,
+            bg: const Color(0xFFFFF1F2),
+            fg: const Color(0xFF9F1239),
+            icon: Icons.error_outline_rounded,
+          ),
+        ],
+        if (_preview != null) ...<Widget>[
+          const SizedBox(height: 12),
+          Text(
+            '${_preview!.length} champ(s) extraits — vérifiez le contenu puis '
+            'appliquez-le au formulaire :',
+            style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w900,
+                color: Color(0xFF047857)),
+          ),
+          const SizedBox(height: 6),
+          for (final MapEntry<String, String> e in _preview!)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 5),
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: HelmPalette.borderLight),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(e.key,
+                      style: const TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w900,
+                          color: HelmPalette.navy700)),
+                  const SizedBox(height: 2),
+                  Text(
+                    e.value,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 9.5, color: HelmPalette.graphite700),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 8),
+          Center(
+            child: PedaButton(
+              label: 'Appliquer au formulaire',
+              icon: Icons.check_circle_outline_rounded,
+              bg: const Color(0xFF0E9F6E),
+              onPressed: () => Navigator.of(context).pop(_rawFields),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+

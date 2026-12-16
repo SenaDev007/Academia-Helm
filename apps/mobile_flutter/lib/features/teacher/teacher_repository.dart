@@ -164,6 +164,12 @@ class TeacherTimetableEntry {
   final String? notes;
   final String? step;
 
+  /// ⭐ 2026-12-16 — PARITÉ WEB : EDT parent (TimetableView web l.44-45 —
+  ///    schoolLevelId pour fetcher la config de la grille complète).
+  final String? subjectId;
+  final String? teacherName;
+  final String? schoolLevelId;
+
   const TeacherTimetableEntry({
     required this.id,
     required this.dayOfWeek,
@@ -177,10 +183,15 @@ class TeacherTimetableEntry {
     this.roomName,
     this.notes,
     this.step,
+    this.subjectId,
+    this.teacherName,
+    this.schoolLevelId,
   });
 
-  factory TeacherTimetableEntry.from(Map<String, dynamic> e) {
+  factory TeacherTimetableEntry.from(Map<String, dynamic> e,
+      {String? schoolLevelId}) {
     final Map<String, dynamic> cls = _map(e['class']);
+    final Map<String, dynamic> tch = _map(e['teacher']);
     return TeacherTimetableEntry(
       id: _s(e['id']) ?? '',
       dayOfWeek: _n(e['dayOfWeek']).toInt(),
@@ -188,12 +199,20 @@ class TeacherTimetableEntry {
       endTime: _s(e['endTime']) ?? '',
       subjectName: _s(_map(e['subject'])['name'] ?? e['subjectName']),
       subjectCode: _s(_map(e['subject'])['code'] ?? e['subjectCode']),
+      subjectId: _s(_map(e['subject'])['id'] ?? e['subjectId']),
       className: _s(cls['name'] ?? e['className']),
       officialClassId: _s(cls['officialClassId'] ?? e['officialClassId']),
       isGlobal: _s(e['classId']) == null || (_s(e['classId']) ?? '').isEmpty,
       roomName: _s(_map(e['room'])['name'] ?? e['roomName']),
+      teacherName: _s(_map(e['teacher'])['id']) != null
+          ? <String>[
+              _s(tch['firstName']) ?? '',
+              _s(tch['lastName']) ?? '',
+            ].where((String x) => x.isNotEmpty).join(' ')
+          : null,
       notes: _s(e['notes']),
       step: _s(e['step']),
+      schoolLevelId: schoolLevelId,
     );
   }
 
@@ -889,8 +908,11 @@ class TeacherRepository {
       try {
         final Response<dynamic> res = await _dio.get<dynamic>('/timetables/$ttId');
         final Map<String, dynamic> detail = _map(res.data);
+        final String? ttLevelId = _s(tt['schoolLevelId']);
         for (final dynamic e in _list(detail['entries'])) {
-          final TeacherTimetableEntry entry = TeacherTimetableEntry.from(_map(e));
+          final TeacherTimetableEntry entry = TeacherTimetableEntry.from(
+              _map(e),
+              schoolLevelId: ttLevelId);
           final bool belongs = entry.isGlobal ||
               (entry.officialClassId != null && officialIds.contains(entry.officialClassId));
           if (!belongs) continue;
@@ -909,6 +931,60 @@ class TeacherRepository {
         .map((MapEntry<String, String> e) => (id: e.key, name: e.value))
         .toList();
     return TeacherTimetableData(entries: all, teacherClasses: classes);
+  }
+
+  /// ⭐ 2026-12-16 — PARITÉ WEB (TimetableView fetch l.100-120) : config de la
+  ///    grille (jours d'école + créneaux) via /timetable-engine/config.
+  ///    Renvoie (schoolDays, blocks) — défauts web si la config est absente.
+  Future<(List<int>, List<({String start, String end, String type, List<int> activeDays})>)>
+      timetableConfig({
+    required String schoolLevelId,
+    required String academicYearId,
+  }) async {
+    try {
+      final Response<dynamic> res = await _dio.get<dynamic>(
+        '/timetable-engine/config',
+        queryParameters: <String, dynamic>{
+          'schoolLevelId': schoolLevelId,
+          'academicYearId': academicYearId,
+        },
+      );
+      final Map<String, dynamic> m = _map(res.data);
+      final dynamic sd = m['schoolDays'] ?? m['data']?['schoolDays'];
+      final dynamic tb = m['timeBlocks'] ?? m['data']?['timeBlocks'];
+      final List<int> days = sd is List
+          ? sd.map((dynamic e) => _n(e).toInt()).toList()
+          : const <int>[];
+      final List<({String start, String end, String type, List<int> activeDays})>
+          blocks = <({String start, String end, String type, List<int> activeDays})>[];
+      for (final dynamic b in _list(tb)) {
+        final Map<String, dynamic> mm = _map(b);
+        final dynamic ad = mm['activeDays'];
+        blocks.add((
+          start: _s(mm['start'] ?? mm['startTime']) ?? '08:00',
+          end: _s(mm['end'] ?? mm['endTime']) ?? '10:00',
+          type: _s(mm['type']) ?? 'BLOCK',
+          activeDays: ad is List
+              ? ad.map((dynamic e) => _n(e).toInt()).toList()
+              : const <int>[],
+        ));
+      }
+      return (days, blocks);
+    } catch (_) {
+      // Défauts web (TimetableView DEFAULT_TIME_BLOCKS).
+      return (
+        const <int>[1, 2, 3, 4, 5],
+        const <({String start, String end, String type, List<int> activeDays})>[
+          (start: '08:00', end: '10:00', type: 'BLOCK', activeDays: <int>[]),
+          (start: '10:00', end: '10:15', type: 'BREAK', activeDays: <int>[]),
+          (start: '10:15', end: '12:15', type: 'BLOCK', activeDays: <int>[]),
+          (start: '12:15', end: '14:00', type: 'LUNCH', activeDays: <int>[]),
+          (start: '14:00', end: '16:00', type: 'BLOCK', activeDays: <int>[]),
+          (start: '16:00', end: '16:15', type: 'BREAK', activeDays: <int>[]),
+          (start: '16:15', end: '18:00', type: 'BLOCK', activeDays: <int>[]),
+        ],
+      );
+    }
   }
 
   // ── Planification annuelle (lecture seule, miroir web enseignant) ──────────

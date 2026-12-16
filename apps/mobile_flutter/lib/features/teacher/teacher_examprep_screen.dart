@@ -143,7 +143,7 @@ class _TeacherExamPrepScreenState extends ConsumerState<TeacherExamPrepScreen> {
               ),
               const SizedBox(width: 8),
               _PrepTabChip(
-                label: _isEn ? 'Preparation' : 'Préparation',
+                label: _isEn ? 'Exam preparation' : 'Préparation des épreuves',
                 selected: _tab == 'preparation',
                 onTap: () => setState(() => _tab = 'preparation'),
               ),

@@ -81,6 +81,10 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
   Map<String, dynamic>? _officialSeals;
   String? _directorName;
 
+  /// ⭐ 2026-12-16 — PARITÉ WEB (MonthlyEvaluationTab l.147) : signatures du
+  ///    Titulaire PAR groupe d'évaluation (clé « type|period » → dataURL).
+  final Map<String, String?> _evalSignatures = <String, String?>{};
+
   static const List<String> _monthNames = <String>[
     'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
     'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre',
@@ -1778,6 +1782,10 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
             ),
           ),
           const SizedBox(height: 6),
+          // ⭐ 2026-12-16 — PARITÉ WEB (l.800-845) : bandeau d'état du groupe —
+          //    soumis / validé / signature requise avant soumission unifiée.
+          _evalStateBanner(group),
+          const SizedBox(height: 6),
           const SizedBox(height: 4),
           const Text(
             'NB : Pour chaque épreuve, l\u2019élève évalué(e) n\u2019aura de bonus de '
@@ -1799,8 +1807,282 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
             _evalTableRows(studentIds, meta, rows, subjectEvals, isMaternelle),
           const SizedBox(height: 10),
           _evalRecap(studentIds, meta, rows, subjectEvals, isMaternelle),
+          // ⭐ 2026-12-16 — PARITÉ WEB (l.1183-1268) : signatures du groupe —
+          //    Titulaire (dessinable) + Directeur (après validation).
+          const SizedBox(height: 12),
+          _evalSignatureBlock(group, type, period),
         ],
       ),
+    );
+  }
+
+  /// ⭐ 2026-12-16 — PARITÉ WEB (l.800-845) : bandeau d'état du groupe
+  ///    (soumis / validé / signature requise avant soumission unifiée).
+  Widget _evalStateBanner(List<Map<String, dynamic>> group) {
+    final List<String> statuses = <String>[
+      for (final Map<String, dynamic> e in group)
+        if ('${e['status'] ?? ''}'.toUpperCase() != 'CANCELLED')
+          '${e['status'] ?? ''}'.toUpperCase(),
+    ];
+    final bool allSubmitted = statuses.isNotEmpty &&
+        statuses.every((String s) =>
+            s == 'SUBMITTED' || s == 'VALIDATED' || s == 'LOCKED');
+    final bool allValidated = statuses.isNotEmpty &&
+        statuses.every((String s) => s == 'VALIDATED' || s == 'LOCKED');
+    final String message = allSubmitted
+        ? 'Cette évaluation a été soumise au directeur.'
+        : allValidated
+            ? 'Cette évaluation a été validée par l\u2019administration.'
+            : 'Vous devez signer avant de soumettre au directeur.';
+    final Color fg = allValidated
+        ? const Color(0xFF166534)
+        : const Color(0xFF92400E);
+    // ⭐ PARITÉ WEB (l.833-842) : indicateur de préparation à la soumission
+    //    unifiée (bouton unifié en haut du registre d'appel).
+    final String? hint = (!allSubmitted && !allValidated)
+        ? '⚠ Signature requise avant soumission (bouton unifié en haut)'
+        : null;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(9),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: const Color(0xFFFDE68A)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(Icons.error_outline_rounded,
+                  size: 14, color: const Color(0xFFD97706)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  message,
+                  style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      color: fg),
+                ),
+              ),
+            ],
+          ),
+          if (hint != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                hint,
+                style: const TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFB45309)),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// ⭐ 2026-12-16 — PARITÉ WEB (l.1183-1268) : signatures du groupe —
+  ///    « Le Titulaire de la classe » (dessinable, badge « Signé », effaçable)
+  ///    + « Le Directeur / La Directrice » (après validation uniquement).
+  Widget _evalSignatureBlock(
+      List<Map<String, dynamic>> group, String type, String period) {
+    final String key = '$type|$period';
+    final List<String> statuses = <String>[
+      for (final Map<String, dynamic> e in group)
+        if ('${e['status'] ?? ''}'.toUpperCase() != 'CANCELLED')
+          '${e['status'] ?? ''}'.toUpperCase(),
+    ];
+    final bool allSubmitted = statuses.isNotEmpty &&
+        statuses.every((String s) =>
+            s == 'SUBMITTED' || s == 'VALIDATED' || s == 'LOCKED');
+    final bool allValidated = statuses.isNotEmpty &&
+        statuses.every((String s) => s == 'VALIDATED' || s == 'LOCKED');
+    final bool readOnly = allSubmitted || allValidated;
+    final String? sig = _evalSignatures[key];
+
+    Future<void> drawSignature() async {
+      final GlobalKey<PedaSignaturePadState> padKey =
+          GlobalKey<PedaSignaturePadState>();
+      final String? result = await showDialog<String>(
+        context: context,
+        builder: (BuildContext ctx) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Text('Signature du Titulaire',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w900)),
+          content: SingleChildScrollView(
+            child: PedaSignaturePad(
+              key: padKey,
+              width: 300,
+              height: 130,
+              initial: sig,
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Annuler')),
+            TextButton(
+              onPressed: () async {
+                final String? data = await padKey.currentState?.export();
+                if (!ctx.mounted) return;
+                Navigator.pop(ctx, data);
+              },
+              child: const Text('Valider',
+                  style: TextStyle(fontWeight: FontWeight.w900)),
+            ),
+          ],
+        ),
+      );
+      if (result == null || !mounted) return;
+      setState(() => _evalSignatures[key] = result);
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            // ── Titulaire ──
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Text('Le Titulaire de la classe',
+                      style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF1E293B))),
+                  Text(
+                    '${widget.profile?.teacherName ?? 'Nom du titulaire'} — Signature',
+                    style: const TextStyle(
+                        fontSize: 9, color: Color(0xFF64748B)),
+                  ),
+                  if (sig != null && sig.isNotEmpty)
+                    Container(
+                      margin: const EdgeInsets.only(top: 6),
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                            color: const Color(0xFF6EE7B7), width: 1.6),
+                        color: const Color(0xFFECFDF5),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: pedaImageFromDataUrl(sig, height: 56),
+                    )
+                  else
+                    InkWell(
+                      onTap: readOnly ? null : drawSignature,
+                      child: Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.only(top: 6),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                              color: const Color(0xFFCBD5E1),
+                              width: 1.2,
+                              style: BorderStyle.solid),
+                          color: const Color(0xFFF8FAFC),
+                        ),
+                        child: Text(
+                          readOnly
+                              ? 'Signature verrouillée (document soumis/validé)'
+                              : '✍️ Dessiner la signature',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              color: readOnly
+                                  ? const Color(0xFF94A3B8)
+                                  : HelmPalette.navy700),
+                        ),
+                      ),
+                    ),
+                  if (sig != null &&
+                      sig.isNotEmpty &&
+                      !readOnly) ...<Widget>[
+                    const SizedBox(height: 4),
+                    InkWell(
+                      onTap: () => setState(() => _evalSignatures[key] = null),
+                      child: const Text('Effacer la signature',
+                          style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFE11D48))),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            // ── Directeur ──
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Text('Le Directeur / La Directrice',
+                      style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF1E293B))),
+                  Text(
+                    _officialSeals?['directorName']?.toString() ??
+                        _directorName ??
+                        'Nom du directeur',
+                    style: const TextStyle(
+                        fontSize: 9, color: Color(0xFF64748B)),
+                  ),
+                  const SizedBox(height: 6),
+                  if ((allValidated &&
+                      ((_officialSeals?['directorSignature'] ?? '')
+                              .toString()
+                              .isNotEmpty)))
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                            color: const Color(0xFF6EE7B7), width: 1.6),
+                        color: const Color(0xFFECFDF5),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: pedaImageFromDataUrl(
+                          (_officialSeals?['directorSignature'] ?? '')
+                              .toString(),
+                          height: 56),
+                    )
+                  else
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                            color: const Color(0xFFE2E8F0),
+                            width: 1.2,
+                            style: BorderStyle.solid),
+                        color: const Color(0xFFF8FAFC),
+                      ),
+                      child: const Text(
+                        'La signature du directeur sera apposée après validation',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 9.5,
+                            fontStyle: FontStyle.italic,
+                            color: Color(0xFF94A3B8)),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 

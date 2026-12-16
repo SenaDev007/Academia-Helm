@@ -1274,3 +1274,140 @@ String pedaResolveLevelKey(String? code, String? name) {
   }
   return 'PRIMAIRE';
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⭐ 2026-12-16 — PARITÉ WEB STRICTE : catalogue de SOUS-MATIÈRES par groupe
+//    (miroir 1:1 de src/lib/utils/sub-subject-catalog.ts — TimetablesWorkspace).
+//    Dans l'emploi du temps, l'école sélectionne la sous-matière précise
+//    (« Lecture », « Conjugaison »…) au sein d'un groupe bilingue FR/EN.
+// ═══════════════════════════════════════════════════════════════════════════
+
+class PedaSubSubjectGroup {
+  final String group;
+  final String label;
+  final List<String> items;
+  const PedaSubSubjectGroup(this.group, this.label, this.items);
+}
+
+const List<PedaSubSubjectGroup> kPedaSubSubjectCatalog = <PedaSubSubjectGroup>[
+  // ── Matières francophones (FR) ──
+  PedaSubSubjectGroup('FRANCAIS', '🇫🇷 Français (FR)', <String>[
+    'Français',
+    'Vocabulaire thématique',
+    'Communication orale',
+    'Lecture',
+    'Vocabulaire systématique',
+    'Conjugaison',
+    'Écriture',
+    'Grammaire',
+    'Diphtongue',
+    'Expression écrite',
+    'Dictée',
+    'Orthographe',
+    // ⭐ Combinaisons francophones courantes (Lecture-Écriture au CI/CP)
+    'Lecture-Écriture',
+    'Vocabulaire-Communication orale',
+    'Conjugaison-Grammaire',
+    'Dictée-Orthographe',
+  ]),
+  PedaSubSubjectGroup('MATHEMATIQUES', '🇫🇷 Mathématiques (FR)', <String>[
+    'Mathématiques',
+    'Arithmétique',
+    'Géométrie',
+    'Mesure',
+    'Problèmes',
+    'Calcul mental',
+    'Arithmétique-Géométrie',
+    'Calcul mental-Problèmes',
+    'Mesure-Calcul mental',
+  ]),
+  PedaSubSubjectGroup('EDUCATION_SOCIALE', '🇫🇷 Éducation Sociale (FR)', <String>[
+    'Éducation Sociale',
+    'Morale',
+    'Civisme',
+    'Histoire',
+    'Géographie',
+    'Histoire-Géographie',
+    'Morale-Civisme',
+  ]),
+  PedaSubSubjectGroup('EDUCATION_ARTISTIQUE', '🇫🇷 Éducation Artistique (FR)', <String>[
+    'Éducation Artistique',
+    'Poésie',
+    'Conte',
+    'Chant',
+    'Dessin',
+    'Poésie-Chant',
+    'Conte-Dessin',
+    'Chant-Dessin',
+  ]),
+  PedaSubSubjectGroup('EDUCATION_SCIENTIFIQUE', '🇫🇷 Éducation Scientifique et Technologique (FR)', <String>[
+    'Éducation Scientifique et Technologique',
+  ]),
+  PedaSubSubjectGroup('LANGUES', 'Langues', <String>[
+    'Anglais',
+  ]),
+  PedaSubSubjectGroup('AUTRES', '🇫🇷 Autres matières (FR)', <String>[
+    'Informatique',
+    'EPS',
+    'Cérémonial des couleurs',
+  ]),
+  // ── Matières anglophones (EN) — clairement séparées des francophones ──
+  PedaSubSubjectGroup('ANGLOPHONE', '🇬🇧 Anglophone (EN)', <String>[
+    'English Language',
+    'English',
+    'Reading',
+    'Writing',
+    'Reading-Writing',
+    'Spelling',
+    'Grammar (English)',
+    'Composition',
+    'Literature',
+    'Phonics',
+    'Handwriting',
+    'Mathematics (English)',
+    'Number Work',
+    'Numeracy',
+    'Environmental Studies',
+    'Social Studies',
+    'Science',
+    'Verbal Reasoning',
+    'Quantitative Reasoning',
+    'Creative Arts',
+    'Physical Education (English)',
+    'ICT',
+    'French (English stream)',
+  ]),
+];
+
+/// Aplatir le catalogue en une liste simple (recherche rapide — web ALL_SUB_SUBJECTS).
+final List<String> kPedaAllSubSubjects = <String>[
+  for (final PedaSubSubjectGroup g in kPedaSubSubjectCatalog) ...g.items,
+];
+
+/// ⭐ Normalise un nom de matière (miroir normalizeSubjectName web + backend
+///    SubjectsPrismaService) — déduplication visuelle :
+///    « Lecture-Écriture » → « lecture ecriture »
+///    « Lecture + Écriture » → « lecture ecriture »
+///    « Poésie-Chant » → « poesie chant »
+String pedaNormalizeSubjectName(String? name) {
+  if (name == null || name.isEmpty) return '';
+  String s = name.trim().toLowerCase();
+  // NFD + suppression des diacritiques (miroir .normalize('NFD') web)
+  const Map<String, String> kAccents = <String, String>{
+    'à': 'a', 'á': 'a', 'â': 'a', 'ä': 'a', 'ã': 'a',
+    'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e',
+    'î': 'i', 'ï': 'i', 'í': 'i',
+    'ô': 'o', 'ö': 'o', 'ó': 'o',
+    'ù': 'u', 'û': 'u', 'ü': 'u', 'ú': 'u',
+    'ç': 'c', 'œ': 'oe', 'æ': 'ae',
+  };
+  s = s.replaceAllMapped(
+      RegExp('[àáâäãéèêëîïíôöóùûüúçœæ]'),
+      (Match m) => kAccents[m.group(0)] ?? m.group(0)!);
+  s = s.replaceAll(RegExp(r'\s*[-/\\+&]\s*'), ' ');
+  s = s.replaceAllMapped(
+      RegExp(r'\s+(?:et|and)\s+', caseSensitive: false),
+      (Match m) => ' ');
+  s = s.replaceAll(RegExp(r'\s+'), ' ');
+  return s.trim();
+}

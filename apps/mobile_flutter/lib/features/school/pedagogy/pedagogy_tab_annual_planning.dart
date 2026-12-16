@@ -184,7 +184,7 @@ class _PedagogyAnnualPlanningTabState
         children: <Widget>[
           // ── Barre d'outils (comme le web) ──
           PedaSectionHeader(
-            title: 'Planification pédagogique annuelle',
+            title: 'Planification annuelle',
             trailing: PedaStatusBadge(
               label: '${_selectedClass ?? '—'}',
               bg: const Color(0xFFE0E7FF),

@@ -20,10 +20,26 @@ import 'test_credentials.dart';
 ///  • mémorisation de l'identifiant par établissement ;
 ///  • 2FA TOTP si `requires2fa`.
 class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({super.key});
+  // ⭐ 2026-12-16 — FIX (retour direction) : depuis « Accéder à votre portail »,
+  //    cliquer Enseignant ou Parent doit arriver DIRECTEMENT sur la page de
+  //    login correspondante (plus l'onglet École présélectionné qu'il fallait
+  //    re-cliquer). Le portail demandé est passé par la route (/login?portal=…).
+  const LoginScreen({super.key, this.initialPortal});
+
+  /// Onglet présélectionné (portail choisi à l'étape précédente).
+  final PortalType? initialPortal;
 
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
+}
+
+/// Désambiguïsation du paramètre de route ?portal=… → onglet (valeur
+/// inconnue / absente → École, comme avant).
+PortalType? portalTypeFromName(String? name) {
+  for (final PortalType t in PortalType.values) {
+    if (t.name == name) return t;
+  }
+  return null;
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
@@ -89,6 +105,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   void initState() {
     super.initState();
+    // ⭐ 2026-12-16 — onglet présélectionné depuis le portail choisi
+    //    (Enseignant → connexion enseignant, Parent → connexion parent).
+    _tab = widget.initialPortal ?? PortalType.school;
     _identifierFocus.addListener(_onFieldFocus);
     _passwordFocus.addListener(_onFieldFocus);
     _loadSchool();

@@ -805,6 +805,14 @@ class StudentsDossiersDossier {
   final List<StudentsDossiersDocument> documents;
   final List<StudentsDossiersFinanceYear> financeByYear;
   final StudentsDossiersFinanceGlobal? financeGlobal;
+  // ⭐ 2026-12-16 — FIX « dossier numérique : naissance / nationalité / NPI
+  //    non récupérés » (retour direction) : l'agrégat backend renvoie une
+  //    section `identity` COMPLÈTE (dateOfBirth, placeOfBirth, nationality,
+  //    npi, régime, adresse…) — elle était ENTIÈREMENT IGNORÉE par le parsing
+  //    mobile → la fiche identité affichait les champs de la LISTE (souvent
+  //    absents, notamment depuis le portail parent). Elle est désormais
+  //    parsée et fusionnée dans l'élève affiché (voir _effectiveStudent).
+  final StudentsDossiersStudent? identity;
   const StudentsDossiersDossier({
     this.guardians = const <StudentsDossiersGuardianLink>[],
     this.enrollments = const <StudentsDossiersEnrollmentRow>[],
@@ -817,6 +825,7 @@ class StudentsDossiersDossier {
     this.documents = const <StudentsDossiersDocument>[],
     this.financeByYear = const <StudentsDossiersFinanceYear>[],
     this.financeGlobal,
+    this.identity,
   });
 
   factory StudentsDossiersDossier.fromJson(Map<String, dynamic> json) {
@@ -851,6 +860,9 @@ class StudentsDossiersDossier {
           .toList(),
       financeGlobal:
           global is Map<String, dynamic> ? StudentsDossiersFinanceGlobal.fromJson(global) : null,
+      identity: json['identity'] is Map<String, dynamic>
+          ? StudentsDossiersStudent.fromJson(json['identity'] as Map<String, dynamic>)
+          : null,
     );
   }
 }
@@ -1948,6 +1960,37 @@ class _StudentsDossiersDetailViewState
   List<StudentsDossiersMovement> _movements = const <StudentsDossiersMovement>[];
   StudentsDossiersIdCard? _card;
 
+  /// ⭐ 2026-12-16 — Élève AFFICHÉ : fusion de l'élève de liste (base) avec la
+  ///    section `identity` du dossier agrégat (prioritaire dès qu'un champ
+  ///    y est renseigné). Fin des fiches où date de naissance / lieu /
+  ///    nationalité / NPI restent vides alors qu'ils sont bien enregistrés
+  ///    (le parent et l'admin voient maintenant les mêmes valeurs que le web
+  ///    StudentDossierContent, qui lit l'agrégat complet).
+  StudentsDossiersStudent get _effectiveStudent {
+    final StudentsDossiersStudent base = widget.student;
+    final StudentsDossiersStudent? idn = _dossier?.identity;
+    if (idn == null) return base;
+    String? pick(String? a, String? b) => (a != null && a.isNotEmpty) ? a : b;
+    return StudentsDossiersStudent(
+      id: base.id.isNotEmpty ? base.id : idn.id,
+      firstName: idn.firstName.isNotEmpty ? idn.firstName : base.firstName,
+      lastName: idn.lastName.isNotEmpty ? idn.lastName : base.lastName,
+      matricule: pick(idn.matricule, base.matricule),
+      studentCode: pick(idn.studentCode, base.studentCode),
+      npi: pick(idn.npi, base.npi),
+      gender: pick(idn.gender, base.gender),
+      dateOfBirth: pick(idn.dateOfBirth, base.dateOfBirth),
+      placeOfBirth: pick(idn.placeOfBirth, base.placeOfBirth),
+      nationality: pick(idn.nationality, base.nationality),
+      address: pick(idn.address, base.address),
+      photoUrl: pick(idn.photoUrl, base.photoUrl),
+      status: idn.status.isNotEmpty ? idn.status : base.status,
+      regimeType: pick(idn.regimeType, base.regimeType),
+      guardians: base.guardians.isNotEmpty ? base.guardians : idn.guardians,
+      enrollments: base.enrollments.isNotEmpty ? base.enrollments : idn.enrollments,
+    );
+  }
+
   final List<GlobalKey> _sectionKeys =
       List<GlobalKey>.generate(7, (int i) => GlobalKey());
 
@@ -2050,7 +2093,7 @@ class _StudentsDossiersDetailViewState
 
   @override
   Widget build(BuildContext context) {
-    final StudentsDossiersStudent student = widget.student;
+    final StudentsDossiersStudent student = _effectiveStudent;
     final StudentsDossiersDossier dossier = _dossier ?? const StudentsDossiersDossier();
     final List<StudentsDossiersGuardianLink> guardians =
         dossier.guardians.isNotEmpty ? dossier.guardians : student.guardians;

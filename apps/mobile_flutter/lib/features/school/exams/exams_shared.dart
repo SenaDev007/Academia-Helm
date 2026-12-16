@@ -772,7 +772,8 @@ class GradingClassCard extends StatelessWidget {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ÉTAPE 3 — Carte SESSION de saisie (miroir groupé web) : type + dates +
-// matières à composer ; clic sur une matière → grille de saisie.
+// matières à composer ; clic GLOBAL sur la carte (ou sur une matière) →
+// grille de saisie de la session entière (parité web).
 // ─────────────────────────────────────────────────────────────────────────────
 class GradingSessionCard extends StatelessWidget {
   const GradingSessionCard({
@@ -782,6 +783,11 @@ class GradingSessionCard extends StatelessWidget {
     required this.isMaternelle,
     required this.statusOf,
     required this.onOpenSubject,
+    // ⭐ 2026-12-16 — FIX « le clic doit être sur la carte de l'évaluation en
+    //    global » (retour direction, miroir web : la session entière est un
+    //    <button> cliquable — grades/page.tsx:548-568) : la CARTE COMPLÈTE
+    //    ouvre la grille de saisie, les puces matières restent informatives.
+    this.onOpen,
   });
 
   final String typeName;
@@ -790,6 +796,10 @@ class GradingSessionCard extends StatelessWidget {
   final bool isMaternelle;
   final String Function(String status) statusOf;
   final ValueChanged<ExamEvaluation> onOpenSubject;
+
+  /// ⭐ 2026-12-16 — clic GLOBAL sur la carte (parité web) : ouvre la
+  ///    table de saisie de la session entière (toutes les matières).
+  final VoidCallback? onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -825,7 +835,18 @@ class GradingSessionCard extends StatelessWidget {
         border: Border.all(color: HelmPalette.borderLight, width: 1.5),
         boxShadow: HelmPalette.cardShadow,
       ),
-      child: Column(
+      // ⭐ 2026-12-16 — CARTE ENTIÈRE CLIQUABLE (parité web) : Material +
+      //    InkWell arrondi sur TOUTE la carte ; avant, seules les puces
+      //    matières répondaient au tap.
+      child: Material(
+        color: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onOpen,
+          child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Container(
@@ -895,6 +916,8 @@ class GradingSessionCard extends StatelessWidget {
             ),
           ),
         ],
+        ),
+        ),
       ),
     );
   }

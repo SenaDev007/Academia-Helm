@@ -2060,9 +2060,28 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
                                           if (cpC != null && cpC.text.isNotEmpty) {
                                             cpC.clear();
                                           }
-                                          update(cm: cm, cp: null);
+                                          // ⭐ FIX 2026-12-16 — cp: null voulait dire
+                                          //    « garder l'ancien » (update fait
+                                          //    cp ?? cell.cp) → l'ancienne CP
+                                          //    ressuscitait sous 10. CP remis à 0
+                                          //    comme le web (handleCmChange :
+                                          //    cp = cm >= 10 ? existing.cp : 0).
+                                          update(cm: cm, cp: 0, repaint: true);
                                         } else {
-                                          update(cm: cm);
+                                          // ⭐ FIX « CP grisé » (retour enseignants :
+                                          //    « lorsque on saisit la note CM
+                                          //    supérieure à 10, le champ CP demeure
+                                          //    toujours grisé ») — sans repaint, la
+                                          //    condition enabled du champ CP
+                                          //    ((cell.cm ?? 0) >= 10) restait évaluée
+                                          //    sur l'ANCIENNE cellule et le clavier
+                                          //    ne déverrouillait jamais CP. Les
+                                          //    contrôleurs sont stables (map
+                                          //    _cmCtrls/_cpCtrls) → setState à chaque
+                                          //    frappe ne perd ni focus ni curseur
+                                          //    (miroir web : re-render React à chaque
+                                          //    frappe, CP actif + Total live).
+                                          update(cm: cm, repaint: true);
                                         }
                                       },
                                     ),
@@ -2111,7 +2130,11 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
                                         final num cp = parsed == null
                                             ? 0
                                             : (parsed > 2 ? 2 : (parsed < 0 ? 0 : parsed));
-                                        update(cp: cp);
+                                        // ⭐ FIX 2026-12-16 — repaint pour que le
+                                        //    TOTAL (CM + CP) se mette à jour en live
+                                        //    pendant la frappe (miroir web :
+                                        //    onChange → re-render → totalValue).
+                                        update(cp: cp, repaint: true);
                                       },
                                     ),
                                   ),

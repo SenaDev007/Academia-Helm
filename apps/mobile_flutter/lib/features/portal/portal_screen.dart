@@ -355,7 +355,12 @@ class _PortalEntryState extends ConsumerState<PortalEntry> {
     if (type == PortalType.publicPortal) {
       context.go('/pre-inscription');
     } else {
-      context.go('/login');
+      // ⭐ 2026-12-16 — FIX (retour direction) : « lorsqu'on clique par
+      //    exemple Enseignant et qu'on vient sur la page de login, ça
+      //    dirige toujours sur la page de login de l'école » — le portail
+      //    choisi est désormais transmis à la route login (?portal=…),
+      //    qui présélectionne l'onglet correspondant (miroir flux web).
+      context.go('/login?portal=${type.name}');
     }
   }
 }

@@ -1334,9 +1334,14 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
                 isEN: _isEN,
                 isMaternelle: _isMaternelle,
                 statusOf: (String s) => s,
-                // ⭐ EXAMS-B — clic sur une matière : ouvre la TABLE GLOBALE de
-                // la session (toutes les matières en colonnes — miroir web
-                // handleOpenGroup), plus une grille par évaluation isolée.
+                // ⭐ 2026-12-16 — FIX (retour direction) : « le clic ne devait
+                //    pas être sur chaque matière, le clic devrait être sur la
+                //    carte de l'évaluation en global, exactement comme au
+                //    niveau web » — la carte ENTIÈRE ouvre la table de saisie
+                //    de la session (toutes les matières en colonnes, miroir
+                //    handleOpenGroup web), les puces matières ouvrent la même
+                //    session.
+                onOpen: () => _openGroup(evs),
                 onOpenSubject: (ExamEvaluation ev) => _openGroup(evs),
               );
             }),

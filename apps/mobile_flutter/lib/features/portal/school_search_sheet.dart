@@ -135,7 +135,9 @@ class _SchoolSearchSheetState extends ConsumerState<SchoolSearchSheet> {
     if (widget.type == PortalType.publicPortal) {
       router.go('/pre-inscription');
     } else {
-      router.go('/login');
+      // ⭐ 2026-12-16 — FIX : le portail choisi dans la feuille de recherche
+      //    est transmis au login (?portal=…) → onglet présélectionné.
+      router.go('/login?portal=${widget.type.name}');
     }
   }
 

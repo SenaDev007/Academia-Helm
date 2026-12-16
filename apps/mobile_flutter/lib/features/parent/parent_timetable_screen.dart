@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/api/api_client.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/theme/helm_palette.dart';
@@ -94,8 +95,20 @@ class _ParentTimetableScreenState extends ConsumerState<ParentTimetableScreen> {
     try {
       final ParentRepository repo =
           ParentRepository(ref.read(apiClientProvider).dio);
-      final List<TimetableSlot> slots =
-          await repo.childTimetableSlots(child, yearId);
+      // ⭐ 2026-12-16 — FIX « aucun emploi du temps disponible » alors que
+      //    l'EDT de la classe est bien configuré (retour direction) : bypass
+      //    du cache GET 5 min pendant CE chargement (même pattern que le
+      //    module examen c75533f7c) — une liste/entries vides mise en cache
+      //    AVANT la configuration de l'EDT par la direction resservait
+      //    l'ancien vide (stale-while-revalidate) sans jamais rafraîchir
+      //    l'écran. Sans lui, mobile vide ↔ web plein sur LES MÊMES données.
+      ApiClient.bypassCache = true;
+      final List<TimetableSlot> slots;
+      try {
+        slots = await repo.childTimetableSlots(child, yearId);
+      } finally {
+        ApiClient.bypassCache = false;
+      }
 
       // ── Config EDT (jours + blocs) — même résolution que le web :
       //    timetable.schoolLevelId (school_levels UUID) → education_levels

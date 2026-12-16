@@ -911,7 +911,13 @@ class _ParentDashboardScreenState extends ConsumerState<ParentDashboardScreen> {
     // ⭐ 2026-12-14 — arriérés RÉELS (breakdown : Σ fee_arrears ouverts) et
     //    réductions appliquées (Σ fee_overrides) — vérité du module Paiement.
     final num arrears = _num(_payments['actualArrears'] ?? _payments['arrears']);
-    final num reductionTotal = _num(_payments['reductionTotal']) ?? 0;
+    // ⭐ 2026-12-16 — FIX « les réductions ne sont pas conformes au web » :
+    //    l'API breakdown N'EXPOSE PAS `reductionTotal` à la racine — le web
+    //    calcule Σ breakdowns[hasOverride].reductionAmount (parent/page.tsx:193).
+    //    Le mobile lisait une clé inexistante → badge jamais affiché.
+    final List<Map<String, dynamic>> reductions = _reductionItems(_payments);
+    final num reductionTotal = reductions.fold<num>(
+        0, (num s, Map<String, dynamic> b) => s + (_num(b['reductionAmount'])));
     final String status = (_payments['status'] ?? 'N/A').toString();
 
     return HelmCard(
@@ -956,12 +962,22 @@ class _ParentDashboardScreenState extends ConsumerState<ParentDashboardScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Réduction appliquée : −${fmtMoney(reductionTotal)}',
-                      style: const TextStyle(
+                      // ⭐ parité web : « Réduction(s) appliquée(s) » pluriel
+                      //    selon le nombre de frais personnalisés.
+                      'Réduction${reductions.length > 1 ? 's' : ''} '
+                          'appliquée${reductions.length > 1 ? 's' : ''}',
+                      style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
-                          color: HelmPalette.graphite700),
+                          color: HelmPalette.amber),
                     ),
+                  ),
+                  Text(
+                    '−${fmtMoney(reductionTotal)}',
+                    style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.amber),
                   ),
                 ],
               ),
@@ -1228,6 +1244,30 @@ class _Kpi {
   final Color color;
 
   const _Kpi(this.label, this.value, this.icon, this.color);
+}
+
+/// ⭐ 2026-12-16 — Frais AVEC réduction (parité web parent/page.tsx:193) :
+///    breakdowns filtrés sur hasOverride ; repli : ancien endpoint
+///    /parent/payments qui expose `reductionTotal` à la racine (le badge
+///    reste correct dans le mode repli hors ligne).
+List<Map<String, dynamic>> _reductionItems(Map<String, dynamic> p) {
+  final dynamic raw = p['breakdowns'];
+  if (raw is List) {
+    final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
+    for (final dynamic b in raw) {
+      if (b is Map<String, dynamic> && b['hasOverride'] == true) {
+        out.add(b);
+      }
+    }
+    if (out.isNotEmpty) return out;
+  }
+  final num legacy = _numOrNull(p['reductionTotal']) ?? 0;
+  if (legacy > 0) {
+    return <Map<String, dynamic>>[
+      <String, dynamic>{'reductionAmount': legacy},
+    ];
+  }
+  return const <Map<String, dynamic>>[];
 }
 
 num _num(dynamic v) {

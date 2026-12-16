@@ -154,8 +154,16 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
       GoRoute(
         path: '/login',
         name: 'login',
-        pageBuilder: (_, GoRouterState state) =>
-            HelmMotion.fadeSlidePage(const LoginScreen()),
+        pageBuilder: (_, GoRouterState state) {
+          // ⭐ 2026-12-16 — FIX (retour direction) : le portail choisi sur la
+          //    page « Accéder à votre portail » (?portal=teacher|parent|school)
+          //    présélectionne l'onglet correspondant de la page de login —
+          //    plus d'arrivée systématique sur l'onglet École.
+          final PortalType? initial =
+              portalTypeFromName(state.uri.queryParameters['portal']);
+          return HelmMotion.fadeSlidePage(
+              LoginScreen(initialPortal: initial));
+        },
       ),
       GoRoute(
         path: '/two-factor',

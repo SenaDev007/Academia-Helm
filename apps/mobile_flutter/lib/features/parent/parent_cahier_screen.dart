@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/theme/helm_palette.dart';
+import '../../features/school/pedagogy/pedagogy_shared.dart' show PedaHtmlText;
 import '../../shared/widgets/helm_widgets.dart';
 import 'parent_repository.dart';
 import 'parent_state.dart';
@@ -997,9 +998,17 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
                             color: HelmPalette.borderLight, width: 0.7),
                       ),
                       child: Builder(builder: (BuildContext ctx) {
+                        // ⭐ 2026-12-16 — RENDU WEB STRICT (retour direction :
+                        //    « au niveau de cahier journal, on n'a pas
+                        //    exactement le même rendu comme au niveau web »)
+                        //    : PedaHtmlText = miroir du dangerouslySetInnerHTML
+                        //    web (gras/italique/souligné, puces <li>, tableaux
+                        //    « a | b | c », images 🖼, entités décodées).
+                        //    Avant : _plain() aplatisait TOUT en texte brut →
+                        //    ni gras, ni puces, ni mise en forme.
                         final String content =
-                            _plain(_entryContent(entries, day.key, col.key));
-                        if (content.isEmpty) {
+                            _entryContent(entries, day.key, col.key);
+                        if (_plain(content).isEmpty) {
                           return Text(
                             '—',
                             style: TextStyle(
@@ -1009,14 +1018,10 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
                             ),
                           );
                         }
-                        return Text(
-                          content,
-                          style: TextStyle(
-                            fontSize: 9.5,
-                            height: 1.4,
-                            color:
-                                HelmPalette.graphite700.withValues(alpha: 0.95),
-                          ),
+                        return PedaHtmlText(
+                          html: content,
+                          fontSize: 9.5,
+                          color: HelmPalette.graphite700.withValues(alpha: 0.95),
                         );
                       }),
                     ),

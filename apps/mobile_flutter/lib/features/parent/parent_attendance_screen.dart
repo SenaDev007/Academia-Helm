@@ -68,7 +68,6 @@ class _ParentAttendanceScreenState
 
   Future<void> _load() async {
     final List<Map<String, dynamic>> children = ref.read(childrenProvider);
-    final String? yearId = ref.read(parentAcademicYearIdProvider);
     final int idx =
         clampIdx(ref.read(selectedChildIndexProvider) ?? 0, children.length - 1);
     if (children.isEmpty) {
@@ -88,10 +87,14 @@ class _ParentAttendanceScreenState
         ref.read(apiClientProvider).dio,
       ).attendance(
         studentId,
-        // ⭐ Parité web — année complète (l'API renvoie tous les relevés de
-        //    l'année ; le tri/groupage trimestres-mois est fait côté client
-        //    comme dans attendance/page.tsx). Repli : mois courant.
-        academicYearId: yearId,
+        // ⭐ 2026-12-16 — FIX « erreur du serveur » (retour direction) : le
+        //    web (attendance/page.tsx:180) appelle /parent/attendance/:id
+        //    SANS AUCUN paramètre — le mobile envoyait ?academicYearId=,
+        //    variante que le backend déployé n'assume pas (cast SQL → 500
+        //    « Erreur du serveur. Veuillez réessayer… »). PARITÉ EXACTE :
+        //    même appel que le web — le backend renvoie alors exactement
+        //    les mêmes relevés que sur le web (groupage trimestres/mois
+        //    fait côté client dans les deux UIs).
       );
       if (!mounted) return;
       setState(() {

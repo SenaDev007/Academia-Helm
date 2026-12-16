@@ -490,8 +490,12 @@ class ErrorPanel extends StatelessWidget {
 }
 
 /// Écran de chargement de marque — miroir du `AcademiaLoader` plein écran
-/// web (fond navy, halo or pulsant, anneau rotatif). Utilisé lors de la
-/// connexion à un établissement et des rechargements de session.
+/// web (fond navy, logo + point animés). Utilisé lors de la connexion à un
+/// établissement et des rechargements de session.
+/// ⭐ 2026-12-16 — FIN DU HALO (retour direction : « il y a une page où le
+///    logo Academia est entouré d'un halo lumineux, je ne veux pas ce halo
+///    là autour du logo ») : logo SIMPLE sur fond navy — plus de BoxShadow
+///    or pulsant ni d'anneau rotatif autour du logo.
 class HelmLoaderScreen extends StatefulWidget {
   const HelmLoaderScreen({
     super.key,
@@ -510,14 +514,8 @@ class HelmLoaderScreen extends StatefulWidget {
 
 class _HelmLoaderScreenState extends State<HelmLoaderScreen>
     with TickerProviderStateMixin {
-  late final AnimationController _halo = AnimationController(
-    vsync: this,
-    duration: HelmMotion.pulseLoop,
-  )..repeat(reverse: true);
-  late final AnimationController _ring = AnimationController(
-    vsync: this,
-    duration: HelmMotion.haloLoop,
-  )..repeat();
+  // ⭐ 2026-12-16 — halo pulsant + anneau rotatif SUPPRIMÉS (retour
+  //    direction) : seul le compte à rebours des points reste animé.
   late final AnimationController _dots = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1200),
@@ -525,8 +523,6 @@ class _HelmLoaderScreenState extends State<HelmLoaderScreen>
 
   @override
   void dispose() {
-    _halo.dispose();
-    _ring.dispose();
     _dots.dispose();
     super.dispose();
   }
@@ -555,27 +551,10 @@ class _HelmLoaderScreenState extends State<HelmLoaderScreen>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              AnimatedBuilder(
-                animation: Listenable.merge(<Animation<double>>[_halo, _ring]),
-                builder: (BuildContext context, _) {
-                  return Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      boxShadow: <BoxShadow>[
-                        BoxShadow(
-                          color: HelmPalette.goldSite
-                              .withValues(alpha: 0.35 + 0.25 * _halo.value),
-                          blurRadius: 12 + 8 * _halo.value,
-                          spreadRadius: 2,
-                        ),
-                      ],
-                    ),
-                    child: const HelmLogo(size: 64, animated: false),
-                  );
-                },
-              ),
+              // ⭐ 2026-12-16 — logo simple, AUCUN halo lumineux (retour
+              //    direction) : l'ancien AnimatedBuilder appliquait un
+              //    BoxShadow or pulsant autour du logo — supprimé.
+              const HelmLogo(size: 64, animated: false),
               const SizedBox(height: 24),
               Text(
                 widget.message,

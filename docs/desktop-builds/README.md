@@ -14,9 +14,9 @@ Ce répertoire contient les exécutables desktop Academia Helm.
 
 | Fichier | Format | Taille | Usage |
 |---|---|---|---|
-| [academia-helm_1.1.0_x64-setup.exe](./academia-helm_1.1.0_x64-setup.exe) | NSIS Installer | ~9 MB | Installation Windows 64-bit (double-clic pour installer) |
+| [Academia Helm Setup 1.1.0.exe](./Academia Helm Setup 1.1.0.exe) | NSIS Installer | ~9 MB | Installation Windows 64-bit (double-clic pour installer) |
 
-**Lien de téléchargement direct** : https://releases.academiahelm.com/desktop/nsis/x86_64/files/academia-helm_1.1.0_x64-setup.exe
+**Lien de téléchargement direct** : https://releases.academiahelm.com/desktop/nsis/x86_64/files/Academia Helm Setup 1.1.0.exe
 
 ### Linux
 
@@ -31,7 +31,7 @@ Ce répertoire contient les exécutables desktop Academia Helm.
 
 ## Installation Windows
 
-1. Téléchargez `academia-helm_1.1.0_x64-setup.exe`
+1. Téléchargez `Academia Helm Setup 1.1.0.exe`
 2. Double-cliquez sur le fichier pour lancer l'installation
 3. Suivez l'assistant d'installation (NSIS)
 4. L'application sera installée dans le menu Démarrer → Academia Helm

@@ -37,7 +37,8 @@ export CFLAGS_x86_64_pc_windows_msvc="--target=x86_64-pc-windows-msvc -Wno-unuse
 
 # ── Build ─────────────────────────────────────────────────────────────────
 
-cd /home/z/my-project/apps/desktop/src-tauri
+REPO="/home/z/my-project/Academia-Helm"
+cd "$REPO/apps/desktop/src-tauri"
 
 if [ "$1" = "--check" ]; then
     echo "==> Checking Rust compilation for Windows..."
@@ -56,7 +57,7 @@ echo ""
 echo "==> Creating NSIS installer..."
 # Use tauri CLI to generate the NSIS script, then run makensis directly
 # (tauri's bundler has issues finding makensis on Linux)
-cd /home/z/my-project/apps/desktop
+cd "$REPO/apps/desktop"
 tauri build --target x86_64-pc-windows-msvc --bundles nsis 2>&1 | tail -5 || true
 
 # If tauri's bundler failed, run makensis manually
@@ -66,20 +67,53 @@ if [ -f "$NSI_SCRIPT" ]; then
     cd "src-tauri/target/x86_64-pc-windows-msvc/release/nsis/x64/"
     makensis installer.nsi
     cd -
-
-    INSTALLER="src-tauri/target/x86_64-pc-windows-msvc/release/nsis/x64/nsis-output.exe"
-    if [ -f "$INSTALLER" ]; then
-        VERSION=$(grep '"version"' src-tauri/tauri.conf.json | sed 's/.*: *"\([^"]*\)".*/\1/')
-        cp "$INSTALLER" "/home/z/my-project/download/Academia-Helm-v${VERSION}-windows-setup.exe"
-        echo "✓ Installer: /home/z/my-project/download/Academia-Helm-v${VERSION}-windows-setup.exe"
-    fi
 fi
 
-# Also copy the portable .exe
-cp "$EXE_PATH" "/home/z/my-project/download/academia-helm-desktop-v$(grep '"version"' src-tauri/tauri.conf.json | sed 's/.*: *"\([^"]*\)".*/\1/').exe"
-echo "✓ Portable: /home/z/my-project/download/academia-helm-desktop-v*.exe"
+# ── Artefact final : « Academia Helm Setup <version>.exe » ────────────────
+# ⭐ 2026-12-16 — nom « grand éditeur » + publication directe sur le canal
+#    du site (public/desktop/nsis/x86_64/files/) + empreinte SHA-256.
+VERSION=$(grep '"version"' "$REPO/apps/desktop/src-tauri/tauri.conf.json" | sed 's/.*: *"\([^"]*\)".*/\1/')
+SETUP_NAME="Academia Helm Setup ${VERSION}.exe"
+
+for CAND in \
+    "src-tauri/target/x86_64-pc-windows-msvc/release/nsis/x64/nsis-output.exe" \
+    "src-tauri/target/x86_64-pc-windows-msvc/release/nsis/x64/academia-helm-desktop_${VERSION}_x64-setup.exe" \
+    "src-tauri/target/x86_64-pc-windows-msvc/release/nsis/x64/academia-helm_${VERSION}_x64-setup.exe"; do
+    if [ -f "$CAND" ]; then
+        RAW_INSTALLER="$CAND"
+        break
+    fi
+done
+
+if [ -n "$RAW_INSTALLER" ]; then
+    # Signature Authenticode OPTIONNELLE (supprime « Éditeur inconnu » et
+    # accélère la réputation SmartScreen) : HELM_PFX=<cert.pfx>
+    # HELM_PFX_PASSWORD=… ./scripts/build-tauri-windows.sh
+    if [ -n "$HELM_PFX" ] && [ -f "$HELM_PFX" ] && command -v osslsigncode >/dev/null 2>&1; then
+        echo "==> Signature Authenticode (osslsigncode)…"
+        osslsigncode sign \
+            --pkcs12 "$HELM_PFX" --pass "$HELM_PFX_PASSWORD" \
+            -t "http://timestamp.digicert.com" \
+            --in "$RAW_INSTALLER" --out "$RAW_INSTALLER.signed"
+        mv "$RAW_INSTALLER.signed" "$RAW_INSTALLER"
+        echo "✓ Installateur signé Authenticode"
+    else
+        echo "▸ Sans signature (HELM_PFX absent / osslsigncode absent) — SmartScreen affichera l'avertissement standard."
+    fi
+
+    PUBLISH_DIR="$REPO/apps/web-app/public/desktop/nsis/x86_64/files"
+    mkdir -p "$PUBLISH_DIR" /home/z/my-project/download
+    cp "$RAW_INSTALLER" "$PUBLISH_DIR/$SETUP_NAME"
+    cp "$RAW_INSTALLER" "/home/z/my-project/download/$SETUP_NAME"
+    echo "✓ Installer: $PUBLISH_DIR/$SETUP_NAME"
+    sha256sum "$PUBLISH_DIR/$SETUP_NAME"
+    # Purge des anciens setups du canal (garde les 3 plus récents)
+    ls -t "$PUBLISH_DIR"/*.exe 2>/dev/null | tail -n +4 | while read -r old; do rm -f "$old"; echo "purgé : $old"; done
+    echo "→ Mettre à jour public/desktop/nsis/x86_64/latest.json (url + version + signature) puis commit/push."
+else
+    echo "✗ Installateur NSIS introuvable — vérifier tauri build"
+fi
 
 echo ""
 echo "=== Build Complete ==="
-echo "Files in /home/z/my-project/download/:"
-ls -lh /home/z/my-project/download/academia-helm* /home/z/my-project/download/Academia-Helm* 2>/dev/null
+ls -lh "/home/z/my-project/download/$SETUP_NAME" 2>/dev/null

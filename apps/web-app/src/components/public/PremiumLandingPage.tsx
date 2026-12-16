@@ -108,7 +108,7 @@ const staggerContainer = {
 // ═══════════════════════════════════════════════════════════════════════════
 
 const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.yehiortech.academiahelm';
-const WINDOWS_EXE_URL = 'https://releases.academiahelm.com/desktop/nsis/x86_64/files/academia-helm_1.1.0_x64-setup.exe';
+const WINDOWS_EXE_URL = 'https://releases.academiahelm.com/desktop/nsis/x86_64/files/Academia Helm Setup 1.1.0.exe';
 const APK_URL = 'https://releases.academiahelm.com/mobile/files/academia-helm-1.0.0.apk';
 
 // ⭐ 2026-12-14 — URL du setup Windows résolue depuis le canal FLUTTER

@@ -1,7 +1,7 @@
 name: academia_helm
 description: "Academia Helm — Application mobile native Flutter (réplique du portail web, multi-tenant)."
 publish_to: "none"
-version: 1.0.95+103
+version: 1.0.96+104
 
 environment:
   # pdf 3.13.x exige Dart ≥ 3.12 (chaîne image 4.13 / archive 4.7).
@@ -151,6 +151,6 @@ msix_config:
   display_name: Academia Helm
   publisher_display_name: Yehior Tech
   identity_name: com.yehiortech.academiahelm
-  msix_version: 1.0.57.0
+  msix_version: 1.0.96.0
   logo_path: assets/brand/logo_academia_helm.png
   capabilities: internetClient

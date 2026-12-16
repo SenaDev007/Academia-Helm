@@ -125,6 +125,31 @@ if (-not (Test-Path (Join-Path $release 'academia_helm.exe'))) {
     throw "Build introuvable : lancez d'abord flutter build windows --release (ou retirez -NoBuild)."
 }
 
+# ── 3b. Signature Authenticode des binaires applicatifs (AVANT empaquetage)
+#    L'installateur EST signé par Inno Setup (SignTools, section 4) ; mais les
+#    binaires EXTRAITES (academia_helm.exe) doivent aussi être signés, sinon
+#    SmartScreen/UAC retrouvent un binaire nu au premier lancement de l'app.
+#    Condition identique à la section 4 : -Sign + HELM_PFX + HELM_PFX_PASSWORD.
+if ($Sign -and $env:HELM_PFX -and $env:HELM_PFX_PASSWORD) {
+    $signtool = Get-Command signtool.exe -ErrorAction SilentlyContinue
+    if ($signtool) {
+        foreach ($bin in @((Join-Path $release 'academia_helm.exe'))) {
+            if (Test-Path $bin) {
+                & $signtool.Source sign /fd SHA256 /td SHA256 `
+                    /tr http://timestamp.digicert.com `
+                    /f $env:HELM_PFX /p $env:HELM_PFX_PASSWORD $bin
+                if ($LASTEXITCODE -eq 0) {
+                    Write-Host "▸ Signé Authenticode : $(Split-Path -Leaf $bin)"
+                } else {
+                    Write-Warning "Signature de $(Split-Path -Leaf $bin) échouée (exit $LASTEXITCODE)"
+                }
+            }
+        }
+    } else {
+        Write-Warning 'signtool.exe introuvable dans le PATH — binaire applicatif non signé (l''installateur reste signé par Inno).'
+    }
+}
+
 # ── 4. Compilation de l'installateur (Inno Setup 6.3+) ─────────────────────
 $isccCandidates = @(
     'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
@@ -170,33 +195,17 @@ Write-Host "▸ ISCC : $iscc"
 if ($LASTEXITCODE -ne 0) { throw 'Compilation Inno Setup échouée.' }
 
 # ── 5. Artefacts : empreinte + manifests ───────────────────────────────────
-$exe = Join-Path $root "windows\installer\academia-helm_${version}_x64-setup.exe"
+# ⭐ 2026-12-16 — Nom « grand éditeur » : « Academia Helm Setup <version>.exe »
+$setupName = "Academia Helm Setup ${version}.exe"
+$exe = Join-Path $root "windows\installer\$setupName"
 if (-not (Test-Path $exe)) { throw "Installateur introuvable : $exe" }
 $sizeBytes = (Get-Item $exe).Length
 $sizeMo = [math]::Round($sizeBytes / 1MB, 1)
 $sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
 $pubDate = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-$url = "https://releases.academiahelm.com/desktop/nsis/x86_64/files/academia-helm_${version}_x64-setup.exe"
-
-# 5a. Manifest Tauri updater (canal NSIS x86_64 — même convention que le site)
-$notes = ("Academia Helm Desktop $version — mise à jour automatique du canal " +
-          "NSIS Windows x86_64. Espace de travail desktop (barre latérale " +
-          "rétractable, raccourcis Ctrl+1..9), mode hors ligne et exports " +
-          "PDF/Excel inclus. Installeur officiel YEHI OR Tech.")
-$latest = [ordered]@{
-    version  = $version
-    notes    = $notes
-    pub_date = $pubDate
-    platforms = [ordered]@{
-        'windows-x86_64' = [ordered]@{
-            signature = ''      # renseignée par publish-desktop-release.mjs si
-                                # la signature detached (.sig) est publiée
-            url       = $url
-        }
-    }
-}
-$latest | ConvertTo-Json -Depth 5 |
-    Set-Content (Join-Path $root 'windows\installer\latest.json') -Encoding UTF8
+# ⭐ Le setup Flutter vit sur le canal FLUTTER (desktop/flutter/x86_64) —
+#    JAMAIS sur le canal NSIS de la coquille Tauri (confusion d'updater).
+$url = "https://releases.academiahelm.com/desktop/flutter/x86_64/files/$setupName"
 
 # 5b. Métadonnées pour la page de téléchargement / le support
 $meta = [ordered]@{
@@ -218,7 +227,7 @@ $meta | ConvertTo-Json |
 #     fait son check in-app sur CE fichier — lib/core/updates/
 #     windows_update_service.dart). Format dédié (distinct du manifeste
 #     Tauri) : version, build, url, sha256, sizeBytes, pubDate, notes.
-$flutterUrl = "https://releases.academiahelm.com/desktop/flutter/x86_64/files/academia-helm_${version}_x64-setup.exe"
+$flutterUrl = $url
 $flutterNotes = ("Academia Helm $version — mise à jour de l'application " +
                  "Windows (Flutter). Nouveautés, correctifs et performances. " +
                  "Installation silencieuse depuis l'application.")
@@ -239,9 +248,7 @@ Write-Host '══════════════════════�
 Write-Host ("  Installateur : " + $exe)
 Write-Host ("  Taille       : $sizeMo Mo · SHA-256 : " + $sha256.Substring(0, 16) + '…')
 Write-Host ("  Signature    : " + $(if ($signActive) { 'Authenticode ✓' } else { 'non signé (SmartScreen : Avertissement au premier lancement)' }))
-Write-Host '  Diffusion    : déposer le .exe dans'
-Write-Host '    public/desktop/nsis/x86_64/files/ (site) ou sur'
-Write-Host '    releases.academiahelm.com/desktop/nsis/x86_64/files/'
-Write-Host '    puis publier latest.json au même niveau (x86_64/).'
-Write-Host '  Canal Flutter (maj in-app) : node scripts/publish_windows_installer.mjs'
+Write-Host '  Diffusion    : node scripts/publish_windows_installer.mjs --push'
+Write-Host '    → copie « Academia Helm Setup » vers public/desktop/flutter/x86_64/files/'
+Write-Host '    → publie latest.json (maj in-app) + latest-metadata.json (page site)'
 Write-Host '═══════════════════════════════════════════════════════════════════'

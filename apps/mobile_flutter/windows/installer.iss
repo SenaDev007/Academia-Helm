@@ -58,7 +58,11 @@ SetupIconFile=..\assets\brand\app_icon.ico
 UninstallDisplayName={#MyAppName}
 UninstallDisplayIcon={app}\{#MyAppExeName}
 OutputDir=installer
-OutputBaseFilename=academia-helm_{#MyAppVersion}_x64-setup
+; ⭐ 2026-12-16 — Nom de fichier « grand éditeur » avec espaces réels :
+;    « Academia Helm Setup <version>.exe » (exigence promoteur — plus de
+;    academia-helm_<version>_x64-setup.exe). Le nom est propagé dans
+;    latest.json / latest-metadata.json par windows\build_installer.ps1.
+OutputBaseFilename=Academia Helm Setup {#MyAppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 ; Application 64 bits (Flutter Windows x64)

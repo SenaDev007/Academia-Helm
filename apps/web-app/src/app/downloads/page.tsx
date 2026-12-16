@@ -97,8 +97,9 @@ const DEFAULT_RELEASE: Release = {
   ],
   assets: [
     {
-      name: "academia-helm_1.1.0_x64-setup.exe",
-      downloadUrl: "https://releases.academiahelm.com/desktop/nsis/x86_64/files/academia-helm_1.1.0_x64-setup.exe",
+      // ⭐ 2026-12-16 — artefact renommé « grand éditeur » (espaces réels).
+      name: "Academia Helm Setup 1.1.0.exe",
+      downloadUrl: "https://releases.academiahelm.com/desktop/nsis/x86_64/files/Academia Helm Setup 1.1.0.exe",
       size: "~9 MB",
       platform: "windows",
     },
@@ -249,7 +250,7 @@ function useLatestRelease(): { release: Release; loading: boolean } {
             const canalUrl = String(canal?.url || "");
             if (canal?.sha256 && canalUrl.startsWith("https://") && canalUrl.includes("desktop/flutter")) {
               const canalAsset: ReleaseAsset = {
-                name: canalUrl.split("/").pop() || "academia-helm-setup.exe",
+                name: decodeURIComponent(canalUrl.split("/").pop() || "Academia Helm Setup.exe"),
                 downloadUrl: canalUrl,
                 size: canal.sizeBytes
                   ? `${Math.max(1, Math.round(Number(canal.sizeBytes) / 1024 / 1024))} MB`
@@ -564,6 +565,10 @@ export default function DownloadsPage() {
             <FaqItem
               question="L'application desktop met-elle à jour automatiquement ?"
               answer="Oui. L'application vérifie les mises à jour au démarrage et affiche une notification si une nouvelle version est disponible. L'installation se fait en un clic."
+            />
+            <FaqItem
+              question="Windows affiche un avertissement SmartScreen ou « éditeur inconnu » — est-ce normal ?"
+              answer="Oui, c'est le comportement standard de Windows pour tout installateur récemment publié, signé ou non : la réputation de sécurité d'un fichier se construit avec le volume de téléchargements. Installez uniquement depuis cette page officielle — l'empreinte SHA-256 du fichier y est publiée — et cliquez sur « Informations complémentaires » puis « Exécuter quand même ». La signature Authenticode YEHI OR Tech est activée côté installateur : dès que la réputation du certificat sera établie, l'avertissement disparaîtra, comme pour les grandes plateformes."
             />
             <FaqItem
               question="Puis-je travailler sans connexion internet ?"
@@ -891,7 +896,21 @@ function DownloadLink({
     return (
       <div className="flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 sm:py-3 rounded-lg sm:rounded-xl border border-slate-200">
         <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
-          {fileFormat && <FileFormatIcon format={fileFormat} size={32} className="hidden sm:flex" />}
+          {fileFormat &&
+            (fileFormat === "exe" || fileFormat === "msi" ? (
+              // ⭐ 2026-12-16 — icône officielle Academia Helm : la ligne de
+              //    téléchargement Windows affiche le bouclier de l'application
+              //    (fin de l'icône générique « .exe »).
+              <Image
+                src="/images/brand/app-icon.png"
+                alt="Icône officielle Academia Helm"
+                width={32}
+                height={32}
+                className="hidden sm:block rounded-[7px] flex-shrink-0"
+              />
+            ) : (
+              <FileFormatIcon format={fileFormat} size={32} className="hidden sm:flex" />
+            ))}
           <div className="flex-1 min-w-0">
             <p className="text-xs sm:text-sm font-semibold text-slate-400 truncate">{friendlyName}</p>
             <p className="text-[10px] sm:text-xs text-slate-400">Vérification...</p>
@@ -906,7 +925,21 @@ function DownloadLink({
     return (
       <div className="flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 sm:py-3 rounded-lg sm:rounded-xl border border-slate-200 opacity-70">
         <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
-          {fileFormat && <FileFormatIcon format={fileFormat} size={32} className="hidden sm:flex" />}
+          {fileFormat &&
+            (fileFormat === "exe" || fileFormat === "msi" ? (
+              // ⭐ 2026-12-16 — icône officielle Academia Helm : la ligne de
+              //    téléchargement Windows affiche le bouclier de l'application
+              //    (fin de l'icône générique « .exe »).
+              <Image
+                src="/images/brand/app-icon.png"
+                alt="Icône officielle Academia Helm"
+                width={32}
+                height={32}
+                className="hidden sm:block rounded-[7px] flex-shrink-0"
+              />
+            ) : (
+              <FileFormatIcon format={fileFormat} size={32} className="hidden sm:flex" />
+            ))}
           <div className="flex-1 min-w-0">
             <p className="text-xs sm:text-sm font-semibold text-slate-500 truncate">{friendlyName}</p>
             <p className="text-[10px] sm:text-xs text-amber-600 font-semibold">Bientôt disponible</p>
@@ -932,7 +965,18 @@ function DownloadLink({
       className="flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 sm:py-3 rounded-lg sm:rounded-xl border border-slate-200 hover:border-[#0b2f73]/30 hover:bg-[#0b2f73]/5 transition-all duration-200 group w-full text-left"
     >
       <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
-        {fileFormat && <FileFormatIcon format={fileFormat} size={32} className="hidden sm:flex" />}
+        {fileFormat &&
+          (fileFormat === "exe" || fileFormat === "msi" ? (
+            <Image
+              src="/images/brand/app-icon.png"
+              alt="Icône officielle Academia Helm"
+              width={32}
+              height={32}
+              className="hidden sm:block rounded-[7px] flex-shrink-0"
+            />
+          ) : (
+            <FileFormatIcon format={fileFormat} size={32} className="hidden sm:flex" />
+          ))}
         <div className="flex-1 min-w-0">
           <p className="text-xs sm:text-sm font-semibold text-[#0b2f73] truncate">{friendlyName}</p>
           <p className="text-[10px] sm:text-xs text-slate-500">{asset.size}</p>

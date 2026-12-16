@@ -256,6 +256,15 @@ const nextConfig = {
           { key: 'Pragma', value: 'no-cache' },
         ],
       },
+      // ⭐ 2026-12-16 — Métadonnées de la page de téléchargement legacy
+      // (/desktop/download.html) : toujours re-validées (version/SHA-256 courants).
+      {
+        source: '/desktop/latest-metadata.json',
+        headers: [
+          { key: 'Cache-Control', value: 'no-store, no-cache, must-revalidate, proxy-revalidate' },
+          { key: 'Pragma', value: 'no-cache' },
+        ],
+      },
       // ✅ Task 121 — Artefacts d'update (installeurs signés + .sig) : nom de fichier
       // immuable (version dans le nom) → cache 1 an.
       {

@@ -35,6 +35,11 @@ class ExamEvaluation {
   /// Langue de la matière (filtrage piste linguistique — miroir web
   /// matchesLevelLanguage : null/FR toujours inclus côté piste FR).
   final String? subjectLanguage;
+  /// ⭐ 2026-12-16 (PARITÉ WEB — registre/page.tsx:539-546) : coefficient de la
+  ///    MATIÈRE embarqué dans l'évaluation (`subject.coefficient`) — source
+  ///    UNIQUE du registre secondaire + de l'éditeur de coefficient (le web
+  ///    lit TOUJOURS `ev.subject.coefficient`, jamais la table class_subjects).
+  final num? subjectCoefficient;
 
   const ExamEvaluation({
     required this.id,
@@ -56,6 +61,7 @@ class ExamEvaluation {
     this.startDate,
     this.endDate,
     this.subjectLanguage,
+    this.subjectCoefficient,
   });
 
   factory ExamEvaluation.fromJson(Map<String, dynamic> json) {
@@ -90,6 +96,8 @@ class ExamEvaluation {
       startDate: _s(json['startDate']),
       endDate: _s(json['endDate']),
       subjectLanguage: _s(subject['language']),
+      subjectCoefficient:
+          subject['coefficient'] is num ? subject['coefficient'] as num : null,
     );
   }
 
@@ -859,6 +867,23 @@ class ExamsRepository {
   Future<bool> cancelEvaluation(String id, String reason) => _action(
       () => _dio.post<dynamic>('/institutional-exams/evaluations/$id/cancel',
           data: <String, dynamic>{'reason': reason}));
+
+  // ── ⭐ 2026-12-16 (PARITÉ WEB — registre/page.tsx:785-802) — Coefficient
+  //    d'une matière éditable depuis le registre secondaire (4e → Terminale) :
+  //    PUT /subjects/:id { coefficient } — même route, mêmes bornes 1..10
+  //    (clamp web Number(coefficient)||1, min 1 max 10). Retourne le message
+  //    d'erreur exact du serveur (null = succès) — jamais un échec avalé.
+  Future<String?> updateSubjectCoefficient(String subjectId, num coefficient) async {
+    try {
+      await _dio.put<dynamic>(
+        '/subjects/$subjectId',
+        data: <String, dynamic>{'coefficient': coefficient},
+      ).timeout(const Duration(seconds: 15));
+      return null;
+    } catch (e) {
+      return '$e';
+    }
+  }
 
   // ── ⭐ 2026-12-12 — RATTRAPAGE absence/maladie (onglet après Déverrouillage) ──
   // Le rattrapage est une action OFFICIELLE nécessitant le serveur (à la

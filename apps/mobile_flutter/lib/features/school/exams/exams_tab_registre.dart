@@ -9,6 +9,7 @@ import '../../../core/api/api_client.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
+import 'exams_school_identity_header.dart';
 import 'exams_scope.dart';
 import 'exams_shared.dart';
 
@@ -16,6 +17,21 @@ import 'exams_shared.dart';
 // Module Examens — Onglet « Registre des notes » (LECTURE SEULE).
 // ⭐ 2026-12-13 (EXAMS-B) — PARITÉ TOTALE avec le registre web
 //    (apps/web-app/src/app/app/exams/registre/page.tsx + RegistreTable.tsx) :
+//      · SÉLECTION DE CLASSE (auto-première) — inchangée ;
+// ⭐ 2026-12-16 (AUDIT FINAL V) — fin des DERNIERS écarts vs web :
+//      · « Vue par matière / Vue par élève » (registre/page.tsx:818-842) :
+//        la vue par élève liste les MATIÈRES pour l'élève sélectionné, avec
+//        pied de tableau (Total coefficients · Total notes coefficient ·
+//        Moyenne générale), récap (Rang général · Moyenne générale · Moyenne
+//        de la classe · Plus forte/faible) et rang général ex æquo ;
+//      · Éditeur de COEFFICIENT (4e → Terminale, vue par matière) :
+//        input 1..10 pas 0,5 + « Enregistrer » → PUT /subjects/:id (le web
+//        lit TOUJOURS subject.coefficient — source alignée sur le web avec
+//        repli class_subjects) ;
+//      · SECTION IDENTITÉ ÉCOLE (SchoolIdentityHeader web, 2026-11-23) :
+//        logo, nom, sigle, devise, localisation, téléphones, WhatsApp, email,
+//        site web — résolu PAR NIVEAU (secondaire → profil « Identité école
+//        secondaire » fusionné champ à champ) dans les 3 flux du registre.
 //      · SÉLECTION DE CLASSE (auto-première) — inchangée ;
 //      · SECONDAIRE — vue dédiée (miroir RegistreSecondaireView) : onglets
 //        TRIMESTRE + sélecteur MATIÈRE, et le modèle de tableau à 2 lignes
@@ -76,6 +92,19 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
   bool _sheetLoading = false;
   String? _sheetError;
 
+  // ⭐ 2026-12-16 (PARITÉ WEB — registre/page.tsx:599-600) — Deux types de
+  //    visualisation : « matiere » (lignes = élèves, une matière) et « eleve »
+  //    (lignes = matières, un élève, moyenne générale + rang général).
+  String _secView = 'matiere';
+  String? _secStudentId;
+  // ⭐ Éditeur de coefficient (4e → Terminale, vue par matière — miroir web
+  //    registre/page.tsx:779-802) : input 1..10 pas 0,5 + « Enregistrer » →
+  //    PUT /subjects/:id. Le _coefSubjectId resynchronise le contrôleur quand
+  //    la matière sélectionnée change.
+  final TextEditingController _coefCtrl = TextEditingController();
+  String _coefSubjectId = '';
+  bool _coefSaving = false;
+
   // ── Détail MATERNELLE / PRIMAIRE / EN (lecture seule) ──
   String? _openGroupKey;
   List<ExamEvaluation> _openEvals = const <ExamEvaluation>[];
@@ -108,6 +137,7 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
     _bodyCtrl.dispose();
     _vCtrl.dispose();
     _pageCtrl.dispose();
+    _coefCtrl.dispose();
     super.dispose();
   }
 
@@ -627,72 +657,915 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
             ),
             const SizedBox(height: 10),
 
-            // ── Sélecteur matière ──
-            FilterRow(
-              label: 'Matière',
-              options: subjects,
-              selectedId: _regSubjectId,
-              idOf: (dynamic s) => (s as ExamEvaluation).subjectId ?? '',
-              labelOf: (dynamic s) => (s as ExamEvaluation).subjectName ?? 'Matière',
-              onSelect: _selectSubject,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '${_selectedClassName} · '
-              '${selectedSubject?.periodName ?? 'Trimestre'} · '
-              '${_isJunior ? '1er cycle (sans coefficient)' : 'Coefficient appliqué'}',
-              style: const TextStyle(fontSize: 10.5, color: HelmPalette.graphite500),
-            ),
-            const SizedBox(height: 10),
+            // ── ⭐ 2026-12-16 (PARITÉ WEB) — SECTION IDENTITÉ ÉCOLE : « juste
+            //    avant la section du tableau, toutes les informations de
+            //    l'école » (exigence promoteur — registre/page.tsx:953-960,
+            //    SchoolIdentityHeader.tsx) : logo, nom, sigle, devise,
+            //    localisation, téléphones, WhatsApp, email, site web —
+            //    identité du SECONDAIRE quand Paramètres → Identité en définit
+            //    une. ──
+            ExamSchoolIdentityHeader(
+                levelCode: _scope?.levelCode ?? '', isEN: _isEN),
 
-            // ── Tableau du registre (lecture seule) ──
-            if (_sheetError != null)
-              ErrorPanel(message: _sheetError!, onRetry: _loadSecondaryGrades)
-            else if (_sheetLoading)
-              const ShimmerBox(width: double.infinity, height: 220, radius: 12)
-            else if (selectedSubject == null)
-              const EmptyState(
-                message: 'Aucune matière avec des notes validées pour ce trimestre.',
-                icon: Icons.menu_book_outlined,
-              )
-            else if ((typed[selectedSubject.subjectId]?.isEmpty ?? true)) ...<Widget>[
-              // ⭐ 2026-12-16 (PARITÉ WEB — registre/page.tsx:972-980) :
-              //    bandeau ambre au lieu de vider le sélecteur — le sujet reste
-              //    sélectionnable et consultable pour les autres trimestres.
-              Container(
-                margin: const EdgeInsets.only(bottom: 10),
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFFBEB),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFFDE68A)),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    const Icon(Icons.info_outline,
-                        size: 16, color: Color(0xFFB45309)),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Aucune note validée pour ${selectedSubject.subjectName ?? 'cette matière'} '
-                        'au ${selectedSubject.periodName ?? 'trimestre sélectionné'}. Le registre se remplit '
-                        'dès qu\'une Interrogation (1 ou 2) ou un Devoir surveillé (1 ou 2) '
-                        'est validé pour cette matière.',
-                        style: const TextStyle(
-                            fontSize: 11.5, height: 1.5, color: Color(0xFF92400E)),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ]
+            // ── ⭐ 2026-12-16 (PARITÉ WEB — registre/page.tsx:818-842) —
+            //    Deux types de visualisation : « Vue par matière » (lignes =
+            //    élèves) et « Vue par élève » (lignes = matières, moyenne
+            //    générale + rang général). ──
+            _secViewToggle(),
+            const SizedBox(height: 8),
+
+            if (_secView == 'matiere')
+              ..._secMatiereSection(typed, selectedSubject)
             else
-              _buildSecondaryTable(selectedSubject),
+              ..._secEleveSection(),
           ],
         ],
       ),
         ),
+    );
+  }
+
+  // ── Toggle « Vue par matière / Vue par élève » (miroir web 818-842) ──
+  Widget _secViewToggle() {
+    Widget chip(String mode, String label, IconData icon) {
+      final bool active = _secView == mode;
+      return Material(
+        color: active ? Colors.white : Colors.transparent,
+        borderRadius: BorderRadius.circular(7),
+        child: InkWell(
+          onTap: () => setState(() => _secView = mode),
+          borderRadius: BorderRadius.circular(7),
+          child: Container(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(
+                  color: active
+                      ? const Color(0xFFBFDBFE)
+                      : Colors.transparent),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(icon,
+                    size: 13,
+                    color: active
+                        ? const Color(0xFF1D4ED8)
+                        : const Color(0xFF64748B)),
+                const SizedBox(width: 5),
+                Text(label,
+                    style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: active
+                            ? const Color(0xFF1D4ED8)
+                            : const Color(0xFF64748B))),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF1F5F9), // slate-100
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Wrap(
+        spacing: 2,
+        children: <Widget>[
+          chip('matiere', 'Vue par matière', Icons.menu_book_outlined),
+          chip('eleve', 'Vue par élève', Icons.group_outlined),
+        ],
+      ),
+    );
+  }
+
+  // ── Carte « titre du document » (miroir web 957-971) ──
+  Widget _secDocumentTitle({
+    required bool isEleve,
+    required String name,
+    required String periodName,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFF1E293B), width: 2),
+      ),
+      child: Column(
+        children: <Widget>[
+          Text(
+            'REGISTRE DES NOTES — $name',
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w900,
+                color: Color(0xFF0F172A)),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Vue par ${isEleve ? 'élève' : 'matière'} · '
+            'Classe : $_selectedClassName · $periodName · '
+            '${_isJunior ? '1er cycle (sans coefficient)' : 'Coefficient appliqué'}',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+                fontSize: 10.5, color: HelmPalette.graphite500),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Éditeur de coefficient (4e → Terminale, vue par matière — miroir web
+  //    registre/page.tsx:902-920) : input 1..10 pas 0,5 + « Enregistrer » →
+  //    PUT /subjects/:id. ──
+  Widget _coefEditor(ExamEvaluation subject) {
+    final String subjId = subject.subjectId ?? '';
+    final num serverCoef =
+        subject.subjectCoefficient ?? _coefBySubject[subjId] ?? 1;
+    // Resynchronisation quand la matière sélectionnée change (pas de setState
+    // — simple synchronisation de contrôleur, miroir useEffect web).
+    if (_coefSubjectId != subjId) {
+      _coefSubjectId = subjId;
+      _coefCtrl.text = _fmtPlain(serverCoef);
+    }
+    final num? parsed =
+        num.tryParse(_coefCtrl.text.replaceAll(',', '.').trim());
+    final bool canSave = !_coefSaving &&
+        parsed != null &&
+        parsed >= 1 &&
+        parsed <= 10 &&
+        parsed != serverCoef;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              'Coefficient de ${subject.subjectName ?? 'la matière'} :',
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: HelmPalette.graphite700),
+            ),
+          ),
+          SizedBox(
+            width: 64,
+            child: TextField(
+              controller: _coefCtrl,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  fontSize: 12, fontWeight: FontWeight.w800),
+              decoration: const InputDecoration(
+                isDense: true,
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Material(
+            color: canSave
+                ? const Color(0xFFEFF6FF)
+                : const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(8),
+            child: InkWell(
+              onTap: canSave
+                  ? () => _saveCoefficient(subject, parsed!)
+                  : null,
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 12, vertical: 8),
+                child: Text(
+                  _coefSaving ? '…' : 'Enregistrer',
+                  style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: canSave
+                          ? const Color(0xFF1D4ED8)
+                          : const Color(0xFF94A3B8)),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Enregistrement du coefficient — miroir saveCoefficient web
+  /// (page.tsx:785-802) : PUT /subjects/:id puis rechargement des évaluations
+  /// (onRefresh) pour refléter subject.coefficient à jour + toasts succès /
+  /// erreur avec le message serveur exact.
+  Future<void> _saveCoefficient(ExamEvaluation subject, num value) async {
+    if (_repo == null) return;
+    final num clamped = value.clamp(1, 10).toDouble();
+    setState(() => _coefSaving = true);
+    final String? err = await _repo!
+        .updateSubjectCoefficient(subject.subjectId ?? '', clamped);
+    if (!mounted) return;
+    setState(() => _coefSaving = false);
+    if (err == null) {
+      _coefSubjectId = ''; // resync contrôleur depuis la donnée rechargée
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+            'Coefficient enregistré — ${subject.subjectName ?? 'Matière'} · '
+            'coefficient ${_fmtPlain(clamped)}'),
+        backgroundColor: HelmPalette.emeraldDeep,
+        behavior: SnackBarBehavior.floating,
+      ));
+      // Miroir onRefresh() web : les évaluations rechargées portent le
+      // subject.coefficient mis à jour (tables + vue par élève).
+      await _loadEvaluations();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: const Text('Erreur d\u2019enregistrement du coefficient'),
+        backgroundColor: HelmPalette.crimson500,
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
+  // ── SECTION VUE PAR MATIÈRE (lignes = élèves) ──
+  List<Widget> _secMatiereSection(
+      Map<String, Map<String, ExamEvaluation>> typed,
+      ExamEvaluation? selectedSubject) {
+    return <Widget>[
+      // ── Sélecteur matière ──
+      FilterRow(
+        label: 'Matière',
+        options: _regSubjects,
+        selectedId: _regSubjectId,
+        idOf: (dynamic s) => (s as ExamEvaluation).subjectId ?? '',
+        labelOf: (dynamic s) => (s as ExamEvaluation).subjectName ?? 'Matière',
+        onSelect: _selectSubject,
+      ),
+      const SizedBox(height: 6),
+      _secDocumentTitle(
+        isEleve: false,
+        name: selectedSubject?.subjectName ?? 'Matière',
+        periodName: selectedSubject?.periodName ?? 'Trimestre',
+      ),
+      const SizedBox(height: 10),
+
+      // ── Tableau du registre (lecture seule) ──
+      if (_sheetError != null)
+        ErrorPanel(message: _sheetError!, onRetry: _loadSecondaryGrades)
+      else if (_sheetLoading)
+        const ShimmerBox(width: double.infinity, height: 220, radius: 12)
+      else if (selectedSubject == null)
+        const EmptyState(
+          message: 'Aucune matière avec des notes validées pour ce trimestre.',
+          icon: Icons.menu_book_outlined,
+        )
+      else if ((typed[selectedSubject.subjectId]?.isEmpty ?? true))
+        // ⭐ 2026-12-16 (PARITÉ WEB — registre/page.tsx:972-980) :
+        //    bandeau ambre au lieu de vider le sélecteur — le sujet reste
+        //    sélectionnable et consultable pour les autres trimestres.
+        Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFFBEB),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFFDE68A)),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Icon(Icons.info_outline,
+                  size: 16, color: Color(0xFFB45309)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Aucune note validée pour ${selectedSubject.subjectName ?? 'cette matière'} '
+                  'au ${selectedSubject.periodName ?? 'trimestre sélectionné'}. Le registre se remplit '
+                  'dès qu\'une Interrogation (1 ou 2) ou un Devoir surveillé (1 ou 2) '
+                  'est validé pour cette matière.',
+                  style: const TextStyle(
+                      fontSize: 11.5, height: 1.5, color: Color(0xFF92400E)),
+                ),
+              ),
+            ],
+          ),
+        )
+      else ...<Widget>[
+        // ⭐ 2026-12-16 (PARITÉ WEB — page.tsx:902) — éditeur de coefficient
+        //    pour 4e → Terminale UNIQUEMENT (le 1er cycle 6e/5e n'a pas de
+        //    coefficient).
+        if (!_isJunior) _coefEditor(selectedSubject),
+        _buildSecondaryTable(selectedSubject),
+      ],
+    ];
+  }
+
+  // ── SECTION VUE PAR ÉLÈVE (lignes = matières — miroir web 679-767) ──
+  List<Widget> _secEleveSection() {
+    final _SecEleveData? data = _eleveData();
+    String periodName = 'Trimestre';
+    for (final ExamEvaluation p in _regPeriods) {
+      if (p.periodId == _regPeriodId) {
+        periodName = p.periodName ?? 'Trimestre';
+        break;
+      }
+    }
+    return <Widget>[
+      // ── Sélecteur élève (miroir web select « — Élève — » 867-873) ──
+      if (data != null) ...<Widget>[
+        FilterRow(
+          label: 'Élève',
+          options: data.students,
+          selectedId: _secStudentId,
+          idOf: (dynamic s) => (s as _SecRow).id,
+          labelOf: (dynamic s) => (s as _SecRow).name,
+          onSelect: (String id) => setState(() => _secStudentId = id),
+        ),
+        const SizedBox(height: 6),
+      ],
+      _secDocumentTitle(
+        isEleve: true,
+        name: data?.selected?.name ?? 'Élève',
+        periodName: periodName,
+      ),
+      const SizedBox(height: 10),
+
+      if (_sheetError != null)
+        ErrorPanel(message: _sheetError!, onRetry: _loadSecondaryGrades)
+      else if (_sheetLoading)
+        const ShimmerBox(width: double.infinity, height: 220, radius: 12)
+      else if (data == null)
+        // Miroir web 981-990 : bandeau ambre du trimestre vide (vue par élève).
+        Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFFBEB),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFFDE68A)),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Icon(Icons.info_outline,
+                  size: 16, color: Color(0xFFB45309)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Aucune note validée au $periodName. Le registre par élève '
+                  'se remplit dès qu\u2019une Interrogation (1 ou 2) ou un Devoir '
+                  'surveillé (1 ou 2) est validé pour une matière de la classe.',
+                  style: const TextStyle(
+                      fontSize: 11.5, height: 1.5, color: Color(0xFF92400E)),
+                ),
+              ),
+            ],
+          ),
+        )
+      else
+        _buildSecondaryStudentTable(data),
+    ];
+  }
+
+  // ── Données pré-calculées de la VUE PAR ÉLÈVE (miroir web 679-776) ──
+  _SecEleveData? _eleveData() {
+    final String pid = _regPeriodId ?? '';
+    final Map<String, Map<String, ExamEvaluation>> typed =
+        _typedEvalsFor(pid);
+    // Matières du trimestre ayant AU MOINS une évaluation typée (miroir
+    // subjectsWithNotes web 656-661).
+    final List<ExamEvaluation> subjectsWithNotes = _regSubjects
+        .where((ExamEvaluation s) =>
+            (typed[s.subjectId ?? '']?.isNotEmpty ?? false))
+        .toList();
+    if (subjectsWithNotes.isEmpty) return null;
+    final bool junior = _isJunior;
+    final Map<String, ({List<_SecRow> perStudent, Map<String, int> rankMap})>
+        models = <String,
+            ({List<_SecRow> perStudent, Map<String, int> rankMap})>{};
+    for (final ExamEvaluation s in subjectsWithNotes) {
+      models[s.subjectId ?? ''] = _subjectModel(typed[s.subjectId ?? '']!);
+    }
+    // Élèves du trimestre = union des matières (miroir periodStudents web
+    // 680-690), triés par nom.
+    final Map<String, _SecRow> byId = <String, _SecRow>{};
+    models.forEach((String _, ({List<_SecRow> perStudent, Map<String, int> rankMap}) m) {
+      for (final _SecRow p in m.perStudent) {
+        byId.putIfAbsent(p.id, () => p);
+      }
+    });
+    final List<_SecRow> students = byId.values.toList()
+      ..sort((_SecRow a, _SecRow b) =>
+          a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    if (students.isEmpty) return null;
+    // Auto-sélection de l'élève (miroir useEffect web 693-697).
+    if (_secStudentId == null ||
+        !students.any((_SecRow s) => s.id == _secStudentId)) {
+      _secStudentId = students.first.id;
+    }
+    final String sid = _secStudentId!;
+    _SecRow? selected;
+    for (final _SecRow s in students) {
+      if (s.id == sid) {
+        selected = s;
+        break;
+      }
+    }
+    // Une ligne par matière pour l'élève sélectionné (miroir studentRows web
+    // 733-750) + totaux du pied de tableau (studentTotals web 753-767).
+    num sumCoef = 0, sumNoteCoef = 0, sumMoy = 0;
+    int countMoy = 0;
+    final List<_SecEleveRow> rows = <_SecEleveRow>[];
+    for (final ExamEvaluation s in subjectsWithNotes) {
+      final ({List<_SecRow> perStudent, Map<String, int> rankMap}) m =
+          models[s.subjectId ?? '']!;
+      final num coef =
+          s.subjectCoefficient ?? _coefBySubject[s.subjectId ?? ''] ?? 1;
+      _SecRow? p;
+      for (final _SecRow x in m.perStudent) {
+        if (x.id == sid) {
+          p = x;
+          break;
+        }
+      }
+      final num? moyenne = p?.moyenne;
+      final num? noteCoef =
+          (!junior && moyenne != null) ? moyenne * coef : null;
+      final int rang = p != null ? (m.rankMap[p.id] ?? 0) : 0;
+      rows.add(_SecEleveRow(
+          subject: s,
+          row: p,
+          moyInter: p?.moyInter,
+          moyenne: moyenne,
+          noteCoef: noteCoef,
+          rang: rang,
+          coef: coef));
+      if (moyenne != null) {
+        if (junior) {
+          sumMoy += moyenne;
+          countMoy++;
+        } else {
+          sumCoef += coef;
+          sumNoteCoef += noteCoef ?? 0;
+        }
+      }
+    }
+    // Moyennes générales : 6e/5e = moyenne simple des matières ;
+    // 4e → T = Σ(note coefficient) / Σ(coefficients) (miroir generalAverages
+    // web 702-717) + rang général ex æquo (generalRankMap web 719-730).
+    final Map<String, num?> genAvg = <String, num?>{};
+    for (final _SecRow st in students) {
+      num sc = 0, snc = 0, sm = 0;
+      int cm = 0;
+      for (final ExamEvaluation s in subjectsWithNotes) {
+        final ({List<_SecRow> perStudent, Map<String, int> rankMap}) m =
+            models[s.subjectId ?? '']!;
+        _SecRow? p;
+        for (final _SecRow x in m.perStudent) {
+          if (x.id == st.id) {
+            p = x;
+            break;
+          }
+        }
+        final num? moy = p?.moyenne;
+        if (p == null || moy == null) continue;
+        final num coef =
+            s.subjectCoefficient ?? _coefBySubject[s.subjectId ?? ''] ?? 1;
+        if (junior) {
+          sm += moy;
+          cm++;
+        } else {
+          sc += coef;
+          snc += moy * coef;
+        }
+      }
+      genAvg[st.id] = junior
+          ? (cm > 0 ? sm / cm : null)
+          : (sc > 0 ? snc / sc : null);
+    }
+    final List<MapEntry<String, num>> ranked = genAvg.entries
+        .where((MapEntry<String, num?> e) => e.value != null)
+        .map((MapEntry<String, num?> e) => MapEntry(e.key, e.value!))
+        .toList()
+      ..sort((MapEntry<String, num> a, MapEntry<String, num> b) =>
+          b.value.compareTo(a.value));
+    final Map<String, int> generalRank = <String, int>{};
+    for (int i = 0; i < ranked.length; i++) {
+      if (i > 0 && ranked[i].value == ranked[i - 1].value) {
+        generalRank[ranked[i].key] = generalRank[ranked[i - 1].key]!;
+      } else {
+        generalRank[ranked[i].key] = i + 1;
+      }
+    }
+    // Stats de classe (miroir generalValues/classGeneralAverage web 769-776).
+    final List<num> genVals = ranked
+        .map((MapEntry<String, num> e) => e.value)
+        .toList();
+    final num? classAvg = genVals.isNotEmpty
+        ? genVals.fold<num>(0, (num a, num b) => a + b) / genVals.length
+        : null;
+    return _SecEleveData(
+      students: students,
+      rows: rows,
+      selected: selected,
+      totalCoef: junior ? null : sumCoef,
+      totalNoteCoef: junior ? null : sumNoteCoef,
+      moyenneGenerale: junior
+          ? (countMoy > 0 ? sumMoy / countMoy : null)
+          : (sumCoef > 0 ? sumNoteCoef / sumCoef : null),
+      rangGeneral: generalRank[sid] ?? 0,
+      classAverage: classAvg,
+      best: genVals.isNotEmpty
+          ? genVals.reduce((num a, num b) => a > b ? a : b)
+          : null,
+      worst: genVals.isNotEmpty
+          ? genVals.reduce((num a, num b) => a < b ? a : b)
+          : null,
+    );
+  }
+
+  // ── Légende du registre secondaire (miroir web 1355-1367 — le Rang et la
+  //    Moyenne générale dépendent de la vue : matière = moyenne obtenue dans
+  //    la matière ; élève = moyenne générale de l'élève). ──
+  String _secLegend(bool junior, bool isEleve) {
+    final StringBuffer b = StringBuffer(
+        'Légende — Registre des notes (Secondaire) · '
+        '${isEleve ? 'vue par élève' : 'vue par matière'} · '
+        'Moyenne d\u2019interrogation = (IE1 + IE2) / 2 · '
+        'Moyenne = (Moyenne d\u2019interrogation + DS1 + DS2) / 3 (absents exclus)');
+    if (!junior) {
+      b.write(' · Note coefficient = Moyenne × Coefficient · '
+          'Moyenne générale = Σ(notes coefficient) / Σ(coefficients)');
+    }
+    b.write(' · Rang = classement par moyenne '
+        '${isEleve ? 'générale de l\u2019élève' : 'obtenue dans la matière'} '
+        '(ex æquo gérés) · Appréciation : ≥16 Très Bien · 14-16 Bien · '
+        '12-14 Assez Bien · 10-12 Passable · 8-10 Insuffisant · <8 Faible.');
+    return b.toString();
+  }
+
+  // ── Carte récapitulative réutilisable (vue matière + vue élève) ──
+  Widget _secCard(String label, String value, Color color) => Expanded(
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: HelmPalette.borderLight),
+          ),
+          child: Column(
+            children: <Widget>[
+              Text(label,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 8.5,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.4,
+                      color: HelmPalette.graphite500)),
+              const SizedBox(height: 4),
+              Text(value,
+                  style: TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w900, color: color)),
+            ],
+          ),
+        ),
+      );
+
+  // ── TABLEAU VUE PAR ÉLÈVE — une ligne par matière (miroir web 1145-1295) :
+  //    mêmes colonnes que la vue par matière (« Nom et prénom » devient
+  //    « Matière »), + PIED de tableau (Total coefficients / Total notes
+  //    coefficient / Moyenne générale) uniquement en vue par élève. ──
+  Widget _buildSecondaryStudentTable(_SecEleveData data) {
+    final bool junior = _isJunior;
+    final double totalW = _kSNo + _kSName + _kSNote * 2 + _kSMoyInter +
+        _kSNote * 2 +
+        (junior ? _kSMoy : (_kSMoy + _kSCoef + _kSMoy)) +
+        _kSRank + _kSAppr + _kSSign;
+    // Largeur des 7 premières colonnes (N°, Matière, IE1, IE2, MoyInt, DS1,
+    // DS2) — libellés de pied de tableau fusionnés dessus (colSpan=7 web).
+    final double labelW = _kSNo + _kSName + _kSNote * 4 + _kSMoyInter;
+
+    // En-tête 2 lignes — identique à la vue par matière, « Nom et prénom » →
+    // « Matière » (miroir web 1007-1008).
+    final List<Widget> headRow1 = <Widget>[
+      _gcSpan(_kSNo, _headLabel('N°'), lastCol: false),
+      _gcSpan(_kSName, _headLabel('Matière'), lastCol: false,
+          align: Alignment.centerLeft),
+      _gcSpan(_kSNote * 2, _headLabel('Interrogation'), lastCol: false,
+          bottom: true, bg: const Color(0xFFEFF6FF)),
+      _gcSpan(_kSMoyInter, _headLabel('Moyenne d\u2019interrogation', fontSize: 7.5),
+          lastCol: false, bg: const Color(0xFFEFF6FF)),
+      _gcSpan(_kSNote * 2, _headLabel('Devoir surveillé'), lastCol: false,
+          bottom: true, bg: const Color(0xFFEEF2FF)),
+      if (junior)
+        _gcSpan(_kSMoy, _headLabel('Moyenne obtenue', fontSize: 7.5), lastCol: false,
+            bg: const Color(0xFFDCFCE7))
+      else ...<Widget>[
+        _gcSpan(_kSMoy, _headLabel('Moyenne', fontSize: 8), lastCol: false,
+            bg: const Color(0xFFDCFCE7)),
+        _gcSpan(_kSCoef, _headLabel('Coefficient', fontSize: 7.5), lastCol: false,
+            bg: const Color(0xFFFFFBEB)),
+        _gcSpan(_kSMoy, _headLabel('Note coefficient', fontSize: 7.5), lastCol: false,
+            bg: const Color(0xFFDCFCE7)),
+      ],
+      _gcSpan(_kSRank, _headLabel('Rang'), lastCol: false,
+          bg: const Color(0xFFF5F3FF)),
+      _gcSpan(_kSAppr, _headLabel('Appréciation', fontSize: 7.5), lastCol: false),
+      _gcSpan(_kSSign, _headLabel('Signature du professeur', fontSize: 7.5),
+          lastCol: true),
+    ];
+    final List<Widget> headRow2 = <Widget>[
+      _gcSpan(_kSNo, const SizedBox(), lastCol: false, top: false),
+      _gcSpan(_kSName, const SizedBox(), lastCol: false, top: false),
+      _gc(_kSNote, _headLabel('IE1', fontSize: 8), lastCol: false, top: false,
+          bg: kHeadBg2),
+      _gc(_kSNote, _headLabel('IE2', fontSize: 8), lastCol: false, top: false,
+          bg: kHeadBg2),
+      _gcSpan(_kSMoyInter, const SizedBox(), lastCol: false, top: false,
+          bg: const Color(0xFFEFF6FF)),
+      _gc(_kSNote, _headLabel('DS1', fontSize: 8), lastCol: false, top: false,
+          bg: kHeadBg2),
+      _gc(_kSNote, _headLabel('DS2', fontSize: 8), lastCol: false, top: false,
+          bg: kHeadBg2),
+      if (junior)
+        _gcSpan(_kSMoy, const SizedBox(), lastCol: false, top: false,
+            bg: const Color(0xFFDCFCE7))
+      else ...<Widget>[
+        _gcSpan(_kSMoy, const SizedBox(), lastCol: false, top: false,
+            bg: const Color(0xFFDCFCE7)),
+        _gcSpan(_kSCoef, const SizedBox(), lastCol: false, top: false,
+            bg: const Color(0xFFFFFBEB)),
+        _gcSpan(_kSMoy, const SizedBox(), lastCol: false, top: false,
+            bg: const Color(0xFFDCFCE7)),
+      ],
+      _gcSpan(_kSRank, const SizedBox(), lastCol: false, top: false,
+          bg: const Color(0xFFF5F3FF)),
+      _gcSpan(_kSAppr, const SizedBox(), lastCol: false, top: false),
+      _gcSpan(_kSSign, const SizedBox(), lastCol: true, top: false),
+    ];
+
+    // Corps : une ligne par matière (miroir web studentRows.map 1146-1248).
+    final List<Widget> body = <Widget>[];
+    final List<_SecEleveRow> rows = data.rows;
+    // Le pied de tableau suit immédiatement quand il y a des lignes — la
+    // dernière ligne du corps ne trace PAS sa bordure basse (le haut du pied
+    // continue la grille — sinon double trait), et la DERNIÈRE ligne du pied
+    // ferme le tableau (bottom: true).
+    final bool hasFooter = rows.isNotEmpty;
+    for (int r = 0; r < rows.length; r++) {
+      final _SecEleveRow row = rows[r];
+      final bool lastRow = r == rows.length - 1;
+      final bool bottom = lastRow && !hasFooter;
+      final num? moyenne = row.moyenne;
+      final String appreciation = _appreciationSecondaire(moyenne);
+      final _SecRow? st = row.row;
+      // Teinte de ligne (miroir secondaryRowPresence web 1148-1155).
+      final Color? tint = st != null ? _secRowTint(st) : null;
+      final String? presence = st?.presence;
+      body.add(_grow(<Widget>[
+        _gc(_kSNo, Text('${r + 1}',
+            style: const TextStyle(
+                fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
+            lastCol: false, bottom: bottom, bg: tint ?? Colors.white),
+        _gc(_kSName,
+            Row(children: <Widget>[
+              Flexible(
+                child: Text(row.subject.subjectName ?? 'Matière',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: HelmPalette.graphite900)),
+              ),
+              if (presence == 'SICK' || presence == 'ABSENT') ...<Widget>[
+                const SizedBox(width: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: presence == 'SICK'
+                        ? const Color(0xFFEDE9FE)
+                        : const Color(0xFFFFE4E6),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(presence == 'SICK' ? 'MALADE' : 'ABSENT',
+                      style: TextStyle(
+                          fontSize: 7,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.4,
+                          color: presence == 'SICK'
+                              ? const Color(0xFF6D28D9)
+                              : const Color(0xFF9F1239))),
+                ),
+              ],
+            ]),
+            lastCol: false, bottom: bottom, align: Alignment.centerLeft,
+            bg: tint ?? Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3)),
+        _secNoteCellN(st?.notes['INT1'], _kSNote,
+            lastCol: false, bottom: bottom),
+        _secNoteCellN(st?.notes['INT2'], _kSNote,
+            lastCol: false, bottom: bottom),
+        _gc(_kSMoyInter, Text(row.moyInter != null ? _fmt2(row.moyInter!) : '—',
+            style: const TextStyle(
+                fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF1D4ED8))),
+            lastCol: false, bottom: bottom, bg: const Color(0xFFEFF6FF)),
+        _secNoteCellN(st?.notes['DS1'], _kSNote,
+            lastCol: false, bottom: bottom),
+        _secNoteCellN(st?.notes['DS2'], _kSNote,
+            lastCol: false, bottom: bottom),
+        if (junior)
+          _gc(_kSMoy, Text(moyenne != null ? _fmt2(moyenne) : '—',
+              style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                  color: moyenne != null && moyenne >= 10
+                      ? const Color(0xFF047857)
+                      : const Color(0xFFBE123C))),
+              lastCol: false, bottom: bottom, bg: const Color(0xFFDCFCE7))
+        else ...<Widget>[
+          _gc(_kSMoy, Text(moyenne != null ? _fmt2(moyenne) : '—',
+              style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                  color: moyenne != null && moyenne >= 10
+                      ? const Color(0xFF047857)
+                      : const Color(0xFFBE123C))),
+              lastCol: false, bottom: bottom, bg: const Color(0xFFDCFCE7)),
+          _gc(_kSCoef, Text(_fmtPlain(row.coef),
+              style: const TextStyle(
+                  fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFFB45309))),
+              lastCol: false, bottom: bottom, bg: const Color(0xFFFFFBEB)),
+          _gc(_kSMoy, Text(row.noteCoef != null ? _fmt2(row.noteCoef!) : '—',
+              style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                  color: row.noteCoef != null && row.noteCoef! >= 10
+                      ? const Color(0xFF047857)
+                      : const Color(0xFFBE123C))),
+              lastCol: false, bottom: bottom, bg: const Color(0xFFDCFCE7)),
+        ],
+        // Rang de l'élève DANS la matière (genre de l'élève sélectionné —
+        // miroir web 1234-1237).
+        _gc(_kSRank, Text(row.rang > 0 ? formatRang(row.rang, data.selected?.gender) : '—',
+            style: const TextStyle(
+                fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF334155))),
+            lastCol: false, bottom: bottom, bg: const Color(0xFFF5F3FF)),
+        _gc(_kSAppr, Text(appreciation,
+            style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                color: _appreciationColor(appreciation))),
+            lastCol: false, bottom: bottom),
+        _gc(_kSSign, const SizedBox(), lastCol: true, bottom: bottom),
+      ], height: 34));
+    }
+
+    // Pied de tableau (vue par élève UNIQUEMENT — miroir tfoot web 1266-1295) :
+    // Total des coefficients / Total des notes coefficient (4e → Terminale),
+    // puis Moyenne générale.
+    if (rows.isNotEmpty) {
+      if (!junior) {
+        body.add(_grow(<Widget>[
+          _gcSpan(labelW,
+              _headLabel('Total des coefficients'), lastCol: false,
+              align: Alignment.centerRight, bg: const Color(0xFFF1F5F9)),
+          _gcSpan(_kSMoy, const SizedBox(), lastCol: false,
+              bg: const Color(0xFFF1F5F9)),
+          _gcSpan(_kSCoef, Text(_fmtPlain(data.totalCoef ?? 0),
+              style: const TextStyle(
+                  fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFFB45309))),
+              lastCol: false, bg: const Color(0xFFF1F5F9)),
+          _gcSpan(_kSMoy + _kSRank + _kSAppr + _kSSign, const SizedBox(),
+              lastCol: true, bg: const Color(0xFFF1F5F9)),
+        ], height: 30));
+        body.add(_grow(<Widget>[
+          _gcSpan(labelW,
+              _headLabel('Total des notes coefficient'), lastCol: false,
+              align: Alignment.centerRight, bg: const Color(0xFFF1F5F9)),
+          _gcSpan(_kSMoy + _kSCoef, const SizedBox(), lastCol: false,
+              bg: const Color(0xFFF1F5F9)),
+          _gcSpan(_kSMoy, Text(data.totalNoteCoef != null ? _fmt2(data.totalNoteCoef!) : '—',
+              style: const TextStyle(
+                  fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF047857))),
+              lastCol: false, bg: const Color(0xFFF1F5F9)),
+          _gcSpan(_kSRank + _kSAppr + _kSSign, const SizedBox(),
+              lastCol: true, bg: const Color(0xFFF1F5F9)),
+        ], height: 30));
+      }
+      body.add(_grow(<Widget>[
+        _gcSpan(labelW,
+            _headLabel('Moyenne générale'), lastCol: false,
+            align: Alignment.centerRight, bg: const Color(0xFFE2E8F0),
+            bottom: true),
+        _gcSpan(_kSMoy, Text(
+            data.moyenneGenerale != null ? _fmt2(data.moyenneGenerale!) : '—',
+            style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w900,
+                color: data.moyenneGenerale != null && data.moyenneGenerale! >= 10
+                    ? const Color(0xFF047857)
+                    : const Color(0xFFBE123C))),
+            lastCol: false, bg: const Color(0xFFE2E8F0), bottom: true),
+        _gcSpan(junior
+                ? (_kSRank + _kSAppr + _kSSign)
+                : (_kSCoef + _kSRank + _kSAppr + _kSSign),
+            const SizedBox(), lastCol: true, bg: const Color(0xFFE2E8F0),
+            bottom: true),
+      ], height: 30));
+    }
+
+    // Récapitulatif vue par élève (miroir web 1321-1352) : Rang général /
+    // Moyenne générale / Moyenne de la classe / Plus forte / plus faible.
+    final Widget recap = Row(
+      children: <Widget>[
+        _secCard(
+            'Rang général',
+            data.rangGeneral > 0 ? formatRang(data.rangGeneral, data.selected?.gender) : '—',
+            const Color(0xFF6D28D9)),
+        const SizedBox(width: 6),
+        _secCard(
+            'Moyenne générale',
+            data.moyenneGenerale != null
+                ? '${_fmt2(data.moyenneGenerale!)}/20'
+                : '—',
+            data.moyenneGenerale != null && data.moyenneGenerale! >= 10
+                ? const Color(0xFF047857)
+                : const Color(0xFFBE123C)),
+        const SizedBox(width: 6),
+        _secCard('Moyenne de la classe',
+            data.classAverage != null ? '${_fmt2(data.classAverage!)}/20' : '—',
+            const Color(0xFF1D4ED8)),
+        const SizedBox(width: 6),
+        _secCard('Plus forte / plus faible',
+            data.best != null ? '${_fmt2(data.best!)} / ${_fmt2(data.worst!)}' : '—',
+            HelmPalette.graphite900),
+      ],
+    );
+
+    return Column(
+      children: <Widget>[
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFFEFF6FF),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFFBFDBFE)),
+          ),
+          child: const Row(
+            children: <Widget>[
+              Icon(Icons.lock, size: 13, color: Color(0xFF1D4ED8)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Registre des notes validées — lecture seule',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1E40AF)),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 420,
+          child: _sheetScroll(totalW, <Widget>[
+            _grow(headRow1, height: 28),
+            _grow(headRow2, height: 24),
+          ], body),
+        ),
+        const SizedBox(height: 10),
+        recap,
+        const SizedBox(height: 10),
+        Text(
+          _secLegend(junior, true),
+          style: const TextStyle(
+              fontSize: 10, color: HelmPalette.graphite500, height: 1.5),
+        ),
+      ],
     );
   }
 
@@ -913,7 +1786,13 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
         typed[subject.subjectId ?? ''] ?? const <String, ExamEvaluation>{};
     final ({List<_SecRow> perStudent, Map<String, int> rankMap}) model =
         _subjectModel(rec);
-    final num coef = _coefBySubject[subject.subjectId ?? ''] ?? 1;
+    // ⭐ 2026-12-16 (PARITÉ WEB — registre/page.tsx:540-546,779-783) : le
+    //    coefficient affiché = subject.coefficient de l'évaluation (le web lit
+    //    TOUJOURS la matière embarquée, jamais class_subjects) — repli
+    //    class_subjects puis 1 si absent du payload.
+    final num coef = subject.subjectCoefficient ??
+        _coefBySubject[subject.subjectId ?? ''] ??
+        1;
     final bool junior = _isJunior;
 
     final double totalW = _kSNo + _kSName + _kSNote * 2 + _kSMoyInter +
@@ -1123,13 +2002,9 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
         const SizedBox(height: 10),
         _secondaryRecap(model, junior),
         const SizedBox(height: 10),
-        const Text(
-          'Légende — Moyenne d\u2019interrogation = (IE1 + IE2) / 2 · Moyenne = '
-          '(Moyenne d\u2019interrogation + DS1 + DS2) / 3 (absents exclus) · '
-          'Note coefficient = Moyenne × Coefficient · Appréciation : ≥16 Très '
-          'Bien · 14-16 Bien · 12-14 Assez Bien · 10-12 Passable · 8-10 '
-          'Insuffisant · <8 Faible.',
-          style: TextStyle(fontSize: 10, color: HelmPalette.graphite500, height: 1.5),
+        Text(
+          _secLegend(junior, false),
+          style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500, height: 1.5),
         ),
       ],
     );
@@ -1139,7 +2014,14 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
   /// ABSENT/MALADE écrit dans la cellule (miroir web).
   Widget _secNoteCell(_SecRow st, String key, double w,
       {required bool lastCol, required bool bottom}) {
-    final ({num? score, bool absent, String? absenceType})? n = st.notes[key];
+    return _secNoteCellN(st.notes[key], w, lastCol: lastCol, bottom: bottom);
+  }
+
+  /// Variante par NOTE (vue par élève — la ligne matière peut n'avoir aucune
+  /// donnée pour l'élève : row null → toutes cellules « — »).
+  Widget _secNoteCellN(
+      ({num? score, bool absent, String? absenceType})? n, double w,
+      {required bool lastCol, required bool bottom}) {
     if (n != null && n.absent) {
       final bool sick = n.absenceType == 'SICK';
       return _gc(w,
@@ -1192,40 +2074,15 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
         .where((_SecRow p) => p.moyenne != null && p.moyenne! >= 10)
         .length;
     final double pct = composed > 0 ? (reached / composed) * 100 : 0;
-    Widget card(String label, String value, Color color) => Expanded(
-          child: Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: HelmPalette.borderLight),
-            ),
-            child: Column(
-              children: <Widget>[
-                Text(label,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                        fontSize: 8.5,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.4,
-                        color: HelmPalette.graphite500)),
-                const SizedBox(height: 4),
-                Text(value,
-                    style: TextStyle(
-                        fontSize: 15, fontWeight: FontWeight.w900, color: color)),
-              ],
-            ),
-          ),
-        );
     return Row(
       children: <Widget>[
-        card('Effectif inscrit', '${model.perStudent.length}', HelmPalette.graphite900),
+        _secCard('Effectif inscrit', '${model.perStudent.length}', HelmPalette.graphite900),
         const SizedBox(width: 6),
-        card('Ayant composé', '$composed', const Color(0xFF1D4ED8)),
+        _secCard('Ayant composé', '$composed', const Color(0xFF1D4ED8)),
         const SizedBox(width: 6),
-        card('Ont atteint le seuil', '$reached', const Color(0xFF047857)),
+        _secCard('Ont atteint le seuil', '$reached', const Color(0xFF047857)),
         const SizedBox(width: 6),
-        card('% de réussite',
+        _secCard('% de réussite',
             composed > 0 ? '${pct.toStringAsFixed(1)} %' : '—',
             const Color(0xFF6D28D9)),
       ],
@@ -1263,6 +2120,12 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: <Widget>[
+          // ⭐ 2026-12-16 (PARITÉ WEB — registre/page.tsx:318-320) — SECTION
+          //    IDENTITÉ ÉCOLE en tête du registre maternelle/primaire/EN
+          //    (exigence promoteur 2026-11-23 : TOUTES les informations de
+          //    l'école avant la section du tableau).
+          ExamSchoolIdentityHeader(
+              levelCode: _scope?.levelCode ?? '', isEN: _isEN),
           SectionHeader(title: 'Registre des notes — $className (notes validées)'),
           if (groups.isEmpty && _evalsLoading)
             // ⭐ 2026-12-16 — chargement par classe en cours : shimmer plutôt
@@ -1509,6 +2372,13 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
               ],
             ),
           ),
+        ),
+        // ⭐ 2026-12-16 (PARITÉ WEB — RegistreDetailSheet page.tsx:1665-1669) —
+        //    identité école complète avant le tableau du détail.
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: ExamSchoolIdentityHeader(
+              levelCode: _scope?.levelCode ?? '', isEN: _isEN),
         ),
         const SizedBox(height: 8),
         Expanded(
@@ -2277,6 +3147,58 @@ class _SecRow {
     if (sick + away == keys.length) return 'ABSENT';
     return 'MIXED';
   }
+}
+
+/// ⭐ 2026-12-16 (PARITÉ WEB — registre/page.tsx:733-750) — Une ligne de la
+///    VUE PAR ÉLÈVE : la matière (avec ses notes pour l'élève sélectionné).
+class _SecEleveRow {
+  const _SecEleveRow({
+    required this.subject,
+    required this.row,
+    required this.moyInter,
+    required this.moyenne,
+    required this.noteCoef,
+    required this.rang,
+    required this.coef,
+  });
+
+  final ExamEvaluation subject;
+  final _SecRow? row;
+  final num? moyInter;
+  final num? moyenne;
+  final num? noteCoef;
+  final int rang;
+  final num coef;
+}
+
+/// ⭐ 2026-12-16 (PARITÉ WEB — registre/page.tsx:679-776) — Données pré-calculées
+///    de la VUE PAR ÉLÈVE : élèves du trimestre, lignes matières, totaux du
+///    pied de tableau, rang général (ex æquo) et stats de classe.
+class _SecEleveData {
+  const _SecEleveData({
+    required this.students,
+    required this.rows,
+    required this.selected,
+    required this.totalCoef,
+    required this.totalNoteCoef,
+    required this.moyenneGenerale,
+    required this.rangGeneral,
+    required this.classAverage,
+    required this.best,
+    required this.worst,
+  });
+
+  /// Élèves du trimestre (union des matières, triés par nom).
+  final List<_SecRow> students;
+  final List<_SecEleveRow> rows;
+  final _SecRow? selected;
+  final num? totalCoef;
+  final num? totalNoteCoef;
+  final num? moyenneGenerale;
+  final int rangGeneral;
+  final num? classAverage;
+  final num? best;
+  final num? worst;
 }
 
 /// Mappe le type d'une évaluation vers sa clé de note secondaire

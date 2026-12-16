@@ -81,6 +81,10 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
   ExamsRepository? _repo;
   bool _loading = true;
   List<UnlockRequest> _requests = const <UnlockRequest>[];
+  // ⭐ 2026-12-16 (PARITÉ WEB) — échec du chargement surfacé (bannière
+  //    d'erreur miroir unlock-requests/page.tsx:175-183) au lieu du catch
+  //    silencieux qui affichait un faux « aucune demande ».
+  String? _error;
   final Set<String> _busy = <String>{};
   Timer? _autoRefresh;
   /// ⭐ Action GLOBALE en cours : 'approve' | 'reject' | null.
@@ -128,17 +132,35 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
       }
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
       // ⭐ SCOPÉ niveau + piste (miroir web) — plus aucun mélange FR/EN.
+      //    ⭐ 2026-12-16 — variante STRICTE : null = échec → bannière
+      //    d'erreur (le web montre la sienne, unlock-requests/page.tsx).
       final ExamScope? scope = examScopeOf(ref);
-      final List<UnlockRequest> rows = await _repo!.unlockRequests(year,
+      final List<UnlockRequest>? rows = await _repo!.unlockRequestsStrict(year,
           schoolLevelId: scope?.levelId,
           language: scope?.language);
       if (!mounted) return;
+      if (rows == null) {
+        setState(() {
+          _error = 'Impossible de charger les demandes de déverrouillage — vérifiez la connexion puis réessayez.';
+          _loading = false;
+        });
+        return;
+      }
       setState(() {
         _requests = rows;
+        _error = null;
         _loading = false;
       });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      // ⭐ 2026-12-16 (PARITÉ WEB) — plus de catch silencieux : l'échec
+      //    (403 périmètre / 500 / réseau) affiche la bannière d'erreur +
+      //    Réessayer, exactement comme la page web.
+      if (mounted) {
+        setState(() {
+          _error = 'Impossible de charger les demandes de déverrouillage — vérifiez la connexion puis réessayez.';
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -466,6 +488,16 @@ class _ExamsUnlockTabState extends ConsumerState<ExamsUnlockTab> {
     //    chips PENDING / ALL / APPROVED / REJECTED). 'En attente' = vue de
     //    travail (sections par classe) ; 'Approuvées' / 'Rejetées' = historique
     //    filtré ; 'Toutes' = les deux blocs.
+    //    ⭐ 2026-12-16 — bannière d'erreur AVANT les états vides (jamais un
+    //    faux « aucune demande » pour une panne).
+    if (_error != null) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: <Widget>[
+          ErrorPanel(message: _error!, onRetry: () => _load()),
+        ],
+      );
+    }
     final List<UnlockRequest> filtered = _statusFilter == 'ALL'
         ? _requests
         : _requests

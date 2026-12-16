@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/year_helpers.dart';
+import '../../../core/api/api_client.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import '../../../shared/widgets/presence_by_subject_dialog.dart';
@@ -194,17 +195,29 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
         Expanded(
           child: RefreshIndicator(
             onRefresh: _load,
-            child: _classes.isEmpty
+            // ⭐ 2026-12-16 — échec du chargement → panneau d'erreur + Réessayer
+            //    (miroir web retakes/page.tsx:456-462 « Aucune classe trouvée
+            //    pour ce niveau » n'apparaît que si l'appel a réussi et renvoyé
+            //    0 classe) — jamais un faux « Aucune classe dans ce niveau. »
+            //    pour une panne réseau/périmètre.
+            child: _error != null && _classes.isEmpty
                 ? ListView(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                    children: const <Widget>[
-                      EmptyState(
-                        message: 'Aucune classe dans ce niveau.',
-                        icon: Icons.school_outlined,
-                      ),
+                    children: <Widget>[
+                      ErrorPanel(message: _error!, onRetry: _load),
                     ],
                   )
-                : ListView(
+                : _classes.isEmpty
+                    ? ListView(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                        children: const <Widget>[
+                          EmptyState(
+                            message: 'Aucune classe dans ce niveau.',
+                            icon: Icons.school_outlined,
+                          ),
+                        ],
+                      )
+                    : ListView(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                     children: <Widget>[
                       for (final Map<String, dynamic> cls in _classes) ...<Widget>[
@@ -378,28 +391,42 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
         return;
       }
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
-      final List<dynamic> res = await Future.wait(<Future<dynamic>>[
-        _repo!.classes(year),
-        _repo!.periods(year),
+      // ⭐ 2026-12-16 (PARITÉ WEB) — classes STRICTES + schoolLevelId en
+      //    query + bypass cache 5 min : l'ancien appel avalait toute erreur
+      //    (400 « School Level ID is required » des comptes restreints
+      //    multi-niveaux, 403 périmètre, timeout) → faux « Aucune classe
+      //    dans ce niveau. » — exactement le blocage rapporté.
+      List<Map<String, dynamic>>? freshClasses;
+      List<ExamPeriod> freshPeriods = const <ExamPeriod>[];
+      List<ExamEvaluation>? freshEvalsStrict;
+      try {
+        ApiClient.bypassCache = true;
+        freshClasses =
+            await _repo!.classesStrict(year, schoolLevelId: scope.levelId);
+        freshPeriods = await _repo!.periods(year);
         // Toutes les évaluations NON annulées : le rattrapage concerne surtout
         // les sessions saisies/verrouillées (SUBMITTED/VALIDATED/LOCKED) mais
         // aussi les fiches en cours (OPEN_FOR_GRADING, DRAFT avec absences).
         // ⭐ SCOPÉ niveau + piste — plus aucun mélange FR/EN.
-        _repo!.evaluations(year,
+        freshEvalsStrict = await _repo!.evaluationsStrict(year,
             status: 'OPEN_FOR_GRADING,SUBMITTED,PLANNED,DRAFT,VALIDATED,LOCKED',
-            schoolLevelId: scope.levelId, language: scope.language),
-        // ⌛ Garde-fou 45 s (2026-12-14) : TimeoutException → panneau
-        //    d'erreur + Réessayer, jamais de squelette gris infini.
-      ]).timeout(const Duration(seconds: 45));
+            schoolLevelId: scope.levelId, language: scope.language);
+      } finally {
+        ApiClient.bypassCache = false;
+      }
+      final List<ExamEvaluation> freshEvals =
+          freshEvalsStrict ?? const <ExamEvaluation>[];
       if (!mounted) return;
       // ⭐ Isolation stricte niveau + piste (miroir filterClassesForLevel web).
-      final List<Map<String, dynamic>> levelClasses = filterClassesForLevel(
-        res[0] as List<Map<String, dynamic>>,
-        scope.levelId,
-        scope.language,
-      );
+      final List<Map<String, dynamic>> levelClasses = freshClasses == null
+          ? <Map<String, dynamic>>[]
+          : filterClassesForLevel(
+              freshClasses,
+              scope.levelId,
+              scope.language,
+            );
       sortClassesPedagogically(levelClasses, isEN: scope.isEN);
-      final List<ExamPeriod> sortedPeriods = (res[1] as List<ExamPeriod>).toList()
+      final List<ExamPeriod> sortedPeriods = freshPeriods.toList()
         ..sort((ExamPeriod a, ExamPeriod b) {
           final int cmp = a.periodOrder - b.periodOrder;
           if (cmp != 0) return cmp;
@@ -408,12 +435,16 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
       setState(() {
         _classes = levelClasses;
         _periods = sortedPeriods;
-        _evaluations = res[2] as List<ExamEvaluation>;
+        _evaluations = freshEvals;
         if (_classId == null && _classes.isNotEmpty) _classId = '${_classes.first['id']}';
         if (_periodId == null && _periods.isNotEmpty) _periodId = _periods.first.id;
         _loading = false;
-        if (_classes.isEmpty && _evaluations.isEmpty) {
-          _error = 'Impossible de charger le rattrapage — vérifiez la connexion puis réessayez.';
+        if (freshClasses == null) {
+          // ⭐ Échec RÉEL : panneau d'erreur honnête (miroir web) au lieu du
+          //    faux « aucune classe dans ce niveau ».
+          _error = 'Impossible de charger les classes — vérifiez la connexion puis réessayez.';
+        } else if (_classes.isEmpty && _evaluations.isEmpty) {
+          _error = 'Aucune classe ni évaluation pour ce niveau — vérifiez le niveau actif puis réessayez.';
         }
       });
       await _loadSheet();

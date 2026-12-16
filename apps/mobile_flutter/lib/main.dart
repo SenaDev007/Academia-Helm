@@ -29,6 +29,20 @@ Future<void> main() async {
   //    manuellement dans Connect : la racine est désormais corrigée pour
   //    toute l'application.
   await initializeDateFormatting();
+  // ⭐ 2026-12-16 (retour promoteur : « on ne voit pas la barre d'état du
+  //    téléphone — réseau, batterie — tout est blanc, quel que soit l'écran »)
+  //    EDGE-TO-EDGE EXPLICITE. Depuis targetSdk 36 (Android 15+), le système
+  //    FORCE l'affichage derrière les barres système : sans opt-in explicite,
+  //    la zone de statut reste sur le fond de fenêtre BLANC avec des icônes
+  //    CLAIRES (AnnotatedRegion des écrans navy) → invisibles. Les shells
+  //    (école/enseignant/modules) padent déjà leurs en-têtes navy avec
+  //    MediaQuery.padding.top en ATTENDANT exactement ce mode — l'activer
+  //    rend la barre d'état lisible sur fond navy (icônes claires) ET sur
+  //    fond blanc (icônes sombres du style par défaut ci-dessous). Desktop/
+  //    Windows : SystemChrome est sans objet → gardé sous garde de plateforme.
+  if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
   // Style par défaut : fond clair → icônes de barre d'état sombres.
   // Les écrans à fond navy (splash, portail, promoteur) passent en
   // icônes claires via AnnotatedRegion local.
@@ -36,6 +50,9 @@ Future<void> main() async {
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: Brightness.dark,
     statusBarBrightness: Brightness.light,
+    systemNavigationBarColor: Colors.white,
+    systemNavigationBarIconBrightness: Brightness.dark,
+    systemNavigationBarContrastEnforced: false,
   ));
 
   // ⭐ 2026-12-13 — Version Windows installable. Sur desktop, sqflite ne

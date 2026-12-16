@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/year_helpers.dart';
+import '../../../core/api/api_client.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
@@ -50,6 +51,10 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
   ExamsRepository? _repo;
   bool _loading = true;
   String? _error;
+  // ⭐ 2026-12-16 — échecs RÉELS distingués d'un vrai vide (miroir web).
+  bool _classesFailed = false;
+  bool _evalsLoading = false;
+  String? _year;
 
   /// Portée du module (niveau sélectionné à l'ÉTAPE 1).
   ExamScope? get _scope => examScopeOf(ref);
@@ -134,41 +139,61 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
         });
         return;
       }
+      _year = year;
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
       // ⭐ SCOPÉ niveau + piste — le registre d'un niveau ne montre QUE les
-      // notes validées de CE niveau (miroir web registre/page).
-      final List<dynamic> res = await Future.wait(<Future<dynamic>>[
-        _repo!.classes(year),
-        _repo!.evaluations(year, status: 'VALIDATED',
-            schoolLevelId: scope.levelId, language: scope.language),
-        _repo!.classSubjects(year),
-        // ⌛ Garde-fou 45 s (2026-12-14) : TimeoutException → panneau
-        //    d'erreur + Réessayer, jamais de squelette gris infini.
-      ]).timeout(const Duration(seconds: 45));
+      //    notes validées de CE niveau (miroir web registre/page).
+      //    ⭐ 2026-12-16 (PARITÉ WEB) — classes STRICTES + schoolLevelId en
+      //    query + bypass cache : l'ancien appel avalait toute erreur HTTP
+      //    (400 « School Level ID is required » comptes restreints, 403
+      //    périmètre, timeout) → faux « Impossible de charger le registre —
+      //    vérifiez la connexion » alors que la connexion était stable.
+      List<Map<String, dynamic>>? freshClasses;
+      List<ClassSubject> cs = const <ClassSubject>[];
+      try {
+        ApiClient.bypassCache = true;
+        freshClasses =
+            await _repo!.classesStrict(year, schoolLevelId: scope.levelId);
+        cs = await _repo!.classSubjects(year);
+      } finally {
+        ApiClient.bypassCache = false;
+      }
       if (!mounted) return;
+      final bool classesFailed = freshClasses == null;
       // ⭐ Isolation stricte niveau + piste (miroir filterClassesForLevel web).
-      final List<Map<String, dynamic>> levelClasses = filterClassesForLevel(
-        res[0] as List<Map<String, dynamic>>,
-        scope.levelId,
-        scope.language,
-      );
+      final List<Map<String, dynamic>> levelClasses = classesFailed
+          ? <Map<String, dynamic>>[]
+          : filterClassesForLevel(
+              freshClasses!,
+              scope.levelId,
+              scope.language,
+            );
       sortClassesPedagogically(levelClasses, isEN: scope.isEN);
       final Map<String, num> coefs = <String, num>{};
-      for (final ClassSubject cs in res[2] as List<ClassSubject>) {
-        if (cs.subjectId.isNotEmpty) coefs[cs.subjectId] = cs.coefficient;
+      for (final ClassSubject csubj in cs) {
+        if (csubj.subjectId.isNotEmpty) coefs[csubj.subjectId] = csubj.coefficient;
       }
       setState(() {
         _classes = levelClasses;
-        _validated = res[1] as List<ExamEvaluation>;
+        _classesFailed = classesFailed;
         _coefBySubject = coefs;
-        if (_classId == null && _classes.isNotEmpty) _classId = '${_classes.first['id']}';
         _regPeriodId = null;
         _regSubjectId = null;
-        _loading = false;
-        if (_classes.isEmpty && _validated.isEmpty) {
-          _error = 'Impossible de charger le registre — vérifiez la connexion puis réessayez.';
+        _openGroupKey = null;
+        if ((_classId == null ||
+                !_classes.any((Map<String, dynamic> c) => '${c['id']}' == _classId)) &&
+            _classes.isNotEmpty) {
+          _classId = '${_classes.first['id']}';
         }
+        _loading = false;
       });
+      // ⭐ 2026-12-16 (PARITÉ WEB STRICTE — registre/page.tsx:207-230) : les
+      //    évaluations VALIDATED se chargent PAR CLASSE au changement de
+      //    classe — plus « tout le niveau en 1 appel » (payload multi-Mo sans
+      //    pagination côté backend → timeout 15 s → faux « vérifiez la
+      //    connexion » ; c'est exactement ce que le web a corrigé par ses
+      //    petits appels classId=).
+      await _loadEvaluations();
     } on TimeoutException {
       if (mounted) {
         setState(() {
@@ -184,6 +209,41 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
         });
       }
     }
+  }
+
+  /// ⭐ 2026-12-16 (PARITÉ WEB — registre/page.tsx:214-222) : évaluations
+  ///    VALIDATED de la classe SÉLECTIONNÉE uniquement (classId=, status=
+  ///    VALIDATED, language= — PAS de schoolLevelId, le classId scope déjà) ;
+  ///    strict : null = échec → message différencié, jamais un faux vide.
+  Future<void> _loadEvaluations() async {
+    final ExamScope? scope = _scope;
+    final String? classId = _classId;
+    final String? year = _year;
+    if (_repo == null || scope == null || classId == null || classId.isEmpty) {
+      return;
+    }
+    if (year == null || year.isEmpty) return;
+    setState(() => _evalsLoading = true);
+    List<ExamEvaluation>? fresh = null;
+    try {
+      ApiClient.bypassCache = true;
+      fresh = await _repo!.evaluationsStrict(year,
+          classId: classId,
+          status: 'VALIDATED',
+          language: scope.language);
+    } finally {
+      ApiClient.bypassCache = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      _evalsLoading = false;
+      if (fresh == null) {
+        _error = 'Impossible de charger les évaluations — vérifiez la connexion puis réessayez.';
+      } else {
+        _validated = fresh;
+        _error = null;
+      }
+    });
   }
 
   // ── Évaluations validées de la classe sélectionnée ──
@@ -248,6 +308,9 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
       _openGroupKey = null;
       _openRows = const <_RegStudent>[];
     });
+    // ⭐ 2026-12-16 (PARITÉ WEB) — les évaluations VALIDATED se rechargent
+    //    pour la classe sélectionnée (1 requête classId= — page.tsx:207-230).
+    _loadEvaluations();
   }
 
   void _selectPeriod(String pid) {
@@ -424,10 +487,25 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
         ],
       );
     }
-    if (_error != null && _classes.isEmpty && _validated.isEmpty) {
+    if (_error != null && _classes.isEmpty) {
+      // ⭐ 2026-12-16 — échec du chargement des classes (ou évaluations quand
+      //    aucune classe n'est affichable) : panneau d'erreur honnête + Retry
+      //    — jamais un faux vide ni un mensonge « vérifiez la connexion »
+      //    déclenché par un 403/500 silencieux.
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: <Widget>[ErrorPanel(message: _error!, onRetry: _load)],
+      );
+    }
+    if (_classesFailed && _classes.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: <Widget>[
+          ErrorPanel(
+            message: 'Impossible de charger le registre — vérifiez la connexion puis réessayez.',
+            onRetry: _load,
+          ),
+        ],
       );
     }
 
@@ -491,9 +569,13 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
     }
     final Map<String, Map<String, ExamEvaluation>> typed =
         _typedEvalsFor(_regPeriodId ?? '');
-    final List<ExamEvaluation> subjects = _regSubjects
-        .where((ExamEvaluation s) => typed.containsKey(s.subjectId ?? ''))
-        .toList();
+    // ⭐ 2026-12-16 (PARITÉ WEB STRICTE — registre/page.tsx:552-564,863-865) :
+    //    le sélecteur liste TOUS les sujets vus dans les évaluations validées
+    //    de la classe (plus de filtre « a au moins une éval typée »). Un sujet
+    //    sans éval typée au trimestre choisi affiche le bandeau ambre web
+    //    (page.tsx:972-980) au lieu de disparaître — c'était la cause exacte
+    //    du « une seule évaluation/matière visible » sur certaines classes.
+    final List<ExamEvaluation> subjects = _regSubjects;
     if (subjects.isNotEmpty && !subjects.any((ExamEvaluation s) => s.subjectId == _regSubjectId)) {
       _regSubjectId = subjects.first.subjectId;
     }
@@ -516,7 +598,11 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
           children: <Widget>[
             // ── Onglets trimestre (miroir web) ──
-          if (periods.isEmpty)
+          if (periods.isEmpty && _evalsLoading)
+            // ⭐ 2026-12-16 — shimmer pendant le fetch par classe (miroir du
+            //    chargement web) au lieu du faux « aucune note VALIDÉE ».
+            const ShimmerBox(width: double.infinity, height: 220, radius: 12)
+          else if (periods.isEmpty)
             const EmptyState(
               message:
                   'Aucune note VALIDÉE pour cette classe — validez des évaluations dans l\u2019onglet Validation.',
@@ -569,6 +655,38 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
                 message: 'Aucune matière avec des notes validées pour ce trimestre.',
                 icon: Icons.menu_book_outlined,
               )
+            else if ((typed[selectedSubject.subjectId]?.isEmpty ?? true)) ...<Widget>[
+              // ⭐ 2026-12-16 (PARITÉ WEB — registre/page.tsx:972-980) :
+              //    bandeau ambre au lieu de vider le sélecteur — le sujet reste
+              //    sélectionnable et consultable pour les autres trimestres.
+              Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFFBEB),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFFDE68A)),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const Icon(Icons.info_outline,
+                        size: 16, color: Color(0xFFB45309)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Aucune note validée pour ${selectedSubject.subjectName ?? 'cette matière'} '
+                        'au ${selectedSubject.periodName ?? 'trimestre sélectionné'}. Le registre se remplit '
+                        'dès qu\'une Interrogation (1 ou 2) ou un Devoir surveillé (1 ou 2) '
+                        'est validé pour cette matière.',
+                        style: const TextStyle(
+                            fontSize: 11.5, height: 1.5, color: Color(0xFF92400E)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ]
             else
               _buildSecondaryTable(selectedSubject),
           ],
@@ -1117,6 +1235,25 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
   // ═══════════════════════════════════════════════════════════════════════
   // HIÉRARCHIE — MATERNELLE / PRIMAIRE / EN : Trimestre → Type d'évaluation.
   // ═══════════════════════════════════════════════════════════════════════
+
+  /// ⭐ 2026-12-16 (PARITÉ WEB) — libellé de plage de dates d'une session
+  ///    (miroir HierarchicalEvaluationList web : dates affichées sur chaque
+  ///    carte). Vide si aucune date exploitable.
+  String _sessionDateRangeLabel(List<ExamEvaluation> evals) {
+    if (evals.isEmpty) return '';
+    final ExamEvaluation first = evals.first;
+    final String sd = first.startDate ?? first.evaluationDate;
+    final String ed = first.endDate ?? first.startDate ?? first.evaluationDate;
+    if (sd.isEmpty) return '';
+    final DateTime? d1 = DateTime.tryParse(sd);
+    final DateTime? d2 = DateTime.tryParse(ed);
+    if (d1 == null) return '';
+    final String fmt(DateTime d) =>
+        '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+    if (d2 == null || d2 == d1) return ' · ${fmt(d1)}';
+    return ' · ${fmt(d1)} → ${fmt(d2)}';
+  }
+
   Widget _buildHierarchy() {
     final Map<String, List<ExamEvaluation>> groups = _groupedByPeriod;
     final String className = _selectedClassName;
@@ -1127,7 +1264,11 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: <Widget>[
           SectionHeader(title: 'Registre des notes — $className (notes validées)'),
-          if (groups.isEmpty)
+          if (groups.isEmpty && _evalsLoading)
+            // ⭐ 2026-12-16 — chargement par classe en cours : shimmer plutôt
+            //    qu'un faux « Aucune note VALIDÉE » pendant le fetch.
+            const ShimmerBox(width: double.infinity, height: 220, radius: 12)
+          else if (groups.isEmpty)
             const EmptyState(
               message:
                   'Aucune note VALIDÉE pour cette classe — validez des évaluations dans l\u2019onglet Validation.',
@@ -1137,13 +1278,20 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
             ...groups.entries.map((MapEntry<String, List<ExamEvaluation>> entry) {
               final List<ExamEvaluation> evals = entry.value;
               final String periodName = evals.first.periodName ?? 'Période';
-              // Sous-groupement par TYPE (miroir HierarchicalEvaluationList
-              // web : Trimestre → type d'évaluation → table).
+              // Sous-groupement par TYPE × DATES DE SESSION (miroir EXACT
+              // HierarchicalEvaluationList web — registre/page.tsx:236-274 :
+              // clé = type|periodId|startDate|endDate). ⭐ 2026-12-16 : la clé
+              // historique « type seul » FUSIONNAIT les sessions du même type
+              // créées matière par matière à des dates différentes — les
+              // classes programmées évaluation par évaluation n'affichaient
+              // qu'UNE tuile au lieu de N cartes comme le web.
               final Map<String, List<ExamEvaluation>> byType =
                   <String, List<ExamEvaluation>>{};
               for (final ExamEvaluation e in evals) {
                 final String t = e.evaluationTypeId ?? e.evaluationTypeName ?? '—';
-                byType.putIfAbsent(t, () => <ExamEvaluation>[]).add(e);
+                final String sd = e.startDate ?? e.evaluationDate;
+                final String ed = e.endDate ?? e.startDate ?? e.evaluationDate;
+                byType.putIfAbsent('$t|$sd|$ed', () => <ExamEvaluation>[]).add(e);
               }
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1169,8 +1317,8 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
                         Padding(
                           padding: const EdgeInsets.only(left: 8, top: 4, bottom: 4),
                           child: Text(
-                            evalTypeFullName(evals.first.evaluationTypeCode,
-                                t.value.first.evaluationTypeName),
+                            '${evalTypeFullName(t.value.first.evaluationTypeCode, t.value.first.evaluationTypeName)}'
+                            '${_sessionDateRangeLabel(t.value)}',
                             style: const TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w800,

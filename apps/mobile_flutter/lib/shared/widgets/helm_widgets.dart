@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -356,17 +358,73 @@ class SchoolLogoAvatar extends StatelessWidget {
     return null;
   }
 
+  /// ⭐ 2026-12-16 (retour promoteur : « le logo apparaît puis disparaît,
+  ///    on ne voit plus que l'icône générique ») — PARITÉ WEB sur le rendu
+  ///    du logo : le profil d'identité (Paramètres → Identité) stocke le
+  ///    logo en DATA URI base64 (identity-profile.service.ts:150 « logoUrl
+  ///    en base64 peut être lourd ») ou en chemin RELATIF. Le navigateur web
+  ///    rend nativement les deux (src="data:…", résolution d'origine pour
+  ///    un chemin relatif) — Image.network de Flutter NE supporte NI les
+  ///    data URI NI les chemins relatifs → errorBuilder → placeholder
+  ///    générique dès que le bootstrap remplace l'URL initiale (endpoint
+  ///    binaire tenant logo) par celle du profil. D'où « apparaît puis
+  ///    disparaît ». Fix : décoder les data URI en Image.memory et
+  ///    absolutiser les chemins relatifs contre prodApiBase.
+  static Uint8List? _decodeDataUri(String url) {
+    try {
+      final RegExpMatch? m = RegExp(
+        r'^data:[^;,]*(;base64)?,(.*)$',
+        dotAll: true,
+      ).firstMatch(url);
+      if (m == null) return null;
+      final bool isBase64 = m.group(1) != null;
+      final String payload = m.group(2) ?? '';
+      if (!isBase64) return null; // SVG brut non rendu nativement
+      final String clean =
+          payload.replaceAll(RegExp(r'\s'), '').replaceAll('-', '+').replaceAll('_', '/');
+      final String padded =
+          clean + ('=' * ((4 - clean.length % 4) % 4));
+      return base64Decode(padded);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _absoluteUrl(String url) {
+    if (url.startsWith('http://') || url.startsWith('https://')) return url;
+    if (url.startsWith('/')) return '${ApiConstants.prodApiBase}$url';
+    return url;
+  }
+
   @override
   Widget build(BuildContext context) {
     final String? url = _resolvedUrl;
+    if (url != null && url.startsWith('data:')) {
+      final Uint8List? bytes = _decodeDataUri(url);
+      if (bytes != null) {
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(radius),
+          child: Image.memory(
+            bytes,
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            errorBuilder: (_, __, ___) => _placeholder(),
+          ),
+        );
+      }
+      return _placeholder();
+    }
     if (url != null) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(radius),
         child: Image.network(
-          url,
+          _absoluteUrl(url),
           width: size,
           height: size,
           fit: BoxFit.cover,
+          gaplessPlayback: true,
           errorBuilder: (_, __, ___) => _placeholder(),
           loadingBuilder: (BuildContext c, Widget child, ImageChunkEvent? p) =>
               p == null ? child : _placeholder(),

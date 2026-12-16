@@ -142,9 +142,12 @@ class _ExamsEducmasterImportTabState
       //    réessayer) au lieu d'un écran vide.
       final ExamsRepository repo =
           _examsRepo ??= ExamsRepository(ref.read(apiClientProvider).dio);
+      // ⭐ 2026-12-16 (PARITÉ WEB) — schoolLevelId explicite (comptes
+      //    restreints multi-niveaux : sinon 400 avalée → faux vide).
+      final ExamScope? scope = examScopeOf(ref);
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
         repo.schoolLevels(),
-        repo.classes(year),
+        repo.classes(year, schoolLevelId: scope?.levelId),
         repo.periods(year),
       ]).timeout(const Duration(seconds: 60));
       if (!mounted) return;

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/year_helpers.dart';
+import '../../../core/api/api_client.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
@@ -84,20 +85,38 @@ class _ExamsValidationTabState extends ConsumerState<ExamsValidationTab> {
       }
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
       // ⭐ SCOPÉ niveau + piste (miroir getPendingValidations web).
-      // ⌛ Garde-fou 45 s (2026-12-14) : TimeoutException → panneau
-      //    d'erreur + Réessayer, jamais de squelette gris infini.
-      final List<dynamic> res = await Future.wait(<Future<dynamic>>[
-        _repo!.evaluations(year,
+      //    ⭐ 2026-12-16 (PARITÉ WEB) — variante STRICTE + bypass cache :
+      //    `evaluations()` avalait toute erreur HTTP → _pending=[] → faux
+      //    « Aucune évaluation en attente de validation ». Le web laisse
+      //    remonter l'erreur (toast) — on affiche désormais le panneau
+      //    d'erreur + Réessayer, jamais un faux vide.
+      List<ExamEvaluation> pending = const <ExamEvaluation>[];
+      List<ExamPeriod> freshPeriods = const <ExamPeriod>[];
+      bool failed = false;
+      try {
+        ApiClient.bypassCache = true;
+        final List<ExamEvaluation>? strict = await _repo!.evaluationsStrict(
+            year,
             status: 'SUBMITTED',
             schoolLevelId: scope.levelId,
-            language: scope.language),
-        _repo!.periods(year),
-      ]).timeout(const Duration(seconds: 45));
+            language: scope.language);
+        freshPeriods = await _repo!.periods(year);
+        if (strict == null) {
+          failed = true;
+        } else {
+          pending = strict;
+        }
+      } finally {
+        ApiClient.bypassCache = false;
+      }
       if (!mounted) return;
       setState(() {
-        _pending = res[0] as List<ExamEvaluation>;
-        _periods = res[1] as List<ExamPeriod>;
+        _pending = pending;
+        _periods = freshPeriods;
         _loading = false;
+        if (failed) {
+          _error = 'Impossible de charger les validations — vérifiez la connexion puis réessayez.';
+        }
       });
     } on TimeoutException {
       if (mounted) {

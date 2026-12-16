@@ -120,8 +120,12 @@ class _ExamsDistinctionTabState extends ConsumerState<ExamsDistinctionTab> {
     }
     _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
     _promo ??= ExamsPromoRepository(ref.read(apiClientProvider).dio);
+    // ⭐ 2026-12-16 (PARITÉ WEB) — schoolLevelId explicite : sans lui, un
+    //    compte restreint multi-niveaux (secrétaire) recevait 400 avalée →
+    //    faux « aucune classe ».
+    final ExamScope? scope = examScopeOf(ref);
     final List<dynamic> res = await Future.wait(<Future<dynamic>>[
-      _repo!.classes(year),
+      _repo!.classes(year, schoolLevelId: scope?.levelId),
       _repo!.periods(year),
     ]);
     if (!mounted) return;

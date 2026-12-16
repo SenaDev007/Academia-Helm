@@ -712,7 +712,12 @@ class ExamScopeBar extends ConsumerWidget {
       // ⭐ Demande direction (2026-12-14) : ramener la zone des onglets le
       //    plus haut possible, juste sous le header de l'application —
       //    bandeau de portée compact (une ligne).
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
+      //    ⭐ 2026-12-16 (retour promoteur : « la section niveau actif est
+      //    trop collée au header, le poste secrétaire comptable chevauche »)
+      //    : respiration 2 → 10 sous le header (le chevauchement venait du
+      //    header qui débordait — corrigé dans school_shell — mais le
+      //    bandeau garde maintenant un espacement propre quel que soit l'UI).
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
         decoration: BoxDecoration(

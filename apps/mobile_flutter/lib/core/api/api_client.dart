@@ -545,7 +545,14 @@ class ApiClient {
     String? localId;
     final String family = responseFamilyPath(_cacheKey(opts));
     final String? store = storeForFamilyPath(family);
-    if (store != null && tenantId != null && tenantId.isNotEmpty) {
+    // ⭐ 2026-12-16 — les endpoints /bulk portent un corps de LOT
+    //    ({classIds:…}, [notes…]) et non une entité unique : avec « bulk »
+    //    devenu un verbe d'action (invalidation de famille), il FAUT sauter
+    //    le write-through pour ces URLs sinon le corps du lot serait écrit
+    //    comme une entité `evaluation` polluée dans le store local. Le web
+    //    n'upsert jamais d'entité depuis un bulk non plus.
+    final bool isBulkEndpoint = opts.path.toLowerCase().endsWith('/bulk');
+    if (store != null && tenantId != null && tenantId.isNotEmpty && !isBulkEndpoint) {
       try {
         final String? pathRecordId = recordIdFromPath(opts.path);
         if (operation == 'DELETE') {

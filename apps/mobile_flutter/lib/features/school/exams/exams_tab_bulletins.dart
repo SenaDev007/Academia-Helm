@@ -138,7 +138,7 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
       }
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
-        _repo!.classes(year),
+        _repo!.classes(year, schoolLevelId: scope?.levelId),
         _repo!.periods(year),
       ]);
       if (!mounted) return;

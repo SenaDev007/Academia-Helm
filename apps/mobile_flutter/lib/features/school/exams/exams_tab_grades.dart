@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/year_helpers.dart';
+import '../../../core/api/api_client.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import '../../../shared/widgets/presence_by_subject_dialog.dart';
@@ -170,19 +171,34 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
         return;
       }
       _repo ??= ExamsRepository(ref.read(apiClientProvider).dio);
-      final List<dynamic> res = await Future.wait(<Future<dynamic>>[
-        _repo!.classes(year),
-        _repo!.periods(year),
+      // ⭐ 2026-12-16 (PARITÉ WEB) — bypass du cache GET 5 min pendant le
+      //    chargement explicite (miroir web : TTL 45 s + invalidation après
+      //    chaque mutation). Sans lui, une liste vide catchée masquait les
+      //    évaluations programmées entre-temps (web ou autre poste).
+      //    ⭐ VALIDATED/LOCKED inclus : l'enseignant doit voir ses évaluations
+      //    verrouillées pour pouvoir y demander un déverrouillage. SCOPÉ
+      //    niveau + piste — plus aucun mélange de données.
+      List<Map<String, dynamic>>? freshClasses;
+      List<ExamPeriod> freshPeriods = const <ExamPeriod>[];
+      List<ExamEvaluation>? freshEvalsStrict;
+      bool evalsFailed = false;
+      try {
+        freshClasses =
+            await _repo!.classesStrict(year, schoolLevelId: scope.levelId);
+        freshPeriods = await _repo!.periods(year);
         // ⭐ VALIDATED/LOCKED inclus : l'enseignant doit voir ses évaluations
-        // verrouillées pour pouvoir y demander un déverrouillage. SCOPÉ
-        // niveau + piste — plus aucun mélange de données.
-        _repo!.evaluations(year,
+        //    verrouillées pour pouvoir y demander un déverrouillage. SCOPÉ
+        //    niveau + piste — plus aucun mélange de données. STRICT :
+        //    null = échec réseau/serveur (jamais confondu avec « rien »).
+        freshEvalsStrict = await _repo!.evaluationsStrict(year,
             status: 'OPEN_FOR_GRADING,SUBMITTED,PLANNED,DRAFT,VALIDATED,LOCKED',
-            schoolLevelId: scope.levelId, language: scope.language),
-        // ⌛ Garde-fou 45 s (2026-12-14) : TimeoutException → panneau
-        //    d'erreur + Réessayer, jamais de squelette gris infini.
-      ]).timeout(const Duration(seconds: 45));
-      final List<ExamEvaluation> freshEvals = res[2] as List<ExamEvaluation>;
+            schoolLevelId: scope.levelId, language: scope.language);
+      } finally {
+        ApiClient.bypassCache = false;
+      }
+      final List<ExamEvaluation> freshEvals =
+          freshEvalsStrict ?? const <ExamEvaluation>[];
+      if (freshEvalsStrict == null) evalsFailed = true;
       // Rafraîchit la session ouverte (statuts à jour après soumission).
       if (_groupEvals.isNotEmpty) {
         final List<ExamEvaluation> refreshed = <ExamEvaluation>[];
@@ -197,14 +213,17 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
         if (refreshed.isNotEmpty) _groupEvals = refreshed;
       }
       // ⭐ Isolation stricte niveau + piste (miroir filterClassesForLevel web)
-      //    puis tri pédagogique.
-      final List<Map<String, dynamic>> levelClasses = filterClassesForLevel(
-        res[0] as List<Map<String, dynamic>>,
-        scope.levelId,
-        scope.language,
-      );
+      //    puis tri pédagogique. Échec du chargement des classes → erreur
+      //    honnête (jamais un faux « aucune classe »).
+      final List<Map<String, dynamic>> levelClasses = freshClasses == null
+          ? <Map<String, dynamic>>[]
+          : filterClassesForLevel(
+              freshClasses,
+              scope.levelId,
+              scope.language,
+            );
       sortClassesPedagogically(levelClasses, isEN: scope.isEN);
-      final List<ExamPeriod> sortedPeriods = (res[1] as List<ExamPeriod>).toList()
+      final List<ExamPeriod> sortedPeriods = freshPeriods.toList()
         ..sort((ExamPeriod a, ExamPeriod b) {
           final int cmp = a.periodOrder - b.periodOrder;
           if (cmp != 0) return cmp;
@@ -216,8 +235,15 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
         _periods = sortedPeriods;
         _evaluations = freshEvals;
         _loading = false;
-        if (_classes.isEmpty && _evaluations.isEmpty) {
-          _error = 'Impossible de charger la saisie des notes — vérifiez la connexion puis réessayez.';
+        if (freshClasses == null) {
+          // ⭐ Échec RÉEL du chargement des classes (403 périmètre / 400
+          //    niveau / 500 / réseau) : message honnête au lieu du faux
+          //    « aucune classe ne correspond à la recherche ».
+          _error = 'Impossible de charger les classes — vérifiez la connexion puis réessayez.';
+        } else if (evalsFailed) {
+          _error = 'Impossible de charger les évaluations — vérifiez la connexion puis réessayez.';
+        } else if (_classes.isEmpty && _evaluations.isEmpty) {
+          _error = 'Aucune classe ni évaluation pour ce niveau — vérifiez le niveau actif puis réessayez.';
         }
       });
       if (_groupEvals.isNotEmpty) await _loadGrades();
@@ -242,9 +268,20 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
       .where((ExamEvaluation e) =>
           e.classId == _openClassId &&
           (_selectedPeriodId == null || e.periodId == _selectedPeriodId) &&
-          // les évaluations verrouillées restent sélectionnables (lecture
-          // seule + demande de déverrouillage), comme le web.
+          // ⭐ 2026-12-16 (PARITÉ WEB STRICTE) — PLANNED + DRAFT inclus : le
+          //    backend crée les évaluations en statut PLANNED
+          //    (evaluations.service.ts:616,953) et le web les saisit
+          //    IMMÉDIATEMENT (page.tsx:297 ne saute que CANCELLED ; isLocked
+          //    web = SUBMITTED|VALIDATED|LOCKED — GradingSheet.tsx:375 ;
+          //    bulkSave accepte PLANNED/DRAFT — grades.service.ts:110-115).
+          //    L'ancienne whitelist les EXCLUAIT → le blocage exact
+          //    « aucune évaluation à saisir pour cette classe et ce
+          //    trimestre » alors que la programmation venait d'être faite.
+          //    les évaluations verrouillées restent sélectionnables (lecture
+          //    seule + demande de déverrouillage), comme le web.
           <String>[
+            'PLANNED',
+            'DRAFT',
             'OPEN_FOR_GRADING',
             'SUBMITTED',
             'VALIDATED',

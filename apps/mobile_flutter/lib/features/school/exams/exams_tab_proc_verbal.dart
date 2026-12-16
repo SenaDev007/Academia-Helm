@@ -85,7 +85,7 @@ class _ExamsProcVerbalTabState extends ConsumerState<ExamsProcVerbalTab> {
       //    vice-versa (miroir web proc-verbal : language: scopeLang).
       final ExamScope? scope0 = examScopeOf(ref);
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
-        _repo!.classes(year),
+        _repo!.classes(year, schoolLevelId: scope0?.levelId),
         _repo!.periods(year),
         _repo!.evaluations(year,
             status: 'VALIDATED',

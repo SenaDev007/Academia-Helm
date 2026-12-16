@@ -78,7 +78,7 @@ class _ExamsRecapTabState extends ConsumerState<ExamsRecapTab> {
       // ⭐ SCOPÉ niveau + piste — récap anglophone du niveau sélectionné
       // uniquement (miroir web recap/page).
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
-        _repo!.classes(year),
+        _repo!.classes(year, schoolLevelId: scope.levelId),
         _repo!.periods(year),
         _repo!.evaluations(year, status: 'VALIDATED',
             schoolLevelId: scope.levelId, language: scope.language),

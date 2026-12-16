@@ -400,12 +400,21 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
                         //    « des chevauchements de sections et de cartes ») :
                         //    la ligne de métadonnées de l'en-tête (année +
                         //    badges de niveau + rôle) déborde sur les petits
-                        //    écrans → Wrap horizontale, jamais de collision.
-                        Wrap(
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 6,
-                          runSpacing: 3,
-                          children: <Widget>[
+                        //    écrans.
+                        //    ⭐ 2026-12-16 (retour promoteur : « le poste
+                        //    secrétaire comptable chevauche le champ niveau
+                        //    actif du module Examens ») — le Wrap passait sur
+                        //    DEUX lignes dès que année + badge de niveau +
+                        //    rôle coexistaient : la 2e ligne sortait du
+                        //    SizedBox(height: 64) fixe et peignait PAR-DESSUS
+                        //    le contenu du module (bandeau « Niveau actif »).
+                        //    désormais : ligne UNIQUE scrollable horizontale
+                        //    — le header ne déborde plus JAMAIS, quel que
+                        //    soit le rôle ou le module affiché.
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: <Widget>[
                             if (year != null && year.isNotEmpty)
                               // ⭐ CHIP ANNÉE SCOLAIRE INTERACTIVE — miroir du
                               //    sélecteur d'année d'en-tête web
@@ -445,6 +454,8 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
                             // ⭐ BADGE DE NIVEAU DU PÉRIMÈTRE (exigence promoteur)
                             //    — « Niveau maternel et primaire », « Niveau
                             //    secondaire »… masqué pour un compte transverse.
+                            if (year != null && year.isNotEmpty)
+                              const SizedBox(width: 6),
                             ..._scopeBadges(ref.watch(userScopeProvider), role),
                             Text(
                               roleDisplayLabel(role),
@@ -453,7 +464,9 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
                                 color: HelmPalette.graphite500.withValues(alpha: 0.9),
                               ),
                             ),
+                            const SizedBox(width: 6),
                           ],
+                          ),
                         ),
                       ],
                     ),

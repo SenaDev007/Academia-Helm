@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/year_helpers.dart';
+import '../../../core/api/api_client.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
@@ -126,6 +127,10 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
 
   bool _loading = true;
   String? _error;
+  // ⭐ 2026-12-16 — Échec RÉEL du chargement des classes (403 périmètre /
+  //    400 niveau / 500 / réseau) : distingué d'un vrai « aucune classe »
+  //    (miroir web : bannière d'erreur BFF route.ts — jamais de faux vide).
+  bool _classesFailed = false;
 
   List<ExamEvaluation> _evaluations = const <ExamEvaluation>[];
   List<Map<String, dynamic>> _classes = const <Map<String, dynamic>>[];
@@ -181,14 +186,29 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
       //    se remplissent en arrière-plan. L'ancienne version attendait les
       //    4 réponses en tout-ou-rien → « zone grise à l'infini » perçue dès
       //    qu'un seul appel traînait.
-      final List<dynamic> nav = await Future.wait(<Future<dynamic>>[
-        _repo!.classes(year),
-        _repo!.periods(year),
-      ]).timeout(const Duration(seconds: 30));
+      //    ⭐ 2026-12-16 (PARITÉ WEB) — classes STRICTES + schoolLevelId en
+      //    query + bypass cache 5 min : le BFF web envoie TOUJOURS le niveau
+      //    explicite (comptes restreints : UUID par niveau) ; le mobile se
+      //    fiais du header global null pour un secrétaire multi-niveaux →
+      //    400 avalée → « aucune classe avec évaluation programmée pour ce
+      //    trimestre » alors que les stats trimestres (évaluations, non
+      //    scopées) affichaient 5 classes / 63 évaluations.
+      List<Map<String, dynamic>>? allClassesRaw = null;
+      List<ExamPeriod> periods = const <ExamPeriod>[];
+      try {
+        ApiClient.bypassCache = true;
+        final List<dynamic> nav = await Future.wait(<Future<dynamic>>[
+          _repo!.classesStrict(year, schoolLevelId: scope.levelId),
+          _repo!.periods(year),
+        ]).timeout(const Duration(seconds: 30));
+        allClassesRaw = nav[0] as List<Map<String, dynamic>>?;
+        periods = nav[1] as List<ExamPeriod>;
+      } finally {
+        ApiClient.bypassCache = false;
+      }
       if (!mounted) return;
-      final List<Map<String, dynamic>> allClasses =
-          nav[0] as List<Map<String, dynamic>>;
-      final List<ExamPeriod> periods = nav[1] as List<ExamPeriod>;
+      final bool classesFailed = allClassesRaw == null;
+      final List<Map<String, dynamic>> allClasses = allClassesRaw ?? const <Map<String, dynamic>>[];
 
       // ⭐ Isolation stricte niveau + piste (miroir filterClassesForLevel web)
       //    puis tri pédagogique (Maternelle → Primaire → Secondaire).
@@ -210,6 +230,7 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
       setState(() {
         _classes = levelClasses;
         _periods = sortedPeriods;
+        _classesFailed = classesFailed;
         _loading = false;
       });
 
@@ -232,7 +253,7 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
       setState(() {
         _evaluations = evals;
         _classSubjects = cs;
-        if (evals.isEmpty && levelClasses.isEmpty) {
+        if (evals.isEmpty && levelClasses.isEmpty && !classesFailed) {
           _error = 'Impossible de charger les évaluations — vérifiez la connexion puis réessayez.';
         }
       });
@@ -430,6 +451,20 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
         ],
       );
     }
+    if (_classesFailed) {
+      // ⭐ 2026-12-16 — échec réseau/serveur : panneau d'erreur honnête
+      //    (jamais de faux « aucune classe avec évaluation programmée »).
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: <Widget>[
+          ErrorPanel(
+            message: _error ??
+                'Impossible de charger les classes — vérifiez la connexion puis réessayez.',
+            onRetry: _load,
+          ),
+        ],
+      );
+    }
     if (_error != null && _evaluations.isEmpty && _classes.isEmpty) {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -523,7 +558,17 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
   // ─── ÉTAPE 2 : grille des CLASSES du trimestre (ClassCardGrid web) ─────────
   Widget _buildClassGrid() {
     final Map<String, String> L = examLabels(_scope?.language);
-    if (_classes.isEmpty) {
+    // ⭐ 2026-12-16 (PARITÉ WEB STRICTE — page.tsx:2454-2486) : le web ne
+    //    liste QUE les classes ayant des sessions dans le trimestre sélectionné
+    //    (filter(sessionsCount > 0)) ; l'état vide « aucune classe avec
+    //    évaluations programmées pour ce trimestre » n'apparaît QUE quand
+    //    aucune classe du niveau n'a de session dans CE trimestre — plus un
+    //    état vide global calculé sans le trimestre.
+    final List<Map<String, dynamic>> visibleClasses = _classes
+        .where((Map<String, dynamic> cls) =>
+            _groupsFor('${cls['id']}').isNotEmpty)
+        .toList();
+    if (_classes.isEmpty || visibleClasses.isEmpty) {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: <Widget>[
@@ -567,7 +612,7 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
             style: const TextStyle(fontSize: 10.5, color: HelmPalette.graphite500),
           ),
           const SizedBox(height: 10),
-          ..._classes.map((Map<String, dynamic> cls) {
+          ...visibleClasses.map((Map<String, dynamic> cls) {
             final String classId = '${cls['id']}';
             final List<_EvalGroup> groups = _groupsFor(classId);
             final List<ClassSubject> subjects = _subjectsForClass(classId);

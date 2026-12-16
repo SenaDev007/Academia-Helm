@@ -713,12 +713,61 @@ class ExamsRepository {
 
   /// Classes paginées (miroir BFF web /api/all-classes — la route
   /// `/all-classes` n'existe pas dans NestJS, on pagine `/classes`).
-  Future<List<Map<String, dynamic>>> classes(String year) async {
+  /// ⭐ 2026-12-16 (PARITÉ WEB STRICTE) — [schoolLevelId] passé EN QUERY :
+  ///    le BFF web (`/api/all-classes`) envoie TOUJOURS un
+  ///    `x-school-level-id` explicite (UUID par niveau pour les comptes
+  ///    restreints, ALL pour les transverses — route.ts:135-183). Le mobile
+  ///    se fiais auparavant au header global `ApiClient.schoolLevelHeaderId`,
+  ///    null pour les comptes restreints MULTI-niveaux (secrétaire
+  ///    Maternelle+Primaire) et null jusqu'à la résolution du bootstrap →
+  ///    `@SchoolLevelId()` renvoyait 400 « School Level ID is required » →
+  ///    avalé → « aucune classe » partout (secrétaire). Envoyer le
+  ///    schoolLevelId en query supprime le garde-fou header
+  ///    (api_client._explicitlyScoped) et restreint serveur-side EXACTEMENT
+  ///    comme le web. `AccessScopeGuard` valide la valeur (dans le périmètre).
+  Future<List<Map<String, dynamic>>> classes(String year,
+      {String? schoolLevelId}) async {
+    return _classesPaged(year, schoolLevelId: schoolLevelId,
+        strict: false);
+  }
+
+  /// ⭐ 2026-12-16 — Variante STRICTE de `classes` : null = échec
+  ///    réseau/serveur (403 périmètre, 400 niveau manquant, 500, timeout)
+  ///    — liste vide réelle = [] non null. `classes()` avalait toute erreur
+  ///    (_getRaw → null → []) : les onglets examen affichaient « aucune
+  ///    classe » / « aucune classe dans ce niveau » pour une PANNE, le même
+  ///    mensonge que le web corrige par ses bannières d'erreur BFF.
+  Future<List<Map<String, dynamic>>?> classesStrict(String year,
+      {String? schoolLevelId}) async {
+    return _classesPaged(year, schoolLevelId: schoolLevelId, strict: true);
+  }
+
+  Future<List<Map<String, dynamic>>?> _classesPaged(String year,
+      {String? schoolLevelId, required bool strict}) async {
     // ⌛ FIX « gris à l'infini » (2026-12-14) : l'ancienne pagination
     //    SÉQUENTIELLE (jusqu'à 20 pages × latence réseau) figeait les onglets
     //    sur leur squelette pendant plusieurs minutes. Page 1 d'abord ; si
     //    elle est pleine, les pages suivantes partent EN PARALLÈLE (bornées
     //    chacune par le timeout 15 s de _getRaw) → total ≈ 2 latences.
+    //    ⭐ Variante strict : échec page 1 → null (jamais confondu avec
+    //    « école sans classes ») ; échec d'une page > 1 → pages absorbées
+    //    comme le web (route.ts:227-230) mais renvoi null si page 1 a
+    //    échoué ET aucune page réussie.
+    Future<List<Map<String, dynamic>>?> page(int p) async {
+      try {
+        final Response<dynamic> res = await _dio.get<dynamic>('/classes',
+            queryParameters: _clean(<String, dynamic>{
+          'academicYearId': year,
+          'schoolLevelId': schoolLevelId,
+          'limit': '100',
+          'page': '$p',
+        })).timeout(const Duration(seconds: 15));
+        return _asMapList(res.data);
+      } catch (_) {
+        return null;
+      }
+    }
+
     final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
     final Set<String> seen = <String>{};
     void absorb(List<Map<String, dynamic>> part) {
@@ -728,25 +777,30 @@ class ExamsRepository {
       }
     }
 
-    final List<Map<String, dynamic>> first = _asMapList(await _getRaw('/classes',
-        query: <String, dynamic>{
-          'academicYearId': year,
-          'limit': '100',
-          'page': '1',
-        }));
+    final List<Map<String, dynamic>>? first = await page(1);
+    if (first == null) {
+      // Échec de la page 1 : strict → échec explicite ; avale (legacy) → []
+      // uniquement si on n'a AUCUNE preuve que la route existe (comportement
+      // historique conservé pour les appelants non migrés).
+      return strict ? null : out;
+    }
     absorb(first);
     if (first.length < 100) return out;
-    final List<Future<List<Map<String, dynamic>>>> rest = <Future<List<Map<String, dynamic>>>>[
-      for (int page = 2; page <= 20; page++)
-        _getRaw('/classes', query: <String, dynamic>{
-          'academicYearId': year,
-          'limit': '100',
-          'page': '$page',
-        }).then(_asMapList),
+    final List<Future<List<Map<String, dynamic>>?>> rest = <Future<List<Map<String, dynamic>>?>>[
+      for (int pageN = 2; pageN <= 20; pageN++) page(pageN),
     ];
-    final List<List<Map<String, dynamic>>> parts = await Future.wait(rest);
-    for (final List<Map<String, dynamic>> part in parts) {
-      absorb(part);
+    final List<List<Map<String, dynamic>>?> parts = await Future.wait(rest);
+    int okPages = 1;
+    for (final List<Map<String, dynamic>>? part in parts) {
+      if (part != null) {
+        okPages++;
+        absorb(part);
+      }
+    }
+    if (strict && okPages == 1 && out.length == 100) {
+      // Toutes les pages suivantes ont échoué alors que la page 1 était
+      // pleine → réponse tronquée, on ne peut pas garantir la liste.
+      return null;
     }
     return out;
   }
@@ -916,6 +970,31 @@ class ExamsRepository {
           'language': language,
         }));
     return rows.map(UnlockRequest.fromJson).toList();
+  }
+
+  /// ⭐ 2026-12-16 — Variante STRICTE : null = échec réseau/serveur (miroir
+  /// web : la page unlock-requests affiche une bannière d'erreur — jamais un
+  /// faux « aucune demande »).
+  Future<List<UnlockRequest>?> unlockRequestsStrict(
+    String year, {
+    String? schoolLevelId,
+    String? language,
+  }) async {
+    try {
+      final Response<dynamic> res = await _dio.get<dynamic>(
+          '/institutional-exams/unlock-requests',
+          queryParameters:
+              _clean(<String, dynamic>{
+            'academicYearId': year,
+            'schoolLevelId': schoolLevelId,
+            'language': language,
+          }))
+          .timeout(const Duration(seconds: 30));
+      final List<Map<String, dynamic>> rows = _asMapList(res.data);
+      return rows.map(UnlockRequest.fromJson).toList();
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Demande de déverrouillage envoyée par l'ENSEIGNANT (notes verrouillées
@@ -1526,15 +1605,23 @@ class ExamsRepository {
         _getRaw('/institutional-exams/grades/evaluations',
             query: <String, dynamic>{'ids': chunk}),
     ]);
+    // ⭐ 2026-12-16 (PARITÉ WEB) — absorption des chunks réussis : le web
+    //    dégrade en tableau vide par appel (getGradingSheetsBatch
+    //    `.catch(() => ({}))` — registre/page.tsx:641,1428) et gradesBatch
+    //    mobile faisait déjà pareil. L'ancien « un chunk échoué ⇒ échec
+    //    GLOBAL » affichait « Impossible de charger les notes » pour UN
+    //    chunk perdu et bloquait tout le registre. null désormais UNIQUEMENT
+    //    si TOUS les chunks ont échoué (panne réelle → message d'erreur UI).
+    int okChunks = 0;
     for (final dynamic data in results) {
       if (data is Map<String, dynamic>) {
+        okChunks++;
         data.forEach((String key, dynamic value) {
           out[key] = _asMapList(value);
         });
-      } else {
-        return null; // chunk en échec → échec global (pas de fiche partielle)
       }
     }
+    if (chunks.isNotEmpty && okChunks == 0) return null;
     return out;
   }
 

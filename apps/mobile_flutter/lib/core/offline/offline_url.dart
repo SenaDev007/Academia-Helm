@@ -111,6 +111,11 @@ final Set<String> kKnownEntityStores = <String>{
 
 /// Segments d'URL reconnus comme verbes d'action (miroir web
 /// invalidateResponseCacheFamily — ils ne désignent pas une entité).
+/// ⭐ 2026-12-16 — « bulk » ajouté : POST /institutional-exams/evaluations/bulk
+/// (programmation en masse) invalide désormais la famille GET
+/// /institutional-exams/evaluations — avant, l'écriture en masse laissait la
+/// liste GET en cache 5 min SANS les nouvelles évaluations (miroir web :
+/// toute mutation invalide le cache — get-cache.ts:24-31).
 const List<String> kActionSegments = <String>[
   'archive',
   'restore',
@@ -127,6 +132,7 @@ const List<String> kActionSegments = <String>[
   'resend',
   'sign',
   'return',
+  'bulk',
 ];
 
 final RegExp _uuidSegmentRe = RegExp(

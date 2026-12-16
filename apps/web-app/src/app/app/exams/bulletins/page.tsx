@@ -6597,9 +6597,9 @@ function generateVueParMatiereHtml({
   @page { size: A4 landscape; margin: 1.2cm; }
   body { font-family: 'Times New Roman', serif; margin: 0; padding: 0; color: #1a1a1a; }
   /* ─── Official header (like Module Élèves) ─── */
-  .official-header { display: flex; align-items: flex-start; justify-content: space-between; border-bottom: 3px solid #0A2A5E; padding-bottom: 10px; margin-bottom: 12px; }
+  .official-header { display: flex; align-items: flex-start; justify-content: space-between; border-bottom: 3px solid #0A2A5E; padding-bottom: 20px; margin-bottom: 24px; }
   .header-left { display: flex; align-items: center; gap: 8px; }
-  .benin-flag { width: 24px; height: 16px; display: inline-block; vertical-align: middle; }
+  .benin-flag { width: 48px; height: 32px; display: inline-block; vertical-align: middle; }
   .benin-flag .green { float: left; width: 33%; height: 100%; background: #00803D; }
   .benin-flag .yellow { float: right; width: 67%; height: 50%; background: #FCDE16; }
   .benin-flag .red { float: right; width: 67%; height: 50%; background: #E8112D; }
@@ -6609,11 +6609,11 @@ function generateVueParMatiereHtml({
   .header-center .school-name { font-size: 13px; font-weight: bold; color: #0A2A5E; margin-top: 4px; }
   .header-center .school-contact { font-size: 7px; color: #666; margin-top: 2px; font-style: italic; }
   .header-right { text-align: right; }
-  .header-right img.logo { max-height: 50px; max-width: 50px; }
+  .header-right img.logo { max-height: 100px; max-width: 100px; }
   /* ─── Title ─── */
-  .bulletin-title { text-align: center; background: #0A2A5E; color: white; padding: 6px 12px; border-radius: 4px; margin-bottom: 10px; font-size: 12px; font-weight: bold; text-transform: uppercase; }
+  .bulletin-title { text-align: center; background: #0A2A5E; color: white; padding: 6px 12px; border-radius: 4px; margin-bottom: 20px; font-size: 12px; font-weight: bold; text-transform: uppercase; }
   /* ─── Student info ─── */
-  .student-info { display: flex; justify-content: space-between; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 8px 12px; margin-bottom: 10px; font-size: 10px; }
+  .student-info { display: flex; justify-content: space-between; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 8px 12px; margin-bottom: 20px; font-size: 10px; }
   .student-info div { flex: 1; }
   .student-info strong { color: #0A2A5E; }
   /* ─── Table ─── */
@@ -7112,9 +7112,9 @@ function generateBulletinHtml(
   @page { size: A4 landscape; margin: 1.2cm; }
   body { font-family: 'Times New Roman', serif; margin: 0; padding: 0; color: #1a1a1a; }
   /* ─── Official header (like Module Élèves) ─── */
-  .official-header { display: flex; align-items: flex-start; justify-content: space-between; border-bottom: 3px solid #0A2A5E; padding-bottom: 10px; margin-bottom: 12px; }
+  .official-header { display: flex; align-items: flex-start; justify-content: space-between; border-bottom: 3px solid #0A2A5E; padding-bottom: 20px; margin-bottom: 24px; }
   .header-left { display: flex; align-items: center; gap: 8px; }
-  .benin-flag { width: 24px; height: 16px; display: inline-block; vertical-align: middle; }
+  .benin-flag { width: 48px; height: 32px; display: inline-block; vertical-align: middle; }
   .benin-flag .green { float: left; width: 33%; height: 100%; background: #00803D; }
   .benin-flag .yellow { float: right; width: 67%; height: 50%; background: #FCDE16; }
   .benin-flag .red { float: right; width: 67%; height: 50%; background: #E8112D; }
@@ -7124,11 +7124,11 @@ function generateBulletinHtml(
   .header-center .school-name { font-size: 13px; font-weight: bold; color: #0A2A5E; margin-top: 4px; }
   .header-center .school-contact { font-size: 7px; color: #666; margin-top: 2px; font-style: italic; }
   .header-right { text-align: right; }
-  .header-right img.logo { max-height: 50px; max-width: 50px; }
+  .header-right img.logo { max-height: 100px; max-width: 100px; }
   /* ─── Bulletin title ─── */
-  .bulletin-title { text-align: center; background: #0A2A5E; color: white; padding: 6px 12px; border-radius: 4px; margin-bottom: 10px; font-size: 12px; font-weight: bold; text-transform: uppercase; }
+  .bulletin-title { text-align: center; background: #0A2A5E; color: white; padding: 6px 12px; border-radius: 4px; margin-bottom: 20px; font-size: 12px; font-weight: bold; text-transform: uppercase; }
   /* ─── Student info ─── */
-  .student-info { display: flex; justify-content: space-between; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 8px 12px; margin-bottom: 10px; font-size: 10px; }
+  .student-info { display: flex; justify-content: space-between; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 8px 12px; margin-bottom: 20px; font-size: 10px; }
   .student-info div { flex: 1; }
   .student-info strong { color: #0A2A5E; }
   /* ─── Table ─── */

@@ -579,7 +579,12 @@ export class BulletinPdfService {
     if (!circular && !rectangular && !signature) {
       return `<div style="width:100%;height:${Math.max(baseHeight, 30)}px;"></div>`;
     }
-    const circularSize = Math.max(54, Math.min(80, Math.round(baseHeight * 1.6)));
+    // ⭐ 2026-12-16 (retour promoteur) — cachets LÉGÈREMENT AGRANDIS (cachet
+    //    circulaire + cachet nominatif rectangulaire) : baseHeight×1.8 (avant
+    //    ×1.6) + bornes relevées 54..80 → 62..94 — gain ~+13 % sur tous les
+    //    gabarits (maternelle, primaire, secondaire FR, EN, vue par matière),
+    //    rendu identique web ↔ mobile (moteur PDF partagé).
+    const circularSize = Math.max(62, Math.min(94, Math.round(baseHeight * 1.8)));
     const rectH = Math.round(circularSize * 0.42); // ratio du cachet rectangulaire 840×300
     const sigH = Math.round(circularSize * 0.5);
     const parts: string[] = [];
@@ -832,7 +837,7 @@ export class BulletinPdfService {
       <div class="header">
         <table class="header-table">
           <tr>
-            <td class="header-left"><img src="${beninFlag}" alt="Drapeau" style="width:30px;height:20px;" /></td>
+            <td class="header-left"><img src="${beninFlag}" alt="Drapeau" style="width:60px;height:40px;" /></td>
             <td class="header-center">
               <div class="republique">${header.republicLabel}</div>
               <div class="divider"><div class="divider-line"></div></div>
@@ -841,7 +846,7 @@ export class BulletinPdfService {
               <div class="school-name">${data.schoolName}</div>
               <div class="school-info">${data.schoolSlogan ? `« ${data.schoolSlogan} » · ` : ''}${data.schoolAddress || ''} · Tél: ${data.schoolPhone || ''} · ${data.schoolEmail || ''}</div>
             </td>
-            <td class="header-right">${data.schoolLogo ? `<img src="${data.schoolLogo}" style="max-width:35px;max-height:35px;object-fit:contain;" />` : ''}</td>
+            <td class="header-right">${data.schoolLogo ? `<img src="${data.schoolLogo}" style="max-width:70px;max-height:70px;object-fit:contain;" />` : ''}</td>
           </tr>
         </table>
       </div>
@@ -887,11 +892,11 @@ export class BulletinPdfService {
 
       <!-- SYNTHÈSE (⭐ T37 — bloc insécable) -->
       ${data.isMaternelle ? `
-      <div class="blk-avoid" style="margin-top:6px;text-align:center;border-radius:3px;padding:6px;">
+      <div class="blk-avoid" style="margin-top:12px;text-align:center;border-radius:3px;padding:6px;">
         <span style="font-size:10px;font-weight:bold;color:#0A2A5E;text-transform:uppercase;">Symbole mérité par l'élève</span>
         <div style="font-size:20px;margin-top:3px;">${symboleMerite}</div>
       </div>` : `
-      <div class="blk-avoid" style="margin-top:6px;font-size:10px;">
+      <div class="blk-avoid" style="margin-top:12px;font-size:10px;">
         <table style="width:100%;border-collapse:collapse;"><tr>
           <td style="background:#f1f5f9;padding:3px 5px;font-size:10px;">Moyenne obtenue :</td>
           <td style="background:#f1f5f9;padding:3px 5px;text-align:right;font-size:10px;font-weight:bold;color:#0A2A5E;">${this.fmt2(data.generalAverage)}/20</td>
@@ -906,7 +911,7 @@ export class BulletinPdfService {
           <td style="padding:3px 5px;text-align:right;font-size:10px;font-weight:bold;color:${(data.generalAverage || 0) >= 10 ? '#059669' : '#dc2626'};">${(data.generalAverage || 0) >= 10 ? 'OUI' : 'NON'}</td>
         </tr></table>
       </div>
-      <div class="blk-avoid" style="margin-top:6px;text-align:center;border-radius:3px;padding:6px;">
+      <div class="blk-avoid" style="margin-top:12px;text-align:center;border-radius:3px;padding:6px;">
         <span style="font-size:10px;font-weight:bold;color:#0A2A5E;text-transform:uppercase;">Symbole mérité par l'élève</span>
         <div style="font-size:20px;margin-top:3px;">${symboleMerite}</div>
       </div>`}
@@ -924,7 +929,7 @@ export class BulletinPdfService {
 
       <!-- ANALYSE PÉDAGOGIQUE SOMMAIRE (⭐ 2026-11-24 — lignes pointillées
            réduites 12 → 6 : la page unique A4 doit tout contenir) -->
-      <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:6px;width:100%;">
+      <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:12px;width:100%;">
         <div style="font-size:10px;font-weight:bold;color:#0A2A5E;text-transform:uppercase;text-align:center;margin-bottom:4px;line-height:1.4;">
           Analyse pédagogique sommaire des résultats et recommandations de l'enseignant(e) aux parents
         </div>
@@ -935,7 +940,7 @@ export class BulletinPdfService {
       </div>
 
       <!-- 3 SIGNATURES -->
-      <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:6px;width:100%;">
+      <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:12px;width:100%;">
         <table style="width:100%;border-collapse:collapse;">
           <tr>
             <td style="width:33%;text-align:center;vertical-align:bottom;padding:8px 3px;">
@@ -960,18 +965,18 @@ export class BulletinPdfService {
       </div>
 
       <!-- QR code + mention de conservation (fin de page unique) -->
-      <div class="blk-avoid" style="text-align:center;margin-top:4px;">
+      <div class="blk-avoid" style="text-align:center;margin-top:8px;">
         <img src="${qrCode}" style="width:44px;height:44px;" alt="QR" />
         <div style="font-size:8px;color:#94a3b8;">Code de vérification</div>
       </div>
-      <div class="blk-avoid" style="text-align:center;margin-top:4px;font-size:8px;font-style:italic;color:#0A2A5E;">Ce bulletin est établi qu'une seule fois, veuillez le conserver précieusement.</div>
+      <div class="blk-avoid" style="text-align:center;margin-top:8px;font-size:8px;font-style:italic;color:#0A2A5E;">Ce bulletin est établi qu'une seule fois, veuillez le conserver précieusement.</div>
 
       </div><!-- /.page 2 -->` : `
       <div class="page">
 
       <!-- ⭐ 2026-11-24 — STATS compactées (3 colonnes sur une ligne, la page
            unique A4 doit tout contenir — même information, ⅓ de hauteur) -->
-      <div class="blk-avoid" style="border-radius:2px;padding:5px 6px;margin-bottom:5px;width:100%;">
+      <div class="blk-avoid" style="border-radius:2px;padding:5px 6px;margin-bottom:10px;width:100%;">
         <table style="width:100%;border-collapse:collapse;"><tr>
           <td style="font-size:9px;padding:3px 0;">Nombre de matières évaluées :</td>
           <td style="font-size:9px;text-align:right;font-weight:bold;padding:3px 4px 3px 0;">${data.subjects.filter(s => !s.isAbsent && s.score != null).length}</td>
@@ -983,7 +988,7 @@ export class BulletinPdfService {
       </div>
 
       <!-- II - ATTITUDES -->
-      <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:6px;width:100%;">
+      <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:12px;width:100%;">
         <div style="font-size:10px;font-weight:bold;color:#0A2A5E;text-transform:uppercase;margin-bottom:4px;">II - Attitudes</div>
         <div style="font-size:10px;margin-bottom:4px;">
           <strong>Assiduité :</strong> ${data.assiduite ? `<span style="color:#1a1a1a;">${data.assiduite}</span>` : '<span style="border-bottom:1px dotted #94a3b8;display:inline-block;width:60%;height:12px;"></span>'}
@@ -998,13 +1003,13 @@ export class BulletinPdfService {
       </div>
 
       <!-- ANALYSE DES RESULTATS (⭐ 2026-11-24 — 4 → 2 lignes pointillées) -->
-      <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:5px;width:100%;">
+      <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:10px;width:100%;">
         <div style="font-size:10px;font-weight:bold;color:#0A2A5E;text-transform:uppercase;margin-bottom:4px;">Analyse des résultats et recommandations</div>
         ${data.analyseRecommandations ? `<div style="font-size:9px;color:#475569;line-height:1.5;">${data.analyseRecommandations}</div>` : [1,2].map(() => '<div style="border-bottom:1px dotted #94a3b8;margin:4px 0;height:10px;"></div>').join('')}
       </div>
 
       <!-- 3 SIGNATURES -->
-      <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:6px;width:100%;">
+      <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:12px;width:100%;">
         <table style="width:100%;border-collapse:collapse;">
           <tr>
             <td style="width:33%;text-align:center;vertical-align:bottom;padding:6px 3px;">
@@ -1029,11 +1034,11 @@ export class BulletinPdfService {
       </div>
 
       <!-- QR code + mention de conservation (fin de page unique) -->
-      <div class="blk-avoid" style="text-align:center;margin-top:4px;">
+      <div class="blk-avoid" style="text-align:center;margin-top:8px;">
         <img src="${qrCode}" style="width:40px;height:40px;" alt="QR" />
         <div style="font-size:8px;color:#94a3b8;">Code de vérification</div>
       </div>
-      <div class="blk-avoid" style="text-align:center;margin-top:4px;font-size:8px;font-style:italic;color:#0A2A5E;">Ce bulletin est établi qu'une seule fois, veuillez le conserver précieusement.</div>
+      <div class="blk-avoid" style="text-align:center;margin-top:8px;font-size:8px;font-style:italic;color:#0A2A5E;">Ce bulletin est établi qu'une seule fois, veuillez le conserver précieusement.</div>
 
       </div><!-- /.page 2 -->`;
 
@@ -1059,7 +1064,7 @@ body { font-family:'Times New Roman',Georgia,serif; color:#1a1a1a; font-size:10p
 /* ⭐ 2026-11-24 — PAGE UNIQUE A4 : plus AUCUN saut de page explicite — le
    bulletin entier (notes + synthèse + appréciations + signatures) est un
    flux continu sur UNE page A4 portrait (retour promoteur). */
-.header { margin-bottom:14px; padding-bottom:6px; border-bottom:2px solid #0A2A5E; }
+.header { margin-bottom:28px; padding-bottom:6px; border-bottom:2px solid #0A2A5E; }
 .header-table { width:100%; border-collapse:collapse; }
 .header-table td { vertical-align:middle; padding:2px 4px; }
 .header-left { text-align:center; width:12%; }
@@ -1074,7 +1079,7 @@ body { font-family:'Times New Roman',Georgia,serif; color:#1a1a1a; font-size:10p
 /* ⭐ T37 — TITRE : même standard graphique que le secondaire (barre encadrée
    navy sur fond gris clair) — plus de bandeau navy plein qui alourdissait la
    mise en page et différait du modèle corrigé. */
-.bulletin-title { text-align:center; border:2px solid #0A2A5E; border-radius:8px; padding:4px 8px; margin-bottom:6px; font-size:11px; font-weight:bold; text-transform:uppercase; color:#0A2A5E; background:#f1f5f9; }
+.bulletin-title { text-align:center; border:2px solid #0A2A5E; border-radius:8px; padding:4px 8px; margin-bottom:12px; font-size:11px; font-weight:bold; text-transform:uppercase; color:#0A2A5E; background:#f1f5f9; }
 /* ⭐ T37 — FILETS CONTINUS + UN SEUL CONTENEUR (même correctif que T30/T32
    secondaire) : le cadre externe (2px + coins arrondis) est porté par le
    WRAPPER <div> autour du tableau ; la table elle-même n'a PLUS sa propre
@@ -1098,7 +1103,7 @@ table.notes tr { break-inside:avoid; page-break-inside:avoid; }
 /* ⭐ T37 — INFOS ÉLÈVE : cadre sur le wrapper .info-wrap, grille interne en
    collapse, 2 lignes comme le secondaire (Photo | Année | Nom | Classe /
    Effectif | Matricule | Rang). */
-.info-wrap { border:1px solid #000; border-radius:6px; overflow:hidden; margin-bottom:6px; break-inside:avoid; page-break-inside:avoid; }
+.info-wrap { border:1px solid #000; border-radius:6px; overflow:hidden; margin-bottom:12px; break-inside:avoid; page-break-inside:avoid; }
 .info-table { width:100%; border-collapse:collapse; }
 .info-table td { border-right:1px solid #000; border-bottom:1px solid #000; padding:3px 5px; font-size:9px; background:#f1f5f9; }
 .info-table td:last-child { border-right:none; }
@@ -1383,7 +1388,7 @@ ${page2Content}
     //    le bloc ne doit JAMAIS être coupé entre deux pages d'impression
     //    (fragmentation Chromium = bordures perdues de façon intermittente).
     const recapBlock = data.secRecap ? `
-      <div class="blk-avoid" style="margin-top:0;margin-bottom:8px;border:2px solid #000;border-radius:8px;overflow:hidden;">
+      <div class="blk-avoid" style="margin-top:0;margin-bottom:16px;border:2px solid #000;border-radius:8px;overflow:hidden;">
         <div style="background:#0A2A5E;color:white;font-size:9px;font-weight:bold;text-transform:uppercase;text-align:center;padding:3px;">Récapitulatif de l'année (3e trimestre)</div>
         <table style="width:100%;border-collapse:collapse;font-size:10px;">
           <tr>
@@ -1423,7 +1428,7 @@ body { font-family:'Times New Roman',Georgia,serif; color:#1a1a1a; font-size:10p
 /* ⭐ 2026-09-28 — Aération : 14px entre l'en-tête et le bloc bulletin-title
    pour respirer (exigence promoteur : « il faut qu'il y ait de l'aération
    entre l'en-tête et le bloc bulletin de notes »). */
-.header { margin-bottom:14px; padding-bottom:6px; border-bottom:2px solid #0A2A5E; }
+.header { margin-bottom:28px; padding-bottom:6px; border-bottom:2px solid #0A2A5E; }
 .header-table { width:100%; border-collapse:collapse; }
 .header-table td { vertical-align:middle; padding:2px 4px; }
 .header-left { text-align:center; width:12%; }
@@ -1435,7 +1440,7 @@ body { font-family:'Times New Roman',Georgia,serif; color:#1a1a1a; font-size:10p
 .ministere { font-size:8px; font-weight:bold; text-transform:uppercase; letter-spacing:0.3px; line-height:1.3; }
 .school-name { font-size:11px; font-weight:bold; text-transform:uppercase; margin-top:3px; color:#0A2A5E; }
 .school-info { font-size:7px; color:#555; margin-top:2px; font-style:italic; }
-.bulletin-title { text-align:center; border:2px solid #0A2A5E; border-radius:8px; padding:4px 8px; margin-bottom:6px; font-size:11px; font-weight:bold; text-transform:uppercase; color:#0A2A5E; background:#f1f5f9; }
+.bulletin-title { text-align:center; border:2px solid #0A2A5E; border-radius:8px; padding:4px 8px; margin-bottom:12px; font-size:11px; font-weight:bold; text-transform:uppercase; color:#0A2A5E; background:#f1f5f9; }
 /* ⭐ T32 — TRAITS CONTINUS : le cadre externe (bordure 2px + coins arrondis)
    passe sur un WRAPPER <div> autour du tableau — le rendu d'impression
    Chromium peint mal border-radius/overflow:hidden posés DIRECTEMENT sur
@@ -1461,7 +1466,7 @@ table.notes tbody tr:last-child td { border-bottom:none; }
 table.notes tr { break-inside:avoid; page-break-inside:avoid; }
 /* ⭐ T32 — idem infos élève : cadre sur le wrapper .info-wrap, grille interne
    en collapse (le trait coupé au coin supérieur droit disparaît). */
-.info-wrap { border:1px solid #000; border-radius:6px; overflow:hidden; margin-bottom:6px; break-inside:avoid; page-break-inside:avoid; }
+.info-wrap { border:1px solid #000; border-radius:6px; overflow:hidden; margin-bottom:12px; break-inside:avoid; page-break-inside:avoid; }
 .info-table { width:100%; border-collapse:collapse; }
 .info-table td { border-right:1px solid #000; border-bottom:1px solid #000; padding:3px 5px; font-size:9px; background:#f1f5f9; }
 .info-table td:last-child { border-right:none; }
@@ -1488,7 +1493,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
   <div class="header">
     <table class="header-table">
       <tr>
-        <td class="header-left"><img src="${beninFlag}" alt="Drapeau" style="width:30px;height:20px;" /></td>
+        <td class="header-left"><img src="${beninFlag}" alt="Drapeau" style="width:60px;height:40px;" /></td>
         <td class="header-center">
           <div class="republique">${header.republicLabel}</div>
           <div class="divider"><div class="divider-line"></div></div>
@@ -1497,7 +1502,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
           <div class="school-name">${data.schoolName}</div>
           <div class="school-info">${data.schoolSlogan ? `« ${data.schoolSlogan} » · ` : ''}${data.schoolAddress || ''} · Tél: ${data.schoolPhone || ''} · ${data.schoolEmail || ''}</div>
         </td>
-        <td class="header-right">${data.schoolLogo ? `<img src="${data.schoolLogo}" style="max-width:35px;max-height:35px;object-fit:contain;" />` : ''}</td>
+        <td class="header-right">${data.schoolLogo ? `<img src="${data.schoolLogo}" style="max-width:70px;max-height:70px;object-fit:contain;" />` : ''}</td>
       </tr>
     </table>
   </div>
@@ -1545,7 +1550,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
   <!-- ═══ BLOC : Assiduité (total d'heures depuis module Vie Scolaire) ═══ -->
   <!-- ⭐ T34 — ordre exigé (T3) : notes → ASSIDUITÉ → résultats de classe →
       récap année → conseil. ⭐ T34 blk-avoid : jamais coupé entre 2 pages. -->
-  <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;overflow:hidden;margin-top:10px;margin-bottom:8px;">
+  <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;overflow:hidden;margin-top:20px;margin-bottom:16px;">
     <div style="background:#fff;color:#0A2A5E;font-size:9px;font-weight:bold;text-transform:uppercase;text-align:center;padding:3px;border-bottom:1px solid #000;">Assiduité</div>
     <table style="width:100%;border-collapse:collapse;font-size:10px;">
       <tr>
@@ -1562,7 +1567,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
   </div>
 
   <!-- ═══ BLOC : Résultats de classe ═══ -->
-  <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;overflow:hidden;margin-bottom:8px;">
+  <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;overflow:hidden;margin-bottom:16px;">
     <div style="background:#fff;color:#0A2A5E;font-size:9px;font-weight:bold;text-transform:uppercase;text-align:center;padding:3px;border-bottom:1px solid #000;">Résultats de classe</div>
     <table style="width:100%;border-collapse:collapse;font-size:10px;">
       <tr>
@@ -1598,7 +1603,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
   <div class="blk-avoid">
 
   <!-- ═══ BLOC UNIFIÉ : Mention du conseil de classe + Appréciation + Signatures (3 colonnes) ═══ -->
-  <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;overflow:hidden;margin-bottom:8px;">
+  <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;overflow:hidden;margin-bottom:16px;">
     <table style="width:100%;border-collapse:collapse;">
       <tr>
         <!-- COLONNE 1 : Mention du conseil de classe (Distinctions + Sanctions en cases à cocher carrées) -->
@@ -1658,7 +1663,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
   </div>
 
   <!-- QR + MENTION OFFICIELLE -->
-  <div class="blk-avoid" style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:8px;">
+  <div class="blk-avoid" style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:16px;">
     <div style="font-size:8px;font-style:italic;font-weight:bold;color:#0A2A5E;">Ce bulletin n'est établi qu'une seule fois,<br/>veuillez le conserver précieusement.</div>
     <div style="text-align:center;">
       <img src="${qrCode}" style="width:40px;height:40px;" alt="QR" />
@@ -1766,7 +1771,7 @@ body { font-family:'Times New Roman',Georgia,serif; color:#1a1a1a; font-size:10p
    bulletin entier (notes + synthèse + appréciations + signatures) est un
    flux continu sur UNE page A4 portrait (retour promoteur). */
 /* ⭐ 2026-09-28 — Aération : 14px entre l'en-tête et le bloc bulletin-title. */
-.header { margin-bottom:14px; padding-bottom:6px; border-bottom:2px solid #0A2A5E; }
+.header { margin-bottom:28px; padding-bottom:6px; border-bottom:2px solid #0A2A5E; }
 .header-table { width:100%; border-collapse:collapse; }
 .header-table td { vertical-align:middle; padding:2px 4px; }
 .header-left { text-align:center; width:12%; }
@@ -1778,7 +1783,7 @@ body { font-family:'Times New Roman',Georgia,serif; color:#1a1a1a; font-size:10p
 .ministere { font-size:8px; font-weight:bold; text-transform:uppercase; letter-spacing:0.3px; line-height:1.3; }
 .school-name { font-size:11px; font-weight:bold; text-transform:uppercase; margin-top:3px; color:#0A2A5E; }
 .school-info { font-size:7px; color:#555; margin-top:2px; font-style:italic; }
-.bulletin-title { text-align:center; border:2px solid #0A2A5E; border-radius:8px; padding:4px 8px; margin-bottom:6px; font-size:11px; font-weight:bold; text-transform:uppercase; color:#0A2A5E; background:#f1f5f9; }
+.bulletin-title { text-align:center; border:2px solid #0A2A5E; border-radius:8px; padding:4px 8px; margin-bottom:12px; font-size:11px; font-weight:bold; text-transform:uppercase; color:#0A2A5E; background:#f1f5f9; }
 /* ⭐ T32 — TRAITS CONTINUS (même correctif que le trimestriel) : cadre
    externe sur un WRAPPER <div>, grille interne en border-collapse:collapse. */
 table.notes { width:100%; border-collapse:collapse; }
@@ -1795,7 +1800,7 @@ table.notes tbody tr:last-child td { border-bottom:none; }
    fragmentation) ; la table fragmente ENTRE ses lignes, jamais au milieu. */
 table.notes tr { break-inside:avoid; page-break-inside:avoid; }
 /* ⭐ T32 — idem infos élève : cadre sur le wrapper .info-wrap. */
-.info-wrap { border:1px solid #000; border-radius:6px; overflow:hidden; margin-bottom:6px; break-inside:avoid; page-break-inside:avoid; }
+.info-wrap { border:1px solid #000; border-radius:6px; overflow:hidden; margin-bottom:12px; break-inside:avoid; page-break-inside:avoid; }
 .info-table { width:100%; border-collapse:collapse; }
 .info-table td { border-right:1px solid #000; border-bottom:1px solid #000; padding:3px 5px; font-size:9px; background:#f1f5f9; }
 .info-table td:last-child { border-right:none; }
@@ -1821,7 +1826,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
   <div class="header">
     <table class="header-table">
       <tr>
-        <td class="header-left"><img src="${beninFlag}" alt="Drapeau" style="width:30px;height:20px;" /></td>
+        <td class="header-left"><img src="${beninFlag}" alt="Drapeau" style="width:60px;height:40px;" /></td>
         <td class="header-center">
           <div class="republique">${header.republicLabel}</div>
           <div class="divider"><div class="divider-line"></div></div>
@@ -1830,7 +1835,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
           <div class="school-name">${data.schoolName}</div>
           <div class="school-info">${data.schoolSlogan ? `« ${data.schoolSlogan} » · ` : ''}${data.schoolAddress || ''} · Tél: ${data.schoolPhone || ''} · ${data.schoolEmail || ''}</div>
         </td>
-        <td class="header-right">${data.schoolLogo ? `<img src="${data.schoolLogo}" style="max-width:35px;max-height:35px;object-fit:contain;" />` : ''}</td>
+        <td class="header-right">${data.schoolLogo ? `<img src="${data.schoolLogo}" style="max-width:70px;max-height:70px;object-fit:contain;" />` : ''}</td>
       </tr>
     </table>
   </div>
@@ -1881,7 +1886,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
   </div>
 
   <!-- ═══ BLOC : Assiduité (total d'heures depuis module Vie Scolaire) ═══ -->
-  <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;overflow:hidden;margin-top:10px;margin-bottom:8px;">
+  <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;overflow:hidden;margin-top:20px;margin-bottom:16px;">
     <div style="background:#fff;color:#0A2A5E;font-size:9px;font-weight:bold;text-transform:uppercase;text-align:center;padding:3px;border-bottom:1px solid #000;">Assiduité</div>
     <table style="width:100%;border-collapse:collapse;font-size:10px;">
       <tr>
@@ -1898,7 +1903,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
   </div>
 
   <!-- ═══ BLOC : Résultats de classe ═══ -->
-  <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;overflow:hidden;margin-bottom:8px;">
+  <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;overflow:hidden;margin-bottom:16px;">
     <div style="background:#fff;color:#0A2A5E;font-size:9px;font-weight:bold;text-transform:uppercase;text-align:center;padding:3px;border-bottom:1px solid #000;">Résultats de classe</div>
     <table style="width:100%;border-collapse:collapse;font-size:10px;">
       <tr>
@@ -1929,7 +1934,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
 
   <!-- ═══ BLOC UNIFIÉ : Mention du conseil de classe + Appréciation + Signatures (3 colonnes) ═══ -->
   <!-- ⭐ T34 — groupe insécable conseil + QR (cf. div englobant). -->
-  <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;overflow:hidden;margin-bottom:8px;">
+  <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;overflow:hidden;margin-bottom:16px;">
     <table style="width:100%;border-collapse:collapse;">
       <tr>
         <td style="width:34%;vertical-align:top;border-right:1px solid #000;padding:4px;">
@@ -1986,7 +1991,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
   </div>
 
   <!-- QR + MENTION OFFICIELLE -->
-  <div class="blk-avoid" style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:8px;">
+  <div class="blk-avoid" style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:16px;">
     <div style="font-size:8px;font-style:italic;font-weight:bold;color:#0A2A5E;">Ce bulletin n'est établi qu'une seule fois,<br/>veuillez le conserver précieusement.</div>
     <div style="text-align:center;">
       <img src="${qrCode}" style="width:40px;height:40px;" alt="QR" />
@@ -2282,7 +2287,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
       <div class="header">
         <table class="header-table">
           <tr>
-            <td class="header-left"><img src="${beninFlag}" alt="Flag" style="width:30px;height:20px;" /></td>
+            <td class="header-left"><img src="${beninFlag}" alt="Flag" style="width:60px;height:40px;" /></td>
             <td class="header-center">
               <div class="republique">${header.republicLabel}</div>
               <div class="divider"><div class="divider-line"></div></div>
@@ -2291,7 +2296,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
               <div class="school-name">${data.schoolName}</div>
               <div class="school-info">${data.schoolSlogan ? `&laquo; ${data.schoolSlogan} &raquo; · ` : ''}${data.schoolAddress || ''} · Tel: ${data.schoolPhone || ''} · ${data.schoolEmail || ''}</div>
             </td>
-            <td class="header-right">${data.schoolLogo ? `<img src="${data.schoolLogo}" style="max-width:35px;max-height:35px;object-fit:contain;" />` : ''}</td>
+            <td class="header-right">${data.schoolLogo ? `<img src="${data.schoolLogo}" style="max-width:70px;max-height:70px;object-fit:contain;" />` : ''}</td>
           </tr>
         </table>
       </div>
@@ -2361,7 +2366,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
       <div class="page">
 
       <!-- MARK OBTAINABLE / OBTAINED / NO IN CLASS — ⭐ wrapper 2px noir + border-radius:8px -->
-      <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;overflow:hidden;margin-bottom:6px;">
+      <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;overflow:hidden;margin-bottom:12px;">
         <table style="width:100%;border-collapse:collapse;">
           <tr style="background:#0A2A5E;color:white;">
             <th style="padding:5px;font-size:9px;text-transform:uppercase;border-right:1px solid rgba(255,255,255,0.35);border-bottom:1px solid #000;">Mark Obtainable</th>
@@ -2383,7 +2388,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
            backend, pas de calcul frontend. Affichée même si null (placeholder
            « — / reference »). Uniquement pour le bulletin EN SECONDARY (pas
            pour EN primary qui n'a pas de conduite). -->
-      <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;overflow:hidden;margin-bottom:6px;">
+      <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;overflow:hidden;margin-bottom:12px;">
         <table style="width:100%;border-collapse:collapse;">
           <tr style="background:#0A2A5E;color:white;">
             <th style="padding:5px;font-size:9px;text-transform:uppercase;border-right:1px solid rgba(255,255,255,0.35);border-bottom:1px solid #000;">Conduct</th>
@@ -2408,20 +2413,20 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
       ` : ''}
 
       <!-- CLASS TEACHER'S COMMENT (Teacher's Appreciation + Comments — grille /100) — ⭐ border-radius:8px -->
-      <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;padding:6px;margin-bottom:6px;">
+      <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;padding:6px;margin-bottom:12px;">
         <div style="font-size:9px;font-weight:bold;color:#0A2A5E;text-transform:uppercase;margin-bottom:4px;">Class Teacher&rsquo;s Comment</div>
         <div style="font-size:9px;color:#1a1a1a;line-height:1.5;margin-bottom:4px;"><em>${teacherAppreciation}</em></div>
         ${teacherCommentLines || '<div style="font-size:9px;color:#64748b;">&mdash;</div>'}
       </div>
 
       <!-- NEXT TERM BEGINS — ⭐ border-radius:8px -->
-      <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;padding:5px 6px;margin-bottom:6px;font-size:9px;">
+      <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;padding:5px 6px;margin-bottom:12px;font-size:9px;">
         <span style="font-weight:bold;color:#0A2A5E;text-transform:uppercase;">Next term begins:</span>
         <strong>${nextTermStart}</strong>
       </div>
 
       <!-- AFFECTIVE ASSESSMENT: PSYCHOMOTOR SKILLS (2 colonnes A–E — Report Book) — ⭐ border-radius:8px -->
-      <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;padding:6px;margin-bottom:6px;">
+      <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;padding:6px;margin-bottom:12px;">
         <div style="font-size:9px;font-weight:bold;color:#0A2A5E;text-transform:uppercase;margin-bottom:4px;text-align:center;">Affective Assessment: Psychomotor Skills</div>
         <table style="width:100%;border-collapse:collapse;">
           <tr>
@@ -2442,14 +2447,14 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
       </div>
 
       <!-- HEADMASTER(MISTRESS)'S COMMENT (grille /100) — ⭐ border-radius:8px -->
-      <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;padding:6px;margin-bottom:6px;">
+      <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;padding:6px;margin-bottom:12px;">
         <div style="font-size:9px;font-weight:bold;color:#0A2A5E;text-transform:uppercase;margin-bottom:4px;">Headmaster(mistress)&rsquo;s Comment</div>
         <div style="font-size:9px;color:#1a1a1a;line-height:1.5;text-align:justify;min-height:22px;">${directorComment}</div>
       </div>
 
       <!-- SIGNATURES: Class Teacher + Headmaster + Parent (3 signatures) — ⭐ border-radius:8px
            ⭐ 2026-11-24 — PAGE UNIQUE A4 : hauteurs 35 → 30px + marges compactées -->
-      <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;padding:4px;margin-bottom:4px;">
+      <div class="blk-avoid" style="border:2px solid #000;border-radius:8px;padding:4px;margin-bottom:8px;">
         <table style="width:100%;border-collapse:collapse;">
           <tr>
             <td style="width:33%;text-align:center;vertical-align:bottom;padding:4px 3px;">
@@ -2472,7 +2477,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
       </div>
 
       <!-- QR CODE -->
-      <div class="blk-avoid" style="text-align:center;margin-top:4px;">
+      <div class="blk-avoid" style="text-align:center;margin-top:8px;">
         <img src="${qrCode}" style="width:36px;height:36px;" alt="QR" />
         <div style="font-size:7px;color:#94a3b8;">Verification code</div>
       </div>
@@ -2497,9 +2502,11 @@ body { font-family:'Times New Roman',Georgia,serif; color:#1a1a1a; font-size:10p
 /* ⭐ 2026-11-24 — PAGE UNIQUE A4 : plus AUCUN saut de page explicite — le
    bulletin entier (notes + synthèse + appréciations + signatures) est un
    flux continu sur UNE page A4 portrait (retour promoteur). */
-/* ⭐ 2026-11-24 — header EN compacté (14 → 8px) : le Report Book secondaire
-   (conduct + grilles + 10 matières) doit tenir sur la page unique A4. */
-.header { margin-bottom:8px; padding-bottom:5px; border-bottom:2px solid #0A2A5E; }
+/* ⭐ 2026-12-16 (retour promoteur) — ESPACEMENTS DOUBLÉS entre chaque section :
+   en-tête → titre 14 → 28px (EN : 8 → 16px, VPM : 12 → 24px), titre → infos
+   élève 6 → 12px, infos élève → tableau 6 → 12px, tous les blocs suivants ×2 —
+   rendu plus aéré, IDENTIQUE web ↔ mobile (moteur PDF partagé). */
+.header { margin-bottom:16px; padding-bottom:5px; border-bottom:2px solid #0A2A5E; }
 .header-table { width:100%; border-collapse:collapse; }
 .header-table td { vertical-align:middle; padding:2px 4px; }
 .header-left { text-align:center; width:12%; }
@@ -2514,10 +2521,10 @@ body { font-family:'Times New Roman',Georgia,serif; color:#1a1a1a; font-size:10p
 /* ⭐ 2026-10-05 — TITRE : encadré navy sur fond gris clair (même standard
    que la piste FR) — plus de bandeau navy plein qui alourdissait la mise
    en page et différait du modèle corrigé. */
-.bulletin-title { text-align:center; border:2px solid #0A2A5E; border-radius:8px; padding:4px 8px; margin-bottom:6px; font-size:11px; font-weight:bold; text-transform:uppercase; color:#0A2A5E; background:#f1f5f9; }
+.bulletin-title { text-align:center; border:2px solid #0A2A5E; border-radius:8px; padding:4px 8px; margin-bottom:12px; font-size:11px; font-weight:bold; text-transform:uppercase; color:#0A2A5E; background:#f1f5f9; }
 /* ⭐ 2026-10-05 — INFOS ÉLÈVE : cadre sur le wrapper .info-wrap (1px noir +
    border-radius:6px + overflow:hidden), grille interne en collapse. */
-.info-wrap { border:1px solid #000; border-radius:6px; overflow:hidden; margin-bottom:6px; break-inside:avoid; page-break-inside:avoid; }
+.info-wrap { border:1px solid #000; border-radius:6px; overflow:hidden; margin-bottom:12px; break-inside:avoid; page-break-inside:avoid; }
 .info-table { width:100%; border-collapse:collapse; }
 .info-table td { border-right:1px solid #000; border-bottom:1px solid #000; padding:4px 6px; font-size:9px; background:#f1f5f9; }
 .info-table td:last-child { border-right:none; }
@@ -2816,7 +2823,7 @@ body { font-family:'Times New Roman',Georgia,serif; color:#1a1a1a; font-size:10p
 /* ⭐ 2026-11-24 — PAGE UNIQUE A4 : plus AUCUN saut de page explicite — le
    bulletin entier (notes + synthèse + appréciations + signatures) est un
    flux continu sur UNE page A4 portrait (retour promoteur). */
-.header { margin-bottom:12px; padding-bottom:6px; border-bottom:2px solid #0A2A5E; }
+.header { margin-bottom:24px; padding-bottom:6px; border-bottom:2px solid #0A2A5E; }
 .header-table { width:100%; border-collapse:collapse; }
 .header-table td { vertical-align:middle; padding:3px 5px; }
 .header-left { text-align:center; width:12%; }
@@ -2829,10 +2836,10 @@ body { font-family:'Times New Roman',Georgia,serif; color:#1a1a1a; font-size:10p
 .school-name { font-size:11px; font-weight:bold; text-transform:uppercase; margin-top:3px; color:#0A2A5E; }
 .school-info { font-size:7px; color:#555; margin-top:2px; font-style:italic; }
 /* ⭐ T37 — TITRE : barre encadrée navy (même standard que buildHtml/secondaire). */
-.bulletin-title { text-align:center; border:2px solid #0A2A5E; border-radius:8px; padding:4px 8px; margin-bottom:6px; font-size:10px; font-weight:bold; text-transform:uppercase; color:#0A2A5E; background:#f1f5f9; }
+.bulletin-title { text-align:center; border:2px solid #0A2A5E; border-radius:8px; padding:4px 8px; margin-bottom:12px; font-size:10px; font-weight:bold; text-transform:uppercase; color:#0A2A5E; background:#f1f5f9; }
 /* ⭐ T37 — INFOS ÉLÈVE : cadre sur le wrapper .info-wrap (plus de
    border-radius directement sur <table> : coin coupé), grille en collapse. */
-.info-wrap { border:1px solid #000; border-radius:6px; overflow:hidden; margin-bottom:8px; break-inside:avoid; page-break-inside:avoid; }
+.info-wrap { border:1px solid #000; border-radius:6px; overflow:hidden; margin-bottom:16px; break-inside:avoid; page-break-inside:avoid; }
 .info-table { width:100%; border-collapse:collapse; }
 .info-table td { border-right:1px solid #000; border-bottom:1px solid #000; padding:4px 6px; font-size:9px; background:#f1f5f9; }
 .info-table td:last-child { border-right:none; }
@@ -2855,15 +2862,15 @@ table.notes tr { break-inside:avoid; page-break-inside:avoid; }
 .student-photo-placeholder { width:45px; height:50px; border:1px solid #000; border-radius:2px; display:flex; align-items:center; justify-content:center; font-size:7px; color:#94a3b8; background:#f1f5f9; }
 /* ⭐ T37 — blocs de bas de page insécables (synthèse, signatures, QR). */
 .blk-avoid { break-inside:avoid; page-break-inside:avoid; }
-.synthesis { display:flex; justify-content:space-around; margin-top:8px; gap:6px; }
+.synthesis { display:flex; justify-content:space-around; margin-top:16px; gap:6px; }
 .synthesis div { text-align:center; padding:5px 8px; border:1px solid #e2e8f0; border-radius:3px; flex:1; background:#f1f5f9; }
 .synthesis .label { font-size:8px; color:#64748b; text-transform:uppercase; font-weight:bold; }
 .synthesis .value { font-size:12px; font-weight:bold; margin-top:2px; }
-.signatures { display:flex; justify-content:space-between; margin-top:20px; gap:12px; }
+.signatures { display:flex; justify-content:space-between; margin-top:40px; gap:12px; }
 .sig-box { flex:1; text-align:center; border-top:1px solid #94a3b8; padding-top:4px; }
 .sig-box .sig-label { font-size:9px; font-weight:bold; color:#0A2A5E; }
 .sig-box .sig-line { margin-top:30px; font-size:7px; color:#94a3b8; }
-.official-notice { font-size:8px; font-style:italic; font-weight:bold; color:#0A2A5E; text-align:left; margin-top:10px; }
+.official-notice { font-size:8px; font-style:italic; font-weight:bold; color:#0A2A5E; text-align:left; margin-top:20px; }
 </style></head>
 <body>
 ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="width:400px;height:400px;object-fit:contain;" alt="" />` : ''}
@@ -2873,7 +2880,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
   <div class="header">
     <table class="header-table">
       <tr>
-        <td class="header-left"><img src="${beninFlag}" alt="Drapeau" style="width:30px;height:20px;" /></td>
+        <td class="header-left"><img src="${beninFlag}" alt="Drapeau" style="width:60px;height:40px;" /></td>
         <td class="header-center">
           <div class="republique">${header.republicLabel}</div>
           <div class="divider"><div class="divider-line"></div></div>
@@ -2882,7 +2889,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
           <div class="school-name">${data.schoolName}</div>
           <div class="school-info">${data.schoolSlogan ? `« ${data.schoolSlogan} » · ` : ''}${data.schoolAddress || ''} · Tél: ${data.schoolPhone || ''} · ${data.schoolEmail || ''}</div>
         </td>
-        <td class="header-right">${data.schoolLogo ? `<img src="${data.schoolLogo}" style="max-width:35px;max-height:35px;object-fit:contain;" />` : ''}</td>
+        <td class="header-right">${data.schoolLogo ? `<img src="${data.schoolLogo}" style="max-width:70px;max-height:70px;object-fit:contain;" />` : ''}</td>
       </tr>
     </table>
   </div>
@@ -2954,7 +2961,7 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
   </div>
 
   <!-- MENTION OFFICIELLE + QR (⭐ T37 — bloc insécable) -->
-  <div class="blk-avoid" style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:8px;">
+  <div class="blk-avoid" style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:16px;">
     <div class="official-notice">Ce bulletin est établi qu'une seule fois,<br/>veuillez le conserver précieusement.</div>
     <div style="text-align:center;">
       <img src="${qrCode}" style="width:35px;height:35px;" alt="QR" />

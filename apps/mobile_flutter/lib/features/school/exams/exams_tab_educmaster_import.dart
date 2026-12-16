@@ -163,7 +163,8 @@ class _ExamsEducmasterImportTabState
           .toList();
       // ⭐ Niveau imposé par la portée du module (ÉTAPE 1) + classes
       //    isolées niveau + piste (miroir filterClassesForLevel web).
-      final ExamScope? scope = examScopeOf(ref);
+      //    (2026-12-16 — réutilise `scope` déjà déclaré ligne 147 : la
+      //    seconde déclaration cassait la compilation release.)
       final List<Map<String, dynamic>> levelClasses = scope != null && scope.levelId.isNotEmpty
           ? filterClassesForLevel(classes, scope.levelId, scope.language)
           : classes;

@@ -4018,8 +4018,11 @@ class _FicheEditorSheetState extends State<_FicheEditorSheet> {
           } else if (v is String || v is num) {
             _maternelle[mk] = pedaHtmlToPlain((v ?? '').toString());
           } else if (v is Map) {
-            _maternelle[mk] = v.map((Object key, Object value) =>
-                MapEntry(key.toString(), value));
+            // 2026-12-16 — closure typée (Object, Object) refusée par
+            //    Map<dynamic, dynamic>.map : paramètres dynamiques + entry
+            //    explicitement typée.
+            _maternelle[mk] = v.map((dynamic key, dynamic value) =>
+                MapEntry<String, dynamic>(key.toString(), value));
           }
           return;
         }

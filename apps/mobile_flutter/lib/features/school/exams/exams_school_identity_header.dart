@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/api/api_client.dart';
+// 2026-12-16 — apiClientProvider vit dans auth_controller (comme les autres
+//    onglets exams) : son absence cassait la compilation release.
+import '../../../core/auth/auth_controller.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════

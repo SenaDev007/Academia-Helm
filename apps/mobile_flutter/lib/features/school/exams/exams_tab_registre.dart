@@ -2109,7 +2109,9 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
     final DateTime? d1 = DateTime.tryParse(sd);
     final DateTime? d2 = DateTime.tryParse(ed);
     if (d1 == null) return '';
-    final String fmt(DateTime d) =>
+    // 2026-12-16 — une fonction locale ne peut PAS porter `final`
+    //    (erreur « Can't have modifier 'final' here » en release).
+    String fmt(DateTime d) =>
         '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
     if (d2 == null || d2 == d1) return ' · ${fmt(d1)}';
     return ' · ${fmt(d1)} → ${fmt(d2)}';

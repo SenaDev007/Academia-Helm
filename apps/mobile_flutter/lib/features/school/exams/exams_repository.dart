@@ -735,8 +735,11 @@ class ExamsRepository {
   ///    comme le web. `AccessScopeGuard` valide la valeur (dans le périmètre).
   Future<List<Map<String, dynamic>>> classes(String year,
       {String? schoolLevelId}) async {
-    return _classesPaged(year, schoolLevelId: schoolLevelId,
-        strict: false);
+    // 2026-12-16 — _classesPaged est nullable (variante strict) : la
+    //    variante permissive conserve son contrat « erreurs → [] ».
+    return await _classesPaged(year, schoolLevelId: schoolLevelId,
+            strict: false) ??
+        const <Map<String, dynamic>>[];
   }
 
   /// ⭐ 2026-12-16 — Variante STRICTE de `classes` : null = échec

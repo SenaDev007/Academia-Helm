@@ -258,7 +258,7 @@ BigInt _randomBits(int bits) {
 }
 
 BigInt _generatePrime(int bits) {
-  const BigInt e = BigInt.from(65537);
+  final BigInt e = BigInt.from(65537); // BigInt.from n'est pas const
   while (true) {
     final BigInt c =
         _randomBits(bits) | (BigInt.one << (bits - 1)) | BigInt.one;
@@ -271,7 +271,7 @@ BigInt _generatePrime(int bits) {
 /// Génère une paire RSA-2048 (exposant 65537, CRT complet). Retourne le JSON
 /// hexadécimal de la clé privée (types simples → envoyable depuis un isolate).
 Map<String, String> generateRsaKeyPairJson() {
-  const BigInt e = BigInt.from(65537);
+  final BigInt e = BigInt.from(65537); // BigInt.from n'est pas const
   while (true) {
     final BigInt p = _generatePrime(1024);
     final BigInt q = _generatePrime(1024);
@@ -282,7 +282,7 @@ Map<String, String> generateRsaKeyPairJson() {
     if ((n >> 2047) != BigInt.one) continue; // exactement 2048 bits
     final BigInt phi = (p - BigInt.one) * (q - BigInt.one);
     final BigInt d = _modInverse(e, phi);
-    if (d == BigInt.minusOne) continue;
+    if (d == -BigInt.one) continue;
     return <String, String>{
       'n': n.toRadixString(16),
       'e': e.toRadixString(16),
@@ -310,7 +310,7 @@ BigInt _modInverse(BigInt a, BigInt m) {
     oldS = s;
     s = tS;
   }
-  if (oldR != BigInt.one) return BigInt.minusOne; // pas inversible
+  if (oldR != BigInt.one) return -BigInt.one; // pas inversible
   return ((oldS % m) + m) % m;
 }
 

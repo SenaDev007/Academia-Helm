@@ -734,6 +734,26 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
     return 'PRESENT';
   }
 
+  /// ⭐ Statut UNIFORME de l'élève au rattrapage (groupe [P][A][M] de la
+  ///    carte, miroir setRetakeAll web) : actif seulement si TOUTES les
+  ///    matières éligibles partagent le même statut ; état mixte → '' (aucun
+  ///    bouton actif — le détail par matière fait foi).
+  String _studentStatus(String studentId) {
+    String? uniform;
+    bool any = false;
+    for (final ExamEvaluation ev in _groupEvals) {
+      if (_rowOf(studentId, ev.id) == null) continue;
+      final String st = _statusOf(studentId, ev.id);
+      if (!any) {
+        uniform = st;
+        any = true;
+      } else if (uniform != st) {
+        return '';
+      }
+    }
+    return any ? (uniform ?? 'PRESENT') : 'PRESENT';
+  }
+
   /// ⭐ Bascule du statut AU rattrapage d'UNE cellule (élève × matière) —
   /// miroir web setCell (RetakeSheet) : re-cliquer le même statut remet à
   /// Présent (valeurs ENREGISTRÉES restaurées) ; absent/malade vide la saisie.

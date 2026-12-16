@@ -5265,8 +5265,10 @@ class _FicheEditorSheetState extends State<_FicheEditorSheet> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-                ZoomableTable(  // ⭐ pinch-zoom
-          child:           ZoomableTable(  // ⭐ pinch-zoom
+          // ⭐ 2026-12-17 — UN SEUL niveau de ZoomableTable : le double
+          //    imbriquement (erreur de la passe zoom 1.0.95) posait l'enfant
+          //    sous des contraintes infinies → fiche maternelle blanche.
+          ZoomableTable(  // ⭐ pinch-zoom
             child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Column(
@@ -5330,7 +5332,6 @@ class _FicheEditorSheetState extends State<_FicheEditorSheet> {
           ),
         ),
           ),
-        ),
         if (!_readOnly)
           Align(
             alignment: Alignment.centerLeft,

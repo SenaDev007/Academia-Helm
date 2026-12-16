@@ -2,34 +2,36 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// ZOOMABLE TABLE v2 (2026-12-17) — pinch-to-zoom local SANS accaparer les
-// gestes et SANS toucher au layout (réécriture après régression 1.0.95+103).
+// ZOOMABLE TABLE v2 — pinch-to-zoom LOCAL, 100% transparent au layout.
 //
-// V1 (InteractiveViewer) avait DEUX défauts fatals :
-//   1. SCROLL FIGÉ partout — le ScaleGestureRecognizer d'InteractiveViewer
-//      accepte l'arène dès le premier déplacement À UN SEUL doigt (il le
-//      traite comme un pan) : le scroll vertical de la page (extérieur au
-//      tableau) ne recevait plus aucun geste → saisie des notes, validation,
-//      déverrouillage, registre, rattrapage… tous « figés » ;
-//   2. CONTENU BLANC — InteractiveViewer(constrained: false) enveloppe le
-//      child dans un OverflowBox (alignment non null) qui se dimensionne à
-//      constraints.biggest : dans un ListView (hauteur NON BORNÉE) la
-//      hauteur devenait INFINIE → exception de layout → tableau invisible
-//      (bulletins trimestriel/annuel, bulletins d'évaluation, vues par
-//      matière…).
+// Régression corrigée (retour promoteur 2026-12-17) : la v1 enveloppait le
+// tableau dans un InteractiveViewer(constrained:false) — deux défauts
+// structurels (vérifiés dans la source Flutter interactive_viewer.dart) :
+//   1. constrained:false → l'enfant est posé sous OverflowBox(maxWidth:∞,
+//      maxHeight:∞) → TOUT DataTable dessous reçoit des contraintes infinies
+//      → exception de layout → ErrorWidget → PAGES BLANCHES (Mes classes,
+//      relevés annuels, planification mensuelle, cahier journal, fiches…),
+//      et un double ZoomableTable imbriqué faisait planter la fiche.
+//   2. le GestureDetector onScale* d'IV installe un ScaleGestureRecognizer
+//      qui ACCEPTE les drags à UN doigt → il gagne l'arène face aux
+//      SingleChildScrollView internes même avec panEnabled:false → le scroll
+//      vertical du tableau était mort et l'horizontal très lent.
 //
-// V2 — principes :
-//   • ZÉRO impact layout à ×1 : le child est posé TEL QUEL (Transform ne
-//     change pas le layout) — mêmes contraintes qu'avant l'existence du
-//     wrapper, rendu pixel-identique au widget sans wrapper ;
-//   • ZÉRO interception à un doigt hors zoom : le recognizer MAISON
-//     n'accepte l'arène QUE si DEUX doigts touchent la zone (pinch) — à un
-//     doigt il n'accepte JAMAIS, l'arène revient donc aux scrollables /
-//     boutons du child exactement comme si le wrapper n'existait pas ;
-//   • pinch à deux doigts → zoom ×1..×4 ancré sur le point milieu (focal) ;
-//   • zoom actif : le child est IgnorePointer → un doigt PANNE le contenu
-//     agrandi, le pinch continue de zoomer, double-tap ou bouton
-//     « Taille normale » → retour à ×1.
+// Solution v2 — AUCUN InteractiveViewer :
+//   • layout : ClipRect → RawGestureDetector → IgnorePointer(ignoring: zoom)
+//     → Transform(translate+offset, scale) → enfant. L'enfant reçoit LES
+//     MÊMES contraintES que son parent direct (Transform est un proxy de
+//     layout : à ×1 le rendu est bit-à-bit identique à l'ancien tableau) ;
+//   • gestes : un recognizer MAISON (_TwoFingerScaleGestureRecognizer) qui
+//     n'ACCEPTE l'arène que lorsqu'un DEUXIÈME doigt se pose → à ×1 un seul
+//     doigt n'entre jamais en compétition → les scrolls verticaux et
+//     horizontaux du tableau fonctionnent exactement comme avant (plus de
+//     lenteur, plus de blocage) ; à 2 doigts l'arène est gagnée NET (les
+//     drags en cours sont annulés proprement) et le TABLEAU zoome ;
+//   • zoomé : l'enfant ignore les doigts (IgnorePointer) → 1 doigt PANNE le
+//     tableau agrandi, pincer vers l'intérieur, double-taper ou le bouton
+//     « Taille normale » ramène à ×1 ;
+//   • le zoom global de l'application (hors tableaux) reste inchangé.
 // ═══════════════════════════════════════════════════════════════════════════
 
 class ZoomableTable extends StatefulWidget {
@@ -54,264 +56,317 @@ class ZoomableTable extends StatefulWidget {
 }
 
 class _ZoomableTableState extends State<ZoomableTable> {
-  Matrix4 _value = Matrix4.identity();
-  bool _zoomed = false;
-  Offset? _lastFocal;
-  final GlobalKey _frameKey = GlobalKey();
+  // État de la transformation courante (×1, offset nul = rendu d'origine).
+  double _scale = 1.0;
+  Offset _offset = Offset.zero;
 
-  /// Coordonnées du focal dans le repère du cadre NON transformé (le box du
-  /// GestureDetector == box d'origine du Transform) — c'est le repère dans
-  /// lequel opèrent les matrices T(focal)·S(ratio)·T(−focal).
-  Offset _toFrame(Offset global) {
-    final BuildContext? ctx = _frameKey.currentContext;
-    final RenderObject? ro = ctx?.findRenderObject();
-    if (ro is RenderBox && ro.hasSize) {
-      return ro.globalToLocal(global);
-    }
+  bool get _zoomed => _scale > 1.01;
+
+  // Session de pinch en cours (entre start et end du recognizer 2 doigts).
+  bool _pinching = false;
+  double _baseScale = 1.0;
+  Offset _baseOffset = Offset.zero;
+  Offset _baseFocal = Offset.zero;
+
+  RenderBox? get _box {
+    final RenderObject? ro = context.findRenderObject();
+    return ro is RenderBox ? ro : null;
+  }
+
+  /// Taille de la zone zoomable = taille LAYOUT de l'enfant (non zoomée).
+  Size get _size {
+    final RenderBox? b = _box;
+    if (b == null || !b.hasSize) return Size.zero;
+    return b.size;
+  }
+
+  /// Garde le contenu zoomé dans les bornes : offset ∈ [V(1-s), 0].
+  Offset _clampOffset(Offset o, double scale) {
+    final Size v = _size;
+    if (v.width <= 0 || v.height <= 0) return Offset.zero;
+    final double minX = v.width * (1.0 - scale); // ≤ 0 dès que scale ≥ 1
+    final double minY = v.height * (1.0 - scale);
+    return Offset(
+        o.dx.clamp(minX, 0.0).toDouble(), o.dy.clamp(minY, 0.0).toDouble());
+  }
+
+  Offset _toLocal(Offset global) {
+    final RenderBox? b = _box;
+    if (b != null && b.hasSize) return b.globalToLocal(global);
     return global;
   }
 
-  void _onStart(Offset globalFocal) {
-    _lastFocal = _toFrame(globalFocal);
+  void _onPinchStart(ScaleStartDetails details) {
+    _pinching = true;
+    _baseScale = _scale;
+    _baseOffset = _offset;
+    _baseFocal = _toLocal(details.focalPoint);
   }
 
-  void _onUpdate(double ratio, Offset globalFocal) {
-    final Offset f1 = _toFrame(globalFocal);
-    final Offset f0 = _lastFocal ?? f1;
-    _lastFocal = f1;
-    final double cur = _value.getMaxScaleOnAxis();
-    final double next = (cur * ratio).clamp(1.0, widget.maxScale);
-    if (next <= 1.0005) {
-      // Retour à l'échelle normale : identité stricte (fin du pan/zoom).
-      if (!_value.isIdentity() || _zoomed) {
-        setState(() {
-          _value = Matrix4.identity();
-          _zoomed = false;
-          _lastFocal = null;
-        });
-      }
-      return;
-    }
-    final double eff = cur > 0 ? next / cur : 1.0;
-    // Zoom ancré sur le focal + pan (focal déplacé) :
-    // M' = T(f1) · S(eff) · T(−f0) · M — le point du child sous f0 reste
-    // sous f1 et l'échelle est multipliée par eff.
-    final Matrix4 op = Matrix4.translationValues(f1.dx, f1.dy, 0)
-      ..multiply(Matrix4.diagonal3Values(eff, eff, 1.0))
-      ..multiply(Matrix4.translationValues(-f0.dx, -f0.dy, 0));
+  void _onPinchUpdate(ScaleUpdateDetails details) {
+    if (!_pinching) return;
+    final Offset focal = _toLocal(details.focalPoint);
+    final double scale =
+        (_baseScale * details.scale).clamp(1.0, widget.maxScale).toDouble();
+    // Point du contenu sous les doigts au démarrage : c = (f0 - o0) / s0.
+    // Le garder fixe sous le foyer courant : o = f - c × s.
+    final Offset content =
+        (_baseFocal - _baseOffset) / _baseScale;
+    final Offset offset = _clampOffset(focal - content * scale, scale);
     setState(() {
-      _value = op.clone()..multiply(_value);
-      _zoomed = true;
+      _scale = scale;
+      _offset = offset;
     });
   }
 
-  void _onEnd() {
-    _lastFocal = null; // le zoom reste actif jusqu'au reset
+  void _onPinchEnd(ScaleEndDetails details) {
+    _pinching = false;
+    if (_scale <= 1.02) {
+      _reset();
+    } else {
+      // Rester zoomé : IgnorePointer + pan + pastille déjà reflétés par le
+      // dernier setState d'update. Pas d'action supplémentaire.
+    }
   }
 
   void _reset() {
-    if (_value.isIdentity() && !_zoomed) return;
     setState(() {
-      _value = Matrix4.identity();
-      _zoomed = false;
-      _lastFocal = null;
+      _scale = 1.0;
+      _offset = Offset.zero;
     });
   }
 
+  void _onPanStart(DragStartDetails details) {}
+
+  void _onPanUpdate(DragUpdateDetails details) {
+    if (!_zoomed || _pinching) return;
+    setState(() {
+      _offset = _clampOffset(_offset + details.delta, _scale);
+    });
+  }
+
+  void _onPanEnd(DragEndDetails details) {}
+
   @override
   Widget build(BuildContext context) {
-    return ClipRect(
-      child: Stack(
-        children: <Widget>[
-          Padding(
-            padding: widget.padding,
+    final Widget transformed = Transform(
+      alignment: Alignment.topLeft,
+      transform: Matrix4.identity()
+        ..translate(_offset.dx, _offset.dy)
+        ..scale(_scale),
+      child: widget.child,
+    );
+
+    return Stack(
+      clipBehavior: Clip.hardEdge,
+      children: <Widget>[
+        Padding(
+          padding: widget.padding,
+          child: ClipRect(
             child: RawGestureDetector(
-              // Opaque : la zone du tableau est une cible même là où le child
-              // est transparent — indispensable pour PANner le contenu agrandi
-              // (child alors en IgnorePointer).
-              behavior: HitTestBehavior.opaque,
+              // Translucide : capte les doigts même sur les interstices du
+              // tableau SANS empêcher l'enfant (à ×1) ni les ancêtres
+              // (scrolls de page) d'être touchés.
+              behavior: HitTestBehavior.translucent,
               gestures: <Type, GestureRecognizerFactory>{
-                _PinchRecognizer:
-                    GestureRecognizerFactoryWithHandlers<_PinchRecognizer>(
-                  () => _PinchRecognizer(
-                    zoomed: () => _zoomed,
-                    onStart: _onStart,
-                    onUpdate: _onUpdate,
-                    onEnd: _onEnd,
+                // Pinch : n'accepte qu'à partir de 2 doigts → zéro
+                // interférence avec le scroll à 1 doigt.
+                _TwoFingerScaleGestureRecognizer:
+                    GestureRecognizerFactoryWithHandlers<
+                        _TwoFingerScaleGestureRecognizer>(
+                  () => _TwoFingerScaleGestureRecognizer(
+                    debugOwner: this,
+                    onStart: _onPinchStart,
+                    onUpdate: _onPinchUpdate,
+                    onEnd: _onPinchEnd,
                   ),
-                  (_PinchRecognizer instance) {},
+                  (_TwoFingerScaleGestureRecognizer instance) {},
                 ),
+                // Zoomé : 1 doigt = pan du tableau agrandi (l'enfant ignore
+                // les pointeurs → aucune compétition).
+                if (_zoomed)
+                  PanGestureRecognizer:
+                      GestureRecognizerFactoryWithHandlers<
+                          PanGestureRecognizer>(
+                    () => PanGestureRecognizer(debugOwner: this),
+                    (PanGestureRecognizer instance) {
+                      instance.onStart = _onPanStart;
+                      instance.onUpdate = _onPanUpdate;
+                      instance.onEnd = _onPanEnd;
+                    },
+                  ),
+                // Zoomé : double-tap = retour à la taille normale.
+                if (_zoomed)
+                  DoubleTapGestureRecognizer:
+                      GestureRecognizerFactoryWithHandlers<
+                          DoubleTapGestureRecognizer>(
+                    () => DoubleTapGestureRecognizer(debugOwner: this),
+                    (DoubleTapGestureRecognizer instance) {
+                      instance.onDoubleTap = _reset;
+                    },
+                  ),
               },
               child: IgnorePointer(
-                // Zoom actif : le child ignore les doigts → le recognizer
-                // panne/zoome d'un seul geste (scrolls internes cédés).
+                // Zoom actif : l'enfant ignore les doigts → le pan/zoom d'UN
+                // doigt pilote le tableau agrandi (les scrolls internes
+                // cèdent volontairement le geste).
                 ignoring: _zoomed,
-                child: GestureDetector(
-                  // Double-tap : retour à la taille normale (uniquement
-                  // zoomé — hors zoom, AUCUN recognizer supplémentaire pour
-                  // ne pas retarder les taps du tableau).
-                  onDoubleTap: _zoomed ? _reset : null,
-                  child: Transform(
-                    alignment: Alignment.topLeft,
-                    transform: _value,
-                    child: widget.child,
+                child: transformed,
+              ),
+            ),
+          ),
+        ),
+        // Pastille flottante de réinitialisation (visible zoomé seulement).
+        if (_zoomed)
+          Positioned(
+            top: 6,
+            right: 6,
+            child: Material(
+              color: const Color(0xCC0F172A),
+              borderRadius: BorderRadius.circular(14),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: _reset,
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(Icons.fit_screen_outlined,
+                          size: 13, color: Colors.white),
+                      SizedBox(width: 4),
+                      Text('Taille normale',
+                          style: TextStyle(
+                              fontSize: 10.5,
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600)),
+                    ],
                   ),
                 ),
               ),
             ),
           ),
-          // Pastille flottante de réinitialisation (visible zoomé seulement).
-          if (_zoomed)
-            Positioned(
-              top: 6,
-              right: 6,
-              child: Material(
-                color: const Color(0xCC0F172A),
-                borderRadius: BorderRadius.circular(14),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: _reset,
-                  child: const Padding(
-                    padding:
-                        EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Icon(Icons.fit_screen_outlined,
-                            size: 13, color: Colors.white),
-                        SizedBox(width: 4),
-                        Text('Taille normale',
-                            style: TextStyle(
-                                fontSize: 10.5,
-                                color: Colors.white,
-                                fontWeight: FontWeight.w600)),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
+      ],
     );
   }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Recognizer « pinch à deux doigts » :
-//   • 1 doigt hors zoom : n'accepte JAMAIS l'arène → au sweep (pointer up
-//     sans gagnant), le membre le plus PROFOND gagne = les tap/drag du
-//     child → scroll et boutons du tableau fonctionnent à l'identique ;
-//   • 2ᵉ doigt posé : resolve(accepted) immédiat sur TOUTES les arènes
-//     suivies (avant tout déplacement) → le pinch démarre même posé sur un
-//     scrollable interne ;
-//   • 1 doigt PENDANT le zoom : accept au slop (kTouchSlop, comme les
-//     scrollables — le plus profond reçoit le move en premier, donc gagne)
-//     → panne le contenu agrandi.
+// RECOGNIZER « 2 DOIGTS UNIQUEMENT » — le cœur de la correction.
+//
+// Un recognizer standard (scale/pan) accepte l'arène dès qu'un doigt bouge →
+// il vole le geste aux SingleChildScrollView internes. Celui-ci ne devient
+// JAMAIS candidat tant qu'un seul doigt est posé :
+//   • 1 doigt  → jamais accepté → l'arène est balayée au relâchement en
+//     faveur du scroll interne (comportement d'origine, identique) ;
+//   • 2e doigt → ACCEPTATION IMMÉDIATE des deux arènes → le tableau zoome
+//     et les drags de scroll en cours sont annulés proprement (aucune
+//     course scroll↔zoom, aucune lenteur).
 // ═══════════════════════════════════════════════════════════════════════════
-class _PinchRecognizer extends OneSequenceGestureRecognizer {
-  _PinchRecognizer({
-    required this.zoomed,
+
+class _TwoFingerScaleGestureRecognizer extends OneSequenceGestureRecognizer {
+  _TwoFingerScaleGestureRecognizer({
+    required Object debugOwner,
     required this.onStart,
     required this.onUpdate,
     required this.onEnd,
-  });
+  }) : super(debugOwner: debugOwner);
 
-  /// Zoom déjà actif → le drag à un doigt panne (accept au slop).
-  final bool Function() zoomed;
-  final void Function(Offset globalFocal) onStart;
-  final void Function(double scaleRatio, Offset globalFocal) onUpdate;
-  final VoidCallback onEnd;
+  final GestureScaleStartCallback onStart;
+  final GestureScaleUpdateCallback onUpdate;
+  final GestureScaleEndCallback onEnd;
 
-  final Map<int, Offset> _down = <int, Offset>{};
-  final Map<int, Offset> _current = <int, Offset>{};
-  bool _accepted = false;
-  double _span = 0;
+  final Map<int, Offset> _pointers = <int, Offset>{};
+  final Set<int> _accepted = <int>{};
+  bool _active = false;
+  double _startSpan = 0.0;
 
   Offset get _focal {
-    final List<Offset> p = _current.values.toList();
-    if (p.isEmpty) return Offset.zero;
-    double dx = 0, dy = 0;
-    for (final Offset o in p) {
-      dx += o.dx;
-      dy += o.dy;
+    double x = 0, y = 0;
+    for (final Offset o in _pointers.values) {
+      x += o.dx;
+      y += o.dy;
     }
-    return Offset(dx / p.length, dy / p.length);
+    return _pointers.isEmpty
+        ? Offset.zero
+        : Offset(x / _pointers.length, y / _pointers.length);
   }
 
-  double get _spanNow {
-    final List<Offset> p = _current.values.toList();
-    if (p.length < 2) return _span;
-    return (p[0] - p[1]).distance;
-  }
-
-  void _accept() {
-    if (_accepted) return;
-    _accepted = true;
-    resolve(GestureDisposition.accepted);
-    _span = _spanNow;
-    onStart(_focal);
+  double get _span {
+    if (_pointers.length < 2) return 0;
+    final List<Offset> pts = _pointers.values.toList();
+    return (pts[0] - pts[1]).distance;
   }
 
   @override
-  void addPointer(PointerDownEvent event) {
-    startTrackingPointer(event.pointer);
-    _down[event.pointer] = event.position;
-    _current[event.pointer] = event.position;
-    // ⭐ 2ᵉ doigt posé → gain immédiat de toutes les arènes (avant tout
-    //    déplacement) : le pinch l'emporte même au-dessus d'un scrollable.
-    if (_current.length >= 2) _accept();
+  void addAllowedPointer(PointerDownEvent event) {
+    startTrackingPointer(event.pointer, event.transform);
+    _pointers[event.pointer] = event.position;
+    // Deuxième doigt → prise de contrôle immédiate des arènes.
+    if (!_active && _pointers.length >= 2) {
+      _active = true;
+      _startSpan = _span;
+      for (final int pointer in _pointers.keys) {
+        _accepted.add(pointer);
+        resolvePointer(pointer, GestureDisposition.accepted);
+      }
+      onStart(ScaleStartDetails(
+        focalPoint: _focal,
+        localFocalPoint: _focal,
+        pointerCount: _pointers.length,
+      ));
+    }
   }
 
   @override
   void handleEvent(PointerEvent event) {
-    if (event is PointerMoveEvent && _current.containsKey(event.pointer)) {
-      _current[event.pointer] = event.position;
-      if (!_accepted) {
-        if (_current.length >= 2) {
-          _accept();
-        } else if (zoomed()) {
-          final Offset start = _down[event.pointer] ?? event.position;
-          if ((event.position - start).distance > kTouchSlop) _accept();
+    if (event is PointerMoveEvent && _pointers.containsKey(event.pointer)) {
+      _pointers[event.pointer] = event.position;
+      if (_active) {
+        final double scale =
+            _startSpan > 0 ? (_span / _startSpan) : 1.0;
+        onUpdate(ScaleUpdateDetails(
+          focalPoint: _focal,
+          localFocalPoint: _focal,
+          scale: scale,
+          pointerCount: _pointers.length,
+        ));
+      }
+      return;
+    }
+    if (event is PointerUpEvent || event is PointerCancelEvent) {
+      _pointers.remove(event.pointer);
+      _accepted.remove(event.pointer);
+      // Moins de 2 doigts → fin du pinch ; le doigt restant rend son arène
+      // au scroll interne (rejet explicite) pour reprendre sans à-coup.
+      if (_active && _pointers.length < 2) {
+        _active = false;
+        onEnd(ScaleEndDetails(pointerCount: _pointers.length));
+        for (final int pointer in _pointers.keys) {
+          resolvePointer(pointer, GestureDisposition.rejected);
         }
-      }
-      if (_accepted) {
-        final double span = _spanNow;
-        final double ratio = _span > 0 ? span / _span : 1.0;
-        _span = span;
-        onUpdate(ratio, _focal);
-      }
-    } else if (event is PointerUpEvent || event is PointerCancelEvent) {
-      _down.remove(event.pointer);
-      _current.remove(event.pointer);
-      if (_accepted && _current.isEmpty) {
-        _accepted = false;
-        onEnd();
       }
       stopTrackingPointer(event.pointer);
     }
   }
 
   @override
-  void acceptGesture(int pointer) {
-    // Gagné via resolve() (déjà géré dans _accept) ou via l'arène.
-    if (!_accepted && _current.length >= 2) _accept();
-  }
-
-  @override
-  void rejectGesture(int pointer) {
-    // Perdu pour CE pointeur (ex. : le scroll du child a gagné avant le 2ᵉ
-    // doigt) — on le retire du suivi ; le pinch se poursuit sur le reste.
-    _down.remove(pointer);
-    _current.remove(pointer);
-    _span = _spanNow;
-    if (_accepted && _current.isEmpty) {
-      _accepted = false;
-      onEnd();
+  void didStopTrackingLastPointer(int pointer) {
+    // Doigt isolé jamais devenu pinch → libérer l'arène (le balayage du
+    // framework donnera le geste au scroll interne, comme sans le wrapper).
+    if (!_accepted.contains(pointer)) {
+      resolvePointer(pointer, GestureDisposition.rejected);
     }
-    super.rejectGesture(pointer);
   }
 
   @override
-  String get debugDescription => 'pinch to zoom table';
+  void dispose() {
+    _pointers.clear();
+    _accepted.clear();
+    _active = false;
+    super.dispose();
+  }
+
+  @override
+  String get debugDescription => 'two finger scale';
 }

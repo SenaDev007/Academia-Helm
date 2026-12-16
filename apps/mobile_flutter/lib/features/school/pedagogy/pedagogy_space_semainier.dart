@@ -82,13 +82,20 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
       setState(() {
         _myTeacherId = mine?['teacherId']?.toString();
         _configs = configs;
-        _selectedConfigId ??= _myTeacherId != null
+        // ⭐ 2026-12-17 — PARITÉ WEB STRICTE (CahierSemaineTab →
+        //    CahierSemainierContent : selectedWeek = 1 pour TOUS, aucun
+        //    blocage « pas désigné »). Le semainier désigné s'affiche par
+        //    défaut ; SINON SEMAINE 1 (configs.first) — le promoteur,
+        //    le directeur et tout rôle global consultent TOUTES les semaines
+        //    via le sélecteur. La saisie reste réservée au semainier désigné
+        //    (boutons sous condition teacherId) et au statut SUBMITTED/VALIDATED.
+        final PedaSeminarConfig? mineCfg = _myTeacherId != null
             ? configs
                 .where((PedaSeminarConfig c) => c.teacherId == _myTeacherId)
-                .firstOrNull?.id
-            : configs.isNotEmpty
-                ? configs.first.id
-                : null;
+                .firstOrNull
+            : null;
+        _selectedConfigId ??= mineCfg?.id ??
+            (configs.isNotEmpty ? configs.first.id : null);
         _loading = false;
       });
       if (_selectedConfigId != null) await _loadReports();
@@ -156,8 +163,14 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
   // ═════════════════════════════════════════════════════════════════════════
   Widget _cahierView() {
     if (_selected == null) {
+      // ⭐ 2026-12-17 — message honnête : avec le repli S1 ci-dessus, cet état
+      //    ne survient QUE si aucun semainier n'existe pour l'année. L'ancien
+      //    message « pas désigné » bloquait à tort le promoteur/directeur,
+      //    qui a le droit de CONSULTER le cahier de semaine (parité web).
       return const PedaEmptyState(
-        message: 'Vous n\u2019êtes pas désigné(e) semainier cette semaine.',
+        message: 'Aucun semainier configuré pour cette année — la direction '
+            'doit d\u2019abord générer les semainiers via l\u2019onglet '
+            'Paramétrage.',
         icon: Icons.event_note_outlined,
       );
     }

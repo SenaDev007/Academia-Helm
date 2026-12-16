@@ -145,8 +145,8 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
               periodName: translatePeriodName(_periods[i].name, _scope?.language),
               onOpen: () => setState(() {
                 _periodId = _periods[i].id;
-                _selectedEval = null;
-                _sheet = null;
+                _selectedGroup = null;
+                _sheets = const <String, RetakeSheetData>{};
                 _sheetError = null;
                 _navStep = 'classes';
               }),
@@ -248,8 +248,8 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
                               .length,
                           onOpen: () => setState(() {
                             _classId = '${cls['id']}';
-                            _selectedEval = null;
-                            _sheet = null;
+                            _selectedGroup = null;
+                            _sheets = const <String, RetakeSheetData>{};
                             _sheetError = null;
                             _navStep = 'sheet';
                           }),
@@ -269,18 +269,27 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
     if (sc is Map) return ((sc['students'] ?? sc['studentCount'] ?? 0) as num).toInt();
     return 0;
   }
-  ExamEvaluation? _selectedEval;
+  /// ⭐ 2026-12-17 (PARITÉ WEB) — la fiche de rattrapage s'ouvre sur la
+  ///    SESSION ENTIÈRE (miroir web retakes/page.tsx : clic sur la CARTE
+  ///    session → RetakeSheet(group) avec TOUTES les matières du groupe).
+  ///    L'ancienne sélection sur une matière seule était un écart vs web
+  ///    (« la sélection est sur une matière, ce qui n'est pas normal »).
+  List<ExamEvaluation>? _selectedGroup;
 
-  RetakeSheetData? _sheet;
+  /// Fiches de rattrapage PAR évaluation du groupe (batch
+  /// GET …/retakes/evaluations → { evaluationId: { maxScore, rows } }).
+  Map<String, RetakeSheetData> _sheets = const <String, RetakeSheetData>{};
   bool _sheetLoading = false;
   String? _sheetError;
   bool _saving = false;
   bool _validating = false;
   bool _adminEdit = false;
 
-  /// Modifications locales : studentId → note de rattrapage en cours de saisie.
+  /// Modifications locales : « studentId|evaluationId » → saisie en cours
+  /// (une fiche groupe = toutes les matières, miroir RetakeSheet web).
   final Map<String, RetakeEdit> _edits = <String, RetakeEdit>{};
-  /// Contrôleurs de saisie (recréés au chargement, disposés au reset).
+  /// Contrôleurs de saisie (recréés au chargement, disposés au reset) —
+  /// clés « studentId|evaluationId ».
   final Map<String, TextEditingController> _scoreCtrls = <String, TextEditingController>{};
   final Map<String, TextEditingController> _cmCtrls = <String, TextEditingController>{};
   final Map<String, TextEditingController> _cpCtrls = <String, TextEditingController>{};
@@ -344,8 +353,11 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
     }
     // Repli : heuristique sur le nom de l'évaluation/classe (miroir
     // teacher_exams_screen._isMaternelle).
+    final String groupClass = (_selectedGroup == null || _selectedGroup!.isEmpty)
+        ? ''
+        : (_selectedGroup!.first.className ?? '');
     final String n =
-        '${_selectedEval?.className ?? ''} ${_classes.where((Map<String, dynamic> c) => '${c['id']}' == _classId).map((Map<String, dynamic> c) => '${c['name'] ?? ''}').join(' ')}'
+        '$groupClass ${_classes.where((Map<String, dynamic> c) => '${c['id']}' == _classId).map((Map<String, dynamic> c) => '${c['name'] ?? ''}').join(' ')}'
             .toUpperCase();
     if (n.contains('MATERN') || n.contains('NURSERY') || n.contains('SECTION')) {
       return ('MATERNELLE', n.contains('NURSERY'));
@@ -368,7 +380,41 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
   bool get _useCmCp => _isPrimaire && !_selectedIsEn;
 
   /// Rattrapage VALIDÉ (fiche verrouillée — administration seule).
-  bool get _validated => _sheet?.allValidated ?? false;
+  /// ⭐ Statut d'une évaluation du groupe (miroir evalRetakeStatus web) :
+  ///    'NONE' · 'DRAFT' · 'VALIDATED'.
+  String _evalRetakeStatus(String evalId) {
+    final RetakeSheetData? d = _sheets[evalId];
+    if (d == null) return 'NONE';
+    final List<RetakeRow> withRetake =
+        d.rows.where((RetakeRow r) => r.status != null).toList();
+    if (withRetake.isEmpty) return 'NONE';
+    return withRetake.every((RetakeRow r) => r.status == 'VALIDATED')
+        ? 'VALIDATED'
+        : 'DRAFT';
+  }
+
+  List<ExamEvaluation> get _groupEvals =>
+      _selectedGroup ?? const <ExamEvaluation>[];
+
+  bool get _groupHasRetakes => _groupEvals
+      .any((ExamEvaluation e) => _evalRetakeStatus(e.id) != 'NONE');
+
+  /// Groupe verrouillé = des rattrapages existent et AUCUNE évaluation du
+  /// groupe n'est en DRAFT (miroir isLocked web).
+  bool get _validated =>
+      _groupHasRetakes &&
+      _groupEvals.every((ExamEvaluation e) => _evalRetakeStatus(e.id) != 'DRAFT');
+
+  /// Ligne d'éligibilité d'un élève pour une évaluation (row null = non
+  /// éligible à CETTE matière — cellule « — » comme le web).
+  RetakeRow? _rowOf(String studentId, String evalId) {
+    final RetakeSheetData? d = _sheets[evalId];
+    if (d == null) return null;
+    for (final RetakeRow r in d.rows) {
+      if (r.studentId == studentId) return r;
+    }
+    return null;
+  }
   bool get _canEdit => !_validated || _adminEdit;
 
   Future<void> _load() async {
@@ -557,37 +603,54 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
     setState(() => _retakeCounts = out);
   }
 
+  String _fmtCtl(num? v) =>
+      v == null ? '' : (v % 1 == 0 ? v.toInt().toString() : '$v');
+
   Future<void> _loadSheet() async {
-    final ExamEvaluation? ev = _selectedEval;
-    if (ev == null || _repo == null) {
+    final List<ExamEvaluation> group = _groupEvals;
+    if (group.isEmpty || _repo == null) {
       _disposeCtrls();
-      setState(() => _sheet = null);
+      setState(() => _sheets = const <String, RetakeSheetData>{});
       return;
     }
     setState(() => _sheetLoading = true);
-    final Map<String, RetakeSheetData>? sheets = await _repo!.retakeSheets(<String>[ev.id]);
+    final List<String> evalIds = group
+        .map((ExamEvaluation e) => e.id)
+        .where((String s) => s.isNotEmpty)
+        .toSet()
+        .toList();
+    final Map<String, RetakeSheetData>? fetched =
+        await _repo!.retakeSheets(evalIds);
     if (!mounted) return;
-    if (sheets == null) {
+    if (fetched == null) {
       setState(() {
         _sheetError = 'Impossible de charger la fiche de rattrapage — vérifiez la connexion puis réessayez.';
-        _sheet = null;
+        _sheets = const <String, RetakeSheetData>{};
         _sheetLoading = false;
       });
       return;
     }
     _disposeCtrls();
-    final RetakeSheetData data = sheets[ev.id] ??
-        RetakeSheetData(evaluationId: ev.id, maxScore: ev.maxScore, rows: const <RetakeRow>[]);
-    for (final RetakeRow r in data.rows) {
-      _scoreCtrls[r.studentId] = TextEditingController(
-          text: r.score == null ? '' : (r.score! % 1 == 0 ? r.score!.toInt().toString() : '${r.score}'));
-      _cmCtrls[r.studentId] = TextEditingController(
-          text: r.cm == null ? '' : (r.cm! % 1 == 0 ? r.cm!.toInt().toString() : '${r.cm}'));
-      _cpCtrls[r.studentId] = TextEditingController(
-          text: r.cp == null ? '' : (r.cp! % 1 == 0 ? r.cp!.toInt().toString() : '${r.cp}'));
+    final Map<String, RetakeSheetData> loaded = <String, RetakeSheetData>{};
+    for (final ExamEvaluation ev in group) {
+      loaded[ev.id] = fetched[ev.id] ??
+          RetakeSheetData(
+              evaluationId: ev.id,
+              maxScore: ev.maxScore,
+              rows: const <RetakeRow>[]);
+    }
+    // Contrôleurs stables par (élève × matière) — la frappe ne perd ni focus
+    // ni curseur (miroir saisie des notes).
+    for (final RetakeSheetData d in loaded.values) {
+      for (final RetakeRow r in d.rows) {
+        final String key = '${r.studentId}|${d.evaluationId}';
+        _scoreCtrls[key] = TextEditingController(text: _fmtCtl(r.score));
+        _cmCtrls[key] = TextEditingController(text: _fmtCtl(r.cm));
+        _cpCtrls[key] = TextEditingController(text: _fmtCtl(r.cp));
+      }
     }
     setState(() {
-      _sheet = data;
+      _sheets = loaded;
       _sheetError = null;
       _sheetLoading = false;
       _edits.clear();
@@ -595,86 +658,91 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
     });
   }
 
-  // ── Édition ──
-  RetakeEdit _editFor(RetakeRow row) => _edits[row.studentId] ?? _baseEdit(row);
+  // ── Édition (clés « studentId|evaluationId » — fiche groupe) ──
+  RetakeEdit _editFor(String studentId, String evalId) {
+    final RetakeEdit? e = _edits['$studentId|$evalId'];
+    if (e != null) return e;
+    final RetakeRow? row = _rowOf(studentId, evalId);
+    return row != null ? _baseEdit(row) : const RetakeEdit();
+  }
 
-  void _editScore(RetakeRow row, String raw) {
+  void _editScore(String studentId, String evalId, String raw, num max) {
     final String cleaned = raw.trim().replaceAll(',', '.');
-    final num max = _sheet?.maxScore ?? _selectedEval?.maxScore ?? 20;
-    final RetakeEdit cur = _editFor(row);
+    final RetakeEdit cur = _editFor(studentId, evalId);
     if (cleaned.isEmpty) {
-      setState(() => _edits[row.studentId] = RetakeEdit(
+      setState(() => _edits['$studentId|$evalId'] = RetakeEdit(
           score: null, cm: cur.cm, cp: cur.cp, qualitative: cur.qualitative, absent: cur.absent));
       return;
     }
     final num? v = num.tryParse(cleaned);
     if (v == null) return;
     final num clamped = v > max ? max : (v < 0 ? 0 : v);
-    setState(() => _edits[row.studentId] = RetakeEdit(
+    setState(() => _edits['$studentId|$evalId'] = RetakeEdit(
         score: clamped, cm: cur.cm, cp: cur.cp, qualitative: cur.qualitative, absent: null));
   }
 
-  void _editCm(RetakeRow row, String raw) {
+  void _editCm(String studentId, String evalId, String raw) {
     final String cleaned = raw.trim().replaceAll(',', '.');
     final num? v = cleaned.isEmpty ? null : num.tryParse(cleaned);
     if (cleaned.isNotEmpty && v == null) return;
     final num clamped = v == null ? 0 : (v > 18 ? 18 : (v < 0 ? 0 : v));
-    final RetakeEdit cur = _editFor(row);
-    setState(() => _edits[row.studentId] = RetakeEdit(
+    final RetakeEdit cur = _editFor(studentId, evalId);
+    setState(() => _edits['$studentId|$evalId'] = RetakeEdit(
         score: cur.score,
         cm: clamped,
         // ⭐ Parité web : CP éditable seulement si CM ≥ 10 — si CM retombe
-        //    sous 10, la valeur CP en cours est effacée (champ + édition).
-        cp: clamped < 10 ? null : cur.cp,
+        //    sous 10, la valeur CP en cours est remise à 0 (champ + édition).
+        cp: clamped < 10 ? 0 : cur.cp,
         qualitative: cur.qualitative,
         absent: null));
     if (clamped < 10) {
-      final TextEditingController? cpCtrl = _cpCtrls[row.studentId];
+      final TextEditingController? cpCtrl = _cpCtrls['$studentId|$evalId'];
       if (cpCtrl != null && cpCtrl.text.isNotEmpty) cpCtrl.clear();
     }
   }
 
-  void _editCp(RetakeRow row, String raw) {
+  void _editCp(String studentId, String evalId, String raw) {
     final String cleaned = raw.trim().replaceAll(',', '.');
     final num? v = cleaned.isEmpty ? null : num.tryParse(cleaned);
     if (cleaned.isNotEmpty && v == null) return;
     final num clamped = v == null ? 0 : (v > 2 ? 2 : (v < 0 ? 0 : v));
-    final RetakeEdit cur = _editFor(row);
-    setState(() => _edits[row.studentId] = RetakeEdit(
+    final RetakeEdit cur = _editFor(studentId, evalId);
+    setState(() => _edits['$studentId|$evalId'] = RetakeEdit(
         score: cur.score, cm: cur.cm, cp: clamped, qualitative: cur.qualitative, absent: null));
   }
 
-  void _setQualitative(RetakeRow row, String code) {
-    final RetakeEdit cur = _editFor(row);
-    setState(() => _edits[row.studentId] = RetakeEdit(
+  void _setQualitative(String studentId, String evalId, String code) {
+    final RetakeEdit cur = _editFor(studentId, evalId);
+    setState(() => _edits['$studentId|$evalId'] = RetakeEdit(
         score: cur.score, cm: cur.cm, cp: cur.cp, qualitative: code, absent: null));
   }
 
-  /// Statut de présence AU rattrapage — miroir exact de _statusOf de la
-  /// saisie des notes : 'PRESENT' · 'ABSENT' · 'SICK' (malade). PRESENT =
-  /// l'élève a passé (ou n'a pas encore passé) le rattrapage ; ABSENT/SICK =
-  /// encore absent/malade au rattrapage (le Grade original reste en absence).
-  String _statusOf(RetakeRow row) {
-    final RetakeEdit? edit = _edits[row.studentId];
+  /// Statut de présence AU rattrapage pour UNE matière — miroir de la saisie
+  /// des notes : 'PRESENT' · 'ABSENT' · 'SICK' (malade). PRESENT = l'élève a
+  /// passé (ou n'a pas encore passé) le rattrapage ; ABSENT/SICK = encore
+  /// absent/malade au rattrapage (le Grade original reste en absence).
+  String _statusOf(String studentId, String evalId) {
+    final RetakeEdit? edit = _edits['$studentId|$evalId'];
     if (edit != null) {
       if (edit.absent != null) return edit.absent == 'SICK' ? 'SICK' : 'ABSENT';
       return 'PRESENT';
     }
-    if (row.retakeAbsent) {
+    final RetakeRow? row = _rowOf(studentId, evalId);
+    if (row != null && row.retakeAbsent) {
       return row.retakeAbsenceType == 'SICK' ? 'SICK' : 'ABSENT';
     }
     return 'PRESENT';
   }
 
-  /// ⭐ Bascule du statut AU rattrapage — miroir exact de _toggleStatus de la
-  /// saisie des notes : re-cliquer le même statut remet à Présent (A/M = encore
-  /// absent/malade au rattrapage). En passant absent/malade, la saisie en cours
-  /// est vidée ; au retour à Présent, les valeurs ENREGISTRÉES sont restaurées.
-  void _toggleRetakeAbsent(RetakeRow row, String target) {
-    final bool backToPresent = _statusOf(row) == target;
-    final RetakeEdit base = _baseEdit(row);
+  /// ⭐ Bascule du statut AU rattrapage d'UNE cellule (élève × matière) —
+  /// miroir web setCell (RetakeSheet) : re-cliquer le même statut remet à
+  /// Présent (valeurs ENREGISTRÉES restaurées) ; absent/malade vide la saisie.
+  void _setCellAway(String studentId, String evalId, String target) {
+    final bool backToPresent = _statusOf(studentId, evalId) == target;
+    final RetakeRow? row = _rowOf(studentId, evalId);
+    final RetakeEdit base = row != null ? _baseEdit(row) : const RetakeEdit();
     setState(() {
-      _edits[row.studentId] = backToPresent
+      _edits['$studentId|$evalId'] = backToPresent
           ? RetakeEdit(
               score: base.score,
               cm: base.cm,
@@ -683,53 +751,78 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
               absent: null)
           : RetakeEdit(score: null, cm: null, cp: null, qualitative: null, absent: target);
     });
-    // Synchronise les champs de saisie (démontés quand absent/malade, remontés
-    // sinon) : vidage à l'absence/maladie, réaffichage des valeurs restaurées
-    // au retour — évite d'afficher une ancienne frappe non persistée.
-    final RetakeEdit e = _edits[row.studentId]!;
-    _syncCtrl(_scoreCtrls[row.studentId], e.score);
-    _syncCtrl(_cmCtrls[row.studentId], e.cm);
-    _syncCtrl(_cpCtrls[row.studentId], e.cp);
+    // Synchronise les champs (démontés quand absent/malade, remontés sinon).
+    final RetakeEdit e = _edits['$studentId|$evalId']!;
+    _syncCtrl(_scoreCtrls['$studentId|$evalId'], e.score);
+    _syncCtrl(_cmCtrls['$studentId|$evalId'], e.cm);
+    _syncCtrl(_cpCtrls['$studentId|$evalId'], e.cp);
+  }
+
+  /// ⭐ Présence de l'élève sur TOUTES ses matières éligibles — miroir EXACT
+  /// de setRetakeAll web (RetakeSheet) : P → remise à présent partout (bases
+  /// restaurées), A/M → absent/malade partout (saisie vidée).
+  void _setRetakeAll(String studentId, String? kind) {
+    setState(() {
+      for (final ExamEvaluation ev in _groupEvals) {
+        final RetakeRow? row = _rowOf(studentId, ev.id);
+        if (row == null) continue;
+        final String key = '$studentId|${ev.id}';
+        if (kind == null) {
+          final RetakeEdit base = _baseEdit(row);
+          _edits[key] = RetakeEdit(
+              score: base.score,
+              cm: base.cm,
+              cp: base.cp,
+              qualitative: base.qualitative,
+              absent: null);
+        } else {
+          _edits[key] = RetakeEdit(
+              score: null, cm: null, cp: null, qualitative: null, absent: kind);
+        }
+      }
+    });
+    for (final ExamEvaluation ev in _groupEvals) {
+      final RetakeEdit? e = _edits['$studentId|${ev.id}'];
+      if (e == null) continue;
+      _syncCtrl(_scoreCtrls['$studentId|${ev.id}'], e.score);
+      _syncCtrl(_cmCtrls['$studentId|${ev.id}'], e.cm);
+      _syncCtrl(_cpCtrls['$studentId|${ev.id}'], e.cp);
+    }
   }
 
   void _syncCtrl(TextEditingController? ctrl, num? v) {
     if (ctrl == null) return;
-    final String text =
-        v == null ? '' : (v % 1 == 0 ? v.toInt().toString() : '$v');
+    final String text = _fmtCtl(v);
     if (ctrl.text != text) ctrl.text = text;
   }
 
-  /// ⭐ Bouton P du groupe [P][A][M][D] — « présent au rattrapage » : remet
-  /// l'élève à Présent, restaure la saisie (miroir _markPresent saisie notes).
-  void _markRetakePresent(RetakeRow row) {
-    final String current = _statusOf(row);
-    if (current == 'PRESENT') return;
-    _toggleRetakeAbsent(row, current); // re-cliquer le statut courant → Présent
-  }
-
   /// ⭐ Bouton D « Détailler la présence » (miroir de la saisie des notes /
-  /// PresenceModal web) : même dialogue paysage, appliqué au statut de CET
-  /// élève AU rattrapage (la « matière » = l'évaluation rattrapée).
-  Future<void> _openPresenceBySubject(RetakeRow row) async {
-    final String status = _statusOf(row);
-    final String subjectId = _selectedEval?.id ?? row.studentId;
-    final String subjectName =
-        (_selectedEval?.subjectName?.trim().isNotEmpty ?? false)
-            ? _selectedEval!.subjectName!
-            : 'Évaluation';
+  /// PresenceModal web) : dialogue paysage listant TOUTES les matières
+  /// éligibles de l'élève (miroir web : subjects = eligibleCols) — statut par
+  /// matière au rattrapage.
+  Future<void> _openPresenceBySubject(String studentId, String studentName) async {
+    final List<PresenceSubject> subjects = <PresenceSubject>[];
+    for (final ExamEvaluation ev in _groupEvals) {
+      if (_rowOf(studentId, ev.id) == null) continue;
+      subjects.add(PresenceSubject(
+        id: ev.id,
+        name: (ev.subjectName?.trim().isNotEmpty ?? false)
+            ? ev.subjectName!
+            : 'Évaluation',
+        status: _statusOf(studentId, ev.id),
+      ));
+    }
+    if (subjects.isEmpty) return;
     await showPresenceBySubjectDialog(
       context,
-      studentName: row.studentName,
+      studentName: studentName,
       readOnly: !_canEdit,
-      subjects: <PresenceSubject>[
-        PresenceSubject(id: subjectId, name: subjectName, status: status),
-      ],
-      onSet: (String _, String newStatus) {
-        final String current = _statusOf(row);
+      subjects: subjects,
+      onSet: (String evalId, String newStatus) {
         if (newStatus == 'PRESENT') {
-          if (current != 'PRESENT') _toggleRetakeAbsent(row, current);
-        } else if (current != newStatus) {
-          _toggleRetakeAbsent(row, newStatus);
+          _setCellAway(studentId, evalId, _statusOf(studentId, evalId));
+        } else if (_statusOf(studentId, evalId) != newStatus) {
+          _setCellAway(studentId, evalId, newStatus);
         }
       },
     );
@@ -771,47 +864,57 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
         absent: row.retakeAbsent ? (row.retakeAbsenceType ?? 'ABSENT') : null,
       );
 
-  // ── Enregistrement / validation ──
-  List<Map<String, dynamic>> _buildPayload() {
-    final ExamEvaluation? ev = _selectedEval;
-    if (ev == null) return const <Map<String, dynamic>>[];
-    final List<Map<String, dynamic>> payload = <Map<String, dynamic>>[];
-    _edits.forEach((String studentId, RetakeEdit e) {
-      final bool hasValue = e.absent != null ||
-          e.score != null ||
-          e.qualitative != null ||
-          (_useCmCp && (e.cm != null || e.cp != null));
-      if (!hasValue) return;
-      payload.add(<String, dynamic>{
-        'studentId': studentId,
-        // ⭐ isAbsent=true pour ABSENT et SICK (miroir saisie normale/web).
-        'isAbsent': e.absent != null,
-        'absenceType': e.absent,
-        if (_isMaternelle)
-          'qualitativeCode': e.absent != null ? null : e.qualitative
-        else ...<String, dynamic>{
-          // ⭐ 2026-12-12 — CM/CP obligatoires pour le PRIMAIRE piste FR
-          //    (miroir web RetakeSheet) ; piste EN → saisie numérique.
-          if (_useCmCp) ...<String, dynamic>{
-            'cm': e.absent != null ? null : e.cm,
-            'cp': e.absent != null ? null : e.cp,
-            // Primaire : score = CM + CP (miroir web GradingSheet).
-            'score': e.absent != null ? null : ((e.cm ?? 0) + (e.cp ?? 0)),
-          } else
-            'score': e.absent != null ? null : e.score,
-        },
-        'maxScore': ev.maxScore,
-        'comment': '',
+  // ── Enregistrement / validation (PAR évaluation du groupe — miroir web) ──
+  /// Payloads groupés par évaluation : { evaluationId: [rows…] } — exactement
+  /// le buildPayloads web (RetakeSheet) avant saveRetakes/adminUpdateRetakes.
+  Map<String, List<Map<String, dynamic>>> _buildPayloads() {
+    final Map<String, List<Map<String, dynamic>>> byEval =
+        <String, List<Map<String, dynamic>>>{};
+    if (_groupEvals.isEmpty) return byEval;
+    final bool useCmCp = _useCmCp;
+    final bool isMat = _isMaternelle;
+    for (final ExamEvaluation ev in _groupEvals) {
+      if (ev.id.isEmpty) continue;
+      final List<Map<String, dynamic>> payload = <Map<String, dynamic>>[];
+      _edits.forEach((String key, RetakeEdit e) {
+        final List<String> parts = key.split('|');
+        if (parts.length != 2 || parts[1] != ev.id) return;
+        final bool hasValue = e.absent != null ||
+            e.score != null ||
+            e.qualitative != null ||
+            (useCmCp && (e.cm != null || e.cp != null));
+        if (!hasValue) return;
+        payload.add(<String, dynamic>{
+          'studentId': parts[0],
+          // ⭐ isAbsent=true pour ABSENT et SICK (miroir saisie normale/web).
+          'isAbsent': e.absent != null,
+          'absenceType': e.absent,
+          if (isMat)
+            'qualitativeCode': e.absent != null ? null : e.qualitative
+          else ...<String, dynamic>{
+            // ⭐ 2026-12-12 — CM/CP obligatoires pour le PRIMAIRE piste FR
+            //    (miroir web RetakeSheet) ; piste EN → saisie numérique.
+            if (useCmCp) ...<String, dynamic>{
+              'cm': e.absent != null ? null : e.cm,
+              'cp': e.absent != null ? null : e.cp,
+              // Primaire : score = CM + CP (miroir web GradingSheet).
+              'score': e.absent != null ? null : ((e.cm ?? 0) + (e.cp ?? 0)),
+            } else
+              'score': e.absent != null ? null : e.score,
+          },
+          'maxScore': _sheets[ev.id]?.maxScore ?? ev.maxScore,
+          'comment': '',
+        });
       });
-    });
-    return payload;
+      if (payload.isNotEmpty) byEval[ev.id] = payload;
+    }
+    return byEval;
   }
 
   Future<void> _save() async {
-    final ExamEvaluation? ev = _selectedEval;
-    if (ev == null || _repo == null || _saving) return;
-    final List<Map<String, dynamic>> payload = _buildPayload();
-    if (payload.isEmpty) {
+    if (_repo == null || _saving || _groupEvals.isEmpty) return;
+    final Map<String, List<Map<String, dynamic>>> payloads = _buildPayloads();
+    if (payloads.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('Rien à enregistrer — saisissez au moins une note de rattrapage.'),
         behavior: SnackBarBehavior.floating,
@@ -821,17 +924,34 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
     setState(() => _saving = true);
     // ⭐ Après validation : l'ADMINISTRATION seule peut modifier — le passage
     //    se fait par admin-update qui RÉAPPLIQUE immédiatement au Grade
-    //    original (registre/bulletins à jour).
-    final String? error = _validated
-        ? await _repo!.adminUpdateRetakes(ev.id, payload)
-        : (await _repo!.saveRetakes(ev.id, payload) ? null : 'Enregistrement impossible — vérifiez la connexion puis réessayez.');
+    //    original (registre/bulletins à jour). Comme le web : un appel PAR
+    //    évaluation du groupe ayant des saisies (Promise.all web).
+    final List<String?> results = await Future.wait(<Future<String?>>[
+      for (final MapEntry<String, List<Map<String, dynamic>>> entry
+          in payloads.entries)
+        _validated
+            ? _repo!.adminUpdateRetakes(entry.key, entry.value)
+            : _repo!
+                .saveRetakes(entry.key, entry.value)
+                .then((bool ok) => ok
+                    ? null
+                    : 'Enregistrement impossible — vérifiez la connexion puis réessayez.'),
+    ]);
+    final int total = payloads.values.fold<int>(0, (int n, List<Map<String, dynamic>> l) => n + l.length);
+    String? error;
+    for (final String? e in results) {
+      if (e != null) {
+        error = e;
+        break;
+      }
+    }
     if (!mounted) return;
     setState(() => _saving = false);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(error ??
           (_validated
-              ? '${payload.length} note(s) corrigée(s) par l\u2019administration — registre/bulletins mis à jour.'
-              : '${payload.length} note(s) de rattrapage enregistrée(s).')),
+              ? '$total note(s) corrigée(s) par l\u2019administration — registre/bulletins mis à jour.'
+              : '$total note(s) de rattrapage enregistrée(s).')),
       backgroundColor: error != null ? HelmPalette.crimson500 : HelmPalette.emeraldDeep,
       behavior: SnackBarBehavior.floating,
     ));
@@ -839,8 +959,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
   }
 
   Future<void> _validate() async {
-    final ExamEvaluation? ev = _selectedEval;
-    if (ev == null || _repo == null || _validating) return;
+    if (_repo == null || _validating || _groupEvals.isEmpty) return;
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext ctx) => AlertDialog(
@@ -876,13 +995,40 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
       ),
     );
     if (confirmed != true) return;
-    // ⭐ Enregistrer d'abord les saisies en cours (silencieux), puis valider.
+    // ⭐ Enregistrer d'abord les saisies en cours (silencieux), puis valider
+    //    CHAQUE évaluation du groupe en DRAFT (miroir handleValidate web :
+    //    targets = evalIds.filter(status === 'DRAFT') → Promise.all).
     setState(() => _validating = true);
-    final List<Map<String, dynamic>> payload = _buildPayload();
-    if (payload.isNotEmpty && !_validated) {
-      await _repo!.saveRetakes(ev.id, payload);
+    final Map<String, List<Map<String, dynamic>>> payloads = _buildPayloads();
+    if (payloads.isNotEmpty && !_validated) {
+      await Future.wait(<Future<bool>>[
+        for (final MapEntry<String, List<Map<String, dynamic>>> entry
+            in payloads.entries)
+          _repo!.saveRetakes(entry.key, entry.value),
+      ]);
     }
-    final String? error = await _repo!.validateRetakes(ev.id);
+    final List<String> targets = _groupEvals
+        .map((ExamEvaluation e) => e.id)
+        .where((String id) => _evalRetakeStatus(id) == 'DRAFT')
+        .toList();
+    if (targets.isEmpty) {
+      if (!mounted) return;
+      setState(() => _validating = false);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Aucune note de rattrapage à valider — saisissez d\u2019abord au moins une note.'),
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+    final List<String?> results = await Future.wait(
+        targets.map((String id) => _repo!.validateRetakes(id)));
+    String? error;
+    for (final String? e in results) {
+      if (e != null) {
+        error = e;
+        break;
+      }
+    }
     if (!mounted) return;
     setState(() => _validating = false);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -923,14 +1069,16 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
     if (_navStep == 'classes') {
       return _buildRetakeClassStep();
     }
-    if (_selectedEval == null) {
-      return _buildRetakeSheetStep(); // sessions à rattraper (choix matière)
+    if (_selectedGroup == null || _selectedGroup!.isEmpty) {
+      return _buildRetakeSheetStep(); // sessions à rattraper (cartes session)
     }
-    return _buildRetakeGradingStep(); // fiche de rattrapage d'une matière
+    return _buildRetakeGradingStep(); // fiche de rattrapage de la session
   }
 
   /// ÉTAPE 3 — Fiche de la classe : SESSIONS (classe × type × dates) avec
-  /// leurs matières (miroir web retakes/page.tsx — clic matière → RetakeSheet).
+  /// leurs matières (miroir web retakes/page.tsx — ⭐ 2026-12-17 : clic sur la
+  /// CARTE session → fiche du groupe entier, comme le web ; plus de sélection
+  /// sur une matière).
   Widget _buildRetakeSheetStep() {
     final bool isEN = _scope?.isEN ?? false;
     final List<ExamEvaluation> selectable = _evalsForSelection;
@@ -964,8 +1112,8 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
             icon: Icons.arrow_back,
             onPressed: () => setState(() {
               _navStep = 'classes';
-              _selectedEval = null;
-              _sheet = null;
+              _selectedGroup = null;
+              _sheets = const <String, RetakeSheetData>{};
               _sheetError = null;
               _disposeCtrls();
             }),
@@ -1020,13 +1168,13 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
                     isEN: isEN,
                     isMaternelle: _scope?.isMaternelle ?? false,
                     statusOf: (String s) => s,
-                    onOpenSubject: (ExamEvaluation ev) {
-                      setState(() {
-                        _selectedEval = ev;
-                        _sheetError = null;
-                      });
-                      _loadSheet();
-                    },
+                    // ⭐ 2026-12-17 (PARITÉ WEB) — la CARTE ENTIÈRE ouvre la
+                    //    fiche de rattrapage de la SESSION (toutes les
+                    //    matières), exactement comme le web (clic session →
+                    //    RetakeSheet(group)). Les puces matières ouvrent la
+                    //    MÊME fiche groupe — plus de sélection par matière.
+                    onOpen: () => _openGroup(evs),
+                    onOpenSubject: (ExamEvaluation ev) => _openGroup(evs),
                   ),
                 ],
               );
@@ -1036,9 +1184,29 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
     );
   }
 
-  /// ÉTAPE 3a — Fiche de rattrapage d'une matière (élèves ABSENT/MALADE).
+  /// Ouvre la fiche de rattrapage d'une session (TOUTES les matières) —
+  /// miroir web setSelectedGroup. Appelé au clic CARTE et clic matière.
+  void _openGroup(List<ExamEvaluation> evs) {
+    setState(() {
+      _selectedGroup = evs;
+      _sheetError = null;
+      _disposeCtrls();
+    });
+    _loadSheet();
+  }
+
+  /// ÉTAPE 3a — Fiche de rattrapage de la SESSION ENTIÈRE (élèves
+  /// ABSENT/MALADE, toutes les matières — miroir RetakeSheet web).
   Widget _buildRetakeGradingStep() {
-    final num maxScore = _sheet?.maxScore ?? _selectedEval?.maxScore ?? 20;
+    final ExamEvaluation first = _groupEvals.first;
+    final bool isEN = _scope?.isEN ?? false;
+    final String sessionTitle = evalTypeFullName(
+        first.evaluationTypeCode, first.evaluationTypeName);
+    final int eligibleCount = _sheets.values
+        .fold<Set<String>>(<String>{},
+            (Set<String> acc, RetakeSheetData d) =>
+                acc..addAll(d.rows.map((RetakeRow r) => r.studentId)))
+        .length;
     return Column(
       children: <Widget>[
         // ── Fil d'Ariane : retour aux sessions (MÊME classe) ──
@@ -1050,22 +1218,37 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
                 label: 'Retour aux sessions',
                 icon: Icons.arrow_back,
                 onPressed: () => setState(() {
-                  _selectedEval = null;
-                  _sheet = null;
+                  _selectedGroup = null;
+                  _sheets = const <String, RetakeSheetData>{};
                   _sheetError = null;
                   _disposeCtrls();
                 }),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  _selectedEval!.displayTitle,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    color: HelmPalette.navy900,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      sessionTitle,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.navy900,
+                      ),
+                    ),
+                    Text(
+                      isEN
+                          ? '$_openClassName · $eligibleCount eligible pupil${eligibleCount > 1 ? 's' : ''}'
+                          : '$_openClassName · $eligibleCount élève${eligibleCount > 1 ? 's' : ''} éligible${eligibleCount > 1 ? 's' : ''}',
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 9.5,
+                        color: HelmPalette.graphite500,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -1078,7 +1261,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(
             children: <Widget>[
-              evalStatusBadge(_selectedEval!.status),
+              evalStatusBadge(first.status),
               const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(
@@ -1086,21 +1269,21 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
                 decoration: BoxDecoration(
                   color: _validated
                       ? const Color(0xFFFEF2F2)
-                      : (_sheet?.hasRetakes ?? false)
+                      : _groupHasRetakes
                           ? const Color(0xFFF5F3FF)
                           : const Color(0xFFF9FAFB),
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(
                       color: _validated
                           ? const Color(0xFFFECACA)
-                          : (_sheet?.hasRetakes ?? false)
+                          : _groupHasRetakes
                               ? const Color(0xFFDDD6FE)
                               : const Color(0xFFE5E7EB)),
                 ),
                 child: Text(
                   _validated
                       ? 'Validé · verrouillé'
-                      : (_sheet?.hasRetakes ?? false)
+                      : _groupHasRetakes
                           ? 'Rattrapage en cours'
                           : 'Non commencé',
                   style: TextStyle(
@@ -1108,7 +1291,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
                     fontWeight: FontWeight.w800,
                     color: _validated
                         ? const Color(0xFFB91C1C)
-                        : (_sheet?.hasRetakes ?? false)
+                        : _groupHasRetakes
                             ? const Color(0xFF6D28D9)
                             : HelmPalette.graphite500,
                   ),
@@ -1128,7 +1311,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
               //    (désactivé + infobulle tant qu'aucun rattrapage saisi).
               if (!_validated)
                 Tooltip(
-                  message: (_sheet?.hasRetakes ?? false)
+                  message: _groupHasRetakes
                       ? 'Reporter les notes de rattrapage dans le registre '
                           'et verrouiller la fiche'
                       : 'Rien à valider — saisissez d\u2019abord au moins une '
@@ -1138,7 +1321,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
                     icon: Icons.verified_outlined,
                     color: const Color(0xFF7C3AED),
                     filled: true,
-                    onPressed: _validating || !(_sheet?.hasRetakes ?? false)
+                    onPressed: _validating || !_groupHasRetakes
                         ? null
                         : _validate,
                   ),
@@ -1182,7 +1365,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
               ),
             ),
           )
-        else if (_sheet?.hasRetakes ?? false)
+        else if (_groupHasRetakes)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: Container(
@@ -1218,7 +1401,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
         const SizedBox(height: 8),
 
         // ── Fiche de rattrapage (seuls les élèves ABSENT/SICK) ──
-        Expanded(child: _buildSheet(maxScore)),
+        Expanded(child: _buildSheet()),
 
         // ── Barre d'enregistrement ──
         if (_edits.isNotEmpty && _canEdit)
@@ -1263,13 +1446,13 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
     );
   }
 
-  Widget _buildSheet(num maxScore) {
-    if (_selectedEval == null) {
+  Widget _buildSheet() {
+    if (_groupEvals.isEmpty) {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: const <Widget>[
           EmptyState(
-            message: 'Sélectionnez une évaluation pour saisir les rattrapages.',
+            message: 'Sélectionnez une session pour saisir les rattrapages.',
             icon: Icons.restart_alt_outlined,
           ),
         ],
@@ -1305,14 +1488,27 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
         children: <Widget>[ErrorPanel(message: _sheetError!, onRetry: _loadSheet)],
       );
     }
-    final List<RetakeRow> rows = _sheet?.rows ?? const <RetakeRow>[];
-    if (rows.isEmpty) {
+    // ⭐ Élèves FUSIONNÉS sur TOUTES les matières du groupe (miroir web
+    //    students useMemo : union des rows par studentId, tri alphabétique).
+    final Map<String, RetakeRow> firstRowByStudent = <String, RetakeRow>{};
+    for (final ExamEvaluation ev in _groupEvals) {
+      final RetakeSheetData? d = _sheets[ev.id];
+      if (d == null) continue;
+      for (final RetakeRow r in d.rows) {
+        firstRowByStudent.putIfAbsent(r.studentId, () => r);
+      }
+    }
+    final List<RetakeRow> students = firstRowByStudent.values.toList()
+      ..sort((RetakeRow a, RetakeRow b) =>
+          a.studentName.toLowerCase().compareTo(b.studentName.toLowerCase()));
+    if (students.isEmpty) {
+      final ExamEvaluation first = _groupEvals.first;
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: <Widget>[
           EmptyState(
             message: 'Aucun élève marqué ABSENT ou MALADE en session normale '
-                'pour « ${_selectedEval!.displayTitle} » — rien à rattraper.',
+                'pour « ${first.displayTitle} » (toutes matières) — rien à rattraper.',
             icon: Icons.emoji_people_outlined,
           ),
         ],
@@ -1323,30 +1519,63 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
       onRefresh: _loadSheet,
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-        itemCount: rows.length,
+        itemCount: students.length,
         itemBuilder: (BuildContext ctx, int index) {
-          final RetakeRow row = rows[index];
-          return _RetakeInputRow(
-            row: row,
+          final RetakeRow student = students[index];
+          // Cellules éligibles de l'élève (une par matière où il est ABSENT/
+          // SICK — les autres matières n'apparaissent pas, miroir web
+          // eligibleCols).
+          final List<_RetakeSubjectCell> cells = <_RetakeSubjectCell>[];
+          for (final ExamEvaluation ev in _groupEvals) {
+            final RetakeRow? row = _rowOf(student.studentId, ev.id);
+            if (row == null) continue;
+            final String key = '${student.studentId}|${ev.id}';
+            final RetakeEdit baseEdit = _editFor(student.studentId, ev.id);
+            cells.add(_RetakeSubjectCell(
+              evalId: ev.id,
+              subjectName: (ev.subjectName?.trim().isNotEmpty ?? false)
+                  ? ev.subjectName!
+                  : evalTypeFullName(ev.evaluationTypeCode, ev.evaluationTypeName),
+              row: row,
+              edit: baseEdit,
+              status: _statusOf(student.studentId, ev.id),
+              maxScore: _sheets[ev.id]?.maxScore ?? ev.maxScore,
+              // putIfAbsent : contrôleurs PERSISTÉS dans les maps (stables
+              // entre les rebuilds, disposés au reset) — jamais recréés.
+              scoreCtrl: _scoreCtrls.putIfAbsent(key,
+                  () => TextEditingController(text: _fmtCtl(baseEdit.score))),
+              cmCtrl: _cmCtrls.putIfAbsent(key,
+                  () => TextEditingController(text: _fmtCtl(baseEdit.cm))),
+              cpCtrl: _cpCtrls.putIfAbsent(key,
+                  () => TextEditingController(text: _fmtCtl(baseEdit.cp))),
+              onScore: (String v) =>
+                  _editScore(student.studentId, ev.id, v, _sheets[ev.id]?.maxScore ?? ev.maxScore),
+              onCm: (String v) => _editCm(student.studentId, ev.id, v),
+              onCp: (String v) => _editCp(student.studentId, ev.id, v),
+              onQualitative: (String code) =>
+                  _setQualitative(student.studentId, ev.id, code),
+            ));
+          }
+          final bool changed = _edits.keys
+              .any((String key) => key.startsWith('${student.studentId}|'));
+          return _RetakeStudentCard(
+            studentName: student.studentName,
+            matricule: student.matricule,
+            identityLine: student.matricule != null && student.matricule!.isNotEmpty
+                ? '${student.matricule} · ${student.absenceType == 'SICK' ? 'Malade (session)' : 'Absent (session)'}'
+                : (student.absenceType == 'SICK' ? 'Malade (session)' : 'Absent (session)'),
+            subjects: cells,
+            studentStatus: _studentStatus(student.studentId),
             isMaternelle: _isMaternelle,
             useCmCp: _useCmCp,
-            maxScore: maxScore,
             readOnly: !_canEdit,
-            changed: _edits.containsKey(row.studentId),
-            edit: _edits[row.studentId] ?? _baseEdit(row),
-            status: _statusOf(row),
-            scoreCtrl: _scoreCtrls[row.studentId]!,
-            cmCtrl: _cmCtrls[row.studentId]!,
-            cpCtrl: _cpCtrls[row.studentId]!,
-            onScore: (String v) => _editScore(row, v),
-            onCm: (String v) => _editCm(row, v),
-            onCp: (String v) => _editCp(row, v),
-            onQualitative: (String code) => _setQualitative(row, code),
-            onPresent: () => _markRetakePresent(row),
-            onToggleAbsent: () => _toggleRetakeAbsent(row, 'ABSENT'),
-            onToggleSick: () => _toggleRetakeAbsent(row, 'SICK'),
-            onOpenPresence: () => _openPresenceBySubject(row),
-            onEditRecord: () => _editStudentRecord(row),
+            changed: changed,
+            onPresent: () => _setRetakeAll(student.studentId, null),
+            onAbsent: () => _setRetakeAll(student.studentId, 'ABSENT'),
+            onSick: () => _setRetakeAll(student.studentId, 'SICK'),
+            onOpenPresence: () =>
+                _openPresenceBySubject(student.studentId, student.studentName),
+            onEditRecord: () => _editStudentRecord(student),
           );
         },
       ),
@@ -1374,31 +1603,29 @@ class RetakeEdit {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Rangée de rattrapage — ⭐ MIROIR EXACT de la rangée de saisie des notes
-// (_GradeInputRow, exams_tab_grades.dart) :
-//   · même conteneur (padding, rayon, teintes bleue « modifié » / violette
-//     « malade » / rose « absent »),
-//   · même bloc identité : nom + crayon « Corriger la fiche élève » +
-//     matricule (complété du motif d'éligibilité « Malade (session) » /
-//     « Absent (session) »),
-//   · même champ note /barème (secondaire + primaire piste EN),
-//   · même groupe de présence UNIFORME [P][A][M][D] (widget partagé
-//     ExamPresenceButtonGroup),
-//   · même bandeau pleine largeur « MALADE » (violet) / « ABSENT » (rouge)
-//     quand l'élève est encore absent/malade AU rattrapage.
-// Adaptation niveau (2e ligne, uniquement quand le barème diffère) :
-// maternelle TS/S/PS · primaire piste FR CM /18 + CP /2 + TOTAL.
+// CARTE ÉLÈVE de la fiche GROUPE — ⭐ miroir RetakeSheet web (une ligne par
+// élève, TOUTES ses matières éligibles à l'intérieur) :
+//   · même bloc identité que la saisie : nom + crayon « Corriger la fiche
+//     élève » + matricule (motif d'éligibilité « Malade/Absent (session) »),
+//   · même groupe de présence UNIFORME [P][A][M][D] — s'applique à TOUTES
+//     les matières (miroir setRetakeAll web),
+//   · sous-ligne PAR matière éligible : nom de la matière + saisie adaptée
+//     au niveau (maternelle TS/S/PS · primaire piste FR CM/CP/TOTAL ·
+//     sinon note /barème) — exactement les cellules du tableau web,
+//   · chip « MALADE »/« ABSENT » par matière encore absente (miroir cellule
+//     verrouillée web) + bandeau pleine largeur quand TOUTES les matières
+//     sont en absence (miroir ligne saisie des notes).
 // ─────────────────────────────────────────────────────────────────────────────
-class _RetakeInputRow extends StatelessWidget {
-  const _RetakeInputRow({
+
+/// Cellule (élève × matière) d'une fiche groupe — données + callbacks.
+class _RetakeSubjectCell {
+  const _RetakeSubjectCell({
+    required this.evalId,
+    required this.subjectName,
     required this.row,
-    required this.isMaternelle,
-    required this.useCmCp,
-    required this.maxScore,
-    required this.readOnly,
-    required this.changed,
     required this.edit,
     required this.status,
+    required this.maxScore,
     required this.scoreCtrl,
     required this.cmCtrl,
     required this.cpCtrl,
@@ -1406,24 +1633,15 @@ class _RetakeInputRow extends StatelessWidget {
     required this.onCm,
     required this.onCp,
     required this.onQualitative,
-    required this.onPresent,
-    required this.onToggleAbsent,
-    required this.onToggleSick,
-    required this.onOpenPresence,
-    required this.onEditRecord,
   });
 
+  final String evalId;
+  final String subjectName;
   final RetakeRow row;
-  /// ⭐ 2026-12-12 — CM /18 + CP /2 + TOTAL : PRIMAIRE piste FR uniquement
-  /// (niveau codé 'PRIMAIRE' — 'PRIMARY' = piste EN → saisie numérique).
-  final bool isMaternelle;
-  final bool useCmCp;
-  final num maxScore;
-  final bool readOnly;
-  final bool changed;
   final RetakeEdit edit;
   /// 'PRESENT' · 'ABSENT' · 'SICK' (encore absent/malade au rattrapage)
   final String status;
+  final num maxScore;
   final TextEditingController scoreCtrl;
   final TextEditingController cmCtrl;
   final TextEditingController cpCtrl;
@@ -1431,19 +1649,49 @@ class _RetakeInputRow extends StatelessWidget {
   final ValueChanged<String> onCm;
   final ValueChanged<String> onCp;
   final ValueChanged<String> onQualitative;
+
+  bool get isAbsent => status == 'ABSENT';
+  bool get isSick => status == 'SICK';
+  bool get isAway => isAbsent || isSick;
+}
+
+class _RetakeStudentCard extends StatelessWidget {
+  const _RetakeStudentCard({
+    required this.studentName,
+    required this.matricule,
+    required this.identityLine,
+    required this.subjects,
+    required this.studentStatus,
+    required this.isMaternelle,
+    required this.useCmCp,
+    required this.readOnly,
+    required this.changed,
+    required this.onPresent,
+    required this.onAbsent,
+    required this.onSick,
+    required this.onOpenPresence,
+    required this.onEditRecord,
+  });
+
+  final String studentName;
+  final String? matricule;
+  /// Matricule + motif d'éligibilité (« Malade (session) » / « Absent (session) »).
+  final String identityLine;
+  /// Une cellule par matière éligible (miroir eligibleCols web).
+  final List<_RetakeSubjectCell> subjects;
+  /// 'PRESENT' · 'ABSENT' · 'SICK' · 'MIXED' — agrégé sur toutes les matières.
+  final String studentStatus;
+  final bool isMaternelle;
+  final bool useCmCp;
+  final bool readOnly;
+  final bool changed;
   final VoidCallback onPresent;
-  final VoidCallback onToggleAbsent;
-  final VoidCallback onToggleSick;
+  final VoidCallback onAbsent;
+  final VoidCallback onSick;
   final VoidCallback onOpenPresence;
   final VoidCallback onEditRecord;
 
-  bool get _isAbsent => status == 'ABSENT';
-  bool get _isSick => status == 'SICK';
-  bool get _isAway => _isAbsent || _isSick;
-
-  /// Secondaire (+ primaire piste EN) : champ note /max EN LIGNE — exactement
-  /// le même rendu que la saisie des notes.
-  bool get _useScoreField => !isMaternelle && !useCmCp;
+  bool get _studentAway => studentStatus == 'ABSENT' || studentStatus == 'SICK';
 
   static const List<(String, String, Color)> _qualCodes = <(String, String, Color)>[
     ('TS', 'Très satisfaisant', Color(0xFF059669)),
@@ -1454,257 +1702,8 @@ class _RetakeInputRow extends StatelessWidget {
   static String _fmt(num? v) =>
       v == null ? '' : (v % 1 == 0 ? v.toInt().toString() : '$v');
 
-  /// Ligne secondaire d'identité : matricule + motif d'éligibilité en session
-  /// normale (« Malade (session) » / « Absent (session) »).
-  String get _identityLine {
-    final String session =
-        row.absenceType == 'SICK' ? 'Malade (session)' : 'Absent (session)';
-    final String mat = row.matricule ?? '';
-    return mat.isNotEmpty ? '$mat · $session' : session;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // Valeur affichée initialisée UNE FOIS (contrôleur vivant dans l'état
-    // parent) — jamais réécrite pendant la saisie pour ne pas écraser ce que
-    // l'utilisateur tape ; la valeur clampée est fixée à l'enregistrement
-    // (miroir exact de la saisie des notes).
-    if (!_isAway) {
-      if (_useScoreField && scoreCtrl.text.isEmpty) {
-        scoreCtrl.text = _fmt(edit.score);
-      }
-      if (useCmCp) {
-        if (cmCtrl.text.isEmpty) cmCtrl.text = _fmt(edit.cm);
-        if (cpCtrl.text.isEmpty) cpCtrl.text = _fmt(edit.cp);
-      }
-    }
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: changed
-            ? const Color(0xFFEFF6FF) // blue-50 — modifié
-            : _isSick
-                ? const Color(0xFFF5F3FF) // violet-50 — malade
-                : _isAbsent
-                    ? const Color(0xFFFFF1F2) // rose-50 — absent
-                    : Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: changed
-              ? HelmPalette.blue500.withValues(alpha: 0.5)
-              : _isSick
-                  ? const Color(0xFFDDD6FE)
-                  : _isAbsent
-                      ? const Color(0xFFFECDD3)
-                      : HelmPalette.borderLight,
-        ),
-      ),
-      child: Column(
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Flexible(
-                          child: Text(
-                            row.studentName,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: _isAway ? HelmPalette.graphite500 : HelmPalette.graphite900,
-                              decoration: _isAway ? TextDecoration.lineThrough : null,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        // ⭐ Crayon « Corriger la fiche élève » (miroir saisie
-                        //    des notes) : corrige une erreur de nom/prénom
-                        //    repérée pendant la saisie du rattrapage.
-                        Tooltip(
-                          message: 'Corriger la fiche (nom, sexe, téléphone parent)',
-                          child: InkWell(
-                            onTap: onEditRecord,
-                            borderRadius: BorderRadius.circular(HelmRadius.chip),
-                            child: const Padding(
-                              padding: EdgeInsets.all(3),
-                              child: Icon(Icons.edit_outlined,
-                                  size: 13, color: HelmPalette.graphite500),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    Text(
-                      _identityLine,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 9.5, color: HelmPalette.graphite500),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              if (!_isAway && _useScoreField) ...<Widget>[
-                // ⭐ Champ note /barème — IDENTIQUE à la saisie des notes.
-                SizedBox(
-                  width: 76,
-                  child: TextField(
-                    controller: scoreCtrl,
-                    enabled: !readOnly,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: false),
-                    inputFormatters: <TextInputFormatter>[
-                      FilteringTextInputFormatter.allow(RegExp(r'^\d{0,3}[.,]?\d{0,2}')),
-                    ],
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: HelmPalette.navy900,
-                    ),
-                    decoration: InputDecoration(
-                      isDense: true,
-                      hintText: '--',
-                      suffixText: '/${maxScore % 1 == 0 ? maxScore.toInt() : maxScore}',
-                      suffixStyle: const TextStyle(fontSize: 9, color: HelmPalette.graphite500),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-                    ),
-                    onChanged: onScore,
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              // ⭐ Groupe de présence UNIFORME [P][A][M][D] — LE MÊME widget
-              //    que la saisie des notes (ExamPresenceButtonGroup partagé).
-              ExamPresenceButtonGroup(
-                status: status,
-                locked: readOnly,
-                tooltipPresent: 'Présent au rattrapage',
-                tooltipAbsent: 'Absent au rattrapage',
-                tooltipSick: 'Malade au rattrapage',
-                tooltipPresence: 'Détailler la présence au rattrapage',
-                onPresent: onPresent,
-                onAbsent: onToggleAbsent,
-                onSick: onToggleSick,
-                onOpenPresence: onOpenPresence,
-              ),
-            ],
-          ),
-          // ── Saisie adaptée au niveau — 2e ligne, uniquement quand le barème
-          //    diffère (maternelle TS/S/PS · primaire piste FR CM/CP/TOTAL).
-          //    Mêmes styles de champ/bouton que la saisie des notes.
-          if (!_isAway && !_useScoreField) ...<Widget>[
-            const SizedBox(height: 8),
-            Row(
-              children: <Widget>[
-                if (isMaternelle)
-                  // ⭐ Maternelle : TS / S / PS (qualitatif — miroir web)
-                  for (final (String, String, Color) q in _qualCodes) ...<Widget>[
-                    _QualButton(
-                      code: q.$1,
-                      tooltip: q.$2,
-                      color: q.$3,
-                      active: edit.qualitative == q.$1,
-                      disabled: readOnly,
-                      onTap: () => onQualitative(q.$1),
-                    ),
-                    const SizedBox(width: 4),
-                  ]
-                else ...<Widget>[
-                  // ⭐ Primaire piste FR : CM /18 + CP /2 + TOTAL calculé
-                  //    (obligatoires, miroir web RetakeSheet) — CP éditable
-                  //    si CM ≥ 10 (miroir web).
-                  _scoreField(
-                    controller: cmCtrl,
-                    enabled: !readOnly,
-                    max: 18,
-                    label: 'CM',
-                    onChanged: onCm,
-                  ),
-                  const SizedBox(width: 6),
-                  _scoreField(
-                    controller: cpCtrl,
-                    enabled: !readOnly && ((edit.cm ?? row.cm ?? 0) >= 10),
-                    max: 2,
-                    label: 'CP',
-                    onChanged: onCp,
-                  ),
-                  const SizedBox(width: 6),
-                  // ⭐ TOTAL = CM + CP — bleu gras (jamais de total seul).
-                  Container(
-                    width: 52,
-                    height: 32,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: (edit.cm != null ||
-                              edit.cp != null ||
-                              row.cm != null ||
-                              row.cp != null)
-                          ? const Color(0xFF1D4ED8)
-                          : const Color(0xFFF3F4F6),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: HelmPalette.borderLight),
-                    ),
-                    child: Text(
-                      (edit.cm != null ||
-                              edit.cp != null ||
-                              row.cm != null ||
-                              row.cp != null)
-                          ? 'Total ${(edit.cm ?? row.cm ?? 0) + (edit.cp ?? row.cp ?? 0)}'
-                          : 'Total —',
-                      style: TextStyle(
-                        fontSize: 8.5,
-                        fontWeight: FontWeight.w800,
-                        color: (edit.cm != null ||
-                                edit.cp != null ||
-                                row.cm != null ||
-                                row.cp != null)
-                            ? Colors.white
-                            : HelmPalette.graphite500,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ],
-          // ⭐ Bandeau sur TOUTE la ligne de l'élève — EXACTEMENT le même
-          //    badge que la saisie des notes : « MALADE » / « ABSENT ».
-          if (_isAway) ...<Widget>[
-            const SizedBox(height: 6),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 7),
-              decoration: BoxDecoration(
-                color: _isSick ? const Color(0xFF7C3AED) : const Color(0xFFB91C1C),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                _isSick ? 'MALADE' : 'ABSENT',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 2.2,
-                  color: Colors.white.withValues(alpha: 0.96),
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  /// Champ CM / CP (primaire piste FR) — mêmes styles que le champ note de
-  /// la saisie des notes (rayon 9, densité, suffixe du barème).
+  /// Champ note / CM / CP — mêmes styles que la saisie des notes (rayon 9,
+  /// densité, suffixe du barème).
   Widget _scoreField({
     required TextEditingController controller,
     required bool enabled,
@@ -1739,6 +1738,295 @@ class _RetakeInputRow extends StatelessWidget {
               borderRadius: BorderRadius.circular(9),
               borderSide: const BorderSide(color: HelmPalette.borderLight)),
         ),
+      ),
+    );
+  }
+
+  /// Sous-ligne d'UNE matière éligible — les cellules du tableau web.
+  Widget _subjectRow(_RetakeSubjectCell c) {
+    // Valeurs affichées initialisées UNE FOIS (contrôleurs vivants dans
+    // l'état parent) — jamais réécrites pendant la saisie.
+    if (!c.isAway) {
+      if (!isMaternelle && !useCmCp && c.scoreCtrl.text.isEmpty) {
+        c.scoreCtrl.text = _fmt(c.edit.score);
+      }
+      if (useCmCp) {
+        if (c.cmCtrl.text.isEmpty) c.cmCtrl.text = _fmt(c.edit.cm);
+        if (c.cpCtrl.text.isEmpty) c.cpCtrl.text = _fmt(c.edit.cp);
+      }
+    }
+    final bool hasValue = c.edit.cm != null ||
+        c.edit.cp != null ||
+        c.row.cm != null ||
+        c.row.cp != null;
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        color: c.isSick
+            ? const Color(0xFFF5F3FF)
+            : c.isAbsent
+                ? const Color(0xFFFFF1F2)
+                : const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: c.isSick
+              ? const Color(0xFFDDD6FE)
+              : c.isAbsent
+                  ? const Color(0xFFFECDD3)
+                  : HelmPalette.borderLight,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            c.subjectName,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              color: c.isAway ? HelmPalette.graphite500 : HelmPalette.graphite700,
+              decoration: c.isAway ? TextDecoration.lineThrough : null,
+            ),
+          ),
+          const SizedBox(height: 5),
+          if (c.isAway)
+            // ⭐ Cellule verrouillée — miroir web : « MALADE »/« ABSENT »
+            //    écrit sur la cellule, saisie impossible.
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: c.isSick ? const Color(0xFF7C3AED) : const Color(0xFFB91C1C),
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Text(
+                c.isSick ? 'MALADE' : 'ABSENT',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 2,
+                  color: Colors.white.withValues(alpha: 0.96),
+                ),
+              ),
+            )
+          else
+            Row(
+              children: <Widget>[
+                if (isMaternelle)
+                  for (final (String, String, Color) q in _qualCodes) ...<Widget>[
+                    _QualButton(
+                      code: q.$1,
+                      tooltip: q.$2,
+                      color: q.$3,
+                      active: c.edit.qualitative == q.$1,
+                      disabled: readOnly,
+                      onTap: () => c.onQualitative(q.$1),
+                    ),
+                    const SizedBox(width: 4),
+                  ]
+                else if (useCmCp) ...<Widget>[
+                  // ⭐ Primaire piste FR : CM /18 + CP /2 + TOTAL — CP
+                  //    éditable si CM ≥ 10 (miroir web handleCmChange).
+                  _scoreField(
+                    controller: c.cmCtrl,
+                    enabled: !readOnly,
+                    max: 18,
+                    label: 'CM',
+                    onChanged: c.onCm,
+                  ),
+                  const SizedBox(width: 6),
+                  _scoreField(
+                    controller: c.cpCtrl,
+                    enabled: !readOnly && ((c.edit.cm ?? c.row.cm ?? 0) >= 10),
+                    max: 2,
+                    label: 'CP',
+                    onChanged: c.onCp,
+                  ),
+                  const SizedBox(width: 6),
+                  Container(
+                    width: 52,
+                    height: 32,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: hasValue
+                          ? const Color(0xFF1D4ED8)
+                          : const Color(0xFFF3F4F6),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: HelmPalette.borderLight),
+                    ),
+                    child: Text(
+                      hasValue
+                          ? 'Total ${(c.edit.cm ?? c.row.cm ?? 0) + (c.edit.cp ?? c.row.cp ?? 0)}'
+                          : 'Total —',
+                      style: TextStyle(
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w800,
+                        color: hasValue ? Colors.white : HelmPalette.graphite500,
+                      ),
+                    ),
+                  ),
+                ]
+                else
+                  // ⭐ Secondaire / piste EN : note /barème.
+                  SizedBox(
+                    width: 76,
+                    child: TextField(
+                      controller: c.scoreCtrl,
+                      enabled: !readOnly,
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true, signed: false),
+                      inputFormatters: <TextInputFormatter>[
+                        FilteringTextInputFormatter.allow(RegExp(r'^\d{0,3}[.,]?\d{0,2}')),
+                      ],
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.navy900,
+                      ),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: '--',
+                        suffixText:
+                            '/${c.maxScore % 1 == 0 ? c.maxScore.toInt() : c.maxScore}',
+                        suffixStyle: const TextStyle(
+                            fontSize: 9, color: HelmPalette.graphite500),
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(9)),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 9),
+                      ),
+                      onChanged: c.onScore,
+                    ),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: changed
+            ? const Color(0xFFEFF6FF) // blue-50 — modifié
+            : Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: changed
+              ? HelmPalette.blue500.withValues(alpha: 0.5)
+              : HelmPalette.borderLight,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            studentName,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: _studentAway
+                                  ? HelmPalette.graphite500
+                                  : HelmPalette.graphite900,
+                              decoration: _studentAway
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        // ⭐ Crayon « Corriger la fiche élève » (miroir saisie
+                        //    des notes) : corrige une erreur de nom/prénom
+                        //    repérée pendant la saisie du rattrapage.
+                        Tooltip(
+                          message: 'Corriger la fiche (nom, sexe, téléphone parent)',
+                          child: InkWell(
+                            onTap: onEditRecord,
+                            borderRadius: BorderRadius.circular(HelmRadius.chip),
+                            child: const Padding(
+                              padding: EdgeInsets.all(3),
+                              child: Icon(Icons.edit_outlined,
+                                  size: 13, color: HelmPalette.graphite500),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      identityLine,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 9.5, color: HelmPalette.graphite500),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              // ⭐ Groupe de présence UNIFORME [P][A][M][D] — s'applique à
+              //    TOUTES les matières (miroir setRetakeAll web).
+              ExamPresenceButtonGroup(
+                status: studentStatus,
+                locked: readOnly,
+                tooltipPresent: 'Présent au rattrapage (toutes les matières)',
+                tooltipAbsent: 'Absent au rattrapage (toutes les matières)',
+                tooltipSick: 'Malade au rattrapage (toutes les matières)',
+                tooltipPresence: 'Détailler la présence par matière',
+                onPresent: onPresent,
+                onAbsent: onAbsent,
+                onSick: onSick,
+                onOpenPresence: onOpenPresence,
+              ),
+            ],
+          ),
+          // ── Une sous-ligne par matière éligible (miroir colonnes web) ──
+          for (final _RetakeSubjectCell c in subjects) _subjectRow(c),
+          // ⭐ Bandeau quand TOUTES les matières sont en absence (miroir
+          //    ligne « MALADE »/« ABSENT » de la saisie des notes).
+          if (_studentAway) ...<Widget>[
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 7),
+              decoration: BoxDecoration(
+                color: studentStatus == 'SICK'
+                    ? const Color(0xFF7C3AED)
+                    : const Color(0xFFB91C1C),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                studentStatus == 'SICK' ? 'MALADE' : 'ABSENT',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 2.2,
+                  color: Colors.white.withValues(alpha: 0.96),
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

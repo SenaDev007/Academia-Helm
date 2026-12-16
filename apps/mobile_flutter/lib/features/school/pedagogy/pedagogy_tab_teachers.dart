@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 import 'pedagogy_models2.dart';
 import 'pedagogy_repository.dart';
 import 'pedagogy_repository2.dart';
@@ -1725,7 +1726,8 @@ class _AvailabilityMatrixState extends State<_AvailabilityMatrix> {
   Widget build(BuildContext context) {
     return SizedBox(
       height: 380,
-      child: SingleChildScrollView(
+      child:       ZoomableTable(  // ⭐ pinch-zoom
+        child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: SingleChildScrollView(
           child: Table(
@@ -1795,6 +1797,7 @@ class _AvailabilityMatrixState extends State<_AvailabilityMatrix> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

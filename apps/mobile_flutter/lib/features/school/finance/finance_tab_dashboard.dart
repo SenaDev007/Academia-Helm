@@ -32,6 +32,7 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 
 final NumberFormat _kNum = NumberFormat.decimalPattern('fr');
 
@@ -1308,7 +1309,8 @@ class _LevelTableCard extends StatelessWidget {
           ),
           // ⭐ VRAI TABLEAU — défilement horizontal (toutes les colonnes
           //    visibles en entier, textes complets, lignes bien espacées).
-          SingleChildScrollView(
+                    ZoomableTable(  // ⭐ pinch-zoom
+            child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: SizedBox(
               width: _totalW,
@@ -1345,6 +1347,7 @@ class _LevelTableCard extends StatelessWidget {
                 ],
               ),
             ),
+          ),
           ),
         ],
       ),

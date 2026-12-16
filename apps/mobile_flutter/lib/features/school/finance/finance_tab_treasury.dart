@@ -33,6 +33,7 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 import 'finance_excel_exports.dart';
 import 'finance_pdf_exports.dart';
 
@@ -809,7 +810,8 @@ class _FinanceTreasuryTabState extends ConsumerState<FinanceTreasuryTab> {
               //    « le tableau est fixe, les éléments débordent, tout est
               //    collé ») — largeurs minimales garanties, tout sur UNE
               //    ligne, miroir du <table> web.
-              SingleChildScrollView(
+                            ZoomableTable(  // ⭐ pinch-zoom
+                child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: SizedBox(
                   width: 880,
@@ -926,6 +928,7 @@ class _FinanceTreasuryTabState extends ConsumerState<FinanceTreasuryTab> {
             ],
                   ),
                 ),
+              ),
               ),
             ],
           ),

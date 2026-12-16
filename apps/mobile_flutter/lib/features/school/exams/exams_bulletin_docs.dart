@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/helm_palette.dart';
 import 'exams_repository.dart';
 import 'exams_tab_registre.dart' show secondaryNoteKey;
+import '../../../shared/widgets/zoomable_table.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // BULLETIN D'ÉVALUATION — rendus PAR NIVEAU (parité web RIGOUREUSE)
@@ -858,11 +859,15 @@ class BulletinSheet extends StatelessWidget {
 
 /// Table horizontalement scrollable (les tableaux web débordent sur mobile).
 Widget bulletinScrollable(Widget table, {double minWidth = 640}) {
-  return SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    child: ConstrainedBox(
-      constraints: BoxConstraints(minWidth: minWidth),
-      child: table,
+  // ⭐ PINCH-TO-ZOOM local du bulletin « papier » (ZoomableTable) — le scroll
+  //    horizontal reste actif à ×1 ; pinch → le document entier se zoome.
+  return ZoomableTable(
+    child: SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minWidth: minWidth),
+        child: table,
+      ),
     ),
   );
 }

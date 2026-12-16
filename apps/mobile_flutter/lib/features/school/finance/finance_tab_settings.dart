@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 import '../../../shared/widgets/official_icons.dart'; // ⭐ icône WhatsApp officielle (miroir web)
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2533,7 +2534,8 @@ class _DocComptaSheetState extends State<_DocComptaSheet> {
             style: TextStyle(fontSize: 11, height: 1.5, color: fg)),
       );
 
-  Widget _docTable(List<List<String>> rows) => Container(
+  Widget _docTable(List<List<String>> rows) =>   ZoomableTable(  // ⭐ pinch-zoom
+    child: Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: _Tw.slate200),
@@ -2575,7 +2577,8 @@ class _DocComptaSheetState extends State<_DocComptaSheet> {
               ),
           ],
         ),
-      );
+      ),
+  );
 
   Widget _buildContent() {
     switch (_active) {

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/models/models.dart';
 import '../data/benin_map_data.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 
 /// ============================================================================
 /// SECTION « CARTE DU BÉNIN — DONNÉES ÉDUCATIVES » (page d'accueil mobile)
@@ -1498,7 +1499,8 @@ class _CircumscriptionsCard extends StatelessWidget {
               constraints: const BoxConstraints(maxHeight: 208),
               decoration: const BoxDecoration(
                   border: Border(top: BorderSide(color: Color(0xFFF1F5F9)))),
-              child: SingleChildScrollView(
+              child:               ZoomableTable(  // ⭐ pinch-zoom
+                child: SingleChildScrollView(
                 child: Table(
                   defaultVerticalAlignment:
                       TableCellVerticalAlignment.middle,
@@ -1557,6 +1559,7 @@ class _CircumscriptionsCard extends StatelessWidget {
                       ),
                   ],
                 ),
+              ),
               ),
             ),
         ],

@@ -18023,3 +18023,98 @@ des 5 fichiers validé par script (flutter analyze indisponible dans la
 sandbox — SDK absent ; relecture manuelle ligne à ligne des diffs).
 Périmètre : MOBILE uniquement (le web n'utilise pas intl/DateFormat pour
 ses dates — dayjs côté web, non concerné).
+
+## 137 — 2026-12-16 — ZOOM TABLEAUX (pinch-to-zoom local) + HELM CONNECT E2EE/rendu riche (fin des « écritures bizarres ») — build 1.0.95+103
+
+DEMANDES PROMOTEUR :
+1. « Dans les onglets au niveau des tableaux on n'arrive pas à zoomer les
+   tableaux puisque les tableaux sont dans des conteneurs. (…) Lorsque c'est
+   le tableau seul on veut zoomer, il faut que le tableau zoome ou bien le
+   fichier. »
+2. « Check du module Hello Connect dans tous les shells, tous les UI selon
+   les rôles : lorsqu'on écrit des textes ça sort des écritures bizarres et
+   symboles ; dans la liste des conversations aussi. Vérifier la conformité
+   avec l'application WhatsApp et implémenter les gaps. »
+
+CAUSES RACINES :
+- ZOOM : le zoom global ScreenZoom (MaterialApp builder) perd l'arène des
+  gestes face aux SingleChildScrollView horizontaux/verticaux imbriqués qui
+  contiennent les tableaux → pinch sur un tableau = rien (ou scroll), pinch
+  hors tableau = zoom de toute l'app.
+- CONNECT : le web chiffre les messages DIRECTS en RSA-OAEP (`E2E:<base64>`,
+  crypto.ts) et rend le contenu riche (renderRichContent : blocs ``` avec
+  bouton Copier, `code`, ~~barré~~, ||spoiler||, > citation, @mentions,
+  HTML des commandes slash). Le mobile n'avait NI déchiffrement NI rendu riche
+  → cryptogramme base64 brut + balises <i>…</i> + marqueurs ||/~~/` affichés
+  tels quels = « écritures bizarres » dans les bulles ET la liste.
+
+CORRECTIONS :
+A) NOUVEAU shared/widgets/zoomable_table.dart — ZoomableTable :
+   InteractiveViewer local (×1→×4) par tableau. À ×1 : pan désactivé →
+   scrolls internes inchangés (aucun conflit). Pinch 2 doigts sur le tableau
+   → LE TABLEAU zoome (l'IV le plus proche gagne l'arène). Zoom actif :
+   IgnorePointer sur l'enfant → un doigt panne le tableau agrandi ;
+   double-tap ou pastille « Taille normale » → retour ×1. Le zoom global
+   reste actif hors tableaux.
+   Appliqué à 28 fichiers / toutes les surfaces de tableaux :
+   • 3 widgets partagés = ~30 tableaux d'un coup : WebTable (students_widgets),
+     PedaTable (pedagogy_shared), TimetableGridView (emploi du temps partagé) ;
+   • Examens : saisie des notes _sheetScroll, registre (_sheetScroll +
+     _registreScroll avec scrolls synchronisés — figés volontairement en
+     mode zoom), validation (tableau + récap), déverrouillage _TableFrame,
+     moyennes (trimestriel + annuel + par matière), bulletin d'évaluation
+     (carte papier), 5 vues bulletins « papier » (bulletinScrollable) ;
+   • Pédagogie : cahier journal (pages FR ×2 + maternelle ×2 + DER5),
+     planification hebdo, registres (absences + évaluations), matrice de
+     disponibilité, éditeur EDT, planification annuelle (primaire +
+     maternelle), Scheme of Work EN (2 grilles) ;
+   • Finance : récap par niveau, budget, catégories, agrégation, trésorerie,
+     codes doc comptables ;
+   • Élèves/Parent/Home : aperçu carte scolaire, cahier de texte parent, EDT
+     parent, résultats parent (table évaluation + table bulletin regroupée),
+     table circonscriptions Benin Map.
+   (Les visionneuses PDF centralisées ExportService._PdfViewerDialog ont déjà
+   leur pinch-zoom local depuis le 2026-12-15.)
+B) NOUVEAU connect_crypto.dart — E2EE RSA-OAEP 2048/SHA-256 pur Dart (BigInt
+   + package crypto, ZÉRO dépendance ajoutée) : génération de paire (Miller-
+   Rabin, e=65537, |p-q|>2^200, n exactement 2048 bits), export/import SPKI
+   DER interopérable WebCrypto, OAEP RFC 8017 (MGF1-SHA256, label vide),
+   déchiffrement CRT par lots DANS UN ISOLATE (UI fluide), clé privée en
+   flutter_secure_storage. ALGORITHME VALIDÉ PAR TESTS CROISÉS contre le
+   WebCrypto de Node (14/14 OK ×2 exécutions) : SPKI mobile accepté par
+   importKey('spki'), cryptogrammes WebCrypto→mobile et mobile→WebCrypto
+   déchiffrés, taille SPKI 294 octets identique.
+C) NOUVEAU connect_rich_text.dart — miroir de renderRichContent : blocs ```
+   (fond sombre + label langage + bouton Copier), `code inline` monospace,
+   ~~barré~~, ||spoiler|| tap-pour-révéler, > citation style Discord,
+   @here/@everyone/@tous (badge ambre) + @utilisateur (badge bleu Helm),
+   balises HTML des commandes slash (<i>/<b>/<em>/<strong> → styles, autres
+   balises retirées, entités décodées). + connectMaskPreview/connectStripHtml.
+D) connect_repository.dart — endpoints clés (POST /chat/keys publication,
+   GET /chat/keys?userIds=), ConnectMessage.isE2EE, previewText() masqué
+   (« 🔒 Message chiffré » + HTML retiré), aperçus modération masqués.
+E) connect_chat_view.dart — parité WhatsAppChat.tsx:1894-2298 : génération/
+   publication de clés au premier open (indicateur « Sécurisation du
+   chiffrement… » + cadenas vert quand E2E actif), clé du destinataire en
+   DIRECT, envoi chiffré <400 car. (repli clair comme le web), déchiffrement
+   à l'affichage (mes messages → copie en clair locale persistée, miroir du
+   cache offline web ; les autres → clé privée), édition re-chiffrée,
+   commandes slash COMPLÈTES (/me /shrug /tableflip /unflip /lenny /spoiler
+   /code /poll /announce /clear /help — mêmes sorties exactes que le web),
+   bulles en rendu riche, réponses/épinglés masqués.
+F) connect_dialogs.dart — Copier le texte (texte clair si déchiffré, sinon
+   « Message chiffré — copie impossible »), Modifier masqué si le clair
+   n'est pas disponible.
+G) connect_screen.dart — aperçu de liste masqué (miroir web :5784) : plus
+   AUCUN « E2E:jA0ECQ… » brut dans la liste des conversations.
+
+Vérifications : équilibre délimiteurs/chaînes des 36 fichiers touchés validé
+par script (lexer Dart maison : chaînes/commentaires/interpolations exclus) ;
+algorithme RSA validé croisé vs WebCrypto (scripts/e2e_rsa_prototype.js,
+7 tests ×2) ; aucun pubspec dependency ajouté (flutter analyze indisponible
+dans la sandbox — relecture manuelle ligne à ligne).
+Périmètre : MOBILE uniquement. Exposition du module vérifiée : 3 shells web
+(promoteur/directeur /app/app/communication/messages, enseignant
+/app/app/teacher/communication, parent /app/parent/messages) = 3 shells
+mobile (school_shell, teacher_shell, parent_shell) — parité OK.
+VERSION : mobile 1.0.93+101 → 1.0.95+103 (API/web inchangés).

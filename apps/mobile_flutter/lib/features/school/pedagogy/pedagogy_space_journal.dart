@@ -10,6 +10,7 @@ import 'pedagogy_models2.dart';
 import 'pedagogy_repository.dart';
 import 'pedagogy_repository2.dart';
 import 'pedagogy_shared.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Cahier Journal & Fiches Pédagogiques (CahierJournalFichesContainer.tsx +
@@ -1722,7 +1723,8 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                   letterSpacing: 0.4,
                   color: Color(0xFF64748B))),
           const SizedBox(height: 5),
-          SingleChildScrollView(
+                    ZoomableTable(  // ⭐ pinch-zoom
+            child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1835,6 +1837,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                 ],
               ],
             ),
+          ),
           ),
         ],
       );
@@ -5259,7 +5262,9 @@ class _FicheEditorSheetState extends State<_FicheEditorSheet> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        SingleChildScrollView(
+                ZoomableTable(  // ⭐ pinch-zoom
+          child:           ZoomableTable(  // ⭐ pinch-zoom
+            child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -5319,6 +5324,8 @@ class _FicheEditorSheetState extends State<_FicheEditorSheet> {
                     ),
                 ]),
             ],
+          ),
+        ),
           ),
         ),
         if (!_readOnly)

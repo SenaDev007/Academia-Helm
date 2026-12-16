@@ -678,10 +678,12 @@ class _ConversationTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final bool unread = conv.unreadCount > 0;
     final String title = conv.titleFor(myId);
-    final String preview =
-        conv.lastMessageSenderId == myId && conv.isGroup
-            ? 'Vous : ${conv.lastMessagePreview ?? ''}'
-            : (conv.lastMessagePreview ?? '');
+    // ⭐ Aperçu masqué (miroir web :5784) — chiffré E2E → « 🔒 Message
+    //    chiffré », HTML retiré. Plus JAMAIS de « E2E:jA0ECQ… » brut.
+    final String masked = conv.maskedPreview;
+    final String preview = conv.lastMessageSenderId == myId && conv.isGroup
+        ? (masked.isEmpty ? 'Vous' : 'Vous : $masked')
+        : masked;
     return Card(
       elevation: 0,
       margin: const EdgeInsets.only(bottom: 8),

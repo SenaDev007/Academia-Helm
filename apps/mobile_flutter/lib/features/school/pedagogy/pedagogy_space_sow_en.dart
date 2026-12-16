@@ -6,6 +6,7 @@ import 'pedagogy_models2.dart';
 import 'pedagogy_repository.dart';
 import 'pedagogy_repository2.dart';
 import 'pedagogy_shared.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ⭐ 2026-12-14 — PISTE ANGLOPHONE (parité web PedagogicalSpaceWorkspaceEN) :
@@ -762,7 +763,8 @@ class _EnPlanDocViewState extends ConsumerState<_EnPlanDocView> {
   Widget _sowGrid() {
     return PedaPanel(
       title: '$_subject — weekly plan',
-      child: Column(
+      child:       ZoomableTable(  // ⭐ pinch-zoom
+        child: Column(
         children: <Widget>[
           for (int week = 1; week <= 12; week++) ...<Widget>[
             Row(
@@ -804,6 +806,7 @@ class _EnPlanDocViewState extends ConsumerState<_EnPlanDocView> {
             if (week < 12) const Divider(height: 10),
           ],
         ],
+      ),
       ),
     );
   }
@@ -873,7 +876,8 @@ class _EnPlanDocViewState extends ConsumerState<_EnPlanDocView> {
   Widget _weeklyGrid() {
     return PedaPanel(
       title: '$_subject — work done per week',
-      child: Column(
+      child:       ZoomableTable(  // ⭐ pinch-zoom
+        child: Column(
         children: <Widget>[
           for (int week = 1; week <= 12; week++) ...<Widget>[
             Row(
@@ -927,6 +931,7 @@ class _EnPlanDocViewState extends ConsumerState<_EnPlanDocView> {
               ),
             ],
         ],
+      ),
       ),
     );
   }

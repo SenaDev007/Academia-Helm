@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 
 import '../../../core/constants/api_constants.dart';
+import 'connect_rich_text.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Repository HELM CONNECT — parité 100 % avec `WhatsAppChat.tsx` (web).
@@ -203,6 +204,10 @@ class ConnectConversation {
 
   bool get isGroup => type != 'DIRECT';
 
+  /// Aperçu du dernier message MASQUÉ (chiffré E2E → « 🔒 Message chiffré »,
+  /// HTML retiré) — miroir exact de la liste de conversations web.
+  String get maskedPreview => connectMaskPreview(lastMessagePreview);
+
   /// Rôle du membre courant (parmi les participants parsés) — null si absent.
   String? roleFor(String myId) {
     for (final ConnectParticipant p in participants) {
@@ -321,15 +326,22 @@ class ConnectMessage {
   bool get isMedia =>
       type == 'IMAGE' || type == 'DOCUMENT' || type == 'AUDIO' || type == 'GIF' || type == 'STICKER';
 
+  /// Message chiffré E2E (« E2E:… », miroir de isEncrypted du web).
+  bool get isE2EE => content != null && content!.startsWith('E2E:');
+
   String get senderName =>
       '${senderLastName ?? ''} ${senderFirstName ?? ''}'.trim();
 
-  /// Aperçu 1-ligne (liste de conversations, notifications).
+  /// Aperçu 1-ligne (liste de conversations, notifications) — le chiffré
+  /// E2E est masqué « 🔒 Message chiffré » et le HTML retiré, exactement
+  /// comme la ligne liste du web (isEncrypted ? '🔒 …' : stripHtml(…)).
   String previewText() {
     if (isDeleted) return 'Message supprimé';
     switch (type) {
       case 'IMAGE':
-        return content?.isNotEmpty == true ? content! : '📷 Photo';
+        return content?.isNotEmpty == true
+            ? connectMaskPreview(content)
+            : '📷 Photo';
       case 'DOCUMENT':
         return '📄 ${attachmentName ?? 'Document'}';
       case 'AUDIO':
@@ -341,7 +353,7 @@ class ConnectMessage {
       case 'POLL':
         return '📊 Sondage : ${poll?.question ?? content ?? ''}';
       default:
-        return content ?? '';
+        return connectMaskPreview(content);
     }
   }
 
@@ -759,7 +771,8 @@ class ConnectReport {
         reporterName: _s(json['reporterName'] ??
             '${json['reporter']?['lastName'] ?? ''} ${json['reporter']?['firstName'] ?? ''}'.trim()),
         reason: _s(json['reason']),
-        preview: _s(json['preview'] ?? json['message']?['content']),
+        preview: connectMaskPreview(
+            _s(json['preview'] ?? json['message']?['content'])),
         resolved: _b(json['resolved'] ?? json['resolvedAt'] != null),
         createdAt: _s(json['createdAt']),
       );
@@ -1219,6 +1232,41 @@ class ConnectRepository {
           data: <String, dynamic>{'userId': userId});
     } catch (_) {
       // Non bloquant : le badge reste tel quel si l'appel échoue.
+    }
+  }
+
+  // ── Clés E2EE (miroir POST/GET /chat/keys du web — chat.controller.ts:791) ──
+
+  /// Publie la clé publique de l'utilisateur (appelée à la génération d'une
+  /// NOUVELLE paire, exactement comme le web au montage du composant).
+  Future<void> publishPublicKey(String userId, String publicKey) async {
+    try {
+      await _dio.post<dynamic>('/chat/keys',
+          data: <String, dynamic>{'userId': userId, 'publicKey': publicKey});
+    } catch (_) {
+      // Non bloquant : retenté à la prochaine génération/ouverture.
+    }
+  }
+
+  /// Clés publiques des utilisateurs (GET /chat/keys?userIds=a,b).
+  Future<Map<String, String>> publicKeys(List<String> userIds) async {
+    if (userIds.isEmpty) return const <String, String>{};
+    try {
+      final Response<dynamic> res = await _dio.get<dynamic>('/chat/keys',
+          queryParameters: <String, dynamic>{'userIds': userIds.join(',')});
+      final List<Map<String, dynamic>> rows = _asMapList(res.data);
+      final Map<String, String> out = <String, String>{};
+      for (final Map<String, dynamic> r in rows) {
+        final String? id = _s(r['userId'] ?? r['user_id'] ?? r['id']);
+        final String? key =
+            _s(r['publicKey'] ?? r['public_key'] ?? r['key']);
+        if (id != null && id.isNotEmpty && key != null && key.isNotEmpty) {
+          out[id] = key;
+        }
+      }
+      return out;
+    } catch (_) {
+      return const <String, String>{};
     }
   }
 

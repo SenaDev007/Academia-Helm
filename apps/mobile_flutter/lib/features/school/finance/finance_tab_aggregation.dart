@@ -28,6 +28,7 @@ import 'package:intl/intl.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 
 final NumberFormat _nf = NumberFormat.decimalPattern('fr');
 String _money(num? v) => '${_nf.format(v ?? 0)} F CFA';
@@ -386,7 +387,8 @@ class _FinanceAggregationTabState
                 //    plus de cellules Expanded comprimées (« tests tronqués,
                 //    sur 2 lignes » — retour promoteur) : largeurs fixes par
                 //    colonne, textes complets sur UNE ligne, bien espacés.
-                SingleChildScrollView(
+                                ZoomableTable(  // ⭐ pinch-zoom
+                  child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: SizedBox(
                     width: 780,
@@ -474,6 +476,7 @@ class _FinanceAggregationTabState
                       ],
                     ),
                   ),
+                ),
                 ),
               ],
             ),

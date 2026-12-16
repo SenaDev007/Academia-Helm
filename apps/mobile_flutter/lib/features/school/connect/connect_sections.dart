@@ -10,6 +10,7 @@ import '../../../shared/widgets/helm_widgets.dart';
 import 'connect_chat_view.dart';
 import 'connect_dialogs.dart';
 import 'connect_repository.dart';
+import 'connect_rich_text.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SECTIONS HELM CONNECT — miroir des 12 sections secondaires du web :
@@ -912,7 +913,7 @@ class _ConnectFichiersSectionState extends ConsumerState<ConnectFichiersSection>
                                                 color: HelmPalette.graphite500)),
                                       ]),
                                       const SizedBox(height: 4),
-                                      Text(p.content ?? '',
+                                      Text(connectMaskPreview(p.content),
                                           maxLines: 3,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(fontSize: 12.5)),

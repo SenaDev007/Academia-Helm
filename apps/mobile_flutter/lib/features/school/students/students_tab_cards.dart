@@ -11,6 +11,7 @@ import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/format/name_format.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 import 'students_models.dart';
 import 'students_tab_cards_visual.dart';
 
@@ -2388,7 +2389,8 @@ class _StudentsCardsTabState extends ConsumerState<StudentsCardsTab> {
           ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 460),
-            child: SingleChildScrollView(
+            child:             ZoomableTable(  // ⭐ pinch-zoom
+              child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2503,6 +2505,7 @@ class _StudentsCardsTabState extends ConsumerState<StudentsCardsTab> {
                   ),
                 ],
               ),
+            ),
             ),
           ),
         );

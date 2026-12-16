@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 import 'exams_repository.dart';
 import 'exams_scope.dart';
 import 'exams_shared.dart';
@@ -997,7 +998,9 @@ class _TableFrame extends StatelessWidget {
         boxShadow: HelmPalette.cardShadow,
       ),
       clipBehavior: Clip.antiAlias,
-      child: SingleChildScrollView(
+      // ⭐ PINCH-TO-ZOOM local (ZoomableTable) — scroll horizontal à ×1.
+      child: ZoomableTable(
+        child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: SizedBox(
           width: width,
@@ -1048,6 +1051,7 @@ class _TableFrame extends StatelessWidget {
             ],
           ),
         ),
+        ),  // /ZoomableTable
       ),
     );
   }

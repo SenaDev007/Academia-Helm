@@ -14,6 +14,7 @@ import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/user_scope.dart';
 import '../../../core/theme/helm_palette.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Widgets partagés du module Organisation Pédagogique — badges statut,
@@ -2032,7 +2033,10 @@ class PedaTable extends StatelessWidget {
       return alignments![col];
     }
 
-    return Container(
+    // ⭐ PINCH-TO-ZOOM local du tableau (ZoomableTable) — le scroll
+    //    horizontal interne reste actif à ×1.
+    return ZoomableTable(
+      child: Container(
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
@@ -2109,6 +2113,7 @@ class PedaTable extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }

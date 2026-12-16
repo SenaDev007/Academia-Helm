@@ -41,6 +41,7 @@ import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_motion.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 import 'finance_excel_exports.dart';
 import 'finance_pdf_exports.dart';
 
@@ -2059,7 +2060,8 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
             children: <Widget>[
               // ⭐ 2026-12-12 — VRAI TABLEAU scrollable horizontalement
               //    (colonnes à largeur fixe, tout visible sans troncature).
-              SingleChildScrollView(
+                            ZoomableTable(  // ⭐ pinch-zoom
+                child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: SizedBox(
                   width: 842,
@@ -2173,6 +2175,7 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
             ],
                   ),
                 ),
+              ),
               ),
             ],
           ),
@@ -2404,7 +2407,8 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
               //    colonnes à largeur fixe, libellés complets sur UNE ligne
               //    (plus de « Compte OHA… » sur 2 lignes, plus de colonnes
               //    collées — miroir du <table> web).
-              SingleChildScrollView(
+                            ZoomableTable(  // ⭐ pinch-zoom
+                child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: SizedBox(
                   width: 812,
@@ -2457,6 +2461,7 @@ class _FinanceExpensesTabState extends ConsumerState<FinanceExpensesTab> {
                     ],
                   ),
                 ),
+              ),
               ),
             ],
           ),

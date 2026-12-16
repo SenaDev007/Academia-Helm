@@ -449,9 +449,16 @@ Future<void> showMessageActionsSheet(
   required VoidCallback onRefresh,
   required ValueChanged<ConnectMessage> onReply,
   required ValueChanged<ConnectMessage> onEdit,
+  String? plainContent,
 }) async {
   final bool mine = msg.senderId == myId;
   final bool canPin = conv.roleFor(myId) == 'ADMIN' || conv.roleFor(myId) == 'MODERATOR';
+  // ⭐ E2EE : texte en clair quand il est déchiffré — jamais le chiffré brut.
+  final String copyTarget = msg.isE2EE
+      ? (plainContent ?? '')
+      : (msg.content ?? '');
+  final bool editable =
+      mine && msg.type == 'TEXT' && (!msg.isE2EE || copyTarget.isNotEmpty);
   await showModalBottomSheet<void>(
     context: context,
     shape: const RoundedRectangleBorder(
@@ -470,7 +477,11 @@ Future<void> showMessageActionsSheet(
             title: const Text('Copier le texte'),
             onTap: () {
               Navigator.pop(bctx);
-              copyText(context, msg.content ?? '');
+              if (copyTarget.isEmpty) {
+                _toast(bctx, 'Message chiffré — copie impossible');
+              } else {
+                copyText(context, copyTarget);
+              }
             },
           ),
           if (canPin || mine)
@@ -506,13 +517,12 @@ Future<void> showMessageActionsSheet(
               onRefresh();
             },
           ),
-          if (mine && msg.type == 'TEXT') ...<ListTile>[
+          if (editable)
             ListTile(
               leading: const Icon(Icons.edit),
               title: const Text('Modifier'),
               onTap: () { Navigator.pop(bctx); onEdit(msg); },
             ),
-          ],
           ListTile(
             leading: const Icon(Icons.delete_outline),
             title: const Text('Supprimer pour moi'),

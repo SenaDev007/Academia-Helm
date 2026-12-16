@@ -9,6 +9,7 @@ import '../../../core/export/export_service.dart';
 import '../../../core/notifications/whatsapp_link.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 import '../../../shared/widgets/official_icons.dart'; // ⭐ icônes officielles WhatsApp/Gmail/SMS/HelmConnect (miroir web)
 import 'exams_repository.dart';
 import 'exams_shared.dart';
@@ -1637,7 +1638,8 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
                   ],
                 ),
               ),
-              SingleChildScrollView(
+              ZoomableTable(
+                child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: _MoyTable(
                   periodNames: periodNames,
@@ -1647,6 +1649,7 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
                   onSendWhatsApp:
                       _isTeacher ? null : _onRowSendWhatsApp,
                 ),
+              ),
               ),
             ],
           ),
@@ -1746,7 +1749,8 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
                   ],
                 ),
               ),
-              SingleChildScrollView(
+              ZoomableTable(
+                child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: _AnnualTable(
                   rows: _annualRows,
@@ -1754,6 +1758,7 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
                   isEn: _levelIsEn,
                   onSendWhatsApp: _isTeacher ? null : _onRowSendWhatsApp,
                 ),
+              ),
               ),
             ],
           ),
@@ -2600,7 +2605,8 @@ class _VmStudentCard extends StatelessWidget {
             ),
           ),
           // Table par matière
-          SingleChildScrollView(
+          ZoomableTable(
+            child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: _VmSubjectTable(
               student: student,
@@ -2609,6 +2615,7 @@ class _VmStudentCard extends StatelessWidget {
               isMat: parent._isMat,
               isEn: parent._isEn,
             ),
+          ),
           ),
           // Actions (miroir web — cachées pour l'enseignant) : ⭐ 2026-12-13
           // (EXAMS-C) un bouton APERÇU (visualiseur PDF central) précède

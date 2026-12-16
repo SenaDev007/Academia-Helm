@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Kit UI partagé du module Élèves & Scolarité.
@@ -271,10 +272,11 @@ class WebTable extends StatelessWidget {
       return EmptyState(message: emptyMessage ?? 'Aucune donnée');
     }
     // ⭐ VRAI TABLEAU sur TOUS les écrans (parité web stricte) :
-    //    scroll horizontal natif + largeur minimum = écran (min-w-full).
+    //    scroll horizontal natif + largeur minimum = écran (min-w-full)
+    //    + PINCH-TO-ZOOM local du tableau (ZoomableTable).
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints c) {
-        return _buildTable(c.maxWidth);
+        return ZoomableTable(child: _buildTable(c.maxWidth));
       },
     );
   }

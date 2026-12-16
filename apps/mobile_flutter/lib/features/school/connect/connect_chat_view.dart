@@ -1,15 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import 'connect_crypto.dart';
 import 'connect_dialogs.dart';
 import 'connect_repository.dart';
+import 'connect_rich_text.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // VUE CONVERSATION — miroir de la vue chat du web (`WhatsAppChat.tsx`) :
@@ -80,6 +84,101 @@ String connectDateSeparator(String? iso) {
   }
 }
 
+// ─── Commandes slash (miroir parseSlashCommand web :681 + HELM_COMMANDS) ─────
+
+enum _SlashSpecial { poll, announce, clear }
+
+class _SlashResult {
+  const _SlashResult({this.content, required this.isCommand, this.special});
+  final String? content;
+  final bool isCommand;
+  final _SlashSpecial? special;
+}
+
+String _slashEscapeHtml(String s) => s
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+
+const String _kShrug = '¯\\_(ツ)_/¯';
+const String _kTableflip = '(╯°□°)╯︵ ┻━┻';
+const String _kUnflip = '┬─┬ ノ( ゜-゜ノ)';
+const String _kLenny = '( ͡° ͜ʖ ͡°)';
+
+_SlashResult _parseSlashCommand(String input) {
+  final String text = input.trim();
+  if (!text.startsWith('/')) {
+    return const _SlashResult(isCommand: false);
+  }
+  final int spaceIdx = text.indexOf(' ');
+  final String cmd =
+      (spaceIdx == -1 ? text : text.substring(0, spaceIdx)).toLowerCase();
+  final String arg =
+      spaceIdx == -1 ? '' : text.substring(spaceIdx + 1).trim();
+  switch (cmd) {
+    case '/me':
+      return _SlashResult(
+          isCommand: true,
+          content: arg.isEmpty
+              ? '<i>fait quelque chose</i>'
+              : '<i>${_slashEscapeHtml(arg)}</i>');
+    case '/shrug':
+      return _SlashResult(
+          isCommand: true,
+          content: arg.isEmpty
+              ? _kShrug
+              : '${_slashEscapeHtml(arg)} $_kShrug');
+    case '/tableflip':
+      return _SlashResult(
+          isCommand: true,
+          content: arg.isEmpty
+              ? _kTableflip
+              : '${_slashEscapeHtml(arg)} $_kTableflip');
+    case '/unflip':
+      return _SlashResult(
+          isCommand: true,
+          content: arg.isEmpty
+              ? _kUnflip
+              : '${_slashEscapeHtml(arg)} $_kUnflip');
+    case '/lenny':
+      return _SlashResult(
+          isCommand: true,
+          content: arg.isEmpty
+              ? _kLenny
+              : '${_slashEscapeHtml(arg)} $_kLenny');
+    case '/spoiler':
+      return _SlashResult(
+          isCommand: true, content: '||${_slashEscapeHtml(arg)}||');
+    case '/code':
+      return _SlashResult(
+          isCommand: true, content: '`${_slashEscapeHtml(arg)}`');
+    case '/poll':
+      return const _SlashResult(isCommand: true, special: _SlashSpecial.poll);
+    case '/announce':
+      return const _SlashResult(
+          isCommand: true, special: _SlashSpecial.announce);
+    case '/clear':
+      return const _SlashResult(isCommand: true, special: _SlashSpecial.clear);
+    case '/help':
+      return const _SlashResult(isCommand: true, content: _kSlashHelp);
+    default:
+      // Commande inconnue → texte brut (comme Discord et le web).
+      return const _SlashResult(isCommand: false);
+  }
+}
+
+const String _kSlashHelp = '🎬 /me fait un signe — Action à la 3e personne (italique)\n'
+    '🤷 /shrug ou /shrug bah — Ajoute ¯\\_(ツ)_/¯\n'
+    '💥 /tableflip ou /tableflip non! — Ajoute (╯°□°)╯︵ ┻━┻\n'
+    '🧘 /unflip — Ajoute ┬─┬ ノ( ゜-゜ノ)\n'
+    '😏 /lenny — Ajoute ( ͡° ͜ʖ ͡°)\n'
+    '🎭 /spoiler La fin du film — Wrap le texte en spoiler ||...||\n'
+    '💻 /code const x = 42 — Wrap le texte en `code inline`\n'
+    '📊 /poll Quelle date vous convient ? — Créer un sondage\n'
+    '📢 /announce Message important — Publier une annonce officielle\n'
+    '🧹 /clear — Vider l\'écran de chat (local)\n'
+    '❓ /help — Affiche l\'aide des commandes';
+
 // ─── Vue conversation ────────────────────────────────────────────────────────
 
 class ConnectChatView extends ConsumerStatefulWidget {
@@ -113,6 +212,13 @@ class _ConnectChatViewState extends ConsumerState<ConnectChatView> {
   List<String> _typingIds = const <String>[];
   Set<String> _onlineIds = const <String>{};
 
+  // ⭐ E2EE (miroir crypto.ts / WhatsAppChat.tsx:2240-2298) — messages
+  // « E2E:… » déchiffrés à l'affichage, envoi chiffré en DIRECT.
+  final Map<String, String> _decrypted = <String, String>{};
+  String? _otherPublicKey;
+  bool _e2eAvailable = false;
+  bool _keysGenerating = false;
+
   // Composer
   final TextEditingController _input = TextEditingController();
   final ScrollController _scroll = ScrollController();
@@ -134,6 +240,7 @@ class _ConnectChatViewState extends ConsumerState<ConnectChatView> {
     super.initState();
     _conv = widget.conversation;
     _load();
+    _initE2E();
     _poll = Timer.periodic(const Duration(seconds: 5), (Timer _) => _load(silent: true));
     _typingPoll = Timer.periodic(const Duration(seconds: 4), (Timer _) => _pollTyping());
     _presenceTimer = Timer.periodic(const Duration(seconds: 30), (Timer _) {
@@ -168,6 +275,133 @@ class _ConnectChatViewState extends ConsumerState<ConnectChatView> {
       _loading = false;
     });
     _scrollToBottom();
+    _decryptPending();
+  }
+
+  // ─── E2EE — clés, déchiffrement, envoi chiffré ───────────────────────────
+
+  /// Charge/génère la paire de clés (une seule fois par appareil), publie la
+  /// clé publique si nouvelle, puis récupère la clé de l'autre participant
+  /// et déchiffre les messages en attente — miroir du montage web.
+  Future<void> _initE2E() async {
+    if (mounted) setState(() => _keysGenerating = true);
+    try {
+      final bool generated = await ConnectCrypto.i.ensureKeys();
+      if (generated) {
+        final String? pub = ConnectCrypto.i.publicKeyBase64;
+        if (pub != null && pub.isNotEmpty) {
+          await widget.repo.publishPublicKey(widget.myId, pub);
+        }
+      }
+    } catch (_) {
+      // Sans clés : les messages chiffrés restent masqués « 🔒 ».
+    }
+    if (!mounted) return;
+    setState(() => _keysGenerating = false);
+    await _refreshOtherKey();
+    await _decryptPending();
+  }
+
+  /// Clé publique de l'autre participant (conversation DIRECTE uniquement,
+  /// comme le web : les groupes restent en clair).
+  Future<void> _refreshOtherKey() async {
+    if (_conv.type != 'DIRECT') {
+      _otherPublicKey = null;
+      _e2eAvailable = false;
+      return;
+    }
+    final List<String> others = _conv.participants
+        .map((ConnectParticipant p) => p.userId)
+        .where((String id) => id != widget.myId)
+        .toList();
+    if (others.isEmpty) return;
+    final Map<String, String> keys = await widget.repo.publicKeys(others);
+    if (!mounted) return;
+    setState(() {
+      _otherPublicKey = keys[others.first];
+      _e2eAvailable =
+          ConnectCrypto.i.hasPrivateKey && _otherPublicKey != null;
+    });
+  }
+
+  /// Déchiffre les messages « E2E:… » affichés (lot en isolate) : mes
+  /// propres messages passent d'abord par la copie en clair locale (miroir
+  /// du cache offline web), les autres par la clé privée de l'appareil.
+  Future<void> _decryptPending() async {
+    final List<ConnectMessage> encrypted = _messages
+        .where((ConnectMessage m) =>
+            !m.isLocal && ConnectCrypto.i.isEncrypted(m.content))
+        .toList();
+    if (encrypted.isEmpty) return;
+
+    final Map<String, String> results = <String, String>{};
+    final Map<String, String> sentCache = await _loadSentCache();
+    final List<ConnectMessage> toDecrypt = <ConnectMessage>[];
+    for (final ConnectMessage m in encrypted) {
+      final String? plain = sentCache[m.id];
+      if (plain != null && plain.isNotEmpty) {
+        results[m.id] = plain;
+      } else {
+        toDecrypt.add(m);
+      }
+    }
+    if (toDecrypt.isNotEmpty) {
+      final List<String?> decrypted = await ConnectCrypto.i.decryptMany(
+          toDecrypt.map((ConnectMessage m) => m.content!).toList());
+      for (int j = 0; j < toDecrypt.length; j++) {
+        final ConnectMessage m = toDecrypt[j];
+        final String? plain = j < decrypted.length ? decrypted[j] : null;
+        if (plain != null && plain.isNotEmpty) {
+          results[m.id] = plain;
+        } else {
+          results[m.id] = ConnectCrypto.i.hasPrivateKey
+              ? '🔒 Message chiffré (déchiffrement impossible)'
+              : '🔒 Message chiffré (clé privée manquante)';
+        }
+      }
+    }
+    // Ne conserver que les entrées toujours visibles.
+    _decrypted.removeWhere(
+        (String k, String _) => !_messages.any((ConnectMessage m) => m.id == k));
+    _decrypted.addAll(results);
+    if (mounted && results.isNotEmpty) {
+      setState(() {});
+    }
+  }
+
+  /// Copie en clair locale de MES messages chiffrés (miroir du cache offline
+  /// web : la clé est l'id serveur du message envoyé).
+  Future<Map<String, String>> _loadSentCache() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final String? raw =
+          prefs.getString('helm_connect_sent_plain_${widget.myId}');
+      if (raw == null || raw.isEmpty) return const <String, String>{};
+      final dynamic decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        final Map<String, String> out = <String, String>{};
+        decoded.forEach((String k, dynamic v) {
+          if (v is String && v.isNotEmpty) out[k] = v;
+        });
+        return out;
+      }
+    } catch (_) {}
+    return const <String, String>{};
+  }
+
+  Future<void> _rememberSentPlain(String msgId, String plain) async {
+    if (msgId.isEmpty || plain.isEmpty) return;
+    try {
+      final Map<String, String> cache = await _loadSentCache();
+      cache[msgId] = plain;
+      // Plafond : les 300 derniers (insertion ordonnée → FIFO).
+      while (cache.length > 300) {
+        cache.remove(cache.keys.first);
+      }
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+          'helm_connect_sent_plain_${widget.myId}', jsonEncode(cache));
+    } catch (_) {}
   }
 
   Future<void> _loadPinned() async {
@@ -233,18 +467,65 @@ class _ConnectChatViewState extends ConsumerState<ConnectChatView> {
   Future<void> _send() async {
     final String text = _input.text.trim();
     if (text.isEmpty || _sending) return;
+
+    // ⭐ Commandes slash (miroir parseSlashCommand web :681) — /me, /shrug,
+    //    /tableflip, /unflip, /lenny, /spoiler, /code, /poll, /announce,
+    //    /clear, /help. Les inconnues partent en texte brut (comme Discord).
+    final _SlashResult parsed = _parseSlashCommand(text);
+    if (parsed.special == _SlashSpecial.poll) {
+      _input.clear();
+      setState(() => _replyTo = null);
+      if (mounted) {
+        await showPollComposer(context, ref, widget.repo, widget.myId,
+            _conv.id, onCreated: () => _load(silent: true));
+      }
+      return;
+    }
+    if (parsed.special == _SlashSpecial.announce) {
+      _input.clear();
+      setState(() => _replyTo = null);
+      if (mounted) {
+        await showAnnouncementComposer(context, ref, widget.repo, widget.myId,
+            onCreated: () => _load(silent: true));
+      }
+      return;
+    }
+    if (parsed.special == _SlashSpecial.clear) {
+      _input.clear();
+      setState(() {
+        _replyTo = null;
+        _messages = const <ConnectMessage>[];
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Messages effacés'),
+            behavior: SnackBarBehavior.floating));
+      }
+      return;
+    }
+    final String content = parsed.isCommand ? parsed.content! : text;
+
     if (_editing != null) {
       final ConnectMessage target = _editing!;
       setState(() => _editing = null);
       _input.clear();
-      await widget.repo.editMessage(target.id, widget.myId, text);
+      // ⭐ Édition — re-chiffrement destinataire comme le web (l'édition
+      //    suit le même chemin E2EE que handleSendText).
+      String toSend = content;
+      if (_e2eAvailable &&
+          _otherPublicKey != null &&
+          content.length < 400) {
+        toSend = await ConnectCrypto.i.encryptMessage(content, _otherPublicKey);
+      }
+      await widget.repo.editMessage(target.id, widget.myId, toSend);
       await _load(silent: true);
       return;
     }
     // Capturer la référence AVANT l'effacement optimiste.
     final ConnectMessage? replyTo = _replyTo;
     setState(() => _sending = true);
-    // Affichage optimiste (comme le web : message local « pending »).
+    // Affichage optimiste (comme le web : message local « pending ») — la
+    // copie locale reste EN CLAIR (miroir du cache offline web).
     final String localId = 'local-${DateTime.now().millisecondsSinceEpoch}';
     setState(() {
       _messages = <ConnectMessage>[
@@ -254,7 +535,7 @@ class _ConnectChatViewState extends ConsumerState<ConnectChatView> {
           conversationId: _conv.id,
           senderId: widget.myId,
           type: 'TEXT',
-          content: text,
+          content: content,
           createdAt: DateTime.now().toIso8601String(),
           replyToId: replyTo?.id,
           replyToContent: replyTo?.content,
@@ -269,8 +550,22 @@ class _ConnectChatViewState extends ConsumerState<ConnectChatView> {
     });
     _input.clear();
     _scrollToBottom();
-    await widget.repo.sendText(_conv.id, widget.myId, text,
+
+    // ⭐ E2EE — chiffrement DESTINATAIRE en conversation DIRECTE (clés des
+    //    deux côtés, < 400 caractères) ; repli clair silencieux comme le web.
+    String contentToSend = content;
+    if (_e2eAvailable &&
+        _otherPublicKey != null &&
+        content.length < 400) {
+      contentToSend =
+          await ConnectCrypto.i.encryptMessage(content, _otherPublicKey);
+    }
+    final ConnectMessage? sent = await widget.repo.sendText(
+        _conv.id, widget.myId, contentToSend,
         replyToId: replyTo?.id);
+    if (sent != null && sent.id.isNotEmpty && contentToSend != content) {
+      await _rememberSentPlain(sent.id, content);
+    }
     setState(() => _sending = false);
     await _load(silent: true);
     widget.onConversationsChanged();
@@ -801,24 +1096,40 @@ class _ConnectChatViewState extends ConsumerState<ConnectChatView> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Text(_conv.titleFor(widget.myId),
-                      maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 14.5,
-                          fontWeight: FontWeight.w700,
-                          color: HelmPalette.graphite900)),
+                  Row(
+                    children: <Widget>[
+                      Flexible(
+                        child: Text(_conv.titleFor(widget.myId),
+                            maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 14.5,
+                                fontWeight: FontWeight.w700,
+                                color: HelmPalette.graphite900)),
+                      ),
+                      // ⭐ Cadenas E2EE (miroir de l'indicateur chiffré web)
+                      if (_e2eAvailable) ...<Widget>[
+                        const SizedBox(width: 4),
+                        const Icon(Icons.lock, size: 12,
+                            color: Color(0xFF059669)),
+                      ],
+                    ],
+                  ),
                   Text(
-                    typingName.isNotEmpty
-                        ? '$typingName est en train d\'écrire…'
-                        : _conv.isGroup
-                            ? '${_conv.participants.length} participant(s)'
-                            : online
-                                ? 'En ligne'
-                                : 'Conversation directe',
+                    _keysGenerating
+                        ? 'Sécurisation du chiffrement…'
+                        : typingName.isNotEmpty
+                            ? '$typingName est en train d\'écrire…'
+                            : _conv.isGroup
+                                ? '${_conv.participants.length} participant(s)'
+                                : online
+                                    ? 'En ligne'
+                                    : 'Conversation directe',
                     maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 11.5,
-                        color: typingName.isNotEmpty
-                            ? HelmPalette.navy700
-                            : HelmPalette.graphite500),
+                        color: _keysGenerating
+                            ? const Color(0xFF059669)
+                            : typingName.isNotEmpty
+                                ? HelmPalette.navy700
+                                : HelmPalette.graphite500),
                   ),
                 ],
               ),
@@ -936,16 +1247,20 @@ class _ConnectChatViewState extends ConsumerState<ConnectChatView> {
                                 msg: m,
                                 myId: widget.myId,
                                 isGroup: _conv.isGroup,
+                                decrypted: _decrypted,
                                 onLongPress: () => showMessageActionsSheet(
                                   context, ref, widget.repo, widget.myId,
                                   _conv, m,
+                                  plainContent: _decrypted[m.id],
                                   onRefresh: () => _load(silent: true),
                                   onReply: (ConnectMessage mm) =>
                                       setState(() => _replyTo = mm),
                                   onEdit: (ConnectMessage mm) {
                                     setState(() {
                                       _editing = mm;
-                                      _input.text = mm.content ?? '';
+                                      _input.text = mm.isE2EE
+                                          ? (_decrypted[mm.id] ?? '')
+                                          : (mm.content ?? '');
                                     });
                                     _focus.requestFocus();
                                   },
@@ -1099,7 +1414,7 @@ class _PinnedBanner extends StatelessWidget {
               onTap: onJump,
               child: Text(
                 '${pinned.length > 1 ? '${pinned.length} messages épinglés · ' : ''}'
-                '${first.content ?? 'Message épinglé'}',
+                '${first.previewText()}',
                 maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 12, color: HelmPalette.navy800),
               ),
@@ -1162,6 +1477,9 @@ class _MessageBubble extends StatelessWidget {
   final ConnectMessage msg;
   final String myId;
   final bool isGroup;
+
+  /// Messages « E2E:… » déchiffrés (id → texte en clair).
+  final Map<String, String> decrypted;
   final VoidCallback onLongPress;
   final VoidCallback onDoubleTap;
   final ValueChanged<String> onReactionTap;
@@ -1170,6 +1488,7 @@ class _MessageBubble extends StatelessWidget {
     required this.msg,
     required this.myId,
     required this.isGroup,
+    this.decrypted = const <String, String>{},
     required this.onLongPress,
     required this.onDoubleTap,
     required this.onReactionTap,
@@ -1267,12 +1586,25 @@ class _MessageBubble extends StatelessWidget {
                   fontSize: 12.5, fontStyle: FontStyle.italic,
                   color: mine ? Colors.white70 : HelmPalette.graphite500));
         } else {
-          body = SelectableText(
-            msg.content ?? '',
-            style: TextStyle(
-                fontSize: 13.5, height: 1.4,
-                color: mine ? Colors.white : HelmPalette.graphite900),
-          );
+          // ⭐ E2EE — message chiffré : texte déchiffré si disponible, sinon
+          //    masqué « 🔒 » (JAMAIS le chiffré brut — fin des écritures
+          //    bizarres). Le texte rendu est RICHE (miroir renderRichContent).
+          final String raw = msg.content ?? '';
+          final bool encrypted = msg.isE2EE;
+          final String display = encrypted ? (decrypted[msg.id] ?? '') : raw;
+          if (encrypted && display.isEmpty) {
+            body = Text('🔒 Message chiffré',
+                style: TextStyle(
+                    fontSize: 12.5, fontStyle: FontStyle.italic,
+                    color: mine ? Colors.white70 : HelmPalette.graphite500));
+          } else {
+            body = ConnectRichText(
+              display,
+              style: TextStyle(
+                  fontSize: 13.5, height: 1.4,
+                  color: mine ? Colors.white : HelmPalette.graphite900),
+            );
+          }
         }
     }
 
@@ -1336,7 +1668,7 @@ class _MessageBubble extends StatelessWidget {
                           style: TextStyle(fontSize: 10.5,
                               fontWeight: FontWeight.w700,
                               color: mine ? Colors.white : HelmPalette.navy700)),
-                      Text(msg.replyToContent ?? '',
+                      Text(connectMaskPreview(msg.replyToContent),
                           maxLines: 2, overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 11,
                               color: mine ? Colors.white70 : HelmPalette.graphite500)),

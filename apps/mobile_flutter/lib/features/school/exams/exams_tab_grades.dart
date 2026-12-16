@@ -11,6 +11,7 @@ import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import '../../../shared/widgets/presence_by_subject_dialog.dart';
 import '../../../shared/widgets/student_record_edit_dialog.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 import 'exams_repository.dart';
 import 'exams_scope.dart';
 import 'exams_shared.dart';
@@ -2798,7 +2799,10 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
 
   // ── Défilement : en-tête collant + corps vertical, largeur fixe totale ──
   Widget _sheetScroll(double totalW, List<Widget> headRows, List<Widget> bodyRows) {
-    return Column(
+    // ⭐ PINCH-TO-ZOOM local de la fiche (ZoomableTable) — à ×1 les scrolls
+    //    synchronisés en-tête/corps fonctionnent à l'identique.
+    return ZoomableTable(
+      child: Column(
       children: <Widget>[
         // En-tête collant (défilement horizontal synchronisé).
         SingleChildScrollView(
@@ -2820,6 +2824,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
           ),
         ),
       ],
+      ),
     );
   }
 

@@ -6,6 +6,7 @@ import 'package:collection/collection.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 import 'pedagogy_models2.dart';
 import 'pedagogy_repository.dart';
 import 'pedagogy_repository2.dart';
@@ -1038,7 +1039,8 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
         border: Border.all(color: HelmPalette.borderLight),
       ),
       clipBehavior: Clip.antiAlias,
-      child: SingleChildScrollView(
+      child:       ZoomableTable(  // ⭐ pinch-zoom
+        child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 560),
@@ -1090,6 +1092,7 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

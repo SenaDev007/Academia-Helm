@@ -13,6 +13,7 @@ import '../../../core/export/export_service.dart';
 import '../../../core/notifications/whatsapp_link.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 import '../../../shared/widgets/official_icons.dart'; // ⭐ icônes officielles WhatsApp/Gmail/SMS/HelmConnect (miroir web)
 import 'exams_repository.dart';
 import 'exams_bulletin_docs.dart';
@@ -1105,7 +1106,10 @@ class _BulletinDocCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool hasAvg = student.moyenne >= 0;
-    return Container(
+    // ⭐ PINCH-TO-ZOOM local du bulletin (ZoomableTable) — la carte entière
+    //    (titre + tableau + signatures) se zoome comme un document.
+    return ZoomableTable(
+      child: Container(
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
@@ -1223,6 +1227,7 @@ class _BulletinDocCard extends StatelessWidget {
             ],
           ),
         ],
+      ),
       ),
     );
   }

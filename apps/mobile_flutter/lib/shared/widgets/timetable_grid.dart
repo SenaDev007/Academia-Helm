@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'zoomable_table.dart';
+
 // ═══════════════════════════════════════════════════════════════════════════
 // Grille d'emploi du temps LECTURE-SEULE — réplique 1:1 du composant web
 // `src/components/pedagogy/timetables/TimetableView.tsx` (utilisé par
@@ -154,7 +156,10 @@ class TimetableGridView extends StatelessWidget {
         schoolDays.isNotEmpty ? schoolDays : const <int>[1, 2, 3, 4, 5];
     final List<TimetableGridBlock> bl =
         blocks.isNotEmpty ? blocks : kDefaultGridBlocks;
-    return Container(
+    // ⭐ PINCH-TO-ZOOM local de la grille (ZoomableTable) — le scroll
+    //    horizontal interne reste actif à ×1.
+    return ZoomableTable(
+      child: Container(
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
@@ -209,6 +214,7 @@ class TimetableGridView extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }

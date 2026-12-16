@@ -6,6 +6,7 @@ import 'pedagogy_models2.dart';
 import 'pedagogy_repository.dart';
 import 'pedagogy_repository2.dart';
 import 'pedagogy_shared.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Planification mensuelle (MonthlyPlanningTab.tsx web — Maternelle/Primaire).
@@ -577,7 +578,8 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
                     border: Border.all(color: HelmPalette.borderLight),
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child: SingleChildScrollView(
+                  child:                   ZoomableTable(  // ⭐ pinch-zoom
+                    child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(minWidth: 620),
@@ -661,6 +663,7 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
                         ],
                       ),
                     ),
+                  ),
                   ),
                 ),
                 const SizedBox(height: 8),

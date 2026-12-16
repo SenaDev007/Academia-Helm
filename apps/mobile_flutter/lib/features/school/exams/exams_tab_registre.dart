@@ -8,6 +8,7 @@ import '../../../core/auth/year_helpers.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 import 'exams_repository.dart';
 import 'exams_school_identity_header.dart';
 import 'exams_scope.dart';
@@ -1755,7 +1756,9 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
   }
 
   Widget _sheetScroll(double totalW, List<Widget> headRows, List<Widget> bodyRows) {
-    return Column(
+    // ⭐ PINCH-TO-ZOOM local du registre (ZoomableTable).
+    return ZoomableTable(
+      child: Column(
       children: <Widget>[
         SingleChildScrollView(
           controller: _headCtrl,
@@ -1776,6 +1779,7 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
           ),
         ),
       ],
+      ),
     );
   }
 
@@ -2726,7 +2730,9 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
     //    rester épinglé en bas de l'écran où il comprimait/masquait le
     //    tableau. Barres de défilement visibles (vertical + horizontal) pour
     //    que l'utilisateur voie que la page défile.
-    return Column(
+    // ⭐ PINCH-TO-ZOOM local du registre (ZoomableTable).
+    return ZoomableTable(
+      child: Column(
       children: <Widget>[
         Scrollbar(
           controller: _headCtrl,
@@ -2766,6 +2772,7 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
           ),
         ),
       ],
+      ),
     );
   }
 

@@ -10,6 +10,7 @@ import 'pedagogy_pdf_exports.dart';
 import 'pedagogy_repository.dart';
 import 'pedagogy_repository2.dart';
 import 'pedagogy_shared.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Registre d'Appel (AttendanceRegisterTab.tsx + MonthlyEvaluationTab.tsx web)
@@ -1364,7 +1365,8 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
     final double rowH = 30;
     return SizedBox(
       height: 88 + students.length * rowH,
-      child: SingleChildScrollView(
+      child:       ZoomableTable(  // ⭐ pinch-zoom
+        child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1374,6 +1376,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
               ..._registerRow(students[i], i, weeks),
           ],
         ),
+      ),
       ),
     );
   }
@@ -2315,12 +2318,14 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
         })(),
       ]));
     }
-    return SingleChildScrollView(
+    return     ZoomableTable(  // ⭐ pinch-zoom
+      child: SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[header, subHeader, ...bodyRows],
       ),
+    ),
     );
   }
 

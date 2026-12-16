@@ -6,6 +6,7 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/export/export_service.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
+import '../../shared/widgets/zoomable_table.dart';
 import 'parent_repository.dart';
 import 'parent_state.dart';
 
@@ -639,7 +640,8 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
           ),
           const SizedBox(height: 10),
           // ── TABLEAU — Matière | Note | Sur | Coef. | Observation ──
-          Container(
+                    ZoomableTable(  // ⭐ pinch-zoom
+            child: Container(
             decoration: BoxDecoration(
               border: Border.all(color: HelmPalette.borderLight),
               borderRadius: BorderRadius.circular(HelmRadius.field),
@@ -762,6 +764,7 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
                   ),
               ],
             ),
+          ),
           ),
         ],
       ),
@@ -976,6 +979,10 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
           if (items.isNotEmpty) ...<Widget>[
             const SizedBox(height: 10),
             // ── Tableau — Matière | Moyenne | Coef. | Rang | Appréciation ──
+            // ⭐ PINCH-TO-ZOOM local (ZoomableTable) : en-tête + lignes.
+            ZoomableTable(
+              child: Column(
+                children: <Widget>[
             Row(
               children: <Widget>[
                 _th('Matière', flex: 4, left: true),
@@ -1064,6 +1071,9 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
                 ),
               ),
             ],
+                ],
+              ),
+            ),
           ],
           if (filePath.isNotEmpty) ...<Widget>[
             const SizedBox(height: 12),

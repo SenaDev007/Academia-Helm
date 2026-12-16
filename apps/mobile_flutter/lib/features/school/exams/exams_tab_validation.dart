@@ -8,6 +8,7 @@ import '../../../core/auth/year_helpers.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/widgets/zoomable_table.dart';
 import 'exams_repository.dart';
 import 'exams_scope.dart';
 import 'exams_shared.dart';
@@ -964,9 +965,11 @@ class _ValidationDetailSheetState extends State<_ValidationDetailSheet> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       children: <Widget>[
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: _buildTable(),
+        ZoomableTable(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: _buildTable(),
+          ),
         ),
         const SizedBox(height: 14),
         _buildStats(),
@@ -1265,7 +1268,8 @@ class _ValidationDetailSheetState extends State<_ValidationDetailSheet> {
                   fontSize: 9.5, fontWeight: FontWeight.w900, letterSpacing: 1.2, color: HelmPalette.graphite500),
             ),
           ),
-          SingleChildScrollView(
+          ZoomableTable(
+            child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Table(
               border: TableBorder.all(color: _kBorder, width: 0.7),
@@ -1301,6 +1305,7 @@ class _ValidationDetailSheetState extends State<_ValidationDetailSheet> {
                     bg: const Color(0xFFF5F3FF), fg: const Color(0xFF6D28D9)),
               ],
             ),
+          ),
           ),
           const SizedBox(height: 10),
         ],

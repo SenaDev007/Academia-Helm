@@ -8,6 +8,7 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../features/school/pedagogy/pedagogy_shared.dart' show PedaHtmlText;
 import '../../shared/widgets/helm_widgets.dart';
+import '../../shared/widgets/zoomable_table.dart';
 import 'parent_repository.dart';
 import 'parent_state.dart';
 
@@ -870,7 +871,8 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
       DateTime? weekDate) {
     return HelmCard(
       padding: EdgeInsets.zero,
-      child: SingleChildScrollView(
+      child:       ZoomableTable(  // ⭐ pinch-zoom
+        child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1030,6 +1032,7 @@ class _ParentCahierScreenState extends ConsumerState<ParentCahierScreen> {
               ),
           ],
         ),
+      ),
       ),
     );
   }

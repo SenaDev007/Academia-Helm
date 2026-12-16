@@ -8,6 +8,7 @@ import '../../core/api/api_exception.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
+import '../../shared/widgets/zoomable_table.dart';
 import 'parent_repository.dart';
 import 'parent_state.dart';
 
@@ -369,7 +370,8 @@ class _ParentTimetableScreenState extends ConsumerState<ParentTimetableScreen> {
     final List<int> days = _configuredDays;
     return HelmCard(
       padding: EdgeInsets.zero,
-      child: SingleChildScrollView(
+      child:       ZoomableTable(  // ⭐ pinch-zoom
+        child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -418,6 +420,7 @@ class _ParentTimetableScreenState extends ConsumerState<ParentTimetableScreen> {
               _blockRow(_blocks[b], days, _blocks),
           ],
         ),
+      ),
       ),
     );
   }

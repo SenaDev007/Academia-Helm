@@ -274,7 +274,15 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
     final AuthState auth = ref.watch(authControllerProvider);
     final TenantModel? tenant = auth.tenant;
     final String role = auth.user?.role ?? '';
-    final List<SchoolModule> modules = modulesForRole(role);
+    // ⭐ 2026-12-17 — le filtre `secondary` est ENFIN branché (avant :
+    //    modulesForRole(role) sans l'argument → défaut true → les modules
+    //    secondaryOnly (Espace Directeur, Vie Scolaire…) s'affichaient dès
+    //    que la liste les contenait, même pour une école SANS secondaire).
+    //    La source est le bootstrap (tenant.school.educationLevels), même
+    //    règle que le web (AdminPortalShell.secondaryEnabled).
+    final bool secondaryEnabled =
+        ref.watch(userScopeProvider)?.schoolHasSecondary ?? true;
+    final List<SchoolModule> modules = modulesForRole(role, secondary: secondaryEnabled);
     final Color accent = portalAccentForRole(role);
     final TenantBranding? branding = ref.watch(tenantBrandingProvider);
     // ⭐ 2026-12-13 — IDENTITÉ PAR NIVEAU (Paramètres > Identité) : un compte

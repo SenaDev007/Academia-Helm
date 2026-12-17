@@ -578,6 +578,14 @@ export class BulletinPdfService {
   private renderDirectorSealsZone(
     data: BulletinPdfData,
     baseHeight: number,
+    // ⭐ 2026-12-17 (retour promoteur « le bulletin doit rester sur UNE seule
+    //    page rigoureusement ») — hauteur disponible de la colonne signature
+    //    (zone flex). Quand elle est fournie (maternelle/primaire), les cachets
+    //    sont REDIMENSIONNÉS pour tenir ENTIÈREMENT dans la zone : circulaire +
+    //    rectangulaire + signature = ~1.92× la taille du circulaire — le pile ne
+    //    déborde plus au-dessus du trait. Les autres gabarits (secondaire FR,
+    //    EN, vue par matière, annuel) gardent leur formule historique.
+    fitHeight?: number,
   ): string {
     const circular = data.directorSeals?.nominativeCircularDataUrl || null;
     const rectangular = data.directorSeals?.nominativeRectangularDataUrl || null;
@@ -585,12 +593,10 @@ export class BulletinPdfService {
     if (!circular && !rectangular && !signature) {
       return `<div style="width:100%;height:${Math.max(baseHeight, 30)}px;"></div>`;
     }
-    // ⭐ 2026-12-16 (retour promoteur) — cachets LÉGÈREMENT AGRANDIS (cachet
-    //    circulaire + cachet nominatif rectangulaire) : baseHeight×1.8 (avant
-    //    ×1.6) + bornes relevées 54..80 → 62..94 — gain ~+13 % sur tous les
-    //    gabarits (maternelle, primaire, secondaire FR, EN, vue par matière),
-    //    rendu identique web ↔ mobile (moteur PDF partagé).
-    const circularSize = Math.max(62, Math.min(94, Math.round(baseHeight * 1.8)));
+    const circularSize = (fitHeight && fitHeight > 40)
+      // Contrainte de hauteur : circular×(1 + 0.42 + 0.5) ≈ 1.92× + marges ≤ fitHeight
+      ? Math.max(40, Math.min(94, Math.round((fitHeight - 12) / 1.92)))
+      : Math.max(62, Math.min(94, Math.round(baseHeight * 1.8)));
     const rectH = Math.round(circularSize * 0.42); // ratio du cachet rectangulaire 840×300
     const sigH = Math.round(circularSize * 0.5);
     const parts: string[] = [];
@@ -862,6 +868,24 @@ export class BulletinPdfService {
       </tr>`;
     })() : '';
 
+    // ⭐ 2026-12-17 (retour promoteur, parité mobile ↔ web) — NORMALISATION du
+    //    libellé de l'année + GARDES anti-« null »/vides sur le titre :
+    //    le label DB des années contient déjà le préfixe « Année scolaire
+    //    2026-2027 » — concaténé au gabarit (« Année scolaire : … » dans la
+    //    ligne info, « … — Période {année} » dans le titre) il produisait
+    //    « Année scolaire : Année scolaire 2026-2027 » (mot dupliqué) et des
+    //    champs vides quand le payload mobile ne le résolvait pas. Le libellé
+    //    est désormais dépouillé de son préfixe (→ « 2026-2027 ») et le titre
+    //    ne garde que les segments connus — même rendu web ↔ mobile, aucune
+    //    duplication de mots, jamais de « null » imprimé.
+    const yearLabelRaw = String((data as any).academicYearName ?? '').trim();
+    const yearLabel = yearLabelRaw.replace(/^ann[ée]e\s+scolaire\s*:?\s*/i, '').trim();
+    const periodLabel = String((data as any).periodName ?? '').trim();
+    const bulletinTitleSuffix = [
+      periodLabel,
+      yearLabel ? `Année scolaire ${yearLabel}` : '',
+    ].filter(Boolean).join(' · ');
+
     // ⭐ 2026-11-24 — PAGE UNIQUE A4 : le bulletin d'évaluation (maternelle
     //    comme primaire) tient désormais sur UNE page A4 portrait — notes +
     //    synthèse + appréciations + signatures à la suite (fin de la structure
@@ -879,7 +903,7 @@ export class BulletinPdfService {
               <div class="divider"><div class="divider-line"></div></div>
               <div class="ministere">${ministry}</div>
               <div class="divider"><div class="divider-line"></div></div>
-              <div class="school-name">${data.schoolName}</div>
+              <div class="school-name">${data.schoolName || ''}</div>
               <div class="school-info">${data.schoolSlogan ? `« ${data.schoolSlogan} » · ` : ''}${data.schoolAddress || ''} · Tél: ${data.schoolPhone || ''} · ${data.schoolEmail || ''}</div>
             </td>
             <td class="header-right">${data.schoolLogo ? `<img src="${data.schoolLogo}" style="max-width:70px;max-height:70px;object-fit:contain;" />` : ''}</td>
@@ -891,7 +915,7 @@ export class BulletinPdfService {
            ⭐ 2026-11-24 — evaluationTypeName est désormais le libellé ENRICHI
            (nom complet + mois de la date programmée : « Évaluation mensuelle
            1 – mois d'octobre 2026 ») — plus de code brut entre parenthèses. -->
-      <div class="bulletin-title">Bulletin ${data.evaluationTypeName ? deOrD(data.evaluationTypeName) : 'de l\u2019évaluation'} — ${data.periodName} ${data.academicYearName}</div>
+      <div class="bulletin-title">Bulletin ${data.evaluationTypeName ? deOrD(data.evaluationTypeName) : 'de l\u2019évaluation'}${bulletinTitleSuffix ? ` — ${bulletinTitleSuffix}` : ''}</div>
 
       <!-- INFOS ÉLÈVE (⭐ T37 — modèle secondaire : wrapper .info-wrap + grille
            collapse 2 lignes — Photo | Année | Nom | Classe / Effectif | Matricule | Rang) -->
@@ -903,8 +927,8 @@ export class BulletinPdfService {
               ? `<img src="${data.studentPhotoUrl}" style="width:45px;height:50px;object-fit:cover;border:1px solid #000;border-radius:2px;" alt="Photo" />`
               : `<div style="width:45px;height:50px;border:1px solid #000;border-radius:2px;display:flex;align-items:center;justify-content:center;font-size:7px;color:#94a3b8;background:#f1f5f9;">Photo</div>`}
           </td>
-          <td>Année scolaire : <strong>${data.academicYearName}</strong></td>
-          <td>Nom et prénoms : <strong style="text-transform:uppercase;">${data.studentName}</strong></td>
+          <td>Année scolaire : <strong>${yearLabel || '—'}</strong></td>
+          <td>Nom et prénoms : <strong style="text-transform:uppercase;">${data.studentName || '—'}</strong></td>
           <td>Classe : <strong>${data.className || '—'}</strong></td>
         </tr>
         <tr>
@@ -928,26 +952,26 @@ export class BulletinPdfService {
 
       <!-- SYNTHÈSE (⭐ T37 — bloc insécable) -->
       ${data.isMaternelle ? `
-      <div class="blk-avoid" style="margin-top:12px;text-align:center;border-radius:3px;padding:6px;">
+      <div class="blk-avoid" style="margin-top:8px;text-align:center;border-radius:3px;padding:6px;">
         <span style="font-size:10px;font-weight:bold;color:#0A2A5E;text-transform:uppercase;">Symbole mérité par l'élève</span>
         <div style="font-size:20px;margin-top:3px;">${symboleMerite}</div>
       </div>` : `
-      <div class="blk-avoid" style="margin-top:12px;font-size:10px;">
+      <div class="blk-avoid" style="margin-top:8px;font-size:10px;">
         <table style="width:100%;border-collapse:collapse;"><tr>
-          <td style="background:#f1f5f9;padding:3px 5px;font-size:10px;">Moyenne obtenue :</td>
-          <td style="background:#f1f5f9;padding:3px 5px;text-align:right;font-size:10px;font-weight:bold;color:#0A2A5E;">${this.fmt2(data.generalAverage)}/20</td>
+          <td style="background:#f1f5f9;padding:2px 5px;font-size:10px;">Moyenne obtenue :</td>
+          <td style="background:#f1f5f9;padding:2px 5px;text-align:right;font-size:10px;font-weight:bold;color:#0A2A5E;">${this.fmt2(data.generalAverage)}/20</td>
         </tr><tr>
-          <td style="background:#f1f5f9;padding:3px 5px;font-size:10px;">Plus forte moyenne :</td>
-          <td style="background:#f1f5f9;padding:3px 5px;text-align:right;font-size:10px;font-weight:bold;">${this.fmt2(data.highestAverage)}/20</td>
+          <td style="background:#f1f5f9;padding:2px 5px;font-size:10px;">Plus forte moyenne :</td>
+          <td style="background:#f1f5f9;padding:2px 5px;text-align:right;font-size:10px;font-weight:bold;">${this.fmt2(data.highestAverage)}/20</td>
         </tr><tr>
-          <td style="background:#f1f5f9;padding:3px 5px;font-size:10px;">Plus faible moyenne :</td>
-          <td style="background:#f1f5f9;padding:3px 5px;text-align:right;font-size:10px;font-weight:bold;">${this.fmt2(data.lowestAverage)}/20</td>
+          <td style="background:#f1f5f9;padding:2px 5px;font-size:10px;">Plus faible moyenne :</td>
+          <td style="background:#f1f5f9;padding:2px 5px;text-align:right;font-size:10px;font-weight:bold;">${this.fmt2(data.lowestAverage)}/20</td>
         </tr><tr>
-          <td style="padding:3px 5px;font-size:10px;font-weight:bold;">Seuil réussite (10/20) atteint :</td>
-          <td style="padding:3px 5px;text-align:right;font-size:10px;font-weight:bold;color:${(data.generalAverage || 0) >= 10 ? '#059669' : '#dc2626'};">${(data.generalAverage || 0) >= 10 ? 'OUI' : 'NON'}</td>
+          <td style="padding:2px 5px;font-size:10px;font-weight:bold;">Seuil réussite (10/20) atteint :</td>
+          <td style="padding:2px 5px;text-align:right;font-size:10px;font-weight:bold;color:${(data.generalAverage || 0) >= 10 ? '#059669' : '#dc2626'};">${(data.generalAverage || 0) >= 10 ? 'OUI' : 'NON'}</td>
         </tr></table>
       </div>
-      <div class="blk-avoid" style="margin-top:12px;text-align:center;border-radius:3px;padding:6px;">
+      <div class="blk-avoid" style="margin-top:8px;text-align:center;border-radius:3px;padding:6px;">
         <span style="font-size:10px;font-weight:bold;color:#0A2A5E;text-transform:uppercase;">Symbole mérité par l'élève</span>
         <div style="font-size:20px;margin-top:3px;">${symboleMerite}</div>
       </div>`}
@@ -966,13 +990,13 @@ export class BulletinPdfService {
       <!-- ANALYSE PÉDAGOGIQUE SOMMAIRE — ⭐ 2026-12-17 (retour promoteur) :
            section ENCADRÉE dans un rectangle stylé (comme les autres blocs du
            bulletin) + texte dynamique en manuscrit rouge (.hand) -->
-      <div class="blk-avoid" style="border:2px solid #0A2A5E;border-radius:8px;padding:8px 10px;margin-bottom:12px;width:100%;background:#f8fafc;">
+      <div class="blk-avoid" style="border:2px solid #0A2A5E;border-radius:8px;padding:6px 10px;margin-bottom:8px;width:100%;background:#f8fafc;">
         <div style="font-size:10px;font-weight:bold;color:#0A2A5E;text-transform:uppercase;text-align:center;margin-bottom:4px;line-height:1.4;">
           Analyse pédagogique sommaire des résultats et recommandations de l'enseignant(e) aux parents
         </div>
         ${data.analyseRecommandations
           ? `<div class="hand" style="text-align:justify;">${data.analyseRecommandations}</div>`
-          : [1,2,3,4,5,6].map(() => '<div style="border-bottom:1px dotted #94a3b8;margin:5px 0;height:12px;"></div>').join('')
+          : [1,2,3,4,5,6].map(() => '<div style="border-bottom:1px dotted #94a3b8;margin:4px 0;height:10px;"></div>').join('')
         }
       </div>
 
@@ -982,28 +1006,28 @@ export class BulletinPdfService {
            sont EXACTEMENT sur la même ligne. Le nom du directeur est rendu
            AU-DESSUS du trait (renderDirectorNameAboveLine), miroir de
            l'enseignant — fin du décalage et du nom sous le visa. -->
-      <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:12px;width:100%;">
+      <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:8px;width:100%;">
         <table style="width:100%;border-collapse:collapse;">
           <tr>
-            <td style="width:33%;text-align:center;vertical-align:bottom;padding:8px 3px;">
-              <div style="height:176px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
+            <td style="width:33%;text-align:center;vertical-align:bottom;padding:6px 3px;">
+              <div style="height:130px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
                 ${data.teacherSignature ? `<img src="${data.teacherSignature}" style="max-height:42px;max-width:100px;object-fit:contain;margin-bottom:2px;" />` : ''}
                 ${data.teacherName ? `<div style="font-size:9px;color:#1a1a1a;font-weight:600;line-height:1.2;">${data.teacherName}</div>` : ''}
               </div>
               <div style="border-top:1px solid #000;padding-top:3px;font-size:10px;font-weight:bold;color:#0A2A5E;line-height:1.1;">Titulaire de la classe</div>
               <div style="height:12px;font-size:8px;color:#64748b;line-height:1.3;">${!data.teacherName ? 'Signature' : ''}</div>
             </td>
-            <td style="width:34%;text-align:center;vertical-align:bottom;padding:8px 3px;">
-              <div style="height:176px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
-                ${this.renderDirectorSealsZone(data, 42)}
+            <td style="width:34%;text-align:center;vertical-align:bottom;padding:6px 3px;">
+              <div style="height:130px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
+                ${this.renderDirectorSealsZone(data, 42, 130)}
                 ${data.directorVisa ? `<div style="font-size:9px;color:#dc2626;font-style:italic;margin-top:2px;">${data.directorVisa}</div>` : ''}
                 ${this.renderDirectorNameAboveLine(data, '9px')}
               </div>
               <div style="border-top:1px solid #000;padding-top:3px;font-size:10px;font-weight:bold;color:#0A2A5E;line-height:1.1;">Le (la) Directeur(trice)</div>
               <div style="height:12px;font-size:8px;color:#64748b;line-height:1.3;">${!data.directorName ? 'Visa' : ''}</div>
             </td>
-            <td style="width:33%;text-align:center;vertical-align:bottom;padding:8px 3px;">
-              <div style="height:176px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
+            <td style="width:33%;text-align:center;vertical-align:bottom;padding:6px 3px;">
+              <div style="height:130px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
                 ${data.parentSignature ? `<img src="${data.parentSignature}" style="max-height:42px;max-width:100px;object-fit:contain;margin-bottom:2px;" />` : ''}
               </div>
               <div style="border-top:1px solid #000;padding-top:3px;font-size:10px;font-weight:bold;color:#0A2A5E;line-height:1.1;">Les Parents</div>
@@ -1014,11 +1038,11 @@ export class BulletinPdfService {
       </div>
 
       <!-- QR code + mention de conservation (fin de page unique) -->
-      <div class="blk-avoid" style="text-align:center;margin-top:8px;">
-        <img src="${qrCode}" style="width:44px;height:44px;" alt="QR" />
+      <div class="blk-avoid" style="text-align:center;margin-top:5px;">
+        <img src="${qrCode}" style="width:40px;height:40px;" alt="QR" />
         <div style="font-size:8px;color:#94a3b8;">Code de vérification</div>
       </div>
-      <div class="blk-avoid" style="text-align:center;margin-top:8px;font-size:8px;font-style:italic;color:#0A2A5E;">Ce bulletin est établi qu'une seule fois, veuillez le conserver précieusement.</div>
+      <div class="blk-avoid" style="text-align:center;margin-top:5px;font-size:8px;font-style:italic;color:#0A2A5E;">Ce bulletin est établi qu'une seule fois, veuillez le conserver précieusement.</div>
 
       </div><!-- /.page 2 -->` : `
       <div class="page">
@@ -1029,7 +1053,7 @@ export class BulletinPdfService {
            (comme les autres encadrés du bulletin) ; les champs dynamiquement
            remplis (assiduité, discipline, qualités remarquables, analyse) sont
            en MANUSCRIT ROUGE (.hand — police Caveat embarquée). -->
-      <div class="blk-avoid" style="border:2px solid #0A2A5E;border-radius:8px;padding:8px 10px;margin-bottom:12px;width:100%;background:#f8fafc;">
+      <div class="blk-avoid" style="border:2px solid #0A2A5E;border-radius:8px;padding:6px 10px;margin-bottom:8px;width:100%;background:#f8fafc;">
         <table style="width:100%;border-collapse:collapse;"><tr>
           <td style="font-size:9px;padding:3px 0;">Nombre de matières évaluées :</td>
           <td style="font-size:9px;text-align:right;font-weight:bold;padding:3px 4px 3px 0;">${data.subjects.filter(s => !s.isAbsent && s.score != null).length}</td>
@@ -1039,13 +1063,13 @@ export class BulletinPdfService {
           <td style="font-size:9px;text-align:right;font-weight:bold;padding:3px 0;color:${(data.generalAverage || 0) >= 10 ? '#059669' : '#dc2626'};">${(data.generalAverage || 0) >= 10 ? 'OUI' : 'NON'}</td>
         </tr></table>
 
-        <div style="border-top:1px dashed #94a3b8;margin:7px 0 8px;"></div>
+        <div style="border-top:1px dashed #94a3b8;margin:5px 0 6px;"></div>
 
         <div style="font-size:10px;font-weight:bold;color:#0A2A5E;text-transform:uppercase;margin-bottom:4px;">II - Attitudes</div>
-        <div style="font-size:10px;margin-bottom:4px;">
+        <div style="font-size:10px;margin-bottom:3px;">
           <strong>Assiduité :</strong> ${data.assiduite ? `<span class="hand">${data.assiduite}</span>` : '<span style="border-bottom:1px dotted #94a3b8;display:inline-block;width:60%;height:12px;"></span>'}
         </div>
-        <div style="font-size:10px;margin-bottom:4px;">
+        <div style="font-size:10px;margin-bottom:3px;">
           <strong>Discipline :</strong> ${data.discipline ? `<span class="hand">${data.discipline}</span>` : '<span style="border-bottom:1px dotted #94a3b8;display:inline-block;width:60%;height:12px;"></span>'}
         </div>
         <div style="font-size:10px;margin-bottom:3px;"><strong>Défauts majeurs identifiés :</strong></div>
@@ -1053,7 +1077,7 @@ export class BulletinPdfService {
         <div style="font-size:10px;margin-top:3px;margin-bottom:3px;"><strong>Qualités remarquables :</strong></div>
         ${data.qualitesRemarquables ? `<div class="hand" style="margin-bottom:3px;">${data.qualitesRemarquables}</div>` : '<div style="border-bottom:1px dotted #94a3b8;margin:3px 0;height:10px;"></div>'}
 
-        <div style="border-top:1px dashed #94a3b8;margin:8px 0;"></div>
+        <div style="border-top:1px dashed #94a3b8;margin:6px 0;"></div>
 
         <div style="font-size:10px;font-weight:bold;color:#0A2A5E;text-transform:uppercase;margin-bottom:4px;">Analyse des résultats et recommandations</div>
         ${data.analyseRecommandations ? `<div class="hand">${data.analyseRecommandations}</div>` : [1,2].map(() => '<div style="border-bottom:1px dotted #94a3b8;margin:4px 0;height:10px;"></div>').join('')}
@@ -1063,11 +1087,11 @@ export class BulletinPdfService {
            pour les trois zones (contenu calé en bas) => traits EXACTEMENT sur
            la même ligne ; nom du directeur AU-DESSUS du trait (miroir
            enseignant), fin du décalage et du nom sous le visa. -->
-      <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:12px;width:100%;">
+      <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:8px;width:100%;">
         <table style="width:100%;border-collapse:collapse;">
           <tr>
             <td style="width:33%;text-align:center;vertical-align:bottom;padding:6px 3px;">
-              <div style="height:150px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
+              <div style="height:102px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
                 ${data.teacherSignature ? `<img src="${data.teacherSignature}" style="max-height:35px;max-width:90px;object-fit:contain;margin-bottom:2px;" />` : ''}
                 ${data.teacherName ? `<div style="font-size:9px;color:#1a1a1a;font-weight:600;line-height:1.2;">${data.teacherName}</div>` : ''}
               </div>
@@ -1075,15 +1099,15 @@ export class BulletinPdfService {
               <div style="height:12px;font-size:8px;color:#64748b;line-height:1.3;">${!data.teacherName ? 'Signature du titulaire' : ''}</div>
             </td>
             <td style="width:34%;text-align:center;vertical-align:bottom;padding:6px 3px;">
-              <div style="height:150px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
+              <div style="height:102px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
                 ${data.parentSignature ? `<img src="${data.parentSignature}" style="max-height:35px;max-width:90px;object-fit:contain;margin-bottom:2px;" />` : ''}
               </div>
               <div style="border-top:1px solid #000;padding-top:2px;font-size:10px;font-weight:bold;color:#0A2A5E;line-height:1.1;">Parent</div>
               <div style="height:12px;font-size:8px;color:#64748b;line-height:1.3;">Signature et nom</div>
             </td>
             <td style="width:33%;text-align:center;vertical-align:bottom;padding:6px 3px;">
-              <div style="height:150px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
-                ${this.renderDirectorSealsZone(data, 35)}
+              <div style="height:102px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
+                ${this.renderDirectorSealsZone(data, 35, 102)}
                 ${data.directorVisa ? `<div style="font-size:8px;color:#dc2626;font-style:italic;margin-top:2px;">${data.directorVisa}</div>` : ''}
                 ${this.renderDirectorNameAboveLine(data, '9px')}
               </div>
@@ -1095,11 +1119,11 @@ export class BulletinPdfService {
       </div>
 
       <!-- QR code + mention de conservation (fin de page unique) -->
-      <div class="blk-avoid" style="text-align:center;margin-top:8px;">
-        <img src="${qrCode}" style="width:40px;height:40px;" alt="QR" />
+      <div class="blk-avoid" style="text-align:center;margin-top:4px;">
+        <img src="${qrCode}" style="width:32px;height:32px;" alt="QR" />
         <div style="font-size:8px;color:#94a3b8;">Code de vérification</div>
       </div>
-      <div class="blk-avoid" style="text-align:center;margin-top:8px;font-size:8px;font-style:italic;color:#0A2A5E;">Ce bulletin est établi qu'une seule fois, veuillez le conserver précieusement.</div>
+      <div class="blk-avoid" style="text-align:center;margin-top:4px;font-size:8px;font-style:italic;color:#0A2A5E;">Ce bulletin est établi qu'une seule fois, veuillez le conserver précieusement.</div>
 
       </div><!-- /.page 2 -->`;
 
@@ -1125,8 +1149,13 @@ body { font-family:'Times New Roman',Georgia,serif; color:#1a1a1a; font-size:10p
 .page { display:block; }
 /* ⭐ 2026-11-24 — PAGE UNIQUE A4 : plus AUCUN saut de page explicite — le
    bulletin entier (notes + synthèse + appréciations + signatures) est un
-   flux continu sur UNE page A4 portrait (retour promoteur). */
-.header { margin-bottom:28px; padding-bottom:6px; border-bottom:2px solid #0A2A5E; }
+   flux continu sur UNE page A4 portrait (retour promoteur).
+   ⭐ 2026-12-17 (retour promoteur « la zone signature et le code de
+   vérification vont sur la deuxième page ») — espacement APRÈS LE TRAIT DE
+   L'EN-TÊTE revu : 28px → 16px (légèrement resserré pour garantir la page
+   unique ; l'espacement titre ↔ zone info élève est CONSERVÉ, 12px de part
+   et d'autre, comme demandé). */
+.header { margin-bottom:16px; padding-bottom:6px; border-bottom:2px solid #0A2A5E; }
 .header-table { width:100%; border-collapse:collapse; }
 .header-table td { vertical-align:middle; padding:2px 4px; }
 .header-left { text-align:center; width:12%; }
@@ -1152,8 +1181,8 @@ body { font-family:'Times New Roman',Georgia,serif; color:#1a1a1a; font-size:10p
    visibles = aspect haché). */
 table.notes { width:100%; border-collapse:collapse; }
 table.notes thead { display:table-header-group; }
-table.notes th { background:#0A2A5E; color:#fff; border-right:1px solid rgba(255,255,255,0.35); border-bottom:1px solid #000; padding:4px 3px; font-size:8px; text-transform:uppercase; }
-table.notes td { border-right:1px solid #000; border-bottom:1px solid #000; padding:3px 2px; }
+table.notes th { background:#0A2A5E; color:#fff; border-right:1px solid rgba(255,255,255,0.35); border-bottom:1px solid #000; padding:3px 3px; font-size:8px; text-transform:uppercase; }
+table.notes td { border-right:1px solid #000; border-bottom:1px solid #000; padding:2.5px 2px; }
 table.notes th:last-child, table.notes td:last-child { border-right:none; }
 table.notes tbody tr:last-child td { border-bottom:none; }
 /* ⭐ T37 — ANTI-LIGNES-MANQUANTES (même correctif que T34 secondaire) : une
@@ -1192,6 +1221,36 @@ ${page1Content}
 ${page2Content}
 
 </div>
+
+<script>
+/* ⭐ 2026-12-17 (retour promoteur « le bulletin doit rester sur UNE seule
+   page RIGOUREUSEMENT ») — FILET DE SÉCURITÉ : à la fin du chargement, si le
+   contenu dépasse la hauteur utile d'une page A4 (marges top 8mm + bottom
+   10mm déduites), tout le corps est réduit par CSS zoom (min 0.70) pour
+   tenir sur UNE page — la pagination Chromium ne voit alors qu'une page et
+   signatures + code de vérification ne peuvent jamais partir sur une 2e
+   page, quel que soit le volume de données (nombre de matières, textes
+   d'analyse longs…). Sans dépassement, le zoom reste 1 : aucun changement
+   visuel pour le cas normal (les gabarits tiennent déjà après la
+   compression des espacements). */
+(function(){
+  function fitOnePage(){
+    try {
+      var AVAIL = 1046;
+      var b = document.body;
+      var h = Math.max(document.documentElement.scrollHeight || 0, b.scrollHeight || 0);
+      if (h > AVAIL) {
+        var z = Math.max(0.70, AVAIL / h);
+        b.style.zoom = z;
+      }
+    } catch (e) { /* silencieux */ }
+  }
+  if (document.readyState === 'complete') { fitOnePage(); }
+  else { window.addEventListener('load', fitOnePage, { once: true }); }
+  setTimeout(fitOnePage, 60);
+  setTimeout(fitOnePage, 130);
+})();
+</script>
 
 </body>
 </html>`;

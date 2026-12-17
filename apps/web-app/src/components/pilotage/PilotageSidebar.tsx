@@ -304,10 +304,13 @@ const MAIN_MODULES: MainModule[] = [
   // ⭐ Ajout des DIRECTEUR_* (MATERNELLE/PRIMAIRE/SECONDAIRE/MAT_PRI) pour qu'ils voient le module Élèves
   { path: '/app/students', label: 'Élèves & Scolarité', icon: Users, iconUrl: '/icons/modules/eleves-scolarite.png', featureCode: 'STUDENTS', roles: ['SUPER_DIRECTOR', 'PLATFORM_OWNER', 'PLATFORM_SUPER_ADMIN', 'PROMOTER', 'PROMOTEUR', 'SCHOOL_OWNER', 'SCHOOL_ADMIN', 'DIRECTEUR_GENERAL', 'DIRECTEUR_ETABLISSEMENT', 'DIRECTEUR', 'DIRECTEUR_MATERNELLE', 'DIRECTEUR_PRIMAIRE', 'DIRECTEUR_SECONDAIRE', 'DIRECTEUR_MAT_PRI', 'SCOLARITE', 'SECRETAIRE', 'SECRETAIRE_GENERAL', 'SECRETAIRE_COMPTABLE', 'COMPTABLE', 'CENSEUR', 'CENSOR', 'SURVEILLANT', 'SURVEILLANT_GENERAL', 'GENERAL_MONITOR', 'ECONOME', 'INTENDANT', 'RESP_SCOLARITE', 'admin'] },
   // ⭐ Vie Scolaire — juste après Élèves & Scolarité (Secondaire uniquement)
+  // ⭐ 2026-12-17 (retour promoteur) — TOUS les DIRECTEUR_* retirés : le
+  //    directeur (primaire comme secondaire) n'a PAS accès au module Vie
+  //    Scolaire. Restent : promoteur/plateforme, surveillants et censeurs.
   {
     path: '/app/discipline', label: 'Vie Scolaire', icon: Shield,
     requiresSecondary: true,
-    roles: ['SUPER_DIRECTOR', 'PLATFORM_OWNER', 'PLATFORM_SUPER_ADMIN', 'PROMOTER', 'PROMOTEUR', 'SCHOOL_OWNER', 'SCHOOL_ADMIN', 'DIRECTEUR_GENERAL', 'DIRECTEUR_ETABLISSEMENT', 'DIRECTEUR', 'DIRECTEUR_MATERNELLE', 'DIRECTEUR_PRIMAIRE', 'DIRECTEUR_SECONDAIRE', 'DIRECTEUR_MAT_PRI', 'SURVEILLANT', 'SURVEILLANT_GENERAL', 'GENERAL_MONITOR', 'CENSEUR', 'CENSOR', 'admin'],
+    roles: ['SUPER_DIRECTOR', 'PLATFORM_OWNER', 'PLATFORM_SUPER_ADMIN', 'PROMOTER', 'PROMOTEUR', 'SCHOOL_OWNER', 'SCHOOL_ADMIN', 'DIRECTEUR_GENERAL', 'DIRECTEUR_ETABLISSEMENT', 'SURVEILLANT', 'SURVEILLANT_GENERAL', 'GENERAL_MONITOR', 'CENSEUR', 'CENSOR', 'admin'],
   },
   // ⭐ Finance : directeurs niveau-spécifiques voient le module (consultation filtrée), mais l'accès aux sous-onglets financiers sensibles (payroll, audit, settings) sera restreint au niveau sub-tab
   { path: '/app/finance', label: 'Finances & Économat', icon: Wallet, iconUrl: '/icons/modules/finance-economat.png', featureCode: 'FINANCE', roles: ['SUPER_DIRECTOR', 'PLATFORM_OWNER', 'PLATFORM_SUPER_ADMIN', 'PLATFORM_BILLING', 'PROMOTER', 'PROMOTEUR', 'SCHOOL_OWNER', 'SCHOOL_ADMIN', 'CAISSIER', 'COMPTABLE', 'SECRETAIRE_COMPTABLE', 'ECONOME', 'INTENDANT', 'DIRECTEUR_GENERAL', 'DIRECTEUR_ETABLISSEMENT', 'DIRECTEUR_MATERNELLE', 'DIRECTEUR_PRIMAIRE', 'DIRECTEUR_SECONDAIRE', 'DIRECTEUR_MAT_PRI', 'CFO', 'FINANCE_MANAGER', 'ACCOUNTANT', 'CASHIER', 'RECOVERY_MANAGER', 'accountant', 'admin'] },
@@ -542,6 +545,25 @@ export default function PilotageSidebar({
   //    vers un poste de direction) ni pour le filtre par rôle getVisibleModulesForRole.
   const isPromoteurContext =
     adminContext?.adminRole === 'PROMOTEUR' || adminContext?.adminRole === 'PROMOTER';
+
+  // ⭐ 2026-12-17 (retour promoteur) — le module PARAMÈTRES SYSTÈME
+  //    (/app/settings : identité, structure, rôles & utilisateurs, billing…)
+  //    est réservé au promoteur + comptes plateforme/admin et gestionnaires
+  //    de paramètres. Les directeurs n'y accèdent plus (ils utilisent le
+  //    « Paramètres » de LEUR portail → signature de directeur). Le contexte
+  //    pas encore chargé ne bloque pas (même règle que hasModuleAccess) ;
+  //    un promoteur à double casquette (users.role=PROMOTER avec affectation
+  //    DIRECTEUR) reste autorisé via son rôle.
+  const SYSTEM_SETTINGS_ROLES = [
+    'PROMOTER', 'PROMOTEUR', 'SCHOOL_OWNER', 'SCHOOL_ADMIN', 'SUPER_DIRECTOR',
+    'SUPER_ADMIN', 'IT_MANAGER', 'SETTINGS_MANAGER', 'admin',
+  ];
+  const canSeeSystemSettings =
+    isPromoteurContext ||
+    !adminContext ||
+    adminContext.schoolLevelCodes.length === 0 ||
+    SYSTEM_SETTINGS_ROLES.includes(adminContext.adminRole || '') ||
+    SYSTEM_SETTINGS_ROLES.includes(user?.role || '');
 
   const mainModules = useMemo(
     () => MAIN_MODULES.filter((m) => {
@@ -964,7 +986,14 @@ export default function PilotageSidebar({
               <span className="text-[13px] font-medium whitespace-nowrap overflow-hidden text-ellipsis flex-1">Téléchargements</span>
             )}
           </Link>
-          {/* Paramètres */}
+          {/* Paramètres — ⭐ 2026-12-17 (retour promoteur) : le module
+              PARAMÈTRES SYSTÈME est réservé au promoteur (et aux comptes
+              plateforme/admin + gestionnaires de paramètres). Les directeurs
+              n'y accèdent plus : ils disposent de « Paramètres » dans LEUR
+              portail (/app/director/settings — signature de directeur
+              appliquée automatiquement aux bulletins), même principe que la
+              « Ma signature » des enseignants. */}
+          {canSeeSystemSettings && (
           <Link
             href={tenantParam ? `/app/settings?tenant=${tenantParam}` : '/app/settings'}
             prefetch={false}
@@ -991,6 +1020,7 @@ export default function PilotageSidebar({
               <div className="ml-auto w-1.5 h-1.5 bg-gold-400 rounded-full flex-shrink-0" />
             )}
           </Link>
+          )}
           {/* Donner mon avis — visible pour tous les utilisateurs tenant
               connectés (sauf sur le sous-domaine admin qui est réservé au
               back-office plateforme). Ouvre le modal InAppReviewModal qui

@@ -983,9 +983,15 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
         break;
       }
     }
-    final String yearLabel = ref.read(academicYearProvider).yearName ??
-        ref.read(authControllerProvider).tenant?.academicYearName ??
-        '';
+    // ⭐ 2026-12-17 (retour promoteur « année scolaire dupliquée ») — le
+    //    préfixe « Année scolaire » du label DB est retiré : le bandeau
+    //    contexte (« Année: … ») et l'info header (« Année scolaire : … »)
+    //    ne doivent JAMAIS afficher « Année scolaire Année scolaire 2026-2027 ».
+    final String yearLabel = bulletinNormalizeYearLabel(
+      ref.read(academicYearProvider).yearName ??
+          ref.read(authControllerProvider).tenant?.academicYearName ??
+          '',
+    );
     return RefreshIndicator(
       onRefresh: _loadBulletinDocs,
       child: ListView(

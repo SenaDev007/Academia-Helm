@@ -643,10 +643,38 @@ export class StudentsPrismaService {
     }
     // ⭐ FIX 2026-09-07 « miroir bilingue » : résolution du filtre client
     //    (UUID education_levels / miroir EN / composite → UUIDs school_levels).
+    // ⭐ FIX 2026-12-17 (retour promoteur « le directeur voit les stats de
+    //    tout le système jusqu'au secondaire ») — le filtre client NE PEUT
+    //    PLUS ÉCRASER le périmètre serveur : AVANT, schoolLevelId explicit
+    //    réassignait enrollmentWhere.schoolLevelId SANS intersection — un
+    //    directeur MAT+PRI dont le navigateur/mobile envoyait un niveau hors
+    //    périmètre recevait les stats de CE niveau (fuite inter-niveaux).
+    //    Désormais : INTERSECTION forcée filtre ∩ scope (le guard bloque
+    //    déjà l'élargissement ; ce filtre est la défense en profondeur au
+    //    niveau service — même règle que resolveActiveLevels du module
+    //    général).
     if (schoolLevelId && schoolLevelId !== 'ALL') {
       const resolvedIds = await resolveSchoolLevelFilter(this.prisma, tenantId, schoolLevelId);
       if (resolvedIds) {
-        enrollmentWhere.schoolLevelId = resolvedIds.length === 1 ? resolvedIds[0] : { in: resolvedIds };
+        let effective = resolvedIds;
+        if (scopeLvl) {
+          // levelWhere renvoie `string | { in: string[] }` — double cast via
+          // unknown (TS2352 sans PrismaClient généré dans l'IDE).
+          const scopeAllowed: string[] = Array.isArray(scopeLvl.schoolLevelId)
+            ? ((scopeLvl.schoolLevelId as { in: string[] }).in ?? [])
+            : [scopeLvl.schoolLevelId as unknown as string];
+          const allowedSet = new Set(scopeAllowed.filter(Boolean));
+          if (allowedSet.size > 0) {
+            effective = resolvedIds.filter((id: string) => allowedSet.has(id));
+          }
+        }
+        if (effective.length === 1) {
+          enrollmentWhere.schoolLevelId = effective[0];
+        } else if (effective.length > 1) {
+          enrollmentWhere.schoolLevelId = { in: effective };
+        }
+        // effective vide = demande 100 % hors périmètre → on garde le filtre
+        // de scope seul (l'appelant voit son périmètre, jamais l'autre niveau).
       }
     }
     // ⭐ Piste : filtrer via l'élève (règle héritage FR / marquage EN classe)

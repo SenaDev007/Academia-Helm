@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/auth/user_scope.dart';
 import '../../../core/export/export_service.dart';
 import '../../../core/notifications/whatsapp_link.dart';
@@ -1164,7 +1165,7 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
       'classAverage': classAverage,
       'totalStudents': pool.length,
       'appreciationGlobale': student.appreciationGlobale,
-      'directorName': null,
+      // ⭐ 2026-12-17 (parité web) — directorName résolu SERVEUR (buildBulletinPdfPayload)
     };
   }
 
@@ -1230,19 +1231,37 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
       'classAverage': classAverage,
       'totalStudents': pool.length,
       'appreciationGlobale': student.appreciationGlobale,
-      'directorName': null,
+      // ⭐ 2026-12-17 (parité web) — directorName N'EST PLUS forcé à null :
+      //    le serveur résout le directeur + cachets + signature via
+      //    buildBulletinPdfPayload (même moteur que le web). L'ancien
+      //    'directorName': null imprimait « null » dans la zone visa.
     };
   }
 
   String _yearLabel() {
     // Libellé de l'année scolaire — le web utilise academicYear.label.
+    // ⭐ 2026-12-17 (parité web, retour promoteur « l'année scolaire se
+    //    duplique / champs nuls ») — résolution en CASCADE + normalisation :
+    //    1) classes[].academicYear.label (même source que le web /all-classes) ;
+    //    2) année résolue globalement (academicYearProvider.yearName) ;
+    //    3) année du tenant (authControllerProvider). Le préfixe « Année
+    //    scolaire » du label DB est RETIRÉ — le gabarit PDF l'affiche déjà
+    //    (« Année scolaire : … ») : sinon « Année scolaire : Année scolaire
+    //    2026-2027 » (mot dupliqué) ou champs vides quand classes[] ne
+    //    porte pas academicYear.
+    String norm(String raw) => raw
+        .replaceFirst(RegExp(r'^ann[ée]e\s+scolaire\s*:?\s*', caseSensitive: false), '')
+        .trim();
     for (final Map<String, dynamic> c in widget.classes) {
       final dynamic year = c['academicYear'];
       if (year is Map<String, dynamic> && year['label'] != null) {
-        return '${year['label']}';
+        final String v = norm('${year['label']}');
+        if (v.isNotEmpty) return v;
       }
     }
-    return '';
+    final String fromProvider = norm(ref.read(academicYearProvider).yearName ?? '');
+    if (fromProvider.isNotEmpty) return fromProvider;
+    return norm(ref.read(authControllerProvider).tenant?.academicYearName ?? '');
   }
 
   // ═══════════════════════════════════════════════════════════════════════

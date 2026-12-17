@@ -47,11 +47,30 @@ class _Completion {
   });
 
   factory _Completion.fromJson(Map<String, dynamic> json) {
+    // ⭐ 2026-12-17 (retour promoteur « la complétion apparaît puis
+    //    disparaît — zéro évaluation, zéro validé ») — le backend
+    //    getCompletionByClass renvoie { classId, className, completion
+    //    (0-100), totalEvaluations } : les ANCIENNES clés (completionRate/
+    //    rate, evaluationsCount/total) n'existaient pas dans la réponse →
+    //    dès l'arrivée de l'enrichissement, les tuiles passaient à 0 % /
+    //    0 évaluation / 0 validé (les vraies valeurs calculées côté client
+    //    étaient ÉCRASÉES). Toutes les clés réelles sont désormais mappées.
+    final num rawRate = (json['completionRate'] ??
+            json['completion'] ??
+            json['rate'] ??
+            0) as num;
+    // Backend : completion déjà en pourcentage (0-100). Rétro-compat : un
+    // ratio 0-1 est converti en % (les tuiles attendent un 0-100).
+    final num completionRate = rawRate > 0 && rawRate <= 1 ? rawRate * 100 : rawRate;
     return _Completion(
       classId: '${json['classId'] ?? json['id'] ?? ''}',
       className: '${json['className'] ?? json['name'] ?? 'Classe'}',
-      completionRate: (json['completionRate'] ?? json['rate'] ?? 0) as num,
-      evaluationsCount: ((json['evaluationsCount'] ?? json['total'] ?? 0) as num).toInt(),
+      completionRate: completionRate,
+      evaluationsCount: ((json['evaluationsCount'] ??
+                  json['totalEvaluations'] ??
+                  json['total'] ??
+                  0) as num)
+          .toInt(),
       validatedCount: ((json['validatedCount'] ?? json['validated'] ?? 0) as num).toInt(),
     );
   }
@@ -138,7 +157,23 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
     ref.listenManual<ExamScopeState>(examScopeProvider, (ExamScopeState? prev, ExamScopeState next) {
       final String? before = prev?.scope?.levelId;
       final String? after = next.scope?.levelId;
-      if (before != after) _load();
+      if (before != after) {
+        // ⭐ 2026-12-17 — changement de niveau : purge IMMÉDIATE des données de
+        //    l'ancien périmètre (plus d'affichage résiduel d'un autre niveau),
+        //    puis rechargement avec squelette (données vides → _load affiche
+        //    le loader).
+        if (mounted) {
+          setState(() {
+            _evals = const <ExamEvaluation>[];
+            _completion = const <_Completion>[];
+            _alerts = const <_Alert>[];
+            _orion = const <_OrionInsight>[];
+            _error = null;
+            _loading = true;
+          });
+        }
+        _load();
+      }
     });
     _load();
   }
@@ -155,8 +190,16 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
       return;
     }
     setState(() {
-      _loading = true;
       _error = null;
+      // ⭐ 2026-12-17 (retour promoteur « la complétion apparaît en une
+      //    fraction de seconde puis disparaît ») — ANTI-FLICKER : le squelette
+      //    pleine page n'est posé QUE s'il n'y a encore AUCUNE donnée. En
+      //    rafraîchissement (pull-to-refresh / retour sur l'onglet), les
+      //    valeurs déjà affichées RESTENT visibles pendant le rechargement —
+      //    plus de disparition brutale des barres de progression.
+      if (_evals.isEmpty && _completion.isEmpty && _computedCompletion.isEmpty) {
+        _loading = true;
+      }
     });
     try {
       final String? year = (await ensureAcademicYearFrom(ref)).yearId ?? examsAcademicYearId(ref);
@@ -326,10 +369,16 @@ class _ExamsDashboardTabState extends ConsumerState<ExamsDashboardTab> {
     return out;
   }
 
-  /// Lignes de la carte « Complétion par classe » : endpoint dédié en
-  /// priorité, repli calculé client-side (miroir web classStats).
+  /// Lignes de la carte « Complétion par classe ».
+  /// ⭐ 2026-12-17 (retour promoteur « les valeurs disparaissent ») — le
+  ///    calcul client depuis les évaluations (miroir EXACT du web classStats)
+  ///    est la source PRIMAIRE : les compteurs « N évaluation(s) · M validée(s) »
+  ///    restent stables quand l'enrichissement arrive (l'endpoint dédié a une
+  ///    sémantique différente — notes validées / attendues — et ne renvoie pas
+  ///    validatedCount ; il ne sert plus qu'au repli si les évaluations ont
+  ///    échoué, avec les clés réelles désormais mappées).
   List<_Completion> get _completionRows =>
-      _completion.isNotEmpty ? _completion : _computedCompletion;
+      _computedCompletion.isNotEmpty ? _computedCompletion : _completion;
 
   @override
   Widget build(BuildContext context) {

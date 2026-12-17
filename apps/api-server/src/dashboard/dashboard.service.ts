@@ -6,6 +6,20 @@
 
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
+import { AccessScope } from '../common/context/access-scope.service';
+
+/**
+ * ⭐ 2026-12-17 (retour promoteur « les stats du directeur maternel+primaire
+ * prennent en compte tout le système jusqu'au secondaire ») — helper de
+ * scoping : quand l'utilisateur a un périmètre RESTREINT (scope résolu,
+ * allLevels=false), les requêtes sont filtrées sur SES niveaux ; un scope
+ * transverse (promoteur, DG…) ou non résolu ne filtre RIEN (rétro-compat).
+ */
+function scopedLevelIds(scope: AccessScope | null | undefined): string[] | null {
+  if (!scope || !scope.resolved || scope.allLevels) return null;
+  const ids = Array.isArray(scope.levelIds) ? scope.levelIds.filter(Boolean) : [];
+  return ids.length > 0 ? ids : null;
+}
 
 @Injectable()
 export class DashboardService {
@@ -70,20 +84,20 @@ export class DashboardService {
   /**
    * KPIs pour le dashboard Directeur
    */
-  async getDirectorKpis(tenantId: string, academicYearId?: string): Promise<any[]> {
+  async getDirectorKpis(tenantId: string, academicYearId?: string, scope?: AccessScope | null): Promise<any[]> {
     try {
-      // Effectifs par niveau
-      const enrollmentByLevel = await this.getEnrollmentByLevel(tenantId, academicYearId);
+      // Effectifs par niveau (⭐ 2026-12-17 : SCOPÉ par le périmètre utilisateur)
+      const enrollmentByLevel = await this.getEnrollmentByLevel(tenantId, academicYearId, scope);
       const totalEnrollment = enrollmentByLevel.reduce((sum: number, item: any) => sum + item.count, 0);
       
       // Absences critiques
-      const criticalAbsences = await this.getCriticalAbsencesCount(tenantId, academicYearId);
+      const criticalAbsences = await this.getCriticalAbsencesCount(tenantId, academicYearId, scope);
       
       // Fiches à valider
       const pendingValidations = await this.getPendingValidations(tenantId, academicYearId);
       
       // État recouvrement
-      const recoveryRate = await this.getRecoveryRate(tenantId, academicYearId);
+      const recoveryRate = await this.getRecoveryRate(tenantId, academicYearId, scope);
 
       return [
         {
@@ -116,16 +130,16 @@ export class DashboardService {
   /**
    * KPIs pour le dashboard Comptable
    */
-  async getAccountantKpis(tenantId: string, academicYearId?: string): Promise<any[]> {
+  async getAccountantKpis(tenantId: string, academicYearId?: string, scope?: AccessScope | null): Promise<any[]> {
     try {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
 
       // Encaissements du jour
-      const todayPayments = await this.getTodayPayments(tenantId, today);
+      const todayPayments = await this.getTodayPayments(tenantId, today, scope);
       
       // Impayés
-      const unpaidInvoices = await this.getUnpaidInvoicesCount(tenantId);
+      const unpaidInvoices = await this.getUnpaidInvoicesCount(tenantId, scope);
       
       // Rappels envoyés
       const remindersSent = await this.getRemindersSentCount(tenantId, today);
@@ -234,11 +248,17 @@ export class DashboardService {
     return 95;
   }
 
-  private async getEnrollmentByLevel(tenantId: string, academicYearId?: string): Promise<any[]> {
+  private async getEnrollmentByLevel(tenantId: string, academicYearId?: string, scope?: AccessScope | null): Promise<any[]> {
     try {
       const where: any = { tenantId, status: 'ACTIVE' };
       if (academicYearId) {
         where.academicYearId = academicYearId;
+      }
+      // ⭐ 2026-12-17 — périmètre utilisateur : le directeur n'agrège que SES
+      //    niveaux (fin de la fuite « tout le système jusqu'au secondaire »).
+      const scopeLevelIds = scopedLevelIds(scope);
+      if (scopeLevelIds) {
+        where.schoolLevelId = { in: scopeLevelIds };
       }
 
       // Utiliser groupBy au lieu de findMany + reduce (évite de charger toutes les données en mémoire)
@@ -266,9 +286,15 @@ export class DashboardService {
     }
   }
 
-  private async getCriticalAbsencesCount(tenantId: string, academicYearId?: string): Promise<number> {
+  private async getCriticalAbsencesCount(tenantId: string, academicYearId?: string, scope?: AccessScope | null): Promise<number> {
     try {
       const where: any = { tenantId };
+      // ⭐ 2026-12-17 — absences scoppées par le niveau du directeur
+      //    (le modèle Absence porte schoolLevelId dénormalisé).
+      const levelIds = scopedLevelIds(scope);
+      if (levelIds) {
+        where.schoolLevelId = { in: levelIds };
+      }
       
       // Les absences critiques sont celles non justifiées récentes (7 derniers jours)
       const sevenDaysAgo = new Date();
@@ -294,16 +320,23 @@ export class DashboardService {
     return 0;
   }
 
-  private async getRecoveryRate(tenantId: string, academicYearId?: string): Promise<number> {
+  private async getRecoveryRate(tenantId: string, academicYearId?: string, scope?: AccessScope | null): Promise<number> {
     try {
       // Calculer le taux de recouvrement basé sur les paiements
+      // ⭐ 2026-12-17 — paiement scoppé par le niveau du directeur
+      //    (le modèle Payment porte schoolLevelId dénormalisé).
+      const paymentWhere: any = { tenantId };
+      const levelIds = scopedLevelIds(scope);
+      if (levelIds) {
+        paymentWhere.schoolLevelId = { in: levelIds };
+      }
       const totalPayments = await this.prisma.payment.count({
-        where: { tenantId },
+        where: paymentWhere,
       });
 
       const completedPayments = await this.prisma.payment.count({
         where: {
-          tenantId,
+          ...paymentWhere,
           status: 'completed',
         },
       });
@@ -316,16 +349,24 @@ export class DashboardService {
     }
   }
 
-  private async getTodayPayments(tenantId: string, today: Date): Promise<{ total: number; count: number }> {
+  private async getTodayPayments(tenantId: string, today: Date, scope?: AccessScope | null): Promise<{ total: number; count: number }> {
     try {
       const tomorrow = new Date(today);
       tomorrow.setDate(tomorrow.getDate() + 1);
+
+      // ⭐ 2026-12-17 — encaissements scoppés par le niveau de l'utilisateur
+      const scopeWhere: any = {};
+      const levelIds = scopedLevelIds(scope);
+      if (levelIds) {
+        scopeWhere.schoolLevelId = { in: levelIds };
+      }
 
       // FIX OOM: Use aggregate instead of loading all payments
       const [result, count] = await Promise.all([
         this.prisma.payment.aggregate({
           where: {
             tenantId,
+            ...scopeWhere,
             paymentDate: { gte: today, lt: tomorrow },
             status: 'completed',
           },
@@ -334,6 +375,7 @@ export class DashboardService {
         this.prisma.payment.count({
           where: {
             tenantId,
+            ...scopeWhere,
             paymentDate: { gte: today, lt: tomorrow },
             status: 'completed',
           },
@@ -347,14 +389,17 @@ export class DashboardService {
     }
   }
 
-  private async getUnpaidInvoicesCount(tenantId: string): Promise<{ count: number; amount: number }> {
+  private async getUnpaidInvoicesCount(tenantId: string, scope?: AccessScope | null): Promise<{ count: number; amount: number }> {
     try {
       // FIX OOM: Use aggregate instead of loading all unpaid payments
+      const unpaidWhere: any = { tenantId, status: { not: 'completed' } };
+      // ⭐ 2026-12-17 — impayés scoppés par le niveau de l'utilisateur
+      const levelIds = scopedLevelIds(scope);
+      if (levelIds) {
+        unpaidWhere.schoolLevelId = { in: levelIds };
+      }
       const result = await this.prisma.payment.aggregate({
-        where: {
-          tenantId,
-          status: { not: 'completed' },
-        },
+        where: unpaidWhere,
         _sum: { amount: true },
         _count: { id: true },
       });

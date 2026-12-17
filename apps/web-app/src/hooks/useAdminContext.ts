@@ -157,9 +157,12 @@ export function hasModuleAccess(
     PROMOTEUR: ['*'],
     // ⭐ 2026-09-27 : 'federis' — validation des rattachements patronat
     //    (Academia Federis) côté établissement
-    DIRECTEUR: ['dashboard', 'students', 'pedagogy', 'exams', 'discipline', 'director', 'federis'],
-    PROVISEUR: ['dashboard', 'students', 'pedagogy', 'exams', 'discipline', 'director', 'federis'],
-    DIRECTEUR_ADJOINT: ['dashboard', 'students', 'pedagogy', 'exams', 'discipline', 'director', 'federis'],
+    // ⭐ 2026-12-17 (retour promoteur) — 'discipline' (VIE SCOLAIRE) retiré :
+    //    le directeur du primaire comme du secondaire n'a PAS accès au module
+    //    Vie Scolaire ; le promoteur conserve tout (accès '*').
+    DIRECTEUR: ['dashboard', 'students', 'pedagogy', 'exams', 'director', 'federis'],
+    PROVISEUR: ['dashboard', 'students', 'pedagogy', 'exams', 'director', 'federis'],
+    DIRECTEUR_ADJOINT: ['dashboard', 'students', 'pedagogy', 'exams', 'director', 'federis'],
     CENSEUR: ['dashboard', 'pedagogy', 'exams', 'discipline', 'censeur'],
     SURVEILLANT_GENERAL: ['dashboard', 'students', 'discipline'],
     SURVEILLANT: ['dashboard', 'students', 'discipline'],

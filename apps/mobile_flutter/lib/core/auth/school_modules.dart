@@ -45,7 +45,10 @@ const List<SchoolModule> _kDirecteurModules = <SchoolModule>[
   SchoolModule('Organisation Pédagogique', '/app/pedagogy', Icons.school),
   SchoolModule('Élèves & Scolarité', '/app/students', Icons.groups),
   SchoolModule('Examens, Notes & Bulletins', '/app/exams', Icons.assignment),
-  SchoolModule('Vie Scolaire', '/app/discipline', Icons.shield, secondaryOnly: true),
+  // ⭐ 2026-12-17 (retour promoteur) — VIE SCOLAIRE RETIRÉE du portail
+  //    directeur (web + mobile) : le directeur du primaire comme du
+  //    secondaire n'a PAS accès au module Vie Scolaire (sanctions/conduite
+  //    — réservé au surveillant général, censeur et promoteur).
   SchoolModule('Finances & Économat', '/app/finance', Icons.account_balance_wallet),
   SchoolModule('Personnel, RH & Paie', '/app/hr', Icons.manage_accounts),
   SchoolModule('Helm Connect', '/app/communication', Icons.chat_bubble_outline),

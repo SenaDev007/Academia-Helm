@@ -101,15 +101,25 @@ export class FinanceReportsService {
    * auparavant GET /finance/reports (racine inexistante) → 0 FCFA partout.
    * Réutilise getKpi avec un scope synthétique mono-niveau par itération.
    */
-  async getKpiByLevel(tenantId: string, academicYearId: string) {
+  async getKpiByLevel(tenantId: string, academicYearId: string, userScope?: AccessScope | null) {
     const levels = await this.prisma.schoolLevel.findMany({
       where: { tenantId, isActive: true },
       select: { id: true, code: true, name: true },
       orderBy: { code: 'asc' },
     });
 
+    // ⭐ 2026-12-17 (retour promoteur « c'est uniquement les stats du niveau
+    //    secondaire que le directeur du secondaire doit avoir ») — un compte
+    //    à périmètre RESTREINT ne voit que SES niveaux dans l'agrégation par
+    //    niveau ; le promoteur / transverse garde tous les niveaux.
+    const allowedIds = (userScope && userScope.resolved && !userScope.allLevels
+      && Array.isArray(userScope.levelIds) && userScope.levelIds.length > 0)
+      ? new Set<string>(userScope.levelIds)
+      : null;
+
     const results = [];
     for (const level of levels) {
+      if (allowedIds && !allowedIds.has(level.id)) continue;
       const scope = {
         resolved: true,
         transverse: false,

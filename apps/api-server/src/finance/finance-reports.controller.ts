@@ -90,7 +90,9 @@ export class FinanceReportsController {
   ) {
     this.assertReportsAccess(user);
     if (!academicYearId) return [];
-    return this.service.getKpiByLevel(tenantId, academicYearId);
+    // ⭐ 2026-12-17 — le scope utilisateur est passé au service : l'agrégation
+    //    par niveau ne montre que les niveaux DU PÉRIMÈTRE du directeur.
+    return this.service.getKpiByLevel(tenantId, academicYearId, user?.scope ?? null);
   }
 
   /**

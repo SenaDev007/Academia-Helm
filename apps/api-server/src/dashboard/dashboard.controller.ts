@@ -8,6 +8,7 @@ import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { TenantGuard } from '../common/guards/tenant.guard';
 import { GetTenant } from '../common/decorators/tenant.decorator';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { DashboardService } from './dashboard.service';
 
 @Controller('dashboard')
@@ -28,13 +29,19 @@ export class DashboardController {
 
   /**
    * KPIs pour le dashboard Directeur
+   * ⭐ 2026-12-17 (retour promoteur « les stats du directeur prennent en
+   *    compte tout le système jusqu'au secondaire ») — le scope de
+   *    l'utilisateur est désormais PASSÉ au service : un directeur
+   *    maternel+primaire n'agrège que SES niveaux (effectifs, absences,
+   *    recouvrement) ; le promoteur / transverse garde tout.
    */
   @Get('director/kpis')
   async getDirectorKpis(
     @GetTenant() tenant: any,
+    @CurrentUser() user: any,
     @Query('academicYearId') academicYearId?: string,
   ) {
-    return this.dashboardService.getDirectorKpis(tenant.id, academicYearId);
+    return this.dashboardService.getDirectorKpis(tenant.id, academicYearId, user?.scope ?? null);
   }
 
   /**
@@ -43,8 +50,9 @@ export class DashboardController {
   @Get('accountant/kpis')
   async getAccountantKpis(
     @GetTenant() tenant: any,
+    @CurrentUser() user: any,
     @Query('academicYearId') academicYearId?: string,
   ) {
-    return this.dashboardService.getAccountantKpis(tenant.id, academicYearId);
+    return this.dashboardService.getAccountantKpis(tenant.id, academicYearId, user?.scope ?? null);
   }
 }

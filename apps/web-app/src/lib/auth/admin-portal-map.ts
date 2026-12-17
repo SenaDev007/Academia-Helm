@@ -251,7 +251,10 @@ export const ADMIN_PORTALS: Record<AdminPortalKey, AdminPortalConfig> = {
       { path: '/app/pedagogy', label: 'Organisation Pédagogique', labelEn: 'Pedagogical Organisation', icon: 'School', desc: 'Planification, cahiers, validation des documents', descEn: 'Planning, notebooks, document approval', featureCode: 'PEDAGOGY' },
       { path: '/app/students', label: 'Élèves & Scolarité', labelEn: 'Students & Enrollment', icon: 'Users', desc: 'Inscriptions, dossiers, effectifs', descEn: 'Admissions, records, headcount', featureCode: 'STUDENTS' },
       { path: '/app/exams', label: 'Examens, Notes & Bulletins', labelEn: 'Exams, Grades & Report Cards', icon: 'GraduationCap', desc: 'Évaluations, saisie, validation, bulletins', descEn: 'Assessments, grading, validation, report cards', featureCode: 'EXAMS' },
-      { path: '/app/discipline', label: 'Vie Scolaire', labelEn: 'School Life', icon: 'Shield', desc: 'Sanctions, conduite, assiduité (Secondaire)', descEn: 'Sanctions, conduct, attendance (Secondary)', requiresSecondary: true },
+      // ⭐ 2026-12-17 (retour promoteur) — VIE SCOLAIRE RETIRÉE du portail
+      //    directeur : le directeur (maternelle/primaire comme secondaire) n'a
+      //    PAS accès au module Vie Scolaire (sanctions/conduite — réservé au
+      //    surveillant général, censeur et au promoteur).
       { path: '/app/finance', label: 'Finances & Économat', labelEn: 'Finance & Store', icon: 'Wallet', desc: 'Frais, encaissements, trésorerie', descEn: 'Fees, collections, treasury', featureCode: 'FINANCE' },
       { path: '/app/hr', label: 'Personnel, RH & Paie', labelEn: 'Staff, HR & Payroll', icon: 'UserCog', desc: 'Staff, contrats, paie, CNSS', descEn: 'Staff, contracts, payroll, CNSS', featureCode: 'HR_PAYROLL' },
       { path: '/app/communication', label: 'Helm Connect', labelEn: 'Helm Connect', icon: 'MessageSquare', desc: 'Communication & collaboration', descEn: 'Communication & collaboration', featureCode: 'COMMUNICATION' },

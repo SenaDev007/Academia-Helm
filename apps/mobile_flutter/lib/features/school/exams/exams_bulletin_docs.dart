@@ -30,6 +30,17 @@ import '../../../shared/widgets/zoomable_table.dart';
 
 // ─── Helpers de formatage (miroir formatRank / enOrdinal web) ───────────────
 
+/// ⭐ 2026-12-17 (retour promoteur « année scolaire dupliquée ») — normalise
+/// le libellé de l'année : le label DB contient déjà le préfixe « Année
+/// scolaire 2026-2027 » ; affiché après un libellé « Année scolaire : »
+/// (info header) ou « Année: » (bandeau contexte) il dupliquait les mots.
+/// Renvoie « 2026-2027 » quel que soit le format d'entrée.
+String bulletinNormalizeYearLabel(String raw) {
+  return raw
+      .replaceFirst(RegExp(r'^ann[ée]e\s+scolaire\s*:?\s*', caseSensitive: false), '')
+      .trim();
+}
+
 /// 1 → « 1er » / « 1ère » (féminin), N → « Nème », sinon « — ».
 String bulletinFmtRank(int? rank, {bool feminine = false}) {
   if (rank == null || rank <= 0) return '—';
@@ -786,7 +797,7 @@ class BulletinInfoHeader extends StatelessWidget {
       },
       children: <TableRow>[
         TableRow(children: <Widget>[
-          cell('Année scolaire : ', yearLabel),
+          cell('Année scolaire : ', bulletinNormalizeYearLabel(yearLabel)),
           cell('Période : ', periodLabel),
           cell('$thirdLabel : ', className),
         ]),

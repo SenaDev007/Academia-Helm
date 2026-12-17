@@ -777,6 +777,15 @@ export class StampsSignaturesService {
     const addressLine = this.escapeXml(addressParts.join(' — '));
     const red = StampsSignaturesService.STAMP_RED;
 
+    // ⭐ HOTFIX 2026-12-17 (retour promoteur) — `arcFontSize` n'était PAS
+    //    déclaré dans cette méthode : chaque génération de cachet nominatif
+    //    levait « ReferenceError: arcFontSize is not defined » → getNominativeSeals
+    //    avalait l'erreur en silence → les bulletins partaient SANS cachet
+    //    circulaire ni cachet rectangulaire du directeur (web + mobile, tous
+    //    tenants). Formule identique au cachet institutionnel
+    //    (buildCircularStampSvg) : taille adaptée à la longueur de l'acronyme.
+    const arcFontSize = acronym.length > 20 ? 36 : acronym.length > 15 ? 44 : acronym.length > 10 ? 52 : 60;
+
     // ⭐ HOTFIX 2026-12-07 — rôle du centre sur 1 ou 2 LIGNES centrées : le
     //    « SECRÉTAIRE-COMPTABLE » sur une seule ligne débordait du cercle
     //    intérieur (r=213 → largeur utile ≈ 380 px). Découpe au tiret/espace,

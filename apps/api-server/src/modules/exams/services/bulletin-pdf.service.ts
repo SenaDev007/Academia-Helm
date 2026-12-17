@@ -28,6 +28,12 @@ import {
   DocumentHeader,
   type DocumentTutelleTier,
 } from '../../../common/services/document-header.service';
+// ⭐ 2026-12-17 (retour promoteur) — police manuscrite EMBARQUÉE (Caveat, OFL)
+//    pour les champs dynamiques des bulletins maternelle/primaire (assiduité,
+//    discipline, qualités remarquables, analyse des résultats et
+//    recommandations) : rendu « rempli à la main » en rouge. Base64 => aucune
+//    ressource externe (le moteur rend en domcontentloaded + 150 ms).
+import { MANUSCRIPT_FONT_BASE64 } from '../../../common/manuscript-font.data';
 import * as QRCode from 'qrcode';
 
 /**
@@ -619,6 +625,36 @@ export class BulletinPdfService {
       : '';
   }
 
+  /**
+   * ⭐ 2026-12-17 (retour promoteur) — Ligne « nom du directeur » AU-DESSUS du
+   * trait, miroir EXACT de la colonne enseignant (signature, nom, puis trait).
+   * Le nom s'affiche TOUJOURS quand il est connu — même quand le cachet
+   * rectangulaire (qui le répète) est présent : exigence explicite
+   * « le nom du directeur doit rester au-dessus du trait, exactement comme
+   * pour l'enseignant ». Utilisé par les gabarits maternelle et primaire.
+   */
+  private renderDirectorNameAboveLine(
+    data: BulletinPdfData,
+    fontSize = '9px',
+  ): string {
+    if (!data.directorName) return '';
+    return `<div style="font-size:${fontSize};color:#1a1a1a;font-weight:600;line-height:1.2;">${data.directorName}</div>`;
+  }
+
+  /**
+   * ⭐ 2026-12-17 (retour promoteur) — bloc <style> @font-face de la police
+   *    manuscrite embarquée (Caveat) + la classe utilitaire .hand utilisée
+   *    par les champs dynamiques « remplis à la main » (rouge). Injecté dans
+   *    le <head> des gabarits maternelle/primaire. La chaîne est calculée une
+   *    seule fois par instance (les gabarits sont construits à chaque appel).
+   */
+  private manuscriptHeadStyle(): string {
+    return `<style>
+@font-face { font-family:'AcademiaScript'; src:url(data:font/ttf;base64,${MANUSCRIPT_FONT_BASE64}) format('truetype'); font-weight:400 700; font-style:normal; }
+.hand { font-family:'AcademiaScript','Segoe Script','Comic Sans MS',cursive; color:#dc2626; font-size:13px; font-weight:600; line-height:1.35; }
+</style>`;
+  }
+
   private buildHtml(
     data: BulletinPdfData,
     qrCode: string,
@@ -927,37 +963,50 @@ export class BulletinPdfService {
     const page2Content = data.isMaternelle ? `
       <div class="page">
 
-      <!-- ANALYSE PÉDAGOGIQUE SOMMAIRE (⭐ 2026-11-24 — lignes pointillées
-           réduites 12 → 6 : la page unique A4 doit tout contenir) -->
-      <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:12px;width:100%;">
+      <!-- ANALYSE PÉDAGOGIQUE SOMMAIRE — ⭐ 2026-12-17 (retour promoteur) :
+           section ENCADRÉE dans un rectangle stylé (comme les autres blocs du
+           bulletin) + texte dynamique en manuscrit rouge (.hand) -->
+      <div class="blk-avoid" style="border:2px solid #0A2A5E;border-radius:8px;padding:8px 10px;margin-bottom:12px;width:100%;background:#f8fafc;">
         <div style="font-size:10px;font-weight:bold;color:#0A2A5E;text-transform:uppercase;text-align:center;margin-bottom:4px;line-height:1.4;">
           Analyse pédagogique sommaire des résultats et recommandations de l'enseignant(e) aux parents
         </div>
         ${data.analyseRecommandations
-          ? `<div style="font-size:9px;color:#1a1a1a;line-height:1.5;text-align:justify;">${data.analyseRecommandations}</div>`
+          ? `<div class="hand" style="text-align:justify;">${data.analyseRecommandations}</div>`
           : [1,2,3,4,5,6].map(() => '<div style="border-bottom:1px dotted #94a3b8;margin:5px 0;height:12px;"></div>').join('')
         }
       </div>
 
-      <!-- 3 SIGNATURES -->
+      <!-- 3 SIGNATURES — ⭐ 2026-12-17 (retour promoteur) : les TROIS zones
+           (enseignant / directeur / parents) partagent la MÊME hauteur fixe
+           (contenu calé en bas, flex-end) => les trois traits de signature
+           sont EXACTEMENT sur la même ligne. Le nom du directeur est rendu
+           AU-DESSUS du trait (renderDirectorNameAboveLine), miroir de
+           l'enseignant — fin du décalage et du nom sous le visa. -->
       <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:12px;width:100%;">
         <table style="width:100%;border-collapse:collapse;">
           <tr>
             <td style="width:33%;text-align:center;vertical-align:bottom;padding:8px 3px;">
-              <div style="height:42px;">${data.teacherSignature ? `<img src="${data.teacherSignature}" style="max-height:42px;max-width:100px;object-fit:contain;" />` : ''}</div>
-              ${data.teacherName ? `<div style="font-size:9px;color:#1a1a1a;font-weight:600;margin-bottom:2px;">${data.teacherName}</div>` : ''}
+              <div style="height:176px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
+                ${data.teacherSignature ? `<img src="${data.teacherSignature}" style="max-height:42px;max-width:100px;object-fit:contain;margin-bottom:2px;" />` : ''}
+                ${data.teacherName ? `<div style="font-size:9px;color:#1a1a1a;font-weight:600;line-height:1.2;">${data.teacherName}</div>` : ''}
+              </div>
               <div style="border-top:1px solid #000;padding-top:3px;font-size:10px;font-weight:bold;color:#0A2A5E;">Titulaire de la classe</div>
               ${!data.teacherName ? '<div style="font-size:8px;color:#64748b;">Signature</div>' : ''}
             </td>
             <td style="width:34%;text-align:center;vertical-align:bottom;padding:8px 3px;">
-              ${this.renderDirectorSealsZone(data, 42)}
-              ${data.directorVisa ? `<div style="font-size:9px;color:#dc2626;font-style:italic;margin-top:2px;">${data.directorVisa}</div>` : ''}
-              <div style="border-top:1px solid #000;margin-top:5px;padding-top:3px;font-size:10px;font-weight:bold;color:#0A2A5E;">Le (la) Directeur(trice)</div>
-              ${this.renderDirectorNameLine(data, '9px', 'Visa')}
+              <div style="height:176px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
+                ${this.renderDirectorSealsZone(data, 42)}
+                ${data.directorVisa ? `<div style="font-size:9px;color:#dc2626;font-style:italic;margin-top:2px;">${data.directorVisa}</div>` : ''}
+                ${this.renderDirectorNameAboveLine(data, '9px')}
+              </div>
+              <div style="border-top:1px solid #000;padding-top:3px;font-size:10px;font-weight:bold;color:#0A2A5E;">Le (la) Directeur(trice)</div>
+              ${!data.directorName ? '<div style="font-size:8px;color:#64748b;">Visa</div>' : ''}
             </td>
             <td style="width:33%;text-align:center;vertical-align:bottom;padding:8px 3px;">
-              <div style="height:42px;">${data.parentSignature ? `<img src="${data.parentSignature}" style="max-height:42px;max-width:100px;object-fit:contain;" />` : ''}</div>
-              <div style="border-top:1px solid #000;margin-top:5px;padding-top:3px;font-size:10px;font-weight:bold;color:#0A2A5E;">Les Parents</div>
+              <div style="height:176px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
+                ${data.parentSignature ? `<img src="${data.parentSignature}" style="max-height:42px;max-width:100px;object-fit:contain;margin-bottom:2px;" />` : ''}
+              </div>
+              <div style="border-top:1px solid #000;padding-top:3px;font-size:10px;font-weight:bold;color:#0A2A5E;">Les Parents</div>
               <div style="font-size:8px;color:#64748b;">Nom, Prénoms et Signature</div>
             </td>
           </tr>
@@ -974,9 +1023,13 @@ export class BulletinPdfService {
       </div><!-- /.page 2 -->` : `
       <div class="page">
 
-      <!-- ⭐ 2026-11-24 — STATS compactées (3 colonnes sur une ligne, la page
-           unique A4 doit tout contenir — même information, ⅓ de hauteur) -->
-      <div class="blk-avoid" style="border-radius:2px;padding:5px 6px;margin-bottom:10px;width:100%;">
+      <!-- ⭐ 2026-12-17 (retour promoteur) — ENCADRÉ UNIQUE : de « Nombre de
+           matières évaluées » jusqu'à « Analyse des résultats et
+           recommandations », TOUTE la section tient dans un rectangle stylé
+           (comme les autres encadrés du bulletin) ; les champs dynamiquement
+           remplis (assiduité, discipline, qualités remarquables, analyse) sont
+           en MANUSCRIT ROUGE (.hand — police Caveat embarquée). -->
+      <div class="blk-avoid" style="border:2px solid #0A2A5E;border-radius:8px;padding:8px 10px;margin-bottom:12px;width:100%;background:#f8fafc;">
         <table style="width:100%;border-collapse:collapse;"><tr>
           <td style="font-size:9px;padding:3px 0;">Nombre de matières évaluées :</td>
           <td style="font-size:9px;text-align:right;font-weight:bold;padding:3px 4px 3px 0;">${data.subjects.filter(s => !s.isAbsent && s.score != null).length}</td>
@@ -985,49 +1038,57 @@ export class BulletinPdfService {
           <td style="font-size:9px;font-weight:bold;padding:3px 0 3px 8px;">Seuil de réussite globale :</td>
           <td style="font-size:9px;text-align:right;font-weight:bold;padding:3px 0;color:${(data.generalAverage || 0) >= 10 ? '#059669' : '#dc2626'};">${(data.generalAverage || 0) >= 10 ? 'OUI' : 'NON'}</td>
         </tr></table>
-      </div>
 
-      <!-- II - ATTITUDES -->
-      <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:12px;width:100%;">
+        <div style="border-top:1px dashed #94a3b8;margin:7px 0 8px;"></div>
+
         <div style="font-size:10px;font-weight:bold;color:#0A2A5E;text-transform:uppercase;margin-bottom:4px;">II - Attitudes</div>
         <div style="font-size:10px;margin-bottom:4px;">
-          <strong>Assiduité :</strong> ${data.assiduite ? `<span style="color:#1a1a1a;">${data.assiduite}</span>` : '<span style="border-bottom:1px dotted #94a3b8;display:inline-block;width:60%;height:12px;"></span>'}
+          <strong>Assiduité :</strong> ${data.assiduite ? `<span class="hand">${data.assiduite}</span>` : '<span style="border-bottom:1px dotted #94a3b8;display:inline-block;width:60%;height:12px;"></span>'}
         </div>
         <div style="font-size:10px;margin-bottom:4px;">
-          <strong>Discipline :</strong> ${data.discipline ? `<span style="color:#1a1a1a;">${data.discipline}</span>` : '<span style="border-bottom:1px dotted #94a3b8;display:inline-block;width:60%;height:12px;"></span>'}
+          <strong>Discipline :</strong> ${data.discipline ? `<span class="hand">${data.discipline}</span>` : '<span style="border-bottom:1px dotted #94a3b8;display:inline-block;width:60%;height:12px;"></span>'}
         </div>
         <div style="font-size:10px;margin-bottom:3px;"><strong>Défauts majeurs identifiés :</strong></div>
         ${data.defautsMajeurs ? `<div style="font-size:9px;color:#475569;margin-bottom:3px;">${data.defautsMajeurs}</div>` : '<div style="border-bottom:1px dotted #94a3b8;margin:3px 0;height:10px;"></div>'}
         <div style="font-size:10px;margin-top:3px;margin-bottom:3px;"><strong>Qualités remarquables :</strong></div>
-        ${data.qualitesRemarquables ? `<div style="font-size:9px;color:#475569;margin-bottom:3px;">${data.qualitesRemarquables}</div>` : '<div style="border-bottom:1px dotted #94a3b8;margin:3px 0;height:10px;"></div>'}
-      </div>
+        ${data.qualitesRemarquables ? `<div class="hand" style="margin-bottom:3px;">${data.qualitesRemarquables}</div>` : '<div style="border-bottom:1px dotted #94a3b8;margin:3px 0;height:10px;"></div>'}
 
-      <!-- ANALYSE DES RESULTATS (⭐ 2026-11-24 — 4 → 2 lignes pointillées) -->
-      <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:10px;width:100%;">
+        <div style="border-top:1px dashed #94a3b8;margin:8px 0;"></div>
+
         <div style="font-size:10px;font-weight:bold;color:#0A2A5E;text-transform:uppercase;margin-bottom:4px;">Analyse des résultats et recommandations</div>
-        ${data.analyseRecommandations ? `<div style="font-size:9px;color:#475569;line-height:1.5;">${data.analyseRecommandations}</div>` : [1,2].map(() => '<div style="border-bottom:1px dotted #94a3b8;margin:4px 0;height:10px;"></div>').join('')}
+        ${data.analyseRecommandations ? `<div class="hand">${data.analyseRecommandations}</div>` : [1,2].map(() => '<div style="border-bottom:1px dotted #94a3b8;margin:4px 0;height:10px;"></div>').join('')}
       </div>
 
-      <!-- 3 SIGNATURES -->
+      <!-- 3 SIGNATURES — ⭐ 2026-12-17 (retour promoteur) : même hauteur fixe
+           pour les trois zones (contenu calé en bas) => traits EXACTEMENT sur
+           la même ligne ; nom du directeur AU-DESSUS du trait (miroir
+           enseignant), fin du décalage et du nom sous le visa. -->
       <div class="blk-avoid" style="border-radius:2px;padding:6px;margin-bottom:12px;width:100%;">
         <table style="width:100%;border-collapse:collapse;">
           <tr>
             <td style="width:33%;text-align:center;vertical-align:bottom;padding:6px 3px;">
-              <div style="height:35px;">${data.teacherSignature ? `<img src="${data.teacherSignature}" style="max-height:35px;max-width:90px;object-fit:contain;" />` : ''}</div>
-              ${data.teacherName ? `<div style="font-size:9px;color:#1a1a1a;font-weight:600;margin-bottom:2px;">${data.teacherName}</div>` : ''}
+              <div style="height:150px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
+                ${data.teacherSignature ? `<img src="${data.teacherSignature}" style="max-height:35px;max-width:90px;object-fit:contain;margin-bottom:2px;" />` : ''}
+                ${data.teacherName ? `<div style="font-size:9px;color:#1a1a1a;font-weight:600;line-height:1.2;">${data.teacherName}</div>` : ''}
+              </div>
               <div style="border-top:1px solid #000;padding-top:2px;font-size:10px;font-weight:bold;color:#0A2A5E;">Enseignant(e)</div>
               ${!data.teacherName ? '<div style="font-size:8px;color:#64748b;">Signature du titulaire</div>' : ''}
             </td>
             <td style="width:34%;text-align:center;vertical-align:bottom;padding:6px 3px;">
-              <div style="height:35px;">${data.parentSignature ? `<img src="${data.parentSignature}" style="max-height:35px;max-width:90px;object-fit:contain;" />` : ''}</div>
-              <div style="border-top:1px solid #000;margin-top:4px;padding-top:2px;font-size:10px;font-weight:bold;color:#0A2A5E;">Parent</div>
+              <div style="height:150px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
+                ${data.parentSignature ? `<img src="${data.parentSignature}" style="max-height:35px;max-width:90px;object-fit:contain;margin-bottom:2px;" />` : ''}
+              </div>
+              <div style="border-top:1px solid #000;padding-top:2px;font-size:10px;font-weight:bold;color:#0A2A5E;">Parent</div>
               <div style="font-size:8px;color:#64748b;">Signature et nom</div>
             </td>
             <td style="width:33%;text-align:center;vertical-align:bottom;padding:6px 3px;">
-              ${this.renderDirectorSealsZone(data, 35)}
-              ${data.directorVisa ? `<div style="font-size:8px;color:#dc2626;font-style:italic;margin-top:2px;">${data.directorVisa}</div>` : ''}
-              <div style="border-top:1px solid #000;margin-top:4px;padding-top:2px;font-size:10px;font-weight:bold;color:#0A2A5E;">VISA du Directeur</div>
-              ${this.renderDirectorNameLine(data, '9px', 'Visa')}
+              <div style="height:150px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
+                ${this.renderDirectorSealsZone(data, 35)}
+                ${data.directorVisa ? `<div style="font-size:8px;color:#dc2626;font-style:italic;margin-top:2px;">${data.directorVisa}</div>` : ''}
+                ${this.renderDirectorNameAboveLine(data, '9px')}
+              </div>
+              <div style="border-top:1px solid #000;padding-top:2px;font-size:10px;font-weight:bold;color:#0A2A5E;">VISA du Directeur</div>
+              ${!data.directorName ? '<div style="font-size:8px;color:#64748b;">Visa</div>' : ''}
             </td>
           </tr>
         </table>
@@ -1047,6 +1108,7 @@ export class BulletinPdfService {
 <head>
 <meta charset="UTF-8">
 <title>Bulletin - ${data.studentName}</title>
+${this.manuscriptHeadStyle()}
 <style>
 * { margin:0; padding:0; box-sizing:border-box; }
 body { font-family:'Times New Roman',Georgia,serif; color:#1a1a1a; font-size:10px; position:relative; }

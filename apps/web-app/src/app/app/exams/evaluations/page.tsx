@@ -56,7 +56,7 @@ import {
 } from '@/lib/exam-anglophone-config';
 // ⭐ 2026-11-24 — Libellés enrichis des types d'évaluation (nom complet +
 //    mois dérivé de la date programmée — fin du code brut [EM1]).
-import { enrichedEvalLabel, evalTypeName as evalTypeFullName } from '@/lib/evaluation-labels';
+import { buildEvalLabels, enrichedEvalLabel, evalTypeName as evalTypeFullName } from '@/lib/evaluation-labels';
 import { translateClassName } from '@/lib/pedagogy/class-name-en';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -398,15 +398,33 @@ function buildEvaluationGroups(evaluations: Evaluation[], isEN?: boolean): Group
     g.statuses.push(ev.status);
   }
   // ⭐ 2026-11-24 — Libellé enrichi par groupe : nom complet + mois dérivé
-  //    des evaluationDate du groupe (« Évaluation mensuelle 1 – mois
-  //    d'octobre 2026 » / « First CA – October 2026 »).
+  //    des dates du groupe (« Évaluation mensuelle 1 – mois d'octobre
+  //    2026 » / « First CA – October 2026 »).
+  //    ⭐ 2026-12-18 — MOIS PAR DATE DE FIN + ANTI-COLLISION : les libellés
+  //    sont résolus PAR SCOPE (classe × période) via buildEvalLabels —
+  //    une évaluation 30 oct → 2 nov porte le mois de NOVEMBRE (date de
+  //    fin), et si EM1 est déjà le mois d'octobre, EM2 (même terminant en
+  //    octobre) est poussée au mois de novembre : deux évaluations
+  //    mensuelles d'une même famille ne partagent jamais un mois.
+  const scopeEvals = new Map<string, any[]>();
   for (const g of map.values()) {
-    g.evaluationTypeLabel = enrichedEvalLabel(
-      g.evaluationTypeCode || null,
-      g.evaluationTypeName || null,
-      g.evaluations,
-      isEN ? 'EN' : 'FR',
-    );
+    const scopeKey = `${g.classId}|${g.periodId}`;
+    if (!scopeEvals.has(scopeKey)) scopeEvals.set(scopeKey, []);
+    scopeEvals.get(scopeKey)!.push(...g.evaluations);
+  }
+  const labelsByScope = new Map<string, Record<string, string>>();
+  for (const [scopeKey, evalsOfScope] of scopeEvals) {
+    labelsByScope.set(scopeKey, buildEvalLabels(evalsOfScope, isEN ? 'EN' : 'FR'));
+  }
+  for (const g of map.values()) {
+    const scopeLabels = labelsByScope.get(`${g.classId}|${g.periodId}`) || {};
+    g.evaluationTypeLabel = (g.evaluationTypeCode && scopeLabels[g.evaluationTypeCode]) ||
+      enrichedEvalLabel(
+        g.evaluationTypeCode || null,
+        g.evaluationTypeName || null,
+        g.evaluations,
+        isEN ? 'EN' : 'FR',
+      );
   }
   return Array.from(map.values()).sort((a, b) => {
     // Trier par classe (ordre pédagogique) puis par date de début

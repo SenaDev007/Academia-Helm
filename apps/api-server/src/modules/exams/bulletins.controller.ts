@@ -32,6 +32,30 @@ import * as crypto from 'crypto';
 @Controller('institutional-exams/bulletins')
 @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
 export class BulletinsController {
+  // ============================================================================
+  // ⭐ 2026-12-18 — ATTRIBUTION DES MOIS DES ÉVALUATIONS (miroir web
+  // lib/evaluation-labels.ts) : le mois d'une évaluation = mois de sa DATE
+  // DE FIN (une évaluation du mois de novembre peut démarrer le 30 octobre),
+  // et deux évaluations mensuelles d'une même famille (EM/INT/DS/EN) d'un
+  // même scope (classe × période) ne partagent jamais un mois — la 2e est
+  // poussée au mois suivant (1re éval = octobre ⇒ 2e = novembre).
+  // ============================================================================
+  private static readonly EVAL_MONTHS_FR = [
+    'janvier', 'février', 'mars', 'avril', 'mai', 'juin',
+    'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre',
+  ];
+  private static readonly EVAL_MONTHS_EN = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+  /** Familles d'évaluations mensuelles (ordre canonique interne). */
+  private static readonly EVAL_FAMILIES: Array<{ family: string; codes: string[] }> = [
+    { family: 'EM', codes: ['EM1', 'EM2', 'EM3', 'EM4', 'EC', 'EP'] },
+    { family: 'INT', codes: ['INT1', 'INT2', 'IE1', 'IE2'] },
+    { family: 'DS', codes: ['DS1', 'DS2'] },
+    { family: 'EN', codes: ['FIRST_CA', 'FCA', 'SECOND_CA', 'SCA', 'EXAM', 'EXAMINATION'] },
+  ];
+
   constructor(
     private readonly bulletinsService: BulletinsService,
     private readonly pdfService: BulletinPdfService,
@@ -40,6 +64,176 @@ export class BulletinsController {
     private readonly storageService: StorageService,
     private readonly whatsappCloudService: WhatsAppCloudService,
   ) {}
+
+  /** Date EFFECTIVE d'une évaluation : endDate (date de fin) en priorité. */
+  private evalEffectiveDate(ev: any): Date | null {
+    const raw = ev?.endDate ?? ev?.evaluationDate ?? ev?.startDate ?? null;
+    if (!raw) return null;
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  /** « mois de novembre 2026 » / « mois d'octobre 2026 » (FR) — « November 2026 » (EN). */
+  private evalMonthLabel(d: Date, isEn: boolean): string {
+    if (isEn) {
+      return `${BulletinsController.EVAL_MONTHS_EN[d.getMonth()]} ${d.getFullYear()}`;
+    }
+    const mois = BulletinsController.EVAL_MONTHS_FR[d.getMonth()];
+    const contraction = 'aàâeéèêëiîïoôuûùyh'.includes(mois[0]);
+    return `mois ${contraction ? `d'${mois}` : `de ${mois}`} ${d.getFullYear()}`;
+  }
+
+  /**
+   * Résout les mois PAR CODE pour un scope (classe × période) : mois le plus
+   * fréquent des dates effectives (date de FIN prioritaire), puis correction
+   * anti-collision familiale (mois strictement croissants dans chaque
+   * famille, tri chronologique + ordre canonique EM1 < EM2 < EC < EP…).
+   */
+  private resolveEvalMonthsByCode(evals: any[]): Map<string, Date> {
+    const familyIndex = new Map<string, { family: string; order: number }>();
+    for (const { family, codes } of BulletinsController.EVAL_FAMILIES) {
+      codes.forEach((code, i) => familyIndex.set(code, { family, order: i }));
+    }
+    const out = new Map<string, Date>();
+    // 1. Mois brut par code (mois le plus fréquent des dates effectives).
+    const countsByCode = new Map<string, Map<string, number>>();
+    for (const ev of evals || []) {
+      const code = String(ev?.evaluationType?.code ?? '').toUpperCase().trim();
+      if (!code) continue;
+      const d = this.evalEffectiveDate(ev);
+      if (!d) continue;
+      if (!countsByCode.has(code)) countsByCode.set(code, new Map());
+      const counts = countsByCode.get(code)!;
+      const mk = `${d.getFullYear()}-${String(d.getMonth()).padStart(2, '0')}`;
+      counts.set(mk, (counts.get(mk) || 0) + 1);
+    }
+    const monthOf = (code: string): Date | null => {
+      const counts = countsByCode.get(code);
+      if (!counts) return null;
+      let bestKey: string | null = null;
+      let bestCount = -1;
+      for (const [k, c] of counts) {
+        // Égalité → le mois le plus ANCIEN l'emporte (clé 'YYYY-MM' paddée =
+        // ordre lexicographique = ordre chronologique).
+        if (c > bestCount || (c === bestCount && bestKey !== null && k < bestKey)) {
+          bestKey = k;
+          bestCount = c;
+        }
+      }
+      if (!bestKey) return null;
+      const [y, m] = bestKey.split('-').map(Number);
+      return new Date(y, m, 1);
+    };
+    // 2. Familles : mois strictement croissants (anti-collision).
+    const byFamily = new Map<string, string[]>();
+    for (const code of countsByCode.keys()) {
+      const fam = familyIndex.get(code)?.family;
+      if (!fam) {
+        const m = monthOf(code);
+        if (m) out.set(code, m);
+        continue;
+      }
+      if (!byFamily.has(fam)) byFamily.set(fam, []);
+      byFamily.get(fam)!.push(code);
+    }
+    for (const codes of byFamily.values()) {
+      const withMonth = codes
+        .map((code) => ({
+          code,
+          month: monthOf(code),
+          order: familyIndex.get(code)?.order ?? 99,
+        }))
+        .filter((x): x is { code: string; month: Date; order: number } => x.month !== null)
+        .sort((a, b) => a.month.getTime() - b.month.getTime() || a.order - b.order);
+      let prev: Date | null = null;
+      for (const { code, month } of withMonth) {
+        let assigned = month;
+        if (prev && assigned.getTime() <= prev.getTime()) {
+          // Collision (même mois que la précédente évaluation de la famille)
+          // → pousse au mois suivant (gère le passage décembre → janvier).
+          assigned = new Date(prev.getFullYear(), prev.getMonth() + 1, 1);
+        }
+        out.set(code, assigned);
+        prev = assigned;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * ⭐ 2026-12-18 — Libellés enrichis (nom complet + mois par DATE DE FIN,
+   * anti-collision familiale) + colonnes du tableau PDF, résolus depuis
+   * TOUTES les évaluations programmées de la classe × période (tous statuts —
+   * une PLANNED a déjà sa date, miroir web buildEvalLabels). Utilisé par les
+   * hydratations mobiles pour que le PDF serveur porte exactement le même
+   * libellé que l'interface web.
+   */
+  private async buildEvalLabelsForScope(
+    resolvedTenantId: string | undefined,
+    academicYearId: string,
+    classId: string | null | undefined,
+    periodId: string | null | undefined,
+    isEn: boolean,
+  ): Promise<{ byCode: Map<string, string>; columnLabels: Record<string, string> }> {
+    const empty = { byCode: new Map<string, string>(), columnLabels: {} as Record<string, string> };
+    if (!resolvedTenantId || !classId || !periodId) return empty;
+    const evals: any[] = await this.prisma.evaluation
+      .findMany({
+        where: {
+          tenantId: resolvedTenantId,
+          academicYearId,
+          classId,
+          periodId,
+        },
+        select: {
+          evaluationDate: true,
+          startDate: true,
+          endDate: true,
+          evaluationType: { select: { code: true, name: true } },
+        },
+        orderBy: { evaluationDate: 'asc' },
+      })
+      .catch(() => [] as any[]);
+    if (!evals || evals.length === 0) return empty;
+
+    const months = this.resolveEvalMonthsByCode(evals);
+    const namesByCode = new Map<string, string>();
+    for (const ev of evals) {
+      const code = String(ev?.evaluationType?.code ?? '').toUpperCase().trim();
+      if (code && !namesByCode.has(code)) {
+        namesByCode.set(code, String(ev?.evaluationType?.name ?? '').trim() || code);
+      }
+    }
+    const byCode = new Map<string, string>();
+    for (const [code, name] of namesByCode) {
+      const month = months.get(code);
+      byCode.set(code, month ? `${name} – ${this.evalMonthLabel(month, isEn)}` : name);
+    }
+    // Colonnes du tableau PDF (EM/INT/DS/EN — le gabarit lit celles qu'il
+    // connaît et ignore le reste ; le web envoie la même structure).
+    const pick = (...codes: string[]): string | undefined => {
+      for (const c of codes) {
+        const v = byCode.get(c);
+        if (v) return v;
+      }
+      return undefined;
+    };
+    const columnLabels: Record<string, string> = {
+      em1: pick('EM1'),
+      em2: pick('EM2'),
+      ec: pick('EC'),
+      ep: pick('EP'),
+      int1: pick('INT1', 'IE1'),
+      int2: pick('INT2', 'IE2'),
+      ds1: pick('DS1'),
+      ds2: pick('DS2'),
+      fca: pick('FCA', 'FIRST_CA'),
+      sca: pick('SCA', 'SECOND_CA'),
+      exam: pick('EXAM', 'EXAMINATION'),
+    };
+    return { byCode, columnLabels };
+  }
+
 
   @Get('class/:classId')
   @Permissions('exams.read')
@@ -1490,6 +1684,10 @@ export class BulletinsController {
         .findFirst({
           where: { tenantId: resolvedTenantId, academicYearId, studentId: body.studentId },
           select: {
+            // ⭐ 2026-12-18 — classId : nécessaire pour recalculer le libellé
+            //    enrichi (mois par DATE DE FIN) depuis les évaluations
+            //    programmées de la classe × période.
+            classId: true,
             class: { select: { name: true } },
             schoolLevel: { select: { code: true } },
           },
@@ -1608,6 +1806,34 @@ export class BulletinsController {
     }
     if (!(body.evaluationTypeCode) && (card as any).evaluationTypeCode) {
       body.evaluationTypeCode = (card as any).evaluationTypeCode;
+    }
+    // ⭐ 2026-12-18 — AUTO-CORRECTION DU MOIS (exigence promoteur) : les
+    //    fiches générées AVANT la règle « mois par DATE DE FIN » peuvent
+    //    porter un mois erroné (une évaluation 30 oct → 2 nov avait été
+    //    considérée « mois d'octobre » parce qu'octobre figurait dans la
+    //    date de DÉBUT). On RECALCULE le libellé enrichi depuis les
+    //    évaluations programmées de la classe × période (tous statuts) :
+    //    le mois vient de la date de FIN, et la 2e évaluation du trimestre
+    //    est poussée au mois suivant si elle « collisionne » avec la 1re.
+    //    Les colonnes du tableau PDF (EM1/EM2/EC/EP, INT/DS, FCA/SCA/EXAM)
+    //    sont également fournies quand le client ne les envoie pas (mobile).
+    try {
+      const scopeLabels = await this.buildEvalLabelsForScope(
+        resolvedTenantId,
+        academicYearId,
+        enrollment?.classId ?? null,
+        body.periodId,
+        String(body.scopeLang ?? '').toUpperCase() === 'EN',
+      );
+      const codeKey = String(body.evaluationTypeCode ?? '').toUpperCase().trim();
+      if (codeKey && scopeLabels.byCode.has(codeKey)) {
+        body.evaluationTypeName = scopeLabels.byCode.get(codeKey)!;
+      }
+      if (!body.evalColumnLabels || typeof body.evalColumnLabels !== 'object') {
+        body.evalColumnLabels = scopeLabels.columnLabels;
+      }
+    } catch {
+      // Silent fail — on garde le libellé persisté de la fiche.
     }
     body.studentName =
       body.studentName ||
@@ -1987,6 +2213,28 @@ export class BulletinsController {
       evalTypeId = t?.id ?? null;
       evalTypeName = t?.name ?? null;
       evalTypeCode = t?.code ?? null;
+    }
+
+    // ⭐ 2026-12-18 — MOIS PAR DATE DE FIN + ANTI-COLLISION (exigence
+    //    promoteur) : le libellé du type devient « Évaluation mensuelle 2 –
+    //    mois de novembre 2026 » même quand l'évaluation DÉMARRE le 30
+    //    octobre (le mois vient de la date de FIN), et la 2e évaluation du
+    //    trimestre ne peut pas porter le mois de la 1re (EM1 = octobre ⇒
+    //    EM2 = novembre). Résolu depuis TOUTES les évaluations programmées
+    //    de la classe × période (tous statuts — miroir web buildEvalLabels)
+    //    pour que le PDF mobile porte le même libellé que le web.
+    const scopeLabels = await this.buildEvalLabelsForScope(
+      resolvedTenantId, academicYearId, classId, body.periodId, isEn,
+    );
+    if (evalTypeCode) {
+      const enriched = scopeLabels.byCode.get(evalTypeCode.toUpperCase());
+      if (enriched) evalTypeName = enriched;
+    }
+    // ⭐ Colonnes enrichies du tableau PDF (EM1/EM2/EC/EP, INT/DS, FCA/SCA/
+    //    EXAM) — le web les envoie dans son payload, le mobile les reçoit
+    //    désormais aussi via l'hydratation serveur.
+    if (!body.evalColumnLabels || typeof body.evalColumnLabels !== 'object') {
+      body.evalColumnLabels = scopeLabels.columnLabels;
     }
 
     const levelIsMat = levelCode.includes('MAT');

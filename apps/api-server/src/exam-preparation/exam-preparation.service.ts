@@ -246,7 +246,7 @@ export class ExamPreparationService {
     // OU assignées directement à l'enseignant.
     const evalRows: any = await this.prisma.$queryRawUnsafe(
       `SELECT e."id", e."classId", e."subjectId", e."periodId", e."evaluationTypeId",
-              e."title", e."evaluationDate", e."maxScore", e."coefficient", e."teacherId", e."status",
+              e."title", e."evaluationDate", e."startDate", e."endDate", e."maxScore", e."coefficient", e."teacherId", e."status",
               c."name" AS "className", sl."code" AS "levelCode",
               s."name" AS "subjectName", s."code" AS "subjectCode",
               et."name" AS "evaluationTypeName", et."code" AS "evaluationTypeCode",
@@ -334,6 +334,11 @@ export class ExamPreparationService {
       if (!sessionMap.has(key)) {
         const periodStart = ev.periodStartDate ? new Date(ev.periodStartDate) : null;
         const examDate = ev.evaluationDate ? new Date(ev.evaluationDate) : null;
+        // ⭐ 2026-12-18 — MOIS PAR LA DATE DE FIN (exigence promoteur) : une
+        //    évaluation prévue pour le mois de novembre peut DÉMARRER à la
+        //    fin du mois d'octobre (ex : 30 oct → 2 nov) — c'est sa DATE DE
+        //    FIN qui dit pour quel mois elle est faite.
+        const evalEnd = ev.endDate ? new Date(ev.endDate) : null;
         // Trimestre : nom de la période si TRIMESTER/SEMESTER, sinon déduit de la date
         let trimesterLabel = '';
         if (ev.periodName && (ev.periodType === 'TRIMESTER' || ev.periodType === 'SEMESTER' || ev.periodType === 'SEQUENCE')) {
@@ -343,7 +348,7 @@ export class ExamPreparationService {
           const q = Math.floor((d.getMonth()) / 3) + 1;
           trimesterLabel = `Trimestre ${q}`;
         }
-        const monthRef = examDate || periodStart || new Date();
+        const monthRef = evalEnd || examDate || periodStart || new Date();
         sessionMap.set(key, {
           sessionKey: key,
           classId: ev.classId,

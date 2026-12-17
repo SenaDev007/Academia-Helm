@@ -7,6 +7,7 @@ import '../../core/export/export_service.dart';
 import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import '../../shared/widgets/zoomable_table.dart';
+import '../../shared/utils/eval_labels.dart';
 import 'parent_repository.dart';
 import 'parent_state.dart';
 
@@ -63,8 +64,15 @@ String _monthLabelOf(DateTime d) {
 }
 
 /// « Évaluation mensuelle 1 – mois d'octobre 2026 » — miroir
-/// enrichedEvalLabel(code, name, [{evaluationDate}]).
-String _enrichedEvalLabel(String? code, String? name, String? evaluationDate) {
+/// enrichedEvalLabel(code, name, [{evaluationDate, endDate}]).
+/// ⭐ 2026-12-18 — le mois vient de la DATE DE FIN (endDate) quand elle est
+/// connue : une évaluation du mois de novembre peut démarrer le 30 octobre.
+String _enrichedEvalLabel(
+  String? code,
+  String? name,
+  String? evaluationDate, [
+  String? endDate,
+]) {
   String fullName;
   if (name != null && name.trim().isNotEmpty) {
     fullName = name.trim();
@@ -73,7 +81,10 @@ String _enrichedEvalLabel(String? code, String? name, String? evaluationDate) {
   } else {
     fullName = (name != null && name.isNotEmpty) ? name : (code ?? 'Évaluation');
   }
-  final DateTime? d = DateTime.tryParse(evaluationDate ?? '');
+  final DateTime? d = evalEffectiveDateOf(
+    endDate: endDate,
+    evaluationDate: evaluationDate,
+  );
   if (d != null) {
     return '$fullName – ${_monthLabelOf(d)}';
   }
@@ -513,6 +524,22 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
     final String quarterName = (quarter['quarterName'] ?? 'Trimestre').toString();
     final List<Map<String, dynamic>> evaluations = _evalsOf(quarter);
     final bool open = _openQuarters.contains(qid);
+    // ⭐ 2026-12-18 — Libellés enrichis PAR TRIMESTRE avec mois par DATE DE
+    //    FIN + anti-collision familiale (miroir web buildEvalLabels) : le
+    //    mois de chaque type est résolu avec ceux des AUTRES types du
+    //    trimestre — EM1 = octobre ⇒ EM2 = novembre, même si EM2 démarre le
+    //    30 octobre.
+    final Map<String, String> quarterLabels = buildEvalLabelsForScope(
+      <EvalMonthInput>[
+        for (final Map<String, dynamic> e in evaluations)
+          EvalMonthInput(
+            code: (e['evaluationTypeCode'] ?? '').toString(),
+            name: (e['evaluationTypeName'] ?? '').toString(),
+            endDate: (e['evaluationEndDate'] ?? '').toString(),
+            evaluationDate: (e['evaluationDate'] ?? '').toString(),
+          ),
+      ],
+    );
 
     return HelmCard(
       padding: EdgeInsets.zero,
@@ -568,7 +595,7 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
           if (open) ...<Widget>[
             const Divider(height: 1),
             for (int j = 0; j < evaluations.length; j++)
-              _evaluationSection(evaluations[j], maternelle),
+              _evaluationSection(evaluations[j], maternelle, quarterLabels),
           ],
         ],
       ),
@@ -577,8 +604,13 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
 
   // ─── Évaluation : en-tête enrichi + tableau matières (miroir web) ─────────
 
-  Widget _evaluationSection(Map<String, dynamic> e, bool maternelle) {
+  Widget _evaluationSection(
+    Map<String, dynamic> e,
+    bool maternelle,
+    Map<String, String> quarterLabels,
+  ) {
     final List<Map<String, dynamic>> subjects = _subjectsOf(e);
+    final String code = (e['evaluationTypeCode'] ?? '').toString();
 
     return Padding(
       padding: const EdgeInsets.all(12),
@@ -604,11 +636,16 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Text(
-                      _enrichedEvalLabel(
-                        (e['evaluationTypeCode'] ?? '').toString(),
-                        (e['evaluationTypeName'] ?? '').toString(),
-                        (e['evaluationDate'] ?? '').toString(),
-                      ),
+                      // ⭐ 2026-12-18 — libellé collision-aware du trimestre
+                      //    (mois par DATE DE FIN, EM1 = octobre ⇒ EM2 =
+                      //    novembre), repli mono-évaluation.
+                      (code.isNotEmpty ? quarterLabels[code.toUpperCase()] : null) ??
+                          _enrichedEvalLabel(
+                            code,
+                            (e['evaluationTypeName'] ?? '').toString(),
+                            (e['evaluationDate'] ?? '').toString(),
+                            (e['evaluationEndDate'] ?? '').toString(),
+                          ),
                       style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w800,

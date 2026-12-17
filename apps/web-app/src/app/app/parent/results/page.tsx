@@ -31,7 +31,7 @@ import { RegistreTable } from "@/components/exams/RegistreTable";
 import type { GroupedEvaluation } from "@/components/exams/GradingSheet";
 // ⭐ 2026-11-24 — Libellé enrichi du type d'évaluation (nom complet + mois
 //    de la date programmée : « Évaluation mensuelle 1 – mois d'octobre 2026 »).
-import { enrichedEvalLabel } from "@/lib/evaluation-labels";
+import { buildEvalLabels, enrichedEvalLabel } from "@/lib/evaluation-labels";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -61,6 +61,11 @@ interface EvaluationGroup {
   evaluationTypeCode: string;
   evaluationTypeName: string;
   evaluationDate: string;
+  // ⭐ 2026-12-18 — bornes de session de l'évaluation (API /parent/grades) :
+  // le MOIS du libellé enrichi se dérive de la DATE DE FIN (une évaluation
+  // du mois de novembre peut démarrer le 30 octobre).
+  evaluationStartDate?: string | null;
+  evaluationEndDate?: string | null;
   subjects: SubjectGrade[];
 }
 
@@ -396,6 +401,18 @@ function NotesTab({ studentId, academicYearId, child }: { studentId: string; aca
       )}
       {visibleGrades.map((quarter) => {
         const isExpanded = expandedQuarters.has(quarter.quarterId);
+        // ⭐ 2026-12-18 — Libellés enrichis PAR TRIMESTRE avec mois par DATE
+        //    DE FIN + anti-collision familiale (EM1 = octobre ⇒ EM2 =
+        //    novembre) : la map est calculée pour toutes les évaluations du
+        //    trimestre ensemble, puis chaque type y puise son libellé.
+        const quarterEvalLabels = buildEvalLabels(
+          (quarter.evaluations || []).map((ev: any) => ({
+            evaluationType: { code: ev.evaluationTypeCode, name: ev.evaluationTypeName },
+            evaluationDate: ev.evaluationDate,
+            endDate: ev.evaluationEndDate ?? null,
+          })),
+          'FR',
+        );
         return (
           <div key={quarter.quarterId} className="bg-white rounded-xl border border-slate-200 overflow-hidden">
             {/* Quarter header */}
@@ -446,7 +463,11 @@ function NotesTab({ studentId, academicYearId, child }: { studentId: string; aca
                         </span>
                         <div>
                           <div className="text-sm font-semibold text-slate-900">
-                            {enrichedEvalLabel(ev.evaluationTypeCode, ev.evaluationTypeName, [{ evaluationDate: ev.evaluationDate }])}
+                            {/* ⭐ 2026-12-18 — libellé collision-aware du
+                                trimestre (mois par date de FIN), repli
+                                mono-type. */}
+                            {quarterEvalLabels[ev.evaluationTypeCode] ||
+                              enrichedEvalLabel(ev.evaluationTypeCode, ev.evaluationTypeName, [{ evaluationDate: ev.evaluationDate, endDate: ev.evaluationEndDate }])}
                           </div>
                           {ev.evaluationDate && (
                             <div className="text-xs text-slate-500 flex items-center gap-1">

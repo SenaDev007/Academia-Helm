@@ -1782,23 +1782,33 @@ function BulletinsContent() {
   const selectedPeriodName = periods.find(p => p.id === selectedPeriodId)?.name || '';
   const selectedEvalTypeName = evaluationTypes.find(t => t.id === selectedEvalTypeId)?.name || '';
   const selectedEvalTypeCode = evaluationTypes.find(t => t.id === selectedEvalTypeId)?.code || '';
-  // ⭐ 2026-11-24 — Libellé ENRICHI du type sélectionné : nom complet + mois
-  //    dérivé de la date programmée (« Évaluation mensuelle 1 – mois
-  //    d'octobre 2026 » / « First CA – October 2026 »). Utilisé partout :
-  //    badge de sélection, aperçu BulletinTwoPage, payload PDF.
-  const selectedEvalTypeEnriched = useMemo(() => enrichedEvalLabel(
-    selectedEvalTypeCode || null,
-    selectedEvalTypeName || null,
-    evalsWithDates.filter((ev: any) =>
-      ev.period?.id === selectedPeriodId && ev.evaluationType?.id === selectedEvalTypeId),
-    scopeLang === 'EN' ? 'EN' : 'FR',
-  ), [selectedEvalTypeCode, selectedEvalTypeName, evalsWithDates, selectedPeriodId, selectedEvalTypeId, scopeLang]);
   // ⭐ 2026-11-24 — Libellés enrichis par code pour la période sélectionnée
   //    (colonnes EM1/EM2/EC du tableau détaillé + payload PDF).
+  //    ⭐ 2026-12-18 — MOIS PAR DATE DE FIN + ANTI-COLLISION : les mois sont
+  //    résolus ENSEMBLE pour tous les types du scope (buildEvalLabels) — une
+  //    évaluation 30 oct → 2 nov porte le mois de NOVEMBRE (date de fin), et
+  //    si EM1 est déjà le mois d'octobre, EM2 ne peut qu'être novembre.
   const selectedPeriodEvalLabels = useMemo(() => buildEvalLabels(
     evalsWithDates.filter((ev: any) => ev.period?.id === selectedPeriodId),
     scopeLang === 'EN' ? 'EN' : 'FR',
   ), [evalsWithDates, selectedPeriodId, scopeLang]);
+  // ⭐ 2026-11-24 — Libellé ENRICHI du type sélectionné : nom complet + mois
+  //    dérivé de la date programmée (« Évaluation mensuelle 1 – mois
+  //    d'octobre 2026 » / « First CA – October 2026 »). Utilisé partout :
+  //    badge de sélection, aperçu BulletinTwoPage, payload PDF.
+  //    ⭐ 2026-12-18 — lu depuis la map collision-aware de la période (le
+  //    mois du type tient compte des autres types : EM1 = octobre ⇒
+  //    EM2 = novembre), repli mono-type.
+  const selectedEvalTypeEnriched = useMemo(() =>
+    (selectedEvalTypeCode && selectedPeriodEvalLabels[selectedEvalTypeCode]) ||
+    enrichedEvalLabel(
+      selectedEvalTypeCode || null,
+      selectedEvalTypeName || null,
+      evalsWithDates.filter((ev: any) =>
+        ev.period?.id === selectedPeriodId && ev.evaluationType?.id === selectedEvalTypeId),
+      scopeLang === 'EN' ? 'EN' : 'FR',
+    ),
+  [selectedEvalTypeCode, selectedEvalTypeName, evalsWithDates, selectedPeriodId, selectedEvalTypeId, scopeLang, selectedPeriodEvalLabels]);
 
   // ⭐ Calcul de la date de fin du trimestre (TERM ENDING — Report Book EN)
   //    Format long anglais : "Friday, December 12, 2025"
@@ -2028,14 +2038,18 @@ function BulletinsContent() {
                 className="w-full text-sm font-semibold border border-gray-200 bg-gray-50 rounded-lg py-2 px-3 focus:ring-2 focus:ring-blue-500">
                 <option value="">{isEN ? '— Select —' : '— Sélectionner —'}</option>
                 {/* ⭐ 2026-11-24 — Libellé COMPLET enrichi (nom + mois de la
-                    date programmée) — fin du code brut [EM1]. */}
+                    date programmée) — fin du code brut [EM1].
+                    ⭐ 2026-12-18 — mois collision-aware de la période (map
+                    buildEvalLabels : date de FIN prioritaire, EM1 = octobre ⇒
+                    EM2 = novembre), repli mono-type. */}
                 {evaluationTypes.map(t => {
-                  const enriched = enrichedEvalLabel(
-                    t.code, t.name,
-                    evalsWithDates.filter((ev: any) =>
-                      ev.period?.id === selectedPeriodId && ev.evaluationType?.id === t.id),
-                    scopeLang === 'EN' ? 'EN' : 'FR',
-                  );
+                  const enriched = (t.code && selectedPeriodEvalLabels[t.code]) ||
+                    enrichedEvalLabel(
+                      t.code, t.name,
+                      evalsWithDates.filter((ev: any) =>
+                        ev.period?.id === selectedPeriodId && ev.evaluationType?.id === t.id),
+                      scopeLang === 'EN' ? 'EN' : 'FR',
+                    );
                   return <option key={t.id} value={t.id}>{enriched}</option>;
                 })}
               </select>

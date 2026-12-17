@@ -9,6 +9,7 @@ import '../../../core/auth/year_helpers.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
+import '../../../shared/utils/eval_labels.dart';
 import 'exams_repository.dart';
 import 'exams_scope.dart';
 import 'exams_shared.dart';
@@ -374,8 +375,40 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
         return da.compareTo(db);
       });
     // Libellé enrichi : nom du type + mois dérivé (miroir enrichedEvalLabel).
+    // ⭐ 2026-12-18 — MOIS PAR DATE DE FIN + ANTI-COLLISION (règle
+    //    promoteur, miroir web buildEvalLabels) : une évaluation du mois de
+    //    novembre peut DÉMARRER le 30 octobre — son mois vient de sa DATE
+    //    DE FIN ; et deux évaluations mensuelles d'une même famille (EM /
+    //    INT / DS / EN) d'un même scope classe × période ne partagent
+    //    jamais un mois (EM1 = octobre ⇒ EM2 = novembre).
+    final Map<String, List<EvalMonthInput>> scopeInputs = <String, List<EvalMonthInput>>{};
+    for (final _EvalGroup g in out) {
+      final String scopeKey = '${g.classId}|${g.periodId}';
+      final List<EvalMonthInput> inputs =
+          scopeInputs.putIfAbsent(scopeKey, () => <EvalMonthInput>[]);
+      for (final ExamEvaluation ev in g.evaluations) {
+        inputs.add(EvalMonthInput(
+          code: ev.evaluationTypeCode,
+          name: ev.evaluationTypeName,
+          endDate: ev.endDate,
+          evaluationDate: ev.evaluationDate,
+          startDate: ev.startDate,
+        ));
+      }
+    }
+    final Map<String, Map<String, String>> labelsByScope = <String, Map<String, String>>{
+      for (final MapEntry<String, List<EvalMonthInput>> e in scopeInputs.entries)
+        e.key: buildEvalLabelsForScope(e.value, isEn: _isEN),
+    };
     return out.map((_EvalGroup g) {
+      final String code = (g.evaluationTypeCode ?? '').toUpperCase().trim();
+      final Map<String, String> scopeLabels =
+          labelsByScope['${g.classId}|${g.periodId}'] ?? const <String, String>{};
+      final String? resolved = code.isEmpty ? null : scopeLabels[code];
+      final String fullName = evalTypeFullName(g.evaluationTypeCode, g.evaluationTypeName);
+      // Repli mono-groupe : mois de la date de FIN de la session.
       final String month = _monthLabelOfGroup(g);
+      final String label = resolved ?? (fullName + (month.isEmpty ? '' : ' – $month'));
       return _EvalGroup(
         key: g.key,
         classId: g.classId,
@@ -383,8 +416,7 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
         evaluationTypeId: g.evaluationTypeId,
         evaluationTypeName: g.evaluationTypeName,
         evaluationTypeCode: g.evaluationTypeCode,
-        evaluationTypeLabel: evalTypeFullName(g.evaluationTypeCode, g.evaluationTypeName) +
-            (month.isEmpty ? '' : ' – $month'),
+        evaluationTypeLabel: label,
         periodId: g.periodId,
         periodName: g.periodName,
         startDate: g.startDate,
@@ -397,20 +429,19 @@ class _ExamsEvaluationsTabState extends ConsumerState<ExamsEvaluationsTab> {
     }).toList();
   }
 
+  /// Mois de la session (repli mono-groupe) : DATE DE FIN prioritaire —
+  /// une évaluation du mois de novembre peut démarrer le 30 octobre.
   String _monthLabelOfGroup(_EvalGroup g) {
-    final DateTime? d = DateTime.tryParse(g.startDate ?? '');
+    final DateTime? d = evalEffectiveDateOf(
+          endDate: g.endDate,
+          evaluationDate: g.startDate,
+          startDate: g.startDate,
+        ) ??
+        DateTime.tryParse(g.startDate ?? '');
     if (d == null) return '';
-    const List<String> monthsFR = <String>[
-      'janvier', 'février', 'mars', 'avril', 'mai', 'juin',
-      'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre',
-    ];
-    const List<String> monthsEN = <String>[
-      'January', 'February', 'March', 'April', 'May', 'June',
-      'July', 'August', 'September', 'October', 'November', 'December',
-    ];
     return _isEN
-        ? '${monthsEN[d.month - 1]} ${d.year}'
-        : 'mois d\u2019${monthsFR[d.month - 1]} ${d.year}';
+        ? '${kEvalMonthsEn[d.month - 1]} ${d.year}'
+        : 'mois d\u2019${kEvalMonthsFr[d.month - 1]} ${d.year}';
   }
 
   /// Types programmés d'une classe pour le trimestre (chips des cartes classe).

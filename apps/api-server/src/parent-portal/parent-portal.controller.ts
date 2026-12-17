@@ -1367,6 +1367,8 @@ export class ParentPortalController {
          g."evaluationId",
          e.title AS evaluation_title,
          e."evaluationDate",
+         e."startDate" AS "evaluationStartDate",
+         e."endDate" AS "evaluationEndDate",
          e.status AS evaluation_status,
          et.id AS "evaluationTypeId",
          et.code AS "evaluationTypeCode",
@@ -1432,12 +1434,37 @@ export class ParentPortalController {
           evaluationTypeCode: evalTypeCode,
           evaluationTypeName: evalTypeName,
           evaluationDate: g.evaluationDate,
+          // ⭐ 2026-12-18 — bornes de SESSION de l'évaluation : le MOIS du
+          //    libellé enrichi (« Évaluation mensuelle 2 – mois de novembre
+          //    2026 ») se dérive désormais de la DATE DE FIN (une évaluation
+          //    du mois de novembre peut démarrer le 30 octobre). On suit la
+          //    session complète : fin la plus tardive / début le plus tôt
+          //    parmi les matières du groupe.
+          evaluationStartDate: g.evaluationStartDate ?? null,
+          evaluationEndDate: g.evaluationEndDate ?? null,
           language: evalLanguage,
           subjects: [],
         });
       }
 
       const evalGroup = quarter.evaluations.get(groupKey);
+      // ⭐ 2026-12-18 — étendre les bornes de session au fil des matières.
+      const extendBound = (
+        field: 'evaluationStartDate' | 'evaluationEndDate',
+        value: Date | null,
+        keepMax: boolean,
+      ) => {
+        const current = evalGroup[field];
+        if (value) {
+          const v = new Date(value as any).getTime();
+          const c = current ? new Date(current as any).getTime() : null;
+          if (c == null || (keepMax ? v > c : v < c)) {
+            evalGroup[field] = value;
+          }
+        }
+      };
+      extendBound('evaluationStartDate', g.evaluationStartDate ?? null, false);
+      extendBound('evaluationEndDate', g.evaluationEndDate ?? null, true);
 
       // Calculer l'appréciation selon le niveau scolaire
       let appreciation = '—';

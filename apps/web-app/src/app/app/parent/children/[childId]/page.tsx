@@ -21,7 +21,7 @@ import { useModuleContext } from "@/hooks/useModuleContext";
 import { useSchoolIdentity } from "@/hooks/useSchoolIdentity";
 // ⭐ 2026-11-24 — Libellé enrichi du type d'évaluation (nom complet + mois
 //    de la date programmée : « Évaluation mensuelle 1 – mois d'octobre 2026 »).
-import { enrichedEvalLabel } from "@/lib/evaluation-labels";
+import { buildEvalLabels, enrichedEvalLabel } from "@/lib/evaluation-labels";
 import {
   ArrowLeft, Loader2, CalendarCheck, Wallet, FileText, BookOpen,
   CheckCircle2, XCircle, Clock, Download, CreditCard, GraduationCap,
@@ -878,6 +878,18 @@ function NotesSubTab({ grades, loading, child }: { grades: any[]; loading: boole
     <div className="space-y-3">
       {grades.map((quarter) => {
         const isExpanded = expandedQuarters.has(quarter.quarterId);
+        // ⭐ 2026-12-18 — Libellés enrichis PAR TRIMESTRE avec mois par DATE
+        //    DE FIN + anti-collision familiale (EM1 = octobre ⇒ EM2 =
+        //    novembre) : la map est calculée pour toutes les évaluations du
+        //    trimestre ensemble, puis chaque type y puise son libellé.
+        const quarterEvalLabels = buildEvalLabels(
+          (quarter.evaluations || []).map((ev: any) => ({
+            evaluationType: { code: ev.evaluationTypeCode, name: ev.evaluationTypeName },
+            evaluationDate: ev.evaluationDate,
+            endDate: ev.evaluationEndDate ?? null,
+          })),
+          'FR',
+        );
         return (
           <div key={quarter.quarterId} className="bg-white rounded-xl border border-slate-200 overflow-hidden">
             <button
@@ -905,7 +917,11 @@ function NotesSubTab({ grades, loading, child }: { grades: any[]; loading: boole
                       </span>
                       <div>
                         <div className="text-sm font-semibold text-slate-900">
-                          {enrichedEvalLabel(ev.evaluationTypeCode, ev.evaluationTypeName, [{ evaluationDate: ev.evaluationDate }])}
+                          {/* ⭐ 2026-12-18 — libellé collision-aware du
+                              trimestre (mois par date de FIN), repli
+                              mono-type. */}
+                          {quarterEvalLabels[ev.evaluationTypeCode] ||
+                            enrichedEvalLabel(ev.evaluationTypeCode, ev.evaluationTypeName, [{ evaluationDate: ev.evaluationDate, endDate: ev.evaluationEndDate }])}
                         </div>
                         {ev.evaluationDate && (
                           <div className="text-xs text-slate-500 flex items-center gap-1">

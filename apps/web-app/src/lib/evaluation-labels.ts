@@ -12,8 +12,28 @@
  *   - Secondaire FR : INT1/INT2 (IE1/IE2) + DS1/DS2
  *   - Piste EN : FIRST_CA (FCA) / SECOND_CA (SCA) / EXAM (EXAMINATION)
  *
- * Le MOIS est dérivé de `evaluationDate` des évaluations programmées du type
- * (mode = mois le plus fréquent, repli : 1re date chronologique).
+ * ⭐⭐ EXIGENCE PROMOTEUR (2026-12-18) — MOIS PAR LA DATE DE FIN :
+ *   une évaluation prévue pour le mois de novembre peut DÉMARRER à la fin
+ *   du mois d'octobre (ex : 30 octobre → 2 novembre). Le mois attribué à
+ *   l'évaluation est donc le mois de sa DATE DE FIN (endDate), pas celui de
+ *   la date de début (evaluationDate = date de démarrage dans le formulaire).
+ *
+ * ⭐⭐ INTELLIGENCE ANTI-COLLISION (2026-12-18) : au sein d'un scope
+ *   (classe × période), deux évaluations MENSUELLES de la même famille ne
+ *   peuvent pas porter le même mois — si la 1re évaluation du trimestre est
+ *   celle d'octobre, la 2e ne peut qu'être celle de novembre (elle est
+ *   « poussée » au mois suivant). Familles :
+ *     • EM  : EM1, EM2, EM3, EM4, EC, EP (maternelle/primaire — séquence
+ *             mensuelle du trimestre)
+ *     • INT : INT1, INT2, IE1, IE2 (secondaire)
+ *     • DS  : DS1, DS2 (secondaire)
+ *     • EN  : FIRST_CA/FCA, SECOND_CA/SCA, EXAM/EXAMINATION (piste EN)
+ *   Deux familles différentes peuvent partager un mois (ex : INT1 et DS1
+ *   tous deux en octobre).
+ *
+ * Le MOIS est dérivé de la date EFFECTIVE des évaluations programmées du
+ * type (endDate sinon evaluationDate/startDate — mode = mois le plus
+ * fréquent, repli : 1re date chronologique).
  *
  * Formats :
  *   FR : « Évaluation mensuelle 1 – mois d'octobre 2026 »
@@ -71,6 +91,20 @@ const MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'];
 
 /**
+ * ⭐ 2026-12-18 — Date EFFECTIVE d'une évaluation pour l'attribution du mois :
+ * la DATE DE FIN d'abord (une évaluation du mois de novembre peut démarrer
+ * le 30 octobre — c'est sa fin qui dit pour quel mois elle est faite), sinon
+ * evaluationDate (date de démarrage enregistrée par le formulaire), sinon
+ * startDate, sinon date.
+ */
+export function evalEffectiveDate(ev: any): Date | null {
+  const raw = ev?.endDate || ev?.evaluationDate || ev?.startDate || ev?.date;
+  if (!raw) return null;
+  const d = new Date(raw);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+/**
  * « mois d'octobre 2026 » / « mois de novembre 2026 » (FR — contraction
  * devant voyelle) ou « October 2026 » (EN).
  */
@@ -87,14 +121,13 @@ export function monthLabel(date: Date | string, lang: 'FR' | 'EN' = 'FR'): strin
 
 /**
  * Libellé du mois dérivé d'une liste d'évaluations : le mois le plus
- * fréquent parmi les evaluationDate (repli : 1re date chronologique).
+ * fréquent parmi les dates EFFECTIVES (date de fin en priorité — repli :
+ * evaluationDate/startDate ; 1re date chronologique en cas d'égalité).
  */
 export function monthLabelForEvals(evals: any[], lang: 'FR' | 'EN' = 'FR'): string | null {
   const dates = (evals || [])
-    .map((ev) => ev?.evaluationDate || ev?.startDate || ev?.date)
-    .filter(Boolean)
-    .map((x: any) => new Date(x))
-    .filter((d) => !isNaN(d.getTime()))
+    .map((ev) => evalEffectiveDate(ev))
+    .filter((d): d is Date => d !== null)
     .sort((a, b) => a.getTime() - b.getTime());
   if (dates.length === 0) return null;
   // Clé année-mois → occurrences
@@ -113,10 +146,125 @@ export function monthLabelForEvals(evals: any[], lang: 'FR' | 'EN' = 'FR'): stri
   return monthLabel(ref, lang);
 }
 
+// ─── Familles d'évaluations mensuelles (anti-collision de mois) ─────────────
+
+/**
+ * ⭐ 2026-12-18 — Familles : au sein d'une famille (et d'un scope
+ * classe × période), chaque évaluation occupe SON mois — jamais deux fois le
+ * même. EM = séquence mensuelle maternelle/primaire (EM1..EM4, EC, EP) ;
+ * INT = interrogations écrites secondaires ; DS = devoirs surveillés ;
+ * EN = piste anglophone. Les codes hors famille ne sont pas décalés.
+ */
+const EVAL_FAMILIES: Array<{ family: string; codes: string[] }> = [
+  { family: 'EM', codes: ['EM1', 'EM2', 'EM3', 'EM4', 'EC', 'EP'] },
+  { family: 'INT', codes: ['INT1', 'INT2', 'IE1', 'IE2'] },
+  { family: 'DS', codes: ['DS1', 'DS2'] },
+  { family: 'EN', codes: ['FIRST_CA', 'FCA', 'SECOND_CA', 'SCA', 'EXAM', 'EXAMINATION'] },
+];
+
+/** Index code → { family, position dans la famille } */
+const FAMILY_INDEX: Record<string, { family: string; order: number }> = (() => {
+  const idx: Record<string, { family: string; order: number }> = {};
+  for (const { family, codes } of EVAL_FAMILIES) {
+    codes.forEach((code, i) => { idx[code] = { family, order: i }; });
+  }
+  return idx;
+})();
+
+/** Mois suivant (gère le passage décembre → janvier de l'année suivante). */
+function nextMonth(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth() + 1, 1);
+}
+
+/**
+ * ⭐ 2026-12-18 — Résolution des mois PAR CODE pour un scope (classe ×
+ * période) avec anti-collision familiale :
+ *   1. chaque code reçoit le mois le plus fréquent de ses dates effectives
+ *      (date de FIN prioritaire) ;
+ *   2. dans chaque famille, les codes triés chronologiquement se voient
+ *      attribuer des mois STRICTEMENT croissants — si EM1 est le mois
+ *      d'octobre, EM2 (même terminant en octobre) est poussée en novembre,
+ *      puis EC en décembre, etc.
+ * Retour : Map code (MAJUSCULE) → Date (1er jour du mois attribué).
+ */
+export function resolveEvalMonthsByCode(evals: any[]): Map<string, Date> {
+  const out = new Map<string, Date>();
+  // 1. Mois « brut » par code : mois le plus fréquent des dates effectives.
+  const rawByCode = new Map<string, { counts: Map<string, number> }>();
+  for (const ev of evals || []) {
+    const code = ev?.evaluationType?.code;
+    if (!code) continue;
+    const d = evalEffectiveDate(ev);
+    if (!d) continue;
+    const key = code.toUpperCase();
+    if (!rawByCode.has(key)) rawByCode.set(key, { counts: new Map() });
+    const rec = rawByCode.get(key)!;
+    const mk = `${d.getFullYear()}-${String(d.getMonth()).padStart(2, '0')}`;
+    rec.counts.set(mk, (rec.counts.get(mk) || 0) + 1);
+  }
+  const monthOf = (code: string): Date | null => {
+    const rec = rawByCode.get(code);
+    if (!rec) return null;
+    let bestKey: string | null = null;
+    let bestCount = -1;
+    for (const [k, c] of rec.counts) {
+      // Égalité → le mois le plus ANCIEN l'emporte (clé 'YYYY-MM' paddée =
+      // ordre lexicographique = ordre chronologique).
+      if (c > bestCount || (c === bestCount && bestKey !== null && k < bestKey)) {
+        bestKey = k; bestCount = c;
+      }
+    }
+    if (!bestKey) return null;
+    const [y, m] = bestKey.split('-').map(Number);
+    return new Date(y, m, 1);
+  };
+  // 2. Anti-collision par famille : mois strictement croissants.
+  const byFamily = new Map<string, string[]>();
+  for (const code of rawByCode.keys()) {
+    const fam = FAMILY_INDEX[code]?.family;
+    if (!fam) continue;
+    if (!byFamily.has(fam)) byFamily.set(fam, []);
+    byFamily.get(fam)!.push(code);
+  }
+  for (const codes of rawByCode.keys()) {
+    // Codes hors famille : mois brut tel quel.
+    if (!FAMILY_INDEX[codes]) {
+      const m = monthOf(codes);
+      if (m) out.set(codes, m);
+    }
+  }
+  for (const [family, codes] of byFamily) {
+    // Tri : chronologique (mois brut), puis ordre canonique de la famille
+    // (EM1 avant EM2 avant EC…) pour départager les ex æquo.
+    const withMonth = codes
+      .map((code) => ({ code, month: monthOf(code), order: FAMILY_INDEX[code]?.order ?? 99 }))
+      .filter((x): x is { code: string; month: Date; order: number } => x.month !== null);
+    withMonth.sort((a, b) =>
+      a.month.getTime() - b.month.getTime() || a.order - b.order);
+    let prev: Date | null = null;
+    for (const { code, month } of withMonth) {
+      let assigned = month;
+      if (prev && assigned.getTime() <= prev.getTime()) {
+        // Collision avec le mois (ou un mois antérieur) de la précédente
+        // évaluation de la famille → pousse au mois suivant disponible.
+        assigned = nextMonth(prev);
+      }
+      out.set(code, assigned);
+      prev = assigned;
+    }
+  }
+  return out;
+}
+
 /**
  * Libellé ENRICHI complet : « Évaluation mensuelle 1 – mois d'octobre 2026 ».
  * `evalsOfThisType` = évaluations programmées de CE type (période courante).
  * Sans évaluation programmée : nom complet seul.
+ *
+ * ⚠️ Contexte mono-type : le mois est dérivé des dates effectives SANS
+ * anti-collision familiale. Pour un libellé tenant compte des autres types
+ * du scope (EM1 déjà en octobre → EM2 en novembre), utiliser buildEvalLabels
+ * qui résout TOUS les codes du scope ensemble.
  */
 export function enrichedEvalLabel(
   code?: string | null,
@@ -131,7 +279,10 @@ export function enrichedEvalLabel(
 
 /**
  * Map code → libellé enrichi, construite depuis une liste d'évaluations
- * (chacune avec evaluationType.code + evaluationDate).
+ * (chacune avec evaluationType.code + dates) D'UN MÊME SCOPE
+ * (classe × période) : les mois sont résolus ENSEMBLE avec la règle
+ * anti-collision familiale — la 2e évaluation d'un trimestre ne peut pas
+ * porter le mois de la 1re.
  *
  * Ex : buildEvalLabels(evals, 'FR') →
  *   { EM1: 'Évaluation mensuelle 1 – mois d'octobre 2026',
@@ -146,9 +297,12 @@ export function buildEvalLabels(evals: any[], lang: 'FR' | 'EN' = 'FR'): Record<
     if (!byCode.has(code)) byCode.set(code, { name: ev.evaluationType?.name, evals: [] });
     byCode.get(code)!.evals.push(ev);
   }
+  const months = resolveEvalMonthsByCode(evals);
   const labels: Record<string, string> = {};
-  for (const [code, { name, evals: evalsOfCode }] of byCode) {
-    labels[code] = enrichedEvalLabel(code, name, evalsOfCode, lang);
+  for (const [code, { name }] of byCode) {
+    const fullName = evalTypeName(code, name, lang);
+    const month = months.get(code.toUpperCase());
+    labels[code] = month ? `${fullName} – ${monthLabel(month, lang)}` : fullName;
   }
   return labels;
 }

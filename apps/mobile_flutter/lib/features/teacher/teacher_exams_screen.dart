@@ -108,7 +108,10 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
   bool _retakeMode = false;
 
   /// ⭐ 2026-12-14 — sous-onglets (miroir web :127 « Mes évaluations |
-  ///    Bulletins à signer ») : 'evaluations' | 'bulletins'.
+  ///    Bulletins ») : 'evaluations' | 'bulletins'.
+  /// ⭐ 2026-12-17 — « BULLETIN TOUT COURT » (lecture seule) : avec la
+  ///    signature automatique (signature enregistrée apposée côté serveur),
+  ///    l'enseignant ne signe plus — l'onglet liste les bulletins.
   String _tab = 'evaluations';
 
   void _toggleRetakeMode() {
@@ -183,6 +186,10 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
   List<_SessionGroup> get _groups {
     final Map<String, _SessionGroup> map = <String, _SessionGroup>{};
     for (final TeacherExamEvaluation ev in _evaluations) {
+      // ⭐ 2026-12-17 — miroir direction : ignorer les évaluations CANCELLED
+      //    (soft-cancel d'une reprogrammation) — la fiche de saisie ne liste
+      //    que les matières réellement programmées par l'administration.
+      if (ev.status == 'CANCELLED') continue;
       final String classId = ev.classId ?? '_no_class';
       final String typeId = ev.evaluationTypeId ?? '_no_type';
       final String periodId = ev.periodId ?? '_no_period';
@@ -313,7 +320,7 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
   Widget build(BuildContext context) {
     Widget body;
     if (_tab == 'bulletins' && _selectedSession == null) {
-      // ⭐ Onglet « Bulletins à signer » (signature enseignant + renvoi).
+      // ⭐ Onglet « Bulletins » (lecture seule — signature automatique).
       body = _TeacherBulletinsView(
         repo: _repo,
         isEnglishTrack: _isEnglishTrack,
@@ -364,7 +371,7 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
         child: (_selectedClass == null && _selectedSession == null)
             ? Column(
                 children: <Widget>[
-                  // ⭐ Sous-onglets « Mes évaluations | Bulletins à signer »
+                  // ⭐ Sous-onglets « Mes évaluations | Bulletins »
                   //    (miroir web :1440 TABS HEADER) — visibles à la racine.
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -388,7 +395,7 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
                           Expanded(
                             child: _ModeSegment(
                               label: _tEn(_isEnglishTrack,
-                                  'Bulletins à signer', 'Report cards to sign'),
+                                  'Bulletins', 'Report Cards'),
                               icon: Icons.fact_check_outlined,
                               active: _tab == 'bulletins',
                               onTap: () => setState(() => _tab = 'bulletins'),
@@ -2407,13 +2414,15 @@ class _AbsenceButtons extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ⭐ 2026-12-14 — SOUS-ONGLET « BULLETINS À SIGNER » (parité web
-// teacher/exams/page.tsx :1590-1700, FR et piste anglophone) :
+// ⭐ 2026-12-14 — SOUS-ONGLET « BULLETINS » (parité web
+// teacher/exams/page.tsx, FR et piste anglophone) :
 //   • GET  /institutional-exams/bulletins/teacher-bulletins?periodId=X
 //     (le serveur filtre par piste via assignedLanguages)
-//   • POST …/class/:classId/teacher-sign {periodId, signature, evaluationTypeId?}
-//   • POST …/class/:classId/teacher-return {periodId, evaluationTypeId?}
-// Signature = celle enregistrée dans Paramètres (comme le web).
+// ⭐ 2026-12-17 — « BULLETIN TOUT COURT » (LECTURE SEULE) : avec la signature
+//   automatique (signature numérique enregistrée apposée côté serveur —
+//   LOT 217), l'enseignant ne signe plus et ne renvoie plus : l'onglet
+//   affiche simplement les bulletins des évaluations produits par la
+//   direction, en lecture seule.
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _TeacherBulletinsView extends ConsumerStatefulWidget {
@@ -2429,12 +2438,10 @@ class _TeacherBulletinsView extends ConsumerStatefulWidget {
 
 class _TeacherBulletinsViewState extends ConsumerState<_TeacherBulletinsView> {
   bool _loading = true;
-  bool _busy = false;
   String? _error;
   List<(String, String)> _periods = const <(String, String)>[];
   String? _periodId;
   List<TeacherBulletinClass> _classes = const <TeacherBulletinClass>[];
-  String? _signature;
 
   String _t(String fr, String en) =>
       widget.isEnglishTrack ? en : fr;
@@ -2469,18 +2476,6 @@ class _TeacherBulletinsViewState extends ConsumerState<_TeacherBulletinsView> {
       if (pid != null) {
         rows = await widget.repo!.teacherBulletins(periodId: pid);
       }
-      // Signature enregistrée (matching profil — même chaîne que l'EDT).
-      final UserModel? user = ref.read(authControllerProvider).user;
-      if (_signature == null && user != null) {
-        _signature = await widget.repo!.teacherProfileSignature(
-          academicYearId: yearId,
-          userId: user.id,
-          email: user.email,
-          // ⭐ UserModel expose le matricule via teacherMatricule (double
-          //    casquette) — matching profil enseignant du signature service.
-          matricule: user.teacherMatricule,
-        );
-      }
       if (!mounted) return;
       setState(() {
         _periods = periods;
@@ -2497,119 +2492,52 @@ class _TeacherBulletinsViewState extends ConsumerState<_TeacherBulletinsView> {
     }
   }
 
-  Future<void> _sign(TeacherBulletinClass c) async {
-    if (_busy || widget.repo == null) return;
-    if (_signature == null || _signature!.isEmpty) {
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (BuildContext ctx) => AlertDialog(
-          title: Text(_t('Signature manquante', 'Missing signature')),
-          content: Text(_t(
-              'Créez votre signature numérique dans Paramètres — elle sera '
-              'apposée sur vos bulletins.',
-              'Create your digital signature in Settings — it will be '
-              'applied to your report cards.')),
-          actions: <Widget>[
-            TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: Text(_t('Fermer', 'Close'))),
-          ],
-        ),
-      );
-      return;
-    }
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        title: Text(_t('Signer les bulletins', 'Sign the report cards')),
-        content: Text(_t(
-            'Apposer votre signature sur tous les bulletins de '
-            '${c.className}${c.evaluationTypeName != 'Bulletin' ? ' — ${c.evaluationTypeName}' : ''} ?',
-            'Apply your signature to all report cards of '
-            '${c.className}${c.evaluationTypeName != 'Bulletin' ? ' — ${c.evaluationTypeName}' : ''}?')),
-        actions: <Widget>[
-          TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(_t('Annuler', 'Cancel'))),
-          FilledButton(
-              style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF0E9F6E)),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: Text(_t('Signer', 'Sign'))),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    setState(() => _busy = true);
-    try {
-      await widget.repo!.teacherSignBulletin(
-        classId: c.classId,
-        periodId: _periodId!,
-        signature: _signature!,
-        evaluationTypeId: c.evaluationTypeId,
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(_t(
-            'Signature appliquée à tous les bulletins de la classe.',
-            'Signature applied to all report cards of the class.')),
-      ));
-      await _load();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(_t('Échec de la signature : $e', 'Signing failed: $e'))));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _returnToDirector(TeacherBulletinClass c) async {
-    if (_busy || widget.repo == null) return;
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        title: Text(_t('Renvoyer au directeur', 'Return to the Head Teacher')),
-        content: Text(_t(
-            'Renvoyer les bulletins de ${c.className} au directeur pour '
-            'correction ?',
-            'Return the report cards of ${c.className} to the Head Teacher '
-            'for correction?')),
-        actions: <Widget>[
-          TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(_t('Annuler', 'Cancel'))),
-          FilledButton(
-              style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFB91C1C)),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: Text(_t('Renvoyer', 'Return'))),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    setState(() => _busy = true);
-    try {
-      final (int returned, int reapplied) =
-          await widget.repo!.teacherReturnBulletin(
-        classId: c.classId,
-        periodId: _periodId!,
-        evaluationTypeId: c.evaluationTypeId,
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(_t(
-            'Bulletins renvoyés au directeur ($returned)${reapplied > 0 ? ' — signatures ré-appliquées : $reapplied' : ''}.',
-            'Report cards returned to the Head Teacher ($returned)${reapplied > 0 ? ' — signatures reapplied: $reapplied' : ''}.')),
-      ));
-      await _load();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(_t('Échec du renvoi : $e', 'Return failed: $e'))));
-    } finally {
-      if (mounted) setState(() => _busy = false);
+  /// ⭐ 2026-12-17 — libellé + couleurs du statut courant du groupe de
+  ///    bulletins (vue lecture seule — plus de compteur « à signer »).
+  (String, Color, Color) _statusBadge(TeacherBulletinClass c) {
+    switch (c.currentStatus) {
+      case 'DIRECTOR_SIGNED':
+        return (
+          _t('Validé par la direction', 'Validated by the school'),
+          const Color(0xFFDBEAFE),
+          const Color(0xFF1D4ED8),
+        );
+      case 'TEACHER_DISTRIBUTED':
+        return (
+          _t('Distribué', 'Distributed'),
+          const Color(0xFFFEF3C7),
+          const Color(0xFF92400E),
+        );
+      case 'TEACHER_SIGNED':
+        return (
+          _t('Signé', 'Signed'),
+          const Color(0xFFE0E7FF),
+          const Color(0xFF4338CA),
+        );
+      case 'TEACHER_RETURNED':
+        return (
+          _t('Renvoyé au directeur', 'Returned to the school'),
+          const Color(0xFFF3E8FF),
+          const Color(0xFF7E22CE),
+        );
+      case 'PARENT_SENT':
+        return (
+          _t('Envoyé aux parents', 'Sent to parents'),
+          const Color(0xFFD1FAE5),
+          const Color(0xFF047857),
+        );
+      case 'BLOCKED':
+        return (
+          _t('Bloqué (scolarité)', 'Blocked (fees)'),
+          const Color(0xFFFEE2E2),
+          const Color(0xFFB91C1C),
+        );
+      default:
+        return (
+          _t('En attente', 'Pending'),
+          const Color(0xFFF1F5F9),
+          const Color(0xFF475569),
+        );
     }
   }
 
@@ -2621,7 +2549,7 @@ class _TeacherBulletinsViewState extends ConsumerState<_TeacherBulletinsView> {
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: <Widget>[
           Text(
-            _t('Bulletins à signer', 'Report cards to sign'),
+            _t('Bulletins', 'Report Cards'),
             style: const TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w900,
@@ -2630,10 +2558,11 @@ class _TeacherBulletinsViewState extends ConsumerState<_TeacherBulletinsView> {
           const SizedBox(height: 4),
           Text(
             _t(
-                'Bulletins distribués par le directeur : signez votre '
-                'partie enseignant, ou renvoyez-les pour correction.',
-                'Report cards distributed by the Head Teacher: sign your '
-                'teacher part, or return them for correction.'),
+                'Bulletins des évaluations produits par la direction — '
+                'consultation en lecture seule. Votre signature est apposée '
+                'automatiquement.',
+                'Report cards produced by the school — read-only view. Your '
+                'signature is applied automatically.'),
             style: const TextStyle(
                 fontSize: 11.5, color: HelmPalette.graphite500),
           ),
@@ -2703,10 +2632,10 @@ class _TeacherBulletinsViewState extends ConsumerState<_TeacherBulletinsView> {
                     const SizedBox(height: 8),
                     Text(
                       _t(
-                          'Aucun bulletin à signer pour cette période — tout '
-                          'est à jour.',
-                          'No report cards to sign for this period — '
-                          'everything is up to date.'),
+                          'Aucun bulletin pour cette période — tout est à '
+                          'jour.',
+                          'No report card for this period — everything is up '
+                          'to date.'),
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                           fontSize: 12.5, color: HelmPalette.graphite500),
@@ -2719,7 +2648,10 @@ class _TeacherBulletinsViewState extends ConsumerState<_TeacherBulletinsView> {
             for (int i = 0; i < _classes.length; i++)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
-                child: HelmCard(
+                child: Builder(builder: (BuildContext ctx) {
+                  final (String, Color, Color) badge =
+                      _statusBadge(_classes[i]);
+                  return HelmCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
@@ -2738,68 +2670,53 @@ class _TeacherBulletinsViewState extends ConsumerState<_TeacherBulletinsView> {
                                   color: HelmPalette.graphite900),
                             ),
                           ),
+                          // ⭐ 2026-12-17 — lecture seule : statut courant du
+                          //    groupe de bulletins (plus de compteur « à signer »).
                           Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFFEF3C7),
+                              color: badge.$2,
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: Text(
-                              _t(
-                                  '${_classes[i].pendingCount} à signer',
-                                  '${_classes[i].pendingCount} to sign'),
-                              style: const TextStyle(
+                              badge.$1,
+                              style: TextStyle(
                                   fontSize: 10,
                                   fontWeight: FontWeight.w800,
-                                  color: Color(0xFF92400E)),
+                                  color: badge.$3),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
+                      // ⭐ 2026-12-17 — LECTURE SEULE : plus de boutons
+                      //    « Signer » / « Renvoyer » — la signature enseignante
+                      //    est apposée automatiquement côté serveur.
                       Row(
                         children: <Widget>[
+                          const Icon(Icons.visibility_outlined,
+                              size: 13, color: HelmPalette.graphite500),
+                          const SizedBox(width: 6),
                           Expanded(
-                            child: FilledButton.icon(
-                              onPressed:
-                                  _busy ? null : () => _sign(_classes[i]),
-                              icon: const Icon(Icons.draw_outlined, size: 16),
-                              label: Text(_t('Signer', 'Sign'),
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w800)),
-                              style: FilledButton.styleFrom(
-                                backgroundColor: const Color(0xFF0E9F6E),
-                                foregroundColor: Colors.white,
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 10),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: _busy
-                                  ? null
-                                  : () => _returnToDirector(_classes[i]),
-                              icon: const Icon(Icons.undo_outlined, size: 16),
-                              label: Text(_t('Renvoyer', 'Return'),
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w800)),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: const Color(0xFFB91C1C),
-                                side: const BorderSide(
-                                    color: Color(0xFFB91C1C)),
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 10),
-                              ),
+                            child: Text(
+                              _t(
+                                  '${_classes[i].total} bulletin(s) · Lecture '
+                                  'seule — signature apposée automatiquement.',
+                                  '${_classes[i].total} report card(s) · '
+                                  'Read-only — signature applied '
+                                  'automatically.'),
+                              style: const TextStyle(
+                                  fontSize: 10.5,
+                                  color: HelmPalette.graphite500),
                             ),
                           ),
                         ],
                       ),
                     ],
                   ),
-                ),
+                );
+                }),
               ),
         ],
       ),

@@ -346,6 +346,33 @@ export class EvaluationsService {
               sectionsByAcademic.set(ac.id, (ac.physicalClasses || []).map((pc) => pc.id));
             }
 
+            // ⭐ 2026-12-17 — ALIGNEMENT DIRECTION / ENSEIGNANT (« 9 matières au
+            //    lieu des 7 programmées ») : le périmètre enseignant (règles 2/3
+            //    ci-dessous) ramenait aussi les évaluations de l'AUTRE piste
+            //    (miroirs EN posés sur la même classe officielle) que la
+            //    direction ne voit PAS (elle filtre par language) — d'où des
+            //    matières en plus côté enseignant. On déduit la piste de SES
+            //    classes physiques RÉELLES (class.language — même source que le
+            //    stamping language des évaluations, cf. create/bulk) :
+            //    toutes EN → filtre EN, toutes FR → filtre FR, mixte
+            //    (spécialiste des deux pistes) → aucun filtre.
+            const teacherTrackClassIds = Array.from(new Set<string>([
+              ...teacherClassIds,
+              ...Array.from(sectionsByAcademic.values()).flat(),
+            ]));
+            if (teacherTrackClassIds.length > 0) {
+              const trackClasses = await this.prisma.class.findMany({
+                where: { id: { in: teacherTrackClassIds }, tenantId },
+                select: { language: true },
+              }).catch(() => [] as { language: string | null }[]);
+              const trackLangs = new Set<string>(
+                trackClasses.map((c) => (c.language === 'EN' ? 'EN' : 'FR')),
+              );
+              if (trackLangs.size === 1) {
+                where.language = Array.from(trackLangs)[0];
+              }
+            }
+
             // Couples (classId candidat × subjectId) — couvre sections physiques
             // ET classes officielles (les évaluations référencent les deux).
             // ⭐ LOT 225 (« uniquement pour SA classe ») : l'expansion aux
@@ -444,6 +471,15 @@ export class EvaluationsService {
     if (levelFilterWanted && !teacherScopeResolved) {
       where.class = { schoolLevelId: levelFilterWanted };
     }
+
+    // ⭐ 2026-12-17 — PÉRIMÈTRE ENSEIGNANT : exclure les évaluations CANCELLED
+    //    (soft-cancel d'une reprogrammation avec notes — conservées en base
+    //    pour l'historique). La direction les retire déjà de ses vues côté
+    //    client : l'enseignant ne doit voir que les matières réellement
+    //    programmées. Un filtre status explicite reste prioritaire.
+    if (teacherScopeResolved && !filters.status) {
+      where.status = { not: 'CANCELLED' };
+    }
     if (filters.evaluationTypeId) where.evaluationTypeId = filters.evaluationTypeId;
     // ⭐ 2026-10-01 — Filtre par piste linguistique sur l'ÉVALUATION (pas sur
     //    la classe). Chaque évaluation porte son propre champ `language`
@@ -452,7 +488,10 @@ export class EvaluationsService {
     //    (miroirs Nursery/Maternelle). Avant, le filtre portait sur la classe
     //    (where.class.language=...) ce qui mélangeait les évaluations quand
     //    les classes étaient FR marquées mais utilisées comme miroirs EN.
-    if (filters.language) {
+    // ⭐ 2026-12-17 — si la piste a déjà été déduite du périmètre enseignant
+    //    (voir plus haut), elle est autoritaire : on n'écrase pas avec la
+    //    valeur envoyée par le portail.
+    if (filters.language && !where.language) {
       where.language = String(filters.language).toUpperCase();
     }
 

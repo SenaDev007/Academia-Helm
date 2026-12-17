@@ -1392,16 +1392,15 @@ class TeacherRepository {
         const <String, dynamic>{});
   }
 
-  // ── ⭐ 2026-12-14 — BULLETINS À SIGNER (parité web teacher/exams/page.tsx,
-  //    onglet « Bulletins à signer » — EN comme FR) ─────────────────────────
+  // ── ⭐ 2026-12-14 — BULLETINS (parité web teacher/exams/page.tsx, EN comme
+  //    FR) ──────────────────────────────────────────────────────────────────
   //   • GET  /institutional-exams/bulletins/teacher-bulletins?periodId=X
-  //   • POST /institutional-exams/bulletins/class/:classId/teacher-sign
-  //     (body {periodId, signature, evaluationTypeId?})
-  //   • POST /institutional-exams/bulletins/class/:classId/teacher-return
-  //     (body {periodId, evaluationTypeId?})
-  //   • Signature = celle de Paramètres (enregistrée sur le profil).
+  // ⭐ 2026-12-17 — « BULLETIN TOUT COURT » (lecture seule) : l'enseignant ne
+  //   signe plus ni ne renvoie (signature automatique côté serveur) — les
+  //   méthodes teacherSignBulletin/teacherReturnBulletin restent exposées
+  //   pour rétro-compatibilité mais ne sont plus appelées par l'UI.
 
-  /// Classes du prof ayant des bulletins en attente de signature pour la
+  /// Classes du prof ayant des bulletins produits par la direction pour la
   /// période. Réponse serveur : {classes:[…]} — le filtrage par piste
   /// (assignedLanguages vs scopeLang) est fait côté API.
   Future<List<TeacherBulletinClass>> teacherBulletins({
@@ -1418,7 +1417,7 @@ class TeacherRepository {
 
   /// Périodes de l'année (miroir web :1576 —
   /// GET /settings/academic-years/:yearId/periods) pour le sélecteur du
-  /// sous-onglet « Bulletins à signer ». Échec silencieux → liste vide.
+  /// sous-onglet « Bulletins » (lecture seule). Échec silencieux → liste vide.
   Future<List<(String, String)>> academicPeriods(String yearId) async {
     try {
       final dynamic data =
@@ -1525,8 +1524,10 @@ class TeacherRepository {
   }
 }
 
-/// Classe avec bulletins en attente de signature enseignant — miroir
-/// ClassBulletinSummary (web teacher/exams/page.tsx :1607-1615).
+/// Classe avec bulletins produits par la direction — miroir
+/// ClassBulletinSummary (web teacher/exams/page.tsx). ⭐ 2026-12-17 : ajoute
+/// `total` et `currentStatus` pour la vue lecture seule (« Bulletin tout
+/// court » — plus de compteur « à signer »).
 class TeacherBulletinClass {
   final String classId;
   final String className;
@@ -1534,6 +1535,11 @@ class TeacherBulletinClass {
   final String evaluationTypeName;
   final String evaluationTypeCode;
   final int pendingCount;
+  /// Nombre total de bulletins du groupe (classe × type d'évaluation).
+  final int total;
+  /// Statut courant du groupe (DIRECTOR_SIGNED, TEACHER_DISTRIBUTED,
+  /// TEACHER_SIGNED, TEACHER_RETURNED, PARENT_SENT, BLOCKED, DRAFT).
+  final String currentStatus;
 
   const TeacherBulletinClass({
     required this.classId,
@@ -1542,6 +1548,8 @@ class TeacherBulletinClass {
     this.evaluationTypeName = 'Bulletin',
     this.evaluationTypeCode = '',
     this.pendingCount = 0,
+    this.total = 0,
+    this.currentStatus = '',
   });
 
   factory TeacherBulletinClass.fromJson(Map<String, dynamic> j) =>
@@ -1552,5 +1560,7 @@ class TeacherBulletinClass {
         evaluationTypeName: _s(j['evaluationTypeName']) ?? 'Bulletin',
         evaluationTypeCode: _s(j['evaluationTypeCode']) ?? '',
         pendingCount: _n(j['pendingCount'] ?? j['pending']).toInt(),
+        total: _n(j['total']).toInt(),
+        currentStatus: _s(j['currentStatus']) ?? '',
       );
 }

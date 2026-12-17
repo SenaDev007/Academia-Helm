@@ -571,6 +571,15 @@ export class BulletinsService {
       }
     }
 
+    // ⭐ 2026-12-17 — SIGNATURE ENSEIGNANT AUTOMATIQUE (LOT 217 étendu au
+    //    workflow direction) : l'enseignant ne signe plus manuellement — la
+    //    signature numérique enregistrée du titulaire de la classe est
+    //    apposée automatiquement sur les bulletins qui n'en ont pas, dès la
+    //    signature du directeur (et avant l'envoi aux parents).
+    await this.autoApplyTeacherSignature(
+      tenantId, academicYearId, periodId, classId, directorUserId,
+    ).catch(() => undefined);
+
     return {
       success: true,
       message: `${results.signed + results.created} bulletin(s) signés par le directeur`,
@@ -826,6 +835,100 @@ export class BulletinsService {
   }
 
   /**
+   * ⭐ 2026-12-17 — SIGNATURE ENSEIGNANT AUTOMATIQUE (LOT 217 étendu).
+   * Appose la signature numérique enregistrée du titulaire de la classe
+   * (Paramètres → Ma signature — teachers.signatureUrl) sur tous les
+   * bulletins de la classe + période qui n'ont pas encore de signature
+   * enseignant. Jamais bloquant : sans signature enregistrée, aucune erreur
+   * — les bulletins continuent sans signature enseignant (comme avant quand
+   * le titulaire n'avait rien enregistré). Résolution titulaire :
+   * affectations posées sur la section physique (classId), puis itinérantes
+   * sur la classe officielle (classId NULL + ClassSubject.academicClassId)
+   * — même pattern que evaluations.service.ts.
+   */
+  private async autoApplyTeacherSignature(
+    tenantId: string,
+    academicYearId: string,
+    periodId: string,
+    classId: string,
+    actorUserId: string,
+  ): Promise<void> {
+    let teacherIds: string[] = [];
+    try {
+      const directAssignments = await this.prisma.teacherClassAssignment.findMany({
+        where: { tenantId, academicYearId, classId },
+        select: { teacherId: true },
+      });
+      teacherIds = Array.from(new Set(directAssignments.map((a) => a.teacherId)));
+      if (teacherIds.length === 0) {
+        const cls = await this.prisma.class.findUnique({
+          where: { id: classId },
+          select: { officialClassId: true },
+        });
+        if (cls?.officialClassId) {
+          const csRows = await this.prisma.classSubject.findMany({
+            where: { tenantId, academicYearId, academicClassId: cls.officialClassId },
+            select: { id: true },
+          });
+          if (csRows.length > 0) {
+            const itinerant = await this.prisma.teacherClassAssignment.findMany({
+              where: {
+                tenantId,
+                academicYearId,
+                classId: null,
+                classSubjectId: { in: csRows.map((cs) => cs.id) },
+              },
+              select: { teacherId: true },
+            });
+            teacherIds = Array.from(new Set(itinerant.map((a) => a.teacherId)));
+          }
+        }
+      }
+    } catch {
+      return; // jamais bloquant
+    }
+    if (teacherIds.length === 0) return;
+
+    // Première signature numérique enregistrée parmi les titulaires résolus.
+    const teachers = await this.prisma.teacher.findMany({
+      where: { id: { in: teacherIds }, tenantId },
+      select: { id: true, signatureUrl: true },
+    }).catch(() => [] as { id: string; signatureUrl: string | null }[]);
+    const signature = teachers
+      .map((t) => (t.signatureUrl || '').trim())
+      .find(Boolean);
+    if (!signature) return;
+
+    await this.prisma.reportCard.updateMany({
+      where: {
+        tenantId,
+        academicYearId,
+        quarterId: periodId,
+        OR: [{ teacherSignature: null }, { teacherSignature: '' }],
+        student: {
+          OR: [
+            {
+              studentEnrollments: {
+                some: { classId, academicYearId, tenantId },
+              },
+            },
+            {
+              classStudents: {
+                some: { classId, academicYearId, tenantId, status: 'ACTIVE' },
+              },
+            },
+          ],
+        },
+      },
+      data: {
+        teacherSignature: signature,
+        teacherSignedAt: new Date(),
+        teacherSignedBy: actorUserId,
+      },
+    }).catch(() => 0);
+  }
+
+  /**
    * ⭐ 2026-11-26 — Envoi automatique aux parents si le critère
    * autoSendAfterTeacherSign est actif (onglet « Critères d'envoi »).
    * Fire-and-forget : n'altère JAMAIS la réponse de l'étape de signature.
@@ -887,15 +990,31 @@ export class BulletinsService {
     const minPct = criteria?.minPaymentPercentage ?? tenantCriteria?.minPaymentPercentage ?? 100;
     const notifyParent = tenantCriteria?.notifyParentOnSend !== false; // défaut true
 
-    // Récupérer tous les bulletins TEACHER_RETURNED ou TEACHER_SIGNED
+    // ⭐ 2026-12-17 — SIGNATURE ENSEIGNANT AUTOMATIQUE : apposer la signature
+    //    numérique enregistrée du titulaire (Paramètres → Ma signature —
+    //    teachers.signatureUrl) sur les bulletins de la classe qui n'en ont
+    //    pas — DOIT précéder la sélection ci-dessous pour que chaque bulletin
+    //    envoyé au parent porte la signature du titulaire.
+    await this.autoApplyTeacherSignature(
+      tenantId, academicYearId, periodId, classId, sentBy,
+    ).catch(() => undefined);
+
+    // Récupérer tous les bulletins prêts pour l'envoi
     // ⭐ filtrés sur la classe demandée (FR : StudentEnrollment.classId ;
     //   EN : ClassStudent — cf. getWorkflowStatus).
+    // ⭐ 2026-12-17 — « BULLETIN TOUT COURT » (signature enseignante
+    //   automatique) : les bulletins DIRECTOR_SIGNED sont désormais éligibles
+    //   — la direction peut envoyer aux parents dès SA validation, sans passer
+    //   par la signature manuelle des enseignants (les étapes
+    //   TEACHER_DISTRIBUTED/TEACHER_SIGNED deviennent optionnelles). Avant, un
+    //   bulletin jamais signé par l'enseignant restait bloqué en
+    //   DIRECTOR_SIGNED et n'atteignait jamais les parents.
     const bulletins = await this.prisma.reportCard.findMany({
       where: {
         tenantId,
         academicYearId,
         quarterId: periodId,
-        status: { in: ['TEACHER_RETURNED', 'TEACHER_SIGNED'] },
+        status: { in: ['DIRECTOR_SIGNED', 'TEACHER_RETURNED', 'TEACHER_SIGNED'] },
         student: {
           OR: [
             {

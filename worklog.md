@@ -18118,3 +18118,81 @@ Périmètre : MOBILE uniquement. Exposition du module vérifiée : 3 shells web
 /app/app/teacher/communication, parent /app/parent/messages) = 3 shells
 mobile (school_shell, teacher_shell, parent_shell) — parité OK.
 VERSION : mobile 1.0.93+101 → 1.0.95+103 (API/web inchangés).
+
+================================================================================
+2026-12-17 — EXAMENS : matières enseignant alignées sur la programmation +
+« BULLETIN TOUT COURT » (lecture seule enseignant, signature auto, parents)
+================================================================================
+Demande : (1) saisie des notes — l'enseignant voit TOUTES les matières (ex. 9)
+au lieu des matières programmées par l'administration (ex. 7, comme le
+directeur/promoteur) ; (2) l'onglet « Bulletins à signer » devient « Bulletins »
+tout court : avec la signature automatique, l'enseignant ne signe plus — la vue
+liste les bulletins des évaluations EN LECTURE SEULE ; les parents voient et
+téléchargent le bulletin dès que la direction a tout validé. Mobile + Web.
+
+A) API evaluations.service.ts — PÉRIMÈTRE ENSEIGNANT ALIGNÉ (fix 9↔7) :
+   - exclusion CANCELLED pour le scope enseignant (teacherScopeResolved, sauf
+     filtre status explicite) : les soft-cancels de reprogrammation qui fuyaient
+     dans « Mes évaluations » sont masqués (miroir du filtrage déjà fait côté
+     UI directeur) ;
+   - déduction de la PISTE depuis les classes physiques RÉELLES de
+     l'enseignant (class.language — même source que le stamping language des
+     évaluations create/bulk) : toutes EN → where.language=EN, toutes FR → FR,
+     mixte (spécialiste des 2 pistes) → aucun filtre. Fin de la fuite des
+     évaluations miroirs EN matchées par les règles 2/3 (TeacherClassAssignment
+     + unassigned) que la direction ne voit pas (elle filtre par language) ;
+   - la piste déduite est autoritaire : if (filters.language && !where.language)
+     pour le filtre générique (appelants direction inchangés).
+
+B) API bulletins.service.ts + bulletins.controller.ts — SIGNATURE AUTO + ENVOI
+   DÈS LA VALIDATION DIRECTION :
+   - nouveau helper privé autoApplyTeacherSignature (LOT 217 étendu) : résout
+     le(s) titulaire(s) de la classe (affectations sur la section physique,
+     puis itinérantes classId NULL + ClassSubject.academicClassId) et appose
+     teachers.signatureUrl sur les ReportCards de la classe+ période sans
+     signature enseignant — appelé à la signature DIRECTEUR et à l'envoi
+     parents (jamais bloquant) ;
+   - sendBulletinsToParents : statuts éligibles {DIRECTOR_SIGNED,
+     TEACHER_RETURNED, TEACHER_SIGNED} (avant : sans enseignant jamais signé,
+     le bulletin restait bloqué en DIRECTOR_SIGNED et n'atteignait jamais les
+     parents) — « dès que la direction valide tout, visible + téléchargeable »
+     (porte parent inchangée : status VALIDATED/PUBLISHED/PARENT_SENT + filePath) ;
+   - GET teacher-bulletins : groupes visibles dès DIRECTOR_SIGNED (et au-delà)
+     au lieu de TEACHER_DISTRIBUTED/TEACHER_SIGNED uniquement — la vue
+     enseignant reste alimentée sans distribution/signature (100 % DRAFT ou
+     BLOCKED toujours masqués).
+
+C) WEB teacher/exams/page.tsx — onglet « Bulletins » LECTURE SEULE :
+   - libellé d'onglet/titre « Bulletins à signer » → « Bulletins » ; bandeau
+     anti-screenshot et états vides rewordés (consultation seule) ;
+   - SUPPRESSION du flux signature/renvoi : handleSign/handleReturnClick/
+     handleReturnConfirm, modale SignatureCanvas, ReturnConfirmModal, boutons
+     Signer/Renvoyer, états signingClass/signature/returnClass/actionLoading,
+     imports PenTool/Undo/SignatureCanvas ;
+   - ClassBulletinCard : badge statut complet (Validé par la direction /
+     Distribué / Signé / Renvoyé / Envoyé aux parents / Bloqué), workflow
+     simplifié Brouillon → Validé Direction → Envoyé Parents, lignes
+     informatives au lieu des actions ;
+   - grouping : skip CANCELLED (miroir directeur, double ceinture avec l'API).
+
+D) MOBILE teacher_exams_screen.dart + teacher_repository.dart — parité :
+   - onglet « Bulletins à signer / Report cards to sign » → « Bulletins /
+     Report Cards » ; _TeacherBulletinsView en lecture seule : _signature,
+     _busy, _sign(), _returnToDirector(), récupération du profil signature et
+     boutons Signer/Renvoyer supprimés ; badge = statut courant du groupe
+     (_statusBadge : libellé + couleurs par statut), ligne « N bulletin(s) ·
+     Lecture seule — signature apposée automatiquement », états vides rewordés ;
+   - _groups : skip CANCELLED (miroir web/API) ;
+   - TeacherBulletinClass : + total et currentStatus parsés depuis l'API ;
+     teacherSignBulletin/teacherReturnBulletin gardés (rétro-compat) mais plus
+     appelés par l'UI.
+
+Vérifications : parse TS (diagnostics syntaxe zéro) sur les 3 fichiers API +
+la page web ; équilibre délimiteurs Dart OK (2 fichiers) ; tsc web filtré sur
+page.tsx : 2 erreurs pré-existantes uniquement (l.605/637, code inchangé,
+hunks git hors zone) ; tsc API inutilisable en sandbox (client Prisma local
+désynchronisé — prisma generate tué OOM, Railway régénère au build).
+Périmètre secondaire NON touché (voulu) : vue « Bulletins reçus » intégrée au
+module École (exams_tab_bulletins_admin / ReceivedBulletinsTab) — surface
+direction ; les endpoints teacher-sign/teacher-return restent fonctionnels.
+VERSIONS : web 1.0.118, api 1.0.115, mobile 1.0.100+108.

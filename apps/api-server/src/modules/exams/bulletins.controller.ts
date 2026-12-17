@@ -573,10 +573,18 @@ export class BulletinsController {
       if (c.counts[b.status] !== undefined) c.counts[b.status] += 1;
     }
 
-    // Build final groups list with currentStatus — ne garder que les groupes
-    // qui ont au moins un bulletin TEACHER_DISTRIBUTED ou TEACHER_SIGNED
+    // Build final groups list with currentStatus — ⭐ 2026-12-17 (« BULLETIN
+    //    TOUT COURT », vue lecture seule) : l'enseignant ne signe plus —
+    //    l'onglet liste désormais TOUS les bulletins produits par la
+    //    direction (DIRECTOR_SIGNED et au-delà), pas seulement ceux posés en
+    //    attente de signature. Les groupes 100 % DRAFT/BLOCKED restent masqués.
     const classes = Array.from(groupsMap.values())
-      .filter(c => c.counts.TEACHER_DISTRIBUTED > 0 || c.counts.TEACHER_SIGNED > 0)
+      .filter(c =>
+        c.counts.DIRECTOR_SIGNED > 0 ||
+        c.counts.TEACHER_DISTRIBUTED > 0 ||
+        c.counts.TEACHER_SIGNED > 0 ||
+        c.counts.TEACHER_RETURNED > 0 ||
+        c.counts.PARENT_SENT > 0)
       .map(c => {
         const currentStatus =
           c.counts.PARENT_SENT > 0 ? 'PARENT_SENT' :

@@ -637,6 +637,9 @@ export class BulletinsController {
       }).catch(() => null);
       const seals = await this.documentSealsService.getDirectorSeals(
         tenantId, enrollment?.schoolLevelId ?? null, 'FR',
+        // ⭐ 2026-12-17 — les cachets sont gravés au NOM AFFICHÉ (cohérence
+        //    nom au-dessus du trait ↔ cachets).
+        (bulletinData as any)?.directorName ?? null,
       );
       directorSeals = {
         nominativeCircularDataUrl: seals.nominativeCircularDataUrl,
@@ -1575,6 +1578,18 @@ export class BulletinsController {
     body.isMaternelle = isMaternelle;
     body.isSecondaryLevel = isSecondaryLevel;
     body.isSecondary = isSecondaryLevel && body.scopeLang !== 'EN';
+    // ⭐ FIX 2026-12-17 (retour promoteur) — ANNOTATIONS en mode hydraté
+    //    (mobile / fiche persistée) : la ReportCard porte les annotations
+    //    saisies au web (assiduité, discipline, défauts majeurs, qualités
+    //    remarquables, analyse, visa directeur). Sans cette copie, le PDF
+    //    mobile affichait ces champs VIDES (lignes pointillées) même quand
+    //    ils étaient remplis — le rendu manuscrit rouge n'apparaissait jamais.
+    body.assiduite = body.assiduite || (card as any).assiduite || null;
+    body.discipline = body.discipline || (card as any).discipline || null;
+    body.defautsMajeurs = body.defautsMajeurs || (card as any).defautsMajeurs || null;
+    body.qualitesRemarquables = body.qualitesRemarquables || (card as any).qualitesRemarquables || null;
+    body.analyseRecommandations = body.analyseRecommandations || (card as any).analyseRecommandations || null;
+    body.directorVisa = body.directorVisa || (card as any).directorVisa || null;
     // ⭐ FIX 2026-12-15 — libellé du type d'évaluation propagé (le PDF n'a
     //    plus un titre vide / code brut quand il vient du mode hydraté).
     if (!(body.evaluationTypeName) && (card as any).evaluationTypeName) {
@@ -2419,6 +2434,10 @@ export class BulletinsController {
     try {
       const seals = await this.documentSealsService.getDirectorSeals(
         resolvedTenantId, studentSchoolLevelId, sealsDirectorLang,
+        // ⭐ 2026-12-17 — les cachets sont gravés au NOM AFFICHÉ (résolu plus
+        //    haut dans ce bloc, RH en priorité) : fin de l'incohérence
+        //    « cachet Léontine DEVO / nom affiché Karim HELM ».
+        directorName ?? null,
       );
       if (seals.holderName && !directorName) directorName = seals.holderName;
       if (!directorSignature && seals.signatureDataUrl) directorSignature = seals.signatureDataUrl;

@@ -235,11 +235,20 @@ export class DocumentSealsService {
    * Source principale : school_directors (niveau + langue, avec repli sur
    * l'autre langue — même logique que bulletins.controller). Repli :
    * staff_admin_assignments (poste DIRECTEUR actif).
+   *
+   * ⭐ 2026-12-17 (retour promoteur) — `preferredHolderName` : le nom AFFICHÉ
+   *    au-dessus du trait (résolu par le contrôleur, source RH en priorité)
+   *    doit être le MÊME que celui gravé dans les cachets nominatifs. Les
+   *    deux résolutions pouvaient diverger (RH vs school_directors) → le
+   *    cachet portait un autre nom que celui affiché. Quand le contrôleur
+   *    connaît déjà le nom à afficher, il le passe ici : les cachets sont
+   *    gravés à CE nom (cohérence visuelle garantie).
    */
   async getDirectorSeals(
     tenantId: string,
     schoolLevelId?: string | null,
     lang: 'FR' | 'EN' = 'FR',
+    preferredHolderName?: string | null,
   ): Promise<OfficialSeals> {
     try {
       let holderName: string | null = null;
@@ -339,6 +348,12 @@ export class DocumentSealsService {
       }
 
       if (!holderName) return { ...EMPTY_SEALS };
+
+      // ⭐ 2026-12-17 — le nom affiché par le contrôleur prime pour la
+      //    GRAVURE des cachets (cohérence nom affiché ↔ cachet).
+      if (preferredHolderName && preferredHolderName.trim()) {
+        holderName = preferredHolderName.trim();
+      }
 
       // 3. Signature : school_directors d'abord, sinon signature self-service
       //    du staff relié (staff.signatureDataUrl — « Ma signature » du module

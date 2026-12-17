@@ -1424,8 +1424,13 @@ class _TransferActionSheetState extends State<_TransferActionSheet> {
         ),
       ),
       child: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+        child: Padding(
+          // ⭐ P2 — viewInsets : garde les champs/boutons visibles au-dessus du
+          //    clavier virtuel.
+          padding:
+              EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -1700,6 +1705,7 @@ class _TransferActionSheetState extends State<_TransferActionSheet> {
               ),
             ],
           ),
+        ),
         ),
       ),
     );
@@ -2127,9 +2133,16 @@ class _TransferWizardSheetState extends State<_TransferWizardSheet> {
         ),
       ),
       child: SafeArea(
-        child: SizedBox(
-          height: MediaQuery.of(context).size.height * 0.88,
-          child: Column(
+        top: false,
+        child: Padding(
+          // ⭐ P2 — viewInsets : la hauteur fixe du sheet est réduite du
+          //    clavier virtuel pour garder le bouton d'action accessible.
+          padding:
+              EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+          child: SizedBox(
+            height: MediaQuery.of(context).size.height * 0.88 -
+                MediaQuery.of(context).viewInsets.bottom,
+            child: Column(
             children: <Widget>[
               Container(
                 padding: const EdgeInsets.fromLTRB(20, 14, 12, 12),
@@ -2187,6 +2200,7 @@ class _TransferWizardSheetState extends State<_TransferWizardSheet> {
               ),
             ],
           ),
+        ),
         ),
       ),
     );
@@ -2906,9 +2920,16 @@ class _FicheSheetState extends State<_FicheSheet> {
         ),
       ),
       child: SafeArea(
-        child: SizedBox(
-          height: MediaQuery.of(context).size.height * 0.86,
-          child: Column(
+        top: false,
+        child: Padding(
+          // ⭐ P2 — viewInsets : la hauteur fixe du sheet est réduite du
+          //    clavier virtuel pour garder les boutons d'action accessibles.
+          padding:
+              EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+          child: SizedBox(
+            height: MediaQuery.of(context).size.height * 0.86 -
+                MediaQuery.of(context).viewInsets.bottom,
+            child: Column(
             children: <Widget>[
               Container(
                 padding: const EdgeInsets.fromLTRB(20, 14, 12, 12),
@@ -3122,6 +3143,7 @@ class _FicheSheetState extends State<_FicheSheet> {
               ),
             ],
           ),
+        ),
         ),
       ),
     );

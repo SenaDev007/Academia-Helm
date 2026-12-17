@@ -366,7 +366,14 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
           horizontal: (size.width - dialogW) / 2 < 16 ? 16 : (size.width - dialogW) / 2,
           vertical: 18),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: ConstrainedBox(
+      child: Padding(
+        // ⭐ fix modale (P2) : champs texte présents → le dialogue se réduit
+        //    au-dessus du clavier, le pied « Annuler / Enregistrer » reste
+        //    visible et le corps reste défilable.
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: dialogW, maxHeight: maxH),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -558,6 +565,7 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

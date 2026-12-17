@@ -665,58 +665,61 @@ class HrSheetShell extends StatelessWidget {
     final double bottomInset = MediaQuery.of(context).viewInsets.bottom;
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
-      child: SingleChildScrollView(
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w800,
-                          color: HelmPalette.navy900,
-                        ),
-                      ),
-                      if (subtitle != null) ...<Widget>[
-                        const SizedBox(height: 3),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
                         Text(
-                          subtitle!,
+                          title,
                           style: const TextStyle(
-                            fontSize: 11,
-                            color: HelmPalette.graphite500,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            color: HelmPalette.navy900,
                           ),
                         ),
+                        if (subtitle != null) ...<Widget>[
+                          const SizedBox(height: 3),
+                          Text(
+                            subtitle!,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: HelmPalette.graphite500,
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-                IconButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.close, size: 20),
-                  color: HelmPalette.graphite500,
-                  tooltip: 'Fermer',
-                ),
-              ],
-            ),
-            const Divider(color: HelmPalette.borderLight, height: 20),
-            ...children,
-            const SizedBox(height: 18),
-            if (footerExtras != null) ...<Widget>[footerExtras!, const SizedBox(height: 10)],
-            GradientButton(
-              label: submitLabel,
-              icon: submitIcon,
-              loading: loading,
-              onPressed: loading ? null : onSubmit,
-            ),
-          ],
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close, size: 20),
+                    color: HelmPalette.graphite500,
+                    tooltip: 'Fermer',
+                  ),
+                ],
+              ),
+              const Divider(color: HelmPalette.borderLight, height: 20),
+              ...children,
+              const SizedBox(height: 18),
+              if (footerExtras != null) ...<Widget>[footerExtras!, const SizedBox(height: 10)],
+              GradientButton(
+                label: submitLabel,
+                icon: submitIcon,
+                loading: loading,
+                onPressed: loading ? null : onSubmit,
+              ),
+            ],
+        ),
         ),
       ),
     );

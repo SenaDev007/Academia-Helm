@@ -366,12 +366,19 @@ class _ExamsEducmasterImportTabState
     final String className = '${cls['name'] ?? 'Classe'}';
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
       ),
       builder: (BuildContext sheetCtx) {
         return SafeArea(
-          child: Padding(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(sheetCtx).size.height * 0.86,
+            ),
+            child: SingleChildScrollView(
+              child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -483,6 +490,8 @@ class _ExamsEducmasterImportTabState
                       fontSize: 9.5, color: HelmPalette.graphite500),
                 ),
               ],
+            ),
+              ),
             ),
           ),
         );

@@ -1226,7 +1226,7 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
       title: 'Professeur Principal — ${s.officialClassName}',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           children: <Widget>[
             PedaBanner(
               text: 'Sélectionnez le professeur principal pour la classe '
@@ -1245,42 +1245,41 @@ class _PedagogyAssignmentsViewState extends ConsumerState<PedagogyAssignmentsVie
                   .toList(),
               onChanged: (String? v) => setModal(() => teacherId = v),
             ),
-            const SizedBox(height: 14),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'Confirmer',
-                  busy: _busy,
-                  onPressed: () async {
-                    if (teacherId == null) return;
-                    setState(() => _busy = true);
-                    try {
-                      await _api!.updateSection(s.id, <String, dynamic>{
-                        'mainTeacherId': teacherId,
-                      });
-                      if (mounted) pedaToast(context, 'Professeur principal désigné');
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'Confirmer',
+            busy: _busy,
+            onPressed: () async {
+              if (teacherId == null) return;
+              setState(() => _busy = true);
+              try {
+                await _api!.updateSection(s.id, <String, dynamic>{
+                  'mainTeacherId': teacherId,
+                });
+                if (mounted) pedaToast(context, 'Professeur principal désigné');
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }

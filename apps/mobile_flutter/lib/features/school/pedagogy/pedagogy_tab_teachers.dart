@@ -1244,7 +1244,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
       title: 'Nouvel Enseignant',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           children: <Widget>[
             PedaField(label: 'Prénom', controller: fnCtrl, hint: 'Jean'),
             const SizedBox(height: 10),
@@ -1261,54 +1261,53 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
               items: _levels.map((PedaSchoolLevel l) => (l.id, l.display)).toList(),
               onChanged: (String? v) => setModal(() => levelId = v),
             ),
-            const SizedBox(height: 14),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'Créer',
-                  busy: _busy,
-                  onPressed: () async {
-                    if (lnCtrl.text.trim().isEmpty || levelId == null) {
-                      pedaToast(ctx, 'Nom et niveau obligatoires', error: true);
-                      return;
-                    }
-                    setState(() => _busy = true);
-                    try {
-                      final Map<String, dynamic>? created = await _api!.createTeacher(
-                        <String, dynamic>{
-                          'firstName': fnCtrl.text.trim(),
-                          'lastName': lnCtrl.text.trim(),
-                          'matricule': matCtrl.text.trim(),
-                          'email': emailCtrl.text.trim(),
-                          'schoolLevelId': levelId,
-                        },
-                      );
-                      final String? id =
-                          created?['id']?.toString() ?? created?['data']?['id']?.toString();
-                      if (id != null && mounted) setState(() => _selectedId = id);
-                      if (mounted) pedaToast(context, 'Enseignant créé');
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'Créer',
+            busy: _busy,
+            onPressed: () async {
+              if (lnCtrl.text.trim().isEmpty || levelId == null) {
+                pedaToast(ctx, 'Nom et niveau obligatoires', error: true);
+                return;
+              }
+              setState(() => _busy = true);
+              try {
+                final Map<String, dynamic>? created = await _api!.createTeacher(
+                  <String, dynamic>{
+                    'firstName': fnCtrl.text.trim(),
+                    'lastName': lnCtrl.text.trim(),
+                    'matricule': matCtrl.text.trim(),
+                    'email': emailCtrl.text.trim(),
+                    'schoolLevelId': levelId,
+                  },
+                );
+                final String? id =
+                    created?['id']?.toString() ?? created?['data']?['id']?.toString();
+                if (id != null && mounted) setState(() => _selectedId = id);
+                if (mounted) pedaToast(context, 'Enseignant créé');
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }
@@ -1324,7 +1323,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
       title: 'Modifier Informations',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           children: <Widget>[
             PedaField(label: 'Prénom', controller: fnCtrl),
             const SizedBox(height: 10),
@@ -1337,43 +1336,42 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
             ),
             const SizedBox(height: 10),
             PedaField(label: 'Email', controller: emailCtrl),
-            const SizedBox(height: 14),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'Enregistrer',
-                  busy: _busy,
-                  onPressed: () async {
-                    setState(() => _busy = true);
-                    try {
-                      await _api!.updateTeacher(t.id, <String, dynamic>{
-                        'firstName': fnCtrl.text.trim(),
-                        'lastName': lnCtrl.text.trim(),
-                        'email': emailCtrl.text.trim(),
-                      });
-                      if (mounted) pedaToast(context, 'Informations mises à jour');
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'Enregistrer',
+            busy: _busy,
+            onPressed: () async {
+              setState(() => _busy = true);
+              try {
+                await _api!.updateTeacher(t.id, <String, dynamic>{
+                  'firstName': fnCtrl.text.trim(),
+                  'lastName': lnCtrl.text.trim(),
+                  'email': emailCtrl.text.trim(),
+                });
+                if (mounted) pedaToast(context, 'Informations mises à jour');
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }
@@ -1387,7 +1385,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
       title: 'Modifier Paramètres Académiques',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           children: <Widget>[
             PedaField(
               label: 'Volume Horaire Hebdomadaire Maximum (h)',
@@ -1407,42 +1405,41 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                       fontSize: 12, fontWeight: FontWeight.w700, color: HelmPalette.graphite900)),
               onChanged: (bool? v) => setModal(() => semainier = v == true),
             ),
-            const SizedBox(height: 14),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'Enregistrer',
-                  busy: _busy,
-                  onPressed: () async {
-                    setState(() => _busy = true);
-                    try {
-                      await _api!.updateTeacherProfile(p.id, <String, dynamic>{
-                        'maxWeeklyHours': num.tryParse(hoursCtrl.text) ?? 18,
-                        'isSemainier': semainier,
-                      });
-                      if (mounted) pedaToast(context, 'Paramètres mis à jour');
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'Enregistrer',
+            busy: _busy,
+            onPressed: () async {
+              setState(() => _busy = true);
+              try {
+                await _api!.updateTeacherProfile(p.id, <String, dynamic>{
+                  'maxWeeklyHours': num.tryParse(hoursCtrl.text) ?? 18,
+                  'isSemainier': semainier,
+                });
+                if (mounted) pedaToast(context, 'Paramètres mis à jour');
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }
@@ -1457,7 +1454,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
       title: 'Nouvelle Habilitation',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           children: <Widget>[
             PedaDropdown(
               label: 'Matière',
@@ -1480,45 +1477,44 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
                       fontSize: 12, fontWeight: FontWeight.w700, color: HelmPalette.graphite900)),
               onChanged: (bool? v) => setModal(() => certified = v == true),
             ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'Ajouter',
-                  busy: _busy,
-                  onPressed: () async {
-                    final String? yearId = pedaAcademicYearId(ref);
-                    if (subjectId == null || yearId == null) return;
-                    setState(() => _busy = true);
-                    try {
-                      await _api!.addQualification(p.id, <String, dynamic>{
-                        'academicYearId': yearId,
-                        'subjectId': subjectId,
-                        'certified': certified,
-                      });
-                      if (mounted) pedaToast(context, 'Habilitation ajoutée');
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'Ajouter',
+            busy: _busy,
+            onPressed: () async {
+              final String? yearId = pedaAcademicYearId(ref);
+              if (subjectId == null || yearId == null) return;
+              setState(() => _busy = true);
+              try {
+                await _api!.addQualification(p.id, <String, dynamic>{
+                  'academicYearId': yearId,
+                  'subjectId': subjectId,
+                  'certified': certified,
+                });
+                if (mounted) pedaToast(context, 'Habilitation ajoutée');
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }
@@ -1542,7 +1538,7 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
       title: 'Ajouter une Autorisation de Niveau',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           children: <Widget>[
             PedaDropdown(
               label: 'Niveau Scolaire',
@@ -1551,44 +1547,43 @@ class _PedagogyTeachersTabState extends ConsumerState<PedagogyTeachersTab> {
               items: _levels.map((PedaSchoolLevel l) => (l.id, l.display)).toList(),
               onChanged: (String? v) => setModal(() => levelId = v),
             ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'Ajouter',
-                  busy: _busy,
-                  onPressed: () async {
-                    final String? yearId = pedaAcademicYearId(ref);
-                    if (levelId == null || yearId == null) return;
-                    setState(() => _busy = true);
-                    try {
-                      await _api!.addLevelAuth(p.id, <String, dynamic>{
-                        'academicYearId': yearId,
-                        'levelId': levelId,
-                      });
-                      if (mounted) pedaToast(context, 'Niveau autorisé ajouté.');
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'Ajouter',
+            busy: _busy,
+            onPressed: () async {
+              final String? yearId = pedaAcademicYearId(ref);
+              if (levelId == null || yearId == null) return;
+              setState(() => _busy = true);
+              try {
+                await _api!.addLevelAuth(p.id, <String, dynamic>{
+                  'academicYearId': yearId,
+                  'levelId': levelId,
+                });
+                if (mounted) pedaToast(context, 'Niveau autorisé ajouté.');
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }

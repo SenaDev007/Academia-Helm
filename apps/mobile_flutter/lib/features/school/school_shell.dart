@@ -92,6 +92,7 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
     if (!context.mounted) return;
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),

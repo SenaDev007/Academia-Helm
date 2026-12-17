@@ -462,7 +462,14 @@ class _ExamsPromotionTabState extends ConsumerState<ExamsPromotionTab> {
       builder: (BuildContext ctx) => Padding(
         padding: EdgeInsets.fromLTRB(
             20, 20, 20, 20 + MediaQuery.of(ctx).padding.bottom * 0.5),
-        child: Column(
+        // ⭐ P1 — la liste « Étapes exécutées » peut s'allonger : hauteur
+        //    plafonnée + scroll pour garder le bouton « Terminer » visible.
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.86,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
@@ -511,7 +518,9 @@ class _ExamsPromotionTabState extends ConsumerState<ExamsPromotionTab> {
             ),
           ],
         ),
-      ),
+            ),
+          ),
+        ),
     );
   }
 

@@ -734,7 +734,7 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) =>
             ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           shrinkWrap: true,
           children: <Widget>[
             PedaDropdown(
@@ -1010,75 +1010,74 @@ class _PedagogySubjectsTabState extends ConsumerState<PedagogySubjectsTab> {
                 ),
               ),
             ],
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: existing == null ? 'Créer la matière' : 'Enregistrer',
-                  busy: _busy,
-                  onPressed: () async {
-                    final String name = nameCtrl.text.trim();
-                    if (name.isEmpty || levelId == null) {
-                      pedaToast(ctx, 'Nom et niveau obligatoires', error: true);
-                      return;
-                    }
-                    final String? yearId = pedaAcademicYearId(ref);
-                    if (yearId == null) return;
-                    setState(() => _busy = true);
-                    try {
-                      final Map<String, dynamic> body = <String, dynamic>{
-                        'academicYearId': yearId,
-                        'schoolLevelId': levelId,
-                        'code': codeCtrl.text.trim().toUpperCase(),
-                        'name': name,
-                        if (abbrCtrl.text.trim().isNotEmpty)
-                          'abbreviation': abbrCtrl.text.trim().toUpperCase(),
-                        'coefficient': num.tryParse(coefCtrl.text) ?? 1,
-                        'weeklyHours': num.tryParse(hoursCtrl.text) ?? 0,
-                        if (_language.isNotEmpty) 'language': _language,
-                      };
-                      if (existing == null) {
-                        final Map<String, dynamic>? created =
-                            await _api!.createSubject(body);
-                        final String? newId =
-                            created?['id']?.toString() ?? created?['data']?['id']?.toString();
-                        if (targetClasses.isNotEmpty && newId != null) {
-                          await _api!.bulkClassSubjects(<String, dynamic>{
-                            'academicYearId': yearId,
-                            'classIds': targetClasses.toList(),
-                            'subjectIds': <String>[newId],
-                            'weeklyHours': num.tryParse(hoursCtrl.text) ?? 0,
-                            'coefficient': num.tryParse(coefCtrl.text) ?? 1,
-                            'useSubjectCoefficients': false,
-                          });
-                        }
-                        if (mounted) pedaToast(context, 'Matière créée');
-                      } else {
-                        await _api!.updateSubject(existing.id, body);
-                        if (mounted) pedaToast(context, 'Matière mise à jour');
-                      }
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: existing == null ? 'Créer la matière' : 'Enregistrer',
+            busy: _busy,
+            onPressed: () async {
+              final String name = nameCtrl.text.trim();
+              if (name.isEmpty || levelId == null) {
+                pedaToast(ctx, 'Nom et niveau obligatoires', error: true);
+                return;
+              }
+              final String? yearId = pedaAcademicYearId(ref);
+              if (yearId == null) return;
+              setState(() => _busy = true);
+              try {
+                final Map<String, dynamic> body = <String, dynamic>{
+                  'academicYearId': yearId,
+                  'schoolLevelId': levelId,
+                  'code': codeCtrl.text.trim().toUpperCase(),
+                  'name': name,
+                  if (abbrCtrl.text.trim().isNotEmpty)
+                    'abbreviation': abbrCtrl.text.trim().toUpperCase(),
+                  'coefficient': num.tryParse(coefCtrl.text) ?? 1,
+                  'weeklyHours': num.tryParse(hoursCtrl.text) ?? 0,
+                  if (_language.isNotEmpty) 'language': _language,
+                };
+                if (existing == null) {
+                  final Map<String, dynamic>? created =
+                      await _api!.createSubject(body);
+                  final String? newId =
+                      created?['id']?.toString() ?? created?['data']?['id']?.toString();
+                  if (targetClasses.isNotEmpty && newId != null) {
+                    await _api!.bulkClassSubjects(<String, dynamic>{
+                      'academicYearId': yearId,
+                      'classIds': targetClasses.toList(),
+                      'subjectIds': <String>[newId],
+                      'weeklyHours': num.tryParse(hoursCtrl.text) ?? 0,
+                      'coefficient': num.tryParse(coefCtrl.text) ?? 1,
+                      'useSubjectCoefficients': false,
+                    });
+                  }
+                  if (mounted) pedaToast(context, 'Matière créée');
+                } else {
+                  await _api!.updateSubject(existing.id, body);
+                  if (mounted) pedaToast(context, 'Matière mise à jour');
+                }
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }

@@ -1285,7 +1285,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
           : 'Rejeter la planification mensuelle',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           shrinkWrap: true,
           children: <Widget>[
             if (action == 'VALIDATE') ...<Widget>[
@@ -1325,70 +1325,69 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                 ),
               ),
             ],
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: action == 'VALIDATE'
-                      ? '✓ Valider la planification'
-                      : '✗ Confirmer le rejet',
-                  busy: _busy,
-                  bg: action == 'VALIDATE'
-                      ? const Color(0xFF0E9F6E)
-                      : const Color(0xFFE11D48),
-                  onPressed: () async {
-                    if (action == 'VALIDATE' && sig == null) {
-                      sig = await padKey.currentState?.export();
-                      if (sig == null) {
-                        pedaToast(ctx, 'Signature obligatoire', error: true);
-                        return;
-                      }
-                    }
-                    if (action == 'REJECT' && obsCtrl.text.trim().isEmpty) {
-                      pedaToast(ctx, 'Observation obligatoire', error: true);
-                      return;
-                    }
-                    final String? yearId = pedaAcademicYearId(ref);
-                    if (yearId == null) return;
-                    setState(() => _busy = true);
-                    try {
-                      await _api!.validateMonthlyPlan(
-                        action: action,
-                        directorSignature: action == 'VALIDATE' ? sig : null,
-                        directorObservation:
-                            action == 'REJECT' ? obsCtrl.text.trim() : null,
-                        yearId: yearId,
-                        classLevel: p.classLevel ?? '',
-                        month: p.monthNumber.toString(),
-                        teacherId: p.teacherId,
-                      );
-                      if (mounted) {
-                        pedaToast(context,
-                            '✅ Planification ${p.classLevel} — ${p.month} ${action == 'VALIDATE' ? 'validée' : 'rejetée'}');
-                      }
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      setState(() => _status = action == 'VALIDATE' ? 'VALIDATED' : 'REJECTED');
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: action == 'VALIDATE'
+                ? '✓ Valider la planification'
+                : '✗ Confirmer le rejet',
+            busy: _busy,
+            bg: action == 'VALIDATE'
+                ? const Color(0xFF0E9F6E)
+                : const Color(0xFFE11D48),
+            onPressed: () async {
+              if (action == 'VALIDATE' && sig == null) {
+                sig = await padKey.currentState?.export();
+                if (sig == null) {
+                  pedaToast(ctx, 'Signature obligatoire', error: true);
+                  return;
+                }
+              }
+              if (action == 'REJECT' && obsCtrl.text.trim().isEmpty) {
+                pedaToast(ctx, 'Observation obligatoire', error: true);
+                return;
+              }
+              final String? yearId = pedaAcademicYearId(ref);
+              if (yearId == null) return;
+              setState(() => _busy = true);
+              try {
+                await _api!.validateMonthlyPlan(
+                  action: action,
+                  directorSignature: action == 'VALIDATE' ? sig : null,
+                  directorObservation:
+                      action == 'REJECT' ? obsCtrl.text.trim() : null,
+                  yearId: yearId,
+                  classLevel: p.classLevel ?? '',
+                  month: p.monthNumber.toString(),
+                  teacherId: p.teacherId,
+                );
+                if (mounted) {
+                  pedaToast(context,
+                      '✅ Planification ${p.classLevel} — ${p.month} ${action == 'VALIDATE' ? 'validée' : 'rejetée'}');
+                }
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                setState(() => _status = action == 'VALIDATE' ? 'VALIDATED' : 'REJECTED');
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }
@@ -2040,7 +2039,7 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
           : 'Rejet du Cahier du Semainier',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           shrinkWrap: true,
           children: <Widget>[
             if (action == 'VALIDATED') ...<Widget>[
@@ -2082,67 +2081,66 @@ class _PedagogyValidationTabState extends ConsumerState<PedagogyValidationTab> {
                 ),
               ),
             ],
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: action == 'VALIDATED'
-                      ? 'Confirmer la signature'
-                      : 'Confirmer le rejet',
-                  busy: _busy,
-                  bg: action == 'VALIDATED'
-                      ? const Color(0xFF0E9F6E)
-                      : const Color(0xFFE11D48),
-                  onPressed: () async {
-                    if (action == 'REJECTED' && reasonCtrl.text.trim().isEmpty) {
-                      pedaToast(ctx, 'Motif du rejet obligatoire', error: true);
-                      return;
-                    }
-                    String? sig = _directorSignature;
-                    if (action == 'VALIDATED' && sig == null) {
-                      sig = await padKey.currentState?.export();
-                      if (sig == null) {
-                        pedaToast(ctx, 'Signature obligatoire', error: true);
-                        return;
-                      }
-                    }
-                    setState(() => _busy = true);
-                    try {
-                      await _api!.validateSeminarConfig(c.id, <String, dynamic>{
-                        'action': action,
-                        'directorSignature': action == 'VALIDATED' ? sig : '',
-                        'validatedBy': pedaUserId(ref),
-                        if (action == 'REJECTED')
-                          'rejectionReason': reasonCtrl.text.trim(),
-                      });
-                      if (mounted) {
-                        pedaToast(context,
-                            action == 'VALIDATED'
-                                ? '✅ Cahier du Semainier validé'
-                                : 'Cahier du Semainier rejeté');
-                      }
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: action == 'VALIDATED'
+                ? 'Confirmer la signature'
+                : 'Confirmer le rejet',
+            busy: _busy,
+            bg: action == 'VALIDATED'
+                ? const Color(0xFF0E9F6E)
+                : const Color(0xFFE11D48),
+            onPressed: () async {
+              if (action == 'REJECTED' && reasonCtrl.text.trim().isEmpty) {
+                pedaToast(ctx, 'Motif du rejet obligatoire', error: true);
+                return;
+              }
+              String? sig = _directorSignature;
+              if (action == 'VALIDATED' && sig == null) {
+                sig = await padKey.currentState?.export();
+                if (sig == null) {
+                  pedaToast(ctx, 'Signature obligatoire', error: true);
+                  return;
+                }
+              }
+              setState(() => _busy = true);
+              try {
+                await _api!.validateSeminarConfig(c.id, <String, dynamic>{
+                  'action': action,
+                  'directorSignature': action == 'VALIDATED' ? sig : '',
+                  'validatedBy': pedaUserId(ref),
+                  if (action == 'REJECTED')
+                    'rejectionReason': reasonCtrl.text.trim(),
+                });
+                if (mounted) {
+                  pedaToast(context,
+                      action == 'VALIDATED'
+                          ? '✅ Cahier du Semainier validé'
+                          : 'Cahier du Semainier rejeté');
+                }
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }

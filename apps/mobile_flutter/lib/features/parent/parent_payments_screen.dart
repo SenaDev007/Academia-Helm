@@ -1934,7 +1934,14 @@ class _ParentPaymentsScreenState extends ConsumerState<ParentPaymentsScreen> {
             BorderRadius.vertical(top: Radius.circular(HelmRadius.sheet)),
       ),
       builder: (BuildContext ctx) => SafeArea(
-        child: Padding(
+        // ⭐ fix modale : Column fixe potentiellement longue → rendue
+        //    scrollable avec plafond de hauteur (boutons toujours visibles).
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.86,
+          ),
+          child: SingleChildScrollView(
+            child: Padding(
           padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -2016,6 +2023,8 @@ class _ParentPaymentsScreenState extends ConsumerState<ParentPaymentsScreen> {
                 height: 44,
               ),
             ],
+          ),
+            ),
           ),
         ),
       ),

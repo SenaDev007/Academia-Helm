@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -223,9 +224,15 @@ class _ProfileSheetState extends ConsumerState<_ProfileSheet> {
   @override
   Widget build(BuildContext context) {
     final AuthState auth = ref.watch(authControllerProvider);
+    // ⭐ fix modale (P2) : champs texte présents → le sheet doit se réduire
+    //    quand le clavier s'ouvre (padding viewInsets) et la hauteur fixe
+    //    est amputée de l'inset pour éviter tout débordement.
+    final double viewInset = MediaQuery.of(context).viewInsets.bottom;
     final double maxHeight = MediaQuery.of(context).size.height * 0.82;
-    return SizedBox(
-      height: maxHeight,
+    return Padding(
+      padding: EdgeInsets.only(bottom: viewInset),
+      child: SizedBox(
+      height: math.max(220.0, maxHeight - viewInset),
       child: Column(
         children: <Widget>[
           Padding(
@@ -545,6 +552,7 @@ class _ProfileSheetState extends ConsumerState<_ProfileSheet> {
                   ),
           ),
         ],
+      ),
       ),
     );
   }

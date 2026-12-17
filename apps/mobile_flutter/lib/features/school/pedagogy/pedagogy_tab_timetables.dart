@@ -2107,44 +2107,43 @@ class _PedagogyTimetablesTabState extends ConsumerState<PedagogyTimetablesTab> {
       title: 'Renommer l\u2019emploi du temps',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           shrinkWrap: true,
           children: <Widget>[
             PedaField(label: 'Nom de l\u2019EDT', controller: ctrl),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'Renommer',
-                  busy: _busy,
-                  onPressed: () async {
-                    if (ctrl.text.trim().isEmpty) return;
-                    setState(() => _busy = true);
-                    try {
-                      await _api!.renameTimetable(t.id, ctrl.text.trim());
-                      if (mounted) pedaToast(context, 'EDT renommé');
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'Renommer',
+            busy: _busy,
+            onPressed: () async {
+              if (ctrl.text.trim().isEmpty) return;
+              setState(() => _busy = true);
+              try {
+                await _api!.renameTimetable(t.id, ctrl.text.trim());
+                if (mounted) pedaToast(context, 'EDT renommé');
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }

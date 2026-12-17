@@ -1560,7 +1560,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
       title: '$subj — ${_dayLabels[dayIdx]}',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           shrinkWrap: true,
           children: <Widget>[
             // ⭐ 2026-12-15 — ZONE ENRICHIE (miroir du RichTextEditor web) :
@@ -1573,49 +1573,48 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
               maxLines: 14,
               hint: 'Contenu / activités de la séance…',
             ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'OK',
-                  onPressed: () {
-                    setState(() {
-                      _cellContent[key] = ctrl.text.trim();
-                      _cellHtml[key] = pedaPlainToHtmlRich(ctrl.text.trim());
-                      // ⭐ AUTO-MARQUAGE web (l.1191-1214) : MATH/EPS/EST —
-                      //    dès que la cellule est REMPLIE, la séance est
-                      //    automatiquement « fiche à préparer » (sans nom),
-                      //    sauf si l'enseignant a déjà marqué des fiches.
-                      if (pedaMatiereFicheSansSousMatiere(subj) &&
-                          ctrl.text.trim().isNotEmpty) {
-                        final Map<String, dynamic> dayMap =
-                            (_fichesAPreparer[_days[dayIdx]] ??=
-                                <String, dynamic>{}) as Map<String, dynamic>;
-                        final List<Map<String, String>> existing =
-                            pedaNormaliserFichesAPreparer(dayMap[subj]);
-                        if (existing.isEmpty) {
-                          dayMap[subj] = <Map<String, String>>[
-                            <String, String>{'nom': ''}
-                          ];
-                        }
-                      }
-                    });
-                    Navigator.of(ctx).pop();
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'OK',
+            onPressed: () {
+              setState(() {
+                _cellContent[key] = ctrl.text.trim();
+                _cellHtml[key] = pedaPlainToHtmlRich(ctrl.text.trim());
+                // ⭐ AUTO-MARQUAGE web (l.1191-1214) : MATH/EPS/EST —
+                //    dès que la cellule est REMPLIE, la séance est
+                //    automatiquement « fiche à préparer » (sans nom),
+                //    sauf si l'enseignant a déjà marqué des fiches.
+                if (pedaMatiereFicheSansSousMatiere(subj) &&
+                    ctrl.text.trim().isNotEmpty) {
+                  final Map<String, dynamic> dayMap =
+                      (_fichesAPreparer[_days[dayIdx]] ??=
+                          <String, dynamic>{}) as Map<String, dynamic>;
+                  final List<Map<String, String>> existing =
+                      pedaNormaliserFichesAPreparer(dayMap[subj]);
+                  if (existing.isEmpty) {
+                    dayMap[subj] = <Map<String, String>>[
+                      <String, String>{'nom': ''}
+                    ];
+                  }
+                }
+              });
+              Navigator.of(ctx).pop();
+            },
+          ),
+        ],
       ),
     );
   }
@@ -2249,7 +2248,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
       full: true,
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           children: <Widget>[
             PedaField(
               label: 'Titre *',
@@ -2296,54 +2295,53 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'Créer le devoir',
-                  busy: _busy,
-                  onPressed: () async {
-                    if (titleCtrl.text.trim().isEmpty || dueCtrl.text.trim().isEmpty) {
-                      pedaToast(ctx, 'Titre et échéance obligatoires', error: true);
-                      return;
-                    }
-                    setState(() => _busy = true);
-                    try {
-                      await widget.api.createHomework(<String, dynamic>{
-                        'academicYearId': pedaAcademicYearId(ref),
-                        'schoolLevelId': _journal?['schoolLevelId'],
-                        'teacherId': widget.profile?.teacherId ?? pedaUserId(ref),
-                        'classId': _classId,
-                        'title': titleCtrl.text.trim(),
-                        'description': descCtrl.text.trim(),
-                        'dueDate': dueCtrl.text.trim(),
-                        'taskType': type,
-                        'maxScore': num.tryParse(maxCtrl.text) ?? 20,
-                        'cahierJournalId': _journalId,
-                      });
-                      if (mounted) pedaToast(context, 'Devoir créé');
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      await _loadJournal();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'Créer le devoir',
+            busy: _busy,
+            onPressed: () async {
+              if (titleCtrl.text.trim().isEmpty || dueCtrl.text.trim().isEmpty) {
+                pedaToast(ctx, 'Titre et échéance obligatoires', error: true);
+                return;
+              }
+              setState(() => _busy = true);
+              try {
+                await widget.api.createHomework(<String, dynamic>{
+                  'academicYearId': pedaAcademicYearId(ref),
+                  'schoolLevelId': _journal?['schoolLevelId'],
+                  'teacherId': widget.profile?.teacherId ?? pedaUserId(ref),
+                  'classId': _classId,
+                  'title': titleCtrl.text.trim(),
+                  'description': descCtrl.text.trim(),
+                  'dueDate': dueCtrl.text.trim(),
+                  'taskType': type,
+                  'maxScore': num.tryParse(maxCtrl.text) ?? 20,
+                  'cahierJournalId': _journalId,
+                });
+                if (mounted) pedaToast(context, 'Devoir créé');
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                await _loadJournal();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }
@@ -2488,7 +2486,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
       title: 'Soumettre au directeur',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           shrinkWrap: true,
           children: <Widget>[
             PedaInfoRow(label: 'Classe', value: _currentClass?.className ?? '—'),
@@ -2545,58 +2543,57 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
               fg: const Color(0xFF9F1239),
               icon: Icons.warning_amber_outlined,
             ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'Soumettre',
-                  busy: _busy,
-                  bg: const Color(0xFF0E9F6E),
-                  onPressed: () async {
-                    if (_journalId == null) return;
-                    setState(() => _busy = true);
-                    try {
-                      await _saveJournalInternal();
-                      final Map<String, dynamic>? resp = await widget.api
-                          .submitCahierJournalWithFiches(
-                              _journalId!, days.toList());
-                      if (mounted) {
-                        // ⭐ Toasts web (l.1141-1143) : soumission + fiches
-                        //    comptées côté backend.
-                        final int totalFiches =
-                            (resp?['totalFiches'] as num?)?.toInt() ?? 0;
-                        pedaToast(
-                            context, 'Cahier journal soumis au directeur');
-                        if (totalFiches > 0) {
-                          pedaToast(context,
-                              '$totalFiches fiche(s) pédagogique(s) soumise(s) — le directeur a été notifié');
-                        }
-                      }
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      await _loadJournal();
-                      // ⭐ Parité web (handleJournalSubmitted) : bascule vers
-                      //    l'onglet Fiches après soumission.
-                      if (mounted) setState(() => _subTab = 'fiches');
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'Soumettre',
+            busy: _busy,
+            bg: const Color(0xFF0E9F6E),
+            onPressed: () async {
+              if (_journalId == null) return;
+              setState(() => _busy = true);
+              try {
+                await _saveJournalInternal();
+                final Map<String, dynamic>? resp = await widget.api
+                    .submitCahierJournalWithFiches(
+                        _journalId!, days.toList());
+                if (mounted) {
+                  // ⭐ Toasts web (l.1141-1143) : soumission + fiches
+                  //    comptées côté backend.
+                  final int totalFiches =
+                      (resp?['totalFiches'] as num?)?.toInt() ?? 0;
+                  pedaToast(
+                      context, 'Cahier journal soumis au directeur');
+                  if (totalFiches > 0) {
+                    pedaToast(context,
+                        '$totalFiches fiche(s) pédagogique(s) soumise(s) — le directeur a été notifié');
+                  }
+                }
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                await _loadJournal();
+                // ⭐ Parité web (handleJournalSubmitted) : bascule vers
+                //    l'onglet Fiches après soumission.
+                if (mounted) setState(() => _subTab = 'fiches');
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }
@@ -4416,136 +4413,153 @@ class _FicheEditorSheetState extends State<_FicheEditorSheet> {
   @override
   Widget build(BuildContext context) {
     final String sheetType = _form['sheetType']?.toString() ?? 'MATH';
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+    // ⭐ PEDA-B — Footer sticky : boutons toujours visibles en bas du sheet
+    //    (ListView dans un Expanded, actions hors zone scrollable — miroir du
+    //    footer `actions:` de pedaSheet, inapplicable ici car les boutons
+    //    dépendent de l'état privé de ce widget).
+    return Column(
       children: <Widget>[
-        // ── VERROUS / RETOURS DU DIRECTEUR ──
-        if (_readOnly)
-          PedaBanner(
-            text: 'Fiche en lecture seule (statut : $_status) — '
-                'seul le directeur peut la faire évoluer.',
-            bg: const Color(0xFFF1F5F9),
-            fg: const Color(0xFF64748B),
-            icon: Icons.lock_outline_rounded,
-          ),
-        if (_status == 'REJECTED' &&
-            (_form['rejectionReason']?.toString() ?? '').trim().isNotEmpty)
-          PedaBanner(
-            text: 'Motif du rejet : ${_form['rejectionReason']}',
-            bg: const Color(0xFFFFF1F2),
-            fg: const Color(0xFF9F1239),
-            icon: Icons.warning_amber_outlined,
-          ),
-        if (_status != 'DRAFT' &&
-            pedaHtmlToPlain(_form['directorObservation']?.toString() ?? '')
-                .trim()
-                .isNotEmpty) ...<Widget>[
-          const SizedBox(height: 8),
-          _obsBox('générale',
-              pedaHtmlToPlain(_form['directorObservation']!.toString())),
-        ],
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            children: <Widget>[
+              // ── VERROUS / RETOURS DU DIRECTEUR ──
+              if (_readOnly)
+                PedaBanner(
+                  text: 'Fiche en lecture seule (statut : $_status) — '
+                      'seul le directeur peut la faire évoluer.',
+                  bg: const Color(0xFFF1F5F9),
+                  fg: const Color(0xFF64748B),
+                  icon: Icons.lock_outline_rounded,
+                ),
+              if (_status == 'REJECTED' &&
+                  (_form['rejectionReason']?.toString() ?? '').trim().isNotEmpty)
+                PedaBanner(
+                  text: 'Motif du rejet : ${_form['rejectionReason']}',
+                  bg: const Color(0xFFFFF1F2),
+                  fg: const Color(0xFF9F1239),
+                  icon: Icons.warning_amber_outlined,
+                ),
+              if (_status != 'DRAFT' &&
+                  pedaHtmlToPlain(_form['directorObservation']?.toString() ?? '')
+                      .trim()
+                      .isNotEmpty) ...<Widget>[
+                const SizedBox(height: 8),
+                _obsBox('générale',
+                    pedaHtmlToPlain(_form['directorObservation']!.toString())),
+              ],
 
-        // ── TYPE DE FICHE ──
-        _sectionTitle('Type de fiche pédagogique',
-            color: HelmPalette.graphite700),
-        if (widget.maternelleClass) ...<Widget>[
-          PedaChipMulti(
-            options: const <(String, String)>[
-              ('DOMAINE', 'Fiche pédagogique domaine'),
-              ('DOMAINE_2', 'Fiche pédagogique domaine 2'),
+              // ── TYPE DE FICHE ──
+              _sectionTitle('Type de fiche pédagogique',
+                  color: HelmPalette.graphite700),
+              if (widget.maternelleClass) ...<Widget>[
+                PedaChipMulti(
+                  options: const <(String, String)>[
+                    ('DOMAINE', 'Fiche pédagogique domaine'),
+                    ('DOMAINE_2', 'Fiche pédagogique domaine 2'),
+                  ],
+                  selected: <String>{sheetType},
+                  onToggle: (String id) =>
+                      setState(() => _form['sheetType'] = id),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Domaines 1, 3, 4 et 5 : le numéro du domaine est attribué '
+                  'automatiquement selon la matière choisie.',
+                  style: TextStyle(fontSize: 9.5, color: HelmPalette.graphite500),
+                ),
+              ] else
+                PedaChipMulti(
+                  options: _primaireTypes,
+                  selected: <String>{sheetType},
+                  onToggle: (String id) =>
+                      setState(() => _form['sheetType'] = id),
+                ),
+
+              // ⭐ 2026-12-16 — PARITÉ WEB (FicheAiExtractionModal, l.1645-1648) :
+              //    « Extraire depuis des captures (IA) » — le contexte déclaré
+              //    (niveau × type × sous-matière × domaine × classe) construit le
+              //    prompt d'extraction ; POST asynchrone + polling du jobId.
+              if (!_readOnly) ...<Widget>[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: PedaButton(
+                    label: 'Extraire depuis des captures (IA)',
+                    icon: Icons.auto_awesome_outlined,
+                    small: true,
+                    bg: const Color(0xFF7C3AED),
+                    onPressed: () => _extractAi(context),
+                  ),
+                ),
+              ],
+
+              // ── DOCUMENT ──
+              const SizedBox(height: 10),
+              if (_isMaternelleFiche)
+                _maternelleDocument()
+              else ...<Widget>[
+                _primaireHeader(sheetType),
+                _obsBox('En-tête', _dirObs('en_tete')),
+                _sectionTitle('I- Éléments de planification'),
+                _rich('Compétences disciplinaires', 'competence'),
+                _rich('Compétences transversales', 'habilete'),
+                _rich('Compétences transdisciplinaires', 'prealable'),
+                _rich('Connaissances et techniques', 'contenu'),
+                _rich('Stratégie objet d\u2019apprentissage', 'methodes'),
+                _rich(
+                    'Stratégie d\u2019enseignement/apprentissage/évaluation',
+                    'moyensDidactiques'),
+                // ⭐ Piège web : la clé « evaluation » stocke « Matériel ».
+                _rich('Matériel', 'evaluation'),
+                _primaireIbis(sheetType),
+                _sectionTitle('II- Déroulement'),
+                _deroulementTable(),
+                _obsBox('Déroulement', _dirObs('deroulement')),
+                _sectionTitle('III- Retour et projection'),
+                _rich('Objectivation — Consignes', 'objectivation'),
+                _rich('Objectivation — Résultats attendus', 'objectivationResultat'),
+                _rich('Évaluation — Consignes', 'evalRetour'),
+                _rich('Évaluation — Résultats attendus', 'evalRetourResultat'),
+                _rich('Projection — Consignes', 'projection'),
+                _rich('Projection — Résultats attendus', 'projectionResultat'),
+                _obsBox('Retour et projection', _dirObs('retour_projection')),
+                _sectionTitle('IV- Retenons', color: const Color(0xFFB45309)),
+                _rich('La leçon à retenir de la séance…', 'retenons',
+                    minLines: 4, maxLines: 10),
+              ],
+
             ],
-            selected: <String>{sheetType},
-            onToggle: (String id) =>
-                setState(() => _form['sheetType'] = id),
           ),
-          const SizedBox(height: 4),
-          const Text(
-            'Domaines 1, 3, 4 et 5 : le numéro du domaine est attribué '
-            'automatiquement selon la matière choisie.',
-            style: TextStyle(fontSize: 9.5, color: HelmPalette.graphite500),
+        ),
+        Container(
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            border: Border(
+                top: BorderSide(color: Color(0xFFE2E8F0), width: 1)),
           ),
-        ] else
-          PedaChipMulti(
-            options: _primaireTypes,
-            selected: <String>{sheetType},
-            onToggle: (String id) =>
-                setState(() => _form['sheetType'] = id),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: <Widget>[
+              PedaButton(
+                label: 'Annuler',
+                small: true,
+                bg: const Color(0xFFF1F5F9),
+                fg: HelmPalette.graphite700,
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+              const SizedBox(width: 8),
+              PedaButton(
+                label: widget.existing == null
+                    ? 'Créer la fiche'
+                    : 'Mettre à jour',
+                icon: Icons.save_outlined,
+                busy: _saving,
+                onPressed: _readOnly ? null : _save,
+              ),
+            ],
           ),
-
-        // ⭐ 2026-12-16 — PARITÉ WEB (FicheAiExtractionModal, l.1645-1648) :
-        //    « Extraire depuis des captures (IA) » — le contexte déclaré
-        //    (niveau × type × sous-matière × domaine × classe) construit le
-        //    prompt d'extraction ; POST asynchrone + polling du jobId.
-        if (!_readOnly) ...<Widget>[
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: PedaButton(
-              label: 'Extraire depuis des captures (IA)',
-              icon: Icons.auto_awesome_outlined,
-              small: true,
-              bg: const Color(0xFF7C3AED),
-              onPressed: () => _extractAi(context),
-            ),
-          ),
-        ],
-
-        // ── DOCUMENT ──
-        const SizedBox(height: 10),
-        if (_isMaternelleFiche)
-          _maternelleDocument()
-        else ...<Widget>[
-          _primaireHeader(sheetType),
-          _obsBox('En-tête', _dirObs('en_tete')),
-          _sectionTitle('I- Éléments de planification'),
-          _rich('Compétences disciplinaires', 'competence'),
-          _rich('Compétences transversales', 'habilete'),
-          _rich('Compétences transdisciplinaires', 'prealable'),
-          _rich('Connaissances et techniques', 'contenu'),
-          _rich('Stratégie objet d\u2019apprentissage', 'methodes'),
-          _rich(
-              'Stratégie d\u2019enseignement/apprentissage/évaluation',
-              'moyensDidactiques'),
-          // ⭐ Piège web : la clé « evaluation » stocke « Matériel ».
-          _rich('Matériel', 'evaluation'),
-          _primaireIbis(sheetType),
-          _sectionTitle('II- Déroulement'),
-          _deroulementTable(),
-          _obsBox('Déroulement', _dirObs('deroulement')),
-          _sectionTitle('III- Retour et projection'),
-          _rich('Objectivation — Consignes', 'objectivation'),
-          _rich('Objectivation — Résultats attendus', 'objectivationResultat'),
-          _rich('Évaluation — Consignes', 'evalRetour'),
-          _rich('Évaluation — Résultats attendus', 'evalRetourResultat'),
-          _rich('Projection — Consignes', 'projection'),
-          _rich('Projection — Résultats attendus', 'projectionResultat'),
-          _obsBox('Retour et projection', _dirObs('retour_projection')),
-          _sectionTitle('IV- Retenons', color: const Color(0xFFB45309)),
-          _rich('La leçon à retenir de la séance…', 'retenons',
-              minLines: 4, maxLines: 10),
-        ],
-
-        const SizedBox(height: 16),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: <Widget>[
-            PedaButton(
-              label: 'Annuler',
-              small: true,
-              bg: const Color(0xFFF1F5F9),
-              fg: HelmPalette.graphite700,
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-            const SizedBox(width: 8),
-            PedaButton(
-              label: widget.existing == null
-                  ? 'Créer la fiche'
-                  : 'Mettre à jour',
-              icon: Icons.save_outlined,
-              busy: _saving,
-              onPressed: _readOnly ? null : _save,
-            ),
-          ],
         ),
       ],
     );

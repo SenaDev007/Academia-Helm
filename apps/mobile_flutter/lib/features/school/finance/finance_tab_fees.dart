@@ -520,11 +520,25 @@ class _FinanceFeesTabState extends ConsumerState<FinanceFeesTab> {
   Future<void> _openCopyYear() async {
     final ({String from, String to})? sel = await showModalBottomSheet<({String from, String to})>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (BuildContext ctx) => _CopyYearSheet(years: _years),
+      builder: (BuildContext ctx) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+        child: SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.86,
+            ),
+            child: SingleChildScrollView(
+              child: _CopyYearSheet(years: _years),
+            ),
+          ),
+        ),
+      ),
     );
     if (sel == null || sel.from.isEmpty || sel.to.isEmpty || sel.from == sel.to) return;
     setState(() => _busy = true);

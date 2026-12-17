@@ -2944,7 +2944,8 @@ class _NewPaymentSheetState extends ConsumerState<_NewPaymentSheet> {
   Widget build(BuildContext context) {
     final double padBottom = MediaQuery.of(context).viewPadding.bottom;
     return Padding(
-      padding: EdgeInsets.only(bottom: padBottom),
+      padding: EdgeInsets.only(
+          bottom: padBottom + MediaQuery.of(context).viewInsets.bottom),
       child: DraggableScrollableSheet(
         initialChildSize: 0.94,
         maxChildSize: 0.96,
@@ -3997,7 +3998,8 @@ class _EditPaymentSheetState extends ConsumerState<_EditPaymentSheet> {
     final bool amountChanged =
         (amountNum - _d(widget.txn.amount)).abs() > 0.005;
     return Padding(
-      padding: EdgeInsets.only(bottom: padBottom),
+      padding: EdgeInsets.only(
+          bottom: padBottom + MediaQuery.of(context).viewInsets.bottom),
       child: DraggableScrollableSheet(
         initialChildSize: 0.92,
         maxChildSize: 0.95,
@@ -4341,7 +4343,8 @@ class _DeletePaymentSheetState extends ConsumerState<_DeletePaymentSheet> {
   Widget build(BuildContext context) {
     final double padBottom = MediaQuery.of(context).viewPadding.bottom;
     return Padding(
-      padding: EdgeInsets.only(bottom: padBottom),
+      padding: EdgeInsets.only(
+          bottom: padBottom + MediaQuery.of(context).viewInsets.bottom),
       child: DraggableScrollableSheet(
         initialChildSize: 0.6,
         maxChildSize: 0.85,
@@ -4480,7 +4483,8 @@ class _UnblockSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final double padBottom = MediaQuery.of(context).viewPadding.bottom;
     return Padding(
-      padding: EdgeInsets.only(bottom: padBottom),
+      padding: EdgeInsets.only(
+          bottom: padBottom + MediaQuery.of(context).viewInsets.bottom),
       child: DraggableScrollableSheet(
         initialChildSize: 0.55,
         maxChildSize: 0.8,
@@ -4582,7 +4586,8 @@ class _SheetScaffold extends StatelessWidget {
   Widget build(BuildContext context) {
     final double padBottom = MediaQuery.of(context).viewPadding.bottom;
     return Padding(
-      padding: EdgeInsets.only(bottom: padBottom),
+      padding: EdgeInsets.only(
+          bottom: padBottom + MediaQuery.of(context).viewInsets.bottom),
       child: DraggableScrollableSheet(
         initialChildSize: 0.6,
         maxChildSize: 0.9,

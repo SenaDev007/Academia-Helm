@@ -1211,9 +1211,17 @@ class _SheetEditorSheetState extends ConsumerState<_SheetEditorSheet> {
   Widget build(BuildContext context) {
     final double topInset = MediaQuery.of(context).padding.top;
     return Padding(
-      padding: EdgeInsets.fromLTRB(0, topInset + 10, 0, 0),
+      padding: EdgeInsets.fromLTRB(
+          0,
+          topInset + 10,
+          0,
+          MediaQuery.of(context).viewInsets.bottom),
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.92,
+        // ⭐ P2 — hauteur réduite du clavier virtuel : champs d'édition et
+        //    bouton d'enregistrement restent accessibles quand le clavier
+        //    s'ouvre.
+        height: MediaQuery.of(context).size.height * 0.92 -
+            MediaQuery.of(context).viewInsets.bottom,
         child: Column(
           children: <Widget>[
             Padding(

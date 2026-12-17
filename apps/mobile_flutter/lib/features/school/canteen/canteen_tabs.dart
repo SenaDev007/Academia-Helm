@@ -908,183 +908,186 @@ Future<bool> showCanteenEnrollWizard(
             setS(() {});
           });
         }
-        return SizedBox(
-          height: MediaQuery.of(bctx2).size.height * 0.78,
-          child: Column(
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.all(14),
-                child: Row(
-                  children: <Widget>[
-                    const Text("Inscrire un élève",
-                        style: TextStyle(fontSize: 16,
-                            fontWeight: FontWeight.w800)),
-                    const Spacer(),
-                    Text('Étape ${step + 1}/3',
-                        style: const TextStyle(fontSize: 11.5,
-                            color: HelmPalette.graphite500)),
-                  ],
-                ),
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: step == 0
-                    ? ListView(
-                        children: <Widget>[
-                          if (classes.isEmpty)
-                            const Padding(
-                              padding: EdgeInsets.all(20),
-                              child: Center(
-                                  child: Text('Chargement des classes…',
-                                      style: TextStyle(fontSize: 12.5))),
-                            )
-                          else
-                            ...classes.map((CanteenClassRef c) => ListTile(
-                                  dense: true,
-                                  leading: const Icon(Icons.class_outlined,
-                                      size: 18, color: HelmPalette.navySite),
-                                  title: Text(c.name,
-                                      style: const TextStyle(fontSize: 13.5)),
-                                  onTap: () {
-                                    cls = c;
-                                    step = 1;
-                                    repo.studentsByClass(c.id).then(
-                                        (List<CanteenStudentRef> l) {
-                                      students = l;
-                                      setS(() {});
-                                    });
-                                    setS(() {});
-                                  },
-                                )),
-                        ],
-                      )
-                    : step == 1
-                        ? Column(
-                            children: <Widget>[
-                              Padding(
-                                padding: const EdgeInsets.all(10),
-                                child: TextField(
-                                  controller: q,
-                                  decoration: InputDecoration(
-                                    hintText: 'Rechercher dans ${cls!.name}…',
-                                    prefixIcon: const Icon(Icons.search,
-                                        size: 18),
-                                    isDense: true,
-                                    border: const OutlineInputBorder(),
-                                  ),
-                                  onChanged: (String v) => setS(() {}),
-                                ),
-                              ),
-                              Expanded(
-                                child: students.isEmpty
-                                    ? const Center(
-                                        child: Text('Aucun élève dans cette classe.',
-                                            style: TextStyle(fontSize: 12.5)))
-                                    : ListView(
-                                        children: students
-                                            .where((CanteenStudentRef s) =>
-                                                q.text.isEmpty ||
-                                                s.name.toLowerCase().contains(
-                                                    q.text.toLowerCase()) ||
-                                                (s.matricule ?? '')
-                                                    .toLowerCase()
-                                                    .contains(
-                                                        q.text.toLowerCase()))
-                                            .map((CanteenStudentRef s) =>
-                                                ListTile(
-                                                  dense: true,
-                                                  leading: CircleAvatar(
-                                                    radius: 14,
-                                                    backgroundColor:
-                                                        HelmPalette.navySite,
-                                                    child: Text(
-                                                        s.name.isNotEmpty
-                                                            ? s.name[0]
-                                                                .toUpperCase()
-                                                            : '·',
-                                                        style: const TextStyle(
-                                                            fontSize: 11,
-                                                            color:
-                                                                Colors.white)),
-                                                  ),
-                                                  title: Text(s.name,
-                                                      style: const TextStyle(
-                                                          fontSize: 13)),
-                                                  subtitle: s.matricule != null
-                                                      ? Text(s.matricule!,
-                                                          style: const TextStyle(
-                                                              fontSize: 11))
-                                                      : null,
-                                                  onTap: () {
-                                                    student = s;
-                                                    step = 2;
-                                                    setS(() {});
-                                                  },
-                                                ))
-                                            .toList(),
-                                      ),
-                              ),
-                            ],
-                          )
-                        : Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: <Widget>[
-                                Text('Élève : ${student!.name}',
-                                    style: const TextStyle(fontSize: 14,
-                                        fontWeight: FontWeight.w700)),
-                                Text('Classe : ${cls!.name}',
-                                    style: const TextStyle(fontSize: 12.5,
-                                        color: HelmPalette.graphite500)),
-                                const SizedBox(height: 14),
-                                const Text('Régime alimentaire',
-                                    style: TextStyle(fontSize: 12.5,
-                                        fontWeight: FontWeight.w700)),
-                                const SizedBox(height: 6),
-                                ...<String>[
-                                  'Standard', 'Végétarien', 'Sans porc', 'Sans gluten',
-                                ].map((String r) => RadioListTile<String>(
-                                      dense: true,
-                                      contentPadding: EdgeInsets.zero,
-                                      value: r,
-                                      groupValue: regime,
-                                      title: Text(r,
-                                          style: const TextStyle(fontSize: 13.5)),
-                                      activeColor: HelmPalette.navySite,
-                                      onChanged: (String? v) =>
-                                          setS(() => regime = v ?? 'Standard'),
-                                    )),
-                                const Spacer(),
-                                GradientButton(
-                                  label: 'Inscrire',
-                                  onPressed: () =>
-                                      Navigator.pop(bctx2, true),
-                                ),
-                              ],
-                            ),
-                          ),
-              ),
-              SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+        return Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(bctx2).viewInsets.bottom),
+          child: SizedBox(
+            height: MediaQuery.of(bctx2).size.height * 0.78,
+            child: Column(
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.all(14),
                   child: Row(
                     children: <Widget>[
-                      if (step > 0)
-                        TextButton(
-                          onPressed: () => setS(() => step = step - 1),
-                          child: const Text('Retour'),
-                        ),
+                      const Text("Inscrire un élève",
+                          style: TextStyle(fontSize: 16,
+                              fontWeight: FontWeight.w800)),
                       const Spacer(),
-                      TextButton(
-                        onPressed: () => Navigator.pop(bctx2, false),
-                        child: const Text('Annuler'),
-                      ),
+                      Text('Étape ${step + 1}/3',
+                          style: const TextStyle(fontSize: 11.5,
+                              color: HelmPalette.graphite500)),
                     ],
                   ),
                 ),
-              ),
-            ],
+                const Divider(height: 1),
+                Expanded(
+                  child: step == 0
+                      ? ListView(
+                          children: <Widget>[
+                            if (classes.isEmpty)
+                              const Padding(
+                                padding: EdgeInsets.all(20),
+                                child: Center(
+                                    child: Text('Chargement des classes…',
+                                        style: TextStyle(fontSize: 12.5))),
+                              )
+                            else
+                              ...classes.map((CanteenClassRef c) => ListTile(
+                                    dense: true,
+                                    leading: const Icon(Icons.class_outlined,
+                                        size: 18, color: HelmPalette.navySite),
+                                    title: Text(c.name,
+                                        style: const TextStyle(fontSize: 13.5)),
+                                    onTap: () {
+                                      cls = c;
+                                      step = 1;
+                                      repo.studentsByClass(c.id).then(
+                                          (List<CanteenStudentRef> l) {
+                                        students = l;
+                                        setS(() {});
+                                      });
+                                      setS(() {});
+                                    },
+                                  )),
+                          ],
+                        )
+                      : step == 1
+                          ? Column(
+                              children: <Widget>[
+                                Padding(
+                                  padding: const EdgeInsets.all(10),
+                                  child: TextField(
+                                    controller: q,
+                                    decoration: InputDecoration(
+                                      hintText: 'Rechercher dans ${cls!.name}…',
+                                      prefixIcon: const Icon(Icons.search,
+                                          size: 18),
+                                      isDense: true,
+                                      border: const OutlineInputBorder(),
+                                    ),
+                                    onChanged: (String v) => setS(() {}),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: students.isEmpty
+                                      ? const Center(
+                                          child: Text('Aucun élève dans cette classe.',
+                                              style: TextStyle(fontSize: 12.5)))
+                                      : ListView(
+                                          children: students
+                                              .where((CanteenStudentRef s) =>
+                                                  q.text.isEmpty ||
+                                                  s.name.toLowerCase().contains(
+                                                      q.text.toLowerCase()) ||
+                                                  (s.matricule ?? '')
+                                                      .toLowerCase()
+                                                      .contains(
+                                                          q.text.toLowerCase()))
+                                              .map((CanteenStudentRef s) =>
+                                                  ListTile(
+                                                    dense: true,
+                                                    leading: CircleAvatar(
+                                                      radius: 14,
+                                                      backgroundColor:
+                                                          HelmPalette.navySite,
+                                                      child: Text(
+                                                          s.name.isNotEmpty
+                                                              ? s.name[0]
+                                                                  .toUpperCase()
+                                                              : '·',
+                                                          style: const TextStyle(
+                                                              fontSize: 11,
+                                                              color:
+                                                                  Colors.white)),
+                                                    ),
+                                                    title: Text(s.name,
+                                                        style: const TextStyle(
+                                                            fontSize: 13)),
+                                                    subtitle: s.matricule != null
+                                                        ? Text(s.matricule!,
+                                                            style: const TextStyle(
+                                                                fontSize: 11))
+                                                        : null,
+                                                    onTap: () {
+                                                      student = s;
+                                                      step = 2;
+                                                      setS(() {});
+                                                    },
+                                                  ))
+                                              .toList(),
+                                        ),
+                                ),
+                              ],
+                            )
+                          : Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: <Widget>[
+                                  Text('Élève : ${student!.name}',
+                                      style: const TextStyle(fontSize: 14,
+                                          fontWeight: FontWeight.w700)),
+                                  Text('Classe : ${cls!.name}',
+                                      style: const TextStyle(fontSize: 12.5,
+                                          color: HelmPalette.graphite500)),
+                                  const SizedBox(height: 14),
+                                  const Text('Régime alimentaire',
+                                      style: TextStyle(fontSize: 12.5,
+                                          fontWeight: FontWeight.w700)),
+                                  const SizedBox(height: 6),
+                                  ...<String>[
+                                    'Standard', 'Végétarien', 'Sans porc', 'Sans gluten',
+                                  ].map((String r) => RadioListTile<String>(
+                                        dense: true,
+                                        contentPadding: EdgeInsets.zero,
+                                        value: r,
+                                        groupValue: regime,
+                                        title: Text(r,
+                                            style: const TextStyle(fontSize: 13.5)),
+                                        activeColor: HelmPalette.navySite,
+                                        onChanged: (String? v) =>
+                                            setS(() => regime = v ?? 'Standard'),
+                                      )),
+                                  const Spacer(),
+                                  GradientButton(
+                                    label: 'Inscrire',
+                                    onPressed: () =>
+                                        Navigator.pop(bctx2, true),
+                                  ),
+                                ],
+                              ),
+                            ),
+                ),
+                SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(
+                      children: <Widget>[
+                        if (step > 0)
+                          TextButton(
+                            onPressed: () => setS(() => step = step - 1),
+                            child: const Text('Retour'),
+                          ),
+                        const Spacer(),
+                        TextButton(
+                          onPressed: () => Navigator.pop(bctx2, false),
+                          child: const Text('Annuler'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -1876,6 +1879,7 @@ class _CanteenPaymentsTabState extends ConsumerState<CanteenPaymentsTab> {
     if (!mounted || list.isEmpty) return null;
     return showModalBottomSheet<CanteenEnrollment>(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (BuildContext bctx) => SizedBox(
@@ -2064,6 +2068,7 @@ class _CanteenStocksTabState extends ConsumerState<CanteenStocksTab> {
     // Sélection de l'article dans la liste (le web utilise un ID libre).
     final CanteenStock? stock = await showModalBottomSheet<CanteenStock>(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (BuildContext bctx) => SizedBox(

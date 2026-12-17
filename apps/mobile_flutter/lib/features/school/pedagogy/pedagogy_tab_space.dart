@@ -1583,7 +1583,7 @@ class _PedagogyCahierTexteViewState extends ConsumerState<PedagogyCahierTexteVie
       full: true,
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           children: <Widget>[
             PedaField(
               label: 'Titre du cours *',
@@ -1635,66 +1635,65 @@ class _PedagogyCahierTexteViewState extends ConsumerState<PedagogyCahierTexteVie
                   'd\u2019enseignant seront joints au cours.',
               icon: Icons.verified_outlined,
             ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: existing == null ? 'Enregistrer le cours' : 'Enregistrer',
-                  busy: _busy,
-                  onPressed: () async {
-                    if (titleCtrl.text.trim().isEmpty) {
-                      pedaToast(ctx, 'Titre obligatoire', error: true);
-                      return;
-                    }
-                    final String? yearId = pedaAcademicYearId(ref);
-                    final String? userId = pedaUserId(ref);
-                    if (yearId == null || userId == null) return;
-                    setState(() => _busy = true);
-                    try {
-                      final Map<String, dynamic> body = <String, dynamic>{
-                        'academicYearId': yearId,
-                        'teacherId': userId,
-                        'classId': _classId,
-                        'testType': 'JOURNAL',
-                        'testTitle': titleCtrl.text.trim(),
-                        'testNumber': 1,
-                        'courseTitle': titleCtrl.text.trim(),
-                        'startTime': startCtrl.text.trim(),
-                        'endTime': endCtrl.text.trim(),
-                        'content': contentCtrl.text.trim(),
-                        'lessonDate': dayIso,
-                        'testDate': dayIso,
-                      };
-                      if (existing == null) {
-                        await widget.api.createCahierTexte(body);
-                        if (mounted) pedaToast(context, 'Cours enregistré');
-                      } else {
-                        await widget.api.updateCahierTexte(existing.id,
-                            body);
-                        if (mounted) pedaToast(context, 'Cours mis à jour');
-                      }
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: existing == null ? 'Enregistrer le cours' : 'Enregistrer',
+            busy: _busy,
+            onPressed: () async {
+              if (titleCtrl.text.trim().isEmpty) {
+                pedaToast(ctx, 'Titre obligatoire', error: true);
+                return;
+              }
+              final String? yearId = pedaAcademicYearId(ref);
+              final String? userId = pedaUserId(ref);
+              if (yearId == null || userId == null) return;
+              setState(() => _busy = true);
+              try {
+                final Map<String, dynamic> body = <String, dynamic>{
+                  'academicYearId': yearId,
+                  'teacherId': userId,
+                  'classId': _classId,
+                  'testType': 'JOURNAL',
+                  'testTitle': titleCtrl.text.trim(),
+                  'testNumber': 1,
+                  'courseTitle': titleCtrl.text.trim(),
+                  'startTime': startCtrl.text.trim(),
+                  'endTime': endCtrl.text.trim(),
+                  'content': contentCtrl.text.trim(),
+                  'lessonDate': dayIso,
+                  'testDate': dayIso,
+                };
+                if (existing == null) {
+                  await widget.api.createCahierTexte(body);
+                  if (mounted) pedaToast(context, 'Cours enregistré');
+                } else {
+                  await widget.api.updateCahierTexte(existing.id,
+                      body);
+                  if (mounted) pedaToast(context, 'Cours mis à jour');
+                }
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }
@@ -2057,52 +2056,51 @@ class _PedagogyTeacherMaterialsViewState
       title: 'Signer la réception',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           shrinkWrap: true,
           children: <Widget>[
             PedaSignaturePad(key: padKey, width: 320, height: 140),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'Confirmer la réception',
-                  busy: _busy,
-                  bg: const Color(0xFF0E9F6E),
-                  onPressed: () async {
-                    final String? sig = await padKey.currentState?.export();
-                    if (sig == null) {
-                      pedaToast(ctx, 'Signature obligatoire', error: true);
-                      return;
-                    }
-                    setState(() => _busy = true);
-                    try {
-                      await widget.api.signMaterialReceipt(a.id, <String, dynamic>{
-                        'userId': pedaUserId(ref),
-                        'signatureUrl': sig,
-                      });
-                      if (mounted) pedaToast(context, 'Réception signée');
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'Confirmer la réception',
+            busy: _busy,
+            bg: const Color(0xFF0E9F6E),
+            onPressed: () async {
+              final String? sig = await padKey.currentState?.export();
+              if (sig == null) {
+                pedaToast(ctx, 'Signature obligatoire', error: true);
+                return;
+              }
+              setState(() => _busy = true);
+              try {
+                await widget.api.signMaterialReceipt(a.id, <String, dynamic>{
+                  'userId': pedaUserId(ref),
+                  'signatureUrl': sig,
+                });
+                if (mounted) pedaToast(context, 'Réception signée');
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }
@@ -2120,7 +2118,7 @@ class _PedagogyTeacherMaterialsViewState
       full: true,
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           children: <Widget>[
             PedaInfoRow(
                 label: 'Déclarations',
@@ -2129,53 +2127,52 @@ class _PedagogyTeacherMaterialsViewState
             PedaInfoRow(label: 'Total retourné', value: '$totalReturned'),
             const SizedBox(height: 10),
             PedaSignaturePad(key: padKey, width: 320, height: 140),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'Envoyer à la direction',
-                  busy: _busy,
-                  bg: const Color(0xFF0E9F6E),
-                  onPressed: () async {
-                    final String? sig = await padKey.currentState?.export();
-                    if (sig == null) {
-                      pedaToast(ctx, 'Signature obligatoire', error: true);
-                      return;
-                    }
-                    setState(() => _busy = true);
-                    try {
-                      final Map<String, dynamic>? res =
-                          await widget.api.submitMaterialReturns(<String, dynamic>{
-                        'userId': pedaUserId(ref),
-                        'academicYearId': pedaAcademicYearId(ref),
-                        'signatureUrl': sig,
-                      });
-                      if (mounted) {
-                        pedaToast(context,
-                            '${res?['submittedCount'] ?? _pending} déclaration(s) envoyée(s) à la direction');
-                      }
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'Envoyer à la direction',
+            busy: _busy,
+            bg: const Color(0xFF0E9F6E),
+            onPressed: () async {
+              final String? sig = await padKey.currentState?.export();
+              if (sig == null) {
+                pedaToast(ctx, 'Signature obligatoire', error: true);
+                return;
+              }
+              setState(() => _busy = true);
+              try {
+                final Map<String, dynamic>? res =
+                    await widget.api.submitMaterialReturns(<String, dynamic>{
+                  'userId': pedaUserId(ref),
+                  'academicYearId': pedaAcademicYearId(ref),
+                  'signatureUrl': sig,
+                });
+                if (mounted) {
+                  pedaToast(context,
+                      '${res?['submittedCount'] ?? _pending} déclaration(s) envoyée(s) à la direction');
+                }
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }

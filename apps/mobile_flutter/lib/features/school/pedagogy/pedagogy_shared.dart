@@ -1701,23 +1701,40 @@ Future<bool> pedaConfirm(
           ),
         ],
       ),
-      content: Text(message,
-          style: const TextStyle(
-              fontSize: 12.5, height: 1.45, color: HelmPalette.graphite700)),
-      actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.of(ctx).pop(false),
-          child: Text(cancelLabel,
-              style: const TextStyle(
-                  fontSize: 12.5, color: HelmPalette.graphite500)),
+      content: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(ctx).size.height * 0.4,
         ),
-        TextButton(
-          onPressed: () => Navigator.of(ctx).pop(true),
-          child: Text(confirmLabel,
-              style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w800,
-                  color: danger ? const Color(0xFFDC2626) : HelmPalette.navySite)),
+        child: SingleChildScrollView(
+          child: Text(message,
+              style: const TextStyle(
+                  fontSize: 12.5, height: 1.45, color: HelmPalette.graphite700)),
+        ),
+      ),
+      actions: <Widget>[
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: <Widget>[
+            Expanded(
+              child: PedaButton(
+                label: cancelLabel,
+                small: true,
+                bg: const Color(0xFFF1F5F9),
+                fg: HelmPalette.graphite700,
+                onPressed: () => Navigator.of(ctx).pop(false),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: PedaButton(
+                label: confirmLabel,
+                small: true,
+                busy: false,
+                bg: danger ? const Color(0xFFDC2626) : HelmPalette.navySite,
+                onPressed: () => Navigator.of(ctx).pop(true),
+              ),
+            ),
+          ],
         ),
       ],
     ),
@@ -1725,56 +1742,74 @@ Future<bool> pedaConfirm(
   return ok ?? false;
 }
 
-/// Feuille modale générique (FormModal du web) — titre + contenu scrollable.
+/// Feuille modale générique (FormModal du web) — titre + contenu scrollable
+/// + footer d'actions sticky (toujours visible, jamais masqué par le clavier
+/// ni par la barre système). Les boutons Annuler/Enregistrer doivent être
+/// passés via [actions] au lieu d'être laissés au fond du contenu scrollable.
 Future<T?> pedaSheet<T>(
   BuildContext context, {
   required String title,
   required WidgetBuilder builder,
+  WidgetBuilder? actions,
   bool full = false,
 }) {
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: Colors.white,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
     ),
-    builder: (BuildContext ctx) => Padding(
-      padding:
-          EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: full
-              ? MediaQuery.of(ctx).size.height * 0.94
-              : MediaQuery.of(ctx).size.height * 0.86,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 12, 0),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(title,
-                        style: const TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w800,
-                            color: HelmPalette.graphite900)),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(ctx).pop(),
-                    icon: const Icon(Icons.close_rounded, size: 20),
-                    color: HelmPalette.graphite500,
-                  ),
-                ],
+    builder: (BuildContext ctx) {
+      final double insets = MediaQuery.of(ctx).viewInsets.bottom;
+      final double maxH = MediaQuery.of(ctx).size.height *
+          (full ? 0.94 : 0.86) -
+          insets;
+      return Padding(
+        padding: EdgeInsets.only(bottom: insets),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: maxH.clamp(320.0, double.infinity),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 12, 0),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(title,
+                          style: const TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w800,
+                              color: HelmPalette.graphite900)),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      icon: const Icon(Icons.close_rounded, size: 20),
+                      color: HelmPalette.graphite500,
+                    ),
+                  ],
+                ),
               ),
-            ),
-            Flexible(child: builder(ctx)),
-          ],
+              Flexible(child: builder(ctx)),
+              if (actions != null)
+                Container(
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    border: Border(
+                        top: BorderSide(color: Color(0xFFE2E8F0), width: 1)),
+                  ),
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                  child: actions(ctx),
+                ),
+            ],
+          ),
         ),
-      ),
-    ),
+      );
+    },
   );
 }
 

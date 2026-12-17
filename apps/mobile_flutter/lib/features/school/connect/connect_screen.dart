@@ -608,6 +608,7 @@ class _ConnectModuleScreenState extends ConsumerState<ConnectModuleScreen> {
       onPressed: () {
         showModalBottomSheet<void>(
           context: context,
+          isScrollControlled: true,
           shape: const RoundedRectangleBorder(
               borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
           builder: (BuildContext bctx) => SafeArea(

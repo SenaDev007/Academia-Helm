@@ -777,119 +777,131 @@ class _ConnectChatViewState extends ConsumerState<ConnectChatView> {
   void _openMenu() {
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (BuildContext bctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const Padding(
-              padding: EdgeInsets.all(12),
-              child: Text('Options de la conversation',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+      builder: (BuildContext bctx) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(bctx).viewInsets.bottom),
+        child: SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(bctx).size.height * 0.86,
             ),
-            if (_conv.isGroup) ...<Widget>[
-              ListTile(
-                leading: const Icon(Icons.groups, color: HelmPalette.navy700),
-                title: const Text('Membres du groupe'),
-                onTap: () async {
-                  Navigator.pop(bctx);
-                  await showMembersSheet(context, ref, widget.repo, widget.myId,
-                      _conv, onRefresh: () {
-                    _load(silent: true);
-                    widget.onConversationsChanged();
-                  });
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.link, color: HelmPalette.navy700),
-                title: const Text('Copier le lien d\'invitation'),
-                onTap: () async {
-                  Navigator.pop(bctx);
-                  final String? link =
-                      await widget.repo.inviteLink(_conv.id, widget.myId);
-                  if (mounted && link != null) {
-                    copyText(context, link);
-                  } else if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                        content: Text('Lien indisponible'),
-                        behavior: SnackBarBehavior.floating));
-                  }
-                },
-              ),
-              if (_isAdmin)
-                ListTile(
-                  leading:
-                      const Icon(Icons.slow_motion_video, color: HelmPalette.navy700),
-                  title: const Text('Mode lent'),
-                  onTap: () {
-                    Navigator.pop(bctx);
-                    _slowModeSheet(bctx);
-                  },
-                ),
-              ListTile(
-                leading: const Icon(Icons.logout, color: HelmPalette.crimson500),
-                title: const Text('Quitter le groupe',
-                    style: TextStyle(color: HelmPalette.crimson600)),
-                onTap: () {
-                  Navigator.pop(bctx);
-                  _confirmLeave();
-                },
-              ),
-            ],
-            ListTile(
-              leading: const Icon(Icons.search, color: HelmPalette.navy700),
-              title: const Text('Rechercher dans la conversation'),
-              onTap: () {
-                Navigator.pop(bctx);
-                showConversationSearchSheet(
-                    context, widget.repo, widget.myId, _conv.id);
-              },
+            child: SingleChildScrollView(
+              child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                  const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Text('Options de la conversation',
+                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                  ),
+                  if (_conv.isGroup) ...<Widget>[
+                    ListTile(
+                      leading: const Icon(Icons.groups, color: HelmPalette.navy700),
+                      title: const Text('Membres du groupe'),
+                      onTap: () async {
+                        Navigator.pop(bctx);
+                        await showMembersSheet(context, ref, widget.repo, widget.myId,
+                            _conv, onRefresh: () {
+                          _load(silent: true);
+                          widget.onConversationsChanged();
+                        });
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.link, color: HelmPalette.navy700),
+                      title: const Text('Copier le lien d\'invitation'),
+                      onTap: () async {
+                        Navigator.pop(bctx);
+                        final String? link =
+                            await widget.repo.inviteLink(_conv.id, widget.myId);
+                        if (mounted && link != null) {
+                          copyText(context, link);
+                        } else if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                              content: Text('Lien indisponible'),
+                              behavior: SnackBarBehavior.floating));
+                        }
+                      },
+                    ),
+                    if (_isAdmin)
+                      ListTile(
+                        leading:
+                            const Icon(Icons.slow_motion_video, color: HelmPalette.navy700),
+                        title: const Text('Mode lent'),
+                        onTap: () {
+                          Navigator.pop(bctx);
+                          _slowModeSheet(bctx);
+                        },
+                      ),
+                    ListTile(
+                      leading: const Icon(Icons.logout, color: HelmPalette.crimson500),
+                      title: const Text('Quitter le groupe',
+                          style: TextStyle(color: HelmPalette.crimson600)),
+                      onTap: () {
+                        Navigator.pop(bctx);
+                        _confirmLeave();
+                      },
+                    ),
+                  ],
+                  ListTile(
+                    leading: const Icon(Icons.search, color: HelmPalette.navy700),
+                    title: const Text('Rechercher dans la conversation'),
+                    onTap: () {
+                      Navigator.pop(bctx);
+                      showConversationSearchSheet(
+                          context, widget.repo, widget.myId, _conv.id);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.image, color: HelmPalette.navy700),
+                    title: const Text('Médias partagés'),
+                    onTap: () {
+                      Navigator.pop(bctx);
+                      _mediaGallerySheet(bctx);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.folder, color: HelmPalette.navy700),
+                    title: const Text('Documents partagés'),
+                    onTap: () {
+                      Navigator.pop(bctx);
+                      _documentsSheet(bctx);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.schedule, color: HelmPalette.navy700),
+                    title: const Text('Messages programmés'),
+                    onTap: () {
+                      Navigator.pop(bctx);
+                      showScheduleSheet(context, widget.repo, widget.myId, _conv.id,
+                          onCreated: () => _load(silent: true));
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.summarize, color: HelmPalette.navy700),
+                    title: const Text('Résumé de la conversation (ORION)'),
+                    onTap: () {
+                      Navigator.pop(bctx);
+                      showSummarySheet(context, widget.repo, _conv.id, widget.myId);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.notifications_off, color: HelmPalette.navy700),
+                    title: const Text('Mettre en sourdine'),
+                    onTap: () {
+                      Navigator.pop(bctx);
+                      showMuteConversationSheet(
+                          context, widget.repo, widget.myId, _conv.id,
+                          onDone: widget.onConversationsChanged);
+                    },
+                  ),
+                ],
             ),
-            ListTile(
-              leading: const Icon(Icons.image, color: HelmPalette.navy700),
-              title: const Text('Médias partagés'),
-              onTap: () {
-                Navigator.pop(bctx);
-                _mediaGallerySheet(bctx);
-              },
             ),
-            ListTile(
-              leading: const Icon(Icons.folder, color: HelmPalette.navy700),
-              title: const Text('Documents partagés'),
-              onTap: () {
-                Navigator.pop(bctx);
-                _documentsSheet(bctx);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.schedule, color: HelmPalette.navy700),
-              title: const Text('Messages programmés'),
-              onTap: () {
-                Navigator.pop(bctx);
-                showScheduleSheet(context, widget.repo, widget.myId, _conv.id,
-                    onCreated: () => _load(silent: true));
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.summarize, color: HelmPalette.navy700),
-              title: const Text('Résumé de la conversation (ORION)'),
-              onTap: () {
-                Navigator.pop(bctx);
-                showSummarySheet(context, widget.repo, _conv.id, widget.myId);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.notifications_off, color: HelmPalette.navy700),
-              title: const Text('Mettre en sourdine'),
-              onTap: () {
-                Navigator.pop(bctx);
-                showMuteConversationSheet(
-                    context, widget.repo, widget.myId, _conv.id,
-                    onDone: widget.onConversationsChanged);
-              },
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -900,6 +912,7 @@ class _ConnectChatViewState extends ConsumerState<ConnectChatView> {
     const List<int> choices = <int>[0, 5, 10, 15, 30, 60, 300];
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (BuildContext c2) => SafeArea(

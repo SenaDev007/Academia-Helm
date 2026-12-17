@@ -1024,7 +1024,7 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
       title: 'Contenu de la cellule',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           shrinkWrap: true,
           children: <Widget>[
             PedaField(
@@ -1033,45 +1033,44 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
               maxLines: 4,
               hint: 'Contenu de la séance pour cette semaine…',
             ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'Enregistrer la cellule',
-                  busy: _busy,
-                  onPressed: () async {
-                    setState(() {
-                      _cellContent[key] = ctrl.text.trim();
-                    });
-                    if (c != null && c.content != ctrl.text.trim()) {
-                      try {
-                        await widget.api.updateMonthlyPlanCell(
-                            // ⭐ 2026-12-14 — id RÉEL de la cellule (web) ;
-                            // repli historique si l'API ne renvoie pas d'id.
-                            c.id ?? '${c.weekNumber}-${c.domain}',
-                            ctrl.text.trim());
-                      } catch (_) {
-                        // L'identifiant cellule réel est résolu côté backend
-                        // via le save global — l'édition locale reste cohérente.
-                      }
-                    }
-                    if (mounted) pedaToast(context, 'Cellule modifiée — pensez à Sauvegarder');
-                    if (ctx.mounted) Navigator.of(ctx).pop();
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'Enregistrer la cellule',
+            busy: _busy,
+            onPressed: () async {
+              setState(() {
+                _cellContent[key] = ctrl.text.trim();
+              });
+              if (c != null && c.content != ctrl.text.trim()) {
+                try {
+                  await widget.api.updateMonthlyPlanCell(
+                      // ⭐ 2026-12-14 — id RÉEL de la cellule (web) ;
+                      // repli historique si l'API ne renvoie pas d'id.
+                      c.id ?? '${c.weekNumber}-${c.domain}',
+                      ctrl.text.trim());
+                } catch (_) {
+                  // L'identifiant cellule réel est résolu côté backend
+                  // via le save global — l'édition locale reste cohérente.
+                }
+              }
+              if (mounted) pedaToast(context, 'Cellule modifiée — pensez à Sauvegarder');
+              if (ctx.mounted) Navigator.of(ctx).pop();
+            },
+          ),
+        ],
       ),
     );
   }
@@ -1144,7 +1143,7 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
       title: 'Signature du Titulaire',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           shrinkWrap: true,
           children: <Widget>[
             PedaBanner(
@@ -1155,54 +1154,53 @@ class _PedagogyPlanningViewState extends ConsumerState<PedagogyPlanningView> {
             ),
             const SizedBox(height: 10),
             PedaSignaturePad(key: padKey, width: 320, height: 140),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'Soumettre au directeur',
-                  busy: _busy,
-                  bg: const Color(0xFF0E9F6E),
-                  onPressed: () async {
-                    final String? sig = await padKey.currentState?.export();
-                    if (sig == null) {
-                      pedaToast(ctx, 'Signature obligatoire', error: true);
-                      return;
-                    }
-                    setState(() => _busy = true);
-                    try {
-                      final String? yearId = pedaAcademicYearId(ref);
-                      // Sauvegarde préalable (parité web)
-                      await _savePlanInternal(yearId!);
-                      await widget.api.submitMonthlyPlan(
-                        <String, dynamic>{'teacherSignature': sig},
-                        yearId: yearId,
-                        classLevel: _classLevel,
-                        month: _monthNumber.toString(),
-                        teacherId: widget.profile?.teacherId ?? pedaUserId(ref),
-                      );
-                      if (mounted) pedaToast(context, 'Planification soumise au directeur');
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      await _loadPlan();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'Soumettre au directeur',
+            busy: _busy,
+            bg: const Color(0xFF0E9F6E),
+            onPressed: () async {
+              final String? sig = await padKey.currentState?.export();
+              if (sig == null) {
+                pedaToast(ctx, 'Signature obligatoire', error: true);
+                return;
+              }
+              setState(() => _busy = true);
+              try {
+                final String? yearId = pedaAcademicYearId(ref);
+                // Sauvegarde préalable (parité web)
+                await _savePlanInternal(yearId!);
+                await widget.api.submitMonthlyPlan(
+                  <String, dynamic>{'teacherSignature': sig},
+                  yearId: yearId,
+                  classLevel: _classLevel,
+                  month: _monthNumber.toString(),
+                  teacherId: widget.profile?.teacherId ?? pedaUserId(ref),
+                );
+                if (mounted) pedaToast(context, 'Planification soumise au directeur');
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                await _loadPlan();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }

@@ -461,108 +461,120 @@ Future<void> showMessageActionsSheet(
       mine && msg.type == 'TEXT' && (!msg.isE2EE || copyTarget.isNotEmpty);
   await showModalBottomSheet<void>(
     context: context,
+    isScrollControlled: true,
     shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-    builder: (BuildContext bctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <ListTile>[
-          ListTile(
-            leading: const Icon(Icons.reply),
-            title: const Text('Répondre'),
-            onTap: () { Navigator.pop(bctx); onReply(msg); },
+    builder: (BuildContext bctx) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(bctx).viewInsets.bottom),
+      child: SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(bctx).size.height * 0.86,
           ),
-          ListTile(
-            leading: const Icon(Icons.copy),
-            title: const Text('Copier le texte'),
-            onTap: () {
-              Navigator.pop(bctx);
-              if (copyTarget.isEmpty) {
-                _toast(bctx, 'Message chiffré — copie impossible');
-              } else {
-                copyText(context, copyTarget);
-              }
-            },
-          ),
-          if (canPin || mine)
-            ListTile(
-              leading: Icon(msg.isPinned ? Icons.push_pin_outlined : Icons.push_pin),
-              title: Text(msg.isPinned ? 'Désépingler' : 'Épingler'),
-              onTap: () async {
-                Navigator.pop(bctx);
-                if (msg.isPinned) {
-                  await repo.unpin(conv.id, msg.id, myId);
-                } else {
-                  await repo.pin(conv.id, msg.id, myId);
-                }
-                onRefresh();
-              },
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <ListTile>[
+                ListTile(
+                  leading: const Icon(Icons.reply),
+                  title: const Text('Répondre'),
+                  onTap: () { Navigator.pop(bctx); onReply(msg); },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.copy),
+                  title: const Text('Copier le texte'),
+                  onTap: () {
+                    Navigator.pop(bctx);
+                    if (copyTarget.isEmpty) {
+                      _toast(bctx, 'Message chiffré — copie impossible');
+                    } else {
+                      copyText(context, copyTarget);
+                    }
+                  },
+                ),
+                if (canPin || mine)
+                  ListTile(
+                    leading: Icon(msg.isPinned ? Icons.push_pin_outlined : Icons.push_pin),
+                    title: Text(msg.isPinned ? 'Désépingler' : 'Épingler'),
+                    onTap: () async {
+                      Navigator.pop(bctx);
+                      if (msg.isPinned) {
+                        await repo.unpin(conv.id, msg.id, myId);
+                      } else {
+                        await repo.pin(conv.id, msg.id, myId);
+                      }
+                      onRefresh();
+                    },
+                  ),
+                ListTile(
+                  leading: const Icon(Icons.forward),
+                  title: const Text('Transférer'),
+                  onTap: () async {
+                    Navigator.pop(bctx);
+                    await showForwardSheet(context, ref, repo, myId, msg);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.star_border),
+                  title: Text(msg.isImportant
+                      ? 'Retirer le marquage important'
+                      : 'Marquer important'),
+                  onTap: () async {
+                    Navigator.pop(bctx);
+                    await repo.toggleImportant(msg.id, myId, !msg.isImportant);
+                    onRefresh();
+                  },
+                ),
+                if (editable)
+                  ListTile(
+                    leading: const Icon(Icons.edit),
+                    title: const Text('Modifier'),
+                    onTap: () { Navigator.pop(bctx); onEdit(msg); },
+                  ),
+                ListTile(
+                  leading: const Icon(Icons.delete_outline),
+                  title: const Text('Supprimer pour moi'),
+                  onTap: () async {
+                    Navigator.pop(bctx);
+                    await repo.deleteForMe(conv.id, msg.id, myId);
+                    onRefresh();
+                  },
+                ),
+                if (mine)
+                  ListTile(
+                    leading: const Icon(Icons.delete_forever),
+                    title: const Text('Supprimer pour tous'),
+                    onTap: () async {
+                      Navigator.pop(bctx);
+                      await repo.deleteForEveryone(conv.id, msg.id, myId);
+                      onRefresh();
+                    },
+                  ),
+                ListTile(
+                  leading: const Icon(Icons.flag_outlined),
+                  title: const Text('Signaler'),
+                  onTap: () async {
+                    Navigator.pop(bctx);
+                    await showReportSheet(context, repo, msg);
+                  },
+                ),
+                if (msg.type == 'AUDIO')
+                  ListTile(
+                    leading: const Icon(Icons.graphic_eq),
+                    title: const Text('Transcrire (Whisper)'),
+                    onTap: () async {
+                      Navigator.pop(bctx);
+                      final String? t = await repo.transcribe(msg.id);
+                      if (context.mounted) {
+                        _toast(context, t ?? 'Transcription indisponible');
+                      }
+                    },
+                  ),
+              ].map((ListTile t) => t).toList(),
             ),
-          ListTile(
-            leading: const Icon(Icons.forward),
-            title: const Text('Transférer'),
-            onTap: () async {
-              Navigator.pop(bctx);
-              await showForwardSheet(context, ref, repo, myId, msg);
-            },
           ),
-          ListTile(
-            leading: const Icon(Icons.star_border),
-            title: Text(msg.isImportant
-                ? 'Retirer le marquage important'
-                : 'Marquer important'),
-            onTap: () async {
-              Navigator.pop(bctx);
-              await repo.toggleImportant(msg.id, myId, !msg.isImportant);
-              onRefresh();
-            },
-          ),
-          if (editable)
-            ListTile(
-              leading: const Icon(Icons.edit),
-              title: const Text('Modifier'),
-              onTap: () { Navigator.pop(bctx); onEdit(msg); },
-            ),
-          ListTile(
-            leading: const Icon(Icons.delete_outline),
-            title: const Text('Supprimer pour moi'),
-            onTap: () async {
-              Navigator.pop(bctx);
-              await repo.deleteForMe(conv.id, msg.id, myId);
-              onRefresh();
-            },
-          ),
-          if (mine)
-            ListTile(
-              leading: const Icon(Icons.delete_forever),
-              title: const Text('Supprimer pour tous'),
-              onTap: () async {
-                Navigator.pop(bctx);
-                await repo.deleteForEveryone(conv.id, msg.id, myId);
-                onRefresh();
-              },
-            ),
-          ListTile(
-            leading: const Icon(Icons.flag_outlined),
-            title: const Text('Signaler'),
-            onTap: () async {
-              Navigator.pop(bctx);
-              await showReportSheet(context, repo, msg);
-            },
-          ),
-          if (msg.type == 'AUDIO')
-            ListTile(
-              leading: const Icon(Icons.graphic_eq),
-              title: const Text('Transcrire (Whisper)'),
-              onTap: () async {
-                Navigator.pop(bctx);
-                final String? t = await repo.transcribe(msg.id);
-                if (context.mounted) {
-                  _toast(context, t ?? 'Transcription indisponible');
-                }
-              },
-            ),
-        ].map((ListTile t) => t).toList(),
+        ),
       ),
     ),
   );
@@ -706,207 +718,210 @@ Future<void> showMembersSheet(
             setS(() {});
           });
         }
-        return SizedBox(
-          height: MediaQuery.of(bctx2).size.height * 0.72,
-          child: Column(
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-                child: Text('Membres · ${conv.titleFor(myId)}',
-                    style: const TextStyle(fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                        color: HelmPalette.graphite900)),
-              ),
-              Row(children: <Widget>[
-                const SizedBox(width: 12),
-                Expanded(
-                  child: ChoiceChip(
-                    label: const Text('Membres'),
-                    selected: tab == 0,
-                    onSelected: (bool v) => setS(() => tab = 0),
-                  ),
+        return Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(bctx2).viewInsets.bottom),
+          child: SizedBox(
+            height: MediaQuery.of(bctx2).size.height * 0.72,
+            child: Column(
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                  child: Text('Membres · ${conv.titleFor(myId)}',
+                      style: const TextStyle(fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: HelmPalette.graphite900)),
                 ),
-                if (canManage)
+                Row(children: <Widget>[
+                  const SizedBox(width: 12),
                   Expanded(
                     child: ChoiceChip(
-                      label: const Text('Gestion'),
-                      selected: tab == 1,
-                      onSelected: (bool v) async {
-                        setS(() => tab = 1);
-                        logs = await repo.auditLogs(conv.id, myId);
-                        setS(() {});
-                      },
+                      label: const Text('Membres'),
+                      selected: tab == 0,
+                      onSelected: (bool v) => setS(() => tab = 0),
                     ),
                   ),
-                Expanded(
-                  child: ChoiceChip(
-                    label: const Text('Inviter'),
-                    selected: tab == 2,
-                    onSelected: (bool v) => setS(() => tab = 2),
-                  ),
-                ),
-                const SizedBox(width: 12),
-              ]),
-              const Divider(height: 16),
-              Expanded(
-                child: tab == 0
-                    ? ListView.builder(
-                        itemCount: members.length,
-                        itemBuilder: (BuildContext c, int i) {
-                          final ConnectMember m = members[i];
-                          return ListTile(
-                            dense: true,
-                            leading: Stack(children: <Widget>[
-                              CircleAvatar(
-                                backgroundColor: HelmPalette.navy800,
-                                child: Text(m.fullName.isNotEmpty
-                                    ? m.fullName[0].toUpperCase() : '?',
-                                    style: const TextStyle(color: Colors.white)),
-                              ),
-                              if (m.isOnline)
-                                Positioned(
-                                  right: 0, bottom: 0,
-                                  child: Container(width: 10, height: 10,
-                                      decoration: BoxDecoration(
-                                          color: HelmPalette.emerald,
-                                          shape: BoxShape.circle,
-                                          border: Border.all(
-                                              color: Colors.white, width: 1.5))),
-                                ),
-                            ]),
-                            title: Text(m.fullName,
-                                style: const TextStyle(fontSize: 14,
-                                    fontWeight: FontWeight.w600)),
-                            subtitle: Text(m.roleLabel,
-                                style: const TextStyle(fontSize: 12,
-                                    color: HelmPalette.graphite500)),
-                            trailing: m.pendingApproval && canManage
-                                ? Row(mainAxisSize: MainAxisSize.min,
-                                    children: <Widget>[
-                                      IconButton(
-                                        icon: const Icon(Icons.check, size: 20,
-                                            color: HelmPalette.emerald),
-                                        tooltip: 'Approuver l\'entrée',
-                                        onPressed: () async {
-                                          await repo.approveMember(
-                                              conv.id, m.userId, myId);
-                                          setS(() => members.remove(m));
-                                        },
-                                      ),
-                                      IconButton(
-                                        icon: const Icon(Icons.close, size: 20,
-                                            color: HelmPalette.crimson500),
-                                        tooltip: 'Refuser',
-                                        onPressed: () async {
-                                          await repo.rejectMember(
-                                              conv.id, m.userId, myId);
-                                          setS(() => members.remove(m));
-                                        },
-                                      ),
-                                    ])
-                                : (m.role == 'ADMIN'
-                                    ? const Icon(Icons.verified_user,
-                                        size: 16, color: HelmPalette.navy700)
-                                    : null),
-                            onLongPress: canManage && !m.pendingApproval
-                                ? () => _memberActions(context, repo, myId, conv, m, setS,
-                                    () async {
-                                    members = await repo.members(conv.id, myId);
-                                  })
-                                : null,
-                          );
+                  if (canManage)
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Text('Gestion'),
+                        selected: tab == 1,
+                        onSelected: (bool v) async {
+                          setS(() => tab = 1);
+                          logs = await repo.auditLogs(conv.id, myId);
+                          setS(() {});
                         },
-                      )
-                    : tab == 1
-                        ? ListView(
-                            children: <Widget>[
-                              const Padding(
-                                padding: EdgeInsets.all(12),
-                                child: Text('Mode lent',
-                                    style: TextStyle(fontWeight: FontWeight.w700)),
-                              ),
-                              Wrap(spacing: 6, runSpacing: 6, children: <int>[
-                                0, 5, 10, 15, 30, 60, 300,
-                              ].map((int s) => ActionChip(
-                                    label: Text(s == 0 ? 'Désactivé'
-                                        : s < 60 ? '$s s' : '${s ~/ 60} min',
-                                        style: const TextStyle(fontSize: 12)),
-                                    onPressed: () async {
-                                      await repo.setSlowMode(
-                                          conv.id, myId, s);
-                                      if (bctx2.mounted) {
-                                        _toast(bctx2, 'Mode lent : $s');
-                                      }
-                                    },
-                                  )).toList()),
-                              const Padding(
-                                padding: EdgeInsets.fromLTRB(12, 16, 12, 4),
-                                child: Text('Journal d\'audit',
-                                    style: TextStyle(fontWeight: FontWeight.w700)),
-                              ),
-                              if (logs.isEmpty)
+                      ),
+                    ),
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Text('Inviter'),
+                      selected: tab == 2,
+                      onSelected: (bool v) => setS(() => tab = 2),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                ]),
+                const Divider(height: 16),
+                Expanded(
+                  child: tab == 0
+                      ? ListView.builder(
+                          itemCount: members.length,
+                          itemBuilder: (BuildContext c, int i) {
+                            final ConnectMember m = members[i];
+                            return ListTile(
+                              dense: true,
+                              leading: Stack(children: <Widget>[
+                                CircleAvatar(
+                                  backgroundColor: HelmPalette.navy800,
+                                  child: Text(m.fullName.isNotEmpty
+                                      ? m.fullName[0].toUpperCase() : '?',
+                                      style: const TextStyle(color: Colors.white)),
+                                ),
+                                if (m.isOnline)
+                                  Positioned(
+                                    right: 0, bottom: 0,
+                                    child: Container(width: 10, height: 10,
+                                        decoration: BoxDecoration(
+                                            color: HelmPalette.emerald,
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                                color: Colors.white, width: 1.5))),
+                                  ),
+                              ]),
+                              title: Text(m.fullName,
+                                  style: const TextStyle(fontSize: 14,
+                                      fontWeight: FontWeight.w600)),
+                              subtitle: Text(m.roleLabel,
+                                  style: const TextStyle(fontSize: 12,
+                                      color: HelmPalette.graphite500)),
+                              trailing: m.pendingApproval && canManage
+                                  ? Row(mainAxisSize: MainAxisSize.min,
+                                      children: <Widget>[
+                                        IconButton(
+                                          icon: const Icon(Icons.check, size: 20,
+                                              color: HelmPalette.emerald),
+                                          tooltip: 'Approuver l\'entrée',
+                                          onPressed: () async {
+                                            await repo.approveMember(
+                                                conv.id, m.userId, myId);
+                                            setS(() => members.remove(m));
+                                          },
+                                        ),
+                                        IconButton(
+                                          icon: const Icon(Icons.close, size: 20,
+                                              color: HelmPalette.crimson500),
+                                          tooltip: 'Refuser',
+                                          onPressed: () async {
+                                            await repo.rejectMember(
+                                                conv.id, m.userId, myId);
+                                            setS(() => members.remove(m));
+                                          },
+                                        ),
+                                      ])
+                                  : (m.role == 'ADMIN'
+                                      ? const Icon(Icons.verified_user,
+                                          size: 16, color: HelmPalette.navy700)
+                                      : null),
+                              onLongPress: canManage && !m.pendingApproval
+                                  ? () => _memberActions(context, repo, myId, conv, m, setS,
+                                      () async {
+                                      members = await repo.members(conv.id, myId);
+                                    })
+                                  : null,
+                            );
+                          },
+                        )
+                      : tab == 1
+                          ? ListView(
+                              children: <Widget>[
                                 const Padding(
                                   padding: EdgeInsets.all(12),
-                                  child: Text('Aucune action enregistrée.',
-                                      style: TextStyle(fontSize: 12.5,
-                                          color: HelmPalette.graphite500)),
-                                )
-                              else
-                                ...logs.map((ConnectAuditLog l) => ListTile(
-                                      dense: true,
-                                      leading: const Icon(Icons.history,
-                                          size: 18),
-                                      title: Text(l.action,
-                                          style: const TextStyle(fontSize: 13)),
-                                      subtitle: Text(
-                                          '${l.actorName ?? ''} → ${l.targetName ?? ''}',
-                                          style: const TextStyle(fontSize: 11.5)),
-                                    )),
-                            ],
-                          )
-                        : ListView(
-                            children: <Widget>[
-                              Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: TextField(
-                                  controller: invQ,
-                                  decoration: const InputDecoration(
-                                      hintText: 'Rechercher des membres invitable…',
-                                      prefixIcon: Icon(Icons.search, size: 20),
-                                      border: OutlineInputBorder(),
-                                      isDense: true),
-                                  onChanged: (String v) async {
-                                    final List<ConnectUser> r =
-                                        await repo.invitable(conv.id, myId,
-                                            q: v.trim());
-                                    setS(() => invitables
-                                      ..clear()
-                                      ..addAll(r));
-                                  },
+                                  child: Text('Mode lent',
+                                      style: TextStyle(fontWeight: FontWeight.w700)),
                                 ),
-                              ),
-                              ...invitables.map((ConnectUser u) => ListTile(
-                                    dense: true,
-                                    title: Text(u.fullName,
-                                        style: const TextStyle(fontSize: 13.5)),
-                                    subtitle: u.roleLabel != null
-                                        ? Text(u.roleLabel!,
-                                            style: const TextStyle(fontSize: 11.5))
-                                        : null,
-                                    trailing: const Icon(Icons.person_add_alt_1,
-                                        size: 18, color: HelmPalette.navy700),
-                                    onTap: () async {
-                                      await repo.addMembers(
-                                          conv.id, myId, <String>[u.id]);
-                                      if (bctx2.mounted) {
-                                        _toast(bctx2, '${u.fullName} ajouté au groupe');
-                                      }
+                                Wrap(spacing: 6, runSpacing: 6, children: <int>[
+                                  0, 5, 10, 15, 30, 60, 300,
+                                ].map((int s) => ActionChip(
+                                      label: Text(s == 0 ? 'Désactivé'
+                                          : s < 60 ? '$s s' : '${s ~/ 60} min',
+                                          style: const TextStyle(fontSize: 12)),
+                                      onPressed: () async {
+                                        await repo.setSlowMode(
+                                            conv.id, myId, s);
+                                        if (bctx2.mounted) {
+                                          _toast(bctx2, 'Mode lent : $s');
+                                        }
+                                      },
+                                    )).toList()),
+                                const Padding(
+                                  padding: EdgeInsets.fromLTRB(12, 16, 12, 4),
+                                  child: Text('Journal d\'audit',
+                                      style: TextStyle(fontWeight: FontWeight.w700)),
+                                ),
+                                if (logs.isEmpty)
+                                  const Padding(
+                                    padding: EdgeInsets.all(12),
+                                    child: Text('Aucune action enregistrée.',
+                                        style: TextStyle(fontSize: 12.5,
+                                            color: HelmPalette.graphite500)),
+                                  )
+                                else
+                                  ...logs.map((ConnectAuditLog l) => ListTile(
+                                        dense: true,
+                                        leading: const Icon(Icons.history,
+                                            size: 18),
+                                        title: Text(l.action,
+                                            style: const TextStyle(fontSize: 13)),
+                                        subtitle: Text(
+                                            '${l.actorName ?? ''} → ${l.targetName ?? ''}',
+                                            style: const TextStyle(fontSize: 11.5)),
+                                      )),
+                              ],
+                            )
+                          : ListView(
+                              children: <Widget>[
+                                Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: TextField(
+                                    controller: invQ,
+                                    decoration: const InputDecoration(
+                                        hintText: 'Rechercher des membres invitable…',
+                                        prefixIcon: Icon(Icons.search, size: 20),
+                                        border: OutlineInputBorder(),
+                                        isDense: true),
+                                    onChanged: (String v) async {
+                                      final List<ConnectUser> r =
+                                          await repo.invitable(conv.id, myId,
+                                              q: v.trim());
+                                      setS(() => invitables
+                                        ..clear()
+                                        ..addAll(r));
                                     },
-                                  )),
-                            ],
-                          ),
-              ),
-            ],
+                                  ),
+                                ),
+                                ...invitables.map((ConnectUser u) => ListTile(
+                                      dense: true,
+                                      title: Text(u.fullName,
+                                          style: const TextStyle(fontSize: 13.5)),
+                                      subtitle: u.roleLabel != null
+                                          ? Text(u.roleLabel!,
+                                              style: const TextStyle(fontSize: 11.5))
+                                          : null,
+                                      trailing: const Icon(Icons.person_add_alt_1,
+                                          size: 18, color: HelmPalette.navy700),
+                                      onTap: () async {
+                                        await repo.addMembers(
+                                            conv.id, myId, <String>[u.id]);
+                                        if (bctx2.mounted) {
+                                          _toast(bctx2, '${u.fullName} ajouté au groupe');
+                                        }
+                                      },
+                                    )),
+                              ],
+                            ),
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -920,78 +935,90 @@ void _memberActions(BuildContext context, ConnectRepository repo, String myId,
     Future<void> Function() reload) {
   showModalBottomSheet<void>(
     context: context,
+    isScrollControlled: true,
     shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-    builder: (BuildContext bctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          if (m.role != 'ADMIN')
-            ListTile(
-              leading: const Icon(Icons.verified_user),
-              title: const Text('Promouvoir administrateur'),
-              onTap: () async {
-                Navigator.pop(bctx);
-                await repo.setMemberRole(conv.id, m.userId, myId, 'ADMIN');
-                await reload();
-              },
-            ),
-          if (m.role != 'MODERATOR' && m.role != 'ADMIN')
-            ListTile(
-              leading: const Icon(Icons.shield_outlined),
-              title: const Text('Promouvoir modérateur'),
-              onTap: () async {
-                Navigator.pop(bctx);
-                await repo.setMemberRole(conv.id, m.userId, myId, 'MODERATOR');
-                await reload();
-              },
-            ),
-          if (m.role != null && m.role != 'MEMBER')
-            ListTile(
-              leading: const Icon(Icons.person_outline),
-              title: const Text('Rétrograder en membre'),
-              onTap: () async {
-                Navigator.pop(bctx);
-                await repo.setMemberRole(conv.id, m.userId, myId, 'MEMBER');
-                await reload();
-              },
-            ),
-          ListTile(
-            leading: const Icon(Icons.mic_off),
-            title: Text(m.muted ? 'Autoriser à parler' : 'Mettre en sourdine'),
-            onTap: () async {
-              Navigator.pop(bctx);
-              if (m.muted) {
-                await repo.unmuteMember(conv.id, m.userId, myId);
-              } else {
-                await repo.muteMember(conv.id, m.userId, myId);
-              }
-              await reload();
-            },
+    builder: (BuildContext bctx) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(bctx).viewInsets.bottom),
+      child: SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(bctx).size.height * 0.86,
           ),
-          ListTile(
-            leading: const Icon(Icons.block),
-            title: Text(m.banned ? 'Débannir du groupe' : 'Bannir du groupe'),
-            onTap: () async {
-              Navigator.pop(bctx);
-              if (m.banned) {
-                await repo.unbanMember(conv.id, m.userId, myId);
-              } else {
-                await repo.banMember(conv.id, m.userId, myId);
-              }
-              await reload();
-            },
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (m.role != 'ADMIN')
+                  ListTile(
+                    leading: const Icon(Icons.verified_user),
+                    title: const Text('Promouvoir administrateur'),
+                    onTap: () async {
+                      Navigator.pop(bctx);
+                      await repo.setMemberRole(conv.id, m.userId, myId, 'ADMIN');
+                      await reload();
+                    },
+                  ),
+                if (m.role != 'MODERATOR' && m.role != 'ADMIN')
+                  ListTile(
+                    leading: const Icon(Icons.shield_outlined),
+                    title: const Text('Promouvoir modérateur'),
+                    onTap: () async {
+                      Navigator.pop(bctx);
+                      await repo.setMemberRole(conv.id, m.userId, myId, 'MODERATOR');
+                      await reload();
+                    },
+                  ),
+                if (m.role != null && m.role != 'MEMBER')
+                  ListTile(
+                    leading: const Icon(Icons.person_outline),
+                    title: const Text('Rétrograder en membre'),
+                    onTap: () async {
+                      Navigator.pop(bctx);
+                      await repo.setMemberRole(conv.id, m.userId, myId, 'MEMBER');
+                      await reload();
+                    },
+                  ),
+                ListTile(
+                  leading: const Icon(Icons.mic_off),
+                  title: Text(m.muted ? 'Autoriser à parler' : 'Mettre en sourdine'),
+                  onTap: () async {
+                    Navigator.pop(bctx);
+                    if (m.muted) {
+                      await repo.unmuteMember(conv.id, m.userId, myId);
+                    } else {
+                      await repo.muteMember(conv.id, m.userId, myId);
+                    }
+                    await reload();
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.block),
+                  title: Text(m.banned ? 'Débannir du groupe' : 'Bannir du groupe'),
+                  onTap: () async {
+                    Navigator.pop(bctx);
+                    if (m.banned) {
+                      await repo.unbanMember(conv.id, m.userId, myId);
+                    } else {
+                      await repo.banMember(conv.id, m.userId, myId);
+                    }
+                    await reload();
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.exit_to_app),
+                  title: const Text('Exclure du groupe'),
+                  onTap: () async {
+                    Navigator.pop(bctx);
+                    await repo.kickMember(conv.id, m.userId, myId);
+                    await reload();
+                  },
+                ),
+              ],
+            ),
           ),
-          ListTile(
-            leading: const Icon(Icons.exit_to_app),
-            title: const Text('Exclure du groupe'),
-            onTap: () async {
-              Navigator.pop(bctx);
-              await repo.kickMember(conv.id, m.userId, myId);
-              await reload();
-            },
-          ),
-        ],
+        ),
       ),
     ),
   );
@@ -1209,38 +1236,50 @@ Future<void> showMuteConversationSheet(BuildContext context,
   };
   await showModalBottomSheet<void>(
     context: context,
+    isScrollControlled: true,
     shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-    builder: (BuildContext bctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          const Padding(
-            padding: EdgeInsets.all(14),
-            child: Text('Mettre en sourdine',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+    builder: (BuildContext bctx) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(bctx).viewInsets.bottom),
+      child: SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(bctx).size.height * 0.86,
           ),
-          ...choices.entries.map((MapEntry<String, String> e) => ListTile(
-                title: Text(e.value, style: const TextStyle(fontSize: 14)),
-                onTap: () async {
-                  Navigator.pop(bctx);
-                  await repo.muteConversation(myId, convId, e.key);
-                  onDone();
-                  if (context.mounted) {
-                    _toast(context, 'Notifications en sourdine (${e.value})');
-                  }
-                },
-              )),
-          ListTile(
-            leading: const Icon(Icons.notifications_active),
-            title: const Text('Réactiver les notifications'),
-            onTap: () async {
-              Navigator.pop(bctx);
-              await repo.unmuteConversation(myId, convId);
-              onDone();
-            },
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const Padding(
+                  padding: EdgeInsets.all(14),
+                  child: Text('Mettre en sourdine',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                ),
+                ...choices.entries.map((MapEntry<String, String> e) => ListTile(
+                      title: Text(e.value, style: const TextStyle(fontSize: 14)),
+                      onTap: () async {
+                        Navigator.pop(bctx);
+                        await repo.muteConversation(myId, convId, e.key);
+                        onDone();
+                        if (context.mounted) {
+                          _toast(context, 'Notifications en sourdine (${e.value})');
+                        }
+                      },
+                    )),
+                ListTile(
+                  leading: const Icon(Icons.notifications_active),
+                  title: const Text('Réactiver les notifications'),
+                  onTap: () async {
+                    Navigator.pop(bctx);
+                    await repo.unmuteConversation(myId, convId);
+                    onDone();
+                  },
+                ),
+              ],
+            ),
           ),
-        ],
+        ),
       ),
     ),
   );
@@ -1259,7 +1298,10 @@ Future<void> showConversationSearchSheet(BuildContext context,
         borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
     builder: (BuildContext bctx) => StatefulBuilder(
       builder: (BuildContext bctx2, void Function(void Function()) setS) =>
-          SizedBox(
+          Padding(
+        padding:
+            EdgeInsets.only(bottom: MediaQuery.of(bctx2).viewInsets.bottom),
+        child: SizedBox(
         height: MediaQuery.of(bctx2).size.height * 0.6,
         child: Column(
           children: <Widget>[
@@ -1299,6 +1341,7 @@ Future<void> showConversationSearchSheet(BuildContext context,
             ),
           ],
         ),
+        ),
       ),
     ),
   );
@@ -1318,21 +1361,34 @@ Future<void> showSummarySheet(BuildContext context, ConnectRepository repo,
   if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
   await showModalBottomSheet<void>(
     context: context,
+    isScrollControlled: true,
     shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
     builder: (BuildContext bctx) => Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          const Text('Résumé de la conversation (ORION)',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5)),
-          const SizedBox(height: 10),
-          Text(summary ?? 'Résumé indisponible pour le moment.',
-              style: const TextStyle(fontSize: 13.5, height: 1.5)),
-          const SizedBox(height: 12),
-        ],
+      padding: EdgeInsets.only(
+          left: 16, right: 16, top: 16,
+          bottom: MediaQuery.of(bctx).viewInsets.bottom + 16),
+      child: SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(bctx).size.height * 0.86,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Text('Résumé de la conversation (ORION)',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5)),
+                const SizedBox(height: 10),
+                Text(summary ?? 'Résumé indisponible pour le moment.',
+                    style: const TextStyle(fontSize: 13.5, height: 1.5)),
+                const SizedBox(height: 12),
+              ],
+            ),
+          ),
+        ),
       ),
     ),
   );
@@ -1345,48 +1401,60 @@ enum ConnectAttachChoice { photo, document, poll, schedule, gif, sticker }
 Future<ConnectAttachChoice?> showAttachmentMenu(BuildContext context) async {
   return showModalBottomSheet<ConnectAttachChoice>(
     context: context,
+    isScrollControlled: true,
     shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-    builder: (BuildContext bctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          const Padding(
-            padding: EdgeInsets.all(12),
-            child: Text('Joindre',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+    builder: (BuildContext bctx) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(bctx).viewInsets.bottom),
+      child: SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(bctx).size.height * 0.86,
           ),
-          ListTile(
-            leading: const Icon(Icons.photo, color: HelmPalette.navy700),
-            title: const Text('Photos'),
-            onTap: () => Navigator.pop(bctx, ConnectAttachChoice.photo),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text('Joindre',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.photo, color: HelmPalette.navy700),
+                  title: const Text('Photos'),
+                  onTap: () => Navigator.pop(bctx, ConnectAttachChoice.photo),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.folder, color: HelmPalette.navy700),
+                  title: const Text('Documents'),
+                  onTap: () => Navigator.pop(bctx, ConnectAttachChoice.document),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.poll, color: HelmPalette.navy700),
+                  title: const Text('Sondage'),
+                  onTap: () => Navigator.pop(bctx, ConnectAttachChoice.poll),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.schedule, color: HelmPalette.navy700),
+                  title: const Text("Programmer l'envoi"),
+                  onTap: () => Navigator.pop(bctx, ConnectAttachChoice.schedule),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.gif_box, color: HelmPalette.navy700),
+                  title: const Text('GIF'),
+                  onTap: () => Navigator.pop(bctx, ConnectAttachChoice.gif),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.emoji_emotions, color: HelmPalette.navy700),
+                  title: const Text('Stickers'),
+                  onTap: () => Navigator.pop(bctx, ConnectAttachChoice.sticker),
+                ),
+              ],
+            ),
           ),
-          ListTile(
-            leading: const Icon(Icons.folder, color: HelmPalette.navy700),
-            title: const Text('Documents'),
-            onTap: () => Navigator.pop(bctx, ConnectAttachChoice.document),
-          ),
-          ListTile(
-            leading: const Icon(Icons.poll, color: HelmPalette.navy700),
-            title: const Text('Sondage'),
-            onTap: () => Navigator.pop(bctx, ConnectAttachChoice.poll),
-          ),
-          ListTile(
-            leading: const Icon(Icons.schedule, color: HelmPalette.navy700),
-            title: const Text("Programmer l'envoi"),
-            onTap: () => Navigator.pop(bctx, ConnectAttachChoice.schedule),
-          ),
-          ListTile(
-            leading: const Icon(Icons.gif_box, color: HelmPalette.navy700),
-            title: const Text('GIF'),
-            onTap: () => Navigator.pop(bctx, ConnectAttachChoice.gif),
-          ),
-          ListTile(
-            leading: const Icon(Icons.emoji_emotions, color: HelmPalette.navy700),
-            title: const Text('Stickers'),
-            onTap: () => Navigator.pop(bctx, ConnectAttachChoice.sticker),
-          ),
-        ],
+        ),
       ),
     ),
   );
@@ -1434,6 +1502,7 @@ const List<String> kQuickReactions = <String>['👍', '❤️', '😂', '😮', 
 Future<String?> showReactionPicker(BuildContext context, Offset anchor) async {
   return showModalBottomSheet<String>(
     context: context,
+    isScrollControlled: true,
     shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
     builder: (BuildContext bctx) => Padding(
@@ -1472,51 +1541,54 @@ Future<String?> showGifPicker(
             setS(() {});
           });
         }
-        return SizedBox(
-          height: MediaQuery.of(bctx2).size.height * 0.6,
-          child: Column(
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: TextField(
-                  controller: q,
-                  decoration: const InputDecoration(
-                      hintText: 'Recherche GIF (Tenor)',
-                      prefixIcon: Icon(Icons.search, size: 20),
-                      border: OutlineInputBorder(), isDense: true),
-                  onSubmitted: (String v) async {
-                    final List<String> r = await repo.searchGifs(v.trim());
-                    setS(() => gifs
-                      ..clear()
-                      ..addAll(r));
-                  },
+        return Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(bctx2).viewInsets.bottom),
+          child: SizedBox(
+            height: MediaQuery.of(bctx2).size.height * 0.6,
+            child: Column(
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: TextField(
+                    controller: q,
+                    decoration: const InputDecoration(
+                        hintText: 'Recherche GIF (Tenor)',
+                        prefixIcon: Icon(Icons.search, size: 20),
+                        border: OutlineInputBorder(), isDense: true),
+                    onSubmitted: (String v) async {
+                      final List<String> r = await repo.searchGifs(v.trim());
+                      setS(() => gifs
+                        ..clear()
+                        ..addAll(r));
+                    },
+                  ),
                 ),
-              ),
-              Expanded(
-                child: gifs.isEmpty
-                    ? const Center(
-                        child: Text('Aucun GIF disponible.',
-                            style: TextStyle(fontSize: 12.5)))
-                    : GridView.builder(
-                        padding: const EdgeInsets.all(8),
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 3,
-                                crossAxisSpacing: 6, mainAxisSpacing: 6),
-                        itemCount: gifs.length,
-                        itemBuilder: (BuildContext c, int i) => GestureDetector(
-                          onTap: () => Navigator.pop(bctx2, gifs[i]),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: Image.network(gifs[i], fit: BoxFit.cover,
-                                errorBuilder:
-                                    (BuildContext c, Object e, StackTrace? s) =>
-                                        Container(color: HelmPalette.mist)),
+                Expanded(
+                  child: gifs.isEmpty
+                      ? const Center(
+                          child: Text('Aucun GIF disponible.',
+                              style: TextStyle(fontSize: 12.5)))
+                      : GridView.builder(
+                          padding: const EdgeInsets.all(8),
+                          gridDelegate:
+                              const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: 3,
+                                  crossAxisSpacing: 6, mainAxisSpacing: 6),
+                          itemCount: gifs.length,
+                          itemBuilder: (BuildContext c, int i) => GestureDetector(
+                            onTap: () => Navigator.pop(bctx2, gifs[i]),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.network(gifs[i], fit: BoxFit.cover,
+                                  errorBuilder:
+                                      (BuildContext c, Object e, StackTrace? s) =>
+                                          Container(color: HelmPalette.mist)),
+                            ),
                           ),
                         ),
-                      ),
-              ),
-            ],
+                ),
+              ],
+            ),
           ),
         );
       },

@@ -1186,12 +1186,19 @@ class _TaskStudentsSheetState extends ConsumerState<_TaskStudentsSheet> {
         kStatusByTaskType[widget.task.taskType] ?? kStatusByTaskType['HOMEWORK']!;
     final String? picked = await showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(HelmRadius.sheet)),
       ),
       builder: (BuildContext ctx) => SafeArea(
-        child: Column(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.86,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             Padding(
@@ -1223,7 +1230,9 @@ class _TaskStudentsSheetState extends ConsumerState<_TaskStudentsSheet> {
             const SizedBox(height: 8),
           ],
         ),
-      ),
+            ),
+          ),
+        ),
     );
     if (picked != null && picked != row.status) await _changeStatus(row, picked);
   }
@@ -1927,9 +1936,16 @@ class _TaskFormSheetState extends ConsumerState<_TaskFormSheet> {
         ? 'Nouvelle activité — ${kTaskTypeLabels[_taskType] ?? 'Activité'}'
         : 'Modifier l\u2019activité';
     return Padding(
-      padding: EdgeInsets.fromLTRB(0, topInset + 8, 0, 0),
+      padding: EdgeInsets.fromLTRB(
+          0,
+          topInset + 8,
+          0,
+          MediaQuery.of(context).viewInsets.bottom),
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.88,
+        // ⭐ P2 — hauteur réduite du clavier virtuel : les champs et le bouton
+        //    d'enregistrement restent accessibles quand le clavier s'ouvre.
+        height: MediaQuery.of(context).size.height * 0.88 -
+            MediaQuery.of(context).viewInsets.bottom,
         child: Column(
           children: <Widget>[
             Padding(
@@ -2679,9 +2695,16 @@ class _NotebookCheckSheetState extends ConsumerState<_NotebookCheckSheet> {
     final int incomplete = _countByStatus(<String>['INCOMPLETE']);
     final int toRedo = _countByStatus(<String>['TO_REDO']);
     return Padding(
-      padding: EdgeInsets.fromLTRB(0, topInset + 10, 0, 0),
+      padding: EdgeInsets.fromLTRB(
+          0,
+          topInset + 10,
+          0,
+          MediaQuery.of(context).viewInsets.bottom),
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.86,
+        // ⭐ P2 — hauteur réduite du clavier virtuel : champs d'observation et
+        //    boutons restent accessibles quand le clavier s'ouvre.
+        height: MediaQuery.of(context).size.height * 0.86 -
+            MediaQuery.of(context).viewInsets.bottom,
         child: Column(
           children: <Widget>[
             Padding(
@@ -3321,9 +3344,16 @@ class _LessonEvalSheetState extends ConsumerState<_LessonEvalSheet> {
     final int notRecited = _countNotRecited();
     final ({int scored, double? avg}) stats = _scoreStats();
     return Padding(
-      padding: EdgeInsets.fromLTRB(0, topInset + 10, 0, 0),
+      padding: EdgeInsets.fromLTRB(
+          0,
+          topInset + 10,
+          0,
+          MediaQuery.of(context).viewInsets.bottom),
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.86,
+        // ⭐ P2 — hauteur réduite du clavier virtuel : champs de note et
+        //    boutons restent accessibles quand le clavier s'ouvre.
+        height: MediaQuery.of(context).size.height * 0.86 -
+            MediaQuery.of(context).viewInsets.bottom,
         child: Column(
           children: <Widget>[
             Padding(

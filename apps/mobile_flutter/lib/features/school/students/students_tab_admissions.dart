@@ -372,14 +372,21 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
     setState(() => _quickDocsLoading = false);
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
       ),
       builder: (BuildContext ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.86,
+          ),
+          child: SingleChildScrollView(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
@@ -430,6 +437,8 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
                   ),
                 ),
             ],
+          ),
+            ),
           ),
         ),
       ),

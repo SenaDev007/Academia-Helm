@@ -374,6 +374,7 @@ class _ExamsDistinctionTabState extends ConsumerState<ExamsDistinctionTab> {
   Future<void> _showSendResult(_DistinctionStudent s, List<String> lines) {
     return showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -381,7 +382,14 @@ class _ExamsDistinctionTabState extends ConsumerState<ExamsDistinctionTab> {
       builder: (BuildContext ctx) => Padding(
         padding: EdgeInsets.fromLTRB(
             20, 20, 20, 20 + MediaQuery.of(ctx).padding.bottom * 0.5),
-        child: Column(
+        // ⭐ P1 — la liste des résultats d'envoi peut s'allonger : hauteur
+        //    plafonnée + scroll pour garder « Terminer » accessible.
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.86,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
@@ -410,7 +418,9 @@ class _ExamsDistinctionTabState extends ConsumerState<ExamsDistinctionTab> {
             ),
           ],
         ),
-      ),
+            ),
+          ),
+        ),
     );
   }
 

@@ -2126,11 +2126,20 @@ class _CreateEvaluationSheetState extends State<_CreateEvaluationSheet> {
           'Retirer ${removed.length + purge.length} matière(s) de la session ?',
           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
         ),
-        content: Text(
+        // ⭐ P4 — la liste des matières retirées peut être longue : hauteur
+        //    plafonnée + scroll pour garder les actions visibles.
+        content: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.5,
+          ),
+          child: SingleChildScrollView(
+            child: Text(
           '${lines.join('\n')}\n\n'
           '${grades > 0 ? '$grades note(s) déjà saisie(s) seront supprimée(s) définitivement.\n\n' : ''}'
           'Les autres matières conservent leurs notes et leur statut.',
           style: const TextStyle(fontSize: 12.5, height: 1.45),
+            ),
+          ),
         ),
         actions: <Widget>[
           TextButton(

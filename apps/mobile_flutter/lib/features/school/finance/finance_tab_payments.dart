@@ -333,13 +333,16 @@ class _FinancePaymentsTabState extends ConsumerState<FinancePaymentsTab> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (BuildContext ctx) => _NewPaymentSheet(
-        repo: _repo,
-        yearId: _yearId,
-        onDone: () {
-          _load();
-          _loadSales();
-        },
+      builder: (BuildContext ctx) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+        child: _NewPaymentSheet(
+          repo: _repo,
+          yearId: _yearId,
+          onDone: () {
+            _load();
+            _loadSales();
+          },
+        ),
       ),
     );
   }
@@ -349,16 +352,19 @@ class _FinancePaymentsTabState extends ConsumerState<FinancePaymentsTab> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (BuildContext ctx) => _GeneralFeeSheet(
-        repo: _repo,
-        yearId: _yearId,
-        onDone: () {
-          // Bascule automatique sur le sous-onglet « Frais généraux »
-          // + rafraîchissement (comportement web handleGeneralSuccess).
-          setState(() => _generalTab = true);
-          _load();
-          _loadSales();
-        },
+      builder: (BuildContext ctx) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+        child: _GeneralFeeSheet(
+          repo: _repo,
+          yearId: _yearId,
+          onDone: () {
+            // Bascule automatique sur le sous-onglet « Frais généraux »
+            // + rafraîchissement (comportement web handleGeneralSuccess).
+            setState(() => _generalTab = true);
+            _load();
+            _loadSales();
+          },
+        ),
       ),
     );
   }

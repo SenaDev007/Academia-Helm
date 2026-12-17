@@ -677,7 +677,7 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
       title: 'Signature du Semainier',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           shrinkWrap: true,
           children: <Widget>[
             PedaBanner(
@@ -687,46 +687,45 @@ class _PedagogySemainierViewState extends ConsumerState<PedagogySemainierView> {
             ),
             const SizedBox(height: 10),
             PedaSignaturePad(key: padKey, width: 320, height: 140),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'Confirmer la signature',
-                  busy: _busy,
-                  bg: const Color(0xFF0E9F6E),
-                  onPressed: () async {
-                    final String? sig = await padKey.currentState?.export();
-                    if (sig == null) {
-                      pedaToast(ctx, 'Signature obligatoire', error: true);
-                      return;
-                    }
-                    setState(() => _busy = true);
-                    try {
-                      await widget.api.updateSeminarConfig(c.id,
-                          <String, dynamic>{'teacherSignature': sig, 'status': 'SIGNED'});
-                      if (mounted) pedaToast(context, 'Signature apposée et propagée');
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'Confirmer la signature',
+            busy: _busy,
+            bg: const Color(0xFF0E9F6E),
+            onPressed: () async {
+              final String? sig = await padKey.currentState?.export();
+              if (sig == null) {
+                pedaToast(ctx, 'Signature obligatoire', error: true);
+                return;
+              }
+              setState(() => _busy = true);
+              try {
+                await widget.api.updateSeminarConfig(c.id,
+                    <String, dynamic>{'teacherSignature': sig, 'status': 'SIGNED'});
+                if (mounted) pedaToast(context, 'Signature apposée et propagée');
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }

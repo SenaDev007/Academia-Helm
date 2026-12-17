@@ -1657,6 +1657,7 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
   Future<void> _pickDate({required bool isFrom}) async {
     final DateTime? picked = await showModalBottomSheet<DateTime>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -1754,6 +1755,7 @@ class _FinanceReportsTabState extends ConsumerState<FinanceReportsTab> {
   }) {
     return showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),

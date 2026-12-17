@@ -1181,46 +1181,50 @@ class _ShopPosTabState extends ConsumerState<ShopPosTab> {
                           (s.matricule ?? '').toLowerCase()
                               .contains(q.text.toLowerCase()))
                   .toList();
-          return SizedBox(
-            height: MediaQuery.of(bctx2).size.height * 0.7,
-            child: Column(
-              children: <Widget>[
-                const Padding(
-                  padding: EdgeInsets.all(14),
-                  child: Text('Associer un élève',
-                      style: TextStyle(fontSize: 15.5,
-                          fontWeight: FontWeight.w800)),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: TextField(
-                    controller: q,
-                    onChanged: (String v) => setS(() {}),
-                    decoration: const InputDecoration(
-                        hintText: 'Rechercher par nom, prénom ou matricule...',
-                        prefixIcon: Icon(Icons.search, size: 18),
-                        border: OutlineInputBorder(), isDense: true),
+          return Padding(
+            padding:
+                EdgeInsets.only(bottom: MediaQuery.of(bctx2).viewInsets.bottom),
+            child: SizedBox(
+              height: MediaQuery.of(bctx2).size.height * 0.7,
+              child: Column(
+                children: <Widget>[
+                  const Padding(
+                    padding: EdgeInsets.all(14),
+                    child: Text('Associer un élève',
+                        style: TextStyle(fontSize: 15.5,
+                            fontWeight: FontWeight.w800)),
                   ),
-                ),
-                Expanded(
-                  child: ListView(
-                    children: visible
-                        .take(100)
-                        .map((({String id, String name, String? matricule, String? className}) s) =>
-                            ListTile(
-                              dense: true,
-                              title: Text(s.name,
-                                  style: const TextStyle(fontSize: 13)),
-                              subtitle: Text(
-                                  '${s.matricule ?? ''}'
-                                  '${s.className != null ? ' · ${s.className}' : ''}',
-                                  style: const TextStyle(fontSize: 11)),
-                              onTap: () => Navigator.pop(bctx2, s),
-                            ))
-                        .toList(),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: TextField(
+                      controller: q,
+                      onChanged: (String v) => setS(() {}),
+                      decoration: const InputDecoration(
+                          hintText: 'Rechercher par nom, prénom ou matricule...',
+                          prefixIcon: Icon(Icons.search, size: 18),
+                          border: OutlineInputBorder(), isDense: true),
+                    ),
                   ),
-                ),
-              ],
+                  Expanded(
+                    child: ListView(
+                      children: visible
+                          .take(100)
+                          .map((({String id, String name, String? matricule, String? className}) s) =>
+                              ListTile(
+                                dense: true,
+                                title: Text(s.name,
+                                    style: const TextStyle(fontSize: 13)),
+                                subtitle: Text(
+                                    '${s.matricule ?? ''}'
+                                    '${s.className != null ? ' · ${s.className}' : ''}',
+                                    style: const TextStyle(fontSize: 11)),
+                                onTap: () => Navigator.pop(bctx2, s),
+                              ))
+                          .toList(),
+                    ),
+                  ),
+                ],
+              ),
             ),
           );
         },
@@ -1278,84 +1282,96 @@ class _ShopPosTabState extends ConsumerState<ShopPosTab> {
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (BuildContext bctx) => Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            const Icon(Icons.check_circle, size: 42, color: Color(0xFF059669)),
-            const SizedBox(height: 8),
-            const Text('Vente encaissée avec succès',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 10),
-            Text('N° vente : ${sale.saleNumber}',
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 13.5,
-                    fontWeight: FontWeight.w700, fontFamily: 'monospace')),
-            Text('Total : ${shopFcfa(sale.totalAmount)} · '
-                '${sale.paymentLabel}',
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 12,
-                    color: HelmPalette.graphite500)),
-            const SizedBox(height: 14),
-            GradientButton(
-              label: 'Télécharger PDF (reçu)',
-              icon: Icons.picture_as_pdf_outlined,
-              onPressed: () async {
-                final bool ok = await widget.repo.downloadReceiptPdf(
-                    sale.id, 'recu-${sale.saleNumber}.pdf');
-                if (context.mounted) {
-                  shopToast(context, ok
-                      ? 'Reçu PDF téléchargé'
-                      : 'Reçu indisponible');
-                }
-              },
+        padding: EdgeInsets.only(
+            left: 16, right: 16, top: 16,
+            bottom: MediaQuery.of(bctx).viewInsets.bottom + 16),
+        child: SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(bctx).size.height * 0.86,
             ),
-            const SizedBox(height: 8),
-            Row(
+            child: SingleChildScrollView(
+              child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                Expanded(
-                  child: OutlinedButton.icon(
+                  const Icon(Icons.check_circle, size: 42, color: Color(0xFF059669)),
+                  const SizedBox(height: 8),
+                  const Text('Vente encaissée avec succès',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 10),
+                  Text('N° vente : ${sale.saleNumber}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 13.5,
+                          fontWeight: FontWeight.w700, fontFamily: 'monospace')),
+                  Text('Total : ${shopFcfa(sale.totalAmount)} · '
+                      '${sale.paymentLabel}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 12,
+                          color: HelmPalette.graphite500)),
+                  const SizedBox(height: 14),
+                  GradientButton(
+                    label: 'Télécharger PDF (reçu)',
+                    icon: Icons.picture_as_pdf_outlined,
                     onPressed: () async {
-                      final bool ok =
-                          await widget.repo.resendReceipt(sale.id, 'email');
-                      if (bctx.mounted) {
-                        // ⚠️ Parité : le backend répond success (statut queued).
+                      final bool ok = await widget.repo.downloadReceiptPdf(
+                          sale.id, 'recu-${sale.saleNumber}.pdf');
+                      if (context.mounted) {
                         shopToast(context, ok
-                            ? 'Reçu envoyé par email'
-                            : 'Envoi impossible');
+                            ? 'Reçu PDF téléchargé'
+                            : 'Reçu indisponible');
                       }
                     },
-                    icon: const Icon(Icons.email_outlined, size: 16),
-                    label: const Text('Email', style: TextStyle(fontSize: 12)),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () async {
-                      final bool ok = await widget.repo
-                          .resendReceipt(sale.id, 'helm_connect');
-                      if (bctx.mounted) {
-                        shopToast(context, ok
-                            ? 'Reçu partagé via Helm Connect'
-                            : 'Envoi impossible');
-                      }
-                    },
-                    icon: const Icon(Icons.chat_bubble_outline, size: 16),
-                    label: const Text('Helm Connect',
-                        style: TextStyle(fontSize: 12)),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final bool ok =
+                                await widget.repo.resendReceipt(sale.id, 'email');
+                            if (bctx.mounted) {
+                              // ⚠️ Parité : le backend répond success (statut queued).
+                              shopToast(context, ok
+                                  ? 'Reçu envoyé par email'
+                                  : 'Envoi impossible');
+                            }
+                          },
+                          icon: const Icon(Icons.email_outlined, size: 16),
+                          label: const Text('Email', style: TextStyle(fontSize: 12)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final bool ok = await widget.repo
+                                .resendReceipt(sale.id, 'helm_connect');
+                            if (bctx.mounted) {
+                              shopToast(context, ok
+                                  ? 'Reçu partagé via Helm Connect'
+                                  : 'Envoi impossible');
+                            }
+                          },
+                          icon: const Icon(Icons.chat_bubble_outline, size: 16),
+                          label: const Text('Helm Connect',
+                              style: TextStyle(fontSize: 12)),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: () => Navigator.pop(bctx),
+                    child: const Text('Fermer'),
+                  ),
               ],
+              ),
             ),
-            const SizedBox(height: 8),
-            TextButton(
-              onPressed: () => Navigator.pop(bctx),
-              child: const Text('Fermer'),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -2570,96 +2586,100 @@ class _ShopKitsTabState extends ConsumerState<ShopKitsTab> {
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (BuildContext bctx) => StatefulBuilder(
         builder: (BuildContext bctx2, void Function(void Function()) setS) =>
-            SizedBox(
+            Padding(
+          padding:
+              EdgeInsets.only(bottom: MediaQuery.of(bctx2).viewInsets.bottom),
+          child: SizedBox(
           height: MediaQuery.of(bctx2).size.height * 0.78,
-          child: Column(
-            children: <Widget>[
-              const Padding(
-                padding: EdgeInsets.all(14),
-                child: Text('Nouveau Kit',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: Column(
-                  children: <Widget>[
-                    TextField(
-                      controller: name,
-                      decoration: const InputDecoration(
-                          labelText: 'Nom',
-                          border: OutlineInputBorder(), isDense: true),
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: desc,
-                      decoration: const InputDecoration(
-                          labelText: 'Description',
-                          border: OutlineInputBorder(), isDense: true),
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: price,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                          labelText: 'Prix (FCFA)',
-                          border: OutlineInputBorder(), isDense: true),
-                    ),
-                  ],
+            child: Column(
+              children: <Widget>[
+                const Padding(
+                  padding: EdgeInsets.all(14),
+                  child: Text('Nouveau Kit',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                 ),
-              ),
-              const SizedBox(height: 8),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 14),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text('Produits du kit',
-                      style: TextStyle(fontSize: 12.5,
-                          fontWeight: FontWeight.w700)),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Column(
+                    children: <Widget>[
+                      TextField(
+                        controller: name,
+                        decoration: const InputDecoration(
+                            labelText: 'Nom',
+                            border: OutlineInputBorder(), isDense: true),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: desc,
+                        decoration: const InputDecoration(
+                            labelText: 'Description',
+                            border: OutlineInputBorder(), isDense: true),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: price,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                            labelText: 'Prix (FCFA)',
+                            border: OutlineInputBorder(), isDense: true),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              Expanded(
-                child: ListView(
-                  children: _products
-                      .map((ShopProduct p) => CheckboxListTile(
-                            dense: true,
-                            value: selected.contains(p.id),
-                            title: Text(p.name,
-                                style: const TextStyle(fontSize: 13)),
-                            onChanged: (bool? v) => setS(() => v == true
-                                ? selected.add(p.id)
-                                : selected.remove(p.id)),
-                          ))
-                      .toList(),
+                const SizedBox(height: 8),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 14),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('Produits du kit',
+                        style: TextStyle(fontSize: 12.5,
+                            fontWeight: FontWeight.w700)),
+                  ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(14),
-                child: GradientButton(
-                  label: 'Créer le kit',
-                  onPressed: name.text.trim().isEmpty || selected.isEmpty
-                      ? null
-                      : () async {
-                          await widget.repo.createKit(widget.yearId,
-                              <String, dynamic>{
-                            'name': name.text.trim(),
-                            if (desc.text.trim().isNotEmpty)
-                              'description': desc.text.trim(),
-                            'price': num.tryParse(price.text.trim()) ?? 0,
-                            'items': selected.map((String id) =>
+                Expanded(
+                  child: ListView(
+                    children: _products
+                        .map((ShopProduct p) => CheckboxListTile(
+                              dense: true,
+                              value: selected.contains(p.id),
+                              title: Text(p.name,
+                                  style: const TextStyle(fontSize: 13)),
+                              onChanged: (bool? v) => setS(() => v == true
+                                  ? selected.add(p.id)
+                                  : selected.remove(p.id)),
+                            ))
+                        .toList(),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: GradientButton(
+                    label: 'Créer le kit',
+                    onPressed: name.text.trim().isEmpty || selected.isEmpty
+                        ? null
+                        : () async {
+                            await widget.repo.createKit(widget.yearId,
                                 <String, dynamic>{
-                                  'productId': id,
-                                  'quantity': 1,
-                                }).toList(),
-                          });
-                          if (bctx2.mounted) Navigator.pop(bctx2);
-                          if (context.mounted) {
-                            shopToast(context, 'Kit créé');
-                          }
-                          _load(silent: true);
-                        },
+                              'name': name.text.trim(),
+                              if (desc.text.trim().isNotEmpty)
+                                'description': desc.text.trim(),
+                              'price': num.tryParse(price.text.trim()) ?? 0,
+                              'items': selected.map((String id) =>
+                                  <String, dynamic>{
+                                    'productId': id,
+                                    'quantity': 1,
+                                  }).toList(),
+                            });
+                            if (bctx2.mounted) Navigator.pop(bctx2);
+                            if (context.mounted) {
+                              shopToast(context, 'Kit créé');
+                            }
+                            _load(silent: true);
+                          },
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

@@ -454,7 +454,14 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
             style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
         content: SizedBox(
           width: 340,
-          child: Column(
+          // ⭐ P4 — liste potentiellement longue : hauteur plafonnée + scroll
+          //    pour garder les actions toujours accessibles.
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.5,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
@@ -478,6 +485,8 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
                   onTap: () => Navigator.of(ctx).pop(c.id),
                 ),
             ],
+          ),
+            ),
           ),
         ),
         actions: <Widget>[
@@ -1855,7 +1864,10 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
       padding: EdgeInsets.only(
           bottom: MediaQuery.of(context).viewInsets.bottom),
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.92,
+        // ⭐ P2 — hauteur réduite du viewInsets pour éviter l'overflow quand
+        //    le clavier virtuel s'ouvre (les champs restent accessibles).
+        height: MediaQuery.of(context).size.height * 0.92 -
+            MediaQuery.of(context).viewInsets.bottom,
         child: Column(
           children: <Widget>[
             // En-tête + stepper

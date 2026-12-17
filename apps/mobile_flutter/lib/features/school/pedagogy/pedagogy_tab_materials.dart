@@ -438,7 +438,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
       full: true,
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           children: <Widget>[
             PedaField(label: 'Code *', controller: codeCtrl, hint: 'MANuel-FR-6A'),
             const SizedBox(height: 10),
@@ -488,63 +488,62 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
                       fontSize: 11.5, fontWeight: FontWeight.w700, color: HelmPalette.graphite900)),
               onChanged: (bool? v) => setModal(() => active = v == true),
             ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: existing == null ? 'Créer le matériel' : 'Enregistrer',
-                  busy: _busy,
-                  onPressed: () async {
-                    if (nameCtrl.text.trim().isEmpty ||
-                        codeCtrl.text.trim().isEmpty ||
-                        levelId == null) {
-                      pedaToast(ctx, 'Code, nom et niveau obligatoires', error: true);
-                      return;
-                    }
-                    final String? yearId = pedaAcademicYearId(ref);
-                    if (yearId == null) return;
-                    setState(() => _busy = true);
-                    try {
-                      final Map<String, dynamic> body = <String, dynamic>{
-                        'academicYearId': yearId,
-                        'code': codeCtrl.text.trim(),
-                        'name': nameCtrl.text.trim(),
-                        'category': category,
-                        'schoolLevelId': levelId,
-                        if (subjectId != null) 'subjectId': subjectId,
-                        if (descCtrl.text.trim().isNotEmpty)
-                          'description': descCtrl.text.trim(),
-                        'isActive': active,
-                      };
-                      if (existing == null) {
-                        await _api!.createMaterial(body);
-                        if (mounted) pedaToast(context, 'Matériel créé');
-                      } else {
-                        await _api!.updateMaterial(existing.id, body);
-                        if (mounted) pedaToast(context, 'Matériel mis à jour');
-                      }
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: existing == null ? 'Créer le matériel' : 'Enregistrer',
+            busy: _busy,
+            onPressed: () async {
+              if (nameCtrl.text.trim().isEmpty ||
+                  codeCtrl.text.trim().isEmpty ||
+                  levelId == null) {
+                pedaToast(ctx, 'Code, nom et niveau obligatoires', error: true);
+                return;
+              }
+              final String? yearId = pedaAcademicYearId(ref);
+              if (yearId == null) return;
+              setState(() => _busy = true);
+              try {
+                final Map<String, dynamic> body = <String, dynamic>{
+                  'academicYearId': yearId,
+                  'code': codeCtrl.text.trim(),
+                  'name': nameCtrl.text.trim(),
+                  'category': category,
+                  'schoolLevelId': levelId,
+                  if (subjectId != null) 'subjectId': subjectId,
+                  if (descCtrl.text.trim().isNotEmpty)
+                    'description': descCtrl.text.trim(),
+                  'isActive': active,
+                };
+                if (existing == null) {
+                  await _api!.createMaterial(body);
+                  if (mounted) pedaToast(context, 'Matériel créé');
+                } else {
+                  await _api!.updateMaterial(existing.id, body);
+                  if (mounted) pedaToast(context, 'Matériel mis à jour');
+                }
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }
@@ -558,7 +557,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
       title: 'Ajouter du stock — ${m.name}',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           shrinkWrap: true,
           children: <Widget>[
             PedaBanner(
@@ -574,54 +573,53 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
             ),
             const SizedBox(height: 10),
             PedaField(label: 'Notes (optionnel)', controller: notesCtrl, maxLines: 2),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'Ajouter au stock',
-                  busy: _busy,
-                  onPressed: () async {
-                    final num? qty = num.tryParse(qtyCtrl.text);
-                    if (qty == null || qty <= 0) {
-                      pedaToast(ctx, 'Quantité invalide', error: true);
-                      return;
-                    }
-                    final String? yearId = pedaAcademicYearId(ref);
-                    if (yearId == null) return;
-                    setState(() => _busy = true);
-                    try {
-                      await _api!.addMaterialMovement(<String, dynamic>{
-                        'materialId': m.id,
-                        'academicYearId': yearId,
-                        'movementType': 'PURCHASE',
-                        'quantity': qty,
-                        if (notesCtrl.text.trim().isNotEmpty)
-                          'notes': notesCtrl.text.trim(),
-                        if (m.schoolLevelId != null) 'schoolLevelId': m.schoolLevelId,
-                      });
-                      if (mounted) pedaToast(context, 'Stock ajouté');
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'Ajouter au stock',
+            busy: _busy,
+            onPressed: () async {
+              final num? qty = num.tryParse(qtyCtrl.text);
+              if (qty == null || qty <= 0) {
+                pedaToast(ctx, 'Quantité invalide', error: true);
+                return;
+              }
+              final String? yearId = pedaAcademicYearId(ref);
+              if (yearId == null) return;
+              setState(() => _busy = true);
+              try {
+                await _api!.addMaterialMovement(<String, dynamic>{
+                  'materialId': m.id,
+                  'academicYearId': yearId,
+                  'movementType': 'PURCHASE',
+                  'quantity': qty,
+                  if (notesCtrl.text.trim().isNotEmpty)
+                    'notes': notesCtrl.text.trim(),
+                  if (m.schoolLevelId != null) 'schoolLevelId': m.schoolLevelId,
+                });
+                if (mounted) pedaToast(context, 'Stock ajouté');
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }
@@ -1163,7 +1161,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
       title: 'Valider le retour',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           shrinkWrap: true,
           children: <Widget>[
             PedaInfoRow(
@@ -1187,45 +1185,44 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
               maxLines: 2,
               hint: 'Ex : 2 manuels manquants — élève parti sans rendre...',
             ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'Valider',
-                  busy: _busy,
-                  bg: const Color(0xFF0E9F6E),
-                  onPressed: () async {
-                    setState(() => _busy = true);
-                    try {
-                      await _api!.validateMaterialReturn(a.id, <String, dynamic>{
-                        'validatedBy': pedaUserId(ref),
-                        'lostQuantity': num.tryParse(lostCtrl.text) ?? 0,
-                        if (notesCtrl.text.trim().isNotEmpty)
-                          'lostNotes': notesCtrl.text.trim(),
-                      });
-                      if (mounted) pedaToast(context, 'Retour validé');
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'Valider',
+            busy: _busy,
+            bg: const Color(0xFF0E9F6E),
+            onPressed: () async {
+              setState(() => _busy = true);
+              try {
+                await _api!.validateMaterialReturn(a.id, <String, dynamic>{
+                  'validatedBy': pedaUserId(ref),
+                  'lostQuantity': num.tryParse(lostCtrl.text) ?? 0,
+                  if (notesCtrl.text.trim().isNotEmpty)
+                    'lostNotes': notesCtrl.text.trim(),
+                });
+                if (mounted) pedaToast(context, 'Retour validé');
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }
@@ -1237,7 +1234,7 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
       title: 'Refuser le retour',
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, void Function(void Function()) setModal) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           shrinkWrap: true,
           children: <Widget>[
             PedaBanner(
@@ -1254,50 +1251,49 @@ class _PedagogyMaterialsTabState extends ConsumerState<PedagogyMaterialsTab> {
               maxLines: 3,
               hint: 'Ex : Quantité retournée incorrecte — état du matériel non précisé...',
             ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                PedaButton(
-                  label: 'Annuler',
-                  small: true,
-                  bg: const Color(0xFFF1F5F9),
-                  fg: HelmPalette.graphite700,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 8),
-                PedaButton(
-                  label: 'Refuser',
-                  busy: _busy,
-                  bg: const Color(0xFFE11D48),
-                  onPressed: () async {
-                    if (reasonCtrl.text.trim().isEmpty) {
-                      pedaToast(ctx, 'Motif obligatoire', error: true);
-                      return;
-                    }
-                    setState(() => _busy = true);
-                    try {
-                      await _api!.rejectMaterialReturn(a.id, <String, dynamic>{
-                        'validatedBy': pedaUserId(ref),
-                        'rejectionReason': reasonCtrl.text.trim(),
-                      });
-                      if (mounted) {
-                        pedaToast(context,
-                            'Retour refusé — l\u2019enseignant peut corriger et resoumettre');
-                      }
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _load();
-                    } catch (e) {
-                      if (ctx.mounted) pedaToast(ctx, '$e', error: true);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-                ),
-              ],
-            ),
           ],
         ),
+      ),
+      actions: (ctx) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          PedaButton(
+            label: 'Annuler',
+            small: true,
+            bg: const Color(0xFFF1F5F9),
+            fg: HelmPalette.graphite700,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          const SizedBox(width: 8),
+          PedaButton(
+            label: 'Refuser',
+            busy: _busy,
+            bg: const Color(0xFFE11D48),
+            onPressed: () async {
+              if (reasonCtrl.text.trim().isEmpty) {
+                pedaToast(ctx, 'Motif obligatoire', error: true);
+                return;
+              }
+              setState(() => _busy = true);
+              try {
+                await _api!.rejectMaterialReturn(a.id, <String, dynamic>{
+                  'validatedBy': pedaUserId(ref),
+                  'rejectionReason': reasonCtrl.text.trim(),
+                });
+                if (mounted) {
+                  pedaToast(context,
+                      'Retour refusé — l\u2019enseignant peut corriger et resoumettre');
+                }
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) pedaToast(ctx, '$e', error: true);
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
+        ],
       ),
     );
   }

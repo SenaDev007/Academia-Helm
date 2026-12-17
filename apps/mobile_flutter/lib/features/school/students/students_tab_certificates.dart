@@ -904,9 +904,16 @@ class _CertificateSheetState extends State<_CertificateSheet> {
         ),
       ),
       child: SafeArea(
-        child: SizedBox(
-          height: MediaQuery.of(context).size.height * 0.92,
-          child: Column(
+        top: false,
+        child: Padding(
+          // ⭐ P2 — laisse la place au clavier virtuel : la hauteur fixe du
+          //    sheet est réduite du viewInsets.bottom quand le clavier s'ouvre.
+          padding:
+              EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+          child: SizedBox(
+            height: MediaQuery.of(context).size.height * 0.92 -
+                MediaQuery.of(context).viewInsets.bottom,
+            child: Column(
             children: <Widget>[
               Container(
                 padding: const EdgeInsets.fromLTRB(20, 14, 12, 12),
@@ -1238,8 +1245,9 @@ class _CertificateSheetState extends State<_CertificateSheet> {
               ),
             ],
           ),
+            ),
+          ),
         ),
-      ),
     );
   }
 

@@ -990,8 +990,8 @@ export class BulletinPdfService {
                 ${data.teacherSignature ? `<img src="${data.teacherSignature}" style="max-height:42px;max-width:100px;object-fit:contain;margin-bottom:2px;" />` : ''}
                 ${data.teacherName ? `<div style="font-size:9px;color:#1a1a1a;font-weight:600;line-height:1.2;">${data.teacherName}</div>` : ''}
               </div>
-              <div style="border-top:1px solid #000;padding-top:3px;font-size:10px;font-weight:bold;color:#0A2A5E;">Titulaire de la classe</div>
-              ${!data.teacherName ? '<div style="font-size:8px;color:#64748b;">Signature</div>' : ''}
+              <div style="border-top:1px solid #000;padding-top:3px;font-size:10px;font-weight:bold;color:#0A2A5E;line-height:1.1;">Titulaire de la classe</div>
+              <div style="height:12px;font-size:8px;color:#64748b;line-height:1.3;">${!data.teacherName ? 'Signature' : ''}</div>
             </td>
             <td style="width:34%;text-align:center;vertical-align:bottom;padding:8px 3px;">
               <div style="height:176px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
@@ -999,15 +999,15 @@ export class BulletinPdfService {
                 ${data.directorVisa ? `<div style="font-size:9px;color:#dc2626;font-style:italic;margin-top:2px;">${data.directorVisa}</div>` : ''}
                 ${this.renderDirectorNameAboveLine(data, '9px')}
               </div>
-              <div style="border-top:1px solid #000;padding-top:3px;font-size:10px;font-weight:bold;color:#0A2A5E;">Le (la) Directeur(trice)</div>
-              ${!data.directorName ? '<div style="font-size:8px;color:#64748b;">Visa</div>' : ''}
+              <div style="border-top:1px solid #000;padding-top:3px;font-size:10px;font-weight:bold;color:#0A2A5E;line-height:1.1;">Le (la) Directeur(trice)</div>
+              <div style="height:12px;font-size:8px;color:#64748b;line-height:1.3;">${!data.directorName ? 'Visa' : ''}</div>
             </td>
             <td style="width:33%;text-align:center;vertical-align:bottom;padding:8px 3px;">
               <div style="height:176px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
                 ${data.parentSignature ? `<img src="${data.parentSignature}" style="max-height:42px;max-width:100px;object-fit:contain;margin-bottom:2px;" />` : ''}
               </div>
-              <div style="border-top:1px solid #000;padding-top:3px;font-size:10px;font-weight:bold;color:#0A2A5E;">Les Parents</div>
-              <div style="font-size:8px;color:#64748b;">Nom, Prénoms et Signature</div>
+              <div style="border-top:1px solid #000;padding-top:3px;font-size:10px;font-weight:bold;color:#0A2A5E;line-height:1.1;">Les Parents</div>
+              <div style="height:12px;font-size:8px;color:#64748b;line-height:1.3;">Nom, Prénoms et Signature</div>
             </td>
           </tr>
         </table>
@@ -1071,15 +1071,15 @@ export class BulletinPdfService {
                 ${data.teacherSignature ? `<img src="${data.teacherSignature}" style="max-height:35px;max-width:90px;object-fit:contain;margin-bottom:2px;" />` : ''}
                 ${data.teacherName ? `<div style="font-size:9px;color:#1a1a1a;font-weight:600;line-height:1.2;">${data.teacherName}</div>` : ''}
               </div>
-              <div style="border-top:1px solid #000;padding-top:2px;font-size:10px;font-weight:bold;color:#0A2A5E;">Enseignant(e)</div>
-              ${!data.teacherName ? '<div style="font-size:8px;color:#64748b;">Signature du titulaire</div>' : ''}
+              <div style="border-top:1px solid #000;padding-top:2px;font-size:10px;font-weight:bold;color:#0A2A5E;line-height:1.1;">Enseignant(e)</div>
+              <div style="height:12px;font-size:8px;color:#64748b;line-height:1.3;">${!data.teacherName ? 'Signature du titulaire' : ''}</div>
             </td>
             <td style="width:34%;text-align:center;vertical-align:bottom;padding:6px 3px;">
               <div style="height:150px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
                 ${data.parentSignature ? `<img src="${data.parentSignature}" style="max-height:35px;max-width:90px;object-fit:contain;margin-bottom:2px;" />` : ''}
               </div>
-              <div style="border-top:1px solid #000;padding-top:2px;font-size:10px;font-weight:bold;color:#0A2A5E;">Parent</div>
-              <div style="font-size:8px;color:#64748b;">Signature et nom</div>
+              <div style="border-top:1px solid #000;padding-top:2px;font-size:10px;font-weight:bold;color:#0A2A5E;line-height:1.1;">Parent</div>
+              <div style="height:12px;font-size:8px;color:#64748b;line-height:1.3;">Signature et nom</div>
             </td>
             <td style="width:33%;text-align:center;vertical-align:bottom;padding:6px 3px;">
               <div style="height:150px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;">
@@ -1087,8 +1087,8 @@ export class BulletinPdfService {
                 ${data.directorVisa ? `<div style="font-size:8px;color:#dc2626;font-style:italic;margin-top:2px;">${data.directorVisa}</div>` : ''}
                 ${this.renderDirectorNameAboveLine(data, '9px')}
               </div>
-              <div style="border-top:1px solid #000;padding-top:2px;font-size:10px;font-weight:bold;color:#0A2A5E;">VISA du Directeur</div>
-              ${!data.directorName ? '<div style="font-size:8px;color:#64748b;">Visa</div>' : ''}
+              <div style="border-top:1px solid #000;padding-top:2px;font-size:10px;font-weight:bold;color:#0A2A5E;line-height:1.1;">VISA du Directeur</div>
+              <div style="height:12px;font-size:8px;color:#64748b;line-height:1.3;">${!data.directorName ? 'Visa' : ''}</div>
             </td>
           </tr>
         </table>

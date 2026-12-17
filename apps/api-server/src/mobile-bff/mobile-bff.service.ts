@@ -106,6 +106,16 @@ function qualitativeToValue(code: string | null | undefined): number {
   return 0;
 }
 
+// Moyenne qualitative : valeur numérique moyenne → code équivalent
+// (identique aux seuils de la route Vercel : TS≥3.5, S≥2.5, PS≥1.5, NS≥0.5).
+function valueToQualitative(value: number): string {
+  if (value >= 3.5) return 'TS';
+  if (value >= 2.5) return 'S';
+  if (value >= 1.5) return 'PS';
+  if (value >= 0.5) return 'NS';
+  return '—';
+}
+
 @Injectable()
 export class MobileBffService {
   private readonly logger = new Logger(MobileBffService.name);
@@ -376,55 +386,106 @@ export class MobileBffService {
 
   // ─────────────────────────────────────────────────────────────────────────
   // 4. GRADE ANALYTICS — plus forte/plus faible moyenne + top 3 par niveau
-  //    (portage de /api/dashboard/grade-analytics. ⭐ Amélioration : la route
-  //    Vercel dépendait de /students/period-averages qui N'EXISTAIT PAS côté
-  //    NestJS (repli /exams/averages sans classId → vide). Ici les moyennes
-  //    générales sont calculées EN DIRECT depuis la table grades pour la
-  //    période courante → la carte affiche enfin de vraies données sur mobile.)
+  //    (portage de /api/dashboard/grade-analytics. ⭐ 2026-12-17 (retour
+  //    promoteur) — « les données analytics ne sont pas fonctionnelles alors
+  //    qu'il y a des notes » : 3 causes corrigées :
+  //    (a) la période filtrait grade.periodId alors que les notes des
+  //        ÉVALUATIONS sont créées avec periodId NULL (Grade.periodId référence
+  //        Quarter, pas AcademicPeriod) → période désormais résolue via
+  //        l'ÉVALUATION liée (evaluation.periodId → AcademicPeriod) ;
+  //    (b) le niveau scolaire dérivé aussi depuis la CLASSE quand
+  //        grade.schoolLevelId est NULL (notes héritées) ;
+  //    (c) SCOPE PAR RÔLE : promoteur → tous les niveaux ; directeur
+  //        maternelle/primaire → maternelle+primaire ; directeur secondaire →
+  //        secondaire ; secrétaire / secrétaire comptable → mêmes règles que
+  //        le directeur de leur niveau (via AccessScope résolu par le guard).
+  //    Les moyennes générales sont calculées EN DIRECT depuis la table grades
+  //    pour la période courante → la carte affiche de vraies données.)
   // ─────────────────────────────────────────────────────────────────────────
-  async gradeAnalytics(tenantId: string, academicYearId: string | undefined) {
+  async gradeAnalytics(
+    tenantId: string,
+    academicYearId: string | undefined,
+    scope?: AccessScope | null,
+  ) {
     try {
-      // 4a. Période cible : trimestre courant de l'année, sinon celui qui a le
-      //     plus de notes, sinon l'année entière (periodId non filtré).
-      let periodId: string | undefined;
+      // 4a-0. Périmètre par rôle : scope résolu + restreint → uniquement les
+      //       niveaux de l'utilisateur (promoteur / transverse → tout).
+      //       levelCodes = codes SchoolLevel longs ('MATERNELLE', 'PRIMAIRE',
+      //       'SECONDAIRE') déjà résolus par AccessScopeService.
+      const scopeLevelCodes: string[] | null =
+        scope && scope.resolved && !scope.allLevels && Array.isArray(scope.levelCodes)
+          ? scope.levelCodes.filter(Boolean)
+          : null;
+
+      // 4a. Période cible — ⭐ les grades des évaluations ont periodId NULL :
+      //     on résout la période via l'évaluation liée (AcademicPeriod).
+      //     Stratégie : l'AcademicPeriod de l'année contenant les notes les
+      //     plus récentes (saisies, quel que soit le statut de l'évaluation) ;
+      //     à défaut pas de filtre période (« Année complète »).
       let periodName = 'Année complète';
-      if (academicYearId) {
-        const quarters = await this.prisma.quarter.findMany({
-          where: { tenantId, academicYearId },
-          select: { id: true, name: true, isCurrent: true },
-        });
-        const current = quarters.find((q) => q.isCurrent);
-        if (current) {
-          periodId = current.id;
-          periodName = current.name;
-        } else if (quarters.length > 0) {
-          // Trimestre ayant le plus de notes saisies (données réelles)
-          const counts = await this.prisma.grade.groupBy({
-            by: ['periodId'],
-            where: { tenantId, academicYearId, periodId: { not: null } },
-            _count: true,
-          });
-          const best = counts
-            .filter((c) => c.periodId && quarters.some((q) => q.id === c.periodId))
-            .sort((a, b) => b._count - a._count)[0];
-          if (best?.periodId) {
-            periodId = best.periodId;
-            periodName = quarters.find((q) => q.id === best.periodId)?.name || periodName;
+      let targetPeriodId: string | undefined;
+
+      // Évaluations notées de l'année (tenant + année) → leur AcademicPeriod.
+      const periodsWithNotes = await this.prisma.evaluation.findMany({
+        where: {
+          tenantId,
+          ...(academicYearId ? { academicYearId } : {}),
+          grades: {
+            some: {
+              isAbsent: false,
+              OR: [{ score: { not: null } }, { qualitativeCode: { not: null } }],
+            },
+          },
+        },
+        select: {
+          periodId: true,
+          period: { select: { id: true, name: true, isActive: true, periodOrder: true, startDate: true } },
+        },
+        orderBy: [{ period: { periodOrder: 'desc' } }, { evaluationDate: 'desc' }],
+      });
+
+      if (periodsWithNotes.length > 0) {
+        // Dernière période (par periodOrder décroissant) qui a réellement des
+        // notes non absentes.
+        const candidates = new Map<
+          string,
+          { name: string; isActive: boolean; order: number }
+        >();
+        for (const ev of periodsWithNotes) {
+          if (!ev.periodId || !ev.period) continue;
+          if (!candidates.has(ev.periodId)) {
+            candidates.set(ev.periodId, {
+              name: ev.period.name,
+              isActive: ev.period.isActive,
+              order: ev.period.periodOrder,
+            });
+          }
+        }
+        if (candidates.size > 0) {
+          // L'orderBy a déjà mis les périodes récentes en premier : prendre la
+          // première apparue dans periodsWithNotes.
+          for (const ev of periodsWithNotes) {
+            if (ev.periodId && candidates.has(ev.periodId)) {
+              targetPeriodId = ev.periodId;
+              periodName = candidates.get(ev.periodId)!.name;
+              break;
+            }
           }
         }
       }
 
       // 4b. Moyenne générale par élève = Σ(score×coef)/Σ(coef) sur les notes
-      //     chiffrées de la période (absents exclus — même règle que la
-      //     saisie : isAbsent=true → exclu des moyennes). Maternelle : les
-      //     notes qualitatives (NS/PS/S/TS) servent de référence.
-      const gradeWhere: any = {
+      //     de la période cible (absents exclus — même règle que la saisie :
+      //     isAbsent=true → exclu des moyennes). Maternelle : les codes
+      //     qualitatifs (NS/PS/S/TS) sont convertis en valeur numérique puis
+      //     re-converti en code moyen (TS≥3.5, S≥2.5, PS≥1.5, NS≥0.5).
+      //     ⭐ Niveau scolaire : grade.schoolLevel OU dérivé de la classe.
+      const gradeWhere: Record<string, unknown> = {
         tenantId,
         isAbsent: false,
         OR: [{ score: { not: null } }, { qualitativeCode: { not: null } }],
       };
       if (academicYearId) gradeWhere.academicYearId = academicYearId;
-      if (periodId) gradeWhere.periodId = periodId;
 
       const grades = await this.prisma.grade.findMany({
         where: gradeWhere,
@@ -435,10 +496,25 @@ export class MobileBffService {
           coefficient: true,
           qualitativeCode: true,
           student: { select: { firstName: true, lastName: true } },
-          class: { select: { name: true } },
+          class: { select: { name: true, schoolLevel: { select: { code: true } } } },
           schoolLevel: { select: { code: true, name: true } },
+          evaluation: { select: { periodId: true } },
         },
       });
+
+      // Filtrer sur la période cible via l'évaluation liée (periodId des
+      // grades des évaluations est NULL — voir (a) ci-dessus).
+      const gradesInPeriod = targetPeriodId
+        ? grades.filter((g) => g.evaluation?.periodId === targetPeriodId)
+        : grades;
+
+      // Périmètre par rôle — filtre en mémoire (le niveau effectif est soit
+      // grade.schoolLevel, soit celui de la classe).
+      const allowedLevelCodes = new Set<string>(scopeLevelCodes ?? []);
+      if (scopeLevelCodes !== null && allowedLevelCodes.size === 0) {
+        // Scope restreint sans aucun niveau → aucune donnée exposée.
+        return { byLevel: [], currentPeriod: '—', totalStudents: 0 };
+      }
 
       interface StudentAvg {
         studentId: string;
@@ -449,16 +525,26 @@ export class MobileBffService {
         qualitativeCode: string | null;
         period: string;
       }
-      const perStudent = new Map<string, { sum: number; coef: number; qualitative: string | null; meta: Omit<StudentAvg, 'average' | 'qualitativeCode'> }>();
-      for (const g of grades) {
+      const perStudent = new Map<
+        string,
+        { sum: number; coef: number; qualiSum: number; qualiCount: number; meta: Omit<StudentAvg, 'average' | 'qualitativeCode'> }
+      >();
+      for (const g of gradesInPeriod) {
+        const levelCode = (
+          g.schoolLevel?.code || g.class?.schoolLevel?.code || ''
+        ).toUpperCase();
+        if (!levelCode) continue;
+        if (allowedLevelCodes.size > 0 && !allowedLevelCodes.has(levelCode)) continue;
+
         const prev = perStudent.get(g.studentId);
-        const sum = (prev?.sum ?? 0) + Number(g.score ?? 0) * Number(g.coefficient || 1);
-        const coef = (prev?.coef ?? 0) + Number(g.coefficient || 1);
-        const levelCode = (g.schoolLevel?.code || '').toUpperCase();
+        const coef = Number(g.coefficient || 1);
+        const sum = (prev?.sum ?? 0) + Number(g.score ?? 0) * coef;
+        const qualiVal = qualitativeToValue(g.qualitativeCode);
         perStudent.set(g.studentId, {
           sum,
-          coef,
-          qualitative: prev?.qualitative ?? g.qualitativeCode ?? null,
+          coef: (prev?.coef ?? 0) + coef,
+          qualiSum: (prev?.qualiSum ?? 0) + qualiVal,
+          qualiCount: (prev?.qualiCount ?? 0) + (qualiVal > 0 ? 1 : 0),
           meta: {
             studentId: g.studentId,
             studentName: `${g.student?.lastName ?? ''} ${g.student?.firstName ?? ''}`.trim(),
@@ -469,11 +555,64 @@ export class MobileBffService {
         });
       }
 
-      const periodAverages: StudentAvg[] = Array.from(perStudent.values()).map((v) => ({
-        ...v.meta,
-        average: v.coef > 0 ? v.sum / v.coef : 0,
-        qualitativeCode: v.qualitative,
-      }));
+      const periodAverages: StudentAvg[] = Array.from(perStudent.values()).map((v) => {
+        const qualiMean = v.qualiCount > 0 ? v.qualiSum / v.qualiCount : 0;
+        return {
+          ...v.meta,
+          average: v.coef > 0 ? v.sum / v.coef : 0,
+          qualitativeCode: v.qualiCount > 0 ? valueToQualitative(qualiMean) : null,
+        };
+      });
+
+      // 4b-bis. REpli : aucune note d'évaluation (grades) → feuilles de notes
+      //         classiques (examScores, module Devoirs/Examens) sur l'année.
+      if (periodAverages.length === 0) {
+        const examScores = await this.prisma.examScore.findMany({
+          where: {
+            tenantId,
+            ...(academicYearId ? { academicYearId } : {}),
+            isAbsent: false,
+            isValidated: true,
+            score: { not: null },
+          },
+          select: {
+            studentId: true,
+            score: true,
+            coefficient: true,
+            student: { select: { firstName: true, lastName: true } },
+            class: { select: { name: true, schoolLevel: { select: { code: true } } } },
+            schoolLevel: { select: { code: true } },
+          },
+        });
+        for (const s of examScores) {
+          const levelCode = (s.schoolLevel?.code || s.class?.schoolLevel?.code || '').toUpperCase();
+          if (!levelCode) continue;
+          if (allowedLevelCodes.size > 0 && !allowedLevelCodes.has(levelCode)) continue;
+          const prev = perStudent.get(s.studentId);
+          const coef = Number(s.coefficient || 1);
+          perStudent.set(s.studentId, {
+            sum: (prev?.sum ?? 0) + Number(s.score ?? 0) * coef,
+            coef: (prev?.coef ?? 0) + coef,
+            qualiSum: prev?.qualiSum ?? 0,
+            qualiCount: prev?.qualiCount ?? 0,
+            meta: {
+              studentId: s.studentId,
+              studentName: `${s.student?.lastName ?? ''} ${s.student?.firstName ?? ''}`.trim(),
+              levelCode,
+              className: s.class?.name || '—',
+              period: 'Année complète',
+            },
+          });
+        }
+        for (const [id, v] of perStudent) {
+          if (periodAverages.find((p) => p.studentId === id)) continue;
+          periodAverages.push({
+            ...v.meta,
+            average: v.coef > 0 ? v.sum / v.coef : 0,
+            qualitativeCode: v.qualiCount > 0 ? valueToQualitative(v.qualiSum / v.qualiCount) : null,
+          });
+        }
+      }
 
       // 4c. Agrégation par niveau (portage fidèle de la route Vercel)
       const levelMap = new Map<string, StudentAvg[]>();

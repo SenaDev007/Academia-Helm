@@ -70,10 +70,14 @@ export class MobileBffController {
   @Get('dashboard/grade-analytics')
   async gradeAnalytics(
     @TenantId() tenantId: string,
+    @CurrentUser() user: any,
     @Query('tenantId') _tenantIdQuery?: string,
     @Query('academicYearId') academicYearId?: string,
   ) {
-    return this.mobileBffService.gradeAnalytics(tenantId, academicYearId);
+    // ⭐ 2026-12-17 — scoping par rôle : promoteur → tous les niveaux ;
+    // directeur / secrétaire / secrétaire comptable → niveaux de leur
+    // périmètre (AccessScope résolu par le guard global).
+    return this.mobileBffService.gradeAnalytics(tenantId, academicYearId, user?.scope ?? null);
   }
 
   /** GET /api/mobile-bff/dashboard/tuition-personalizations — frais personnalisés. */

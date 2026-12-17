@@ -10,11 +10,15 @@ import { TenantGuard } from '../common/guards/tenant.guard';
 import { GetTenant } from '../common/decorators/tenant.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { DashboardService } from './dashboard.service';
+import { MobileBffService } from '../mobile-bff/mobile-bff.service';
 
 @Controller('dashboard')
 @UseGuards(JwtAuthGuard, TenantGuard)
 export class DashboardController {
-  constructor(private readonly dashboardService: DashboardService) {}
+  constructor(
+    private readonly dashboardService: DashboardService,
+    private readonly mobileBffService: MobileBffService,
+  ) {}
 
   /**
    * KPIs pour le dashboard Promoteur
@@ -54,5 +58,26 @@ export class DashboardController {
     @Query('academicYearId') academicYearId?: string,
   ) {
     return this.dashboardService.getAccountantKpis(tenant.id, academicYearId, user?.scope ?? null);
+  }
+
+  /**
+   * GET /api/dashboard/grade-analytics — Analytics des notes par niveau scolaire.
+   * ⭐ 2026-12-17 (retour promoteur) — la carte affichait « Aucune donnée »
+   * alors que des évaluations avaient des notes : la route Vercel dépendait de
+   * /students/period-averages (INEXISTANT côté NestJS) puis d'un repli
+   * /exams/averages exigeant classId+periodId (jamais fournis → vide).
+   * Le web interroge désormais CETTE route NestJS qui calcule les moyennes en
+   * direct depuis les notes des évaluations, avec scoping par rôle :
+   * promoteur → tous les niveaux ; directeur mat/primaire → maternelle+
+   * primaire ; directeur secondaire → secondaire ; secrétaire / secrétaire
+   * comptable → mêmes règles que le directeur de leur niveau.
+   */
+  @Get('grade-analytics')
+  async getGradeAnalytics(
+    @GetTenant() tenant: any,
+    @CurrentUser() user: any,
+    @Query('academicYearId') academicYearId?: string,
+  ) {
+    return this.mobileBffService.gradeAnalytics(tenant.id, academicYearId, user?.scope ?? null);
   }
 }

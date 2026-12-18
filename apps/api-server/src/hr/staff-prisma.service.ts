@@ -21,6 +21,8 @@ import { StorageService } from '../common/services/storage.service';
 import { StaffCredentialService } from './services/staff-credential.service';
 import { prismaCreateDefaults, prismaUpdateDefaults, prismaCreateNoUpdatedAt } from '../common/utils/prisma-helpers';
 import { BatchAssignLevelDto } from './dto/index';
+import { AccessScope } from '../common/context/access-scope.service';
+import { resolveSchoolLevelFilter } from '../common/context/resolve-school-level';
 // ⭐ PERF 2026-12 — compression serveur des photos du personnel (plainte
 //    « chargement > minutes ») : StaffPhoto original/hd/thumbnail valaient la
 //    photo PLEINE TAILLE (382 Ko pour 13 lignes en prod) → liste RH lourde.
@@ -287,7 +289,7 @@ export class StaffPrismaService {
     status?: string;
     levelAssigned?: string;
     includePromoter?: boolean;
-  }) {
+  }, scope?: AccessScope | null) {
     // ⭐ LOT 225 (exigence promoteur) — « il faut que son nom figure parmi les
     //    membres du personnel pour qu'on puisse le donner dans l'application
     //    comme étant le directeur » : quand includePromoter=true (RH >
@@ -388,6 +390,33 @@ export class StaffPrismaService {
     }
 
     if (filters?.academicYearId) where.academicYearId = filters.academicYearId;
+
+    // ⭐ 2026-12-18 (retour promoteur) — PÉRIMÈTRE NIVEAU SCOLAIRE : un
+    //    directeur maternelle+primaire (ou secrétaire de sa tranche) ne doit
+    //    voir que le personnel de SA tranche — fini le personnel du secondaire
+    //    affiché dans son module RH. Le promoteur reste transverse.
+    //    L'intersection filtre client ∩ scope suit le même pattern que
+    //    StudentsPrismaService.getStudentStatistics.
+    let scopeLevelIds: string[] | null = null;
+    if (scope?.resolved && !scope.allLevels && Array.isArray(scope.levelIds) && scope.levelIds.length > 0) {
+      scopeLevelIds = scope.levelIds;
+    }
+    if (filters?.levelAssigned) {
+      const resolvedIds = await resolveSchoolLevelFilter(this.prisma, tenantId, filters.levelAssigned);
+      if (resolvedIds?.length) {
+        if (scopeLevelIds) {
+          const allowed = new Set(scopeLevelIds);
+          const inter = resolvedIds.filter((id) => allowed.has(id));
+          scopeLevelIds = inter.length > 0 ? inter : scopeLevelIds;
+        } else {
+          scopeLevelIds = resolvedIds;
+        }
+      }
+    }
+    if (scopeLevelIds?.length) {
+      where.schoolLevelId = { in: scopeLevelIds };
+    }
+    // (l'ancien filtre direct levelAssigned est absorbé par l'intersection ci-dessus)
     // ⭐ 22/11/2026 — BROUILLONS D'EMBAUCHE (retour promoteur) : les staff créés
     //    par le wizard interrompu (ONBOARDING_DRAFT) ne sont PAS des
     //    collaborateurs « en attente » — ils n'apparaissent JAMAIS dans la
@@ -413,9 +442,9 @@ export class StaffPrismaService {
         }
       }
     }
-    if (filters?.levelAssigned) {
-      where.schoolLevelId = filters.levelAssigned;
-    }
+    // (l'ancien filtre direct `where.schoolLevelId = filters.levelAssigned` est
+    //  absorbé par l'intersection filtre ∩ scope ci-dessus — un UUID brut reste
+    //  résolu via resolveSchoolLevelFilter avant application)
 
     const staff = await this.prisma.staff.findMany({
       where,

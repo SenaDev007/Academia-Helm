@@ -6,6 +6,7 @@ import { Injectable, NotFoundException, BadRequestException, Logger } from '@nes
 import { PrismaService } from '../database/prisma.service';
 import { FeeType } from '@prisma/client';
 import { StudentAccountService } from './student-account.service';
+import { resolveSchoolLevelFilter } from '../common/context/resolve-school-level';
 
 const FEE_TYPES: FeeType[] = ['INSCRIPTION', 'REINSCRIPTION', 'TUITION', 'CANTEEN', 'EXAMEN', 'GENERAL', 'OTHER'];
 
@@ -779,12 +780,27 @@ export class FeeStructureService {
     if (filters.classId) where.feeStructure.classId = filters.classId;
     if (filters.feeType) where.feeStructure.feeType = filters.feeType;
     // ⭐ Filtre par niveau scolaire : via student.studentEnrollments.class.schoolLevelId
+    // ⭐ 2026-12-18 — le filtre client est RÉSOLU (UUID, code FR/EN, composite
+    //    'MAT_PRI'…) avant application : un directeur MAT+PRI dont le sélecteur
+    //    envoie le composite ne doit plus recevoir une liste vide.
     if (filters.schoolLevelId) {
-      where.student = {
-        studentEnrollments: {
-          some: { class: { schoolLevelId: filters.schoolLevelId } },
-        },
-      };
+      const resolvedLevelIds = await resolveSchoolLevelFilter(this.prisma, tenantId, filters.schoolLevelId);
+      if (resolvedLevelIds?.length) {
+        where.student = {
+          studentEnrollments: {
+            some: { class: { schoolLevelId: { in: resolvedLevelIds } } },
+          },
+        };
+      } else {
+        // Valeur non résolue → garde l'ancien comportement (aucun filtrage
+        // casse le filtre, résolution vide = liste vide serait plus juste mais
+        // rétro-compat : on laisse sans filtre).
+        where.student = {
+          studentEnrollments: {
+            some: { class: { schoolLevelId: filters.schoolLevelId } },
+          },
+        };
+      }
     }
     // ⭐ Recherche côté backend (mode insensible à la casse) sur nom/prénom/matricule
     if (filters.search && filters.search.trim()) {

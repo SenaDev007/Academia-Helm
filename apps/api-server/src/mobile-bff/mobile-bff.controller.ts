@@ -48,22 +48,34 @@ export class MobileBffController {
   @Get('dashboard/hr-overview')
   async hrOverview(
     @TenantId() tenantId: string,
+    @CurrentUser() user: any,
     @Query('tenantId') _tenantIdQuery?: string,
     @Query('academicYearId') _academicYearId?: string,
   ) {
     // tenantIdQuery accepté pour parité d'appel avec la route Vercel (ignoré :
     // le tenant du JWT/TenantGuard est la seule source de vérité).
-    return this.mobileBffService.hrOverview(tenantId);
+    // ⭐ 2026-12-18 — scoping par rôle : le directeur MAT+PRI ne voit plus le
+    //    personnel du secondaire dans « Personnel de l'établissement ».
+    return this.mobileBffService.hrOverview(tenantId, user?.scope ?? null);
   }
 
   /** GET /api/mobile-bff/dashboard/age-distribution — tranches d'âge. */
   @Get('dashboard/age-distribution')
   async ageDistribution(
     @TenantId() tenantId: string,
+    @CurrentUser() user: any,
     @Query('tenantId') _tenantIdQuery?: string,
     @Query('academicYearId') academicYearId?: string,
+    @Query('schoolLevelId') schoolLevelId?: string,
   ) {
-    return this.mobileBffService.ageDistribution(tenantId, academicYearId);
+    // ⭐ 2026-12-18 — périmètre serveur (directeur MAT+PRI → jamais le
+    //    secondaire) + intersection avec le filtre client éventuel.
+    return this.mobileBffService.ageDistribution(
+      tenantId,
+      academicYearId,
+      user?.scope ?? null,
+      schoolLevelId,
+    );
   }
 
   /** GET /api/mobile-bff/dashboard/grade-analytics — moyennes par niveau. */
@@ -84,11 +96,19 @@ export class MobileBffController {
   @Get('dashboard/tuition-personalizations')
   async tuitionPersonalizations(
     @TenantId() tenantId: string,
+    @CurrentUser() user: any,
     @Query('academicYearId') academicYearId?: string,
+    @Query('schoolLevelId') schoolLevelId?: string,
   ) {
     if (!academicYearId) {
       throw new BadRequestException('academicYearId is required');
     }
-    return this.mobileBffService.tuitionPersonalizations(tenantId, academicYearId);
+    // ⭐ 2026-12-18 — périmètre serveur + intersection filtre client.
+    return this.mobileBffService.tuitionPersonalizations(
+      tenantId,
+      academicYearId,
+      user?.scope ?? null,
+      schoolLevelId,
+    );
   }
 }

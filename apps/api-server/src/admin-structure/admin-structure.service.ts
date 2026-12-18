@@ -34,7 +34,7 @@ export type AdminStructureMode = 'SEPARATE' | 'FUSED_MATERNELLE_PRIMAIRE';
 export interface AdminGroup {
   /** Code de l'unité administrative : MAT, PRI, SEC, MAT_PRI, ALL */
   unit: string;
-  /** Libellé affichable : "Maternelle", "Primaire", "Maternelle + Primaire" */
+  /** Libellé affichable : "Maternelle", "Primaire", "Maternelle / Primaire" */
   label: string;
   /** IDs des SchoolLevel regroupés dans cette unité */
   levelIds: string[];
@@ -55,7 +55,7 @@ const UNIT_LABELS: Record<string, string> = {
   MAT: 'Maternelle',
   PRI: 'Primaire',
   SEC: 'Secondaire',
-  MAT_PRI: 'Maternelle + Primaire',
+  MAT_PRI: 'Maternelle / Primaire',
   ALL: 'Tous les niveaux',
 };
 

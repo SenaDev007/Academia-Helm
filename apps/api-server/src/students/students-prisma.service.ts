@@ -891,10 +891,30 @@ export class StudentsPrismaService {
     }
     // ⭐ FIX 2026-09-07 « miroir bilingue » : résolution du filtre client
     //    (UUID education_levels / miroir EN / composite → UUIDs school_levels).
+    // ⭐ FIX 2026-12-18 — défense en profondeur (alignement sur
+    //    getStudentStatistics) : le filtre client n'écrase PLUS le périmètre
+    //    serveur — INTERSECTION forcée filtre ∩ scope.
     if (schoolLevelId && schoolLevelId !== 'ALL') {
       const resolvedIds = await resolveSchoolLevelFilter(this.prisma, tenantId, schoolLevelId);
       if (resolvedIds) {
-        where.schoolLevelId = resolvedIds.length === 1 ? resolvedIds[0] : { in: resolvedIds };
+        let effective = resolvedIds;
+        if (scopeLvl) {
+          const scopeAllowed: string[] = Array.isArray(scopeLvl.schoolLevelId)
+            ? ((scopeLvl.schoolLevelId as { in: string[] }).in ?? [])
+            : [scopeLvl.schoolLevelId as unknown as string];
+          const allowedSet = new Set(scopeAllowed.filter(Boolean));
+          if (allowedSet.size > 0) {
+            const inter = resolvedIds.filter((id: string) => allowedSet.has(id));
+            if (inter.length > 0) effective = inter;
+          }
+        }
+        if (effective.length === 1) {
+          where.schoolLevelId = effective[0];
+        } else if (effective.length > 1) {
+          where.schoolLevelId = { in: effective };
+        }
+        // effective vide = demande hors périmètre → le filtre de scope seul
+        // est conservé (l'appelant voit son périmètre, jamais l'autre niveau).
       }
     }
     const scopeTrack = studentTrackRelation(scope || undefined);

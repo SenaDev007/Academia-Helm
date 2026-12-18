@@ -81,6 +81,50 @@ export class RiskScoreCalculatorService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
+   * ⭐ 2026-12-18 (retour promoteur — « l'espace directeur doit être
+   *    automatique et dynamique ») — résolution AUTOMATIQUE du trimestre
+   *    courant quand l'appelant n'en fournit pas :
+   *      1. quarterId explicite → utilisé tel quel ;
+   *      2. période ACTIVE (isActive=true) de l'année ;
+   *      3. période CONTENANT aujourd'hui (startDate ≤ now ≤ endDate) ;
+   *      4. à défaut la PREMIÈRE période future ;
+   *      5. à défaut la DERNIÈRE période de l'année (periodOrder desc).
+   * Retourne null si l'année n'a aucune période (l'appelant répond alors
+   * avec un message clair).
+   */
+  async resolveQuarterId(
+    tenantId: string,
+    academicYearId: string,
+    quarterId?: string | null,
+  ): Promise<string | null> {
+    if (quarterId && quarterId.trim()) return quarterId.trim();
+    const periods = (await this.prisma.academicPeriod.findMany({
+      where: { tenantId, academicYearId },
+      orderBy: [{ periodOrder: 'asc' }],
+      select: {
+        id: true, name: true, type: true, periodOrder: true,
+        startDate: true, endDate: true, isActive: true, isClosed: true,
+      },
+    })) as any[];
+    if (periods.length === 0) return null;
+
+    const active = periods.find((p) => p.isActive && !p.isClosed);
+    if (active) return active.id;
+
+    const now = new Date();
+    const containing = periods.find(
+      (p) => new Date(p.startDate) <= now && now <= new Date(p.endDate),
+    );
+    if (containing) return containing.id;
+
+    const future = periods.find((p) => new Date(p.startDate) > now);
+    if (future) return future.id;
+
+    const last = [...periods].sort((a, b) => b.periodOrder - a.periodOrder)[0];
+    return last?.id ?? null;
+  }
+
+  /**
    * Calcule le score de risque pour un élève + trimestre donné.
    */
   async calculateForStudent(

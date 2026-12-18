@@ -14,7 +14,7 @@
 
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Activity, AlertTriangle, TrendingDown, TrendingUp, RefreshCw,
   Users, Shield, BookOpen, CalendarX, Loader2, Settings,
@@ -57,8 +57,29 @@ export default function DirectorRiskDashboard({
 
   const { recalculate, isRecalculating } = useRecalculateRiskScores();
 
+  // ⭐ 2026-12-18 (retour promoteur — « automatique et dynamique ») :
+  //    si aucun score n'est encore calculé pour le périmètre, un recalcul
+  //    est déclenché AUTOMATIQUEMENT à l'ouverture (une seule fois par
+  //    session de page) — l'espace directeur se remplit sans clic.
+  const autoRecalcDone = useRef(false);
+  const dashboardEmpty = !dashboardLoading && (dashboard?.total ?? 0) === 0;
+  useEffect(() => {
+    if (autoRecalcDone.current) return;
+    if (!tenantId || !academicYearId || !dashboardEmpty || isRecalculating) return;
+    autoRecalcDone.current = true;
+    (async () => {
+      try {
+        await recalculate({ tenantId, academicYearId, quarterId: effectiveQuarterId });
+      } catch (err) {
+        console.error('Auto-recalculate failed:', err);
+      } finally {
+        refetchDashboard();
+      }
+    })();
+  }, [tenantId, academicYearId, dashboardEmpty, isRecalculating, effectiveQuarterId, recalculate, refetchDashboard]);
+
   const handleRecalculate = async () => {
-    if (!tenantId || !academicYearId || !effectiveQuarterId) return;
+    if (!tenantId || !academicYearId) return;
     try {
       const result = await recalculate({ tenantId, academicYearId, quarterId: effectiveQuarterId });
       console.log('Recalculate result:', result);
@@ -68,11 +89,11 @@ export default function DirectorRiskDashboard({
     }
   };
 
-  if (!tenantId || !academicYearId || !effectiveQuarterId) {
+  if (!tenantId || !academicYearId) {
     return (
       <div className="p-8 text-center text-gray-500">
         <Activity className="w-12 h-12 mx-auto mb-3 text-gray-300" />
-        <p>Sélectionnez une année scolaire et un trimestre pour visualiser les scores de risque.</p>
+        <p>Sélectionnez une année scolaire pour visualiser les scores de risque.</p>
       </div>
     );
   }

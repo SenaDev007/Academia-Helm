@@ -112,9 +112,18 @@ export default function SchoolLevelSelector() {
     if (roleLevelCode) {
       if (roleLevelCode === 'MAT_PRI') {
         // Mode fusionné : autoriser Maternelle et Primaire
-        return availableLevels.filter(level => level.code === 'MATERNELLE' || level.code === 'PRIMARY');
+        // ⭐ 2026-12-18 — codes BDD réels : 'MATERNELLE' / 'PRIMAIRE' (l'ancien
+        //    match 'PRIMARY' ne correspondait à AUCUN niveau → demi-selecteur).
+        return availableLevels.filter(
+          (level) => level.code === 'MATERNELLE' || level.code === 'PRIMAIRE' || level.code === 'PRIMARY',
+        );
       }
-      return availableLevels.filter(level => level.code === roleLevelCode);
+      return availableLevels.filter(
+        (level) =>
+          level.code === roleLevelCode ||
+          (roleLevelCode === 'PRIMAIRE' && level.code === 'PRIMARY') ||
+          (roleLevelCode === 'PRIMARY' && level.code === 'PRIMAIRE'),
+      );
     }
 
     // Si l'utilisateur a des accreditations, on filtre
@@ -126,12 +135,13 @@ export default function SchoolLevelSelector() {
         const code = accreditationToLevelCode(accreditation);
         if (code === 'MAT_PRI') {
           allowedCodes.add('MATERNELLE');
-          allowedCodes.add('PRIMARY');
+          allowedCodes.add('PRIMAIRE');
+          allowedCodes.add('PRIMARY'); // miroir EN
         } else {
           allowedCodes.add(code);
         }
       });
-      return availableLevels.filter(level => allowedCodes.has(level.code));
+      return availableLevels.filter((level) => allowedCodes.has(level.code));
     }
     // Fallback : utiliser levelScopes (UUIDs) si présent
     if (user?.levelScopes && user.levelScopes.length > 0) {
@@ -176,13 +186,13 @@ export default function SchoolLevelSelector() {
       if (group.unit === 'MAT_PRI') {
         // Ne proposer l'option fused que si l'utilisateur a accès à au moins
         // un des deux niveaux (maternelle ou primaire)
-        if (!allowedCodes.has('MATERNELLE') && !allowedCodes.has('PRIMARY')) continue;
+        if (!allowedCodes.has('MATERNELLE') && !allowedCodes.has('PRIMAIRE') && !allowedCodes.has('PRIMARY')) continue;
         const matLevel = allowedLevels.find((l) => l.code === 'MATERNELLE');
-        const priLevel = allowedLevels.find((l) => l.code === 'PRIMARY');
+        const priLevel = allowedLevels.find((l) => l.code === 'PRIMAIRE' || l.code === 'PRIMARY');
         if (matLevel || priLevel) {
           opts.push({
             id: (matLevel || priLevel)!.id,
-            label: isEN ? 'Nursery + Primary' : 'Maternelle + Primaire',
+            label: isEN ? 'Nursery / Primary' : 'Maternelle / Primaire',
             code: 'MAT_PRI',
             color: 'text-amber-600',
             isGroup: true,

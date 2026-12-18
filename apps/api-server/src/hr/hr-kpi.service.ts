@@ -17,6 +17,8 @@
 
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
+import { AccessScope } from '../common/context/access-scope.service';
+import { resolveSchoolLevelFilter } from '../common/context/resolve-school-level';
 
 @Injectable()
 export class HrKpiService {
@@ -24,14 +26,46 @@ export class HrKpiService {
 
   /**
    * Calcule un snapshot KPI RH
+   *
+   * ⭐ 2026-12-18 (retour promoteur) — PÉRIMÈTRE NIVEAU SCOLAIRE : un directeur
+   *    maternelle+primaire ne doit pas voir les effectifs du secondaire dans
+   *    son cockpit RH. Le scope JWT est la source de vérité ; le paramètre
+   *    client schoolLevelId ne fait que rétrécir (intersection forcée).
+   *    La masse salariale (Payroll) reste transverse (aucune dimension niveau).
    */
-  async generateSnapshot(tenantId: string, academicYearId: string) {
+  async generateSnapshot(
+    tenantId: string,
+    academicYearId: string,
+    scope?: AccessScope | null,
+    schoolLevelId?: string,
+  ) {
+    // 0. Périmètre niveau — scope serveur + intersection filtre client.
+    let effectiveLevelIds: string[] | null = null;
+    if (scope?.resolved && !scope.allLevels && Array.isArray(scope.levelIds) && scope.levelIds.length > 0) {
+      effectiveLevelIds = scope.levelIds;
+    }
+    if (schoolLevelId && schoolLevelId !== 'ALL') {
+      const resolvedIds = await resolveSchoolLevelFilter(this.prisma, tenantId, schoolLevelId);
+      if (resolvedIds?.length) {
+        if (effectiveLevelIds) {
+          const allowed = new Set(effectiveLevelIds);
+          const inter = resolvedIds.filter((id) => allowed.has(id));
+          effectiveLevelIds = inter.length > 0 ? inter : effectiveLevelIds;
+        } else {
+          effectiveLevelIds = resolvedIds;
+        }
+      }
+    }
+    const staffLevelWhere = effectiveLevelIds?.length
+      ? { schoolLevelId: { in: effectiveLevelIds } }
+      : {};
+
     // 1. Effectifs — use groupBy instead of loading all staff into memory
     const [totalCount, roleGroups] = await Promise.all([
-      this.prisma.staff.count({ where: { tenantId, status: 'ACTIVE' } }),
+      this.prisma.staff.count({ where: { tenantId, status: 'ACTIVE', ...staffLevelWhere } }),
       this.prisma.staff.groupBy({
         by: ['roleType'],
-        where: { tenantId, status: 'ACTIVE' },
+        where: { tenantId, status: 'ACTIVE', ...staffLevelWhere },
         _count: true,
       }),
     ]);
@@ -118,11 +152,18 @@ export class HrKpiService {
 
   /**
    * Récupère la répartition par roleType (pas category)
+   * ⭐ 2026-12-18 — périmètre niveau scolaire (scope JWT).
    */
-  async getStaffDistribution(tenantId: string) {
+  async getStaffDistribution(tenantId: string, scope?: AccessScope | null) {
     const groups = await this.prisma.staff.groupBy({
       by: ['roleType'],
-      where: { tenantId, status: 'ACTIVE' },
+      where: {
+        tenantId,
+        status: 'ACTIVE',
+        ...(scope?.resolved && !scope.allLevels && Array.isArray(scope.levelIds) && scope.levelIds.length > 0
+          ? { schoolLevelId: { in: scope.levelIds } }
+          : {}),
+      },
       _count: true,
     });
 

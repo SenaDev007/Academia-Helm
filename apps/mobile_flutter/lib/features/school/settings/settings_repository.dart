@@ -104,6 +104,25 @@ class SettingsRepository {
   Future<bool> saveGeolocation(Map<String, dynamic> body) =>
       _action(() => _dio.put<dynamic>('/settings/identity/geolocation', data: body));
 
+  // ── Identité du niveau SECONDAIRE (override documents du secondaire) ──────
+  // ⭐ 2026-12-18 — parité web complète de l'onglet Identité : écoles
+  //    maternelle+primaire+secondaire dont le secondaire porte un nom, des
+  //    contacts et un logo DIFFÉRENTS (bulletins, reçus, listes, PV…).
+  //    GET → { configured: bool, profile?: {...} } · PUT → upsert · DELETE.
+
+  /// GET /settings/identity/secondary.
+  Future<Map<String, dynamic>?> secondaryIdentity() async =>
+      _asMap(await _getRaw('/settings/identity/secondary'));
+
+  /// PUT /settings/identity/secondary — enregistre l'identité du secondaire.
+  Future<bool> saveSecondaryIdentity(Map<String, dynamic> body) =>
+      _action(() => _dio.put<dynamic>('/settings/identity/secondary', data: body));
+
+  /// DELETE /settings/identity/secondary — retour à l'identité unique.
+  Future<bool> deleteSecondaryIdentity(String reason) =>
+      _action(() => _dio.delete<dynamic>('/settings/identity/secondary',
+          data: <String, dynamic>{'reason': reason}));
+
   // ── Écoles & Groupe (promoteur) ───────────────────────────────────────────
 
   /// GET /onboarding/annex/eligibility — éligibilité école annexe.

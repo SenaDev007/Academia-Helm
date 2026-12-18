@@ -82,7 +82,7 @@ const SCHOOL_LEVEL_OPTIONS = [
   { code: 'MAT', label: 'Maternelle', shortLabel: 'Maternelle' },
   { code: 'PRI', label: 'Primaire', shortLabel: 'Primaire' },
   { code: 'SEC', label: 'Secondaire', shortLabel: 'Secondaire' },
-  { code: 'MAT_PRI', label: 'Maternelle + Primaire', shortLabel: 'Mat. + Pri.' },
+  { code: 'MAT_PRI', label: 'Maternelle / Primaire', shortLabel: 'Mat. / Pri.' },
   { code: 'ADMIN', label: 'Organigramme Administratif', shortLabel: 'Administratif' },
 ];
 

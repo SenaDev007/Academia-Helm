@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
@@ -338,6 +341,30 @@ class _SettingsIdentityTabState extends ConsumerState<SettingsIdentityTab> {
   String _schoolType = 'PRIVEE';
   final TextEditingController _changeReason = TextEditingController();
 
+  // ⭐ 2026-12-18 — parité web Identité (champs ajoutés) : WhatsApp E.164,
+  //    site web, département, code postal, fuseau horaire, monnaie, logo.
+  final TextEditingController _whatsapp = TextEditingController();
+  final TextEditingController _website = TextEditingController();
+  final TextEditingController _department = TextEditingController();
+  final TextEditingController _postalCode = TextEditingController();
+  String _timezone = 'Africa/Porto-Novo';
+  String _currency = 'XOF';
+  String? _logoUrl;
+
+  // ⭐ 2026-12-18 — Identité du niveau SECONDAIRE (override documents).
+  final TextEditingController _secSchoolName = TextEditingController();
+  final TextEditingController _secSchoolAcronym = TextEditingController();
+  final TextEditingController _secSlogan = TextEditingController();
+  final TextEditingController _secPhonePrimary = TextEditingController();
+  final TextEditingController _secPhoneSecondary = TextEditingController();
+  final TextEditingController _secEmail = TextEditingController();
+  final TextEditingController _secAddress = TextEditingController();
+  final TextEditingController _secCity = TextEditingController();
+  final TextEditingController _secCountry = TextEditingController();
+  String? _secLogoUrl;
+  bool _secondaryConfigured = false;
+  bool _secondarySaving = false;
+
   // Géolocalisation.
   final TextEditingController _geoLat = TextEditingController();
   final TextEditingController _geoLng = TextEditingController();
@@ -356,6 +383,9 @@ class _SettingsIdentityTabState extends ConsumerState<SettingsIdentityTab> {
       _schoolName, _schoolAcronym, _authorizationNumber, _foundationDate,
       _devise, _phonePrimary, _phoneSecondary, _email, _address, _city,
       _country, _changeReason, _geoLat, _geoLng, _geoRadius,
+      _whatsapp, _website, _department, _postalCode,
+      _secSchoolName, _secSchoolAcronym, _secSlogan, _secPhonePrimary,
+      _secPhoneSecondary, _secEmail, _secAddress, _secCity, _secCountry,
     ]) {
       c.dispose();
     }
@@ -398,6 +428,8 @@ class _SettingsIdentityTabState extends ConsumerState<SettingsIdentityTab> {
               _geo?['geolocationEnabled'] == true;
         });
       }
+      // ⭐ 2026-12-18 — identité du niveau secondaire (override documents).
+      await _fillSecondary();
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -423,6 +455,42 @@ class _SettingsIdentityTabState extends ConsumerState<SettingsIdentityTab> {
     _address.text = '${p['address'] ?? ''}';
     _city.text = '${p['city'] ?? ''}';
     _country.text = '${p['country'] ?? ''}';
+    // ⭐ 2026-12-18 — champs de parité web.
+    _whatsapp.text = '${p['whatsapp'] ?? ''}';
+    _website.text = '${p['website'] ?? ''}';
+    _department.text = '${p['department'] ?? ''}';
+    _postalCode.text = '${p['postalCode'] ?? ''}';
+    _timezone = '${p['timezone'] ?? 'Africa/Porto-Novo'}';
+    _currency = '${p['currency'] ?? 'XOF'}';
+    _logoUrl = (p['logoUrl'] as String?)?.trim().isEmpty ?? true ? null : p['logoUrl'] as String?;
+  }
+
+  Future<void> _fillSecondary() async {
+    try {
+      final Map<String, dynamic>? data = await _repo!.secondaryIdentity();
+      if (!mounted) return;
+      final bool configured = data?['configured'] == true;
+      final Map<String, dynamic> profile =
+          (data?['profile'] as Map<String, dynamic>?) ?? const <String, dynamic>{};
+      setState(() {
+        _secondaryConfigured = configured;
+        _secSchoolName.text = '${profile['schoolName'] ?? ''}';
+        _secSchoolAcronym.text = '${profile['schoolAcronym'] ?? ''}';
+        _secSlogan.text = '${profile['slogan'] ?? ''}';
+        _secPhonePrimary.text = '${profile['phonePrimary'] ?? ''}';
+        _secPhoneSecondary.text = '${profile['phoneSecondary'] ?? ''}';
+        _secEmail.text = '${profile['email'] ?? ''}';
+        _secAddress.text = '${profile['address'] ?? ''}';
+        _secCity.text = '${profile['city'] ?? ''}';
+        _secCountry.text = '${profile['country'] ?? ''}';
+        _secLogoUrl = (profile['logoUrl'] as String?)?.trim().isEmpty ?? true
+            ? null
+            : profile['logoUrl'] as String?;
+      });
+    } catch (_) {
+      // Échec silencieux (comme le web) — identité partagée par défaut.
+      if (mounted) setState(() => _secondaryConfigured = false);
+    }
   }
 
   Future<void> _saveVersion() async {
@@ -453,6 +521,14 @@ class _SettingsIdentityTabState extends ConsumerState<SettingsIdentityTab> {
         'address': _address.text.trim(),
         'city': _city.text.trim(),
         'country': _country.text.trim(),
+        // ⭐ 2026-12-18 — champs de parité web identité.
+        'whatsapp': _whatsapp.text.trim(),
+        'website': _website.text.trim(),
+        'department': _department.text.trim(),
+        'postalCode': _postalCode.text.trim(),
+        'timezone': _timezone,
+        'currency': _currency,
+        'logoUrl': _logoUrl ?? '',
         'changeReason': _changeReason.text.trim(),
       });
       if (!mounted) return;
@@ -531,6 +607,123 @@ class _SettingsIdentityTabState extends ConsumerState<SettingsIdentityTab> {
           : 'Erreur lors de la sauvegarde de la géolocalisation'),
       backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
     ));
+  }
+
+  // ── Logo officiel (image_picker → data URL base64, même pattern RH) ───────
+  Future<void> _pickLogo() async {
+    try {
+      final ImagePicker picker = ImagePicker();
+      final XFile? file = await picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 80,
+        maxWidth: 1024,
+      );
+      if (file == null) return;
+      final List<int> bytes = await file.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        _logoUrl = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text(
+            'Logo chargé — cliquez sur « Enregistrer l\'identité » pour le valider'),
+        backgroundColor: HelmPalette.navy700,
+      ));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Impossible de traiter cette image : $e'),
+          backgroundColor: HelmPalette.crimson500,
+        ));
+      }
+    }
+  }
+
+  // ── Identité du niveau secondaire : enregistrement / suppression ─────────
+  Future<void> _saveSecondary() async {
+    if (_secSchoolName.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text("Le nom de l'établissement du secondaire est requis"),
+        backgroundColor: HelmPalette.amber,
+      ));
+      return;
+    }
+    setState(() => _secondarySaving = true);
+    final bool ok = await _repo!.saveSecondaryIdentity(<String, dynamic>{
+      'schoolName': _secSchoolName.text.trim(),
+      'schoolAcronym': _secSchoolAcronym.text.trim(),
+      'slogan': _secSlogan.text.trim(),
+      'phonePrimary': _secPhonePrimary.text.trim(),
+      'phoneSecondary': _secPhoneSecondary.text.trim(),
+      'email': _secEmail.text.trim(),
+      'address': _secAddress.text.trim(),
+      'city': _secCity.text.trim(),
+      'country': _secCountry.text.trim(),
+      'logoUrl': _secLogoUrl ?? '',
+      'changeReason': "Configuration de l'identité du niveau secondaire",
+    });
+    if (!mounted) return;
+    setState(() => _secondarySaving = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Identité du niveau secondaire enregistrée'
+          : "Erreur lors de l'enregistrement"),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    if (ok) await _fillSecondary();
+  }
+
+  Future<void> _deleteSecondary() async {
+    setState(() => _secondarySaving = true);
+    final bool ok = await _repo!
+        .deleteSecondaryIdentity("Retour à l'identité unique");
+    if (!mounted) return;
+    setState(() => _secondarySaving = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? "Identité secondaire supprimée — le secondaire partage l'identité de l'établissement"
+          : 'Erreur lors de la suppression'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    if (ok) {
+      setState(() {
+        _secondaryConfigured = false;
+        _secSchoolName.clear();
+        _secSchoolAcronym.clear();
+        _secSlogan.clear();
+        _secPhonePrimary.clear();
+        _secPhoneSecondary.clear();
+        _secEmail.clear();
+        _secAddress.clear();
+        _secCity.clear();
+        _secCountry.clear();
+        _secLogoUrl = null;
+      });
+    }
+  }
+
+  Future<void> _pickSecondaryLogo() async {
+    try {
+      final ImagePicker picker = ImagePicker();
+      final XFile? file = await picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 80,
+        maxWidth: 1024,
+      );
+      if (file == null) return;
+      final List<int> bytes = await file.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        _secLogoUrl = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Impossible de traiter cette image : $e'),
+          backgroundColor: HelmPalette.crimson500,
+        ));
+      }
+    }
   }
 
   @override
@@ -758,20 +951,38 @@ class _SettingsIdentityTabState extends ConsumerState<SettingsIdentityTab> {
                   ),
                 ],
               ),
+              // ⭐ 2026-12-18 — parité web : WhatsApp E.164 + site web.
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: _SettingsField(
+                        label: 'WhatsApp (E.164)',
+                        controller: _whatsapp,
+                        hint: '+229 97 12 34 56'),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _SettingsField(
+                        label: 'Site web',
+                        controller: _website,
+                        hint: 'https://www.ecole.bj'),
+                  ),
+                ],
+              ),
               _SettingsField(label: 'E-mail', controller: _email),
             ],
           ),
         ),
         const SizedBox(height: 12),
 
-        // ── 3. Adresse ──
+        // ── 3. Adresse / Localisation (parité web) ──
         HelmCard(
           padding: const EdgeInsets.all(14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              const SectionHeader(title: '3. Adresse'),
-              _SettingsField(label: 'Adresse', controller: _address),
+              const SectionHeader(title: '3. Adresse / Localisation'),
+              _SettingsField(label: 'Adresse complète', controller: _address),
               Row(
                 children: <Widget>[
                   Expanded(
@@ -780,10 +991,415 @@ class _SettingsIdentityTabState extends ConsumerState<SettingsIdentityTab> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: _SettingsField(
-                        label: 'Pays', controller: _country),
+                        label: 'Département / Région',
+                        controller: _department,
+                        hint: 'Ouémé'),
                   ),
                 ],
               ),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: _SettingsField(
+                        label: 'Code postal',
+                        controller: _postalCode,
+                        hint: '01 BP 123'),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _SettingsField(
+                        label: 'Pays', controller: _country,
+                        hint: 'BJ, TG, CI, SN, ML, NE, BF'),
+                  ),
+                ],
+              ),
+              // ⭐ 2026-12-18 — parité web : fuseau horaire + monnaie.
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        const Text('Fuseau horaire',
+                            style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: HelmPalette.graphite700)),
+                        const SizedBox(height: 5),
+                        DropdownButtonFormField<String>(
+                          value: _kTimezones.contains(_timezone)
+                              ? _timezone
+                              : 'Africa/Porto-Novo',
+                          items: _kTimezones
+                              .map((String tz) => DropdownMenuItem<String>(
+                                    value: tz,
+                                    child: Text(_timezoneLabel(tz),
+                                        style: const TextStyle(fontSize: 12.5)),
+                                  ))
+                              .toList(),
+                          onChanged: (String? v) =>
+                              setState(() => _timezone = v ?? 'Africa/Porto-Novo'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        const Text('Monnaie',
+                            style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: HelmPalette.graphite700)),
+                        const SizedBox(height: 5),
+                        DropdownButtonFormField<String>(
+                          value: _kCurrencies.contains(_currency)
+                              ? _currency
+                              : 'XOF',
+                          items: _kCurrencies
+                              .map((String cur) => DropdownMenuItem<String>(
+                                    value: cur,
+                                    child: Text(_currencyLabel(cur),
+                                        style: const TextStyle(fontSize: 12.5)),
+                                  ))
+                              .toList(),
+                          onChanged: (String? v) =>
+                              setState(() => _currency = v ?? 'XOF'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // ── 4. Branding officiel (logo) — ⭐ parité web 2026-12-18 ──
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const SectionHeader(title: '4. Branding officiel'),
+              Row(
+                children: <Widget>[
+                  Container(
+                    width: 72,
+                    height: 72,
+                    decoration: BoxDecoration(
+                      color: HelmPalette.cloud,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                          color: HelmPalette.borderLight,
+                          style: BorderStyle.solid),
+                    ),
+                    child: _logoUrl != null && _logoUrl!.startsWith('data:')
+                        ? ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: Image.memory(
+                              base64Decode(_logoUrl!.split(',').last),
+                              fit: BoxFit.contain,
+                            ),
+                          )
+                        : _logoUrl != null && _logoUrl!.isNotEmpty
+                            ? const Icon(Icons.image_outlined,
+                                size: 28, color: HelmPalette.graphite500)
+                            : const Icon(Icons.image_outlined,
+                                size: 28, color: Colors.grey),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        const Text('Logo officiel',
+                            style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: HelmPalette.graphite900)),
+                        const SizedBox(height: 6),
+                        OutlinedButton.icon(
+                          onPressed: _pickLogo,
+                          icon: const Icon(Icons.upload_outlined, size: 16),
+                          label: const Text('Téléverser',
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                "Cachets et signatures : configurés par niveau scolaire dans le module RH → onglet Administration (Cachets officiels).",
+                style: TextStyle(fontSize: 10, color: HelmPalette.graphite500),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // ── 5. Aperçu document officiel — ⭐ parité web 2026-12-18 ──
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const SectionHeader(title: '5. Aperçu document officiel'),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: HelmPalette.cloud,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: HelmPalette.borderLight),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        if (_logoUrl != null &&
+                            _logoUrl!.startsWith('data:')) ...<Widget>[
+                          Image.memory(
+                            base64Decode(_logoUrl!.split(',').last),
+                            width: 44,
+                            height: 44,
+                            fit: BoxFit.contain,
+                          ),
+                          const SizedBox(width: 10),
+                        ],
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                _schoolName.text.isEmpty
+                                    ? "Nom de l'établissement"
+                                    : _schoolName.text,
+                                style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w900,
+                                    color: HelmPalette.navy900),
+                              ),
+                              if (_schoolAcronym.text.isNotEmpty)
+                                Text('(${_schoolAcronym.text})',
+                                    style: const TextStyle(
+                                        fontSize: 11,
+                                        color: HelmPalette.graphite500)),
+                              Text(
+                                _devise.text.isEmpty
+                                    ? "Devise de l'établissement"
+                                    : _devise.text,
+                                style: const TextStyle(
+                                    fontSize: 10,
+                                    fontStyle: FontStyle.italic,
+                                    color: HelmPalette.graphite500),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 16),
+                    Text(
+                      'Adresse : ${_address.text.isEmpty ? "-" : _address.text}, ${_city.text.isEmpty ? "-" : _city.text}  ·  Tél : ${_phonePrimary.text.isEmpty ? "-" : _phonePrimary.text}  ·  E-mail : ${_email.text.isEmpty ? "-" : _email.text}  ·  N° Auth. : ${_authorizationNumber.text.isEmpty ? "-" : _authorizationNumber.text}',
+                      style: const TextStyle(
+                          fontSize: 9.5, color: HelmPalette.graphite500),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // ── 6. Identité du niveau SECONDaire (override documents) — ⭐ parité
+        //    web 2026-12-18 : écoles combinées dont le secondaire porte un nom,
+        //    des contacts et un logo DIFFÉRENTS (bulletins, reçus, PV, cartes).
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  const Expanded(
+                    child: SectionHeader(
+                        title: '6. Identité du niveau Secondaire'),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: _secondaryConfigured
+                          ? const Color(0xFFECFDF5)
+                          : HelmPalette.cloud,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: _secondaryConfigured
+                            ? const Color(0xFFA7F3D0)
+                            : HelmPalette.borderLight,
+                      ),
+                    ),
+                    child: Text(
+                      _secondaryConfigured
+                          ? 'Identité propre configurée'
+                          : 'Identité partagée (mat./pri.)',
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                        color: _secondaryConfigured
+                            ? const Color(0xFF047857)
+                            : HelmPalette.graphite500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const Text(
+                "Pour les écoles dont le secondaire porte un nom différent. Ces informations remplacent celles de l'établissement UNIQUEMENT sur les documents du secondaire (bulletins, reçus, listes, PV, cartes scolaires, économat).",
+                style: TextStyle(
+                    fontSize: 10, color: HelmPalette.graphite500),
+              ),
+              const SizedBox(height: 8),
+              _SettingsField(
+                  label: 'Nom du secondaire *',
+                  controller: _secSchoolName,
+                  hint: "Collège d'Enseignement Général de Porto-Novo"),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: _SettingsField(
+                        label: 'Sigle', controller: _secSchoolAcronym,
+                        hint: 'CEG PN'),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _SettingsField(
+                        label: 'Devise / slogan', controller: _secSlogan),
+                  ),
+                ],
+              ),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: _SettingsField(
+                        label: 'Téléphone principal',
+                        controller: _secPhonePrimary),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _SettingsField(
+                        label: 'Téléphone secondaire',
+                        controller: _secPhoneSecondary),
+                  ),
+                ],
+              ),
+              _SettingsField(label: 'E-mail officiel', controller: _secEmail),
+              _SettingsField(
+                  label: 'Adresse complète', controller: _secAddress),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child:
+                        _SettingsField(label: 'Ville', controller: _secCity),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _SettingsField(
+                        label: 'Pays', controller: _secCountry),
+                  ),
+                ],
+              ),
+              // Logo du secondaire (optionnel).
+              Row(
+                children: <Widget>[
+                  Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      color: HelmPalette.cloud,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: HelmPalette.borderLight),
+                    ),
+                    child: _secLogoUrl != null &&
+                            _secLogoUrl!.startsWith('data:')
+                        ? ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.memory(
+                              base64Decode(_secLogoUrl!.split(',').last),
+                              fit: BoxFit.contain,
+                            ),
+                          )
+                        : const Icon(Icons.image_outlined,
+                            size: 22, color: Colors.grey),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _pickSecondaryLogo,
+                      icon: const Icon(Icons.upload_outlined, size: 15),
+                      label: const Text('Logo du secondaire (optionnel)',
+                          style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: HelmPalette.navySite,
+                      ),
+                      onPressed:
+                          _secondarySaving ? null : _saveSecondary,
+                      icon: _secondarySaving
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white))
+                          : const Icon(Icons.save_outlined, size: 16),
+                      label: const Text(
+                          'Enregistrer l\'identité du secondaire',
+                          style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+                ],
+              ),
+              if (_secondaryConfigured) ...<Widget>[
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed:
+                        _secondarySaving ? null : _deleteSecondary,
+                    icon: const Icon(Icons.undo_outlined,
+                        size: 15, color: HelmPalette.crimson500),
+                    label: const Text(
+                        'Réutiliser l\'identité maternelle/primaire',
+                        style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: HelmPalette.crimson500)),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -949,6 +1565,38 @@ String _schoolTypeLabel(String code) {
   }
 }
 
+/// ⭐ 2026-12-18 — parité web Identité : fuseaux horaires + monnaies de la
+/// sous-région (miroir du sélecteur web — settings/page.tsx).
+const List<String> _kTimezones = <String>[
+  'Africa/Porto-Novo', 'Africa/Lome', 'Africa/Abidjan',
+];
+
+String _timezoneLabel(String code) {
+  switch (code) {
+    case 'Africa/Porto-Novo':
+      return 'BJ — Porto-Novo (UTC+1)';
+    case 'Africa/Lome':
+      return 'TG — Lomé (UTC+0)';
+    case 'Africa/Abidjan':
+      return 'CI — Abidjan (UTC+0)';
+    default:
+      return code;
+  }
+}
+
+const List<String> _kCurrencies = <String>['XOF', 'EUR'];
+
+String _currencyLabel(String code) {
+  switch (code) {
+    case 'XOF':
+      return 'XOF - Franc CFA (F CFA)';
+    case 'EUR':
+      return 'EUR - Euro (€)';
+    default:
+      return code;
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // ONGLET 3 — ANNÉE SCOLAIRE (CRUD + activation + clôture + duplication)
 // ═══════════════════════════════════════════════════════════════════════════
@@ -992,6 +1640,15 @@ class _SettingsAcademicYearTabState
   final TextEditingController _startDate = TextEditingController();
   final TextEditingController _endDate = TextEditingController();
 
+  // ⭐ 2026-12-18 — édition des dates d'une année (parité web) :
+  //    Pré-rentrée · Rentrée officielle · Début (activités) · Fin (dernier jour).
+  String? _editingYearId;
+  final TextEditingController _ePreEntry = TextEditingController();
+  final TextEditingController _eOfficial = TextEditingController();
+  final TextEditingController _eStart = TextEditingController();
+  final TextEditingController _eEnd = TextEditingController();
+  bool _savingYearDates = false;
+
   @override
   void initState() {
     super.initState();
@@ -1007,6 +1664,10 @@ class _SettingsAcademicYearTabState
     _pOrder.dispose();
     _pStart.dispose();
     _pEnd.dispose();
+    _ePreEntry.dispose();
+    _eOfficial.dispose();
+    _eStart.dispose();
+    _eEnd.dispose();
     super.dispose();
   }
 
@@ -1064,6 +1725,58 @@ class _SettingsAcademicYearTabState
       content: Text(msg),
       backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
     ));
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // ⭐ 2026-12-18 — Édition des dates d'une année (miroir
+  //    handleSaveAcademicYearDates web : preEntryDate, officialStartDate,
+  //    startDate, endDate → PUT /settings/academic-years/:id).
+  // ═══════════════════════════════════════════════════════════════════════
+  void _openEditYearDates(Map<String, dynamic> y) {
+    setState(() {
+      _editingYearId = '${y['id'] ?? ''}';
+      _ePreEntry.text = '${y['preEntryDate'] ?? ''}'.split('T').first;
+      _eOfficial.text =
+          '${y['officialStartDate'] ?? y['startDate'] ?? ''}'.split('T').first;
+      _eStart.text = '${y['startDate'] ?? ''}'.split('T').first;
+      _eEnd.text = '${y['endDate'] ?? ''}'.split('T').first;
+    });
+  }
+
+  void _cancelEditYearDates() {
+    setState(() => _editingYearId = null);
+  }
+
+  Future<void> _saveYearDates() async {
+    final String? yearId = _editingYearId;
+    if (yearId == null || yearId.isEmpty) return;
+    setState(() => _savingYearDates = true);
+    try {
+      final bool ok = await _repo!.updateAcademicYear(yearId, <String, dynamic>{
+        if (_ePreEntry.text.trim().isNotEmpty)
+          'preEntryDate': _ePreEntry.text.trim(),
+        if (_eOfficial.text.trim().isNotEmpty)
+          'officialStartDate': _eOfficial.text.trim(),
+        if (_eStart.text.trim().isNotEmpty)
+          'startDate': _eStart.text.trim(),
+        if (_eEnd.text.trim().isNotEmpty)
+          'endDate': _eEnd.text.trim(),
+      });
+      if (!mounted) return;
+      setState(() {
+        _savingYearDates = false;
+        if (ok) _editingYearId = null;
+      });
+      _snackMsg(
+          ok ? 'Dates de l\'année enregistrées' : "Erreur lors de l'enregistrement des dates",
+          ok);
+      if (ok) await _load();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _savingYearDates = false);
+        _snackMsg('Erreur : $e', false);
+      }
+    }
   }
 
   void _startNewPeriod() {
@@ -1794,8 +2507,11 @@ class _YearTile {
             ],
           ),
           const SizedBox(height: 4),
+          // ⭐ 2026-12-18 — parité web : toutes les dates de l'année affichées.
           Text(
-            '${'${y['startDate'] ?? ''}'.split('T').first} → ${'${y['endDate'] ?? ''}'.split('T').first}',
+            'Pré-rentrée : ${'${y['preEntryDate'] ?? ''}'.split('T').first.isEmpty ? '—' : '${y['preEntryDate'] ?? ''}'.split('T').first}'
+            ' · Rentrée : ${'${y['officialStartDate'] ?? y['startDate'] ?? ''}'.split('T').first.isEmpty ? '—' : '${y['officialStartDate'] ?? y['startDate'] ?? ''}'.split('T').first}'
+            ' · Fin : ${'${y['endDate'] ?? ''}'.split('T').first.isEmpty ? '—' : '${y['endDate'] ?? ''}'.split('T').first}',
             style: const TextStyle(fontSize: 10.5, color: HelmPalette.graphite500),
           ),
           const SizedBox(height: 6),
@@ -1803,6 +2519,11 @@ class _YearTile {
             spacing: 6,
             runSpacing: 4,
             children: <Widget>[
+              _MiniActionBtn(
+                label: 'Dates',
+                icon: Icons.edit_calendar_outlined,
+                onTap: () => state._openEditYearDates(y),
+              ),
               if (y['isActive'] != true && y['status'] != 'CLOSED')
                 _MiniActionBtn(
                   label: 'Activer',
@@ -1832,6 +2553,80 @@ class _YearTile {
                 ),
             ],
           ),
+          // ⭐ 2026-12-18 — formulaire d'édition des dates (inline, miroir web).
+          if (state._editingYearId == '${y['id'] ?? ''}') ...<Widget>[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFFDE68A)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    'Modifier les dates — ${y['label'] ?? ''}',
+                    style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.graphite900),
+                  ),
+                  const SizedBox(height: 8),
+                  _SettingsField(
+                      label: 'Pré-rentrée (AAAA-MM-JJ)',
+                      controller: state._ePreEntry,
+                      hint: '2026-09-14'),
+                  _SettingsField(
+                      label: 'Rentrée officielle (AAAA-MM-JJ)',
+                      controller: state._eOfficial,
+                      hint: '2026-09-21'),
+                  _SettingsField(
+                      label: 'Début des activités (AAAA-MM-JJ)',
+                      controller: state._eStart),
+                  _SettingsField(
+                      label: 'Fin — dernier jour de classe (AAAA-MM-JJ)',
+                      controller: state._eEnd),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                              backgroundColor: HelmPalette.navySite),
+                          onPressed: state._savingYearDates
+                              ? null
+                              : state._saveYearDates,
+                          icon: state._savingYearDates
+                              ? const SizedBox(
+                                  width: 13,
+                                  height: 13,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white))
+                              : const Icon(Icons.save_outlined, size: 15),
+                          label: const Text('Enregistrer',
+                              style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        onPressed: state._savingYearDates
+                            ? null
+                            : state._cancelEditYearDates,
+                        child: const Text('Annuler',
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );

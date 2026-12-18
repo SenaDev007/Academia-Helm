@@ -312,6 +312,14 @@ const MAIN_MODULES: MainModule[] = [
     requiresSecondary: true,
     roles: ['SUPER_DIRECTOR', 'PLATFORM_OWNER', 'PLATFORM_SUPER_ADMIN', 'PROMOTER', 'PROMOTEUR', 'SCHOOL_OWNER', 'SCHOOL_ADMIN', 'DIRECTEUR_GENERAL', 'DIRECTEUR_ETABLISSEMENT', 'SURVEILLANT', 'SURVEILLANT_GENERAL', 'GENERAL_MONITOR', 'CENSEUR', 'CENSOR', 'admin'],
   },
+  // ⭐ 2026-12-18 (retour promoteur) — Espace Directeur RÉINTRODUIT pour le
+  //    PROMOTEUR (tous niveaux) et les rôles de direction école entière : score
+  //    de risque croisé + décrochage — les directeurs de niveau y accèdent via
+  //    leur portail dédié (/app/director/oversight) avec leur périmètre.
+  {
+    path: '/app/director/oversight', label: 'Espace Directeur', icon: Brain,
+    roles: ['SUPER_DIRECTOR', 'PLATFORM_OWNER', 'PLATFORM_SUPER_ADMIN', 'PROMOTER', 'PROMOTEUR', 'SCHOOL_OWNER', 'SCHOOL_ADMIN', 'DIRECTEUR_GENERAL', 'DIRECTEUR_ETABLISSEMENT', 'admin'],
+  },
   // ⭐ Finance : directeurs niveau-spécifiques voient le module (consultation filtrée), mais l'accès aux sous-onglets financiers sensibles (payroll, audit, settings) sera restreint au niveau sub-tab
   { path: '/app/finance', label: 'Finances & Économat', icon: Wallet, iconUrl: '/icons/modules/finance-economat.png', featureCode: 'FINANCE', roles: ['SUPER_DIRECTOR', 'PLATFORM_OWNER', 'PLATFORM_SUPER_ADMIN', 'PLATFORM_BILLING', 'PROMOTER', 'PROMOTEUR', 'SCHOOL_OWNER', 'SCHOOL_ADMIN', 'CAISSIER', 'COMPTABLE', 'SECRETAIRE_COMPTABLE', 'ECONOME', 'INTENDANT', 'DIRECTEUR_GENERAL', 'DIRECTEUR_ETABLISSEMENT', 'DIRECTEUR_MATERNELLE', 'DIRECTEUR_PRIMAIRE', 'DIRECTEUR_SECONDAIRE', 'DIRECTEUR_MAT_PRI', 'CFO', 'FINANCE_MANAGER', 'ACCOUNTANT', 'CASHIER', 'RECOVERY_MANAGER', 'accountant', 'admin'] },
   // ⭐ Examens : tous les directeurs voient ce module (filtrage par niveau + piste via SchoolLevelSelector + AcademicTrackSelector)

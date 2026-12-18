@@ -48,14 +48,22 @@ export class RiskScoreController {
     @TenantId() tenantId: string,
     @CurrentUser() user: any,
     @Query('academicYearId') academicYearId: string,
-    @Query('quarterId') quarterId: string,
+    @Query('quarterId') quarterIdParam?: string,
     @Query('riskLevel') riskLevel?: string,
     @Query('classId') classId?: string,
     @Query('dropoutOnly') dropoutOnly?: string,
     @Query('limit') limit?: string,
   ) {
-    if (!academicYearId || !quarterId) {
-      throw new BadRequestException('academicYearId et quarterId sont requis');
+    if (!academicYearId) {
+      throw new BadRequestException('academicYearId est requis');
+    }
+    // ⭐ 2026-12-18 — quarterId OPTIONNEL : résolu automatiquement (période
+    //    active / courante) — l'espace directeur devient automatique.
+    const quarterId = await this.calculator.resolveQuarterId(tenantId, academicYearId, quarterIdParam);
+    if (!quarterId) {
+      throw new BadRequestException(
+        'Aucune période académique définie pour cette année scolaire — créez les trimestres dans Paramètres → Année scolaire',
+      );
     }
 
     const maxLimit = Math.min(parseInt(limit || '500', 10), 1000);
@@ -120,10 +128,14 @@ export class RiskScoreController {
     @TenantId() tenantId: string,
     @Param('id') studentId: string,
     @Query('academicYearId') academicYearId: string,
-    @Query('quarterId') quarterId: string,
+    @Query('quarterId') quarterIdParam?: string,
   ) {
-    if (!academicYearId || !quarterId) {
-      throw new BadRequestException('academicYearId et quarterId sont requis');
+    if (!academicYearId) {
+      throw new BadRequestException('academicYearId est requis');
+    }
+    const quarterId = await this.calculator.resolveQuarterId(tenantId, academicYearId, quarterIdParam);
+    if (!quarterId) {
+      throw new BadRequestException('Aucune période académique définie pour cette année scolaire');
     }
 
     const rows = await this.prisma.$queryRawUnsafe<any[]>(
@@ -174,10 +186,19 @@ export class RiskScoreController {
     @TenantId() tenantId: string,
     @CurrentUser() user: any,
     @Query('academicYearId') academicYearId: string,
-    @Query('quarterId') quarterId: string,
+    @Query('quarterId') quarterIdParam?: string,
   ) {
-    if (!academicYearId || !quarterId) {
-      throw new BadRequestException('academicYearId et quarterId sont requis');
+    if (!academicYearId) {
+      throw new BadRequestException('academicYearId est requis');
+    }
+    // ⭐ 2026-12-18 — quarterId OPTIONNEL : résolu automatiquement (période
+    //    active / courante de l'année) — plus de blocage « Sélectionnez un
+    //    trimestre » quand l'année ne porte pas activeQuarterId.
+    const quarterId = await this.calculator.resolveQuarterId(tenantId, academicYearId, quarterIdParam);
+    if (!quarterId) {
+      throw new BadRequestException(
+        'Aucune période académique définie pour cette année scolaire — créez les trimestres dans Paramètres → Année scolaire',
+      );
     }
 
     // ⭐ Isolation niveau scolaire (promoteur/transverse = pas de filtre).
@@ -224,6 +245,7 @@ export class RiskScoreController {
         attendance: Number(r.avg_attendance) || 0,
       },
       calculatedAt: new Date().toISOString(),
+      resolvedQuarterId: quarterId,
     };
   }
 
@@ -334,20 +356,25 @@ export class RiskScoreController {
   async recalculate(
     @TenantId() tenantId: string,
     @CurrentUser() user: any,
-    @Body() body: { academicYearId: string; quarterId: string },
+    @Body() body: { academicYearId: string; quarterId?: string },
   ) {
-    if (!body.academicYearId || !body.quarterId) {
-      throw new BadRequestException('academicYearId et quarterId sont requis');
+    if (!body.academicYearId) {
+      throw new BadRequestException('academicYearId est requis');
+    }
+    // ⭐ 2026-12-18 — quarterId optionnel : résolu automatiquement.
+    const quarterId = await this.calculator.resolveQuarterId(tenantId, body.academicYearId, body.quarterId);
+    if (!quarterId) {
+      throw new BadRequestException('Aucune période académique définie pour cette année scolaire');
     }
 
     this.logger.log(
-      `Risk score recalculation requested by ${user?.id} for tenant ${tenantId}, quarter ${body.quarterId}`,
+      `Risk score recalculation requested by ${user?.id} for tenant ${tenantId}, quarter ${quarterId}`,
     );
 
     const result = await this.calculator.calculateForAllStudents(
       tenantId,
       body.academicYearId,
-      body.quarterId,
+      quarterId,
     );
 
     return {

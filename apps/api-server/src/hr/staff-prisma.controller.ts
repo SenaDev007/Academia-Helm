@@ -37,6 +37,7 @@ import { IMAGE_ONLY_DATA_URL_PIPE, IMAGE_OR_PDF_DATA_URL_PIPE } from '../common/
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { TenantGuard } from '../common/guards/tenant.guard';
 import { GetTenant } from '../common/decorators/tenant.decorator';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
 import {
   CreateStaffDto, UpdateStaffDto, AddStaffDocumentDto,
   ValidateDocumentDto, BatchAssignLevelDto, ChangeStatutContractuelDto,
@@ -91,6 +92,7 @@ export class StaffPrismaController {
   @SkipAcademicYear() // ⭐ Le personnel n'est pas lié à l'année scolaire (donnée de référence transverse)
   async findAllStaff(
     @GetTenant() tenant: any,
+    @CurrentUser() user: any,
     @Query('academicYearId') academicYearId?: string,
     @Query('category') category?: string,
     @Query('status') status?: string,
@@ -99,13 +101,16 @@ export class StaffPrismaController {
     @Query('tenantId') tenantIdFallback?: string,
   ) {
     const tid = tenant?.id ?? tenantIdFallback;
+    // ⭐ 2026-12-18 — périmètre niveau scolaire : le personnel servi est
+    //    restreint au périmètre du compte (directeur MAT+PRI → jamais le
+    //    personnel du secondaire), avec intersection du filtre client.
     return this.staffService.findAllStaff(tid, {
       academicYearId,
       category,
       status,
       levelAssigned,
       includePromoter: includePromoter === 'true',
-    });
+    }, user?.scope ?? null);
   }
 
   @Put('batch-assign-level')

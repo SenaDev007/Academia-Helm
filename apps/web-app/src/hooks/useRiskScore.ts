@@ -95,7 +95,7 @@ export function useRiskScoreStudents(options: UseRiskScoreStudentsOptions = {}) 
       const data = await res.json();
       return Array.isArray(data) ? data : (data?.data || []);
     },
-    enabled: !!tenantId && !!academicYearId && !!quarterId && enabled,
+    enabled: !!tenantId && !!academicYearId && enabled, // ⭐ 2026-12-18 — quarterId OPTIONNEL : résolu côté API (période active/courante)
     staleTime: 5 * 60 * 1000, // 5 min
     refetchOnWindowFocus: false,
   });
@@ -126,7 +126,7 @@ export function useRiskScoreDashboard(options: { tenantId?: string; academicYear
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json();
     },
-    enabled: !!tenantId && !!academicYearId && !!quarterId && enabled,
+    enabled: !!tenantId && !!academicYearId && enabled, // ⭐ 2026-12-18 — quarterId OPTIONNEL : résolu côté API (période active/courante)
     staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,
   });
@@ -271,7 +271,7 @@ export function useDropoutStudents(options: {
       const data = await res.json();
       return Array.isArray(data) ? data : (data?.data || []);
     },
-    enabled: !!tenantId && !!academicYearId && !!quarterId && enabled,
+    enabled: !!tenantId && !!academicYearId && enabled, // ⭐ 2026-12-18 — quarterId OPTIONNEL : résolu côté API (période active/courante)
     staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,
   });
@@ -306,7 +306,7 @@ export function useDropoutStats(options: {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json();
     },
-    enabled: !!tenantId && !!academicYearId && !!quarterId && enabled,
+    enabled: !!tenantId && !!academicYearId && enabled, // ⭐ 2026-12-18 — quarterId OPTIONNEL : résolu côté API (période active/courante)
     staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,
   });

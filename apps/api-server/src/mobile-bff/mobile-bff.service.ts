@@ -29,6 +29,38 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 import { StudentsPrismaService } from '../students/students-prisma.service';
 import { AccessScope } from '../common/context/access-scope.service';
+import { resolveSchoolLevelFilter } from '../common/context/resolve-school-level';
+
+/**
+ * ⭐ 2026-12-18 (retour promoteur) — filtre de PÉRIMÈTRE niveau scolaire.
+ *    Un directeur MAT+PRI ne doit JAMAIS voir les effectifs/personnel/âges du
+ *    secondaire dans son tableau de bord (web comme mobile). Le scope JWT
+ *    (AccessScope résolu par le guard) est la source de vérité ; le paramètre
+ *    client schoolLevelId ne fait que RÉTRÉCIR (intersection forcée).
+ */
+function scopeLevelWhere(scope: AccessScope | null | undefined):
+  | { schoolLevelId: { in: string[] } }
+  | undefined {
+  return scope?.resolved && !scope.allLevels && Array.isArray(scope.levelIds) && scope.levelIds.length > 0
+    ? { schoolLevelId: { in: scope.levelIds } }
+    : undefined;
+}
+
+/**
+ * Intersection filtre client ∩ périmètre serveur (même règle que
+ * StudentsPrismaService.getStudentStatistics). Retourne la liste EFFECTIVE
+ * d'UUIDs school_levels, ou null si aucun filtre client.
+ */
+function intersectWithScope(
+  resolvedIds: string[],
+  scope: AccessScope | null | undefined,
+): string[] {
+  const where = scopeLevelWhere(scope);
+  if (!where) return resolvedIds;
+  const allowed = new Set(where.schoolLevelId.in);
+  const effective = resolvedIds.filter((id) => allowed.has(id));
+  return effective.length > 0 ? effective : resolvedIds; // hors périmètre → périmètre seul
+}
 
 // Ordre canonique des niveaux scolaires (identique aux routes Vercel).
 const LEVEL_ORDER = ['MATERNELLE', 'PRIMAIRE', 'SECONDAIRE', 'COLLEGE', 'LYCEE'];
@@ -173,8 +205,19 @@ export class MobileBffService {
     let studentsStatsStatus: 'ok' | 'fallback' | 'error' = 'fallback';
     try {
       const enrollmentWhere: any = { tenantId, academicYearId };
+      // ⭐ 2026-12-18 — périmètre serveur (le mobile n'envoie PAS de
+      //    schoolLevelId : sans ce filtre, un directeur MAT+PRI voyait les
+      //    effectifs du secondaire dans son tableau de bord).
+      const scopeLvl = scopeLevelWhere(scope);
+      if (scopeLvl) {
+        enrollmentWhere.schoolLevelId = scopeLvl.schoolLevelId;
+      }
       if (schoolLevelId && schoolLevelId !== 'ALL') {
-        enrollmentWhere.schoolLevelId = schoolLevelId;
+        const resolvedIds = await resolveSchoolLevelFilter(this.prisma, tenantId, schoolLevelId);
+        if (resolvedIds?.length) {
+          const effective = intersectWithScope(resolvedIds, scope);
+          enrollmentWhere.schoolLevelId = effective.length === 1 ? effective[0] : { in: effective };
+        }
       }
       const enrollments = await this.prisma.studentEnrollment.findMany({
         where: enrollmentWhere,
@@ -279,12 +322,20 @@ export class MobileBffService {
   //    (portage de /api/dashboard/hr-overview — requête staff directe, sans
   //    les contrats/documents/photos inutiles à l'agrégation)
   // ─────────────────────────────────────────────────────────────────────────
-  async hrOverview(tenantId: string) {
+  async hrOverview(tenantId: string, scope?: AccessScope | null) {
     try {
+      // ⭐ 2026-12-18 — périmètre serveur : le directeur MAT+PRI ne voit le
+      //    personnel que de SA tranche (fini le « Personnel du secondaire »
+      //    affiché dans son tableau de bord). Le promoteur reste transverse.
+      const staffWhere: any = {
+        tenantId,
+        status: { not: 'ONBOARDING_DRAFT' },
+        ...(scopeLevelWhere(scope) ?? {}),
+      };
       const staff = await this.prisma.staff.findMany({
         // Même filtre par défaut que findAllStaff : les brouillons
         // d'embauche (ONBOARDING_DRAFT) ne sont pas des collaborateurs.
-        where: { tenantId, status: { not: 'ONBOARDING_DRAFT' } },
+        where: staffWhere,
         select: {
           roleType: true,
           schoolLevel: { select: { code: true } },
@@ -338,11 +389,29 @@ export class MobileBffService {
   // 3. AGE DISTRIBUTION — tranches d'âge globales et par niveau
   //    (portage de /api/dashboard/age-distribution — requête élèves directe)
   // ─────────────────────────────────────────────────────────────────────────
-  async ageDistribution(tenantId: string, academicYearId: string | undefined) {
+  async ageDistribution(
+    tenantId: string,
+    academicYearId: string | undefined,
+    scope?: AccessScope | null,
+    schoolLevelId?: string,
+  ) {
     try {
       const where: any = { tenantId };
       if (academicYearId) {
         where.studentEnrollments = { some: { academicYearId } };
+      }
+      // ⭐ 2026-12-18 — périmètre serveur + intersection filtre client
+      //    (Student.schoolLevelId est resynchronisé avec la classe — fix 1.0.26).
+      const scopeLvl = scopeLevelWhere(scope);
+      if (scopeLvl) {
+        where.schoolLevelId = scopeLvl.schoolLevelId;
+      }
+      if (schoolLevelId && schoolLevelId !== 'ALL') {
+        const resolvedIds = await resolveSchoolLevelFilter(this.prisma, tenantId, schoolLevelId);
+        if (resolvedIds?.length) {
+          const effective = intersectWithScope(resolvedIds, scope);
+          where.schoolLevelId = effective.length === 1 ? effective[0] : { in: effective };
+        }
       }
       const students = await this.prisma.student.findMany({
         where,
@@ -684,10 +753,58 @@ export class MobileBffService {
   //    (portage de /api/dashboard/tuition-personalizations — requête
   //    feeOverride directe avec les mêmes chemins de niveau que la route)
   // ─────────────────────────────────────────────────────────────────────────
-  async tuitionPersonalizations(tenantId: string, academicYearId: string) {
+  async tuitionPersonalizations(
+    tenantId: string,
+    academicYearId: string,
+    scope?: AccessScope | null,
+    schoolLevelId?: string,
+  ) {
     try {
+      // ⭐ 2026-12-18 — périmètre serveur : les personnalisations de frais du
+      //    secondaire ne doivent pas apparaître dans le tableau de bord d'un
+      //    directeur MAT+PRI (chemins de niveau = mêmes règles que
+      //    FeeStructureService.getAllOverrides : structure → niveau OU
+      //    inscription de l'année → classe → niveau).
+      const overrideWhere: any = { feeStructure: { tenantId, academicYearId } };
+      const scopeLvl = scopeLevelWhere(scope);
+      if (scopeLvl) {
+        let effective: string[] | null = scopeLvl.schoolLevelId.in;
+        if (schoolLevelId && schoolLevelId !== 'ALL') {
+          const resolvedIds = await resolveSchoolLevelFilter(this.prisma, tenantId, schoolLevelId);
+          if (resolvedIds?.length) {
+            const inter = intersectWithScope(resolvedIds, scope);
+            effective = inter;
+          }
+        }
+        if (effective?.length) {
+          overrideWhere.OR = [
+            { feeStructure: { class: { schoolLevelId: { in: effective } } } },
+            {
+              student: {
+                studentEnrollments: {
+                  some: { academicYearId, class: { schoolLevelId: { in: effective } } },
+                },
+              },
+            },
+          ];
+        }
+      } else if (schoolLevelId && schoolLevelId !== 'ALL') {
+        const resolvedIds = await resolveSchoolLevelFilter(this.prisma, tenantId, schoolLevelId);
+        if (resolvedIds?.length) {
+          overrideWhere.OR = [
+            { feeStructure: { class: { schoolLevelId: { in: resolvedIds } } } },
+            {
+              student: {
+                studentEnrollments: {
+                  some: { academicYearId, class: { schoolLevelId: { in: resolvedIds } } },
+                },
+              },
+            },
+          ];
+        }
+      }
       const overrides = await this.prisma.feeOverride.findMany({
-        where: { feeStructure: { tenantId, academicYearId } },
+        where: overrideWhere,
         select: {
           customAmount: true,
           feeStructure: {

@@ -41,6 +41,7 @@ import 'mypresence/mypresence_screen.dart';
 import 'portal/portal_home.dart';
 import 'shop/shop_screen.dart';
 import 'settings/settings_screen.dart';
+import 'settings/director_signature_screen.dart';
 import 'settings/staff_signature_screen.dart';
 import 'pedagogy/pedagogy_screen.dart';
 import 'students/students_screen.dart';
@@ -583,8 +584,13 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
       case '/app/cms':
         return const CmsModuleScreen();
       case '/app/settings':
-      case '/app/director/settings': // ⭐ portail directeur — même module
         return const SettingsModuleScreen();
+      // ⭐ 2026-12-18 (retour promoteur) — le « Paramètres » du portail
+      //    directeur n'est PAS le paramétrage de l'application (réservé au
+      //    promoteur) : c'est le module MA SIGNATURE (parité web
+      //    /app/director/settings), récupérée pour bulletins et documents.
+      case '/app/director/settings':
+        return const DirectorSignatureModuleScreen();
       // ⭐ Parité web 2026-12-08 — modules Paramètres « Ma signature » des
       //    portails métier (/app/<portail>/settings côté web).
       case '/app/secretaire/settings':

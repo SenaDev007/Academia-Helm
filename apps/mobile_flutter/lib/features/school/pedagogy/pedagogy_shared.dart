@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -196,14 +197,26 @@ String _pedaEscape(String s) => s
     .replaceAll('>', '&gt;');
 
 /// Conversion ligne simple : marqueurs → HTML (après échappement).
+/// ⭐ 2026-12-18 — parité complète des insertions web : italique, souligné,
+/// alignement, images inline (miroir des boutons du RichTextEditor web).
 String _pedaLineToRichHtml(String line) {
   var s = _pedaEscape(line);
+  // ── Insertion IMAGE : {{img:dataURL}} → <img src> (réel pour le web) ──
+  s = s.replaceAllMapped(
+      RegExp(r'\{\{img:([^}]+)\}\}'),
+      (Match m) => '<img src="${m[1]}" alt="insertion" />');
   // Gras + souligné (** … **) — DOIT précéder * … *.
   s = s.replaceAllMapped(
       RegExp(r'\*\*(.+?)\*\*'), (Match m) => '<b><u>${m[1]}</u></b>');
   // Gras simple (* … *).
   s = s.replaceAllMapped(
       RegExp(r'(?<!\*)\*([^*]+)\*(?!\*)'), (Match m) => '<b>${m[1]}</b>');
+  // ⭐ Souligné simple (__ … __) — avant le gras pour éviter les collisions.
+  s = s.replaceAllMapped(
+      RegExp(r'__(.+?)__'), (Match m) => '<u>${m[1]}</u>');
+  // ⭐ Italique (~ … ~) — miroir du bouton « I » du web.
+  s = s.replaceAllMapped(
+      RegExp(r'~([^~]+)~'), (Match m) => '<i>${m[1]}</i>');
   // Exposant / indice.
   s = s.replaceAllMapped(
       RegExp(r'\^\{([^}]*)\}'), (Match m) => '<sup>${m[1]}</sup>');
@@ -213,8 +226,11 @@ String _pedaLineToRichHtml(String line) {
 }
 
 /// Texte enrichi (marqueurs mobiles) → HTML web-conforme : tableaux
-/// professionnels, gras/souligné, exposants/indices, retours à la ligne.
+/// professionnels, gras/souligné/italique, exposants/indices, ALIGNEMENT,
+/// images inline, retours à la ligne.
 /// Utilisé par PedaRichField pour ÉCRIRE exactement ce que le web lira.
+/// ⭐ 2026-12-18 — lignes préfixées `::c::` (centré) ou `::r::` (droite) →
+/// <div style="text-align:…"> (le repère est retiré du HTML web).
 String pedaPlainToHtmlRich(String? text) {
   if (text == null) return '';
   final List<String> srcLines = text.split('\n');
@@ -247,7 +263,21 @@ String pedaPlainToHtmlRich(String? text) {
       out.add(tb.toString());
       continue;
     }
-    out.add(_pedaLineToRichHtml(srcLines[i]));
+    // ── Alignement (::c:: centré · ::r:: droite) ──
+    String line = srcLines[i];
+    String? align;
+    final String trimmed = line.trim();
+    if (trimmed.startsWith('::c::')) {
+      align = 'center';
+      line = trimmed.substring(5);
+    } else if (trimmed.startsWith('::r::')) {
+      align = 'right';
+      line = trimmed.substring(5);
+    }
+    final String html = _pedaLineToRichHtml(line);
+    out.add(align != null
+        ? '<div style="text-align:$align">$html</div>'
+        : html);
     i++;
   }
   return out.join('<br>');
@@ -381,6 +411,66 @@ class PedaRichField extends StatelessWidget {
     }
     final String next =
         v.text.replaceRange(start, end, buf.toString());
+    controller.value = TextEditingValue(
+      text: next,
+      selection: TextSelection(
+          baseOffset: start, extentOffset: start + buf.length),
+    );
+  }
+
+  // ⭐ 2026-12-18 — INSERTION D'IMAGE (parité web « Insérer une image ») :
+  //    galerie/appareil → data URL base64 → marqueur {{img:…}} converti en
+  //    <img src="…"> réel à l'enregistrement (web et PDF le rendent).
+  Future<void> _pickImage(BuildContext context) async {
+    try {
+      final ImagePicker picker = ImagePicker();
+      final XFile? file = await picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 70,
+        maxWidth: 800,
+      );
+      if (file == null) return;
+      final List<int> bytes = await file.readAsBytes();
+      final String dataUrl = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+      _insert(context, '{{img:$dataUrl}}');
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Impossible de charger l\'image : $e'),
+          backgroundColor: HelmPalette.crimson500,
+        ));
+      }
+    }
+  }
+
+  // ⭐ 2026-12-18 — ALIGNEMENT des lignes sélectionnées (parité web) :
+  //    préfixe ::c:: (centré) / ::r:: (droite) → <div style="text-align:…">.
+  void _alignLines(BuildContext context, String marker) {
+    final TextEditingValue v = controller.value;
+    final TextSelection sel = v.selection;
+    int start = sel.start < 0 ? v.text.length : sel.start;
+    int end = sel.end < 0 ? v.text.length : sel.end;
+    if (start > end) {
+      final int t = start;
+      start = end;
+      end = t;
+    }
+    while (start > 0 && v.text.substring(start - 1, start) != '\n') {
+      start--;
+    }
+    final List<String> lines = v.text.substring(start, end).split('\n');
+    final StringBuffer buf = StringBuffer();
+    for (int i = 0; i < lines.length; i++) {
+      final String line = lines[i];
+      final bool already =
+          line.startsWith('::c::') || line.startsWith('::r::');
+      final String stripped = already
+          ? line.substring(5)
+          : line;
+      buf.write('$marker$stripped');
+      if (i < lines.length - 1) buf.write('\n');
+    }
+    final String next = v.text.replaceRange(start, end, buf.toString());
     controller.value = TextEditingValue(
       text: next,
       selection: TextSelection(
@@ -570,12 +660,20 @@ class PedaRichField extends StatelessWidget {
               _toolBtn(context, 'T̲', 'Titre souligné (insertion web)',
                   () => _wrap('**', '**')),
               _toolBtn(context, 'G', 'Gras', () => _wrap('*', '*')),
+              _toolBtn(context, 'I', 'Italique', () => _wrap('~', '~')),
+              _toolBtn(context, 'S', 'Souligné', () => _wrap('__', '__')),
               _toolBtn(context, 'x²', 'Exposant', () => _wrap('^{', '}')),
               _toolBtn(context, 'x₂', 'Indice', () => _wrap('_{', '}')),
+              _toolBtn(context, '⇉', 'Centrer les lignes sélectionnées',
+                  () => _alignLines(context, '::c::')),
+              _toolBtn(context, '⇥', 'Aligner à droite les lignes sélectionnées',
+                  () => _alignLines(context, '::r::')),
               _toolBtn(context, '• Liste', 'Liste à puces',
                   () => _prefixLines((int i) => '• ')),
               _toolBtn(context, '1. Liste', 'Liste numérotée',
                   () => _prefixLines((int i) => '${i + 1}. ')),
+              _toolBtn(context, '🖼', 'Insérer une image (galerie / appareil)',
+                  () => _pickImage(context)),
               _toolBtn(context, '⊞ Tableau', 'Insérer un tableau',
                   () => _tableDialog(context)),
               _toolBtn(context, '± Symboles',
@@ -633,6 +731,24 @@ class PedaHtmlText extends StatelessWidget {
       if (s.isEmpty) return;
       spans.add(TextSpan(text: s, style: stack.last));
     }
+    // ⭐ 2026-12-18 — RENDU RÉEL des images insérées (data URL ou http) :
+    //    l'aperçu mobile affiche l'image (avant : repère 🖼 uniquement).
+    void pushImage(String t) {
+      final RegExpMatch? srcM =
+          RegExp(r'src="([^"]+)"', caseSensitive: false).firstMatch(t);
+      final String? src = srcM?.group(1);
+      if (src == null || src.isEmpty) {
+        pushText(' 🖼 ');
+        return;
+      }
+      spans.add(WidgetSpan(
+        alignment: PlaceholderAlignment.middle,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: pedaImageFromDataUrl(src, height: fontSize * 3.2),
+        ),
+      ));
+    }
 
     for (final RegExpMatch m in tag.allMatches(src)) {
       if (m.start > pos) pushText(pedaDecodeHtmlEntities(src.substring(pos, m.start)));
@@ -641,7 +757,7 @@ class PedaHtmlText extends StatelessWidget {
       if (t == '<br>' || t.startsWith('<br ')) {
         pushText('\n');
       } else if (t.startsWith('<img')) {
-        pushText(' 🖼 ');
+        pushImage(m[0]!);
       } else if (t.startsWith('<li')) {
         pushText('• ');
       } else if (t.startsWith('</li') ||

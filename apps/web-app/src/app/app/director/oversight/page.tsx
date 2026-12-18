@@ -17,10 +17,9 @@
 
 import { useState } from 'react';
 import { useModuleContext } from '@/hooks/useModuleContext';
-import { useSchoolLevel } from '@/hooks/useSchoolLevel';
 import DirectorRiskDashboard from '@/components/director/DirectorRiskDashboard';
 import DropoutDashboard from '@/components/director/DropoutDashboard';
-import { Activity, TrendingDown, AlertTriangle } from 'lucide-react';
+import { Activity, TrendingDown } from 'lucide-react';
 
 type DirectorTab = 'risk-score' | 'dropout';
 
@@ -43,29 +42,16 @@ const TABS = [
 
 export default function DirectorOversightPage() {
   const { academicYear, tenant, schoolLevel } = useModuleContext();
-  const { availableLevels } = useSchoolLevel();
   const [activeTab, setActiveTab] = useState<DirectorTab>('risk-score');
 
-  // ⭐ Garde-fou : le niveau Secondaire doit être activé pour accéder à l'Espace Directeur
-  const secondaryEnabled = availableLevels.some(l => l.code === 'SECONDAIRE' && l.isActive);
-
-  if (!secondaryEnabled) {
-    return (
-      <div className="p-8 text-center">
-        <AlertTriangle className="w-12 h-12 mx-auto mb-3 text-yellow-500" />
-        <h2 className="text-lg font-bold text-gray-900 mb-2">
-          Espace Directeur indisponible
-        </h2>
-        <p className="text-sm text-gray-600 max-w-md mx-auto">
-          L'Espace Directeur (score de risque croisé + décrochage) est spécifique au niveau Secondaire.
-          Activez le niveau Secondaire dans <strong>Paramètres → Structure</strong> pour y accéder.
-        </p>
-      </div>
-    );
-  }
-
-  // Récupérer le trimestre courant depuis schoolLevel ou academicYear
-  const quarterId = (academicYear as any)?.activeQuarterId || (schoolLevel as any)?.quarterId;
+  // ⭐ 2026-12-18 (retour promoteur) — l'Espace Directeur N'EST PLUS limité au
+  //    secondaire : le promoteur (tous niveaux), le directeur maternelle/
+  //    primaire (sa tranche) et le directeur secondaire (sa tranche) consultent
+  //    leurs données — le filtrage par niveau est appliqué côté API via le
+  //    périmètre du compte (AccessScope).
+  // ⭐ quarterId OPTIONNEL : l'API résout automatiquement la période active /
+  //    courante de l'année (plus de blocage « Sélectionnez un trimestre »).
+  const quarterId = (academicYear as any)?.activeQuarterId || (schoolLevel as any)?.quarterId || undefined;
 
   return (
     <div className="p-4 sm:p-6 space-y-6">

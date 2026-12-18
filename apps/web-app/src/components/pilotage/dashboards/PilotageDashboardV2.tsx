@@ -668,12 +668,17 @@ interface TuitionPersonalizationsResponse {
   _source?: string;
 }
 
-function useTuitionPersonalizations(academicYearId?: string) {
+function useTuitionPersonalizations(academicYearId?: string, schoolLevelId?: string) {
   return useQuery<TuitionPersonalizationsResponse>({
-    queryKey: ['dashboard', 'tuition-personalizations', academicYearId],
+    queryKey: ['dashboard', 'tuition-personalizations', academicYearId, schoolLevelId],
     queryFn: async () => {
       if (!academicYearId) return null;
-      const url = `/api/dashboard/tuition-personalizations?academicYearId=${academicYearId}`;
+      // ⭐ 2026-12-18 — périmètre niveau scolaire : les personnalisations du
+      //    secondaire n'apparaissent plus dans le tableau de bord d'un
+      //    directeur maternelle+primaire.
+      const params = new URLSearchParams({ academicYearId: String(academicYearId) });
+      if (schoolLevelId && schoolLevelId !== 'ALL') params.set('schoolLevelId', schoolLevelId);
+      const url = `/api/dashboard/tuition-personalizations?${params.toString()}`;
       const data = await fetchJson(url);
       return data;
     },
@@ -686,9 +691,9 @@ function useTuitionPersonalizations(academicYearId?: string) {
   });
 }
 
-function TuitionPersonalizationsSection({ academicYearId }: { academicYearId?: string }) {
+function TuitionPersonalizationsSection({ academicYearId, schoolLevelId }: { academicYearId?: string; schoolLevelId?: string }) {
   const L = useL();
-  const { data, isLoading } = useTuitionPersonalizations(academicYearId);
+  const { data, isLoading } = useTuitionPersonalizations(academicYearId, schoolLevelId);
 
   if (isLoading && !data) {
     return (
@@ -1038,14 +1043,17 @@ interface HROverviewResponse {
   _source?: string;
 }
 
-function useHROverview(tenantId?: string, academicYearId?: string) {
+function useHROverview(tenantId?: string, academicYearId?: string, schoolLevelId?: string) {
   return useQuery<HROverviewResponse>({
-    queryKey: ['dashboard', 'hr-overview', tenantId, academicYearId],
+    queryKey: ['dashboard', 'hr-overview', tenantId, academicYearId, schoolLevelId],
     queryFn: async () => {
       if (!tenantId) return null;
       const params = new URLSearchParams();
       params.set('tenantId', tenantId);
       if (academicYearId) params.set('academicYearId', academicYearId);
+      // ⭐ 2026-12-18 — périmètre niveau scolaire : le directeur MAT+PRI ne
+      //    doit pas voir le personnel du secondaire dans son tableau de bord.
+      if (schoolLevelId && schoolLevelId !== 'ALL') params.set('schoolLevelId', schoolLevelId);
       const url = `/api/dashboard/hr-overview?${params.toString()}`;
       const data = await fetchJson(url);
       return data;
@@ -1059,9 +1067,9 @@ function useHROverview(tenantId?: string, academicYearId?: string) {
   });
 }
 
-function HROverviewSection({ tenantId, academicYearId }: { tenantId?: string; academicYearId?: string }) {
+function HROverviewSection({ tenantId, academicYearId, schoolLevelId }: { tenantId?: string; academicYearId?: string; schoolLevelId?: string }) {
   const L = useL();
-  const { data, isLoading } = useHROverview(tenantId, academicYearId);
+  const { data, isLoading } = useHROverview(tenantId, academicYearId, schoolLevelId);
 
   if (isLoading && !data) {
     return (
@@ -1165,14 +1173,17 @@ interface AgeDistributionData {
   totalStudents: number;
 }
 
-function useAgeDistribution(tenantId?: string, academicYearId?: string) {
+function useAgeDistribution(tenantId?: string, academicYearId?: string, schoolLevelId?: string) {
   return useQuery<AgeDistributionData>({
-    queryKey: ['dashboard', 'age-distribution', tenantId, academicYearId],
+    queryKey: ['dashboard', 'age-distribution', tenantId, academicYearId, schoolLevelId],
     queryFn: async () => {
       if (!tenantId) return null;
       const params = new URLSearchParams();
       params.set('tenantId', tenantId);
       if (academicYearId) params.set('academicYearId', academicYearId);
+      // ⭐ 2026-12-18 — périmètre niveau scolaire (fini la répartition d'âges
+      //    du secondaire dans le tableau de bord d'un directeur MAT+PRI).
+      if (schoolLevelId && schoolLevelId !== 'ALL') params.set('schoolLevelId', schoolLevelId);
       return await fetchJson(`/api/dashboard/age-distribution?${params.toString()}`);
     },
     enabled: !!tenantId,
@@ -1187,9 +1198,9 @@ function useAgeDistribution(tenantId?: string, academicYearId?: string) {
 // Couleurs pour les barres du graphique par niveau
 const AGE_CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444'];
 
-function AgeDistributionSection({ tenantId, academicYearId }: { tenantId?: string; academicYearId?: string }) {
+function AgeDistributionSection({ tenantId, academicYearId, schoolLevelId }: { tenantId?: string; academicYearId?: string; schoolLevelId?: string }) {
   const L = useL();
-  const { data, isLoading } = useAgeDistribution(tenantId, academicYearId);
+  const { data, isLoading } = useAgeDistribution(tenantId, academicYearId, schoolLevelId);
 
   if (isLoading && !data) {
     return (
@@ -1998,7 +2009,7 @@ export default function PilotageDashboardV2({ showQuickAccess = true }: Pilotage
       <DashboardOverviewSection academicYearId={academicYearId} schoolLevelId={schoolLevelId} />
 
       {/* ⭐ NOUVELLE SECTION — Distribution des âges */}
-      <AgeDistributionSection tenantId={tenantId} academicYearId={academicYearId} />
+      <AgeDistributionSection tenantId={tenantId} academicYearId={academicYearId} schoolLevelId={schoolLevelId} />
 
       {/* ── Section Graphiques : Effectifs par classe + Répartition par sexe ── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -2082,7 +2093,7 @@ export default function PilotageDashboardV2({ showQuickAccess = true }: Pilotage
       </div>
 
       {/* ⭐ Personnalisations de frais de scolarité */}
-      <TuitionPersonalizationsSection academicYearId={academicYearId} />
+      <TuitionPersonalizationsSection academicYearId={academicYearId} schoolLevelId={schoolLevelId} />
 
       {/* ── Analytics des notes + Alertes ORION ── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -2145,7 +2156,7 @@ export default function PilotageDashboardV2({ showQuickAccess = true }: Pilotage
       )}
 
       {/* ⭐ Personnel de l'établissement (administration + enseignants par niveau) — en dernier */}
-      <HROverviewSection tenantId={tenantId} academicYearId={academicYearId} />
+      <HROverviewSection tenantId={tenantId} academicYearId={academicYearId} schoolLevelId={schoolLevelId} />
 
       {/* ── Accès rapide aux modules ── */}
       {showQuickAccess && (

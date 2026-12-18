@@ -74,6 +74,9 @@ export async function GET(request: NextRequest) {
 
     const headers = await getProxyAuthHeaders(request);
     const baseUrl = getApiBaseUrlForRoutes();
+    // ⭐ 2026-12-18 — périmètre niveau scolaire : forward au backend (le
+    //    directeur MAT+PRI ne doit pas voir le personnel du secondaire).
+    const schoolLevelId = searchParams.get('schoolLevelId');
 
     // ─── 1. Récupérer le snapshot global (totalStaff, totalTeachers, totalAdmin) ─
     let snapshot: { totalStaff?: number; totalTeachers?: number; totalAdmin?: number } = {};
@@ -83,6 +86,7 @@ export async function GET(request: NextRequest) {
       const url = new URL(`${baseUrl}/hr/overview/dashboard`);
       url.searchParams.append('tenantId', tenantId);
       if (academicYearId) url.searchParams.append('academicYearId', academicYearId);
+      if (schoolLevelId && schoolLevelId !== 'ALL') url.searchParams.append('schoolLevelId', schoolLevelId);
 
       const res = await fetchWithTimeout(
         normalizeApiUrl(url.toString()),
@@ -119,6 +123,9 @@ export async function GET(request: NextRequest) {
       const url = new URL(`${baseUrl}/hr/staff`);
       url.searchParams.append('tenantId', tenantId);
       url.searchParams.append('limit', '1000');
+      // ⭐ 2026-12-18 — le backend résout l'UUID/code/composite (MAT_PRI) et
+      //    applique l'intersection avec le périmètre du compte (scope JWT).
+      if (schoolLevelId && schoolLevelId !== 'ALL') url.searchParams.append('levelAssigned', schoolLevelId);
 
       const res = await fetchWithTimeout(
         normalizeApiUrl(url.toString()),

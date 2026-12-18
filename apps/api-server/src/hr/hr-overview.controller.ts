@@ -18,6 +18,7 @@ import { HROrionService } from './services/hr-orion.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { TenantGuard } from '../common/guards/tenant.guard';
 import { GetTenant } from '../common/decorators/tenant.decorator';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
 
 const DEFAULT_SNAPSHOT = {
   totalStaff: 0,
@@ -46,16 +47,26 @@ export class HrOverviewController {
   @Get('dashboard')
   async getDashboardData(
     @GetTenant() tenant: any,
+    @CurrentUser() user: any,
     @Query('academicYearId') academicYearId: string,
     @Query('tenantId') tenantIdFallback?: string,
+    @Query('schoolLevelId') schoolLevelId?: string,
   ) {
     const tenantId = tenant?.id ?? tenantIdFallback;
 
     // Snapshot KPI — isolé
+    // ⭐ 2026-12-18 — périmètre niveau scolaire (scope JWT + intersection
+    //    filtre client) : le directeur MAT+PRI ne voit plus les effectifs du
+    //    secondaire dans son cockpit RH / tableau de bord.
     let snapshot = DEFAULT_SNAPSHOT;
     try {
       if (tenantId) {
-        snapshot = await this.hrKpiService.generateSnapshot(tenantId, academicYearId);
+        snapshot = await this.hrKpiService.generateSnapshot(
+          tenantId,
+          academicYearId,
+          user?.scope ?? null,
+          schoolLevelId,
+        );
       }
     } catch (err: any) {
       console.error('[HR Overview] generateSnapshot failed:', err?.message || err);
@@ -95,15 +106,17 @@ export class HrOverviewController {
   @Get('analytics')
   async getAnalytics(
     @GetTenant() tenant: any,
+    @CurrentUser() user: any,
     @Query('academicYearId') academicYearId: string,
     @Query('tenantId') tenantIdFallback?: string,
+    @Query('schoolLevelId') schoolLevelId?: string,
   ) {
     const tenantId = tenant?.id ?? tenantIdFallback;
 
     const results = await Promise.allSettled([
       this.hrKpiService.getPayrollEvolution(tenantId, academicYearId),
-      this.hrKpiService.getStaffDistribution(tenantId),
-      this.hrKpiService.generateSnapshot(tenantId, academicYearId),
+      this.hrKpiService.getStaffDistribution(tenantId, user?.scope ?? null),
+      this.hrKpiService.generateSnapshot(tenantId, academicYearId, user?.scope ?? null, schoolLevelId),
     ]);
 
     return {
@@ -119,10 +132,12 @@ export class HrOverviewController {
   @Get('refresh-snapshot')
   async refreshSnapshot(
     @GetTenant() tenant: any,
+    @CurrentUser() user: any,
     @Query('academicYearId') academicYearId: string,
     @Query('tenantId') tenantIdFallback?: string,
+    @Query('schoolLevelId') schoolLevelId?: string,
   ) {
     const tid = tenant?.id ?? tenantIdFallback;
-    return this.hrKpiService.generateSnapshot(tid, academicYearId);
+    return this.hrKpiService.generateSnapshot(tid, academicYearId, user?.scope ?? null, schoolLevelId);
   }
 }

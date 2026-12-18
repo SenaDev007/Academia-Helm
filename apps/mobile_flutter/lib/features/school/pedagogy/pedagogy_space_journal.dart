@@ -972,7 +972,13 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               // En-tête : JOURS | colonnes (groupe + sous-libellés) | OBSERVATIONS
-              Row(children: <Widget>[
+              // ⭐ 2026-12-18 — IntrinsicHeight + stretch : toutes les cellules
+              //    d'une même ligne ont EXACTEMENT la même hauteur (tableau
+              //    propre, bordures alignées — même rendu que le <table> web).
+              IntrinsicHeight(
+                child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
                 th('JOURS', _kDayColW),
                 for (final (String, List<Map<String, dynamic>>) col in cols)
                   Container(
@@ -983,7 +989,8 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                           Border.all(color: const Color(0xFFCBD5E1), width: 0.6),
                     ),
                     padding: const EdgeInsets.all(3),
-                    child: Column(children: <Widget>[
+                    alignment: Alignment.center,
+                    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: <Widget>[
                       // ⭐ Affichage abrégé web (affichageMatiere) : EST/EPS.
                       Text(pedaAffichageMatiere(col.$1).toUpperCase(),
                           maxLines: 1,
@@ -1008,10 +1015,14 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                     ]),
                   ),
                 th('OBSERVATIONS', _kObsColW),
-              ]),
-              // Lignes jours (1 ligne = 1 jour + dates).
+              ])),
+              // Lignes jours (1 ligne = 1 jour + sa date SOUS le jour —
+              // ⭐ 2026-12-18 rendu EXACT du web : « LUNDI » puis 14/12).
               for (int d = 0; d < 5; d++) ...<Widget>[
-                Row(children: <Widget>[
+                IntrinsicHeight(
+                  child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
                   Container(
                     width: _kDayColW,
                     padding: const EdgeInsets.all(4),
@@ -1020,10 +1031,14 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                       border:
                           Border.all(color: const Color(0xFFCBD5E1), width: 0.6),
                     ),
+                    // ⭐ 2026-12-18 — JOUR en premier puis DATE (rendu web) :
+                    //    libellé centré gras, date dessous — fini le mélange.
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: <Widget>[
                         Text(_dayLabels[d],
+                            textAlign: TextAlign.center,
                             style: const TextStyle(
                                 fontSize: 8,
                                 fontWeight: FontWeight.w900,
@@ -1032,6 +1047,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                                 .add(Duration(days: d))
                                 .toIso8601String()
                                 .substring(0, 10)),
+                            textAlign: TextAlign.center,
                             style: const TextStyle(
                                 fontSize: 6.5, color: Color(0xFF94A3B8))),
                       ],
@@ -1040,7 +1056,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                   for (final (String, List<Map<String, dynamic>>) col in cols)
                     _journalCell(col.$1, d, locked, isMaternelle),
                   _observationsCell(d, locked),
-                ]),
+                ])),
                 // ⭐ Observation du DIRECTEUR (web l.1553-1559) — bloc rouge.
                 if (pedaHtmlToPlain(_entriesRaw[_days[d]]
                             is Map<String, dynamic>
@@ -1728,8 +1744,13 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Row(children: <Widget>[
-                  th('DATE', _kDayColW),
+                IntrinsicHeight(
+                  child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                  // ⭐ 2026-12-18 — en-tête « JOURS » (parité web ; avant :
+                  //    « DATE » ce qui mélangeait date et jours).
+                  th('JOURS', _kDayColW),
                   for (final _MatSubCol sc in cols)
                     Container(
                       width: _kSubjectColW,
@@ -1739,7 +1760,8 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                             color: const Color(0xFFCBD5E1), width: 0.6),
                       ),
                       padding: const EdgeInsets.all(3),
-                      child: Column(children: <Widget>[
+                      alignment: Alignment.center,
+                      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: <Widget>[
                         Text(
                           sc.label.toUpperCase(),
                           maxLines: 2,
@@ -1764,9 +1786,12 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                                 )),
                       ]),
                     ),
-                ]),
+                ])),
                 for (int d = 0; d < 5; d++) ...<Widget>[
-                  Row(children: <Widget>[
+                  IntrinsicHeight(
+                    child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
                     Container(
                       width: _kDayColW,
                       padding: const EdgeInsets.all(4),
@@ -1775,10 +1800,13 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                         border: Border.all(
                             color: const Color(0xFFCBD5E1), width: 0.6),
                       ),
+                      // ⭐ 2026-12-18 — JOUR puis date (rendu web), centré.
                       child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: <Widget>[
                           Text(_dayLabels[d],
+                              textAlign: TextAlign.center,
                               style: const TextStyle(
                                   fontSize: 8,
                                   fontWeight: FontWeight.w900,
@@ -1787,6 +1815,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                                   .add(Duration(days: d))
                                   .toIso8601String()
                                   .substring(0, 10)),
+                              textAlign: TextAlign.center,
                               style: const TextStyle(
                                   fontSize: 6.5, color: Color(0xFF94A3B8))),
                         ],
@@ -1794,7 +1823,7 @@ class _PedagogyJournalContainerState extends ConsumerState<PedagogyJournalContai
                     ),
                     for (final _MatSubCol sc in cols)
                       _maternelleCell(sc, d, locked),
-                  ]),
+                  ])),
                   // ⭐ Observation du DIRECTEUR par jour (web l.297-306) :
                   //    ligne rouge « Dir. » colSpan sous chaque jour.
                   if (pedaHtmlToPlain(_entriesRaw[_days[d]] is Map<String, dynamic>

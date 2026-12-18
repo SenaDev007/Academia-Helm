@@ -85,6 +85,10 @@ export async function GET(request: NextRequest) {
       if (academicYearId) url.searchParams.append('academicYearId', academicYearId);
       url.searchParams.append('limit', '1000');
       url.searchParams.append('select', 'id,firstName,lastName,dateOfBirth,schoolLevelId,schoolLevel.code');
+      // ⭐ 2026-12-18 — périmètre niveau scolaire : forward au backend (le
+      //    directeur MAT+PRI ne doit pas voir la répartition d'âges du secondaire).
+      const schoolLevelId = searchParams.get('schoolLevelId');
+      if (schoolLevelId && schoolLevelId !== 'ALL') url.searchParams.append('schoolLevelId', schoolLevelId);
 
       const res = await fetchWithTimeout(
         normalizeApiUrl(url.toString()),

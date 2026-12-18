@@ -56,11 +56,11 @@ export default function DropoutDashboard({
     tenantId, academicYearId,
   });
 
-  if (!tenantId || !academicYearId || !effectiveQuarterId) {
+  if (!tenantId || !academicYearId) {
     return (
       <div className="p-8 text-center text-gray-500">
         <Activity className="w-12 h-12 mx-auto mb-3 text-gray-300" />
-        <p>Sélectionnez une année scolaire et un trimestre pour visualiser le décrochage.</p>
+        <p>Sélectionnez une année scolaire pour visualiser le décrochage.</p>
       </div>
     );
   }

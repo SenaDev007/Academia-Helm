@@ -247,7 +247,7 @@ export const ADMIN_PORTALS: Record<AdminPortalKey, AdminPortalConfig> = {
       MY_PRESENCE_MODULE,
       // ⭐ Self-service personnel : fiches de paie / états de paiement (PDF)
       MY_PAYSLIPS_MODULE,
-      { path: '/app/director/oversight', label: 'Espace Directeur', labelEn: 'Director Space', icon: 'Brain', desc: 'Score de risque croisé + décrochage (Secondaire)', descEn: 'Cross risk score + dropout (Secondary)', requiresSecondary: true },
+      { path: '/app/director/oversight', label: 'Espace Directeur', labelEn: 'Director Space', icon: 'Brain', desc: 'Score de risque croisé + décrochage (tous niveaux)', descEn: 'Cross risk score + dropout (all levels)' },
       { path: '/app/pedagogy', label: 'Organisation Pédagogique', labelEn: 'Pedagogical Organisation', icon: 'School', desc: 'Planification, cahiers, validation des documents', descEn: 'Planning, notebooks, document approval', featureCode: 'PEDAGOGY' },
       { path: '/app/students', label: 'Élèves & Scolarité', labelEn: 'Students & Enrollment', icon: 'Users', desc: 'Inscriptions, dossiers, effectifs', descEn: 'Admissions, records, headcount', featureCode: 'STUDENTS' },
       { path: '/app/exams', label: 'Examens, Notes & Bulletins', labelEn: 'Exams, Grades & Report Cards', icon: 'GraduationCap', desc: 'Évaluations, saisie, validation, bulletins', descEn: 'Assessments, grading, validation, report cards', featureCode: 'EXAMS' },

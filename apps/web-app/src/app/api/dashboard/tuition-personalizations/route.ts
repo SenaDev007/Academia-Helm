@@ -99,6 +99,11 @@ export async function GET(request: NextRequest) {
       const url = new URL(`${baseUrl}/finance/fee-structures/overrides`);
       url.searchParams.append('academicYearId', academicYearId);
       url.searchParams.append('limit', '1000'); // récupérer tout
+      // ⭐ 2026-12-18 — périmètre niveau scolaire : forward au backend qui
+      //    résout aussi le composite « MAT_PRI » (fini les personnalisations
+      //    du secondaire dans le tableau de bord d'un directeur MAT+PRI).
+      const schoolLevelId = searchParams.get('schoolLevelId');
+      if (schoolLevelId && schoolLevelId !== 'ALL') url.searchParams.append('schoolLevelId', schoolLevelId);
 
       const res = await fetchWithTimeout(
         normalizeApiUrl(url.toString()),

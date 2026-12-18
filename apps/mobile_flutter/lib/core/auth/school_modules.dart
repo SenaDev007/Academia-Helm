@@ -27,6 +27,10 @@ const List<SchoolModule> _kFullAccessModules = <SchoolModule>[
   SchoolModule('Organisation Pédagogique', '/app/pedagogy', Icons.school),
   SchoolModule('Élèves & Scolarité', '/app/students', Icons.groups),
   SchoolModule('Vie Scolaire', '/app/discipline', Icons.shield, secondaryOnly: true),
+  // ⭐ 2026-12-18 (retour promoteur) — Espace Directeur VISIBLE PAR LE
+  //    PROMOTEUR : décrochages et score de risque de TOUS les niveaux
+  //    (maternelle, primaire, secondaire).
+  SchoolModule('Espace Directeur', '/app/director/oversight', Icons.psychology),
   SchoolModule('Finances & Économat', '/app/finance', Icons.account_balance_wallet),
   SchoolModule('Examens, Notes & Bulletins', '/app/exams', Icons.assignment),
   SchoolModule('Personnel, RH & Paie', '/app/hr', Icons.manage_accounts),
@@ -40,8 +44,11 @@ const List<SchoolModule> _kFullAccessModules = <SchoolModule>[
 
 const List<SchoolModule> _kDirecteurModules = <SchoolModule>[
   SchoolModule('Tableau de bord', '/app/director', Icons.dashboard),
-  SchoolModule('Espace Directeur', '/app/director/oversight', Icons.psychology,
-      secondaryOnly: true),
+  // ⭐ 2026-12-18 (retour promoteur) — l'Espace Directeur N'EST PLUS limité au
+  //    secondaire : visible pour le directeur maternelle/primaire (sa tranche)
+  //    comme secondaire (sa tranche) — le filtrage est appliqué côté API via le
+  //    périmètre du compte (AccessScope). Le promoteur voit tous les niveaux.
+  SchoolModule('Espace Directeur', '/app/director/oversight', Icons.psychology),
   SchoolModule('Organisation Pédagogique', '/app/pedagogy', Icons.school),
   SchoolModule('Élèves & Scolarité', '/app/students', Icons.groups),
   SchoolModule('Examens, Notes & Bulletins', '/app/exams', Icons.assignment),

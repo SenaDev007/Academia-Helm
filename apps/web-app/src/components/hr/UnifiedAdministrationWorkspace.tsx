@@ -398,6 +398,7 @@ export default function UnifiedAdministrationWorkspace() {
   const [teacherAssignForm, setTeacherAssignForm] = useState({
     staffId: '',
     position: '',
+    schoolLevelId: '', // ⭐ 2026-12-18 — choix du niveau en unité fusionnée (Maternelle / Primaire)
   });
   const [savingTeacherAssign, setSavingTeacherAssign] = useState(false);
   // ⭐ État pour le modal de modification d'une affectation enseignant
@@ -1229,9 +1230,19 @@ export default function UnifiedAdministrationWorkspace() {
       // 1. Mettre à jour le staff : schoolLevelId + roleType=TEACHER (conserver
       //    l'ancien roleType si c'était déjà TEACHER, sinon passer à TEACHER
       //    pour qu'il apparaisse dans l'équipe enseignante)
-      const targetLevelId = levelIdForSelectedUnit;
+      // ⭐ 2026-12-18 — en unité fusionnée (MAT_PRI), le niveau RÉEL de
+      //    l'enseignant est choisi dans le modal (Maternelle OU Primaire) : on
+      //    n'attribue plus systématiquement « Maternelle par convention » —
+      //    c'est ce défaut qui avait mis tous les enseignants du primaire sous
+      //    le niveau Maternelle (Mon Avenir Plus).
+      const targetLevelId = teacherAssignForm.schoolLevelId || levelIdForSelectedUnit;
       const staff = staffList.find((s) => s.id === teacherAssignForm.staffId);
       if (!staff) throw new Error('Staff introuvable');
+      if (!targetLevelId) {
+        setError('Veuillez sélectionner le niveau scolaire de cet enseignant (Maternelle ou Primaire).');
+        setSavingTeacherAssign(false);
+        return;
+      }
 
       // ⭐ Si le staff n'est pas TEACHER, on met à jour son roleType à TEACHER
       //    + on met à jour son schoolLevelId pour ce niveau + assignedLanguages
@@ -1260,7 +1271,7 @@ export default function UnifiedAdministrationWorkspace() {
       const staffName = `${staff.firstName} ${staff.lastName}`.trim();
       setSuccess(`${staffName} a été affecté(e) à l'équipe enseignante de ${ADMIN_UNIT_LABELS[selectedUnit || ''] || selectedUnit || 'ce niveau'}.`);
       setTeacherAssignModalOpen(false);
-      setTeacherAssignForm({ staffId: '', position: '' });
+      setTeacherAssignForm({ staffId: '', position: '', schoolLevelId: '' });
       loadData();
     } catch (err: any) {
       setError(err.message || 'Erreur lors de l\'affectation');
@@ -1527,8 +1538,16 @@ export default function UnifiedAdministrationWorkspace() {
   };
 
   // ── Toggle niveau pour enseignant (affectation rapide) ────────────────────
+  // ⭐ 2026-12-18 — en unité FUSIONNÉE (Maternelle / Primaire), le niveau réel
+  //    ne peut pas être deviné : on ouvre le modal d'édition où le niveau est
+  //    choisi explicitement (fin de l'affectation automatique « Maternelle »).
   const handleToggleTeacherLevel = (staffId: string) => {
     const staff = staffList.find((s) => s.id === staffId);
+    if (!staff) return;
+    if (allLevelIdsForSelectedUnit.length > 1) {
+      handleOpenTeacherEdit(staff);
+      return;
+    }
     const currentLevelId = staff?.schoolLevelId ?? null;
     const targetLevelId = levelIdForSelectedUnit;
     if (!targetLevelId) return;
@@ -1633,7 +1652,7 @@ export default function UnifiedAdministrationWorkspace() {
             Centralisez l'équipe administrative et enseignante par niveau scolaire. Affectez directeurs, secrétaires, comptables, surveillants, et enseignants.
             {adminMode === 'FUSED_MATERNELLE_PRIMAIRE' && (
               <span className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-[10px] font-bold text-amber-700 border border-amber-200">
-                <Globe className="w-3 h-3" /> Maternelle + Primaire fusionnés
+                <Globe className="w-3 h-3" /> Maternelle / Primaire
               </span>
             )}
             {isBilingual && (
@@ -2161,7 +2180,7 @@ export default function UnifiedAdministrationWorkspace() {
                         variant="outline"
                         size="sm"
                         onClick={() => {
-                          setTeacherAssignForm({ staffId: '', position: '' });
+                          setTeacherAssignForm({ staffId: '', position: '', schoolLevelId: '' });
                           setTeacherAssignModalOpen(true);
                         }}
                         className="text-xs"
@@ -2230,6 +2249,15 @@ export default function UnifiedAdministrationWorkspace() {
                           );
                           const hasPending = pendingTeacherChanges[staff.id] !== undefined;
                           const initials = `${staff.firstName?.[0] ?? ''}${staff.lastName?.[0] ?? ''}`;
+                          // ⭐ 2026-12-18 — « faire la part des choses » : dans une
+                          //    unité fusionnée (Maternelle / Primaire), le niveau RÉEL
+                          //    de chaque enseignant est affiché sur sa carte.
+                          const realLevelName = (() => {
+                            if (allLevelIdsForSelectedUnit.length <= 1) return null;
+                            const effId = pendingTeacherChanges[staff.id]?.levelId ?? staff.schoolLevelId;
+                            if (!effId) return null;
+                            return schoolLevels.find((l) => l.id === effId)?.name || null;
+                          })();
 
                           return (
                             <div
@@ -2260,6 +2288,11 @@ export default function UnifiedAdministrationWorkspace() {
                                     <p className="font-semibold text-gray-900 text-sm truncate">
                                       {staff.firstName} {staff.lastName}
                                     </p>
+                                    {realLevelName && (
+                                      <span className="flex-shrink-0 px-1.5 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold rounded-md">
+                                        {realLevelName}
+                                      </span>
+                                    )}
                                     {hasPending && (
                                       <span className="flex-shrink-0 px-1.5 py-0.5 bg-amber-100 text-amber-700 text-[10px] font-bold rounded-md uppercase">
                                         Modifié
@@ -2917,7 +2950,7 @@ export default function UnifiedAdministrationWorkspace() {
       <Dialog open={teacherAssignModalOpen} onOpenChange={(open) => {
         setTeacherAssignModalOpen(open);
         if (!open) {
-          setTeacherAssignForm({ staffId: '', position: '' });
+          setTeacherAssignForm({ staffId: '', position: '', schoolLevelId: '' });
         }
       }}>
         <DialogContent className="sm:max-w-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto">
@@ -2971,6 +3004,36 @@ export default function UnifiedAdministrationWorkspace() {
               )}
             </div>
 
+            {/* ⭐ 2026-12-18 — Niveau scolaire RÉEL de l'enseignant : en unité
+                fusionnée (Maternelle / Primaire), l'utilisateur choisit le
+                niveau — plus d'attribution automatique « Maternelle ». */}
+            {allLevelIdsForSelectedUnit.length > 1 && (
+              <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase mb-2 flex items-center gap-1">
+                  <School className="w-3.5 h-3.5" /> Niveau scolaire réel de l'enseignant *
+                </label>
+                <select
+                  value={teacherAssignForm.schoolLevelId}
+                  onChange={(e) => setTeacherAssignForm((prev) => ({ ...prev, schoolLevelId: e.target.value }))}
+                  className="w-full text-sm border border-slate-300 rounded-lg px-3 py-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
+                >
+                  <option value="">— Maternelle ou Primaire ? —</option>
+                  {allLevelIdsForSelectedUnit.map((lvlId) => {
+                    const lvl = schoolLevels.find((l) => l.id === lvlId);
+                    return (
+                      <option key={lvlId} value={lvlId}>
+                        {lvl?.name || lvl?.code || lvlId}
+                      </option>
+                    );
+                  })}
+                </select>
+                <p className="text-[10px] text-slate-400 mt-1">
+                  L'enseignant est bien classé dans SON niveau : les compteurs, tableaux de bord et
+                  fiches distingueront désormais la maternelle du primaire.
+                </p>
+              </div>
+            )}
+
             {/* Poste enseignant (optionnel) — ⭐ 2026-11-23 : SÉLECTEUR
                 alimenté par les matières suggérées du catalogue Pédagogie
                 (Matières & programmes, niveau de l'onglet courant) */}
@@ -3017,7 +3080,7 @@ export default function UnifiedAdministrationWorkspace() {
               variant="outline"
               onClick={() => {
                 setTeacherAssignModalOpen(false);
-                setTeacherAssignForm({ staffId: '', position: '' });
+                setTeacherAssignForm({ staffId: '', position: '', schoolLevelId: '' });
               }}
               disabled={savingTeacherAssign}
             >

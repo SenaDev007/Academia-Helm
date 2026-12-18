@@ -23,6 +23,7 @@ import {
 import { TenantId } from '../common/decorators/tenant-id.decorator';
 import { PrismaService } from '../database/prisma.service';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { RiskScoreCalculatorService } from './risk-score-calculator.service';
 
 
 /** ⭐ Isolation niveau scolaire : levelIds du scope restreint, sinon null. */
@@ -36,7 +37,10 @@ function scopeLevelIds(scope: any): string[] | null {
 export class DropoutIndicatorController {
   private readonly logger = new Logger(DropoutIndicatorController.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly calculator: RiskScoreCalculatorService,
+  ) {}
 
   /**
    * GET /risk-score/dropout/students
@@ -47,12 +51,18 @@ export class DropoutIndicatorController {
     @CurrentUser() user: any,
     @TenantId() tenantId: string,
     @Query('academicYearId') academicYearId: string,
-    @Query('quarterId') quarterId: string,
+    @Query('quarterId') quarterIdParam?: string,
     @Query('classId') classId?: string,
     @Query('minScoreDelta') minScoreDelta?: string,
   ) {
-    if (!academicYearId || !quarterId) {
-      throw new BadRequestException('academicYearId et quarterId sont requis');
+    if (!academicYearId) {
+      throw new BadRequestException('academicYearId est requis');
+    }
+    // ⭐ 2026-12-18 — quarterId OPTIONNEL : résolu automatiquement (période
+    //    active / courante) — décrochage dynamique sans sélection manuelle.
+    const quarterId = await this.calculator.resolveQuarterId(tenantId, academicYearId, quarterIdParam);
+    if (!quarterId) {
+      throw new BadRequestException('Aucune période académique définie pour cette année scolaire');
     }
 
     const params: any[] = [tenantId, academicYearId, quarterId];
@@ -119,10 +129,15 @@ export class DropoutIndicatorController {
     @TenantId() tenantId: string,
     @CurrentUser() user: any,
     @Query('academicYearId') academicYearId: string,
-    @Query('quarterId') quarterId: string,
+    @Query('quarterId') quarterIdParam?: string,
   ) {
-    if (!academicYearId || !quarterId) {
-      throw new BadRequestException('academicYearId et quarterId sont requis');
+    if (!academicYearId) {
+      throw new BadRequestException('academicYearId est requis');
+    }
+    // ⭐ 2026-12-18 — quarterId optionnel : résolu automatiquement.
+    const quarterId = await this.calculator.resolveQuarterId(tenantId, academicYearId, quarterIdParam);
+    if (!quarterId) {
+      throw new BadRequestException('Aucune période académique définie pour cette année scolaire');
     }
 
     // ⭐ Isolation niveau scolaire (promoteur/transverse = pas de filtre).

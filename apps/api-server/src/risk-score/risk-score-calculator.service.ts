@@ -22,6 +22,10 @@
 
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
+import {
+  OFFICIAL_LIST_ENROLLMENT_STATUSES,
+  OFFICIAL_LIST_EXCLUDED_STUDENT_STATUSES,
+} from '../common/constants/official-list-statuses';
 
 export interface RiskScoreSourceData {
   conduct?: {
@@ -106,7 +110,33 @@ export class RiskScoreCalculatorService {
         startDate: true, endDate: true, isActive: true, isClosed: true,
       },
     })) as any[];
-    if (periods.length === 0) return null;
+
+    // ⭐ 2026-12-18 (I1) — REPLI quarters : un tenant sans academic_periods
+    //    (année créée avant la migration des périodes) reste servie par la
+    //    table quarters historique — fin du 400 « Aucune période académique
+    //    définie » qui vidait l'Espace Directeur de ces écoles.
+    if (periods.length === 0) {
+      const quarters = await this.prisma.quarter.findMany({
+        where: { tenantId, academicYearId },
+        orderBy: [{ number: 'asc' }],
+        select: {
+          id: true, name: true, number: true,
+          startDate: true, endDate: true, isCurrent: true,
+        },
+      });
+      if (quarters.length === 0) return null;
+      const current = quarters.find((q: any) => q.isCurrent);
+      if (current) return current.id;
+      const now = new Date();
+      const containing = quarters.find(
+        (q: any) => new Date(q.startDate) <= now && now <= new Date(q.endDate),
+      );
+      if (containing) return containing.id;
+      const future = quarters.find((q: any) => new Date(q.startDate) > now);
+      if (future) return future.id;
+      const last = [...quarters].sort((a: any, b: any) => b.number - a.number)[0];
+      return last?.id ?? null;
+    }
 
     const active = periods.find((p) => p.isActive && !p.isClosed);
     if (active) return active.id;
@@ -205,9 +235,25 @@ export class RiskScoreCalculatorService {
     quarterId: string,
     levelIds?: string[] | null,
   ): Promise<{ calculated: number; errors: number }> {
-    // Récupérer tous les élèves actifs du tenant pour cette année
+    // Récupérer tous les élèves ACTIFS du tenant pour cette année
+    // ⭐ 2026-12-18 (I1 — « est-ce que les données sont bien calculées ? ») :
+    //    le périmètre d'élèves suit la LISTE OFFICIELLE de l'application
+    //    (ACTIVE/ADMITTED/RE_ENROLLED/PROMOTED/ENROLLED/VALIDATED — même
+    //    constante que les modules élèves/carte scolaire). Avant : seul le
+    //    statut ACTIVE était retenu → 484 réinscrits (RE_ENROLLED) absents
+    //    de l'Espace Directeur chez Mon Avenir Plus.
     // ⭐ périmètre : StudentEnrollment.schoolLevelId ∈ scope (si restreint)
-    const enrollmentWhere: any = { tenantId, academicYearId, status: 'ACTIVE' };
+    const enrollmentWhere: any = {
+      tenantId,
+      academicYearId,
+      status: { in: OFFICIAL_LIST_ENROLLMENT_STATUSES },
+      // Défense croisée niveau ÉLÈVE (cf. official-list-statuses) : un élève
+      // retiré (WITHDRAWN/TRANSFERRED/EXCLUDED/ARCHIVED côté Student) dont
+      // l'inscription est restée ACTIVE ne doit pas entrer dans le périmètre.
+      student: {
+        status: { notIn: OFFICIAL_LIST_EXCLUDED_STUDENT_STATUSES },
+      },
+    };
     if (Array.isArray(levelIds)) {
       if (levelIds.length === 0) return { calculated: 0, errors: 0 };
       enrollmentWhere.schoolLevelId = { in: levelIds };

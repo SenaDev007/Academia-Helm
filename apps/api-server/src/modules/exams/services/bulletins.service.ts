@@ -468,14 +468,23 @@ export class BulletinsService {
   }
 
   // ============================================================================
-  // ⭐ WORKFLOW DE SIGNATURE + DISTRIBUTION DES BULLETINS
+  // ⭐ VALIDATION DIRECTION + ENVOI DES BULLETINS (I2 — 2026-12-18)
   // ============================================================================
-  // États : DRAFT → DIRECTOR_SIGNED → TEACHER_DISTRIBUTED → TEACHER_SIGNED → PARENT_SENT
+  // ⭐ FIN DU WORKFLOW MULTI-ÉTAPES (retour promoteur) : plus de
+  //    « signé directeur → attribué enseignant → signé enseignant → renvoyé
+  //    directeur → envoyé parent ». Le workflow devient :
+  //    DRAFT → DIRECTOR_SIGNED (bouton unique « Prêt à être envoyé aux
+  //    parents ») → PARENT_SENT. Les signatures enseignant et directeur
+  //    enregistrées (Paramètres → Ma signature) sont récupérées
+  //    AUTOMATIQUEMENT et appliquées à chaque bulletin.
   // ============================================================================
 
   /**
-   * Étape 1 : Le directeur/promoteur signe TOUS les bulletins d'une classe
-   * La signature (base64) est appliquée à tous les ReportCards de la classe.
+   * Bouton unique « Prêt à être envoyé aux parents » : le directeur/promoteur
+   * valide TOUS les bulletins d'une classe. Sans signature dessinée, la
+   * signature de direction ENREGISTRÉE est récupérée automatiquement
+   * (school_directors — même résolution que le moteur PDF) ; la signature
+   * enseignant du titulaire est apposée par autoApplyTeacherSignature.
    */
   async directorSignAllBulletins(
     tenantId: string,
@@ -498,6 +507,27 @@ export class BulletinsService {
 
     if (enrollments.length === 0) {
       throw new NotFoundException('Aucun élève actif dans cette classe');
+    }
+
+    // ⭐ 2026-12-18 (I2) — SIGNATURE DE DIRECTION AUTO-RÉSOLUE : sans
+    //    signature dessinée, on récupère la signature enregistrée du
+    //    directeur (school_directors — niveau de la classe prioritaire,
+    //    puis n'importe quel niveau ; même chaîne que le moteur PDF).
+    //    Si aucune n'est enregistrée, la validation a quand même lieu : le
+    //    moteur PDF résout dynamiquement la signature/cachets à la génération.
+    let effectiveSignature = (directorSignature || '').trim();
+    if (!effectiveSignature) {
+      const classLevelId = enrollments[0]?.schoolLevelId || null;
+      effectiveSignature = await this.resolveStoredDirectorSignature(tenantId, classLevelId);
+      if (effectiveSignature) {
+        this.logger.log(
+          `director-sign sans signature fournie : signature enregistrée récupérée automatiquement (classe ${classId})`,
+        );
+      } else {
+        this.logger.warn(
+          `director-sign sans signature fournie ni enregistrée — validation sans signature persistée (le PDF résout dynamiquement la signature)`,
+        );
+      }
     }
 
     const now = new Date();
@@ -531,7 +561,7 @@ export class BulletinsService {
           await this.prisma.reportCard.update({
             where: { id: existing.id },
             data: {
-              directorSignature,
+              directorSignature: effectiveSignature || null,
               directorSignedAt: now,
               directorSignedBy: directorUserId,
               status: 'DIRECTOR_SIGNED',
@@ -555,7 +585,7 @@ export class BulletinsService {
               type: 'BULLETIN',
               overallAverage: 0,
               status: 'DIRECTOR_SIGNED',
-              directorSignature,
+              directorSignature: effectiveSignature || null,
               directorSignedAt: now,
               directorSignedBy: directorUserId,
               // ⭐ Stocker le type d'évaluation (nullable pour rétro-compat)
@@ -582,257 +612,47 @@ export class BulletinsService {
 
     return {
       success: true,
-      message: `${results.signed + results.created} bulletin(s) signés par le directeur`,
+      message: `${results.signed + results.created} bulletin(s) prêt(s) à être envoyé(s) aux parents`,
       ...results,
     };
   }
 
   /**
-   * Étape 2 : Le directeur/promoteur active (distribue) les bulletins aux enseignants
-   * Chaque enseignant titulaire de classe reçoit les bulletins dans son UI.
+   * ⭐ 2026-12-18 (I2) — Signature de direction ENREGISTRÉE (résolution
+   * automatique) : school_directors du tenant, niveau de la classe en
+   * priorité puis n'importe quel niveau actif, FR avant EN — même chaîne
+   * que le moteur PDF (signatureDataUrl > signatureUploadedUrl).
    */
-  async activateBulletinsForTeachers(
+  private async resolveStoredDirectorSignature(
     tenantId: string,
-    academicYearId: string,
-    periodId: string,
-    classId: string,
-    activatedBy: string,
-  ) {
-    const now = new Date();
-    // ⭐ Filter by classId — only distribute bulletins for students in THIS class
-    const result = await this.prisma.reportCard.updateMany({
-      where: {
+    schoolLevelId?: string | null,
+  ): Promise<string> {
+    try {
+      const rows: any[] = await this.prisma.$queryRawUnsafe(
+        `SELECT "signatureDataUrl", "signatureUploadedUrl"
+         FROM school_directors
+         WHERE "tenantId" = $1 AND "isActive" = true
+           AND COALESCE("signatureDataUrl", "signatureUploadedUrl") IS NOT NULL
+         ORDER BY (CASE WHEN $2::text IS NOT NULL AND "schoolLevelId" = $2 THEN 0 ELSE 1 END) ASC,
+                  (CASE WHEN "language" = 'FR' THEN 0 ELSE 1 END) ASC
+         LIMIT 1`,
         tenantId,
-        academicYearId,
-        quarterId: periodId,
-        status: 'DIRECTOR_SIGNED',
-        student: {
-          studentEnrollments: {
-            some: { classId, academicYearId, tenantId },
-          },
-        },
-      },
-      data: {
-        status: 'TEACHER_DISTRIBUTED',
-        distributedToTeacherAt: now,
-        distributedToTeacherBy: activatedBy,
-      },
-    });
-
-    return {
-      success: true,
-      message: `${result.count} bulletin(s) distribué(s) aux enseignants`,
-      distributedCount: result.count,
-    };
+        schoolLevelId ?? null,
+      );
+      const r = rows?.[0];
+      return String(r?.signatureDataUrl || r?.signatureUploadedUrl || '').trim();
+    } catch {
+      return '';
+    }
   }
 
-  /**
-   * Étape 3 : L'enseignant signe TOUS les bulletins d'une classe
-   * La signature (base64) est appliquée à tous les ReportCards TEACHER_DISTRIBUTED
-   * de la classe spécifiée (filtre par student.studentEnrollments.classId).
-   *
-   * ⭐ La signature est sauvegardée sur chaque ReportCard individuellement
-   *    afin d'être visible sur le bulletin PDF et dans l'UI du directeur
-   *    après le renvoi (étape 4).
-   */
-  async teacherSignAllBulletins(
-    tenantId: string,
-    academicYearId: string,
-    periodId: string,
-    classId: string,
-    teacherSignature: string,
-    teacherUserId: string,
-    evaluationTypeId?: string,
-  ) {
-    // ⭐ LOT 217 (2026-12-05) — SIGNATURE AUTOMATIQUE : si aucune signature
-    //    dessinée n'est fournie (front portail enseignant), utiliser la
-    //    signature numérique enregistrée par l'enseignant dans son portail
-    //    (Paramètres → Ma signature — teachers.signatureUrl). Résolution :
-    //    Teacher par id (=teacherUserId si c'est déjà un Teacher) puis par
-    //    email du User connecté — même logique que pedagogy-space.
-    let effectiveSignature = (teacherSignature || '').trim();
-    if (!effectiveSignature) {
-      try {
-        let teacherId: string | null = null;
-        const direct = await this.prisma.teacher.findFirst({
-          where: { id: teacherUserId, tenantId },
-          select: { id: true, signatureUrl: true },
-        }).catch(() => null);
-        if (direct?.id) {
-          teacherId = direct.id;
-          effectiveSignature = direct.signatureUrl || '';
-        }
-        if (!effectiveSignature) {
-          const user = await this.prisma.user.findFirst({
-            where: { id: teacherUserId, tenantId },
-            select: { email: true },
-          }).catch(() => null);
-          if (user?.email) {
-            const byEmail = await this.prisma.teacher.findFirst({
-              where: { tenantId, email: { equals: user.email, mode: 'insensitive' } },
-              select: { id: true, signatureUrl: true },
-            }).catch(() => null);
-            if (byEmail) {
-              teacherId = byEmail.id;
-              effectiveSignature = byEmail.signatureUrl || '';
-            }
-          }
-        }
-        if (!effectiveSignature) {
-          this.logger.warn(
-            `teacher-sign sans signature fournie : aucun teachers.signatureUrl pour user ${teacherUserId}${teacherId ? ' (teacher ' + teacherId + ')' : ''} — signature refusée`,
-          );
-          return {
-            success: false,
-            signedCount: 0,
-            message:
-              "Aucune signature disponible : l'enseignant doit d'abord enregistrer sa signature dans son portail (Paramètres → Ma signature), ou la dessiner ici.",
-          };
-        }
-      } catch (e: any) {
-        this.logger.warn(`teacher-sign résolution signature auto : ${e?.message}`);
-        return {
-          success: false,
-          signedCount: 0,
-          message: 'Impossible de résoudre la signature enregistrée — réessayez en la dessinant.',
-        };
-      }
-    }
-    const now = new Date();
-    // ⭐ Construction du WHERE : par classe (via enrollment) + optionnellement
-    //    par evaluationTypeId (si fourni — permet de signer un type d'éval précis)
-    const where: any = {
-      tenantId,
-      academicYearId,
-      quarterId: periodId,
-      status: 'TEACHER_DISTRIBUTED',
-      student: {
-        studentEnrollments: {
-          some: { classId, academicYearId, tenantId },
-        },
-      },
-    };
-    if (evaluationTypeId) {
-      where.evaluationTypeId = evaluationTypeId;
-    }
-    const result = await this.prisma.reportCard.updateMany({
-      where,
-      data: {
-        teacherSignature,
-        teacherSignedAt: now,
-        teacherSignedBy: teacherUserId,
-        status: 'TEACHER_SIGNED',
-      },
-    });
-
-    // ⭐ 2026-11-26 — MODE ENVOI AUTOMATIQUE : si le critère
-    //    autoSendAfterTeacherSign est actif (onglet Critères d'envoi), les
-    //    bulletins dès lors disponibles partent automatiquement aux parents
-    //    (e-mail + Helm Connect) sans attendre le clic « Envoyer aux parents ».
-    this.triggerAutoSendIfNeeded(tenantId, academicYearId, periodId, classId, teacherUserId);
-
-    return {
-      success: true,
-      message: `${result.count} bulletin(s) signés par l'enseignant`,
-      signedCount: result.count,
-    };
-  }
-
-  /**
-   * Étape 4 : L'enseignant renvoie les bulletins au directeur
-   * Les bulletins TEACHER_SIGNED sont à nouveau visibles dans l'UI du directeur.
-   * L'enseignant ne voit plus les bulletins (statut = TEACHER_RETURNED).
-   *
-   * ⭐ Vérifie que chaque bulletin a bien une teacherSignature avant de le renvoyer
-   *    (sécurité : si la signature est manquante pour une raison quelconque,
-   *    on la ré-applique avec la dernière signature connue de la classe).
-   *
-   * ⭐ Si evaluationTypeId est fourni, ne renvoie QUE les bulletins de ce type d'éval.
-   */
-  async teacherReturnBulletins(
-    tenantId: string,
-    academicYearId: string,
-    periodId: string,
-    classId: string,
-    teacherUserId: string,
-    evaluationTypeId?: string,
-  ) {
-    const now = new Date();
-
-    // Construction du WHERE de base : par classe + optionnellement par eval type
-    const baseWhere: any = {
-      tenantId,
-      academicYearId,
-      quarterId: periodId,
-      status: 'TEACHER_SIGNED',
-      student: {
-        studentEnrollments: {
-          some: { classId, academicYearId, tenantId },
-        },
-      },
-    };
-    if (evaluationTypeId) {
-      baseWhere.evaluationTypeId = evaluationTypeId;
-    }
-
-    // ⭐ Étape 4a : vérifier qu'aucun bulletin n'est sans signature.
-    const signedBulletins = await this.prisma.reportCard.findFirst({
-      where: { ...baseWhere, teacherSignature: { not: null } },
-      select: { teacherSignature: true },
-    });
-
-    const missingSignaturesCount = await this.prisma.reportCard.count({
-      where: {
-        ...baseWhere,
-        OR: [
-          { teacherSignature: null },
-          { teacherSignature: '' },
-        ],
-      },
-    }).catch(() => 0);
-
-    if (missingSignaturesCount > 0 && signedBulletins?.teacherSignature) {
-      // Ré-appliquer la signature sur les bulletins sans signature
-      await this.prisma.reportCard.updateMany({
-        where: {
-          ...baseWhere,
-          OR: [
-            { teacherSignature: null },
-            { teacherSignature: '' },
-          ],
-        },
-        data: {
-          teacherSignature: signedBulletins.teacherSignature,
-          teacherSignedAt: now,
-          teacherSignedBy: teacherUserId,
-        },
-      });
-    }
-
-    // ⭐ Étape 4b : changer le statut à TEACHER_RETURNED
-    const result = await this.prisma.reportCard.updateMany({
-      where: baseWhere,
-      data: {
-        status: 'TEACHER_RETURNED',
-        updatedAt: now,
-      },
-    });
-
-    // ⭐ 2026-11-26 — MODE ENVOI AUTOMATIQUE : renvoi au directeur = bulletin
-    //    disponible pour l'envoi. Si le critère autoSendAfterTeacherSign est
-    //    actif, les bulletins partent automatiquement aux parents (e-mail +
-    //    Helm Connect) — protection anti-double : seuls les statuts
-    //    TEACHER_RETURNED/TEACHER_SIGNED sont pris, PARENT_SENT n'est jamais
-    //    renvoyé.
-    this.triggerAutoSendIfNeeded(tenantId, academicYearId, periodId, classId, teacherUserId);
-
-    return {
-      success: true,
-      message: `${result.count} bulletin(s) renvoyé(s) au directeur`,
-      returnedCount: result.count,
-      signaturesReapplied: missingSignaturesCount,
-    };
-  }
+  // ⭐ 2026-12-18 (I2 — fin du workflow multi-étapes) : les méthodes
+  //    activateBulletinsForTeachers (distribuer aux enseignants),
+  //    teacherSignAllBulletins (signer enseignant), teacherReturnBulletins
+  //    (renvoyer au directeur) et triggerAutoSendIfNeeded sont SUPPRIMÉES.
+  //    La signature enseignant reste appliquée AUTOMATIQUEMENT par
+  //    autoApplyTeacherSignature (ci-dessous) à la validation direction et
+  //    avant chaque envoi aux parents.
 
   /**
    * ⭐ 2026-12-17 — SIGNATURE ENSEIGNANT AUTOMATIQUE (LOT 217 étendu).
@@ -929,36 +749,8 @@ export class BulletinsService {
   }
 
   /**
-   * ⭐ 2026-11-26 — Envoi automatique aux parents si le critère
-   * autoSendAfterTeacherSign est actif (onglet « Critères d'envoi »).
-   * Fire-and-forget : n'altère JAMAIS la réponse de l'étape de signature.
-   */
-  private triggerAutoSendIfNeeded(
-    tenantId: string,
-    academicYearId: string,
-    periodId: string,
-    classId: string,
-    userId: string,
-  ): void {
-    try {
-      this.getSendingCriteria(tenantId)
-        .then((criteria) => {
-          if (!criteria?.autoSendAfterTeacherSign) return;
-          this.logger.log(
-            `autoSendAfterTeacherSign actif — envoi automatique des bulletins (classe ${classId}, période ${periodId})`,
-          );
-          return this.sendBulletinsToParents(tenantId, academicYearId, periodId, classId, userId);
-        })
-        .catch((err) =>
-          this.logger.warn(`triggerAutoSendIfNeeded non bloquant échoué: ${err.message}`),
-        );
-    } catch {
-      // ignore — jamais bloquant
-    }
-  }
-
-  /**
-   * Étape 5 : Le directeur envoie les bulletins aux parents
+   * Envoi des bulletins aux parents (bouton WhatsApp / « Envoyer aux parents »,
+   * actif dès la validation direction — DIRECTOR_SIGNED et statuts historiques).
    * Seuls les élèves dont la scolarité est en règle reçoivent leur bulletin.
    * Les autres sont bloqués avec blockedReason = "ARREARS_UNPAID".
    *
@@ -1262,8 +1054,6 @@ export class BulletinsService {
         minPaymentPercentage: 100,
         allowDownloadByParents: true,
         requireDirectorSignature: true,
-        requireTeacherSignature: true,
-        autoSendAfterTeacherSign: false,
         notifyParentOnSend: true,
         reminderDaysBeforeBlock: 7,
         customMessage: null,
@@ -1284,8 +1074,6 @@ export class BulletinsService {
       minPaymentPercentage?: number;
       allowDownloadByParents?: boolean;
       requireDirectorSignature?: boolean;
-      requireTeacherSignature?: boolean;
-      autoSendAfterTeacherSign?: boolean;
       notifyParentOnSend?: boolean;
       reminderDaysBeforeBlock?: number;
       customMessage?: string | null;

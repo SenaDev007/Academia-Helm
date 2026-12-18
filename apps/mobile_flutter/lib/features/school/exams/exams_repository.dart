@@ -389,15 +389,18 @@ class BulletinWorkflow {
     );
   }
 
-  /// Statut courant (priorité identique au WorkflowBar web).
+  /// Bulletins PRÊTS à être envoyés aux parents (validation direction +
+  /// statuts historiques TEACHER_* issus de l'ancien workflow multi-étapes).
+  int get ready =>
+      directorSigned + teacherDistributed + teacherSigned + teacherReturned;
+
+  /// ⭐ 2026-12-18 (I2 — fin du workflow multi-étapes) : workflow en 3 états
+  ///    — Brouillon → Prêt à être envoyé aux parents → Envoyé parents.
   String get currentStatus {
     if (total == 0) return 'NONE';
     if (parentSent > 0) return 'PARENT_SENT';
+    if (ready > 0) return 'READY';
     if (blocked > 0) return 'BLOCKED';
-    if (teacherReturned > 0) return 'TEACHER_RETURNED';
-    if (teacherSigned > 0) return 'TEACHER_SIGNED';
-    if (teacherDistributed > 0) return 'TEACHER_DISTRIBUTED';
-    if (directorSigned > 0) return 'DIRECTOR_SIGNED';
     return 'DRAFT';
   }
 }
@@ -1233,23 +1236,24 @@ class ExamsRepository {
       () => _dio.post<dynamic>('/institutional-exams/bulletins/class/$classId/generate',
           data: <String, dynamic>{'periodId': periodId}));
 
+  /// ⭐ 2026-12-18 (I2 — fin du workflow multi-étapes) : c'est LE bouton
+  ///    unique « Prêt à être envoyé aux parents ». [signature] est
+  ///    OPTIONNELLE — sans signature dessinée, le serveur récupère la
+  ///    signature de direction enregistrée (Paramètres → Ma signature) et
+  ///    appose automatiquement celle du titulaire.
   Future<bool> directorSignBulletins(
     String classId,
-    String periodId,
-    String signature, {
+    String periodId, [
+    String signature = '',
     String? evaluationTypeId,
-  }) =>
+  ]) =>
       _action(() => _dio.post<dynamic>(
           '/institutional-exams/bulletins/class/$classId/director-sign',
           data: <String, dynamic>{
             'periodId': periodId,
-            'signature': signature,
+            if (signature.isNotEmpty) 'signature': signature,
             if (evaluationTypeId != null) 'evaluationTypeId': evaluationTypeId,
           }));
-
-  Future<bool> activateBulletins(String classId, String periodId) => _action(
-      () => _dio.post<dynamic>('/institutional-exams/bulletins/class/$classId/activate',
-          data: <String, dynamic>{'periodId': periodId}));
 
   Future<bool> sendBulletinsToParents(String classId, String periodId) => _action(
       () => _dio.post<dynamic>(
@@ -1393,20 +1397,9 @@ class ExamsRepository {
     }
   }
 
-  /// POST /institutional-exams/bulletins/class/:id/teacher-sign — signature
-  /// de l'enseignant (data URL). Correction web 2026-12-12 répliquée : le
-  /// mobile signe PAR CLASSE (une requête par classe reçue).
-  Future<bool> teacherSignBulletins(String classId, String periodId, String signature) =>
-      _action(() => _dio.post<dynamic>(
-          '/institutional-exams/bulletins/class/$classId/teacher-sign',
-          data: <String, dynamic>{'periodId': periodId, 'signature': signature}));
-
-  /// POST /institutional-exams/bulletins/class/:id/teacher-return — renvoi
-  /// au directeur (par classe).
-  Future<bool> teacherReturnBulletins(String classId, String periodId) =>
-      _action(() => _dio.post<dynamic>(
-          '/institutional-exams/bulletins/class/$classId/teacher-return',
-          data: <String, dynamic>{'periodId': periodId}));
+  /// ⭐ 2026-12-18 (I2) — teacher-sign / teacher-return SUPPRIMÉS : la
+  ///    signature de l'enseignant est appliquée AUTOMATIQUEMENT côté serveur
+  ///    (autoApplyTeacherSignature) dès la validation de la direction.
 
   /// ⭐ Parité moyennes bulletins — grilles de notes pour N évaluations en
   /// UN SEUL appel (miroir getGradingSheetsBatch web — chunké 40 ids, même

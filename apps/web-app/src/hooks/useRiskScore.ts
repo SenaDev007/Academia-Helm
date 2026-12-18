@@ -18,6 +18,8 @@ export interface StudentRiskScore {
   studentMatricule: string;
   className: string;
   classId?: string;
+  schoolLevelCode?: string | null;
+  schoolLevelLabel?: string | null;
   conductScore: number;
   pedagogyScore: number;
   attendanceScore: number;
@@ -30,6 +32,15 @@ export interface StudentRiskScore {
   calculatedAt: string;
 }
 
+export interface RiskScoreDashboardBySchoolLevel {
+  levelCode: string;
+  levelLabel: string;
+  total: number;
+  high: number;
+  critical: number;
+  dropout: number;
+}
+
 export interface RiskScoreDashboard {
   total: number;
   byLevel: {
@@ -38,6 +49,9 @@ export interface RiskScoreDashboard {
     HIGH: number;
     CRITICAL: number;
   };
+  /** ⭐ 2026-12-18 (I1) — répartition par NIVEAU SCOLAIRE (maternelle /
+   *  primaire / secondaire) du périmètre du compte. */
+  bySchoolLevel?: RiskScoreDashboardBySchoolLevel[];
   dropoutCount: number;
   averages: {
     total: number;
@@ -62,6 +76,19 @@ export interface RiskScoreSettings {
   isEnabled: boolean;
 }
 
+/** ⭐ 2026-12-18 (I1) — extrait le message d'erreur réel du proxy BFF
+ *  (Backend error { detail: { message } }) au lieu d'un « HTTP 403 » brut. */
+async function extractApiError(res: Response): Promise<string> {
+  let detail = '';
+  try {
+    const data = await res.json();
+    detail = data?.detail?.message || data?.message || data?.error || '';
+  } catch {
+    /* corps non JSON */
+  }
+  return detail ? `${detail} (HTTP ${res.status})` : `HTTP ${res.status}`;
+}
+
 interface UseRiskScoreStudentsOptions {
   tenantId?: string;
   academicYearId?: string;
@@ -69,16 +96,18 @@ interface UseRiskScoreStudentsOptions {
   riskLevel?: 'LOW' | 'MODERATE' | 'HIGH' | 'CRITICAL';
   classId?: string;
   dropoutOnly?: boolean;
+  /** ⭐ I1 — filtre niveau scolaire (UUID school_levels ou code MATERNELLE…). */
+  schoolLevelId?: string;
   enabled?: boolean;
 }
 
 export function useRiskScoreStudents(options: UseRiskScoreStudentsOptions = {}) {
   const {
-    tenantId, academicYearId, quarterId, riskLevel, classId, dropoutOnly, enabled = true,
+    tenantId, academicYearId, quarterId, riskLevel, classId, dropoutOnly, schoolLevelId, enabled = true,
   } = options;
 
   const query = useQuery<StudentRiskScore[]>({
-    queryKey: ['risk-score-students', tenantId, academicYearId, quarterId, riskLevel, classId, dropoutOnly],
+    queryKey: ['risk-score-students', tenantId, academicYearId, quarterId, riskLevel, classId, dropoutOnly, schoolLevelId],
     queryFn: async () => {
       const params = new URLSearchParams();
       if (tenantId) params.set('tenantId', tenantId);
@@ -87,11 +116,12 @@ export function useRiskScoreStudents(options: UseRiskScoreStudentsOptions = {}) 
       if (riskLevel) params.set('riskLevel', riskLevel);
       if (classId) params.set('classId', classId);
       if (dropoutOnly) params.set('dropoutOnly', 'true');
+      if (schoolLevelId && schoolLevelId !== 'ALL') params.set('schoolLevelId', schoolLevelId);
 
       const res = await fetch(`/api/risk-score/students?${params.toString()}`, {
         credentials: 'include',
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(await extractApiError(res));
       const data = await res.json();
       return Array.isArray(data) ? data : (data?.data || []);
     },
@@ -109,21 +139,22 @@ export function useRiskScoreStudents(options: UseRiskScoreStudentsOptions = {}) 
   };
 }
 
-export function useRiskScoreDashboard(options: { tenantId?: string; academicYearId?: string; quarterId?: string; enabled?: boolean } = {}) {
-  const { tenantId, academicYearId, quarterId, enabled = true } = options;
+export function useRiskScoreDashboard(options: { tenantId?: string; academicYearId?: string; quarterId?: string; schoolLevelId?: string; enabled?: boolean } = {}) {
+  const { tenantId, academicYearId, quarterId, schoolLevelId, enabled = true } = options;
 
   const query = useQuery<RiskScoreDashboard>({
-    queryKey: ['risk-score-dashboard', tenantId, academicYearId, quarterId],
+    queryKey: ['risk-score-dashboard', tenantId, academicYearId, quarterId, schoolLevelId],
     queryFn: async () => {
       const params = new URLSearchParams();
       if (tenantId) params.set('tenantId', tenantId);
       if (academicYearId) params.set('academicYearId', academicYearId);
       if (quarterId) params.set('quarterId', quarterId);
+      if (schoolLevelId && schoolLevelId !== 'ALL') params.set('schoolLevelId', schoolLevelId);
 
       const res = await fetch(`/api/risk-score/dashboard?${params.toString()}`, {
         credentials: 'include',
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(await extractApiError(res));
       return res.json();
     },
     enabled: !!tenantId && !!academicYearId && enabled, // ⭐ 2026-12-18 — quarterId OPTIONNEL : résolu côté API (période active/courante)
@@ -218,6 +249,8 @@ export interface DropoutStudent {
   studentMatricule: string;
   className: string;
   classId?: string;
+  schoolLevelCode?: string | null;
+  schoolLevelLabel?: string | null;
   totalScore: number;
   riskLevel: 'LOW' | 'MODERATE' | 'HIGH' | 'CRITICAL';
   scoreDelta?: number;
@@ -232,8 +265,17 @@ export interface DropoutStats {
   dropoutCount: number;
   dropoutRate: number;
   bySeverity: { HIGH: number; CRITICAL: number };
+  /** ⭐ 2026-12-18 (I1) — décrochage par niveau scolaire du périmètre. */
+  bySchoolLevel?: DropoutStatsBySchoolLevel[];
   avgScoreDelta: number;
   worstScoreDelta: number;
+}
+
+export interface DropoutStatsBySchoolLevel {
+  levelCode: string;
+  levelLabel: string;
+  totalStudents: number;
+  dropoutCount: number;
 }
 
 export interface DropoutTrend {
@@ -251,23 +293,25 @@ export function useDropoutStudents(options: {
   academicYearId?: string;
   quarterId?: string;
   classId?: string;
+  schoolLevelId?: string;
   enabled?: boolean;
 }) {
-  const { tenantId, academicYearId, quarterId, classId, enabled = true } = options;
+  const { tenantId, academicYearId, quarterId, classId, schoolLevelId, enabled = true } = options;
 
   const query = useQuery<DropoutStudent[]>({
-    queryKey: ['dropout-students', tenantId, academicYearId, quarterId, classId],
+    queryKey: ['dropout-students', tenantId, academicYearId, quarterId, classId, schoolLevelId],
     queryFn: async () => {
       const params = new URLSearchParams();
       if (tenantId) params.set('tenantId', tenantId);
       if (academicYearId) params.set('academicYearId', academicYearId);
       if (quarterId) params.set('quarterId', quarterId);
       if (classId) params.set('classId', classId);
+      if (schoolLevelId && schoolLevelId !== 'ALL') params.set('schoolLevelId', schoolLevelId);
 
       const res = await fetch(`/api/risk-score/dropout/students?${params.toString()}`, {
         credentials: 'include',
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(await extractApiError(res));
       const data = await res.json();
       return Array.isArray(data) ? data : (data?.data || []);
     },
@@ -288,22 +332,24 @@ export function useDropoutStats(options: {
   tenantId?: string;
   academicYearId?: string;
   quarterId?: string;
+  schoolLevelId?: string;
   enabled?: boolean;
 }) {
-  const { tenantId, academicYearId, quarterId, enabled = true } = options;
+  const { tenantId, academicYearId, quarterId, schoolLevelId, enabled = true } = options;
 
   const query = useQuery<DropoutStats>({
-    queryKey: ['dropout-stats', tenantId, academicYearId, quarterId],
+    queryKey: ['dropout-stats', tenantId, academicYearId, quarterId, schoolLevelId],
     queryFn: async () => {
       const params = new URLSearchParams();
       if (tenantId) params.set('tenantId', tenantId);
       if (academicYearId) params.set('academicYearId', academicYearId);
       if (quarterId) params.set('quarterId', quarterId);
+      if (schoolLevelId && schoolLevelId !== 'ALL') params.set('schoolLevelId', schoolLevelId);
 
       const res = await fetch(`/api/risk-score/dropout/stats?${params.toString()}`, {
         credentials: 'include',
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(await extractApiError(res));
       return res.json();
     },
     enabled: !!tenantId && !!academicYearId && enabled, // ⭐ 2026-12-18 — quarterId OPTIONNEL : résolu côté API (période active/courante)
@@ -319,20 +365,21 @@ export function useDropoutStats(options: {
   };
 }
 
-export function useDropoutTrends(options: { tenantId?: string; academicYearId?: string; enabled?: boolean }) {
-  const { tenantId, academicYearId, enabled = true } = options;
+export function useDropoutTrends(options: { tenantId?: string; academicYearId?: string; schoolLevelId?: string; enabled?: boolean }) {
+  const { tenantId, academicYearId, schoolLevelId, enabled = true } = options;
 
   const query = useQuery<DropoutTrend[]>({
-    queryKey: ['dropout-trends', tenantId, academicYearId],
+    queryKey: ['dropout-trends', tenantId, academicYearId, schoolLevelId],
     queryFn: async () => {
       const params = new URLSearchParams();
       if (tenantId) params.set('tenantId', tenantId);
       if (academicYearId) params.set('academicYearId', academicYearId);
+      if (schoolLevelId && schoolLevelId !== 'ALL') params.set('schoolLevelId', schoolLevelId);
 
       const res = await fetch(`/api/risk-score/dropout/trends?${params.toString()}`, {
         credentials: 'include',
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(await extractApiError(res));
       const data = await res.json();
       return Array.isArray(data) ? data : [];
     },

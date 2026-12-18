@@ -80,15 +80,18 @@ const Map<String, ({String label, Color bg, Color fg})> kEvalStatusBadges =
   'CANCELLED': (label: 'Annulé', bg: Color(0xFFFEE2E2), fg: Color(0xFF991B1B)),
 };
 
-/// Badges workflow bulletins — libellés exacts du WorkflowBar web.
+/// Badges workflow bulletins — ⭐ 2026-12-18 (I2) : workflow simplifié en
+/// 3 états (Brouillon → Prêt à être envoyé aux parents → Envoyé parents) ;
+/// les statuts historiques TEACHER_*/DIRECTOR_SIGNED s'affichent « Prêt ».
 const Map<String, ({String label, Color bg, Color fg})> kWorkflowBadges =
     <String, ({String label, Color bg, Color fg})>{
   'NONE': (label: 'Aucun bulletin', bg: Color(0xFFF1F5F9), fg: Color(0xFF475569)),
   'DRAFT': (label: 'Brouillon', bg: Color(0xFFF1F5F9), fg: Color(0xFF475569)),
-  'DIRECTOR_SIGNED': (label: 'Signé Directeur', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
-  'TEACHER_DISTRIBUTED': (label: 'Chez l\u2019enseignant', bg: Color(0xFFFEF3C7), fg: Color(0xFF92400E)),
-  'TEACHER_SIGNED': (label: 'Signé Enseignant', bg: Color(0xFFE0E7FF), fg: Color(0xFF3730A3)),
-  'TEACHER_RETURNED': (label: 'Renvoyé au directeur', bg: Color(0xFFFFFBEB), fg: Color(0xFFB45309)),
+  'READY': (label: 'Prêt à être envoyé', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
+  'DIRECTOR_SIGNED': (label: 'Prêt à être envoyé', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
+  'TEACHER_DISTRIBUTED': (label: 'Prêt à être envoyé', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
+  'TEACHER_SIGNED': (label: 'Prêt à être envoyé', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
+  'TEACHER_RETURNED': (label: 'Prêt à être envoyé', bg: Color(0xFFDBEAFE), fg: HelmPalette.navy800),
   'PARENT_SENT': (label: 'Envoyés aux parents', bg: Color(0xFFDCFCE7), fg: Color(0xFF166534)),
   'BLOCKED': (label: 'Bloqués (scolarité)', bg: Color(0xFFFFE4E6), fg: Color(0xFF9F1239)),
 };

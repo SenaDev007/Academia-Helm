@@ -270,13 +270,18 @@ export class BulletinsController {
   }
 
   // ============================================================================
-  // ⭐ WORKFLOW DE SIGNATURE + DISTRIBUTION DES BULLETINS
+  // ⭐ VALIDATION DIRECTION + ENVOI DES BULLETINS (I2 — workflow simplifié)
+  // Brouillon → Prêt à être envoyé aux parents (director-sign) → Envoyé parents
   // ============================================================================
 
   /**
-   * Étape 1 : Le directeur/promoteur signe TOUS les bulletins d'une classe
+   * Bouton unique « Prêt à être envoyé aux parents » : le directeur/promoteur
+   * valide TOUS les bulletins d'une classe — les signatures enseignant et
+   * directeur enregistrées sont récupérées AUTOMATIQUEMENT (aucun dessin
+   * requis), et les boutons WhatsApp (envoie par WhatsApp / Cloud)
+   * s'activent.
    * POST /institutional-exams/bulletins/class/:classId/director-sign
-   * Body: { periodId, signature (base64) }
+   * Body: { periodId, signature? (base64 — optionnelle) }
    */
   @Post('class/:classId/director-sign')
   @Permissions('exams.publish')
@@ -287,14 +292,19 @@ export class BulletinsController {
     @UserId() userId: string,
     @Body() body: {
       periodId: string;
-      signature: string;
+      /** ⭐ 2026-12-18 (I2 — fin du workflow multi-étapes) : signature
+       *   OPTIONNELLE — sans signature dessinée, la signature de direction
+       *   enregistrée (Paramètres → Ma signature) est récupérée
+       *   automatiquement, et le moteur PDF la résout de toute façon
+       *   dynamiquement (school_directors → RH). */
+      signature?: string;
       evaluationTypeId?: string;
       evaluationTypeName?: string;
       evaluationTypeCode?: string;
     },
   ) {
     return this.bulletinsService.directorSignAllBulletins(
-      tenantId, academicYearId, body.periodId, classId, body.signature, userId,
+      tenantId, academicYearId, body.periodId, classId, body.signature || '', userId,
       {
         evaluationTypeId: body.evaluationTypeId,
         evaluationTypeName: body.evaluationTypeName,
@@ -304,77 +314,19 @@ export class BulletinsController {
   }
 
   /**
-   * Étape 2 : Le directeur/promoteur active (distribue) les bulletins aux enseignants
-   * POST /institutional-exams/bulletins/class/:classId/activate
-   * Body: { periodId }
+   * ⭐ 2026-12-18 (I2 — retour promoteur) — FIN DU WORKFLOW MULTI-ÉTAPES.
+   * Les routes « activate » (distribuer aux enseignants), « teacher-sign »
+   * (signer enseignant) et « teacher-return » (renvoyer au directeur) sont
+   * SUPPRIMÉES. Le workflow devient :
+   *   Brouillon → bouton unique « Prêt à être envoyé aux parents »
+   *   (director-sign : signatures enseignant + directeur récupérées
+   *   automatiquement) → Envoyé aux parents (WhatsApp / Cloud / e-mail).
+   * Les statuts historiques TEACHER_* restent acceptés en lecture et pour
+   * l'éligibilité d'envoi (données déjà en base).
    */
-  @Post('class/:classId/activate')
-  @Permissions('exams.publish')
-  async activateForTeachers(
-    @Param('classId') classId: string,
-    @TenantId() tenantId: string,
-    @AcademicYearId() academicYearId: string,
-    @UserId() userId: string,
-    @Body() body: { periodId: string },
-  ) {
-    return this.bulletinsService.activateBulletinsForTeachers(
-      tenantId, academicYearId, body.periodId, classId, userId,
-    );
-  }
 
   /**
-   * Étape 3 : L'enseignant signe TOUS les bulletins de sa classe
-   * POST /institutional-exams/bulletins/class/:classId/teacher-sign
-   * Body: { periodId, signature? (base64), evaluationTypeId? }
-   *
-   * ⭐ LOT 217 (2026-12-05) — signature OPTIONNELLE : si le front ne fournit
-   *    pas de signature dessinée, le service utilise AUTOMATIQUEMENT la
-   *    signature numérique enregistrée par l'enseignant dans son portail
-   *    (Paramètres → Ma signature — Teacher.signatureUrl). Plus besoin de
-   *    redessiner à chaque bulletin.
-   *
-   * ⭐ Si evaluationTypeId est fourni, seuls les bulletins de ce type d'éval sont signés.
-   *    Sinon, tous les bulletins TEACHER_DISTRIBUTED de la classe sont signés (rétro-compat).
-   */
-  @Post('class/:classId/teacher-sign')
-  @Permissions('exams.manage')
-  async teacherSignAll(
-    @Param('classId') classId: string,
-    @TenantId() tenantId: string,
-    @AcademicYearId() academicYearId: string,
-    @UserId() userId: string,
-    @Body() body: { periodId: string; signature?: string; evaluationTypeId?: string },
-  ) {
-    return this.bulletinsService.teacherSignAllBulletins(
-      tenantId, academicYearId, body.periodId, classId, body.signature || '', userId,
-      body.evaluationTypeId,
-    );
-  }
-
-  /**
-   * Étape 4 : L'enseignant renvoie les bulletins au directeur
-   * POST /institutional-exams/bulletins/class/:classId/teacher-return
-   * Body: { periodId, evaluationTypeId? }
-   *
-   * ⭐ Si evaluationTypeId est fourni, seuls les bulletins de ce type d'éval sont renvoyés.
-   */
-  @Post('class/:classId/teacher-return')
-  @Permissions('exams.manage')
-  async teacherReturn(
-    @Param('classId') classId: string,
-    @TenantId() tenantId: string,
-    @AcademicYearId() academicYearId: string,
-    @UserId() userId: string,
-    @Body() body: { periodId: string; evaluationTypeId?: string },
-  ) {
-    return this.bulletinsService.teacherReturnBulletins(
-      tenantId, academicYearId, body.periodId, classId, userId,
-      body.evaluationTypeId,
-    );
-  }
-
-  /**
-   * Étape 5 : Le directeur envoie les bulletins aux parents
+   * Envoi des bulletins aux parents (éligible dès la validation direction).
    * POST /institutional-exams/bulletins/class/:classId/send-to-parents
    * Body: { periodId, criteria?: { blockIfArrears?, minPaymentPercentage? } }
    * Si criteria n'est pas fourni, utilise les critères configurés pour le tenant.

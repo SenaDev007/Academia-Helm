@@ -192,7 +192,13 @@ export class WhatsappQuotaService {
             bodyPreview: def.bodyText,
             variables: def.bodyVariables as any,
           },
-          update: {}, // statut d'approbation géré par syncTemplates, jamais écrasé au boot
+          // ⭐ 2026-12-18 (I3) — le corps et les variables NOMMÉES du catalogue
+          //    sont rafraîchis au boot ({{snake_case}} conforme Meta) ; SEUL le
+          //    statut d'approbation reste géré par syncTemplates (jamais écrasé).
+          update: {
+            bodyPreview: def.bodyText,
+            variables: def.bodyVariables as any,
+          },
         });
       }
 

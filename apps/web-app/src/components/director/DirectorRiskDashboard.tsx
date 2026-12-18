@@ -17,7 +17,7 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Activity, AlertTriangle, TrendingDown, TrendingUp, RefreshCw,
-  Users, Shield, BookOpen, CalendarX, Loader2, Settings,
+  Users, Shield, BookOpen, CalendarX, Loader2, Settings, AlertCircle, School,
 } from 'lucide-react';
 import { useRiskScoreStudents, useRiskScoreDashboard, useRecalculateRiskScores, useRiskScoreSettings } from '@/hooks/useRiskScore';
 import { Button } from '@/components/ui/button';
@@ -31,11 +31,13 @@ const RISK_LEVEL_CONFIG = {
 };
 
 export default function DirectorRiskDashboard({
-  tenant, academicYear, quarterId,
+  tenant, academicYear, quarterId, schoolLevelId,
 }: {
   tenant?: any;
   academicYear?: any;
   quarterId?: string;
+  /** ⭐ I1 — filtre niveau scolaire (UUID school_levels ou code, 'ALL' = tous). */
+  schoolLevelId?: string;
 }) {
   const [riskFilter, setRiskFilter] = useState<'ALL' | 'LOW' | 'MODERATE' | 'HIGH' | 'CRITICAL'>('ALL');
   const [dropoutOnly, setDropoutOnly] = useState(false);
@@ -45,12 +47,12 @@ export default function DirectorRiskDashboard({
   const academicYearId = academicYear?.id || academicYear?.academicYearId;
   const effectiveQuarterId = quarterId || academicYear?.activeQuarterId;
 
-  const { dashboard, isLoading: dashboardLoading, refetch: refetchDashboard } = useRiskScoreDashboard({
-    tenantId, academicYearId, quarterId: effectiveQuarterId,
+  const { dashboard, isLoading: dashboardLoading, error: dashboardError, refetch: refetchDashboard } = useRiskScoreDashboard({
+    tenantId, academicYearId, quarterId: effectiveQuarterId, schoolLevelId,
   });
 
-  const { scores, isLoading: scoresLoading } = useRiskScoreStudents({
-    tenantId, academicYearId, quarterId: effectiveQuarterId,
+  const { scores, isLoading: scoresLoading, error: scoresError } = useRiskScoreStudents({
+    tenantId, academicYearId, quarterId: effectiveQuarterId, schoolLevelId,
     riskLevel: riskFilter === 'ALL' ? undefined : riskFilter,
     dropoutOnly,
   });
@@ -141,6 +143,20 @@ export default function DirectorRiskDashboard({
         </div>
       </div>
 
+      {/* ⭐ Erreur API réelle remontée à l'utilisateur (fin du « vide » sans
+          explication : 403 garde direction, 400 périodes manquantes…) */}
+      {(dashboardError || scoresError) && (
+        <div className="bg-red-50 border border-red-200 rounded-lg p-4 flex items-start gap-3">
+          <AlertCircle className="w-5 h-5 text-red-600 mt-0.5 shrink-0" />
+          <div className="text-sm text-red-800">
+            <p className="font-semibold">Impossible de charger les scores de risque</p>
+            <p className="mt-0.5 text-red-700">
+              {(dashboardError as Error)?.message || (scoresError as Error)?.message}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Stats cards */}
       {dashboard && (
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -168,6 +184,45 @@ export default function DirectorRiskDashboard({
             icon={TrendingDown}
             color="bg-purple-50 text-purple-700 border-purple-200"
           />
+        </div>
+      )}
+
+      {/* ⭐ I1 — Répartition par NIVEAU SCOLAIRE (maternelle / primaire /
+          secondaire) : une carte par niveau du périmètre du compte. */}
+      {dashboard && (dashboard.bySchoolLevel?.length ?? 0) > 0 && (
+        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-5">
+          <h3 className="font-semibold text-gray-900 mb-4 flex items-center gap-2">
+            <School className="w-5 h-5 text-blue-600" />
+            Répartition par niveau scolaire
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {dashboard.bySchoolLevel!.map(level => (
+              <div
+                key={level.levelCode}
+                className={`rounded-lg border p-4 transition ${
+                  schoolLevelId && schoolLevelId !== 'ALL'
+                    ? (level.levelCode && schoolLevelId.toUpperCase().includes(level.levelCode) ? 'border-blue-500 bg-blue-50' : 'border-gray-200 bg-gray-50 opacity-70')
+                    : 'border-gray-200 hover:border-blue-300'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-gray-900">{level.levelLabel || level.levelCode}</span>
+                  <span className="text-lg font-bold text-blue-700">{level.total}</span>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] font-bold">
+                  <span className="px-1.5 py-0.5 rounded-full bg-orange-100 text-orange-700">
+                    {level.high} élevé
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded-full bg-red-100 text-red-700">
+                    {level.critical} critique
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded-full bg-purple-100 text-purple-700">
+                    {level.dropout} décrochage
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -254,7 +309,11 @@ export default function DirectorRiskDashboard({
         ) : scores.length === 0 ? (
           <div className="p-8 text-center text-gray-500">
             <Users className="w-10 h-10 mx-auto mb-2 text-gray-300" />
-            <p className="text-sm">Aucun élève avec ce filtre. Lancez un recalcul si nécessaire.</p>
+            <p className="text-sm">
+              {scoresError
+                ? 'Erreur de chargement — voir le message ci-dessus.'
+                : 'Aucun élève avec ce filtre. Lancez un recalcul si nécessaire.'}
+            </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -281,7 +340,12 @@ export default function DirectorRiskDashboard({
                         <div className="font-medium text-gray-900">{s.studentName}</div>
                         <div className="text-xs text-gray-500">{s.studentMatricule}</div>
                       </td>
-                      <td className="px-4 py-2 text-gray-700">{s.className}</td>
+                      <td className="px-4 py-2 text-gray-700">
+                        <div>{s.className}</div>
+                        {s.schoolLevelLabel && (
+                          <div className="text-[10px] text-gray-400">{s.schoolLevelLabel}</div>
+                        )}
+                      </td>
                       <td className="px-4 py-2 text-center">
                         <ScoreBar value={s.conductScore} max={40} color="bg-red-500" />
                       </td>

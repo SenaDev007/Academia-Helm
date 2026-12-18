@@ -1,9 +1,4 @@
-import 'dart:convert';
-import 'dart:typed_data';
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
@@ -17,13 +12,14 @@ import 'exams_shared.dart';
 // (répliques EXACTES des SendingCriteriaTab + ReceivedBulletinsTab web).
 //
 //   • Critères d'envoi : règles appliquées au clic « Envoyer aux parents » —
-//     9 champs (bloquer si arriérés, % de paiement minimum, signatures,
-//     envoi auto, notification, délai rappel, message personnalisé),
-//     GET + PATCH /institutional-exams/bulletins/sending-criteria.
-//   • Bulletins reçus (ENSEIGNANT uniquement) : bulletins distribués par
-//     le directeur, signature manuscrite du titulaire (pad) + renvoi au
-//     directeur — correction web 2026-12-12 répliquée : signature et renvoi
-//     PAR CLASSE (une requête par classe reçue).
+//     bloquer si arriérés, % de paiement minimum, validation direction,
+//     téléchargement parents, notification, délai rappel, message
+//     personnalisé — GET + PATCH /institutional-exams/bulletins/sending-criteria.
+//   • Bulletins reçus (ENSEIGNANT uniquement) : ⭐ 2026-12-18 (I2 — fin du
+//     workflow multi-étapes) LECTURE SEULE — plus de signature manuscrite ni
+//     de renvoi au directeur : la signature numérique enregistrée du
+//     titulaire (Paramètres → Ma signature) est appliquée AUTOMATIQUEMENT à
+//     chaque bulletin dès la validation de la direction.
 // ═══════════════════════════════════════════════════════════════════════════
 
 /// Sous-onglet « Critères d'envoi » — miroir SendingCriteriaTab.
@@ -79,8 +75,6 @@ class _ExamsSendingCriteriaViewState
           : 0,
       'allowDownloadByParents': _b('allowDownloadByParents'),
       'requireDirectorSignature': _b('requireDirectorSignature'),
-      'requireTeacherSignature': _b('requireTeacherSignature'),
-      'autoSendAfterTeacherSign': _b('autoSendAfterTeacherSign'),
       'notifyParentOnSend': _b('notifyParentOnSend'),
       'reminderDaysBeforeBlock': _n('reminderDaysBeforeBlock'),
       'customMessage': '${_criteria['customMessage'] ?? ''}',
@@ -189,32 +183,14 @@ class _ExamsSendingCriteriaViewState
           title: 'SIGNATURES & ENVOI',
           children: <Widget>[
             _ToggleRow(
-              label: "Exiger la signature du Directeur",
+              label: "Exiger la validation du Directeur",
               description:
-                  'Le bulletin doit être signé par le directeur avant tout '
-                  'envoi aux parents.',
+                  'Les bulletins doivent être marqués « Prêt à être envoyé '
+                  'aux parents » (bouton unique) avant tout envoi — les '
+                  'signatures sont appliquées automatiquement.',
               value: _b('requireDirectorSignature'),
               onChanged: (bool v) =>
                   setState(() => _criteria['requireDirectorSignature'] = v),
-            ),
-            _ToggleRow(
-              label: "Exiger la signature de l'Enseignant",
-              description:
-                  'Le bulletin doit être signé par le titulaire avant tout '
-                  'envoi aux parents.',
-              value: _b('requireTeacherSignature'),
-              onChanged: (bool v) =>
-                  setState(() => _criteria['requireTeacherSignature'] = v),
-            ),
-            _ToggleRow(
-              label:
-                  "Envoi automatique après signature de l'enseignant",
-              description:
-                  "Dès que le titulaire signe, le bulletin part aux parents "
-                  'sans action supplémentaire du directeur.',
-              value: _b('autoSendAfterTeacherSign'),
-              onChanged: (bool v) =>
-                  setState(() => _criteria['autoSendAfterTeacherSign'] = v),
             ),
             _ToggleRow(
               label: 'Autoriser le téléchargement par les parents',
@@ -546,7 +522,6 @@ class _ExamsReceivedBulletinsViewState
     extends ConsumerState<ExamsReceivedBulletinsView> {
   ExamsRepository? _repo;
   bool _loading = true;
-  bool _actionLoading = false;
   List<ExamPeriod> _periods = <ExamPeriod>[];
   String? _periodId;
   List<Map<String, dynamic>> _bulletins = <Map<String, dynamic>>[];
@@ -584,97 +559,6 @@ class _ExamsReceivedBulletinsViewState
       _bulletins = bulletins;
       _loading = false;
     });
-  }
-
-  String _classIdOf(Map<String, dynamic> b) =>
-      '${b['classId'] ?? (b['class'] is Map<String, dynamic> ? (b['class'] as Map<String, dynamic>)['id'] : '') ?? ''}';
-
-  bool get _allSigned =>
-      _bulletins.isNotEmpty &&
-      _bulletins.every((Map<String, dynamic> b) => b['status'] == 'TEACHER_SIGNED');
-
-  /// Signature de TOUS les bulletins reçus — PAR CLASSE (miroir du fix web
-  /// 2026-12-12 : le premier bulletin ne représente pas toutes les classes).
-  Future<void> _signAll(String signature) async {
-    if (signature.isEmpty || _bulletins.isEmpty) return;
-    setState(() => _actionLoading = true);
-    final Set<String> classIds = _bulletins
-        .map(_classIdOf)
-        .where((String id) => id.isNotEmpty && id != 'null')
-        .toSet();
-    if (classIds.isEmpty) {
-      setState(() => _actionLoading = false);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Impossible de déterminer la classe'),
-        backgroundColor: HelmPalette.crimson500,
-        behavior: SnackBarBehavior.floating,
-      ));
-      return;
-    }
-    bool allOk = true;
-    for (final String classId in classIds) {
-      final bool ok = await _repo!
-          .teacherSignBulletins(classId, _periodId!, signature);
-      if (!ok) allOk = false;
-    }
-    if (!mounted) return;
-    setState(() => _actionLoading = false);
-    final int signedCount =
-        _bulletins.where((Map<String, dynamic> b) => b['status'] != 'TEACHER_SIGNED').length;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(allOk
-          ? 'Bulletins signés — $signedCount bulletin(s) signé(s) par '
-              'l\u2019enseignant (${classIds.length} classe(s)).'
-          : 'Signature impossible pour certaines classes — vérifiez la '
-              'connexion puis réessayez.'),
-      backgroundColor: allOk ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
-      behavior: SnackBarBehavior.floating,
-    ));
-    if (allOk) await _loadBulletins();
-  }
-
-  /// Renvoi au directeur — PAR CLASSE (miroir du fix web 2026-12-12).
-  Future<void> _returnAll() async {
-    if (_bulletins.isEmpty) return;
-    setState(() => _actionLoading = true);
-    final Set<String> classIds = _bulletins
-        .map(_classIdOf)
-        .where((String id) => id.isNotEmpty && id != 'null')
-        .toSet();
-    bool allOk = true;
-    for (final String classId in classIds) {
-      final bool ok =
-          await _repo!.teacherReturnBulletins(classId, _periodId!);
-      if (!ok) allOk = false;
-    }
-    if (!mounted) return;
-    setState(() => _actionLoading = false);
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(allOk
-          ? 'Bulletins renvoyés — les bulletins sont de retour chez le '
-              'directeur.'
-          : 'Renvoi impossible — vérifiez la connexion puis réessayez.'),
-      backgroundColor: allOk ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
-      behavior: SnackBarBehavior.floating,
-    ));
-    if (allOk) await _loadBulletins();
-  }
-
-  void _openSignPad() {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (BuildContext ctx) => _SignaturePadSheet(
-        onDone: (String dataUrl) {
-          Navigator.of(ctx).pop();
-          _signAll(dataUrl);
-        },
-      ),
-    );
   }
 
   @override
@@ -727,61 +611,36 @@ class _ExamsReceivedBulletinsViewState
     }
     return Column(
       children: <Widget>[
-        // Barre d'actions (miroir web : Signer tous + Renvoyer)
+        // ⭐ 2026-12-18 (I2) — LECTURE SEULE : plus de signature manuscrite
+        //    ni de renvoi — la signature enregistrée du titulaire est
+        //    appliquée automatiquement côté serveur.
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: Material(
-                  color: !_allSigned
-                      ? const Color(0xFF2563EB)
-                      : const Color(0xFF94A3B8),
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
-                    onTap: _actionLoading || _allSigned ? null : _openSignPad,
-                    borderRadius: BorderRadius.circular(10),
-                    child: Container(
-                      height: 38,
-                      alignment: Alignment.center,
-                      child: Text(
-                        _allSigned
-                            ? 'Tous signés ✓'
-                            : _actionLoading
-                                ? '…'
-                                : 'Signer tous les bulletins',
-                        style: const TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white),
-                      ),
-                    ),
+          child: Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEFF6FF),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFBFDBFE)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Icon(Icons.verified, size: 15, color: Color(0xFF1D4ED8)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Lecture seule — votre signature enregistrée '
+                    '(Paramètres → Ma signature) est appliquée automatiquement '
+                    'à chaque bulletin dès la validation de la direction.',
+                    style: const TextStyle(
+                        fontSize: 10,
+                        height: 1.4,
+                        color: Color(0xFF1E3A8A)),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Material(
-                  color: const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
-                    onTap: _actionLoading ? null : _returnAll,
-                    borderRadius: BorderRadius.circular(10),
-                    child: Container(
-                      height: 38,
-                      alignment: Alignment.center,
-                      child: Text(
-                        _actionLoading ? '…' : 'Renvoyer au directeur',
-                        style: const TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF475569)),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         Expanded(
@@ -823,7 +682,7 @@ class _ExamsReceivedBulletinsViewState
                           ],
                         ),
                       ),
-                      evalStatusBadge(status),
+                      _bulletinStatusBadge(status),
                     ],
                   ),
                 );
@@ -836,195 +695,26 @@ class _ExamsReceivedBulletinsViewState
   }
 }
 
-/// ─────────────────────────────────────────────────────────────────────────
-/// Feuille de signature manuscrite — pad tactile → PNG base64 (data URL)
-/// (même usage que le modal de signature du web ReceivedBulletinsTab).
-/// ─────────────────────────────────────────────────────────────────────────
-class _SignaturePadSheet extends StatefulWidget {
-  const _SignaturePadSheet({required this.onDone});
 
-  final ValueChanged<String> onDone;
-
-  @override
-  State<_SignaturePadSheet> createState() => _SignaturePadSheetState();
-}
-
-class _SignaturePadSheetState extends State<_SignaturePadSheet> {
-  final GlobalKey _canvasKey = GlobalKey();
-  final List<List<Offset>> _strokes = <List<Offset>>[];
-  List<Offset>? _current;
-  bool _saving = false;
-
-  Future<void> _exportAndSubmit() async {
-    if (_strokes.isEmpty || _saving) return;
-    setState(() => _saving = true);
-    try {
-      final RenderRepaintBoundary boundary = _canvasKey.currentContext!
-          .findRenderObject()! as RenderRepaintBoundary;
-      final ui.Image image =
-          await boundary.toImage(pixelRatio: 2.0);
-      final ByteData? bytes =
-          await image.toByteData(format: ui.ImageByteFormat.png);
-      final Uint8List png = bytes!.buffer.asUint8List();
-      final String dataUrl =
-          'data:image/png;base64,${base64Encode(png)}';
-      if (!mounted) return;
-      widget.onDone(dataUrl);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _saving = false);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Impossible d\u2019exporter la signature — réessayez.'),
-        backgroundColor: HelmPalette.crimson500,
-        behavior: SnackBarBehavior.floating,
-      ));
-    }
+/// ⭐ 2026-12-18 (I2) — Badge de statut d'un bulletin (lecture seule) :
+/// Brouillon / Prêt à être envoyé / Envoyé aux parents / Bloqué.
+Widget _bulletinStatusBadge(String status) {
+  ({String label, Color bg, Color fg}) b;
+  switch (status) {
+    case 'PARENT_SENT':
+      b = (label: 'Envoyé aux parents', bg: const Color(0xFFDCFCE7), fg: const Color(0xFF166534));
+      break;
+    case 'BLOCKED':
+      b = (label: 'Bloqué (scolarité)', bg: const Color(0xFFFFE4E6), fg: const Color(0xFF9F1239));
+      break;
+    case 'DIRECTOR_SIGNED':
+    case 'TEACHER_DISTRIBUTED':
+    case 'TEACHER_SIGNED':
+    case 'TEACHER_RETURNED':
+      b = (label: 'Prêt à être envoyé', bg: const Color(0xFFDBEAFE), fg: const Color(0xFF1E40AF));
+      break;
+    default:
+      b = (label: 'Brouillon', bg: const Color(0xFFF1F5F9), fg: const Color(0xFF475569));
   }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          const Text(
-            'Signature de l\u2019enseignant',
-            style: TextStyle(
-                fontSize: 14.5,
-                fontWeight: FontWeight.w800,
-                color: HelmPalette.graphite900),
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            'Dessinez votre signature dans le cadre puis validez — elle sera '
-            'appliquée à tous les bulletins reçus.',
-            style: TextStyle(
-                fontSize: 10.5, height: 1.4, color: HelmPalette.graphite500),
-          ),
-          const SizedBox(height: 12),
-          RepaintBoundary(
-            key: _canvasKey,
-            child: Container(
-              height: 180,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                border: Border.all(color: HelmPalette.borderInput),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: GestureDetector(
-                onPanStart: (DragStartDetails d) {
-                  setState(() {
-                    _current = <Offset>[d.localPosition];
-                    _strokes.add(_current!);
-                  });
-                },
-                onPanUpdate: (DragUpdateDetails d) {
-                  setState(() => _current?.add(d.localPosition));
-                },
-                onPanEnd: (DragEndDetails d) {
-                  setState(() => _current = null);
-                },
-                child: CustomPaint(
-                  painter: _SignaturePainter(strokes: _strokes),
-                  size: Size.infinite,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Material(
-                  color: const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
-                    onTap: () => setState(() => _strokes.clear()),
-                    borderRadius: BorderRadius.circular(10),
-                    child: Container(
-                      height: 38,
-                      alignment: Alignment.center,
-                      child: const Text(
-                        'Effacer',
-                        style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF475569)),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Material(
-                  color: _strokes.isEmpty
-                      ? HelmPalette.borderInput
-                      : const Color(0xFF2563EB),
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
-                    onTap:
-                        _strokes.isEmpty || _saving ? null : _exportAndSubmit,
-                    borderRadius: BorderRadius.circular(10),
-                    child: Container(
-                      height: 38,
-                      alignment: Alignment.center,
-                      child: _saving
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: Colors.white))
-                          : const Text(
-                              'Valider la signature',
-                              style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white),
-                            ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Peintre de signature (traits bleu nuit, style plume).
-class _SignaturePainter extends CustomPainter {
-  _SignaturePainter({required this.strokes});
-
-  final List<List<Offset>> strokes;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final Paint paint = Paint()
-      ..color = const Color(0xFF0F172A)
-      ..strokeWidth = 2.4
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..style = PaintingStyle.stroke;
-    for (final List<Offset> stroke in strokes) {
-      if (stroke.length < 2) {
-        if (stroke.length == 1) {
-          canvas.drawCircle(stroke[0], 1.2, paint);
-        }
-        continue;
-      }
-      final Path path = Path()..moveTo(stroke[0].dx, stroke[0].dy);
-      for (int i = 1; i < stroke.length; i++) {
-        path.lineTo(stroke[i].dx, stroke[i].dy);
-      }
-      canvas.drawPath(path, paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _SignaturePainter oldDelegate) => true;
+  return StatusBadge(label: b.label, bg: b.bg, fg: b.fg);
 }

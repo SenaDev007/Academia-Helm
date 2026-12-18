@@ -41,7 +41,7 @@ import { useEffect, useState, useCallback, useMemo, useRef, Suspense, Fragment }
 import {
   FileText, Loader2, ChevronDown, ChevronRight, Download,
   Users, BookOpen, Award, Calendar, Printer, AlertCircle,
-  Calculator, Shield, PenTool, Send, Mail, Undo, CheckCircle, ShieldAlert, Settings, Save, Sparkles,
+  Calculator, Shield, Mail, CheckCircle, Settings, Save, Sparkles,
 } from 'lucide-react';
 // ⭐ 2026-11-23 — ICÔNE OFFICIELLE WhatsApp (logo vert #25D366) — fin de
 //    l'icône générique MessageCircle sur les boutons « Envoyer par WhatsApp ».
@@ -543,6 +543,10 @@ function BulletinsContent() {
 
   // ⭐ Workflow signatures — loaded from backend to display in bulletin preview
   const [workflowSignatures, setWorkflowSignatures] = useState<Record<string, { directorSig?: string; teacherSig?: string }>>({});
+  // ⭐ 2026-12-18 (I2) — la classe est-elle PRÊTE à être envoyée aux
+  //    parents (validation direction faite) ? Les boutons WhatsApp
+  //    (envoie par WhatsApp et Cloud) ne s'activent qu'une fois prête.
+  const [workflowReady, setWorkflowReady] = useState(false);
 
   // ⭐ Nom du directeur — résolu automatiquement depuis le module RH (onglet
   //    Administration → staff-admin-assignments) : le directeur affecté au
@@ -599,8 +603,11 @@ function BulletinsContent() {
   }, [effectiveTenantId, scopeLevel, scopeLang, academicYear?.id]);
 
   // Load workflow status to get signatures per student
+  // ⭐ 2026-12-18 (I2) — calcule aussi si la classe est PRÊTE à être envoyée
+  //    aux parents (DIRECTOR_SIGNED ou statuts historiques TEACHER_* issus
+  //    de l'ancien workflow) : les boutons WhatsApp ne s'activent qu'alors.
   useEffect(() => {
-    if (!effectiveTenantId || !academicYear?.id || !selectedClassId || !selectedPeriodId) return;
+    if (!effectiveTenantId || !academicYear?.id || !selectedClassId || !selectedPeriodId) { setWorkflowReady(false); return; }
     apiClient.get(`/institutional-exams/bulletins/class/${selectedClassId}/workflow-status?periodId=${selectedPeriodId}`)
       .then((res) => {
         const sigs: Record<string, { directorSig?: string; teacherSig?: string }> = {};
@@ -615,8 +622,13 @@ function BulletinsContent() {
           }
         }
         setWorkflowSignatures(sigs);
+        const s = res.data?.summary || {};
+        setWorkflowReady(
+          ((s.DIRECTOR_SIGNED || 0) + (s.TEACHER_DISTRIBUTED || 0) +
+            (s.TEACHER_SIGNED || 0) + (s.TEACHER_RETURNED || 0)) > 0,
+        );
       })
-      .catch(() => {});
+      .catch(() => { setWorkflowReady(false); });
   }, [effectiveTenantId, academicYear?.id, selectedClassId, selectedPeriodId]);
 
   // ⭐ LOT 217 (2026-12-05) — Professeur principal RÉSOLU DYNAMIQUEMENT pour la
@@ -2077,8 +2089,10 @@ function BulletinsContent() {
                   lien WhatsApp. */}
               <Button
                 onClick={handleWhatsAppCloudGroup}
-                disabled={groupCloudSending}
-                title="Envoi groupé par l'API WhatsApp Cloud — uniquement aux parents dont le numéro WhatsApp est configuré"
+                disabled={groupCloudSending || !workflowReady}
+                title={workflowReady
+                  ? "Envoi groupé par l'API WhatsApp Cloud — uniquement aux parents dont le numéro WhatsApp est configuré"
+                  : 'Activez d\'abord « Prêt à être envoyé aux parents » pour autoriser l\'envoi WhatsApp'}
                 className="bg-sky-600 hover:bg-sky-700 text-white font-bold px-4 py-2.5 rounded-lg shadow-sm w-full md:w-auto"
               >
                 {groupCloudSending
@@ -2193,8 +2207,10 @@ function BulletinsContent() {
                       <button
                         type="button"
                         onClick={(e) => { e.stopPropagation(); handleWhatsAppBulletin(student); }}
-                        disabled={whatsappSending === student.id || generatingPdf === student.id}
-                        title={isEN ? 'Send report card by WhatsApp (manual link)' : 'Envoyer le bulletin par WhatsApp (lien manuel)'}
+                        disabled={whatsappSending === student.id || generatingPdf === student.id || !workflowReady}
+                        title={!workflowReady
+                          ? (isEN ? 'Mark the class as ready to be sent to parents first' : 'D\'abord « Prêt à être envoyé aux parents »')
+                          : isEN ? 'Send report card by WhatsApp (manual link)' : 'Envoyer le bulletin par WhatsApp (lien manuel)'}
                         className="px-3 border-l border-slate-100 flex items-center justify-center text-emerald-600 hover:bg-emerald-50 transition-colors disabled:opacity-40"
                       >
                         {whatsappSending === student.id
@@ -2205,8 +2221,10 @@ function BulletinsContent() {
                       <button
                         type="button"
                         onClick={(e) => { e.stopPropagation(); handleWhatsAppCloud(student); }}
-                        disabled={whatsappSending === student.id || generatingPdf === student.id}
-                        title={isEN ? 'Send via WhatsApp official API (direct, no manual action)' : 'Envoi direct par l\'API officielle WhatsApp — aucune manipulation'}
+                        disabled={whatsappSending === student.id || generatingPdf === student.id || !workflowReady}
+                        title={!workflowReady
+                          ? (isEN ? 'Mark the class as ready to be sent to parents first' : 'D\'abord « Prêt à être envoyé aux parents »')
+                          : isEN ? 'Send via WhatsApp official API (direct, no manual action)' : 'Envoi direct par l\'API officielle WhatsApp — aucune manipulation'}
                         className="px-3 border-l border-slate-100 flex items-center justify-center text-sky-600 hover:bg-sky-50 transition-colors disabled:opacity-40"
                       >
                         {whatsappSending === student.id
@@ -7226,7 +7244,7 @@ function generateBulletinHtml(
   </body></html>`;
 }
 
-// ─── Workflow Bar — Signature + Distribution + Envoi aux parents ─────────────
+// ─── Workflow Bar — Validation direction + envoi aux parents (I2 simplifié) ──
 
 function WorkflowBar({
   tenantId, academicYearId, classId, periodId, userRole, onRefresh,
@@ -7247,31 +7265,10 @@ function WorkflowBar({
   const isEN = language === 'EN';
   const [workflowStatus, setWorkflowStatus] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [showSignModal, setShowSignModal] = useState<'director' | 'teacher' | null>(null);
-  const [signature, setSignature] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
   const isDirector = ['PROMOTER', 'SCHOOL_OWNER', 'SCHOOL_ADMIN', 'DIRECTEUR_GENERAL', 'DIRECTEUR_ETABLISSEMENT', 'DIRECTEUR', 'SUPER_DIRECTOR', 'PLATFORM_OWNER', 'PLATFORM_SUPER_ADMIN'].includes(userRole || '');
   const isTeacher = ['TEACHER', 'TEACHER_RESP', 'ENSEIGNANT', 'PEDAGOGIC_COORDINATOR'].includes(userRole || '');
-
-  // ⭐ SIGNATURE DIRECTEUR ENREGISTRÉE (module Paramètres) — préchargée dans le
-  //    modal : le directeur qui a enregistré SA signature (une seule fois)
-  //    signe ses bulletins SANS la redessiner. La signature s'applique à tous
-  //    les bulletins de SES niveaux (chaîne getDirectorSeals).
-  useEffect(() => {
-    if (showSignModal !== 'director') return;
-    let cancelled = false;
-    fetch('/api/hr/director-signature', { credentials: 'include', cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.signatureDataUrl) {
-          // Précharge SEULEMENT si l'utilisateur n'a pas déjà dessiné
-          setSignature((prev) => prev ?? data.signatureDataUrl);
-        }
-      })
-      .catch(() => { /* silencieux — le directeur dessine à la main */ });
-    return () => { cancelled = true; };
-  }, [showSignModal]);
 
   // ⭐ Load workflow status
   const loadStatus = useCallback(async () => {
@@ -7286,55 +7283,27 @@ function WorkflowBar({
 
   useEffect(() => { loadStatus(); }, [loadStatus]);
 
-  const handleSign = async () => {
-    if (!signature || !showSignModal) return;
+  // ⭐ 2026-12-18 (I2 — retour promoteur) — BOUTON UNIQUE « Prêt à être
+  //    envoyé aux parents » : appelle director-sign SANS signature dessinée —
+  //    les signatures enseignant et directeur ENREGISTRÉES dans leurs portails
+  //    (Paramètres → Ma signature) sont récupérées et appliquées
+  //    automatiquement côté serveur. Une fois prêt, les boutons WhatsApp
+  //    (envoie par WhatsApp et Cloud) deviennent actifs.
+  const handleMarkReady = async () => {
     setActionLoading(true);
     try {
-      const endpoint = showSignModal === 'director' ? 'director-sign' : 'teacher-sign';
-      // ⭐ Pour la signature du directeur, on envoie aussi evaluationTypeId
-      //    pour que le bulletin soit lié au type d'évaluation sélectionné
-      const body: any = { periodId, signature };
-      if (showSignModal === 'director' && evaluationTypeId) {
+      const body: any = { periodId };
+      if (evaluationTypeId) {
         body.evaluationTypeId = evaluationTypeId;
         body.evaluationTypeName = evaluationTypeName;
         body.evaluationTypeCode = evaluationTypeCode;
       }
-      await apiClient.post(`/institutional-exams/bulletins/class/${classId}/${endpoint}`, body);
-      toastSuccess(isEN ? 'Signature applied' : 'Signature appliquée', {
-        description: showSignModal === 'director'
-          ? isEN
-            ? 'All report cards' + (evaluationTypeName ? ' of ' + evaluationTypeName : '') + ' have been signed by the Director.'
-            : 'Tous les bulletins' + (evaluationTypeName ? ' de ' + evaluationTypeName : '') + ' ont été signés par le directeur.'
-          : isEN
-            ? 'All report cards have been signed by the Teacher.'
-            : "Tous les bulletins ont été signés par l'enseignant.",
+      await apiClient.post(`/institutional-exams/bulletins/class/${classId}/director-sign`, body);
+      toastSuccess(isEN ? 'Report cards ready to be sent to parents' : 'Bulletins prêts à être envoyés aux parents', {
+        description: isEN
+          ? 'Teacher and Director signatures are applied automatically to every report card. WhatsApp sending is now enabled.'
+          : 'Les signatures de l\'enseignant et du directeur sont appliquées automatiquement à chaque bulletin. L\'envoi WhatsApp est désormais activé.',
       });
-      setShowSignModal(null);
-      setSignature(null);
-      loadStatus();
-      onRefresh();
-    } catch (err: any) {
-      toastError('Erreur', { description: err.response?.data?.message || err.message });
-    } finally { setActionLoading(false); }
-  };
-
-  const handleActivate = async () => {
-    setActionLoading(true);
-    try {
-      await apiClient.post(`/institutional-exams/bulletins/class/${classId}/activate`, { periodId });
-      toastSuccess(isEN ? 'Report Cards activated' : 'Bulletins activés', { description: isEN ? 'Distributed to class teachers.' : 'Distribués aux enseignants titulaires de classe.' });
-      loadStatus();
-      onRefresh();
-    } catch (err: any) {
-      toastError('Erreur', { description: err.response?.data?.message || err.message });
-    } finally { setActionLoading(false); }
-  };
-
-  const handleReturn = async () => {
-    setActionLoading(true);
-    try {
-      await apiClient.post(`/institutional-exams/bulletins/class/${classId}/teacher-return`, { periodId });
-      toastSuccess(isEN ? 'Report Cards returned' : 'Bulletins renvoyés', { description: isEN ? 'Report Cards are back in the Director\'s interface.' : 'Les bulletins sont de retour dans l\'interface du directeur.' });
       loadStatus();
       onRefresh();
     } catch (err: any) {
@@ -7349,11 +7318,8 @@ function WorkflowBar({
       const res = await apiClient.post(`/institutional-exams/bulletins/class/${classId}/send-to-parents`, {
         periodId,
         // ⭐ fix 2026-12-12 (audit global promoteur) — PLUS de critères codés
-        //    en dur ({ blockIfArrears: true, minPaymentPercentage: 100 }) qui
-        //    écrasaient la configuration du sous-onglet « Critères d'envoi ».
-        //    Le backend (bulletins.controller.ts sendToParents) charge
-        //    LUI-MÊME les critères configurés du tenant quand le body n'en
-        //    fournit pas — la configuration enregistrée est donc respectée.
+        //    en dur : le backend charge LUI-MÊME les critères configurés du
+        //    tenant quand le body n'en fournit pas.
       }, {
         timeout: 60000, // ⭐ 1 minute — peut itérer sur de nombreux élèves
       });
@@ -7378,13 +7344,13 @@ function WorkflowBar({
   };
 
   const summary = workflowStatus?.summary;
+  // ⭐ I2 — workflow en 3 états : Brouillon → Prêt à être envoyé aux parents →
+  //    Envoyé Parents (les statuts TEACHER_* historiques = prêts).
+  const readyCount = (summary?.DIRECTOR_SIGNED || 0) + (summary?.TEACHER_DISTRIBUTED || 0)
+    + (summary?.TEACHER_SIGNED || 0) + (summary?.TEACHER_RETURNED || 0);
   const currentStatus = !summary || summary.total === 0 ? 'NONE'
     : summary.PARENT_SENT > 0 ? 'PARENT_SENT'
-    : summary.BLOCKED > 0 ? 'BLOCKED'
-    : summary.TEACHER_RETURNED > 0 ? 'TEACHER_RETURNED'
-    : summary.TEACHER_SIGNED > 0 ? 'TEACHER_SIGNED'
-    : summary.TEACHER_DISTRIBUTED > 0 ? 'TEACHER_DISTRIBUTED'
-    : summary.DIRECTOR_SIGNED > 0 ? 'DIRECTOR_SIGNED'
+    : readyCount > 0 ? 'READY'
     : 'DRAFT';
 
   return (
@@ -7392,24 +7358,28 @@ function WorkflowBar({
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
         <div className="flex items-center gap-2">
           <Shield className="w-5 h-5 text-blue-600" />
-          <h3 className="text-sm font-bold text-slate-900">{isEN ? 'Report Card Validation Workflow' : 'Workflow de validation des bulletins'}</h3>
+          <h3 className="text-sm font-bold text-slate-900">{isEN ? 'Report Card Validation' : 'Validation des bulletins'}</h3>
         </div>
         {loading && <Loader2 className="w-4 h-4 animate-spin text-slate-400" />}
       </div>
 
-      {/* Status indicator */}
+      {/* Status indicator — 3 états */}
       <div className="flex items-center gap-2 mb-4 flex-wrap text-xs">
-        <StatusBadge label={isEN ? 'Draft' : 'Brouillon'} active={currentStatus === 'DRAFT'} done={summary && summary.DIRECTOR_SIGNED > 0} />
+        <StatusBadge label={isEN ? 'Draft' : 'Brouillon'} active={currentStatus === 'DRAFT' || currentStatus === 'NONE'} done={readyCount > 0} />
         <Arrow />
-        <StatusBadge label={isEN ? 'Director Signed' : 'Signé Directeur'} active={currentStatus === 'DIRECTOR_SIGNED'} done={summary && summary.TEACHER_DISTRIBUTED > 0} />
+        <StatusBadge label={isEN ? 'Ready to be sent' : 'Prêt à être envoyé aux parents'} active={currentStatus === 'READY'} done={summary && summary.PARENT_SENT > 0} />
         <Arrow />
-        <StatusBadge label={isEN ? 'Distributed to Teachers' : 'Distribué Enseignants'} active={currentStatus === 'TEACHER_DISTRIBUTED'} done={summary && summary.TEACHER_SIGNED > 0} />
-        <Arrow />
-        <StatusBadge label={isEN ? 'Teacher Signed' : 'Signé Enseignant'} active={currentStatus === 'TEACHER_SIGNED'} done={summary && summary.TEACHER_RETURNED > 0} />
-        <Arrow />
-        <StatusBadge label={isEN ? 'Returned to Director' : 'Renvoyé Directeur'} active={currentStatus === 'TEACHER_RETURNED'} done={summary && summary.PARENT_SENT > 0} />
-        <Arrow />
-        <StatusBadge label={isEN ? 'Sent to Parents' : 'Envoyé Parents'} active={currentStatus === 'PARENT_SENT' || currentStatus === 'BLOCKED'} done={false} />
+        <StatusBadge label={isEN ? 'Sent to Parents' : 'Envoyé Parents'} active={currentStatus === 'PARENT_SENT'} done={false} />
+      </div>
+
+      {/* ⭐ I2 — note signatures automatiques */}
+      <div className="mb-4 p-2.5 bg-blue-50 border border-blue-100 rounded-lg text-[11px] text-blue-800 flex items-start gap-2">
+        <CheckCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+        <span>
+          {isEN
+            ? 'Teacher and Director signatures registered in their portals are applied automatically to every report card — no manual signing step.'
+            : 'Les signatures de l\'enseignant et du directeur enregistrées dans leurs portails sont appliquées automatiquement à chaque bulletin — aucune étape de signature manuelle.'}
+        </span>
       </div>
 
       {/* Summary counts */}
@@ -7424,11 +7394,11 @@ function WorkflowBar({
                 ? `${summary.total} / ${(summary as any).expectedTotal}`
                 : summary.total}
             </div>
-            <div className="text-slate-500">{isEN ? 'Report Cards (Signed / Expected)' : 'Bulletins (Signés / Attendus)'}</div>
+            <div className="text-slate-500">{isEN ? 'Report Cards (Validated / Expected)' : 'Bulletins (Validés / Attendus)'}</div>
           </div>
           <div className="bg-blue-50 rounded-lg p-2 text-center">
-            <div className="font-bold text-blue-700 text-lg">{summary.DIRECTOR_SIGNED + summary.TEACHER_DISTRIBUTED + summary.TEACHER_SIGNED + summary.TEACHER_RETURNED}</div>
-            <div className="text-slate-500">{isEN ? 'In Progress' : 'En cours'}</div>
+            <div className="font-bold text-blue-700 text-lg">{readyCount}</div>
+            <div className="text-slate-500">{isEN ? 'Ready to be sent' : 'Prêts à être envoyés'}</div>
           </div>
           <div className="bg-emerald-50 rounded-lg p-2 text-center">
             <div className="font-bold text-emerald-700 text-lg">{summary.PARENT_SENT}</div>
@@ -7441,25 +7411,18 @@ function WorkflowBar({
         </div>
       ) : null}
 
-      {/* Action buttons — role-based */}
+      {/* Action buttons — direction uniquement (enseignant : lecture seule) */}
       <div className="flex flex-wrap gap-2">
-        {/* Director/Promoter actions */}
         {isDirector && (
           <>
-            {currentStatus === 'NONE' || currentStatus === 'DRAFT' ? (
-              <Button onClick={() => setShowSignModal('director')} className="bg-blue-600 hover:bg-blue-700 text-white text-sm">
-                <PenTool className="w-4 h-4 mr-2" /> {isEN ? 'Sign (Director)' : 'Signer (Directeur)'}
-              </Button>
-            ) : null}
-
-            {currentStatus === 'DIRECTOR_SIGNED' && (
-              <Button onClick={handleActivate} disabled={actionLoading} className="bg-amber-600 hover:bg-amber-700 text-white text-sm">
-                {actionLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Send className="w-4 h-4 mr-2" />}
-                {isEN ? 'Activate — Distribute to Teachers' : 'Activer — Distribuer aux enseignants'}
+            {(currentStatus === 'NONE' || currentStatus === 'DRAFT') && (
+              <Button onClick={handleMarkReady} disabled={actionLoading} className="bg-blue-600 hover:bg-blue-700 text-white text-sm">
+                {actionLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle className="w-4 h-4 mr-2" />}
+                {isEN ? 'Ready to be sent to parents' : 'Prêt à être envoyé aux parents'}
               </Button>
             )}
 
-            {(currentStatus === 'TEACHER_RETURNED' || currentStatus === 'TEACHER_SIGNED') && (
+            {(currentStatus === 'READY' || (currentStatus === 'PARENT_SENT' && summary.BLOCKED > 0)) && (
               <Button onClick={handleSendToParents} disabled={actionLoading} className="bg-emerald-600 hover:bg-emerald-700 text-white text-sm">
                 {actionLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Mail className="w-4 h-4 mr-2" />}
                 {isEN ? 'Send to Parents' : 'Envoyer aux parents'}
@@ -7468,57 +7431,19 @@ function WorkflowBar({
 
             {currentStatus === 'PARENT_SENT' && (
               <div className="text-sm text-emerald-700 font-semibold flex items-center gap-2">
-                <CheckCircle className="w-4 h-4" /> {isEN ? 'Report Cards sent to parents' : 'Bulletins envoyés aux parents'}
+                <CheckCircle className="w-4 h-4" /> {isEN ? 'Report cards sent to parents — WhatsApp sending is enabled.' : 'Bulletins envoyés aux parents — l\'envoi WhatsApp est activé.'}
               </div>
             )}
           </>
         )}
 
-        {/* Teacher actions */}
         {isTeacher && (
-          <>
-            {currentStatus === 'TEACHER_DISTRIBUTED' && (
-              <Button onClick={() => setShowSignModal('teacher')} className="bg-blue-600 hover:bg-blue-700 text-white text-sm">
-                <PenTool className="w-4 h-4 mr-2" /> {isEN ? 'Sign (Teacher)' : 'Signer (Enseignant)'}
-              </Button>
-            )}
-
-            {currentStatus === 'TEACHER_SIGNED' && (
-              <Button onClick={handleReturn} disabled={actionLoading} className="bg-amber-600 hover:bg-amber-700 text-white text-sm">
-                {actionLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Undo className="w-4 h-4 mr-2" />}
-                {isEN ? 'Return to Director' : 'Renvoyer au directeur'}
-              </Button>
-            )}
-
-            {currentStatus === 'TEACHER_RETURNED' && (
-              <div className="text-sm text-slate-600 font-semibold flex items-center gap-2">
-                <CheckCircle className="w-4 h-4 text-emerald-600" /> {isEN ? 'Report Cards returned to Director' : 'Bulletins renvoyés au directeur'}
-              </div>
-            )}
-
-            {/* ⭐ Anti-screenshot notice for teachers */}
-            {(currentStatus === 'TEACHER_DISTRIBUTED' || currentStatus === 'TEACHER_SIGNED') && (
-              <div className="w-full mt-2 p-2 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 flex items-center gap-2">
-                <ShieldAlert className="w-4 h-4 shrink-0" />
-                <span><strong>Protection :</strong> Les captures d'écran et le téléchargement des bulletins sont désactivés. Toute tentative est journalisée.</span>
-              </div>
-            )}
-          </>
+          <div className="text-sm text-slate-600 font-semibold flex items-center gap-2">
+            <CheckCircle className="w-4 h-4 text-emerald-600" />
+            {isEN ? 'Read-only — signatures are applied automatically.' : 'Lecture seule — les signatures sont appliquées automatiquement.'}
+          </div>
         )}
       </div>
-
-      {/* Signature Modal */}
-      {showSignModal && (
-        <SignModal
-          role={showSignModal}
-          signature={signature}
-          setSignature={setSignature}
-          onConfirm={handleSign}
-          onClose={() => { setShowSignModal(null); setSignature(null); }}
-          loading={actionLoading}
-          fromSettings={showSignModal === 'director'}
-        />
-      )}
     </div>
   );
 }
@@ -7539,86 +7464,6 @@ function StatusBadge({ label, active, done }: { label: string; active: boolean; 
 
 function Arrow() {
   return <span className="text-slate-300 text-xs">→</span>;
-}
-
-function SignModal({
-  role, signature, setSignature, onConfirm, onClose, loading, fromSettings,
-}: {
-  role: 'director' | 'teacher';
-  signature: string | null;
-  setSignature: (v: string | null) => void;
-  onConfirm: () => void;
-  onClose: () => void;
-  loading: boolean;
-  /** true = préchargement possible depuis « Paramètres → Ma signature » */
-  fromSettings?: boolean;
-}) {
-  // ⭐ Effacer la signature préchargée pour redessiner à la main
-  const [manualDraw, setManualDraw] = useState(false);
-  const showCanvas = !signature || manualDraw;
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-      <div className="bg-white rounded-2xl shadow-2xl p-6 max-w-md w-full mx-4">
-        <h3 className="text-sm font-bold text-slate-900 mb-2">
-          Signature — {role === 'director' ? 'Le Directeur(trice)' : 'L\'Enseignant(e)'}
-        </h3>
-        <p className="text-xs text-slate-500 mb-4">
-          Cette signature sera appliquée à <strong>tous les bulletins</strong> de cette classe sans exception.
-        </p>
-
-        {/* ⭐ Signature préchargée (Paramètres → Ma signature de directeur) */}
-        {!showCanvas && signature && (
-          <div className="mb-4">
-            <div className="text-[10px] font-bold text-emerald-700 uppercase mb-1 flex items-center gap-1">
-              <CheckCircle className="w-3 h-3" />
-              Votre signature enregistrée
-            </div>
-            <div className="border-2 border-emerald-300 bg-white rounded-lg p-2 flex items-center justify-center">
-              <img src={signature} alt="Signature enregistrée" className="max-h-24 object-contain" />
-            </div>
-            {fromSettings && (
-              <button
-                type="button"
-                onClick={() => { setSignature(null); setManualDraw(false); }}
-                className="mt-2 text-xs text-indigo-600 hover:underline font-semibold"
-              >
-                Effacer et redessiner une nouvelle signature
-              </button>
-            )}
-          </div>
-        )}
-
-        {showCanvas && (
-          <div className="border border-slate-300 rounded-lg p-2 bg-slate-50/50 mb-4">
-            <SignatureCanvas
-              width={340}
-              height={120}
-              onSignatureChange={(v) => { setSignature(v); if (v) setManualDraw(false); }}
-              placeholder="Signez ici"
-            />
-          </div>
-        )}
-        {fromSettings && !signature && (
-          <p className="text-[11px] text-slate-400 mb-3">
-            Astuce : enregistrez votre signature une seule fois dans
-            {' '}<strong>Paramètres → Ma signature</strong> — elle sera préchargée ici automatiquement.
-          </p>
-        )}
-
-        <div className="flex items-center justify-end gap-2">
-          <Button variant="outline" onClick={onClose} className="text-sm">Annuler</Button>
-          <Button
-            onClick={onConfirm}
-            disabled={!signature || loading}
-            className="bg-blue-600 hover:bg-blue-700 text-white text-sm"
-          >
-            {loading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle className="w-4 h-4 mr-2" />}
-            Valider la signature
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
 }
 
 // ─── Anti-screenshot protection hook for teachers ───────────────────────────
@@ -7702,8 +7547,6 @@ function SendingCriteriaTab({ tenantId, isEN }: { tenantId?: string; isEN?: bool
         minPaymentPercentage: criteria.minPaymentPercentage,
         allowDownloadByParents: criteria.allowDownloadByParents,
         requireDirectorSignature: criteria.requireDirectorSignature,
-        requireTeacherSignature: criteria.requireTeacherSignature,
-        autoSendAfterTeacherSign: criteria.autoSendAfterTeacherSign,
         notifyParentOnSend: criteria.notifyParentOnSend,
         reminderDaysBeforeBlock: criteria.reminderDaysBeforeBlock,
         customMessage: criteria.customMessage,
@@ -7797,16 +7640,12 @@ function SendingCriteriaTab({ tenantId, isEN }: { tenantId?: string; isEN?: bool
           </h4>
           <div className="space-y-3">
             <ToggleRow
-              label={en ? 'Require Director\'s signature' : 'Exiger la signature du Directeur'}
-              description={en ? 'Report cards can only be sent to parents after the Director has signed.' : 'Les bulletins ne peuvent être envoyés aux parents qu\'après signature du directeur.'}
+              label={en ? 'Require Director\'s validation' : 'Exiger la validation du Directeur'}
+              description={en
+                ? 'Report cards must be marked "Ready to be sent to parents" (single button) before sending — signatures are applied automatically.'
+                : 'Les bulletins doivent être marqués « Prêt à être envoyé aux parents » (bouton unique) avant tout envoi — les signatures sont appliquées automatiquement.'}
               checked={criteria.requireDirectorSignature}
               onChange={(v) => setCriteria({ ...criteria, requireDirectorSignature: v })}
-            />
-            <ToggleRow
-              label={en ? 'Require Teacher\'s signature' : 'Exiger la signature de l\'Enseignant'}
-              description={en ? 'Report cards can only be sent to parents after the class teacher has signed.' : 'Les bulletins ne peuvent être envoyés aux parents qu\'après signature de l\'enseignant titulaire.'}
-              checked={criteria.requireTeacherSignature}
-              onChange={(v) => setCriteria({ ...criteria, requireTeacherSignature: v })}
             />
           </div>
         </div>
@@ -7817,12 +7656,6 @@ function SendingCriteriaTab({ tenantId, isEN }: { tenantId?: string; isEN?: bool
             {en ? 'Sending and Notification' : 'Envoi et notification'}
           </h4>
           <div className="space-y-3">
-            <ToggleRow
-              label={en ? 'Automatic sending after teacher signs' : 'Envoi automatique après signature de l\'enseignant'}
-              description={en ? 'Report cards are automatically sent to parents as soon as the teacher signs (without waiting for the manual click).' : 'Les bulletins sont automatiquement envoyés aux parents dès que l\'enseignant signe (sans attendre le clic manuel).'}
-              checked={criteria.autoSendAfterTeacherSign}
-              onChange={(v) => setCriteria({ ...criteria, autoSendAfterTeacherSign: v })}
-            />
             <ToggleRow
               label={en ? 'Allow download by parents' : 'Autoriser le téléchargement par les parents'}
               description={en ? 'Parents can download the PDF of the report card from their interface.' : 'Les parents peuvent télécharger le PDF du bulletin depuis leur interface.'}
@@ -7902,16 +7735,13 @@ function ToggleRow({
   );
 }
 
-// ─── Received Bulletins Tab (for teachers) ──────────────────────────────────
+// ─── Received Bulletins Tab (for teachers — I2 : LECTURE SEULE) ─────────────
 
 function ReceivedBulletinsTab({ tenantId, academicYearId, user }: { tenantId?: string; academicYearId?: string; user?: any }) {
   const [bulletins, setBulletins] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [periods, setPeriods] = useState<any[]>([]);
   const [selectedPeriodId, setSelectedPeriodId] = useState('');
-  const [showSignModal, setShowSignModal] = useState(false);
-  const [signature, setSignature] = useState<string | null>(null);
-  const [actionLoading, setActionLoading] = useState(false);
 
   // Load periods
   useEffect(() => {
@@ -7939,78 +7769,23 @@ function ReceivedBulletinsTab({ tenantId, academicYearId, user }: { tenantId?: s
 
   useEffect(() => { loadBulletins(); }, [loadBulletins]);
 
-  const handleSignAll = async () => {
-    if (!signature || bulletins.length === 0) return;
-    setActionLoading(true);
-    try {
-      // ⭐ fix 2026-12-12 (audit global promoteur) — l'ancien code signait
-      //    TOUS les bulletins avec le classId du PREMIER bulletin : si un
-      //    enseignant reçoit des bulletins de plusieurs classes, seuls ceux
-      //    de la classe n°1 étaient réellement signés côté serveur (les
-      //    autres restaient en l'état, sans erreur visible). On itère
-      //    désormais sur CHAQUE classe distincte reçue.
-      const classIds = Array.from(
-        new Set(
-          bulletins
-            .map((b: any) => b.classId || b.class?.id)
-            .filter(Boolean) as string[],
-        ),
-      );
-      if (classIds.length === 0) {
-        toastError('Erreur', { description: 'Impossible de déterminer la classe' });
-        return;
-      }
-      let signedCount = 0;
-      for (const classId of classIds) {
-        await apiClient.post(`/institutional-exams/bulletins/class/${classId}/teacher-sign`, {
-          periodId: selectedPeriodId,
-          signature,
-        });
-        signedCount += bulletins.filter(
-          (b: any) => (b.classId || b.class?.id) === classId,
-        ).length;
-      }
-      toastSuccess('Bulletins signés', { description: `${signedCount} bulletin(s) signé(s) par l'enseignant (${classIds.length} classe(s)).` });
-      setShowSignModal(false);
-      setSignature(null);
-      loadBulletins();
-    } catch (err: any) {
-      toastError('Erreur', { description: err.response?.data?.message || err.message });
-    } finally { setActionLoading(false); }
-  };
+  // ⭐ 2026-12-18 (I2 — fin du workflow multi-étapes) : LECTURE SEULE — plus
+  //    de signature ni de renvoi : la signature numérique enregistrée de
+  //    l'enseignant (Paramètres → Ma signature) est appliquée AUTOMATIQUEMENT
+  //    à chaque bulletin (autoApplyTeacherSignature côté serveur).
 
-  const handleReturn = async () => {
-    if (bulletins.length === 0) return;
-    setActionLoading(true);
-    try {
-      // ⭐ fix 2026-12-12 — idem handleSignAll : renvoi PAR CLASSE (le
-      //    premier bulletin ne représente pas nécessairement toutes les
-      //    classes reçues).
-      const classIds = Array.from(
-        new Set(
-          bulletins
-            .map((b: any) => b.classId || b.class?.id)
-            .filter(Boolean) as string[],
-        ),
-      );
-      if (classIds.length === 0) {
-        toastError('Erreur', { description: 'Impossible de déterminer la classe' });
-        return;
-      }
-      for (const classId of classIds) {
-        await apiClient.post(`/institutional-exams/bulletins/class/${classId}/teacher-return`, {
-          periodId: selectedPeriodId,
-        });
-      }
-      toastSuccess('Bulletins renvoyés', { description: 'Les bulletins sont de retour chez le directeur.' });
-      loadBulletins();
-    } catch (err: any) {
-      toastError('Erreur', { description: err.response?.data?.message || err.message });
-    } finally { setActionLoading(false); }
+  const statusLabel = (b: any) => {
+    switch (b.status) {
+      case 'PARENT_SENT': return { label: 'Envoyé aux parents', cls: 'bg-emerald-100 text-emerald-700' };
+      case 'BLOCKED': return { label: 'Bloqué (scolarité)', cls: 'bg-red-100 text-red-700' };
+      case 'TEACHER_SIGNED':
+      case 'TEACHER_RETURNED':
+      case 'DIRECTOR_SIGNED':
+      case 'TEACHER_DISTRIBUTED':
+        return { label: 'Prêt à être envoyé aux parents', cls: 'bg-blue-100 text-blue-700' };
+      default: return { label: 'Brouillon', cls: 'bg-gray-100 text-gray-600' };
+    }
   };
-
-  const allSigned = bulletins.length > 0 && bulletins.every(b => b.status === 'TEACHER_SIGNED');
-  const hasDistributed = bulletins.some(b => b.status === 'TEACHER_DISTRIBUTED');
 
   return (
     <div className="space-y-4">
@@ -8018,7 +7793,7 @@ function ReceivedBulletinsTab({ tenantId, academicYearId, user }: { tenantId?: s
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
             <Mail className="w-5 h-5 text-blue-600" />
-            <h3 className="text-lg font-bold text-slate-900">Bulletins reçus du Directeur</h3>
+            <h3 className="text-lg font-bold text-slate-900">Bulletins de mes classes</h3>
           </div>
           <select
             value={selectedPeriodId}
@@ -8030,6 +7805,14 @@ function ReceivedBulletinsTab({ tenantId, academicYearId, user }: { tenantId?: s
           </select>
         </div>
 
+        <div className="mb-4 p-2.5 bg-blue-50 border border-blue-100 rounded-lg text-[11px] text-blue-800 flex items-start gap-2">
+          <CheckCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+          <span>
+            Lecture seule — votre signature enregistrée (Paramètres → Ma signature) est appliquée
+            automatiquement à chaque bulletin dès la validation de la direction. Aucune action n'est requise.
+          </span>
+        </div>
+
         {loading ? (
           <div className="flex items-center justify-center py-12">
             <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
@@ -8037,36 +7820,22 @@ function ReceivedBulletinsTab({ tenantId, academicYearId, user }: { tenantId?: s
         ) : bulletins.length === 0 ? (
           <div className="text-center py-8">
             <Mail className="w-12 h-12 mx-auto mb-3 text-gray-300" />
-            <p className="text-gray-600 font-medium">Aucun bulletin reçu</p>
-            <p className="text-sm text-gray-400 mt-1">Les bulletins distribués par le directeur apparaîtront ici.</p>
+            <p className="text-gray-600 font-medium">Aucun bulletin</p>
+            <p className="text-sm text-gray-400 mt-1">
+              Les bulletins validés par la direction pour vos classes apparaîtront ici.
+            </p>
           </div>
         ) : (
           <>
-            {/* Summary + Actions */}
+            {/* Summary */}
             <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
               <div className="flex gap-2 text-xs">
                 <span className="bg-blue-50 text-blue-700 px-3 py-1 rounded-full">
                   {bulletins.length} bulletin(s)
                 </span>
-                <span className="bg-amber-50 text-amber-700 px-3 py-1 rounded-full">
-                  {bulletins.filter(b => b.status === 'TEACHER_DISTRIBUTED').length} à signer
-                </span>
                 <span className="bg-emerald-50 text-emerald-700 px-3 py-1 rounded-full">
-                  {bulletins.filter(b => b.status === 'TEACHER_SIGNED').length} signé(s)
+                  {bulletins.filter(b => b.status === 'PARENT_SENT').length} envoyé(s) aux parents
                 </span>
-              </div>
-              <div className="flex gap-2">
-                {hasDistributed && !allSigned && (
-                  <Button onClick={() => setShowSignModal(true)} className="bg-blue-600 hover:bg-blue-700 text-white text-sm">
-                    <PenTool className="w-4 h-4 mr-2" /> Signer tous les bulletins
-                  </Button>
-                )}
-                {allSigned && (
-                  <Button onClick={handleReturn} disabled={actionLoading} className="bg-amber-600 hover:bg-amber-700 text-white text-sm">
-                    {actionLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Undo className="w-4 h-4 mr-2" />}
-                    Renvoyer au directeur
-                  </Button>
-                )}
               </div>
             </div>
 
@@ -8078,69 +7847,35 @@ function ReceivedBulletinsTab({ tenantId, academicYearId, user }: { tenantId?: s
                     <th className="text-left py-2 px-3 font-semibold text-gray-700">Élève</th>
                     <th className="text-left py-2 px-3 font-semibold text-gray-700">Matricule</th>
                     <th className="text-left py-2 px-3 font-semibold text-gray-700">Statut</th>
-                    <th className="text-left py-2 px-3 font-semibold text-gray-700">Distribué le</th>
-                    <th className="text-left py-2 px-3 font-semibold text-gray-700">Signé le</th>
+                    <th className="text-left py-2 px-3 font-semibold text-gray-700">Validé le</th>
+                    <th className="text-left py-2 px-3 font-semibold text-gray-700">Envoyé le</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {bulletins.map((b) => (
-                    <tr key={b.id} className="border-b border-gray-100 hover:bg-gray-50">
-                      <td className="py-2 px-3 font-medium text-gray-800">{b.studentName}</td>
-                      <td className="py-2 px-3 text-gray-500">{b.matricule || '—'}</td>
-                      <td className="py-2 px-3">
-                        {b.status === 'TEACHER_DISTRIBUTED' ? (
-                          <span className="px-2 py-0.5 bg-amber-100 text-amber-700 rounded text-xs font-medium">À signer</span>
-                        ) : b.status === 'TEACHER_SIGNED' ? (
-                          <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded text-xs font-medium">Signé</span>
-                        ) : (
-                          <span className="px-2 py-0.5 bg-gray-100 text-gray-600 rounded text-xs">{b.status}</span>
-                        )}
-                      </td>
-                      <td className="py-2 px-3 text-gray-500 text-xs">
-                        {b.distributedAt ? new Date(b.distributedAt).toLocaleString('fr-FR') : '—'}
-                      </td>
-                      <td className="py-2 px-3 text-gray-500 text-xs">
-                        {b.teacherSignedAt ? new Date(b.teacherSignedAt).toLocaleString('fr-FR') : '—'}
-                      </td>
-                    </tr>
-                  ))}
+                  {bulletins.map((b) => {
+                    const st = statusLabel(b);
+                    return (
+                      <tr key={b.id} className="border-b border-gray-100 hover:bg-gray-50">
+                        <td className="py-2 px-3 font-medium text-gray-800">{b.studentName}</td>
+                        <td className="py-2 px-3 text-gray-500">{b.matricule || '—'}</td>
+                        <td className="py-2 px-3">
+                          <span className={`px-2 py-0.5 rounded text-xs font-medium ${st.cls}`}>{st.label}</span>
+                        </td>
+                        <td className="py-2 px-3 text-gray-500 text-xs">
+                          {b.directorSignedAt ? new Date(b.directorSignedAt).toLocaleString('fr-FR') : '—'}
+                        </td>
+                        <td className="py-2 px-3 text-gray-500 text-xs">
+                          {b.sentToParentAt ? new Date(b.sentToParentAt).toLocaleString('fr-FR') : '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           </>
         )}
       </div>
-
-      {/* Sign Modal */}
-      {showSignModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl shadow-2xl p-6 max-w-md w-full mx-4">
-            <h3 className="text-sm font-bold text-slate-900 mb-2">Signature — Enseignant(e)</h3>
-            <p className="text-xs text-slate-500 mb-4">
-              Cette signature sera appliquée à <strong>tous les bulletins reçus</strong> sans exception.
-            </p>
-            <div className="border border-slate-300 rounded-lg p-2 bg-slate-50/50 mb-4">
-              <SignatureCanvas
-                width={340}
-                height={120}
-                onSignatureChange={setSignature}
-                placeholder="Signez ici"
-              />
-            </div>
-            <div className="flex items-center justify-end gap-2">
-              <Button variant="outline" onClick={() => { setShowSignModal(false); setSignature(null); }} className="text-sm">Annuler</Button>
-              <Button
-                onClick={handleSignAll}
-                disabled={!signature || actionLoading}
-                className="bg-blue-600 hover:bg-blue-700 text-white text-sm"
-              >
-                {actionLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle className="w-4 h-4 mr-2" />}
-                Valider la signature
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -24,7 +24,10 @@ import { TenantId } from '../common/decorators/tenant-id.decorator';
 import { PrismaService } from '../database/prisma.service';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RiskScoreCalculatorService } from './risk-score-calculator.service';
-import { scopeLevelIds, isDirectionAccess } from './risk-score-access.util';
+import {
+  scopeLevelIds, isDirectionAccess,
+  computeEffectiveLevelIds, enrollmentLevelExistsSql,
+} from './risk-score-access.util';
 
 
 /** ⭐ Périmètre niveau FAIL-CLOSED (voir risk-score-access.util). */
@@ -60,6 +63,7 @@ export class DropoutIndicatorController {
     @Query('quarterId') quarterIdParam?: string,
     @Query('classId') classId?: string,
     @Query('minScoreDelta') minScoreDelta?: string,
+    @Query('schoolLevelId') schoolLevelId?: string,
   ) {
     assertDirectionAccess(user);
     if (!academicYearId) {
@@ -75,14 +79,12 @@ export class DropoutIndicatorController {
     const params: any[] = [tenantId, academicYearId, quarterId];
     let extraWhere = '';
 
-    // ⭐ Isolation niveau scolaire FAIL-CLOSED (promoteur/transverse = tout).
-    const levelIds = scopeLevelIdsOf(user?.scope);
+    // ⭐ 2026-12-18 (I1) — périmètre EFFECTIF = scope du compte ∩ filtre niveau
+    //    demandé (sélecteur Maternelle/Primaire/Secondaire).
+    const levelIds = await computeEffectiveLevelIds(this.prisma, tenantId, user?.scope, schoolLevelId);
     if (levelIds) {
       params.push(levelIds);
-      extraWhere += ` AND EXISTS (SELECT 1 FROM student_enrollments se2
-         JOIN classes c2 ON c2."id" = se2."classId"
-         WHERE se2."studentId" = srs."studentId" AND se2."academicYearId" = srs."academicYearId"
-         AND c2."schoolLevelId" = ANY($${params.length}::text[]))`;
+      extraWhere += enrollmentLevelExistsSql('se2', 'srs', params.length);
     }
 
     if (classId) {
@@ -102,12 +104,19 @@ export class DropoutIndicatorController {
               st."firstName" || ' ' || st."lastName" as "studentName",
               st."matricule" as "studentMatricule",
               c.name as "className",
-              c.id as "classId"
+              c.id as "classId",
+              sl.code as "schoolLevelCode",
+              sl.label as "schoolLevelLabel"
        FROM student_risk_scores srs
        JOIN students st ON st.id = srs."studentId"
-       LEFT JOIN student_enrollments se ON se."studentId" = srs."studentId"
-         AND se."academicYearId" = srs."academicYearId"
+       LEFT JOIN (
+         SELECT DISTINCT ON (sed."studentId") sed."studentId", sed."classId", sed."schoolLevelId"
+         FROM student_enrollments sed
+         WHERE sed."tenantId" = $1 AND sed."academicYearId" = $2
+         ORDER BY sed."studentId", sed."createdAt" DESC
+       ) se ON se."studentId" = srs."studentId"
        LEFT JOIN classes c ON c.id = se."classId"
+       LEFT JOIN school_levels sl ON sl.id = se."schoolLevelId"
        WHERE srs."tenantId" = $1 AND srs."academicYearId" = $2 AND srs."quarterId" = $3
          AND srs."dropoutRiskFlag" = true
        ${extraWhere}
@@ -137,6 +146,7 @@ export class DropoutIndicatorController {
     @CurrentUser() user: any,
     @Query('academicYearId') academicYearId: string,
     @Query('quarterId') quarterIdParam?: string,
+    @Query('schoolLevelId') schoolLevelId?: string,
   ) {
     assertDirectionAccess(user);
     if (!academicYearId) {
@@ -148,15 +158,14 @@ export class DropoutIndicatorController {
       throw new BadRequestException('Aucune période académique définie pour cette année scolaire');
     }
 
-    // ⭐ Isolation niveau scolaire FAIL-CLOSED (promoteur/transverse = tout).
-    const levelIds = scopeLevelIdsOf(user?.scope);
-    const levelFilter = levelIds
-      ? ` AND EXISTS (SELECT 1 FROM student_enrollments se2
-         JOIN classes c2 ON c2."id" = se2."classId"
-         WHERE se2."studentId" = student_risk_scores."studentId"
-         AND se2."academicYearId" = student_risk_scores."academicYearId"
-         AND c2."schoolLevelId" = ANY($4::text[]))`
-      : '';
+    // ⭐ 2026-12-18 (I1) — périmètre EFFECTIF = scope ∩ filtre niveau demandé.
+    const levelIds = await computeEffectiveLevelIds(this.prisma, tenantId, user?.scope, schoolLevelId);
+    const params: any[] = [tenantId, academicYearId, quarterId];
+    let levelFilter = '';
+    if (levelIds) {
+      params.push(levelIds);
+      levelFilter = enrollmentLevelExistsSql('se2', 'student_risk_scores', params.length);
+    }
 
     const rows = await this.prisma.$queryRawUnsafe<any[]>(
       `SELECT 
@@ -168,7 +177,34 @@ export class DropoutIndicatorController {
          COALESCE(MIN("scoreDelta") FILTER (WHERE "dropoutRiskFlag" = true), 0) as worst_score_delta
        FROM student_risk_scores
        WHERE "tenantId" = $1 AND "academicYearId" = $2 AND "quarterId" = $3 ${levelFilter}`,
-      [tenantId, academicYearId, quarterId, ...(levelIds ? [levelIds] : [])],
+      params,
+    );
+
+    // ⭐ bySchoolLevel — décrochage par niveau du périmètre (indépendant du
+    //    filtre client) : cartes par niveau de l'onglet Décrochage.
+    const scopeIds = scopeLevelIdsOf(user?.scope);
+    const byLevelParams: any[] = [tenantId, academicYearId, quarterId];
+    let scopeLevelFilter = '';
+    if (scopeIds) {
+      byLevelParams.push(scopeIds);
+      scopeLevelFilter = enrollmentLevelExistsSql('seb', 'srs', byLevelParams.length);
+    }
+    const byLevelRows = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT sl.code as "levelCode", sl.label as "levelLabel",
+              COUNT(*) as total,
+              COUNT(*) FILTER (WHERE srs."dropoutRiskFlag" = true) as dropout
+       FROM student_risk_scores srs
+       JOIN (
+         SELECT DISTINCT ON (sed."studentId") sed."studentId", sed."schoolLevelId"
+         FROM student_enrollments sed
+         WHERE sed."tenantId" = $1 AND sed."academicYearId" = $2
+         ORDER BY sed."studentId", sed."createdAt" DESC
+       ) se ON se."studentId" = srs."studentId"
+       JOIN school_levels sl ON sl.id = se."schoolLevelId"
+       WHERE srs."tenantId" = $1 AND srs."academicYearId" = $2 AND srs."quarterId" = $3 ${scopeLevelFilter}
+       GROUP BY sl.code, sl.label, sl."order"
+       ORDER BY sl."order" ASC`,
+      byLevelParams,
     );
 
     const r = rows[0] || {};
@@ -183,6 +219,12 @@ export class DropoutIndicatorController {
         HIGH: Number(r.dropout_high) || 0,
         CRITICAL: Number(r.dropout_critical) || 0,
       },
+      bySchoolLevel: byLevelRows.map(b => ({
+        levelCode: b.levelCode,
+        levelLabel: b.levelLabel,
+        totalStudents: Number(b.total) || 0,
+        dropoutCount: Number(b.dropout) || 0,
+      })),
       avgScoreDelta: Number(r.avg_score_delta) || 0,
       worstScoreDelta: Number(r.worst_score_delta) || 0,
     };
@@ -197,21 +239,21 @@ export class DropoutIndicatorController {
     @TenantId() tenantId: string,
     @CurrentUser() user: any,
     @Query('academicYearId') academicYearId: string,
+    @Query('schoolLevelId') schoolLevelId?: string,
   ) {
     assertDirectionAccess(user);
     if (!academicYearId) {
       throw new BadRequestException('academicYearId est requis');
     }
 
-    // ⭐ Isolation niveau scolaire FAIL-CLOSED (promoteur/transverse = tout).
-    const levelIds = scopeLevelIdsOf(user?.scope);
-    const levelFilter = levelIds
-      ? ` AND EXISTS (SELECT 1 FROM student_enrollments se2
-         JOIN classes c2 ON c2."id" = se2."classId"
-         WHERE se2."studentId" = srs."studentId"
-         AND se2."academicYearId" = srs."academicYearId"
-         AND c2."schoolLevelId" = ANY($3::text[]))`
-      : '';
+    // ⭐ 2026-12-18 (I1) — périmètre EFFECTIF = scope ∩ filtre niveau demandé.
+    const levelIds = await computeEffectiveLevelIds(this.prisma, tenantId, user?.scope, schoolLevelId);
+    const trendParams: any[] = [tenantId, academicYearId];
+    let levelFilter = '';
+    if (levelIds) {
+      trendParams.push(levelIds);
+      levelFilter = enrollmentLevelExistsSql('se2', 'srs', trendParams.length);
+    }
 
     // ⭐ 2026-12-18 — tendances UNIFIÉES sur les DEUX tables de périodes :
     //    academic_periods (source de vérité, dates correctes) UNION quarters
@@ -254,7 +296,7 @@ export class DropoutIndicatorController {
          AND srs."academicYearId" = $2 ${levelFilter}
        GROUP BY p."periodId", p."periodName", p."periodNumber", p."startDate"
        ORDER BY p."startDate" ASC NULLS LAST`,
-      [tenantId, academicYearId, ...(levelIds ? [levelIds] : [])],
+      trendParams,
     );
 
     return rows.map(r => ({

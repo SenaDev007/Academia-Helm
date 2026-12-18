@@ -5,15 +5,22 @@
  *
  * Registre des 20 templates WhatsApp pour Academia Helm — format Meta.
  *
- * ─── Version 3.0 ────────────────────────────────────────────────────────
- * - Variables nommées {{snake_case}} (au lieu de {{1}}, {{2}}, ...)
- *   Meta exige des variables nommées (lettres minuscules + tirets bas + chiffres)
+ * ─── Version 3.1 (2026-12-18 — I3, retour promoteur) ─────────────────────
+ * - ⭐ Variables NOMMÉES {{snake_case}} PARTOUT (corps ET boutons URL) :
+ *   Meta REFUSE les formats positionnels {{1}}, {{2}}… (« Ce modèle contient
+ *   des paramètres de variables qui ne sont pas au bon format »). Les 11
+ *   corps encore positionnels ont été réécrits avec leurs noms sémantiques
+ *   (bodyVariables) et les boutons URL utilisent {{subdomain}},
+ *   {{whatsapp_number}} et {{phone_number}}.
+ * - À l'envoi, Meta attend les paramètres en tableau ORDONNÉ (ordre
+ *   d'apparition) — inchangé côté service (buildBodyParamsByName,
+ *   sendViaGupshup, sendViaWhatsAppBusiness).
  * - Header TEXT court (≤ 60 caractères)
  * - Footer TEXT court "Academia Helm"
  * - 3 boutons URL par template (Meta permet jusqu'à 10 boutons par template):
- *     1. "Consulter le site" → https://{{1}}.academiahelm.com  (var = subdomain)
- *     2. "Discuter sur WhatsApp" → https://wa.me/{{1}}           (var = whatsapp_number)
- *     3. "Appeler l'école" → https://wa.me/{{1}}                  (var = phone_number)
+ *     1. "Consulter le site" → https://{{subdomain}}.academiahelm.com
+ *     2. "Discuter sur WhatsApp" → https://wa.me/{{whatsapp_number}}
+ *     3. "Appeler l'école" → https://wa.me/{{phone_number}}
  * - Variables jamais en début/fin de body ni de ligne (règle Meta)
  *
  * ─── Convention de variables ────────────────────────────────────────────
@@ -88,7 +95,7 @@ export interface MetaTemplateButton {
   type: 'URL';
   /** Texte affiché sur le bouton. */
   text: string;
-  /** Template d'URL avec variable {{1}} (Meta utilise index 1-based pour les boutons). */
+  /** Template d'URL avec variable NOMMÉE {{snake_case}} (règle Meta I3 — ex. {{whatsapp_number}}). */
   urlTemplate: string;
   /** Nom logique de la variable (pour mapping). */
   varName: 'subdomain' | 'whatsapp_number' | 'phone_number';
@@ -116,25 +123,29 @@ const FOOTER = 'Academia Helm';
 
 /**
  * 3 boutons URL standard pour tous les templates.
- * Meta utilise {{1}} (1-based) pour les variables de boutons.
+ * ⭐ 2026-12-18 (I3 — retour promoteur) : variables de boutons NOMMÉES
+ *    {{snake_case}} (Meta refuse {{1}} : « paramètres de variables qui ne
+ *    sont pas au bon format »). À l'envoi, les paramètres restent un
+ *    tableau ordonné (buildButtonParams : subdomain, whatsapp_number,
+ *    phone_number — ordre des boutons).
  */
 const BUTTONS_URL: MetaTemplateButton[] = [
   {
     type: 'URL',
     text: 'Consulter le site',
-    urlTemplate: 'https://{{1}}.academiahelm.com',
+    urlTemplate: 'https://{{subdomain}}.academiahelm.com',
     varName: 'subdomain',
   },
   {
     type: 'URL',
     text: 'Discuter sur WhatsApp',
-    urlTemplate: 'https://wa.me/{{1}}',
+    urlTemplate: 'https://wa.me/{{whatsapp_number}}',
     varName: 'whatsapp_number',
   },
   {
     type: 'URL',
     text: "Appeler l'ecole",
-    urlTemplate: 'https://wa.me/{{1}}',
+    urlTemplate: 'https://wa.me/{{phone_number}}',
     varName: 'phone_number',
   },
 ];
@@ -745,14 +756,14 @@ La Direction pedagogique`,
     useCase: 'Payment receipt notification',
     module: 'finance',
     header: 'Recu de paiement',
-    body: `Bonjour Monsieur/Madame {{1}},
+    body: `Bonjour Monsieur/Madame {{parent_name}},
 
-Nous confirmons la reception du paiement pour {{2}} aupres de {{3}}.
+Nous confirmons la reception du paiement pour {{student_name}} aupres de {{school_name}}.
 
-Recu n° : {{4}}
-Montant : {{5}} FCFA
-Date : {{6}}
-{{7}}
+Recu n° : {{receipt_number}}
+Montant : {{amount}} FCFA
+Date : {{payment_date}}
+{{balance_line}}
 Le recu PDF detaille est disponible aupres de l'etablissement.
 
 Cordialement,
@@ -807,15 +818,15 @@ La Direction de {{school_name}}`,
     useCase: 'Discipline sanction parent notification',
     module: 'discipline',
     header: 'Notification de sanction',
-    body: `Bonjour {{1}},
+    body: `Bonjour {{parent_name}},
 
-Nous vous informons qu'une sanction a ete notifiee a {{2}} au sein de {{3}}.
+Nous vous informons qu'une sanction a ete notifiee a {{student_name}} au sein de {{school_name}}.
 
-Faute : {{4}}
-Heures de retenue : {{5}}
-Points deduits : {{6}}
-Conduite restante : {{7}}/20
-Date : {{8}}
+Faute : {{fault_name}}
+Heures de retenue : {{hours_attributed}}
+Points deduits : {{points_deducted}}
+Conduite restante : {{conduct_remaining}}/20
+Date : {{sanction_date}}
 
 Pour toute information complementaire, veuillez contacter l'etablissement.
 
@@ -838,14 +849,14 @@ La Direction`,
     useCase: 'Discipline sanction cancellation parent notification',
     module: 'discipline',
     header: 'Sanction annulee',
-    body: `Bonjour {{1}},
+    body: `Bonjour {{parent_name}},
 
-Nous vous informons que la sanction notifiee a {{2}} au sein de {{3}} a ete annulee.
+Nous vous informons que la sanction notifiee a {{student_name}} au sein de {{school_name}} a ete annulee.
 
-Faute initiale : {{4}}
-Points restitues : {{5}}
-Nouvelle conduite : {{6}}/20
-Motif d'annulation : {{7}}
+Faute initiale : {{fault_name}}
+Points restitues : {{points_refunded}}
+Nouvelle conduite : {{new_conduct}}/20
+Motif d'annulation : {{cancellation_reason}}
 
 Cordialement,
 La Direction`,
@@ -867,11 +878,11 @@ La Direction`,
     useCase: 'Absence parent notification',
     module: 'students',
     header: 'Absence enregistree',
-    body: `Bonjour {{1}},
+    body: `Bonjour {{parent_name}},
 
-Nous vous informons que {{2}} a ete marque(e) absent(e) le {{3}} a {{4}}.
+Nous vous informons que {{student_name}} a ete marque(e) absent(e) le {{absence_date}} a {{school_name}}.
 
-Justification : {{5}}
+Justification : {{justification}}
 
 Si l'absence etait prevue ou si vous disposez d'un justificatif, merci de contacter l'administration dans les plus brefs delais.
 
@@ -897,9 +908,9 @@ La Direction`,
     useCase: 'Bulletin published parent notification',
     module: 'pedagogy',
     header: 'Bulletin disponible',
-    body: `Bonjour {{1}},
+    body: `Bonjour {{parent_name}},
 
-Le bulletin de {{2}} pour {{3}} est desormais disponible a {{4}}.
+Le bulletin de {{student_name}} pour {{period_name}} est desormais disponible a {{school_name}}.
 
 Vous pouvez le consulter et le telecharger depuis votre espace parent Academia Helm, rubrique Bulletin.
 
@@ -925,13 +936,13 @@ La Direction`,
     useCase: 'Exam scheduled parent notification',
     module: 'pedagogy',
     header: 'Examen programme',
-    body: `Bonjour {{1}},
+    body: `Bonjour {{parent_name}},
 
-Un examen est programme a {{2}} pour votre enfant.
+Un examen est programme a {{school_name}} pour votre enfant.
 
-Examen : {{3}}
-Type : {{4}}
-Date : {{5}}
+Examen : {{exam_name}}
+Type : {{exam_type}}
+Date : {{exam_date}}
 
 Merci de vous assurer que votre enfant est bien prepare(e) et present(e) le jour venu.
 
@@ -958,15 +969,15 @@ La Direction`,
     useCase: 'Fee balance first reminder',
     module: 'finance',
     header: 'Rappel de paiement',
-    body: `Bonjour {{1}},
+    body: `Bonjour {{parent_name}},
 
-Nous vous rappelons qu'un solde reste a regler pour les frais scolaires de votre enfant a {{6}}.
+Nous vous rappelons qu'un solde reste a regler pour les frais scolaires de votre enfant a {{school_name}}.
 
-Eleve : {{2}}
-Classe : {{3}}
-Frais concernes : {{4}}
-Solde restant : {{5}} FCFA
-Annee scolaire : {{7}}
+Eleve : {{student_name}}
+Classe : {{class_name}}
+Frais concernes : {{fee_label}}
+Solde restant : {{balance_due}} FCFA
+Annee scolaire : {{academic_year_name}}
 
 Merci de bien vouloir proceder au reglement dans les meilleurs delais. Pour toute question, contactez l'administration de l'etablissement.
 
@@ -992,15 +1003,15 @@ La Direction`,
     useCase: 'Fee balance urgent reminder',
     module: 'finance',
     header: 'Rappel urgent de paiement',
-    body: `Bonjour {{1}},
+    body: `Bonjour {{parent_name}},
 
-Malgre notre precedent rappel, le solde des frais scolaires de votre enfant a {{6}} reste impaye.
+Malgre notre precedent rappel, le solde des frais scolaires de votre enfant a {{school_name}} reste impaye.
 
-Eleve : {{2}}
-Classe : {{3}}
-Frais concernes : {{4}}
-Solde restant : {{5}} FCFA
-Annee scolaire : {{7}}
+Eleve : {{student_name}}
+Classe : {{class_name}}
+Frais concernes : {{fee_label}}
+Solde restant : {{balance_due}} FCFA
+Annee scolaire : {{academic_year_name}}
 
 Nous vous invitons a regulariser cette situation dans les plus brefs delais afin d'eviter toute mesure conservatoire (blocage de l'acces aux resultats).
 
@@ -1026,15 +1037,15 @@ La Direction`,
     useCase: 'Final payment demand',
     module: 'finance',
     header: 'Mise en demeure finale',
-    body: `Bonjour {{1}},
+    body: `Bonjour {{parent_name}},
 
-Apres plusieurs rappels restes sans suite, nous sommes au regret de vous informer qu'une mise en demeure finale est emise par {{6}} pour les frais scolaires de votre enfant.
+Apres plusieurs rappels restes sans suite, nous sommes au regret de vous informer qu'une mise en demeure finale est emise par {{school_name}} pour les frais scolaires de votre enfant.
 
-Eleve : {{2}}
-Classe : {{3}}
-Frais concernes : {{4}}
-Solde restant : {{5}} FCFA
-Annee scolaire : {{7}}
+Eleve : {{student_name}}
+Classe : {{class_name}}
+Frais concernes : {{fee_label}}
+Solde restant : {{balance_due}} FCFA
+Annee scolaire : {{academic_year_name}}
 
 Sans regularisation sous 8 jours, des mesures administratives seront engagees : suspension des services de l'etablissement et blocage de l'acces aux resultats scolaires.
 
@@ -1062,15 +1073,15 @@ La Direction`,
     useCase: 'Platform subscription invoice',
     module: 'platform',
     header: 'Facture d abonnement Academia Helm',
-    body: `Bonjour {{1}},
+    body: `Bonjour {{etablissement}},
 
 Veuillez trouver ci-apres votre facture pour votre abonnement Academia Helm.
 
-Facture n° : {{2}}
-Description : {{3}}
-Montant : {{4}} FCFA
-Date d emission : {{5}}
-Echeance de paiement : {{6}}
+Facture n° : {{invoice_number}}
+Description : {{description}}
+Montant : {{amount}} FCFA
+Date d emission : {{issue_date}}
+Echeance de paiement : {{due_date}}
 
 Le reglement peut etre effectue en ligne par FedaPay ou en especes aupres de votre agent Academia Helm. Apres paiement en especes, un code d activation a 6 chiffres vous sera envoye par email pour confirmer votre abonnement.
 
@@ -1084,8 +1095,8 @@ L equipe Academia Helm`,
     sampleBody: '[College d Enseignement General de Porto-Novo],[AH-SUB-2026-00012],[Abonnement Annuel - Plan Croissance],[180 000],[01/12/2026],[31/12/2026]',
     buttons: [
       { type: 'URL', text: 'Payer en ligne', urlTemplate: 'https://academiahelm.com', varName: 'subdomain' },
-      { type: 'URL', text: 'Nous ecrire sur WhatsApp', urlTemplate: 'https://wa.me/{{1}}', varName: 'whatsapp_number' },
-      { type: 'URL', text: 'Appeler le support', urlTemplate: 'https://wa.me/{{1}}', varName: 'phone_number' },
+      { type: 'URL', text: 'Nous ecrire sur WhatsApp', urlTemplate: 'https://wa.me/{{whatsapp_number}}', varName: 'whatsapp_number' },
+      { type: 'URL', text: 'Appeler le support', urlTemplate: 'https://wa.me/{{whatsapp_number}}', varName: 'phone_number' },
     ],
     buttonParamCount: 3,
   },
@@ -1101,13 +1112,13 @@ L equipe Academia Helm`,
     useCase: 'School announcement to parents',
     module: 'communication',
     header: 'Nouvelle annonce',
-    body: `Bonjour {{1}},
+    body: `Bonjour {{parent_name}},
 
-Une nouvelle annonce a ete publiee par {{2}}.
+Une nouvelle annonce a ete publiee par {{school_name}}.
 
-Titre : {{3}}
+Titre : {{announcement_title}}
 
-{{4}}
+{{announcement_body}}
 
 Pour toute question, contactez l'administration de l'etablissement.
 

@@ -23,16 +23,19 @@ import 'exams_tab_bulletins_admin.dart';
 import 'exams_tab_bulletins_moyennes.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Module Examens — Onglet « Bulletins » (workflow de validation).
-// Réplique du WorkflowBar web, PAR CLASSE :
-//   Brouillon → Signé Directeur → Chez l'enseignant → Signé Enseignant →
-//   Renvoyé au directeur → Envoyés aux parents.
+// Module Examens — Onglet « Bulletins » (validation + envoi).
+// ⭐ 2026-12-18 (I2 — retour promoteur) : FIN DU WORKFLOW MULTI-ÉTAPES —
+//    plus de « signé directeur → attribué enseignant → signé enseignant →
+//    renvoyé directeur ». Workflow en 3 états, PAR CLASSE :
+//      Brouillon → Prêt à être envoyé aux parents → Envoyés aux parents.
+//    Bouton UNIQUE « Prêt à être envoyé aux parents » (director-sign SANS
+//    signature dessinée requise) : les signatures enseignant + directeur
+//    enregistrées (Paramètres → Ma signature) sont récupérées et appliquées
+//    automatiquement ; les boutons WhatsApp s'activent dès que la classe
+//    est prête.
 // Actions réelles :
 //   • POST /institutional-exams/bulletins/class/:id/generate
 //   • POST /institutional-exams/bulletins/class/:id/director-sign
-//     ⭐ utilise la signature enregistrée du directeur (module Paramètres
-//        web /hr/director-signature) — plus besoin de la redessiner
-//   • POST /institutional-exams/bulletins/class/:id/activate
 //   • POST /institutional-exams/bulletins/class/:id/send-to-parents
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -228,28 +231,20 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
       if (action == 'generate') {
         ok = await repo.generateBulletins(wf.classId, periodId);
         msg = ok ? 'Bulletins générés — signez-les pour les activer.' : 'Génération impossible.';
-      } else if (action == 'sign') {
-        if (_savedSignature == null) {
-          setState(() => _busy.remove(wf.classId));
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text(
-              'Aucune signature de directeur enregistrée — créez-la dans '
-              'Paramètres (UI web) → « Ma signature de directeur », elle sera '
-              'alors utilisée automatiquement ici.',
-            ),
-            backgroundColor: HelmPalette.amber,
-            behavior: SnackBarBehavior.floating,
-            duration: Duration(seconds: 5),
-          ));
-          return;
-        }
-        ok = await repo.directorSignBulletins(wf.classId, periodId, _savedSignature!);
+      } else if (action == 'ready') {
+        // ⭐ 2026-12-18 (I2) — BOUTON UNIQUE « Prêt à être envoyé aux
+        //    parents » : signature NON requise (la signature de direction
+        //    enregistrée — si présente — est envoyée, sinon le serveur la
+        //    récupère automatiquement ; le moteur PDF la résout aussi
+        //    dynamiquement). La signature du titulaire est apposée côté
+        //    serveur. Une fois prêt, les boutons WhatsApp s'activent.
+        ok = await repo.directorSignBulletins(
+            wf.classId, periodId, _savedSignature ?? '');
         msg = ok
-            ? 'Bulletins signés avec votre signature enregistrée — activez-les pour les enseignants.'
-            : 'Signature impossible.';
-      } else if (action == 'activate') {
-        ok = await repo.activateBulletins(wf.classId, periodId);
-        msg = ok ? 'Bulletins activés — distribués aux enseignants titulaires.' : 'Activation impossible.';
+            ? 'Bulletins prêts à être envoyés aux parents — signatures '
+                'enseignant et directeur appliquées automatiquement, envoi '
+                'WhatsApp activé.'
+            : 'Validation impossible — vérifiez la connexion puis réessayez.';
       } else if (action == 'send') {
         ok = await repo.sendBulletinsToParents(wf.classId, periodId);
         msg = ok
@@ -1669,26 +1664,25 @@ class _BulletinClassCard extends StatelessWidget {
     final ({String label, Color bg, Color fg}) badge =
         kWorkflowBadges[status] ?? (label: status, bg: const Color(0xFFF1F5F9), fg: const Color(0xFF475569));
 
-    // Boutons d'action selon le statut — même logique que le WorkflowBar web.
+    // ⭐ 2026-12-18 (I2) — boutons selon le workflow simplifié en 3 états
+    //    (même logique que le WorkflowBar web) : Brouillon → Prêt → Envoyé.
     final List<(String, String, IconData, bool)> actions = <(String, String, IconData, bool)>[];
     if (wf == null || wf.total == 0 || status == 'NONE' || status == 'DRAFT') {
       actions.add(('generate', 'Générer les bulletins', Icons.description, true));
     }
     if (status == 'DRAFT') {
-      actions.add(('sign', 'Signer (Directeur)', Icons.app_registration, true));
+      // ⭐ BOUTON UNIQUE — les signatures enregistrées sont récupérées et
+      //    appliquées automatiquement (aucun dessin requis).
+      actions.add(('ready', 'Prêt à être envoyé aux parents', Icons.verified, true));
     }
-    if (status == 'DIRECTOR_SIGNED') {
-      actions.add(('activate', 'Activer — Distribuer aux enseignants', Icons.send, true));
-    }
-    if (status == 'TEACHER_SIGNED' || status == 'TEACHER_RETURNED') {
+    if (status == 'READY' || status == 'BLOCKED') {
       actions.add(('send', 'Envoyer aux parents', Icons.outgoing_mail, true));
     }
-    // ⭐ WhatsApp par élève — dès que des bulletins existent (parité web).
-    //    ⭐ 2026-12-13 (EXAMS-C) — rendu avec le logo WhatsApp OFFICIEL
-    //    (OfficialIcons.whatsapp, miroir web) via _WhatsappMiniButton : fin de
-    //    la bulle générique Icons.chat_bubble_outline.
-    final bool hasWhatsapp =
-        wf != null && wf.total > 0 && status != 'NONE' && status != 'DRAFT';
+    // ⭐ WhatsApp par élève — uniquement quand la classe est PRÊTE (I2 :
+    //    l'activation du bouton « Prêt à être envoyé aux parents » rend
+    //    l'envoi WhatsApp possible). Logo WhatsApp OFFICIEL via
+    //    _WhatsappMiniButton (EXAMS-C).
+    final bool hasWhatsapp = wf != null && wf.ready > 0;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -1721,9 +1715,8 @@ class _BulletinClassCard extends StatelessWidget {
           const SizedBox(height: 8),
           if (wf != null && wf.total > 0)
             Text(
-              '${wf.total} bulletin(s) : ${wf.directorSigned} signés · '
-              '${wf.teacherDistributed} chez enseignant · ${wf.teacherSigned} signés prof · '
-              '${wf.parentSent} envoyés · ${wf.blocked} bloqués',
+              '${wf.total} bulletin(s) : ${wf.ready} prêt(s) · '
+              '${wf.parentSent} envoyé(s) · ${wf.blocked} bloqué(s)',
               style: const TextStyle(fontSize: 10, color: HelmPalette.graphite500, height: 1.35),
             )
           else

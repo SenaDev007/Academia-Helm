@@ -20,7 +20,10 @@ import { TenantId } from '../common/decorators/tenant-id.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { PrismaService } from '../database/prisma.service';
 import { RiskScoreCalculatorService } from './risk-score-calculator.service';
-import { scopeLevelIds, isDirectionAccess, recalculationLevelIds } from './risk-score-access.util';
+import {
+  scopeLevelIds, isDirectionAccess, recalculationLevelIds,
+  computeEffectiveLevelIds, enrollmentLevelExistsSql,
+} from './risk-score-access.util';
 
 
 /** ⭐ Périmètre niveau FAIL-CLOSED (voir risk-score-access.util). */
@@ -47,7 +50,7 @@ export class RiskScoreController {
   /**
    * GET /risk-score/students
    * Liste les scores de risque pour un tenant + trimestre.
-   * Filtres : quarterId (requis), riskLevel, classId, dropoutOnly.
+   * Filtres : quarterId (auto), riskLevel, classId, dropoutOnly, schoolLevelId.
    */
   @Get('students')
   async listStudentScores(
@@ -58,6 +61,7 @@ export class RiskScoreController {
     @Query('riskLevel') riskLevel?: string,
     @Query('classId') classId?: string,
     @Query('dropoutOnly') dropoutOnly?: string,
+    @Query('schoolLevelId') schoolLevelId?: string,
     @Query('limit') limit?: string,
   ) {
     assertDirectionAccess(user);
@@ -77,15 +81,13 @@ export class RiskScoreController {
     const params: any[] = [tenantId, academicYearId, quarterId];
     let extraWhere = '';
 
-    // ⭐ Isolation niveau scolaire FAIL-CLOSED : le staff non résolu ne voit
-    // RIEN ; le staff scoppé ne voit que ses niveaux (promoteur = tout).
-    const levelIds = scopeLevelIdsOf(user?.scope);
+    // ⭐ 2026-12-18 (I1) — périmètre EFFECTIF = scope du compte ∩ filtre niveau
+    //    demandé (sélecteur Maternelle/Primaire/Secondaire) ; filtre aligné sur
+    //    le NIVEAU D'INSCRIPTION (même colonne que le recalcul).
+    const levelIds = await computeEffectiveLevelIds(this.prisma, tenantId, user?.scope, schoolLevelId);
     if (levelIds) {
       params.push(levelIds);
-      extraWhere += ` AND EXISTS (SELECT 1 FROM student_enrollments se2
-         JOIN classes c2 ON c2."id" = se2."classId"
-         WHERE se2."studentId" = srs."studentId" AND se2."academicYearId" = srs."academicYearId"
-         AND c2."schoolLevelId" = ANY($${params.length}::text[]))`;
+      extraWhere += enrollmentLevelExistsSql('se2', 'srs', params.length);
     }
 
     if (riskLevel) {
@@ -105,12 +107,19 @@ export class RiskScoreController {
               st."firstName" || ' ' || st."lastName" as "studentName",
               st."matricule" as "studentMatricule",
               c.name as "className",
-              c.id as "classId"
+              c.id as "classId",
+              sl.code as "schoolLevelCode",
+              sl.label as "schoolLevelLabel"
        FROM student_risk_scores srs
        JOIN students st ON st.id = srs."studentId"
-       LEFT JOIN student_enrollments se ON se."studentId" = srs."studentId"
-         AND se."academicYearId" = srs."academicYearId"
+       LEFT JOIN (
+         SELECT DISTINCT ON (sed."studentId") sed."studentId", sed."classId", sed."schoolLevelId"
+         FROM student_enrollments sed
+         WHERE sed."tenantId" = $1 AND sed."academicYearId" = $2
+         ORDER BY sed."studentId", sed."createdAt" DESC
+       ) se ON se."studentId" = srs."studentId"
        LEFT JOIN classes c ON c.id = se."classId"
+       LEFT JOIN school_levels sl ON sl.id = se."schoolLevelId"
        WHERE srs."tenantId" = $1 AND srs."academicYearId" = $2 AND srs."quarterId" = $3
        ${extraWhere}
        ORDER BY srs."totalScore" DESC
@@ -123,6 +132,8 @@ export class RiskScoreController {
       studentName: r.studentName || '—',
       studentMatricule: r.studentMatricule || '—',
       className: r.className || '—',
+      schoolLevelCode: r.schoolLevelCode || null,
+      schoolLevelLabel: r.schoolLevelLabel || null,
     }));
   }
 
@@ -149,13 +160,16 @@ export class RiskScoreController {
 
     // ⭐ Périmètre niveau fail-closed — l'élève demandé doit être dans le
     // périmètre du compte connecté (fin de la lecture par UUID hors périmètre).
+    // ⭐ 2026-12-18 (I1) — FIX bind $5 : le paramètre du filtre niveau est
+    //    désormais poussé dans le tableau params (avant : SQL avec $5 non
+    //    bindé → erreur Prisma 500 sur la fiche détail de tout directeur scopé).
     const levelIds = scopeLevelIdsOf(user?.scope);
-    const scopeFilter = levelIds
-      ? ` AND EXISTS (SELECT 1 FROM student_enrollments se3
-         JOIN classes c3 ON c3."id" = se3."classId"
-         WHERE se3."studentId" = srs."studentId" AND se3."academicYearId" = srs."academicYearId"
-         AND c3."schoolLevelId" = ANY($5::text[]))`
-      : '';
+    const params: any[] = [tenantId, studentId, academicYearId, quarterId];
+    let scopeFilter = '';
+    if (levelIds) {
+      params.push(levelIds);
+      scopeFilter = enrollmentLevelExistsSql('se3', 'srs', params.length);
+    }
 
     const rows = await this.prisma.$queryRawUnsafe<any[]>(
       `SELECT srs.*, 
@@ -171,7 +185,7 @@ export class RiskScoreController {
          AND srs."academicYearId" = $3 AND srs."quarterId" = $4
        ${scopeFilter}
        LIMIT 1`,
-      [tenantId, studentId, academicYearId, quarterId],
+      params,
     );
 
     if (rows.length === 0) {
@@ -200,6 +214,11 @@ export class RiskScoreController {
   /**
    * GET /risk-score/dashboard
    * Statistiques agrégées pour le tableau de bord Directeur.
+   * ⭐ 2026-12-18 (I1) — paramètre schoolLevelId (sélecteur Maternelle /
+   *    Primaire / Secondaire, intersecté avec le périmètre du compte) +
+   *    agrégation bySchoolLevel : une ligne par niveau du périmètre (le
+   *    promoteur voit les 3 niveaux, le directeur MAT_PRI ses 2 niveaux…)
+   *    pour les cartes « par niveau scolaire » de l'Espace Directeur.
    */
   @Get('dashboard')
   async getDashboard(
@@ -207,6 +226,7 @@ export class RiskScoreController {
     @CurrentUser() user: any,
     @Query('academicYearId') academicYearId: string,
     @Query('quarterId') quarterIdParam?: string,
+    @Query('schoolLevelId') schoolLevelId?: string,
   ) {
     assertDirectionAccess(user);
     if (!academicYearId) {
@@ -222,15 +242,14 @@ export class RiskScoreController {
       );
     }
 
-    // ⭐ Isolation niveau scolaire FAIL-CLOSED (promoteur/transverse = tout).
-    const levelIds = scopeLevelIdsOf(user?.scope);
-    const levelFilter = levelIds
-      ? ` AND EXISTS (SELECT 1 FROM student_enrollments se2
-         JOIN classes c2 ON c2."id" = se2."classId"
-         WHERE se2."studentId" = student_risk_scores."studentId"
-         AND se2."academicYearId" = student_risk_scores."academicYearId"
-         AND c2."schoolLevelId" = ANY($4::text[]))`
-      : '';
+    // ⭐ Périmètre EFFECTIF (scope ∩ filtre demandé) pour les stats globales.
+    const levelIds = await computeEffectiveLevelIds(this.prisma, tenantId, user?.scope, schoolLevelId);
+    const params: any[] = [tenantId, academicYearId, quarterId];
+    let levelFilter = '';
+    if (levelIds) {
+      params.push(levelIds);
+      levelFilter = enrollmentLevelExistsSql('se2', 'student_risk_scores', params.length);
+    }
 
     const rows = await this.prisma.$queryRawUnsafe<any[]>(
       `SELECT 
@@ -246,7 +265,37 @@ export class RiskScoreController {
          COALESCE(AVG("attendanceScore"), 0) as avg_attendance
        FROM student_risk_scores
        WHERE "tenantId" = $1 AND "academicYearId" = $2 AND "quarterId" = $3 ${levelFilter}`,
-      [tenantId, academicYearId, quarterId, ...(levelIds ? [levelIds] : [])],
+      params,
+    );
+
+    // ⭐ bySchoolLevel — périmètre du compte SEULEMENT (indépendant du filtre
+    //    client) : les cartes par niveau restent visibles même quand un seul
+    //    niveau est sélectionné (navigation directe entre niveaux).
+    const scopeIds = scopeLevelIdsOf(user?.scope);
+    const byLevelParams: any[] = [tenantId, academicYearId, quarterId];
+    let scopeLevelFilter = '';
+    if (scopeIds) {
+      byLevelParams.push(scopeIds);
+      scopeLevelFilter = enrollmentLevelExistsSql('seb', 'srs', byLevelParams.length);
+    }
+    const byLevelRows = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT sl.code as "levelCode", sl.label as "levelLabel",
+              COUNT(*) as total,
+              COUNT(*) FILTER (WHERE srs."riskLevel" = 'HIGH') as high,
+              COUNT(*) FILTER (WHERE srs."riskLevel" = 'CRITICAL') as critical,
+              COUNT(*) FILTER (WHERE srs."dropoutRiskFlag" = true) as dropout
+       FROM student_risk_scores srs
+       JOIN (
+         SELECT DISTINCT ON (sed."studentId") sed."studentId", sed."schoolLevelId"
+         FROM student_enrollments sed
+         WHERE sed."tenantId" = $1 AND sed."academicYearId" = $2
+         ORDER BY sed."studentId", sed."createdAt" DESC
+       ) se ON se."studentId" = srs."studentId"
+       JOIN school_levels sl ON sl.id = se."schoolLevelId"
+       WHERE srs."tenantId" = $1 AND srs."academicYearId" = $2 AND srs."quarterId" = $3 ${scopeLevelFilter}
+       GROUP BY sl.code, sl.label, sl."order"
+       ORDER BY sl."order" ASC`,
+      byLevelParams,
     );
 
     const r = rows[0] || {};
@@ -258,6 +307,14 @@ export class RiskScoreController {
         HIGH: Number(r.high) || 0,
         CRITICAL: Number(r.critical) || 0,
       },
+      bySchoolLevel: byLevelRows.map(b => ({
+        levelCode: b.levelCode,
+        levelLabel: b.levelLabel,
+        total: Number(b.total) || 0,
+        high: Number(b.high) || 0,
+        critical: Number(b.critical) || 0,
+        dropout: Number(b.dropout) || 0,
+      })),
       dropoutCount: Number(r.dropout) || 0,
       averages: {
         total: Number(r.avg_score) || 0,

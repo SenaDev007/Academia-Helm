@@ -17,9 +17,9 @@
 
 'use client';
 
-import { useState } from 'react';
 import {
   TrendingDown, AlertTriangle, Users, Loader2, Activity, ArrowDownRight,
+  AlertCircle, School,
 } from 'lucide-react';
 import { useDropoutStudents, useDropoutStats, useDropoutTrends } from '@/hooks/useRiskScore';
 
@@ -31,29 +31,28 @@ const RISK_COLORS = {
 };
 
 export default function DropoutDashboard({
-  tenant, academicYear, quarterId,
+  tenant, academicYear, quarterId, schoolLevelId,
 }: {
   tenant?: any;
   academicYear?: any;
   quarterId?: string;
+  /** ⭐ I1 — filtre niveau scolaire (UUID school_levels ou code, 'ALL' = tous). */
+  schoolLevelId?: string;
 }) {
-  const [classFilter, setClassFilter] = useState<string>('');
-
   const tenantId = tenant?.id || tenant?.tenantId;
   const academicYearId = academicYear?.id || academicYear?.academicYearId;
   const effectiveQuarterId = quarterId || academicYear?.activeQuarterId;
 
-  const { stats, isLoading: statsLoading } = useDropoutStats({
-    tenantId, academicYearId, quarterId: effectiveQuarterId,
+  const { stats, isLoading: statsLoading, error: statsError } = useDropoutStats({
+    tenantId, academicYearId, quarterId: effectiveQuarterId, schoolLevelId,
   });
 
-  const { students, isLoading: studentsLoading } = useDropoutStudents({
-    tenantId, academicYearId, quarterId: effectiveQuarterId,
-    classId: classFilter || undefined,
+  const { students, isLoading: studentsLoading, error: studentsError } = useDropoutStudents({
+    tenantId, academicYearId, quarterId: effectiveQuarterId, schoolLevelId,
   });
 
   const { trends, isLoading: trendsLoading } = useDropoutTrends({
-    tenantId, academicYearId,
+    tenantId, academicYearId, schoolLevelId,
   });
 
   if (!tenantId || !academicYearId) {
@@ -77,6 +76,19 @@ export default function DropoutDashboard({
           Élèves en dégradation (conduite ↓ + absences ↑ + retards) — calibré sur les seuils de l'école
         </p>
       </div>
+
+      {/* ⭐ Erreur API réelle remontée à l'utilisateur */}
+      {(statsError || studentsError) && (
+        <div className="bg-red-50 border border-red-200 rounded-lg p-4 flex items-start gap-3">
+          <AlertCircle className="w-5 h-5 text-red-600 mt-0.5 shrink-0" />
+          <div className="text-sm text-red-800">
+            <p className="font-semibold">Impossible de charger les indicateurs de décrochage</p>
+            <p className="mt-0.5 text-red-700">
+              {(statsError as Error)?.message || (studentsError as Error)?.message}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Stats cards */}
       {statsLoading ? (
@@ -109,6 +121,39 @@ export default function DropoutDashboard({
           />
         </div>
       ) : null}
+
+      {/* ⭐ I1 — Décrochage par NIVEAU SCOLAIRE (maternelle / primaire /
+          secondaire) du périmètre du compte. */}
+      {stats && (stats.bySchoolLevel?.length ?? 0) > 0 && (
+        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-5">
+          <h3 className="font-semibold text-gray-900 mb-4 flex items-center gap-2">
+            <School className="w-5 h-5 text-purple-600" />
+            Décrochage par niveau scolaire
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {stats.bySchoolLevel!.map(level => {
+              const rate = level.totalStudents > 0 ? (level.dropoutCount / level.totalStudents) * 100 : 0;
+              return (
+                <div key={level.levelCode} className="rounded-lg border border-gray-200 p-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-bold text-gray-900">{level.levelLabel || level.levelCode}</span>
+                    <span className="text-lg font-bold text-purple-700">{level.dropoutCount}</span>
+                  </div>
+                  <div className="mt-1 text-[11px] text-gray-500">
+                    sur {level.totalStudents} élève(s) — {rate.toFixed(1)}%
+                  </div>
+                  <div className="mt-2 h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-purple-400 to-purple-600"
+                      style={{ width: `${Math.min(100, rate)}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Tendance inter-trimestres */}
       {trendsLoading ? (
@@ -145,28 +190,6 @@ export default function DropoutDashboard({
         </div>
       ) : null}
 
-      {/* Filtre classe */}
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4">
-        <div className="flex items-center gap-3">
-          <span className="text-sm font-medium text-gray-700">Filtrer par classe :</span>
-          <input
-            type="text"
-            value={classFilter}
-            onChange={(e) => setClassFilter(e.target.value)}
-            placeholder="ID classe (optionnel)"
-            className="text-sm border border-gray-300 rounded-md px-3 py-1.5 w-64"
-          />
-          {classFilter && (
-            <button
-              onClick={() => setClassFilter('')}
-              className="text-xs text-gray-500 hover:text-gray-700"
-            >
-              ✕ Effacer
-            </button>
-          )}
-        </div>
-      </div>
-
       {/* Liste des élèves en décrochage */}
       <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
         <div className="px-5 py-3 border-b border-gray-200 bg-purple-50">
@@ -180,7 +203,11 @@ export default function DropoutDashboard({
         ) : students.length === 0 ? (
           <div className="p-8 text-center text-gray-500">
             <Users className="w-10 h-10 mx-auto mb-2 text-gray-300" />
-            <p className="text-sm">Aucun élève en décrochage sur ce trimestre. 🎉</p>
+            <p className="text-sm">
+              {studentsError
+                ? 'Erreur de chargement — voir le message ci-dessus.'
+                : 'Aucun élève en décrochage sur ce trimestre et ce niveau. 🎉'}
+            </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -202,7 +229,12 @@ export default function DropoutDashboard({
                       <div className="font-medium text-gray-900">{s.studentName}</div>
                       <div className="text-xs text-gray-500">{s.studentMatricule}</div>
                     </td>
-                    <td className="px-4 py-2 text-gray-700">{s.className}</td>
+                    <td className="px-4 py-2 text-gray-700">
+                      <div>{s.className}</div>
+                      {s.schoolLevelLabel && (
+                        <div className="text-[10px] text-gray-400">{s.schoolLevelLabel}</div>
+                      )}
+                    </td>
                     <td className="px-4 py-2 text-center font-bold text-gray-900">{s.totalScore?.toFixed(1)}</td>
                     <td className="px-4 py-2 text-center">
                       <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${RISK_COLORS[s.riskLevel] || RISK_COLORS.MODERATE}`}>

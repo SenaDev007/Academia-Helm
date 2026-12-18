@@ -3,15 +3,25 @@
  * WHATSAPP CLOUD — REGISTRE DES MODÈLES META (CDC YEHI OR Tech §10, §15.4)
  * ============================================================================
  *
- * Les 6 modèles de messages à soumettre à Meta (français). Chaque corps :
- *   - commence par le nom de l'école (variable 1, injectée automatiquement),
- *   - finit par le numéro de l'école,
- *   - ajoute un bouton URL dynamique https://wa.me/{{1}} « Répondre à l'école ».
+ * Les 7 modèles de messages à soumettre à Meta (français). Chaque corps :
+ *   - commence par le nom de l'école ({{school_name}}, injectée
+ *     automatiquement), finit par le numéro de l'école ({{contact_ecole}}),
+ *   - ajoute un bouton URL dynamique https://wa.me/{{whatsapp_number}}
+ *     « Répondre à l'école ».
  *
- * Règles de rédaction exigées par Meta (CDC §15.4) :
+ * Règles de rédaction exigées par Meta (CDC §15.4 + retour promoteur
+ * 2026-12-18 « I3 ») :
+ *   - ⭐ VARIABLES NOMMÉES UNIQUEMENT : minuscules + tirets bas + chiffres,
+ *     entre doubles accolades — ex. {{school_name}}, {{montant}}. Les
+ *     formats positionnels {{1}}, {{2}}… sont REFUSÉS par Meta (« Ce modèle
+ *     contient des paramètres de variables qui ne sont pas au bon format ») ;
  *   - une variable ne commence jamais le corps et ne le termine jamais ;
  *   - texte factuel, sans formule commerciale (évite le reclassement Marketing) ;
  *   - langue fr ; noms de modèles en minuscules/chiffres/tirets bas.
+ *
+ * ⭐ À L'ENVOI : l'API Meta attend les paramètres en tableau POSITIONNEL dans
+ *    l'ordre d'apparition des variables du corps (buildCloudSendComponents
+ *    construit ce tableau depuis variableNames).
  *
  * Le coût en crédits suit la catégorie (CDC §3) :
  *   UTILITY = 1 crédit, MARKETING = 6 crédits, AUTHENTICATION = 1 crédit.
@@ -30,14 +40,14 @@ export interface CloudTemplateDef {
   category: WhatsappCategory;
   /** 1 crédit (Utility/Authentication) ou 6 crédits (Marketing). */
   creditCost: number;
-  /** Corps avec variables positionnelles {{1}}..{{N}}. */
+  /** Corps avec variables nommées {{snake_case}}. */
   bodyText: string;
-  /** Noms de variables dans l'ordre d'apparition (rendu + docs). */
+  /** Noms des variables dans l'ordre d'apparition (= variableNames). */
   bodyVariables: string[];
   /**
-   * Noms SÉMANTIQUES des variables dans l'ordre positionnel {{1}}..{{N}}.
+   * Noms SÉMANTIQUES des variables dans l'ordre d'apparition.
    * Les modules appelants passent ces clés-là (ex. { montant, eleve, numero_recu }) ;
-   * `school_name` (var 1) et `contact_ecole` (dernière var) sont injectés
+   * `school_name` (1ʳᵉ var) et `contact_ecole` (dernière var) sont injectés
    * automatiquement par le service central (CDC §10 : le corps commence par le
    * nom de l'école et finit par son numéro).
    */
@@ -54,6 +64,10 @@ export interface CloudTemplateDef {
 /** Numéro de téléphone d'école fictif pour les exemples Meta (Aucun indicatif en dur ailleurs). */
 const EXAMPLE_SCHOOL_PHONE_DISPLAY = '+229 01 97 00 00 00';
 const EXAMPLE_SCHOOL_PHONE_SUFFIX = '2290197000000';
+
+/** Bouton URL « Répondre à l'école » — variable nommée (règle Meta I3). */
+const BUTTON_REPLY_URL = 'https://wa.me/{{whatsapp_number}}';
+const BUTTON_REPLY_TEXT = "Répondre à l'école";
 
 /**
  * Construit le payload de création Meta standard : BODY + bouton URL wa.me.
@@ -92,19 +106,25 @@ function buildMetaPayload(
   };
 }
 
-/** Compte les variables {{n}} d'un corps Meta. */
+/**
+ * ⭐ 2026-12-18 (I3) — Extrait les variables NOMMÉES {{snake_case}} d'un
+ * corps, dans l'ordre de (première) apparition. Meta refuse les formats
+ * positionnels {{1}}..{{N}} (« paramètres de variables qui ne sont pas au
+ * bon format ») : les corps du catalogue n'utilisent PLUS que des noms
+ * minuscules + tirets bas + chiffres.
+ */
 function extractVariables(bodyText: string): string[] {
   const names: string[] = [];
-  let i = 1;
-  while (bodyText.includes(`{{${i}}}`)) {
-    names.push(`var_${i}`);
-    i += 1;
+  const re = /\{\{([a-z0-9_]+)\}\}/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(bodyText)) !== null) {
+    if (!names.includes(m[1])) names.push(m[1]);
   }
   return names;
 }
 
 /* ────────────────────────────────────────────────────────────────────────────
- * Définition des 6 modèles du CDC §10
+ * Définition des 7 modèles du CDC §10 — variables nommées (I3)
  * ──────────────────────────────────────────────────────────────────────────── */
 
 export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
@@ -114,24 +134,24 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     language: 'fr',
     category: 'UTILITY',
     creditCost: 1,
-    // Corps EXACT imposé par le CDC §15.4 (5 variables).
+    // Corps EXACT imposé par le CDC §15.4 (5 variables nommées).
     bodyText:
-      "Bonjour, {{1}} confirme la réception de {{2}} FCFA pour {{3}}. Reçu n° {{4}}. Contact de l'école : {{5}}. Merci.",
+      "Bonjour, {{school_name}} confirme la réception de {{montant}} FCFA pour {{eleve}}. Reçu n° {{numero_recu}}. Contact de l'école : {{contact_ecole}}. Merci.",
     bodyVariables: extractVariables(
-      "Bonjour, {{1}} confirme la réception de {{2}} FCFA pour {{3}}. Reçu n° {{4}}. Contact de l'école : {{5}}. Merci.",
+      "Bonjour, {{school_name}} confirme la réception de {{montant}} FCFA pour {{eleve}}. Reçu n° {{numero_recu}}. Contact de l'école : {{contact_ecole}}. Merci.",
     ),
     variableNames: ['school_name', 'montant', 'eleve', 'numero_recu', 'contact_ecole'],
-    buttonUrl: 'https://wa.me/{{1}}',
-    buttonText: "Répondre à l'école",
+    buttonUrl: BUTTON_REPLY_URL,
+    buttonText: BUTTON_REPLY_TEXT,
     example: ['École Les Étoiles', '25 000', 'Aïcha K.', 'REC-2026-0142', EXAMPLE_SCHOOL_PHONE_DISPLAY],
     metaCreationPayload: buildMetaPayload(
       'recu_paiement_scolarite',
       'fr',
       'UTILITY',
-      "Bonjour, {{1}} confirme la réception de {{2}} FCFA pour {{3}}. Reçu n° {{4}}. Contact de l'école : {{5}}. Merci.",
+      "Bonjour, {{school_name}} confirme la réception de {{montant}} FCFA pour {{eleve}}. Reçu n° {{numero_recu}}. Contact de l'école : {{contact_ecole}}. Merci.",
       ['École Les Étoiles', '25 000', 'Aïcha K.', 'REC-2026-0142', EXAMPLE_SCHOOL_PHONE_DISPLAY],
-      'https://wa.me/{{1}}',
-      "Répondre à l'école",
+      BUTTON_REPLY_URL,
+      BUTTON_REPLY_TEXT,
     ),
   },
   {
@@ -141,22 +161,22 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     category: 'UTILITY',
     creditCost: 1,
     bodyText:
-      "Bonjour, {{1}} vous informe que l'échéance de scolarité de {{2}} approche. Montant restant : {{3}} FCFA. Date limite : {{4}}. Contact de l'école : {{5}}. Merci.",
+      "Bonjour, {{school_name}} vous informe que l'échéance de scolarité de {{eleve}} approche. Montant restant : {{montant_restant}} FCFA. Date limite : {{date_limite}}. Contact de l'école : {{contact_ecole}}. Merci.",
     bodyVariables: extractVariables(
-      "Bonjour, {{1}} vous informe que l'échéance de scolarité de {{2}} approche. Montant restant : {{3}} FCFA. Date limite : {{4}}. Contact de l'école : {{5}}. Merci.",
+      "Bonjour, {{school_name}} vous informe que l'échéance de scolarité de {{eleve}} approche. Montant restant : {{montant_restant}} FCFA. Date limite : {{date_limite}}. Contact de l'école : {{contact_ecole}}. Merci.",
     ),
     variableNames: ['school_name', 'eleve', 'montant_restant', 'date_limite', 'contact_ecole'],
-    buttonUrl: 'https://wa.me/{{1}}',
-    buttonText: "Répondre à l'école",
+    buttonUrl: BUTTON_REPLY_URL,
+    buttonText: BUTTON_REPLY_TEXT,
     example: ['École Les Étoiles', 'Aïcha K.', '15 000', '30/09/2026', EXAMPLE_SCHOOL_PHONE_DISPLAY],
     metaCreationPayload: buildMetaPayload(
       'rappel_echeance_scolarite',
       'fr',
       'UTILITY',
-      "Bonjour, {{1}} vous informe que l'échéance de scolarité de {{2}} approche. Montant restant : {{3}} FCFA. Date limite : {{4}}. Contact de l'école : {{5}}. Merci.",
+      "Bonjour, {{school_name}} vous informe que l'échéance de scolarité de {{eleve}} approche. Montant restant : {{montant_restant}} FCFA. Date limite : {{date_limite}}. Contact de l'école : {{contact_ecole}}. Merci.",
       ['École Les Étoiles', 'Aïcha K.', '15 000', '30/09/2026', EXAMPLE_SCHOOL_PHONE_DISPLAY],
-      'https://wa.me/{{1}}',
-      "Répondre à l'école",
+      BUTTON_REPLY_URL,
+      BUTTON_REPLY_TEXT,
     ),
   },
   {
@@ -166,22 +186,22 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     category: 'UTILITY',
     creditCost: 1,
     bodyText:
-      "Bonjour, {{1}} signale l'absence de {{2}} enregistrée le {{3}}. Contact de l'école : {{4}}. Merci.",
+      "Bonjour, {{school_name}} signale l'absence de {{eleve}} enregistrée le {{date_absence}}. Contact de l'école : {{contact_ecole}}. Merci.",
     bodyVariables: extractVariables(
-      "Bonjour, {{1}} signale l'absence de {{2}} enregistrée le {{3}}. Contact de l'école : {{4}}. Merci.",
+      "Bonjour, {{school_name}} signale l'absence de {{eleve}} enregistrée le {{date_absence}}. Contact de l'école : {{contact_ecole}}. Merci.",
     ),
     variableNames: ['school_name', 'eleve', 'date_absence', 'contact_ecole'],
-    buttonUrl: 'https://wa.me/{{1}}',
-    buttonText: "Répondre à l'école",
+    buttonUrl: BUTTON_REPLY_URL,
+    buttonText: BUTTON_REPLY_TEXT,
     example: ['École Les Étoiles', 'Aïcha K.', '15/09/2026', EXAMPLE_SCHOOL_PHONE_DISPLAY],
     metaCreationPayload: buildMetaPayload(
       'absence_eleve',
       'fr',
       'UTILITY',
-      "Bonjour, {{1}} signale l'absence de {{2}} enregistrée le {{3}}. Contact de l'école : {{4}}. Merci.",
+      "Bonjour, {{school_name}} signale l'absence de {{eleve}} enregistrée le {{date_absence}}. Contact de l'école : {{contact_ecole}}. Merci.",
       ['École Les Étoiles', 'Aïcha K.', '15/09/2026', EXAMPLE_SCHOOL_PHONE_DISPLAY],
-      'https://wa.me/{{1}}',
-      "Répondre à l'école",
+      BUTTON_REPLY_URL,
+      BUTTON_REPLY_TEXT,
     ),
   },
   {
@@ -191,13 +211,13 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     category: 'UTILITY',
     creditCost: 1,
     bodyText:
-      "Bonjour Monsieur/Madame, {{1}} vous informe que le bulletin de la période {{2}} de {{3}} est disponible. Téléchargez-le ici : {{4}}. Contact de l'école : {{5}}. Merci.",
+      "Bonjour Monsieur/Madame, {{school_name}} vous informe que le bulletin de la période {{periode}} de {{eleve}} est disponible. Téléchargez-le ici : {{lien_bulletin}}. Contact de l'école : {{contact_ecole}}. Merci.",
     bodyVariables: extractVariables(
-      "Bonjour Monsieur/Madame, {{1}} vous informe que le bulletin de la période {{2}} de {{3}} est disponible. Téléchargez-le ici : {{4}}. Contact de l'école : {{5}}. Merci.",
+      "Bonjour Monsieur/Madame, {{school_name}} vous informe que le bulletin de la période {{periode}} de {{eleve}} est disponible. Téléchargez-le ici : {{lien_bulletin}}. Contact de l'école : {{contact_ecole}}. Merci.",
     ),
     variableNames: ['school_name', 'periode', 'eleve', 'lien_bulletin', 'contact_ecole'],
-    buttonUrl: 'https://wa.me/{{1}}',
-    buttonText: "Répondre à l'école",
+    buttonUrl: BUTTON_REPLY_URL,
+    buttonText: BUTTON_REPLY_TEXT,
     example: [
       'École Les Étoiles',
       'Trimestre 1',
@@ -209,7 +229,7 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
       'bulletin_disponible',
       'fr',
       'UTILITY',
-      "Bonjour Monsieur/Madame, {{1}} vous informe que le bulletin de la période {{2}} de {{3}} est disponible. Téléchargez-le ici : {{4}}. Contact de l'école : {{5}}. Merci.",
+      "Bonjour Monsieur/Madame, {{school_name}} vous informe que le bulletin de la période {{periode}} de {{eleve}} est disponible. Téléchargez-le ici : {{lien_bulletin}}. Contact de l'école : {{contact_ecole}}. Merci.",
       [
         'École Les Étoiles',
         'Trimestre 1',
@@ -217,8 +237,8 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
         'https://demo.academiahelm.com/bulletin/abc123def456',
         EXAMPLE_SCHOOL_PHONE_DISPLAY,
       ],
-      'https://wa.me/{{1}}',
-      "Répondre à l'école",
+      BUTTON_REPLY_URL,
+      BUTTON_REPLY_TEXT,
     ),
   },
   {
@@ -233,13 +253,13 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     category: 'UTILITY',
     creditCost: 1,
     bodyText:
-      "Bonjour, {{1}} informe que le compte parent de {{2}} est actif. Portail : {{3}}. Identifiant : {{4}}. Mot de passe : {{5}}. Contact de l'école : {{6}}. Merci.",
+      "Bonjour, {{school_name}} informe que le compte parent de {{eleve}} est actif. Portail : {{portail}}. Identifiant : {{identifiant}}. Mot de passe : {{mot_de_passe}}. Contact de l'école : {{contact_ecole}}. Merci.",
     bodyVariables: extractVariables(
-      "Bonjour, {{1}} informe que le compte parent de {{2}} est actif. Portail : {{3}}. Identifiant : {{4}}. Mot de passe : {{5}}. Contact de l'école : {{6}}. Merci.",
+      "Bonjour, {{school_name}} informe que le compte parent de {{eleve}} est actif. Portail : {{portail}}. Identifiant : {{identifiant}}. Mot de passe : {{mot_de_passe}}. Contact de l'école : {{contact_ecole}}. Merci.",
     ),
     variableNames: ['school_name', 'eleve', 'portail', 'identifiant', 'mot_de_passe', 'contact_ecole'],
-    buttonUrl: 'https://wa.me/{{1}}',
-    buttonText: "Répondre à l'école",
+    buttonUrl: BUTTON_REPLY_URL,
+    buttonText: BUTTON_REPLY_TEXT,
     example: [
       'École Les Étoiles',
       'Aïcha K.',
@@ -252,7 +272,7 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
       'compte_parent_identifiants',
       'fr',
       'UTILITY',
-      "Bonjour, {{1}} informe que le compte parent de {{2}} est actif. Portail : {{3}}. Identifiant : {{4}}. Mot de passe : {{5}}. Contact de l'école : {{6}}. Merci.",
+      "Bonjour, {{school_name}} informe que le compte parent de {{eleve}} est actif. Portail : {{portail}}. Identifiant : {{identifiant}}. Mot de passe : {{mot_de_passe}}. Contact de l'école : {{contact_ecole}}. Merci.",
       [
         'École Les Étoiles',
         'Aïcha K.',
@@ -261,8 +281,8 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
         'soleil42',
         EXAMPLE_SCHOOL_PHONE_DISPLAY,
       ],
-      'https://wa.me/{{1}}',
-      "Répondre à l'école",
+      BUTTON_REPLY_URL,
+      BUTTON_REPLY_TEXT,
     ),
   },
   {
@@ -272,22 +292,22 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     category: 'UTILITY',
     creditCost: 1,
     bodyText:
-      "Bonjour, {{1}} informe qu'une nouvelle note a été publiée pour {{2}} en {{3}}. Note obtenue : {{4}}. Contact de l'école : {{5}}. Merci.",
+      "Bonjour, {{school_name}} informe qu'une nouvelle note a été publiée pour {{eleve}} en {{matiere}}. Note obtenue : {{note}}. Contact de l'école : {{contact_ecole}}. Merci.",
     bodyVariables: extractVariables(
-      "Bonjour, {{1}} informe qu'une nouvelle note a été publiée pour {{2}} en {{3}}. Note obtenue : {{4}}. Contact de l'école : {{5}}. Merci.",
+      "Bonjour, {{school_name}} informe qu'une nouvelle note a été publiée pour {{eleve}} en {{matiere}}. Note obtenue : {{note}}. Contact de l'école : {{contact_ecole}}. Merci.",
     ),
     variableNames: ['school_name', 'eleve', 'matiere', 'note', 'contact_ecole'],
-    buttonUrl: 'https://wa.me/{{1}}',
-    buttonText: "Répondre à l'école",
+    buttonUrl: BUTTON_REPLY_URL,
+    buttonText: BUTTON_REPLY_TEXT,
     example: ['École Les Étoiles', 'Aïcha K.', 'Mathématiques', '14,5/20', EXAMPLE_SCHOOL_PHONE_DISPLAY],
     metaCreationPayload: buildMetaPayload(
       'note_publiee',
       'fr',
       'UTILITY',
-      "Bonjour, {{1}} informe qu'une nouvelle note a été publiée pour {{2}} en {{3}}. Note obtenue : {{4}}. Contact de l'école : {{5}}. Merci.",
+      "Bonjour, {{school_name}} informe qu'une nouvelle note a été publiée pour {{eleve}} en {{matiere}}. Note obtenue : {{note}}. Contact de l'école : {{contact_ecole}}. Merci.",
       ['École Les Étoiles', 'Aïcha K.', 'Mathématiques', '14,5/20', EXAMPLE_SCHOOL_PHONE_DISPLAY],
-      'https://wa.me/{{1}}',
-      "Répondre à l'école",
+      BUTTON_REPLY_URL,
+      BUTTON_REPLY_TEXT,
     ),
   },
   {
@@ -297,22 +317,22 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     category: 'MARKETING',
     creditCost: 6,
     bodyText:
-      "Bonjour, {{1}} vous informe : {{2}}. Contact de l'école : {{3}}. Merci.",
+      "Bonjour, {{school_name}} vous informe : {{annonce}}. Contact de l'école : {{contact_ecole}}. Merci.",
     bodyVariables: extractVariables(
-      "Bonjour, {{1}} vous informe : {{2}}. Contact de l'école : {{3}}. Merci.",
+      "Bonjour, {{school_name}} vous informe : {{annonce}}. Contact de l'école : {{contact_ecole}}. Merci.",
     ),
     variableNames: ['school_name', 'annonce', 'contact_ecole'],
-    buttonUrl: 'https://wa.me/{{1}}',
-    buttonText: "Répondre à l'école",
+    buttonUrl: BUTTON_REPLY_URL,
+    buttonText: BUTTON_REPLY_TEXT,
     example: ['École Les Étoiles', 'Réunion de parents le 20/10/2026 à 10 h dans la cour de l\u2019école', EXAMPLE_SCHOOL_PHONE_DISPLAY],
     metaCreationPayload: buildMetaPayload(
       'annonce_ecole',
       'fr',
       'MARKETING',
-      "Bonjour, {{1}} vous informe : {{2}}. Contact de l'école : {{3}}. Merci.",
+      "Bonjour, {{school_name}} vous informe : {{annonce}}. Contact de l'école : {{contact_ecole}}. Merci.",
       ['École Les Étoiles', 'Réunion de parents le 20/10/2026 à 10 h dans la cour de l\u2019école', EXAMPLE_SCHOOL_PHONE_DISPLAY],
-      'https://wa.me/{{1}}',
-      "Répondre à l'école",
+      BUTTON_REPLY_URL,
+      BUTTON_REPLY_TEXT,
     ),
   },
 ];
@@ -324,7 +344,9 @@ export function getCloudTemplate(templateKey: string): CloudTemplateDef | undefi
 
 /**
  * Construit les `components` d'un appel d'envoi Meta pour un modèle du registre.
- * @param variables valeurs indexées par nom de variable (var_1, var_2…) ou positionnel (1, 2…)
+ * ⭐ I3 : les corps portent des variables NOMMÉES — l'API d'envoi Meta attend
+ * les paramètres en tableau POSITIONNEL dans l'ordre d'apparition.
+ * @param variables valeurs indexées par nom de variable (school_name, montant…)
  * @param schoolPhoneSuffix numéro de l'école sans « + » (paramètre du bouton wa.me)
  */
 export function buildCloudSendComponents(
@@ -333,10 +355,9 @@ export function buildCloudSendComponents(
   schoolPhoneSuffix: string,
 ): Record<string, any>[] {
   const parameters = def.bodyVariables.map((name, idx) => {
-    const semantic = def.variableNames?.[idx];
     const value =
-      (semantic ? variables[semantic] : undefined)
-      ?? variables[name]
+      variables[name]
+      ?? variables[`var_${idx + 1}`]
       ?? variables[String(idx + 1)]
       ?? '';
     return { type: 'text', text: value };
@@ -357,17 +378,18 @@ export function buildCloudSendComponents(
 
 /**
  * Rend le corps du modèle avec les variables pour l'aperçu/audit (message du log).
+ * ⭐ I3 : substitution des variables NOMMÉES {{snake_case}}.
  */
 export function renderCloudTemplateBody(def: CloudTemplateDef, variables: Record<string, string>): string {
   let out = def.bodyText;
   def.bodyVariables.forEach((name, idx) => {
-    const semantic = def.variableNames?.[idx];
     const value =
-      (semantic ? variables[semantic] : undefined)
-      ?? variables[name]
+      variables[name]
+      ?? variables[`var_${idx + 1}`]
       ?? variables[String(idx + 1)]
       ?? '';
-    out = out.split(`{{${idx + 1}}}`).join(value);
+    const safeValue = String(value).replace(/\$/g, '$$$$');
+    out = out.split(`{{${name}}}`).join(safeValue);
   });
   return out;
 }

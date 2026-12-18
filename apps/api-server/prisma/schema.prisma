@@ -8776,8 +8776,6 @@ model BulletinSendingCriteria {
   minPaymentPercentage     Int      @default(100)
   allowDownloadByParents   Boolean  @default(true)
   requireDirectorSignature Boolean  @default(true)
-  requireTeacherSignature  Boolean  @default(true)
-  autoSendAfterTeacherSign Boolean  @default(false)
   notifyParentOnSend       Boolean  @default(true)
   reminderDaysBeforeBlock  Int      @default(7)
   customMessage            String?
@@ -18681,7 +18679,8 @@ model WhatsappTemplate {
   /// PENDING | APPROVED | REJECTED | PAUSED
   metaStatus  String   @default("PENDING") @map("meta_status")
   bodyPreview String?  @map("body_preview")
-  /// Noms des variables du corps dans l'ordre {{1}}..{{N}}
+  /// Noms des variables NOMMÉES du corps, dans l'ordre d'apparition
+  /// ({{snake_case}} — minuscules/tirets bas/chiffres, règle Meta I3 2026-12-18)
   variables   Json?
   updatedAt   DateTime @updatedAt @map("updated_at")
 

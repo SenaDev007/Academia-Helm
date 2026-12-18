@@ -11,6 +11,9 @@
  * ============================================================================
  */
 
+import { PrismaService } from '../database/prisma.service';
+import { resolveSchoolLevelFilter } from '../common/context/resolve-school-level';
+
 const DIRECTION_BASE_ROLES = new Set([
   'DIRECTEUR', 'DIRECTOR', 'DIRECTEUR_GENERAL', 'DIRECTEUR_ETABLISSEMENT',
   'DIRECTEUR_ADJOINT', 'DIRECTEUR_DES_ETUDES', 'PROVISEUR', 'SUPER_DIRECTOR',
@@ -33,16 +36,70 @@ function stripSuffix(role: string): string {
 
 /**
  * ⭐ Périmètre niveau FAIL-CLOSED :
- *   - scope absent ou non résolu → [] (aucun niveau visible) ;
- *   - transverse/promoteur (allLevels) → null (pas de filtre — tous niveaux) ;
+ *   - scope absent → [] (aucun niveau visible) ;
+ *   - transverse/promoteur (allLevels) → null (pas de filtre — tous niveaux),
+ *     Y COMPRIS le scope rétro-compat « open » (resolved:false + allLevels:true
+ *     — compte direction sans profil staff : AccessScopeService le rend
+ *     volontairement ouvert ; le risk-score doit suivre la même règle) ;
+ *   - scope non résolu sans allLevels → [] (aucun niveau visible) ;
  *   - sinon → levelIds du scope (tableau non vide garanti).
  */
 export function scopeLevelIds(scope: any): string[] | null {
-  if (!scope || scope.resolved === false) return [];
-  if (scope?.allLevels) return null;
+  if (!scope) return [];
+  if (scope.allLevels === true) return null;
+  if (scope.resolved === false) return [];
   const ids: any = scope?.levelIds;
   if (Array.isArray(ids) && ids.length > 0) return ids.map(String);
   return [];
+}
+
+/**
+ * ⭐ 2026-12-18 (I1 — retour promoteur « tout doit être bien scopé par
+ *    niveau ») : périmètre EFFECTIF = périmètre du compte ∩ filtre niveau
+ *    demandé par le client (sélecteur Maternelle/Primaire/Secondaire).
+ *
+ *  - scope = null (promoteur/transverse)  : le filtre demandé s'applique
+ *    tel quel (null = tous les niveaux du tenant) ;
+ *  - scope = [ids] (directeur MAT_PRI/SEC) : le filtre demandé est
+ *    INTERSECTÉ avec le périmètre — un directeur secondaire qui demande
+ *    « Maternelle » obtient [] (fail-closed, aucune fuite) ;
+ *  - filtre non fourni → périmètre du compte.
+ *
+ * @returns null = aucun filtre (tout le périmètre) ; [] = rien ; sinon ids.
+ */
+export async function computeEffectiveLevelIds(
+  prisma: PrismaService,
+  tenantId: string,
+  scope: any,
+  requestedSchoolLevelId?: string | null,
+): Promise<string[] | null> {
+  const scopeIds = scopeLevelIds(scope);
+  if (scopeIds && scopeIds.length === 0) return []; // périmètre vide → rien
+
+  let requestedIds: string[] | null = null;
+  if (requestedSchoolLevelId && String(requestedSchoolLevelId).trim()) {
+    requestedIds = await resolveSchoolLevelFilter(prisma, tenantId, requestedSchoolLevelId);
+  }
+
+  if (scopeIds === null) return requestedIds; // promoteur : filtre libre
+  if (requestedIds === null) return scopeIds; // pas de filtre → périmètre
+  return requestedIds.filter((id) => scopeIds.includes(id));
+}
+
+/**
+ * Filtre SQL EXISTS sur le NIVEAU D'INSCRIPTION (StudentEnrollment.schoolLevelId
+ * — même colonne que le recalcul) : lecture et écriture alignées, un élève
+ * inscrit sans classe affectée (classId NULL) reste visible pour son niveau.
+ */
+export function enrollmentLevelExistsSql(
+  alias: string,
+  scoreTableAlias: string,
+  paramIndex: number,
+): string {
+  return ` AND EXISTS (SELECT 1 FROM student_enrollments ${alias}
+     WHERE ${alias}."studentId" = ${scoreTableAlias}."studentId"
+       AND ${alias}."academicYearId" = ${scoreTableAlias}."academicYearId"
+       AND ${alias}."schoolLevelId" = ANY($${paramIndex}::text[]))`;
 }
 
 /**

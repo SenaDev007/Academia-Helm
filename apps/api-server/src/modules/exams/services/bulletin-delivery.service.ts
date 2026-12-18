@@ -10,9 +10,9 @@
  *    communication Helm Connect pour le parent en question. »
  *
  * Deux niveaux de livraison, déclenchés dès qu'un bulletin est disponible
- * pour l'envoi (étape 5 du workflow « Envoyer aux parents », ou
- * automatiquement après signature/retour enseignant quand le critère
- * autoSendAfterTeacherSign est actif) :
+ * pour l'envoi (bouton « Envoyer aux parents » de la validation direction —
+ * ⭐ 2026-12-18 (I2) le workflow multi-étapes enseignant n'existe plus, les
+ * signatures étant appliquées automatiquement) :
  *
  *   1. E-MAIL  — EmailService.sendCategorized (PEDAGOGIE/BULLETIN) avec le
  *      PDF en pièce jointe. Uniquement aux parents dont l'adresse e-mail est

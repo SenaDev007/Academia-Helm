@@ -1440,51 +1440,10 @@ class TeacherRepository {
     }
   }
 
-  /// Signature de TOUS les bulletins d'une classe (d'un type d'éval).
-  Future<int> teacherSignBulletin({
-    required String classId,
-    required String periodId,
-    required String signature,
-    String? evaluationTypeId,
-  }) async {
-    final dynamic res = await _post(
-        '/institutional-exams/bulletins/class/$classId/teacher-sign',
-        <String, dynamic>{
-          'periodId': periodId,
-          'signature': signature,
-          if (evaluationTypeId != null && evaluationTypeId.isNotEmpty)
-            'evaluationTypeId': evaluationTypeId,
-        });
-    int countOf(dynamic v) => _n(v).toInt();
-    if (res is Map<String, dynamic>) {
-      return countOf(res['signedCount'] ?? res['count'] ?? 0);
-    }
-    return 0;
-  }
-
-  /// Renvoi des bulletins au directeur (avant signature). Réponse :
-  /// {returnedCount, signaturesReapplied}.
-  Future<(int, int)> teacherReturnBulletin({
-    required String classId,
-    required String periodId,
-    String? evaluationTypeId,
-  }) async {
-    final dynamic res = await _post(
-        '/institutional-exams/bulletins/class/$classId/teacher-return',
-        <String, dynamic>{
-          'periodId': periodId,
-          if (evaluationTypeId != null && evaluationTypeId.isNotEmpty)
-            'evaluationTypeId': evaluationTypeId,
-        });
-    if (res is Map<String, dynamic>) {
-      int countOf(dynamic v) => _n(v).toInt();
-      return (
-        countOf(res['returnedCount'] ?? 0),
-        countOf(res['signaturesReapplied'] ?? 0),
-      );
-    }
-    return (0, 0);
-  }
+  /// ⭐ 2026-12-18 (I2 — fin du workflow multi-étapes) : teacher-sign et
+  ///    teacher-return sont SUPPRIMÉS côté API — la signature de l'enseignant
+  ///    est appliquée automatiquement (autoApplyTeacherSignature) dès la
+  ///    validation de la direction.
 
   /// Signature numérotée du profil enseignant (matching multi-stratégies
   /// identique à [myTimetable] étape 1 : userId || user.id || email ||

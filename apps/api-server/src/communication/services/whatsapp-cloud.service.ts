@@ -408,8 +408,13 @@ export class WhatsAppCloudService {
     }
 
     // Claim atomique : un seul worker peut envoyer un message donné.
+    // ⭐ FIX 2026-12-19 (test API Cloud promoteur) : la table whatsapp_logs a
+    //    une colonne camelCase « "updatedAt" » (Prisma sans @map) — le SQL
+    //    brut visait « "updated_at" » (inexistant) → le claim levait
+    //    « column "updated_at" does not exist » à CHAQUE drain et AUCUN
+    //    message (simulation comme live) n'était jamais pris en charge.
     const claimed: Array<{ id: string }> | undefined = await this.prisma.$queryRawUnsafe(
-      `UPDATE whatsapp_logs SET "status" = 'SENDING', "updated_at" = NOW()
+      `UPDATE whatsapp_logs SET "status" = 'SENDING', "updatedAt" = NOW()
        WHERE "id" = $1 AND "status" = 'QUEUED' RETURNING "id"`,
       logId,
     );

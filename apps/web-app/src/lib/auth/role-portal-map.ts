@@ -495,7 +495,7 @@ const LEVEL_SUFFIX_LABELS: Record<string, string> = {
   MATERNELLE: 'Maternelle',
   PRIMAIRE: 'Primaire',
   SECONDAIRE: 'Secondaire',
-  MAT_PRI: 'Maternelle + Primaire',
+  MAT_PRI: 'Maternelle / Primaire',
   MAT: 'Maternelle',
   PRI: 'Primaire',
   SEC: 'Secondaire',

@@ -159,13 +159,20 @@ function useFinanceKpis(academicYearId?: string, schoolLevelId?: string) {
 // Hook — recette du jour
 // ──────────────────────────────────────────────────────────────────────────
 
-function useTodayRevenue() {
+function useTodayRevenue(academicYearId?: string, schoolLevelId?: string) {
   return useQuery({
-    queryKey: ['dashboard', 'today-revenue'],
+    queryKey: ['dashboard', 'today-revenue', academicYearId, schoolLevelId],
     queryFn: async () => {
       // ⭐ Appeler /api/finance/reports/today (backend NestJS)
       //    qui renvoie { total, count, expenses, net, date }
-      const data = await fetchJson('/api/finance/payments/today');
+      // ⭐ 2026-12-18 — filtre niveau transmis : la carte recette du jour
+      //    respecte la sélection du sélecteur de niveau (le périmètre du
+      //    directeur reste appliqué par le scope serveur).
+      const params = new URLSearchParams();
+      if (academicYearId) params.set('academicYearId', academicYearId);
+      if (schoolLevelId && schoolLevelId !== 'ALL') params.set('schoolLevelId', schoolLevelId);
+      const url = `/api/finance/payments/today${params.toString() ? `?${params.toString()}` : ''}`;
+      const data = await fetchJson(url);
       return data?.total ?? data?.amount ?? 0;
     },
     staleTime: 60 * 1000,
@@ -1806,7 +1813,7 @@ export default function PilotageDashboardV2({ showQuickAccess = true }: Pilotage
   const weightedAvgQuery = useWeightedAverage(academicYearId, schoolLevelId);
   const studentsStatsQuery = useStudentsStatistics(academicYearId, schoolLevelId);
   const financeKpisQuery = useFinanceKpis(academicYearId, schoolLevelId);
-  const todayRevenueQuery = useTodayRevenue();
+  const todayRevenueQuery = useTodayRevenue(academicYearId, schoolLevelId);
 
   const isLoading = consolidatedQuery.isLoading || studentsStatsQuery.isLoading;
   const consolidated = consolidatedQuery.data;

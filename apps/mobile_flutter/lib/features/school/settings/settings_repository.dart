@@ -229,6 +229,24 @@ class SettingsRepository {
   Future<Map<String, dynamic>?> bilingualBillingImpact() async =>
       _asMap(await _getRaw('/settings/bilingual/billing-impact'));
 
+  // ⭐ 2026-12-18 — parité web complète de l'onglet Bilingue : flux OTP
+  //    d'activation sécurisée, statut d'expiration et création de la
+  //    structure EN (seed manuel).
+
+  /// POST /settings/bilingual/request-otp — demande un code OTP (email).
+  Future<bool> requestBilingualOtp() =>
+      _action(() => _dio.post<dynamic>('/settings/bilingual/request-otp',
+          data: <String, dynamic>{}));
+
+  /// GET /settings/bilingual/expiry-status — expiration + OTP en cours.
+  Future<Map<String, dynamic>?> bilingualExpiryStatus() async =>
+      _asMap(await _getRaw('/settings/bilingual/expiry-status'));
+
+  /// POST /settings/bilingual/seed-en-structure — crée la structure EN.
+  Future<bool> seedEnStructure() =>
+      _action(() => _dio.post<dynamic>('/settings/bilingual/seed-en-structure',
+          data: <String, dynamic>{}));
+
   // ── Structure pédagogique ─────────────────────────────────────────────────
 
   Future<Map<String, dynamic>?> pedagogicalStructure() async =>
@@ -244,6 +262,60 @@ class SettingsRepository {
 
   Future<List<Map<String, dynamic>>> educationSeries() async =>
       _asMapList(await _getRaw('/settings/education/series'));
+
+  // ⭐ 2026-12-18 — parité web de l'onglet Structure : initialisation, CRUD
+  //    séries, classes officielles (classrooms) et sections physiques.
+
+  /// POST /settings/education/structure/initialize — structure par défaut.
+  Future<bool> initializeEducationStructure() =>
+      _action(() => _dio.post<dynamic>(
+          '/settings/education/structure/initialize',
+          data: <String, dynamic>{}));
+
+  /// POST /settings/education/series — { name, levelId?, cycle? }.
+  Future<bool> createEducationSeries(Map<String, dynamic> body) =>
+      _action(() => _dio.post<dynamic>('/settings/education/series', data: body));
+
+  /// DELETE /settings/education/series/:id.
+  Future<bool> deleteEducationSeries(String id) =>
+      _action(() => _dio.delete<dynamic>('/settings/education/series/$id'));
+
+  /// GET /settings/education/classrooms?academic_year_id=… — classes
+  /// officielles par année (miroir web getEducationClassrooms).
+  Future<List<Map<String, dynamic>>> educationClassrooms(String academicYearId) async =>
+      _asMapList(await _getRaw('/settings/education/classrooms',
+          query: <String, dynamic>{'academic_year_id': academicYearId}));
+
+  /// POST /settings/education/classrooms — classe officielle par année.
+  Future<bool> createEducationClassroom(Map<String, dynamic> body) =>
+      _action(() => _dio.post<dynamic>('/settings/education/classrooms', data: body));
+
+  /// DELETE /settings/education/classrooms/:id (refusée si élèves liés).
+  Future<bool> deleteEducationClassroom(String id) =>
+      _action(() => _dio.delete<dynamic>('/settings/education/classrooms/$id'));
+
+  /// GET /pedagogy/academic-structure/sections?academicYearId=… — sections
+  /// physiques A/B/C (miroir web settings page.tsx).
+  Future<List<Map<String, dynamic>>> classSections(String academicYearId) async =>
+      _asMapList(await _getRaw('/pedagogy/academic-structure/sections',
+          query: <String, dynamic>{'academicYearId': academicYearId}));
+
+  /// POST /pedagogy/academic-structure/sections — création multiple
+  /// { officialClassId, count, academicYearId } (CE1 A/B/C…).
+  Future<bool> createClassSections(Map<String, dynamic> body) =>
+      _action(() => _dio.post<dynamic>(
+          '/pedagogy/academic-structure/sections', data: body));
+
+  /// DELETE /pedagogy/academic-structure/sections/:id.
+  Future<bool> deleteClassSection(String id) =>
+      _action(() => _dio.delete<dynamic>('/pedagogy/academic-structure/sections/$id'));
+
+  /// POST /pedagogy/academic-structure/sections/sync?academicYearId=… —
+  /// synchronisation des sections (création des manquantes).
+  Future<bool> syncClassSections(String academicYearId) => _action(() =>
+      _dio.post<dynamic>('/pedagogy/academic-structure/sections/sync',
+          queryParameters: <String, dynamic>{'academicYearId': academicYearId},
+          data: <String, dynamic>{}));
 
   // ── Signature de direction ────────────────────────────────────────────────
   // ⭐ 2026-12-09 — CORRECTIF « zone de signature absente » : le mobile
@@ -348,6 +420,16 @@ class SettingsRepository {
       () => _dio.post<dynamic>('/settings/features/$code/disable',
           data: <String, dynamic>{}));
 
+  // ⭐ 2026-12-18 — parité web onglet Modules : toggles GLOBAUX
+  //    « Tous les modules affichés » (enable-all / disable-all).
+  Future<bool> enableAllFeatures() => _action(() =>
+      _dio.post<dynamic>('/settings/features/enable-all',
+          data: <String, dynamic>{}));
+
+  Future<bool> disableAllFeatures() => _action(() =>
+      _dio.post<dynamic>('/settings/features/disable-all',
+          data: <String, dynamic>{}));
+
   // ── Rôles & utilisateurs (RBAC) ───────────────────────────────────────────
 
   Future<List<Map<String, dynamic>>> roles() async =>
@@ -369,6 +451,20 @@ class SettingsRepository {
   Future<bool> revokeRole(String userId, String roleId) => _action(() =>
       _dio.post<dynamic>('/settings/users/$userId/revoke-role',
           data: <String, dynamic>{'roleId': roleId}));
+
+  // ⭐ 2026-12-18 — parité web onglet Rôles : matrice des permissions
+  //    (édition PUT) + initialisation RBAC.
+
+  /// PUT /settings/roles/:id/permissions — { permissionIds } (matrice).
+  Future<bool> updateRolePermissions(String roleId, List<String> permissionIds) =>
+      _action(() => _dio.put<dynamic>('/settings/roles/$roleId/permissions',
+          data: <String, dynamic>{'permissionIds': permissionIds}));
+
+  /// POST /settings/rbac/ensure-initialized — crée rôles + permissions
+  /// plateforme/école si absents (bouton « Initialiser » web).
+  Future<bool> ensureRbacInitialized() =>
+      _action(() => _dio.post<dynamic>('/settings/rbac/ensure-initialized',
+          data: <String, dynamic>{}));
 
   // ── E-mail école ──────────────────────────────────────────────────────────
 
@@ -414,6 +510,60 @@ class SettingsRepository {
   Future<bool> resendWhatsappBlocked(String id) => _action(
       () => _dio.post<dynamic>('/settings/whatsapp/blocked/$id/resend',
           data: <String, dynamic>{}));
+
+  // ⭐ 2026-12-18 — parité web complète de l'onglet WhatsApp : catalogue de
+  //    plans + recharge, abonnement en ligne (FedaPay), OTP manuel, historique
+  //    de consommation, paiements/reçus, sync Meta, repli email, préférences.
+
+  /// GET /settings/whatsapp/plans — catalogue { plans, billingCycle }.
+  Future<Map<String, dynamic>?> whatsappPlans() async =>
+      _asMap(await _getRaw('/settings/whatsapp/plans'));
+
+  /// GET /settings/whatsapp/preferences.
+  Future<Map<String, dynamic>?> whatsappPreferences() async =>
+      _asMap(await _getRaw('/settings/whatsapp/preferences'));
+
+  /// GET /settings/whatsapp/history?page=&pageSize= — journal d'envoi.
+  Future<List<Map<String, dynamic>>> whatsappHistory({int page = 1, int pageSize = 15}) async =>
+      _asMapList(await _getRaw('/settings/whatsapp/history',
+          query: <String, dynamic>{'page': '$page', 'pageSize': '$pageSize'}));
+
+  /// GET /settings/whatsapp/payments — paiements/reçus.
+  Future<List<Map<String, dynamic>>> whatsappPayments() async =>
+      _asMapList(await _getRaw('/settings/whatsapp/payments'));
+
+  /// POST /settings/whatsapp/online-payment — lien FedaPay
+  /// { type: PLAN|TOPUP, planId?, billingCycle? } → { paymentUrl }.
+  Future<Map<String, dynamic>?> createWhatsappOnlinePayment(Map<String, dynamic> body) =>
+      _postMap('/settings/whatsapp/online-payment', body);
+
+  /// GET /settings/whatsapp/payments/:reference/status.
+  Future<Map<String, dynamic>?> whatsappPaymentStatus(String reference) async =>
+      _asMap(await _getRaw('/settings/whatsapp/payments/$reference/status'));
+
+  /// POST /settings/whatsapp/manual-payment/request-otp — paiement OTP.
+  Future<Map<String, dynamic>?> requestWhatsappOtp(Map<String, dynamic> body) =>
+      _postMap('/settings/whatsapp/manual-payment/request-otp', body);
+
+  /// POST /settings/whatsapp/manual-payment/verify-otp — { reference, code }.
+  Future<Map<String, dynamic>?> verifyWhatsappOtp(Map<String, dynamic> body) =>
+      _postMap('/settings/whatsapp/manual-payment/verify-otp', body);
+
+  /// POST /settings/whatsapp/email-fallback — { enabled }.
+  Future<bool> setWhatsappEmailFallback(bool enabled) => _action(() =>
+      _dio.post<dynamic>('/settings/whatsapp/email-fallback',
+          data: <String, dynamic>{'enabled': enabled}));
+
+  /// POST /settings/whatsapp/sync-templates — sync statuts Meta.
+  Future<Map<String, dynamic>?> syncWhatsappTemplates() async {
+    try {
+      final Response<dynamic> res = await _dio.post<dynamic>(
+          '/settings/whatsapp/sync-templates', data: <String, dynamic>{});
+      return _asMap(res.data);
+    } catch (_) {
+      return null;
+    }
+  }
 
   // ── Facturation ───────────────────────────────────────────────────────────
 

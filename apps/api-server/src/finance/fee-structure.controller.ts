@@ -179,6 +179,7 @@ export class FeeStructureController {
   @Get('overrides')
   async getOverrides(
     @TenantId() tenantId: string,
+    @CurrentUser() user: any,
     @Query('studentId') studentId?: string,
     @Query('academicYearId') academicYearId?: string,
     @Query('feeStructureId') feeStructureId?: string,
@@ -205,6 +206,10 @@ export class FeeStructureController {
       search,
       page: pageNum && !isNaN(pageNum) ? pageNum : undefined,
       limit: limitNum && !isNaN(limitNum) ? limitNum : undefined,
+      // ⭐ 2026-12-18 — périmètre du compte connecté : un directeur
+      //    maternelle+primaire ne voit plus les personnalisations du
+      //    secondaire (fin de la fuite « Mon périmètre » du tableau de bord).
+      scope: user?.scope,
     });
   }
 

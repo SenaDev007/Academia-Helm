@@ -44,6 +44,7 @@ class _OversightModuleScreenState extends ConsumerState<OversightModuleScreen> {
   bool _loading = true;
   bool _recalculating = false;
   OversightData? _data;
+  bool _autoRecalcDone = false;
 
   @override
   void initState() {
@@ -71,28 +72,46 @@ class _OversightModuleScreenState extends ConsumerState<OversightModuleScreen> {
       _data = data;
       _loading = false;
     });
+    // ⭐ 2026-12-18 — AUTO-RECALCUL (parité web DirectorRiskDashboard) : si
+    //    aucun score n'est encore calculé pour le périmètre, un recalcul est
+    //    déclenché AUTOMATIQUEMENT à l'ouverture (une seule fois par session
+    //    de page) — l'espace directeur se remplit sans clic.
+    if (!_autoRecalcDone &&
+        tenantId.isNotEmpty &&
+        yearId.isNotEmpty &&
+        (data.dashboard?.total ?? 0) == 0 &&
+        !_recalculating) {
+      _autoRecalcDone = true;
+      await _recalculate(silent: true);
+    }
   }
 
-  Future<void> _recalculate() async {
+  Future<void> _recalculate({bool silent = false}) async {
     final OversightRepository? repo = _repo;
     final String? tenantId = ref.read(authControllerProvider).tenant?.id;
-    if (repo == null || tenantId == null || _recalculating) return;
+    final String? yearId =
+        academicYearIdFrom(ref) ?? ref.read(authControllerProvider).tenant?.academicYearId;
+    if (repo == null || tenantId == null || yearId == null || _recalculating) return;
     setState(() => _recalculating = true);
     try {
-      await repo.recalculate(tenantId);
+      await repo.recalculate(tenantId, yearId);
       await _load();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('✅ Scores de risque recalculés.',
-            style: TextStyle(fontSize: 12.5)),
-      ));
+      if (!silent) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('✅ Scores de risque recalculés.',
+              style: TextStyle(fontSize: 12.5)),
+        ));
+      }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('Recalcul impossible : $e',
-            style: const TextStyle(fontSize: 12.5)),
-        backgroundColor: HelmPalette.crimson600,
-      ));
+      if (!silent) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Recalcul impossible : $e',
+              style: const TextStyle(fontSize: 12.5)),
+          backgroundColor: HelmPalette.crimson600,
+        ));
+      }
     } finally {
       if (mounted) setState(() => _recalculating = false);
     }

@@ -223,10 +223,11 @@ class OversightRepository {
   }
 
   /// Recalculer les scores de risque (POST, comme le bouton web).
-  Future<void> recalculate(String tenantId) async {
+  /// ⭐ academicYearId requis par l'API (quarterId résolu automatiquement).
+  Future<void> recalculate(String tenantId, String academicYearId) async {
     await _dio.post<dynamic>('/risk-score/recalculate',
         queryParameters: <String, dynamic>{'tenantId': tenantId},
-        data: <String, dynamic>{});
+        data: <String, dynamic>{'academicYearId': academicYearId});
   }
 
   Future<dynamic> _get(String path, Map<String, dynamic> query) async {

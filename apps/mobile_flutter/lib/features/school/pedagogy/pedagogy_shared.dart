@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -16,6 +17,7 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/user_scope.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/zoomable_table.dart';
+import 'peda_insertions.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Widgets partagés du module Organisation Pédagogique — badges statut,
@@ -196,11 +198,93 @@ String _pedaEscape(String s) => s
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;');
 
+/// ⭐ 2026-12-18 — extrait les marqueurs OPALES {{raw:<base64>}} d'une ligne
+/// AVANT l'échappement HTML (le payload doit passer intact) et renvoie
+/// [ligneSanitisée, liste de HTML brut à substituer].
+(String, List<String>) _pedaExtractRaw(String line) {
+  final List<String> raws = <String>[];
+  final RegExp re = RegExp(r'\{\{raw:([^}]+)\}\}');
+  final StringBuffer buf = StringBuffer();
+  int pos = 0;
+  for (final RegExpMatch m in re.allMatches(line)) {
+    buf.write(line.substring(pos, m.start));
+    final String? html = pedaUnwrapRawHtml(m.group(0)!);
+    if (html != null && html.isNotEmpty) {
+      raws.add(html);
+      buf.write('\u0000RAW${raws.length - 1}\u0000');
+    }
+    pos = m.end;
+  }
+  buf.write(line.substring(pos));
+  return (buf.toString(), raws);
+}
+
+/// ⭐ 2026-12-18 — transformation de casse (miroir web, accents FR gérés).
+String _pedaTransformCase(String text, String mode) {
+  switch (mode) {
+    case 'upper':
+      return text.toUpperCase();
+    case 'lower':
+      return text.toLowerCase();
+    case 'sentence':
+      // Première lettre de chaque phrase en majuscule.
+      final StringBuffer out = StringBuffer();
+      bool capNext = true;
+      for (final int rune in text.runes) {
+        final String ch = String.fromCharCode(rune);
+        final bool isSep = '.!?'.contains(ch) || ch == '\n';
+        out.write(capNext && _pedaIsLetter(ch) ? ch.toUpperCase() : ch);
+        capNext = isSep || (capNext && !_pedaIsLetter(ch));
+      }
+      return out.toString();
+    case 'words':
+      return text
+          .split(' ')
+          .map((String w) => w.isEmpty
+              ? w
+              : w.substring(0, 1).toUpperCase() + w.substring(1))
+          .join(' ');
+    case 'toggle':
+      final StringBuffer out = StringBuffer();
+      for (final int rune in text.runes) {
+        final String ch = String.fromCharCode(rune);
+        out.write(ch == ch.toUpperCase() ? ch.toLowerCase() : ch.toUpperCase());
+      }
+      return out.toString();
+  }
+  return text;
+}
+
+bool _pedaIsLetter(String ch) =>
+    RegExp(r'[A-Za-zÀ-ÖØ-öø-ÿ]').hasMatch(ch);
+
+/// Substitue les placeholders de HTML brut après échappement/conversions.
+String _pedaRestoreRaw(String s, List<String> raws) {
+  for (int i = 0; i < raws.length; i++) {
+    s = s.replaceAll('\u0000RAW$i\u0000', raws[i]);
+  }
+  return s;
+}
+
 /// Conversion ligne simple : marqueurs → HTML (après échappement).
 /// ⭐ 2026-12-18 — parité complète des insertions web : italique, souligné,
-/// alignement, images inline (miroir des boutons du RichTextEditor web).
+/// alignement, images inline, INSERTIONS RICHES ({{raw:…}} figures/formes/
+/// graphiques/calligraphie/tableaux avancés), POLICE {{ff:…}} et TAILLE
+/// {{sz:N}} (miroir des menus Police/Taille du RichTextEditor web).
 String _pedaLineToRichHtml(String line) {
-  var s = _pedaEscape(line);
+  final (String, List<String>) extracted = _pedaExtractRaw(line);
+  final String stripped = extracted.$1;
+  final List<String> raws = extracted.$2;
+  var s = _pedaEscape(stripped);
+  // ── POLICE : {{ff:Nom}}…{{/ff}} → <span style="font-family:'Nom',…"> ──
+  s = s.replaceAllMapped(
+      RegExp(r'\{\{ff:([^}]+)\}\}([\s\S]*?)\{\{/ff\}\}'),
+      (Match m) =>
+          '<span style="font-family:\'${m[1]}\',sans-serif">${m[2]}</span>');
+  // ── TAILLE : {{sz:N}}…{{/sz}} → <span style="font-size:Npx"> ──
+  s = s.replaceAllMapped(
+      RegExp(r'\{\{sz:(\d+)\}\}([\s\S]*?)\{\{/sz\}\}'),
+      (Match m) => '<span style="font-size:${m[1]}px">${m[2]}</span>');
   // ── Insertion IMAGE : {{img:dataURL}} → <img src> (réel pour le web) ──
   s = s.replaceAllMapped(
       RegExp(r'\{\{img:([^}]+)\}\}'),
@@ -222,7 +306,7 @@ String _pedaLineToRichHtml(String line) {
       RegExp(r'\^\{([^}]*)\}'), (Match m) => '<sup>${m[1]}</sup>');
   s = s.replaceAllMapped(
       RegExp(r'_\{([^}]*)\}'), (Match m) => '<sub>${m[1]}</sub>');
-  return s;
+  return _pedaRestoreRaw(s, raws);
 }
 
 /// Texte enrichi (marqueurs mobiles) → HTML web-conforme : tableaux
@@ -263,7 +347,7 @@ String pedaPlainToHtmlRich(String? text) {
       out.add(tb.toString());
       continue;
     }
-    // ── Alignement (::c:: centré · ::r:: droite) ──
+    // ── Alignement (::l:: gauche · ::c:: centré · ::r:: droite · ::j:: justifié) ──
     String line = srcLines[i];
     String? align;
     final String trimmed = line.trim();
@@ -273,12 +357,52 @@ String pedaPlainToHtmlRich(String? text) {
     } else if (trimmed.startsWith('::r::')) {
       align = 'right';
       line = trimmed.substring(5);
+    } else if (trimmed.startsWith('::l::')) {
+      align = 'left';
+      line = trimmed.substring(5);
+    } else if (trimmed.startsWith('::j::')) {
+      align = 'justify';
+      line = trimmed.substring(5);
     }
     final String html = _pedaLineToRichHtml(line);
     out.add(align != null
         ? '<div style="text-align:$align">$html</div>'
         : html);
     i++;
+  }
+  return _pedaBuildListBlocks(out);
+}
+
+/// ⭐ 2026-12-18 — VRAIES LISTES web : les lignes « • … » consécutives sont
+/// groupées en <ul><li>…</li></ul> et « 1. … » en <ol><li>…</li></ol> (le
+/// préfixe est retiré — le web numérote/bulle lui-même, rendu identique).
+String _pedaBuildListBlocks(List<String> items) {
+  final List<String> out = <String>[];
+  int i = 0;
+  final RegExp bulletRe = RegExp(r'^•\s*');
+  final RegExp numRe = RegExp(r'^\d+\.\s*');
+  while (i < items.length) {
+    final String it = items[i];
+    if (bulletRe.hasMatch(it) && !it.contains('<table') && !it.contains('<div style')) {
+      final List<String> lis = <String>[];
+      while (i < items.length && bulletRe.hasMatch(items[i]) &&
+          !items[i].contains('<table') && !items[i].contains('<div style')) {
+        lis.add('<li>${items[i].replaceFirst(bulletRe, '')}</li>');
+        i++;
+      }
+      out.add('<ul>${lis.join('')}</ul>');
+    } else if (numRe.hasMatch(it) && !it.contains('<table') && !it.contains('<div style')) {
+      final List<String> lis = <String>[];
+      while (i < items.length && numRe.hasMatch(items[i]) &&
+          !items[i].contains('<table') && !items[i].contains('<div style')) {
+        lis.add('<li>${items[i].replaceFirst(numRe, '')}</li>');
+        i++;
+      }
+      out.add('<ol>${lis.join('')}</ol>');
+    } else {
+      out.add(it);
+      i++;
+    }
   }
   return out.join('<br>');
 }
@@ -325,7 +449,7 @@ Widget pedaImageFromDataUrl(String src, {double height = 64, double? width}) {
 ///   • ± Symboles mathématiques (sheet du web MathPanel : opérations,
 ///     comparaisons, géométrie, ensembles, fractions usuelles)
 /// L'enregistrement passe par pedaPlainToHtmlRich → HTML compris par le WEB.
-class PedaRichField extends StatelessWidget {
+class PedaRichField extends ConsumerWidget {
   const PedaRichField({
     super.key,
     required this.label,
@@ -444,7 +568,8 @@ class PedaRichField extends StatelessWidget {
   }
 
   // ⭐ 2026-12-18 — ALIGNEMENT des lignes sélectionnées (parité web) :
-  //    préfixe ::c:: (centré) / ::r:: (droite) → <div style="text-align:…">.
+  //    préfixe ::l:: (gauche) / ::c:: (centré) / ::r:: (droite) /
+  //    ::j:: (justifié) → <div style="text-align:…">.
   void _alignLines(BuildContext context, String marker) {
     final TextEditingValue v = controller.value;
     final TextSelection sel = v.selection;
@@ -460,13 +585,12 @@ class PedaRichField extends StatelessWidget {
     }
     final List<String> lines = v.text.substring(start, end).split('\n');
     final StringBuffer buf = StringBuffer();
+    const List<String> allMarkers = <String>['::c::', '::r::', '::l::', '::j::'];
     for (int i = 0; i < lines.length; i++) {
       final String line = lines[i];
       final bool already =
-          line.startsWith('::c::') || line.startsWith('::r::');
-      final String stripped = already
-          ? line.substring(5)
-          : line;
+          allMarkers.any((String m) => line.startsWith(m));
+      final String stripped = already ? line.substring(5) : line;
       buf.write('$marker$stripped');
       if (i < lines.length - 1) buf.write('\n');
     }
@@ -476,6 +600,161 @@ class PedaRichField extends StatelessWidget {
       selection: TextSelection(
           baseOffset: start, extentOffset: start + buf.length),
     );
+  }
+
+  // ⭐ 2026-12-18 — CASSE (miroir web « Modifier la casse », accents FR) :
+  //    transformation EN PLACE de la sélection (5 modes).
+  void _transformCase(BuildContext context, String mode) {
+    final TextEditingValue v = controller.value;
+    final TextSelection sel = v.selection;
+    int start = sel.start < 0 ? v.text.length : sel.start;
+    int end = sel.end < 0 ? v.text.length : sel.end;
+    if (start > end) {
+      final int t = start;
+      start = end;
+      end = t;
+    }
+    final String inner = v.text.substring(start, end);
+    final String transformed = _pedaTransformCase(inner, mode);
+    final String next = v.text.replaceRange(start, end, transformed);
+    controller.value = TextEditingValue(
+      text: next,
+      selection: TextSelection(baseOffset: start, extentOffset: start + transformed.length),
+    );
+  }
+
+  /// Insère du HTML riche (web-exact) transporté en marqueur {{raw:…}}.
+  void _insertRawHtml(BuildContext context, String? html) {
+    if (html == null || html.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Insertion indisponible — vérifiez la connexion'),
+        backgroundColor: HelmPalette.crimson500,
+      ));
+      return;
+    }
+    _insert(context, '\n${pedaWrapRawHtml(html)}\n');
+  }
+
+  // ── Sheets d'insertion (miroir EXACT des dialogues web — HTML identique) ──
+  Future<void> _richInsertion(
+      BuildContext context, Future<String?> Function() sheet) async {
+    final String? html = await sheet();
+    if (html != null && context.mounted) {
+      _insertRawHtml(context, html);
+    }
+  }
+
+  /// ⭐ POLICE — miroir des 14 polices web (FONT_OPTIONS) → {{ff:…}}.
+  Future<void> _fontSheet(BuildContext context) async {
+    final Map<String, String>? picked = await showModalBottomSheet<Map<String, String>>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (BuildContext ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+          children: <Widget>[
+            const Text('Police de caractère',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, color: HelmPalette.graphite900)),
+            const SizedBox(height: 8),
+            for (final Map<String, String> f in kPedaFontOptions)
+              ListTile(
+                dense: true,
+                title: Text(f['label']!,
+                    style: TextStyle(
+                        fontSize: 13, fontFamily: _pedaFontFamily(f['value']!),
+                        color: HelmPalette.graphite900)),
+                onTap: () => Navigator.pop(ctx, f),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked != null) _wrap('{{ff:${picked['value']}}}', '{{/ff}}');
+  }
+
+  /// ⭐ TAILLE — miroir des tailles web (8 → 72 px) → {{sz:N}}.
+  Future<void> _sizeSheet(BuildContext context) async {
+    final int? picked = await showModalBottomSheet<int>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (BuildContext ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Text('Taille de police',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, color: HelmPalette.graphite900)),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  for (final int n in kPedaSizeOptions)
+                    InkWell(
+                      onTap: () => Navigator.pop(ctx, n),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: HelmPalette.borderLight),
+                        ),
+                        child: Text('$n px',
+                            style: TextStyle(
+                                fontSize: n.clamp(9, 22).toDouble(),
+                                fontWeight: FontWeight.w800,
+                                color: HelmPalette.graphite900)),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked != null) _wrap('{{sz:$picked}}', '{{/sz}}');
+  }
+
+  /// ⭐ CASSE — miroir des 5 modes web (transformation en place).
+  Future<void> _caseSheet(BuildContext context) async {
+    final String? mode = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (BuildContext ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            for (final MapEntry<String, String> m in const <String, String>{
+              'upper': 'MAJUSCULES',
+              'lower': 'minuscules',
+              'sentence': 'Première lettre de phrase',
+              'words': 'Première Lettre De Chaque Mot',
+              'toggle': 'iNVERSER LA CASSE',
+            }.entries)
+              ListTile(
+                dense: true,
+                title: Text(m.value, style: const TextStyle(fontSize: 13)),
+                onTap: () => Navigator.pop(ctx, m.key),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (mode != null) _transformCase(context, mode);
   }
 
   Future<void> _symbolsSheet(BuildContext context) async {
@@ -641,8 +920,30 @@ class PedaRichField extends StatelessWidget {
     );
   }
 
+  /// Aperçu mobile des polices web (famille système la plus proche).
+  static String _pedaFontFamily(String webFont) {
+    switch (webFont) {
+      case 'Caveat':
+      case 'Dancing Script':
+      case 'Playwrite FR Moderne':
+      case 'Playwrite FR Trad':
+        return 'cursive';
+      case 'Comic Neue':
+      case 'Patrick Hand':
+        return 'sans-serif';
+      case 'EB Garamond':
+      case 'Playfair Display':
+      case 'Tinos':
+        return 'serif';
+      case 'Lobster Two':
+        return 'cursive';
+      default:
+        return 'sans-serif';
+    }
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef widgetRef) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -664,10 +965,19 @@ class PedaRichField extends StatelessWidget {
               _toolBtn(context, 'S', 'Souligné', () => _wrap('__', '__')),
               _toolBtn(context, 'x²', 'Exposant', () => _wrap('^{', '}')),
               _toolBtn(context, 'x₂', 'Indice', () => _wrap('_{', '}')),
+              _toolBtn(context, '⇤', 'Aligner à gauche', () => _alignLines(context, '::l::')),
               _toolBtn(context, '⇉', 'Centrer les lignes sélectionnées',
                   () => _alignLines(context, '::c::')),
               _toolBtn(context, '⇥', 'Aligner à droite les lignes sélectionnées',
                   () => _alignLines(context, '::r::')),
+              _toolBtn(context, '≡', 'Justifier les lignes sélectionnées',
+                  () => _alignLines(context, '::j::')),
+              _toolBtn(context, 'F', 'Police de caractère',
+                  () => _fontSheet(context)),
+              _toolBtn(context, 'Aa', 'Taille de police',
+                  () => _sizeSheet(context)),
+              _toolBtn(context, 'Aa⁺', 'Modifier la casse',
+                  () => _caseSheet(context)),
               _toolBtn(context, '• Liste', 'Liste à puces',
                   () => _prefixLines((int i) => '• ')),
               _toolBtn(context, '1. Liste', 'Liste numérotée',
@@ -676,6 +986,18 @@ class PedaRichField extends StatelessWidget {
                   () => _pickImage(context)),
               _toolBtn(context, '⊞ Tableau', 'Insérer un tableau',
                   () => _tableDialog(context)),
+              _toolBtn(context, '⊞+', 'Tableaux avancés (proportionnalité, Pythagore, conversions)',
+                  () => _richInsertion(context, () => pedaAdvancedTableSheet(context, widgetRef))),
+              _toolBtn(context, '📐 Figures', 'Figures de géométrie (catalogue maternelle → CM2)',
+                  () => _richInsertion(context, () => pedaFigureSheet(context, widgetRef))),
+              _toolBtn(context, '◇ Formes', 'Formes Word (couleur, contour, taille)',
+                  () => _richInsertion(context, () => pedaShapeSheet(context, widgetRef))),
+              _toolBtn(context, '📈 Graphiques', 'Graphiques (bâtons, circulaire, histogramme, courbe)',
+                  () => _richInsertion(context, () => pedaGraphSheet(context, widgetRef))),
+              _toolBtn(context, '✎ Calligraphie', 'Feuille de calligraphie (réglure + modèles)',
+                  () => _richInsertion(context, () => pedaCalligraphySheet(context, widgetRef))),
+              _toolBtn(context, 'a/b Maths', 'Fractions empilées et opérations posées',
+                  () => _richInsertion(context, () => pedaMathSheet(context, widgetRef))),
               _toolBtn(context, '± Symboles',
                   'Symboles et opérations mathématiques',
                   () => _symbolsSheet(context)),
@@ -707,6 +1029,20 @@ class PedaRichField extends StatelessWidget {
 /// (cahier journal l.2593, fiches l.3463) : gras/italique/souligné,
 /// exposants/indices, puces <li>, tableaux lisibles « a | b | c », images →
 /// repère 🖼. Sans dépendance externe (aucun flutter_html — build Windows sûr).
+/// Rendu HTML v3 LECTURE SEULE — parité RIGOUREUSE avec le
+/// dangerouslySetInnerHTML web (cahier journal, fiches) :
+///   • <svg>…</svg> (figures/formes/graphiques/calligraphie insérés par le
+///     mobile OU le web) → rendu RÉEL via flutter_svg ;
+///   • <table class="ah-table"> (simples ET avancées : proportionnalité,
+///     Pythagore, conversions, opérations posées) → vraie grille Flutter
+///     avec en-têtes stylés (miroir des styles inline web) ;
+///   • <span class="ah-frac"> → fraction EMPILÉE (numérateur/dénominateur) ;
+///   • <span class="ah-op"> → opération posée en boîte monospace ;
+///   • <div style="text-align:…"> → alignement gauche/centre/droite/justifié ;
+///   • <ul>/<ol>/<li> → vraies puces / numérotation ;
+///   • <img> → image réelle (data URL ou http) ;
+///   • gras/italique/souligné/exposant/indice + POLICE (font-family) et
+///     TAILLE (font-size) des <span style="…"> web.
 class PedaHtmlText extends StatelessWidget {
   const PedaHtmlText(
       {super.key,
@@ -722,17 +1058,195 @@ class PedaHtmlText extends StatelessWidget {
   final FontWeight? weight;
   final int? maxLines;
 
-  List<InlineSpan> _build(String src, TextStyle base) {
+  @override
+  Widget build(BuildContext context) {
+    final String src = html ?? '';
+    if (src.trim().isEmpty) {
+      return Text('—',
+          style: TextStyle(fontSize: fontSize, color: HelmPalette.graphite500));
+    }
+    final TextStyle base = TextStyle(
+      fontSize: fontSize,
+      height: 1.35,
+      color: color ?? HelmPalette.graphite900,
+      fontWeight: weight ?? FontWeight.w500,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: _buildBlocks(src, base),
+    );
+  }
+
+  // ── Découpe en BLOCS (svg / table / fraction / op / listes / div-aligné) ──
+
+  List<Widget> _buildBlocks(String src, TextStyle base) {
+    final List<Widget> blocks = <Widget>[];
+    final RegExp blockRe = RegExp(
+      r'<svg[\s\S]*?</svg>'
+      r'|<table[\s\S]*?</table>'
+      r'|<ul[\s\S]*?</ul>'
+      r'|<ol[\s\S]*?</ol>',
+      caseSensitive: false,
+    );
+    int pos = 0;
+    for (final RegExpMatch m in blockRe.allMatches(src)) {
+      if (m.start > pos) {
+        _pushTextBlocks(src.substring(pos, m.start), base, blocks);
+      }
+      final String t = m.group(0)!;
+      final String low = t.toLowerCase();
+      if (low.startsWith('<svg')) {
+        blocks.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: SvgPicture.string(
+            t.contains('xmlns=') ? t : t.replaceFirst('<svg', '<svg xmlns="http://www.w3.org/2000/svg"'),
+            fit: BoxFit.contain,
+            width: double.infinity,
+            height: 110,
+          ),
+        ));
+      } else if (low.startsWith('<table')) {
+        blocks.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: _pedaHtmlTable(t, base),
+        ));
+      } else if (low.startsWith('<ul') || low.startsWith('<ol')) {
+        final bool ordered = low.startsWith('<ol');
+        final RegExp liRe = RegExp(r'<li[^>]*>([\s\S]*?)</li>', caseSensitive: false);
+        final List<RegExpMatch> lis = liRe.allMatches(t).toList();
+        for (int i = 0; i < lis.length; i++) {
+          final String inner = lis[i].group(1)!;
+          blocks.add(Padding(
+            padding: const EdgeInsets.only(left: 10, bottom: 2),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(ordered ? '${i + 1}. ' : '• ',
+                    style: base.copyWith(fontWeight: FontWeight.w700)),
+                Expanded(child: Text.rich(
+                    TextSpan(children: _buildInline(inner, base)),
+                    style: base)),
+              ],
+            ),
+          ));
+        }
+      }
+      pos = m.end;
+    }
+    if (pos < src.length) {
+      _pushTextBlocks(src.substring(pos), base, blocks);
+    }
+    if (blocks.isEmpty) {
+      blocks.add(Text('—', style: TextStyle(fontSize: fontSize, color: HelmPalette.graphite500)));
+    }
+    return blocks;
+  }
+
+  /// Texte/paragraphes/divs alignés/fractions/ops entre les gros blocs.
+  void _pushTextBlocks(String chunk, TextStyle base, List<Widget> blocks) {
+    // Fractions et opérations posées (spans balancés — ordre de position).
+    final List<(int, int, String)> marks = <(int, int, String)>[
+      ..._scanBalancedSpans(chunk, 'ah-frac'),
+      ..._scanBalancedSpans(chunk, 'ah-op'),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    int pos = 0;
+    for (final (int start, int end, String kind) in marks) {
+      if (start < pos) continue;
+      if (start > pos) {
+        _pushAlignedText(chunk.substring(pos, start), base, blocks);
+      }
+      final String body = chunk.substring(start, end);
+      if (kind == 'frac') {
+        blocks.add(Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: _pedaFraction(body, base),
+        ));
+      } else {
+        blocks.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: _pedaOperation(body, base),
+        ));
+      }
+      pos = end;
+    }
+    if (pos < chunk.length) {
+      _pushAlignedText(chunk.substring(pos), base, blocks);
+    }
+  }
+
+  /// Spans balancés (class="ah-frac|ah-op") — compte les <span> imbriqués.
+  List<(int, int, String)> _scanBalancedSpans(String src, String cls) {
+    final List<(int, int, String)> out = <(int, int, String)>[];
+    final RegExp open = RegExp('<span[^>]*class="[^"]*$cls[^"]*"[^>]*>', caseSensitive: false);
+    final RegExp tag = RegExp(r'<span[^>]*>|</span>', caseSensitive: false);
+    for (final RegExpMatch m in open.allMatches(src)) {
+      int depth = 1;
+      int idx = m.end;
+      while (idx < src.length && depth > 0) {
+        final RegExpMatch? t = tag.firstMatch(src.substring(idx));
+        if (t == null) break;
+        final String tagText = t.group(0)!;
+        depth += tagText.startsWith('</') ? -1 : 1;
+        idx += t.end;
+        if (depth == 0) {
+          out.add((m.start, idx, cls));
+        }
+      }
+    }
+    return out;
+  }
+
+  /// Paragraphes + divs alignés (text-align:left|center|right|justify).
+  void _pushAlignedText(String chunk, TextStyle base, List<Widget> blocks) {
+    final RegExp divRe =
+        RegExp(r'<div[^>]*style="[^"]*text-align:\s*(left|center|right|justify)[^"]*"[^>]*>([\s\S]*?)</div>', caseSensitive: false);
+    int pos = 0;
+    for (final RegExpMatch m in divRe.allMatches(chunk)) {
+      if (m.start > pos) {
+        _pushLines(chunk.substring(pos, m.start), base, blocks, null);
+      }
+      final String align = m.group(1)!;
+      final TextAlign ta = switch (align) {
+        'center' => TextAlign.center,
+        'right' => TextAlign.right,
+        'justify' => TextAlign.justify,
+        _ => TextAlign.left,
+      };
+      _pushLines(m.group(2)!, base, blocks, ta);
+      pos = m.end;
+    }
+    if (pos < chunk.length) {
+      _pushLines(chunk.substring(pos), base, blocks, null);
+    }
+  }
+
+  void _pushLines(String chunk, TextStyle base, List<Widget> blocks, TextAlign? align) {
+    final List<String> lines = chunk
+        .replaceAll(RegExp(r'</p>|</h[1-6]>|</div>|<br\s*/?>|</li>|</tr>', caseSensitive: false), '\n')
+        .split('\n');
+    for (final String line in lines) {
+      if (line.trim().isEmpty) continue;
+      blocks.add(Text.rich(
+        TextSpan(children: _buildInline(line, base)),
+        style: base,
+        textAlign: align,
+        softWrap: true,
+      ));
+    }
+  }
+
+  // ── Rendu INLINE (spans styles + tags classiques) ──
+  List<InlineSpan> _buildInline(String src, TextStyle base) {
     final List<InlineSpan> spans = <InlineSpan>[];
     final List<TextStyle> stack = <TextStyle>[base];
     final RegExp tag = RegExp(r'<[^>]+>');
     int pos = 0;
     void pushText(String s) {
       if (s.isEmpty) return;
-      spans.add(TextSpan(text: s, style: stack.last));
+      spans.add(TextSpan(text: pedaDecodeHtmlEntities(s), style: stack.last));
     }
-    // ⭐ 2026-12-18 — RENDU RÉEL des images insérées (data URL ou http) :
-    //    l'aperçu mobile affiche l'image (avant : repère 🖼 uniquement).
+
     void pushImage(String t) {
       final RegExpMatch? srcM =
           RegExp(r'src="([^"]+)"', caseSensitive: false).firstMatch(t);
@@ -751,25 +1265,39 @@ class PedaHtmlText extends StatelessWidget {
     }
 
     for (final RegExpMatch m in tag.allMatches(src)) {
-      if (m.start > pos) pushText(pedaDecodeHtmlEntities(src.substring(pos, m.start)));
+      if (m.start > pos) pushText(src.substring(pos, m.start));
       final String t = m[0]!.toLowerCase();
       final TextStyle cur = stack.last;
       if (t == '<br>' || t.startsWith('<br ')) {
         pushText('\n');
       } else if (t.startsWith('<img')) {
         pushImage(m[0]!);
-      } else if (t.startsWith('<li')) {
-        pushText('• ');
-      } else if (t.startsWith('</li') ||
-          t.startsWith('</p') ||
-          t.startsWith('</div') ||
-          t.startsWith('</h') ||
-          t.startsWith('</tr')) {
-        pushText('\n');
-      } else if (t.startsWith('</t')) {
-        pushText('  |  ');
       } else if (t.startsWith('</')) {
         if (stack.length > 1) stack.removeLast();
+      } else if (t.startsWith('<span') || t.startsWith('<font')) {
+        // ⭐ POLICE / TAILLE web : <span style="font-family:…;font-size:Npx">
+        TextStyle next = cur;
+        final RegExpMatch? styleM =
+            RegExp(r'style="([^"]*)"', caseSensitive: false).firstMatch(t);
+        final String style = styleM?.group(1) ?? '';
+        final RegExpMatch? ff =
+            RegExp(r"font-family:\s*'([^']+)'", caseSensitive: false).firstMatch(style);
+        if (ff != null) {
+          next = next.copyWith(fontFamily: _pedaWebFontFamily(ff.group(1)!));
+        }
+        final RegExpMatch? fs =
+            RegExp(r'font-size:\s*(\d+(?:\.\d+)?)px', caseSensitive: false).firstMatch(style);
+        if (fs != null) {
+          final double px = double.tryParse(fs.group(1)!) ?? fontSize;
+          // Échelle relative : 12.5px web ≈ fontSize courant.
+          next = next.copyWith(fontSize: (px / 12.5) * fontSize);
+        }
+        final RegExpMatch? fc =
+            RegExp(r'color:\s*(#[0-9a-fA-F]{3,6})', caseSensitive: false).firstMatch(style);
+        if (fc != null) {
+          next = next.copyWith(color: _pedaHexToColor(fc.group(1)!) ?? next.color);
+        }
+        stack.add(next);
       } else if (t == '<b>' || t == '<strong>') {
         stack.add(cur.copyWith(fontWeight: FontWeight.w800));
       } else if (t == '<i>' || t == '<em>') {
@@ -777,45 +1305,169 @@ class PedaHtmlText extends StatelessWidget {
       } else if (t == '<u>') {
         stack.add(cur.copyWith(decoration: TextDecoration.underline));
       } else if (t == '<sup>') {
-        stack.add(cur.copyWith(
-            fontSize: (fontSize * 0.72),
-            height: 1.0));
+        stack.add(cur.copyWith(fontSize: (fontSize * 0.72), height: 1.0));
       } else if (t == '<sub>') {
-        stack.add(cur.copyWith(
-            fontSize: (fontSize * 0.72),
-            height: 1.0));
+        stack.add(cur.copyWith(fontSize: (fontSize * 0.72), height: 1.0));
       }
       // balises ouvertes neutres (<p>, <div>, <table>, <tr>, <td>, <span>…)
       // : le style courant reste appliqué.
       pos = m.end;
     }
     if (pos < src.length) {
-      pushText(pedaDecodeHtmlEntities(src.substring(pos)));
+      pushText(src.substring(pos));
     }
     return spans;
   }
+}
 
-  @override
-  Widget build(BuildContext context) {
-    final String src = html ?? '';
-    if (src.trim().isEmpty) {
-      return Text('—',
-          style: TextStyle(fontSize: fontSize, color: HelmPalette.graphite500));
+/// Couleur hex web (#RGB / #RRGGBB) → Flutter Color (null si invalide).
+Color? _pedaHexToColor(String hex) {
+  final String h = hex.replaceAll('#', '');
+  try {
+    if (h.length == 6) {
+      return Color(int.parse(h, radix: 16) | 0xFF000000);
     }
-    final TextStyle base = TextStyle(
-      fontSize: fontSize,
-      height: 1.35,
-      color: color ?? HelmPalette.graphite900,
-      fontWeight: weight ?? FontWeight.w500,
-    );
-    return Text.rich(
-      TextSpan(children: _build(src, base)),
-      style: base,
-      maxLines: maxLines,
-      overflow: maxLines == null ? null : TextOverflow.ellipsis,
-    );
+    if (h.length == 3) {
+      final String e = h.split('').map((String c) => c + c).join();
+      return Color(int.parse(e, radix: 16) | 0xFF000000);
+    }
+  } catch (_) {}
+  return null;
+}
+
+/// Mapping famille web → famille Flutter (polices embarquées du web non
+/// disponibles côté mobile — aperçu fidèle par famille proche).
+String _pedaWebFontFamily(String webFont) {
+  switch (webFont) {
+    case 'Caveat':
+    case 'Dancing Script':
+    case 'Playwrite FR Moderne':
+    case 'Playwrite FR Trad':
+    case 'Lobster Two':
+      return 'cursive';
+    case 'EB Garamond':
+    case 'Playfair Display':
+    case 'Tinos':
+      return 'serif';
+    case 'Courier New':
+      return 'monospace';
+    default:
+      return 'sans-serif';
   }
 }
+
+/// Fraction EMPILÉE (miroir du <span class="ah-frac"> web).
+Widget _pedaFraction(String spanHtml, TextStyle base) {
+  final RegExp innerRe = RegExp(r'<span[^>]*>([\s\S]*?)</span>');
+  final List<String> parts = innerRe
+      .allMatches(spanHtml)
+      .map((RegExpMatch m) => _pedaStripTags(m.group(1)!))
+      .where((String t) => t.trim().isNotEmpty)
+      .toList();
+  final String num = parts.isNotEmpty ? parts[0] : '1';
+  final String den = parts.length > 1 ? parts[1] : '1';
+  final TextStyle s = base.copyWith(
+      fontSize: base.fontSize != null ? base.fontSize! * 1.05 : null,
+      fontWeight: FontWeight.w600,
+      fontFamily: 'serif');
+  return Column(
+    mainAxisSize: MainAxisSize.min,
+    children: <Widget>[
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 5),
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: Color(0xFF0F172A), width: 1.6)),
+        ),
+        child: Text(num, style: s),
+      ),
+      Container(padding: const EdgeInsets.symmetric(horizontal: 5), child: Text(den, style: s)),
+    ],
+  );
+}
+
+/// Opération posée en boîte (miroir du <span class="ah-op"> web).
+Widget _pedaOperation(String spanHtml, TextStyle base) {
+  final String plain = _pedaStripTags(
+      spanHtml
+          .replaceAll(RegExp(r'</tr>', caseSensitive: false), '\n')
+          .replaceAll(RegExp(r'</td>', caseSensitive: false), '  '),
+  );
+  final List<String> lines = plain
+      .split('\n')
+      .map((String l) => l.trimRight())
+      .where((String l) => l.trim().isNotEmpty)
+      .toList();
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+    decoration: BoxDecoration(
+      border: Border.all(color: const Color(0xFFCBD5E1)),
+      borderRadius: BorderRadius.circular(6),
+      color: Colors.white,
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        for (final String l in lines)
+          Text(l, style: base.copyWith(fontFamily: 'monospace', fontSize: (base.fontSize ?? 11) + 1)),
+      ],
+    ),
+  );
+}
+
+/// TABLE HTML → grille Flutter (styles inline web respectés :
+/// en-têtes #eff6ff bleus/gras, première colonne grise, bordures).
+Widget _pedaHtmlTable(String tableHtml, TextStyle base) {
+  final RegExp trRe = RegExp(r'<tr[^>]*>([\s\S]*?)</tr>', caseSensitive: false);
+  final RegExp cellRe = RegExp(r'<(td|th)[^>]*?(?:style="([^"]*)")?[^>]*>([\s\S]*?)</\1>', caseSensitive: false);
+  final List<TableRow> rows = <TableRow>[];
+  final TextStyle cellBase = base.copyWith(fontSize: (base.fontSize ?? 11) - 0.5);
+  for (final RegExpMatch tr in trRe.allMatches(tableHtml)) {
+    final List<Widget> cells = <Widget>[];
+    for (final RegExpMatch c in cellRe.allMatches(tr.group(1)!)) {
+      final bool isTh = c.group(1)!.toLowerCase() == 'th';
+      final String style = c.group(2) ?? '';
+      final bool headerBg = style.contains('#eff6ff');
+      final bool firstColBg = style.contains('#f8fafc');
+      Color bg = Colors.transparent;
+      if (headerBg) bg = const Color(0xFFEFF6FF);
+      if (firstColBg) bg = const Color(0xFFF8FAFC);
+      final TextAlign ta = style.contains('text-align:left')
+          ? TextAlign.left
+          : TextAlign.center;
+      final TextStyle ts = (isTh || headerBg || style.contains('font-weight:700'))
+          ? cellBase.copyWith(fontWeight: FontWeight.w800, color: headerBg ? const Color(0xFF1E40AF) : cellBase.color)
+          : cellBase;
+      cells.add(Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        color: bg,
+        alignment: ta == TextAlign.left ? Alignment.centerLeft : Alignment.center,
+        child: Text(_pedaStripTags(c.group(3) ?? ''), style: ts, textAlign: ta),
+      ));
+    }
+    if (cells.isEmpty) continue;
+    rows.add(TableRow(
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: Color(0xFFCBD5E1))),
+      ),
+      children: cells,
+    ));
+  }
+  if (rows.isEmpty) return const SizedBox.shrink();
+  final int nCols = rows.first.children!.length;
+  return Table(
+    border: TableBorder.all(color: const Color(0xFFCBD5E1), width: 1),
+    defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+    columnWidths: <int, TableColumnWidth>{
+      for (int i = 0; i < nCols; i++) i: const FlexColumnWidth(),
+    },
+    children: rows,
+  );
+}
+
+/// Retire les balises d'un fragment et décode les entités.
+String _pedaStripTags(String html) =>
+    pedaDecodeHtmlEntities(html.replaceAll(RegExp(r'<[^>]+>'), ''));
 
 // ── Mode bilingue (piste anglophone) ─────────────────────────────────────────
 // ⭐ 2026-12-15 (retour promoteur) : les onglets « Pedagogical Space » et

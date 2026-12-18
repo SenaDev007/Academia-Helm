@@ -771,6 +771,7 @@ export class FeeStructureService {
       search?: string;
       page?: number;
       limit?: number;
+      scope?: any;
     } = {},
   ) {
     const where: any = { feeStructure: { tenantId } };
@@ -779,28 +780,48 @@ export class FeeStructureService {
     if (filters.studentId) where.studentId = filters.studentId;
     if (filters.classId) where.feeStructure.classId = filters.classId;
     if (filters.feeType) where.feeStructure.feeType = filters.feeType;
-    // ⭐ Filtre par niveau scolaire : via student.studentEnrollments.class.schoolLevelId
-    // ⭐ 2026-12-18 — le filtre client est RÉSOLU (UUID, code FR/EN, composite
-    //    'MAT_PRI'…) avant application : un directeur MAT+PRI dont le sélecteur
-    //    envoie le composite ne doit plus recevoir une liste vide.
-    if (filters.schoolLevelId) {
-      const resolvedLevelIds = await resolveSchoolLevelFilter(this.prisma, tenantId, filters.schoolLevelId);
-      if (resolvedLevelIds?.length) {
-        where.student = {
-          studentEnrollments: {
-            some: { class: { schoolLevelId: { in: resolvedLevelIds } } },
-          },
-        };
-      } else {
-        // Valeur non résolue → garde l'ancien comportement (aucun filtrage
-        // casse le filtre, résolution vide = liste vide serait plus juste mais
-        // rétro-compat : on laisse sans filtre).
-        where.student = {
-          studentEnrollments: {
-            some: { class: { schoolLevelId: filters.schoolLevelId } },
-          },
-        };
-      }
+
+    // ⭐ 2026-12-18 — périmètre niveau du compte connecté (fail-closed) :
+    //   promoteur/transverse → pas de restriction ; directeur → SES niveaux ;
+    //   compte non résolu → rien. Intersection avec le filtre client résolu
+    //   (UUID, code FR/EN, composite 'MAT_PRI'…).
+    const scope = (filters as any).scope;
+    let allowed: string[] | null;
+    if (!scope || scope.resolved === false) allowed = [];
+    else if (scope.allLevels) allowed = null;
+    else if (Array.isArray(scope.levelIds) && scope.levelIds.length > 0)
+      allowed = scope.levelIds.map(String);
+    else allowed = [];
+
+    const resolvedRequested = filters.schoolLevelId
+      ? await resolveSchoolLevelFilter(this.prisma, tenantId, filters.schoolLevelId)
+      : null;
+
+    const effectiveLevelIds = allowed === null
+      ? resolvedRequested
+      : resolvedRequested
+        ? allowed.filter((id) => resolvedRequested.includes(id))
+        : allowed;
+
+    if (allowed === []) {
+      // Compte non résolu → aucun périmètre → aucune donnée (fail-closed)
+      const isPaginatedEarly = !!(filters.page && filters.limit);
+      if (!isPaginatedEarly) return [];
+      const pageE = Math.max(1, filters.page ?? 1);
+      const limitE = Math.min(500, Math.max(1, filters.limit ?? 25));
+      return {
+        data: [], total: 0, page: pageE, limit: limitE, totalPages: 1,
+        sums: { totalOriginal: 0, totalCustom: 0, totalReduction: 0 },
+      };
+    }
+
+    if (effectiveLevelIds && effectiveLevelIds.length > 0) {
+      where.student = {
+        ...(where.student ?? {}),
+        studentEnrollments: {
+          some: { class: { schoolLevelId: { in: effectiveLevelIds } } },
+        },
+      };
     }
     // ⭐ Recherche côté backend (mode insensible à la casse) sur nom/prénom/matricule
     if (filters.search && filters.search.trim()) {

@@ -196,15 +196,24 @@ export class RiskScoreCalculatorService {
   /**
    * Calcule les scores pour TOUS les élèves d'un tenant + trimestre.
    * Utilisé par le cron quotidien ou l'endpoint /recalculate.
+   * ⭐ 2026-12-18 — levelIds (périmètre du compte connecté) : un directeur
+   *    ne recalcule QUE ses niveaux (fail-closed) ; null = tout le tenant.
    */
   async calculateForAllStudents(
     tenantId: string,
     academicYearId: string,
     quarterId: string,
+    levelIds?: string[] | null,
   ): Promise<{ calculated: number; errors: number }> {
     // Récupérer tous les élèves actifs du tenant pour cette année
+    // ⭐ périmètre : StudentEnrollment.schoolLevelId ∈ scope (si restreint)
+    const enrollmentWhere: any = { tenantId, academicYearId, status: 'ACTIVE' };
+    if (Array.isArray(levelIds)) {
+      if (levelIds.length === 0) return { calculated: 0, errors: 0 };
+      enrollmentWhere.schoolLevelId = { in: levelIds };
+    }
     const enrollments = await this.prisma.studentEnrollment.findMany({
-      where: { tenantId, academicYearId, status: 'ACTIVE' },
+      where: enrollmentWhere,
       select: { studentId: true },
       distinct: ['studentId'],
     });
@@ -441,6 +450,7 @@ export class RiskScoreCalculatorService {
     academicYearId: string,
     quarterId: string,
   ): Promise<RiskScoreSourceData['pedagogy'] | undefined> {
+    // (a) Source historique StudentPeriodAverage (si alimentée par le tenant)
     const avg = await this.prisma.studentPeriodAverage.findFirst({
       where: {
         tenantId,
@@ -454,25 +464,92 @@ export class RiskScoreCalculatorService {
         classId: true,
       },
     });
-    if (!avg) return undefined;
+    if (avg) {
+      // Récupérer la taille de la classe + moyenne de classe
+      const classStats = await this.prisma.studentPeriodAverage.aggregate({
+        where: {
+          tenantId,
+          academicYearId,
+          periodId: quarterId,
+          classId: avg.classId,
+        },
+        _avg: { generalAverage: true },
+        _count: { id: true },
+      });
 
-    // Récupérer la taille de la classe + moyenne de classe
-    const classStats = await this.prisma.studentPeriodAverage.aggregate({
-      where: {
-        tenantId,
-        academicYearId,
-        periodId: quarterId,
-        classId: avg.classId,
-      },
-      _avg: { generalAverage: true },
-      _count: { id: true },
-    });
+      return {
+        generalAverage: avg.generalAverage,
+        classAverage: classStats._avg.generalAverage ?? undefined,
+        rank: avg.classRank || undefined,
+        classSize: classStats._count.id || undefined,
+      };
+    }
+
+    // ⭐ (b) 2026-12-18 — source de vérité RÉELLE : les NOTES saisies
+    //    (grades reliées aux évaluations de la période via evaluation.
+    //    periodId) — student_period_averages n'est JAMAIS alimenté par le
+    //    pipeline notes/bulletins, d'où un espace directeur vide. Même
+    //    convention que MobileBffService.gradeAnalytics : Σ(score×coef)/Σcoef,
+    //    absents exclus.
+    const rows = await this.prisma.$queryRawUnsafe<any[]>(
+      `WITH student_grades AS (
+         SELECT g."score" * COALESCE(g."coefficient", 1) AS weighted,
+                COALESCE(g."coefficient", 1) AS coef
+         FROM grades g
+         JOIN evaluations e ON e.id = g."evaluationId"
+         WHERE g."tenantId" = $1 AND g."studentId" = $2
+           AND e."periodId" = $3
+           AND g."score" IS NOT NULL
+           AND COALESCE(g."isAbsent", false) = false
+       ),
+       student_total AS (
+         SELECT SUM(weighted) AS tw, SUM(coef) AS tc FROM student_grades
+       ),
+       class_totals AS (
+         SELECT g."studentId",
+                SUM(g."score" * COALESCE(g."coefficient", 1)) AS tw,
+                SUM(COALESCE(g."coefficient", 1)) AS tc
+         FROM grades g
+         JOIN evaluations e ON e.id = g."evaluationId"
+         WHERE g."tenantId" = $1
+           AND e."periodId" = $3
+           AND g."score" IS NOT NULL
+           AND COALESCE(g."isAbsent", false) = false
+           AND g."studentId" IN (
+             SELECT se."studentId" FROM student_enrollments se
+             WHERE se."tenantId" = $1 AND se."academicYearId" = $4
+               AND se."status" = 'ACTIVE'
+               AND se."classId" = (
+                 SELECT se2."classId" FROM student_enrollments se2
+                 WHERE se2."tenantId" = $1 AND se2."studentId" = $2
+                   AND se2."academicYearId" = $4 AND se2."status" = 'ACTIVE'
+                 ORDER BY CASE WHEN se2."classId" IS NOT NULL THEN 0 ELSE 1 END
+                 LIMIT 1
+               )
+           )
+         GROUP BY g."studentId"
+       )
+       SELECT
+         (SELECT tw / NULLIF(tc, 0) FROM student_total) AS "studentAverage",
+         (SELECT COUNT(*) FROM student_grades) AS "gradeCount",
+         (SELECT AVG(tw / NULLIF(tc, 0)) FROM class_totals WHERE tc > 0) AS "classAverage",
+         (SELECT COUNT(*) FROM class_totals WHERE tc > 0) AS "classSize",
+         (SELECT COUNT(*) + 1 FROM class_totals ct2
+           WHERE ct2.tc > 0
+             AND (ct2.tw / ct2.tc) > COALESCE(
+               (SELECT tw / NULLIF(tc, 0) FROM student_total), -1)) AS "rank"`,
+      [tenantId, studentId, quarterId, academicYearId],
+    );
+    if (rows.length === 0) return undefined;
+    const r = rows[0];
+    const gradeCount = Number(r.gradeCount) || 0;
+    if (gradeCount === 0 || r.studentAverage == null) return undefined;
 
     return {
-      generalAverage: avg.generalAverage,
-      classAverage: classStats._avg.generalAverage ?? undefined,
-      rank: avg.classRank || undefined,
-      classSize: classStats._count.id || undefined,
+      generalAverage: Number(r.studentAverage),
+      classAverage: r.classAverage != null ? Number(r.classAverage) : undefined,
+      rank: r.rank != null ? Number(r.rank) : undefined,
+      classSize: r.classSize != null ? Number(r.classSize) : undefined,
     };
   }
 
@@ -482,12 +559,31 @@ export class RiskScoreCalculatorService {
     academicYearId: string,
     quarterId: string,
   ): Promise<RiskScoreSourceData['attendance'] | undefined> {
-    // Récupérer les dates du trimestre
-    const quarter = await this.prisma.quarter.findFirst({
+    // ⭐ 2026-12-18 — fenêtre de la période : le quarterId résolu est un ID
+    //    d'academic_periods (période active de l'année). academic_periods est
+    //    la source de vérité (dates correctes) ; quarters n'est qu'un repli
+    //    (chez certains tenants la ligne quarters porte des dates aberrantes).
+    const period = await this.prisma.academicPeriod.findFirst({
       where: { id: quarterId, tenantId },
       select: { startDate: true, endDate: true },
     });
-    if (!quarter) return undefined;
+    let startDate: Date | null = period?.startDate ? new Date(period.startDate) : null;
+    let endDate: Date | null = period?.endDate ? new Date(period.endDate) : null;
+
+    if (!startDate || !endDate) {
+      const quarter = await this.prisma.quarter.findFirst({
+        where: { id: quarterId, tenantId },
+        select: { startDate: true, endDate: true },
+      });
+      startDate = quarter?.startDate ? new Date(quarter.startDate) : null;
+      endDate = quarter?.endDate ? new Date(quarter.endDate) : null;
+    }
+    if (!startDate || !endDate) return undefined;
+
+    // Tolérance amont : les pointages effectués quelques jours avant la
+    // rentrée officielle comptent pour la période (données réelles observées).
+    const windowStart = new Date(startDate);
+    windowStart.setDate(windowStart.getDate() - 14);
 
     const records = await this.prisma.attendanceRecord.findMany({
       where: {
@@ -495,8 +591,8 @@ export class RiskScoreCalculatorService {
         studentId,
         academicYearId,
         date: {
-          gte: quarter.startDate,
-          lte: quarter.endDate,
+          gte: windowStart,
+          lte: endDate,
         },
       },
       select: { status: true },
@@ -506,17 +602,22 @@ export class RiskScoreCalculatorService {
 
     const totalDays = records.length;
     const absent = records.filter(r => r.status === 'ABSENT').length;
+    const absentHalf = records.filter(r => r.status === 'ABSENT_HALF').length;
     const late = records.filter(r => r.status === 'LATE').length;
     const excused = records.filter(r => r.status === 'EXCUSED').length;
-    const unexcused = absent; // Pour l'instant, toutes les absences sont non justifiées
-                             // (TODO: ajouter champ isJustified sur AttendanceRecord)
+
+    // ⭐ Fin du double comptage : absenceRate = ABSENT (1 j) + ABSENT_HALF
+    //    (½ j) sur totalDays — l'ancien code sommait absent + unexcused (=
+    //    absent) → taux ×2. unexcused = absences non justifiées (ABSENT).
+    const absentEquivalent = absent + 0.5 * absentHalf;
+    const unexcused = absent;
 
     return {
       totalDays,
-      absent,
+      absent: absentEquivalent,
       late,
       excused,
-      absenceRate: totalDays > 0 ? (absent + unexcused) / totalDays : 0,
+      absenceRate: totalDays > 0 ? absentEquivalent / totalDays : 0,
       lateRate: totalDays > 0 ? late / totalDays : 0,
       unexcusedRate: totalDays > 0 ? unexcused / totalDays : 0,
     };
@@ -528,16 +629,36 @@ export class RiskScoreCalculatorService {
     academicYearId: string,
     currentQuarterId: string,
   ): Promise<number | null> {
+    // ⭐ 2026-12-18 — robuste aux DEUX tables de périodes : le courant est un
+    //    id d'academic_periods (résolution auto) mais des scores historiques
+    //    peuvent être rattachés à des ids de quarters. On cherche le score le
+    //    plus récent attaché à une période ANTÉRIEURE (fin avant le début du
+    //    courant), sans JOIN quarters obligatoire.
     const rows = await this.prisma.$queryRawUnsafe<any[]>(
-      `SELECT srs."totalScore"
+      `WITH current_period AS (
+         SELECT id, "startDate", "endDate", "periodOrder" FROM academic_periods
+         WHERE id = $4 AND "tenantId" = $1
+         UNION ALL
+         SELECT id, "startDate", "endDate", number::int AS "periodOrder" FROM quarters
+         WHERE id = $4 AND "tenantId" = $1
+       ),
+       cp AS (SELECT * FROM current_period LIMIT 1),
+       earlier_periods AS (
+         SELECT ap.id FROM academic_periods ap CROSS JOIN cp
+         WHERE ap."tenantId" = $1 AND ap."academicYearId" = $3 AND ap.id <> $4
+           AND (cp."startDate" IS NULL OR COALESCE(ap."endDate", ap."startDate") < cp."startDate")
+         UNION ALL
+         SELECT q.id FROM quarters q CROSS JOIN cp
+         WHERE q."tenantId" = $1 AND q."academicYearId" = $3 AND q.id <> $4
+           AND (cp."startDate" IS NULL OR COALESCE(q."endDate", q."startDate") < cp."startDate")
+       )
+       SELECT srs."totalScore"
        FROM student_risk_scores srs
-       JOIN quarters q ON q.id = srs."quarterId"
-       WHERE srs."tenantId" = $1 
+       WHERE srs."tenantId" = $1
          AND srs."studentId" = $2
          AND srs."academicYearId" = $3
-         AND srs."quarterId" != $4
-         AND q."startDate" < (SELECT "startDate" FROM quarters WHERE id = $4)
-       ORDER BY q."startDate" DESC
+         AND srs."quarterId" IN (SELECT id FROM earlier_periods)
+       ORDER BY srs."calculatedAt" DESC
        LIMIT 1`,
       [tenantId, studentId, academicYearId, currentQuarterId],
     );

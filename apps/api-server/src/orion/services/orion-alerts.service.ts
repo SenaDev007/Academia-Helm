@@ -14,6 +14,7 @@
 
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
+import { resolveSchoolLevelFilter } from '../../common/context/resolve-school-level';
 
 export enum OrionAlertSeverity {
   INFO = 'INFO',
@@ -1114,6 +1115,13 @@ export class OrionAlertsService {
 
   /**
    * Récupère les alertes ORION actives pour un tenant
+   * ⭐ 2026-12-18 — périmètre niveau du compte connecté (fail-closed) :
+   *   - promoteur/transverse (allLevels) → toutes les alertes du tenant ;
+   *   - directeur mat+pri → alertes de ses niveaux + alertes transverses ;
+   *   - compte non résolu → aucune alerte (fin de la fuite du secondaire) ;
+   *   - filtre client résolu via resolveSchoolLevelFilter (composite
+   *     MAT_PRI → [MATERNELLE, PRIMAIRE] — fin de la carte vide en mode
+   *     fusionné) puis intersecté avec le périmètre.
    */
   async getActiveAlerts(tenantId: string, filters?: {
     academicYearId?: string;
@@ -1121,6 +1129,7 @@ export class OrionAlertsService {
     alertType?: string;
     severity?: string;
     acknowledged?: boolean;
+    scope?: any;
   }): Promise<any[]> {
     const where: any = {
       tenantId,
@@ -1129,9 +1138,39 @@ export class OrionAlertsService {
     if (filters?.academicYearId) {
       where.academicYearId = filters.academicYearId;
     }
-    if (filters?.schoolLevelId && filters.schoolLevelId !== 'ALL') {
-      where.schoolLevelId = filters.schoolLevelId;
+
+    // ⭐ Périmètre niveau fail-closed + intersection avec le filtre demandé.
+    //    Les alertes TRANSVERSES (schoolLevelId null) restent visibles de tous
+    //    (elles ne concernent pas un niveau précis).
+    const scope = filters?.scope;
+    const requested = await resolveSchoolLevelFilter(
+      this.prisma, tenantId, filters?.schoolLevelId,
+    );
+
+    let effective: string[] | null;
+    if (!scope || scope.resolved === false) {
+      effective = [];
+    } else if (scope.allLevels) {
+      effective = requested; // promoteur : filtre client éventuel seulement
+    } else if (Array.isArray(scope.levelIds) && scope.levelIds.length > 0) {
+      const allowed = scope.levelIds.map(String);
+      effective = requested
+        ? allowed.filter((id) => requested.includes(id))
+        : allowed;
+    } else {
+      effective = [];
     }
+
+    if (effective === []) {
+      return [];
+    }
+    if (effective && effective.length > 0) {
+      where.OR = [
+        { schoolLevelId: { in: effective } },
+        { schoolLevelId: null },
+      ];
+    }
+
     if (filters?.alertType) {
       where.alertType = filters.alertType;
     }

@@ -5,7 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/theme/helm_palette.dart';
+import '../pedagogy/pedagogy_shared.dart' show PedaButton;
 import '../../../shared/widgets/helm_widgets.dart';
 import 'settings_repository.dart';
 import 'settings_shared.dart';
@@ -361,6 +363,11 @@ class _SettingsIdentityTabState extends ConsumerState<SettingsIdentityTab> {
   final TextEditingController _secAddress = TextEditingController();
   final TextEditingController _secCity = TextEditingController();
   final TextEditingController _secCountry = TextEditingController();
+  // ⭐ 2026-12-18 — parité web §6 : WhatsApp, site web, département, code postal.
+  final TextEditingController _secWhatsapp = TextEditingController();
+  final TextEditingController _secWebsite = TextEditingController();
+  final TextEditingController _secDepartment = TextEditingController();
+  final TextEditingController _secPostalCode = TextEditingController();
   String? _secLogoUrl;
   bool _secondaryConfigured = false;
   bool _secondarySaving = false;
@@ -483,6 +490,10 @@ class _SettingsIdentityTabState extends ConsumerState<SettingsIdentityTab> {
         _secAddress.text = '${profile['address'] ?? ''}';
         _secCity.text = '${profile['city'] ?? ''}';
         _secCountry.text = '${profile['country'] ?? ''}';
+        _secWhatsapp.text = '${profile['whatsapp'] ?? profile['phoneWhatsapp'] ?? ''}';
+        _secWebsite.text = '${profile['website'] ?? profile['siteWeb'] ?? ''}';
+        _secDepartment.text = '${profile['department'] ?? profile['region'] ?? ''}';
+        _secPostalCode.text = '${profile['postalCode'] ?? ''}';
         _secLogoUrl = (profile['logoUrl'] as String?)?.trim().isEmpty ?? true
             ? null
             : profile['logoUrl'] as String?;
@@ -659,6 +670,10 @@ class _SettingsIdentityTabState extends ConsumerState<SettingsIdentityTab> {
       'address': _secAddress.text.trim(),
       'city': _secCity.text.trim(),
       'country': _secCountry.text.trim(),
+      'whatsapp': _secWhatsapp.text.trim(),
+      'website': _secWebsite.text.trim(),
+      'department': _secDepartment.text.trim(),
+      'postalCode': _secPostalCode.text.trim(),
       'logoUrl': _secLogoUrl ?? '',
       'changeReason': "Configuration de l'identité du niveau secondaire",
     });
@@ -1304,6 +1319,20 @@ class _SettingsIdentityTabState extends ConsumerState<SettingsIdentityTab> {
                 ],
               ),
               _SettingsField(label: 'E-mail officiel', controller: _secEmail),
+              // ⭐ 2026-12-18 — parité web : WhatsApp + site web du secondaire.
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: _SettingsField(
+                        label: 'WhatsApp (E.164)', controller: _secWhatsapp),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _SettingsField(
+                        label: 'Site web', controller: _secWebsite),
+                  ),
+                ],
+              ),
               _SettingsField(
                   label: 'Adresse complète', controller: _secAddress),
               Row(
@@ -1311,6 +1340,19 @@ class _SettingsIdentityTabState extends ConsumerState<SettingsIdentityTab> {
                   Expanded(
                     child:
                         _SettingsField(label: 'Ville', controller: _secCity),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _SettingsField(
+                        label: 'Département', controller: _secDepartment),
+                  ),
+                ],
+              ),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: _SettingsField(
+                        label: 'Code postal', controller: _secPostalCode),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -2889,11 +2931,23 @@ class _SettingsBilingualTabState extends ConsumerState<SettingsBilingualTab> {
   Map<String, dynamic>? _settings;
   Map<String, dynamic>? _migration;
   Map<String, dynamic>? _impact;
+  // ⭐ 2026-12-18 — parité web onglet Bilingue : flux OTP d'activation
+  //    sécurisée + statut d'expiration + création de la structure EN.
+  Map<String, dynamic>? _expiry;
+  final TextEditingController _otpCtrl = TextEditingController();
+  bool _requestingOtp = false;
+  bool _busySeed = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _otpCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -2907,12 +2961,14 @@ class _SettingsBilingualTabState extends ConsumerState<SettingsBilingualTab> {
         _repo!.bilingual(),
         _repo!.bilingualCheckMigration(),
         _repo!.bilingualBillingImpact(),
+        _repo!.bilingualExpiryStatus(),
       ]);
       if (!mounted) return;
       setState(() {
         _settings = res[0] as Map<String, dynamic>?;
         _migration = res[1] as Map<String, dynamic>?;
         _impact = res[2] as Map<String, dynamic>?;
+        _expiry = res[3] as Map<String, dynamic>?;
         _loading = false;
       });
     } catch (e) {
@@ -2942,6 +2998,68 @@ class _SettingsBilingualTabState extends ConsumerState<SettingsBilingualTab> {
     await _load();
   }
 
+  /// ⭐ Demande d'un code OTP (envoyé à YEHI OR Tech après paiement).
+  Future<void> _requestOtp() async {
+    setState(() => _requestingOtp = true);
+    final bool ok = await _repo!.requestBilingualOtp();
+    final Map<String, dynamic>? st = await _repo!.bilingualExpiryStatus();
+    if (!mounted) return;
+    setState(() {
+      _requestingOtp = false;
+      if (st != null) _expiry = st;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Code OTP envoyé à YEHI OR Tech (s.akpovitohou@gmail.com). Contactez-les après paiement pour obtenir le code.'
+          : 'Erreur lors de l\'envoi du code OTP'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+  }
+
+  /// ⭐ Vérifie le code OTP saisi puis active le bilingue (payload.otpCode).
+  Future<void> _verifyAndEnable() async {
+    final String code = _otpCtrl.text.trim();
+    if (code.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Saisissez le code OTP à 6 chiffres'),
+        backgroundColor: HelmPalette.crimson500,
+      ));
+      return;
+    }
+    setState(() => _saving = true);
+    final bool ok = await _repo!.saveBilingual(
+        <String, dynamic>{'enabled': true, 'otpCode': code});
+    final Map<String, dynamic>? st = await _repo!.bilingualExpiryStatus();
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      _otpCtrl.clear();
+      if (st != null) _expiry = st;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Mode bilingue activé — structure EN (Nursery/Primary) créée'
+          : 'Code OTP invalide ou erreur lors de l\'activation'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  /// ⭐ Crée la structure EN (seed manuel — miroir bouton web).
+  Future<void> _seedEnStructure() async {
+    setState(() => _busySeed = true);
+    final bool ok = await _repo!.seedEnStructure();
+    if (!mounted) return;
+    setState(() => _busySeed = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Structure EN (Nursery/Primary) créée — resynchronisez les données depuis le portail web si nécessaire'
+          : 'Erreur lors de la création de la structure EN'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -2952,6 +3070,11 @@ class _SettingsBilingualTabState extends ConsumerState<SettingsBilingualTab> {
     }
     final bool enabled =
         _settings?['enabled'] == true || _settings?['isBilingual'] == true;
+    final bool notYetEnabled = !enabled;
+    final bool otpPending = _expiry?['otpPending'] == true;
+    final bool isExpired = _expiry?['isExpired'] == true;
+    final dynamic rawDays = _expiry?['daysUntilExpiry'];
+    final int? daysLeft = rawDays is int ? rawDays : null;
     return _SettingsTabScaffold(
       onRefresh: _load,
       children: <Widget>[
@@ -3026,6 +3149,111 @@ class _SettingsBilingualTabState extends ConsumerState<SettingsBilingualTab> {
             ],
           ),
         ),
+        // ⭐ BANDEAU D'EXPIRATION (miroir web) — le backend désactive
+        //    automatiquement le bilingue à l'expiration.
+        if (enabled && isExpired)
+          HelmCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    const Icon(Icons.timer_off, size: 16, color: Color(0xFFB91C1C)),
+                    const SizedBox(width: 6),
+                    const Text('Mode bilingue EXPIRÉ',
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, color: Color(0xFFB91C1C))),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'La période payée est terminée — le mode bilingue a été désactivé automatiquement. Rapprochez-vous de YEHI OR Tech pour le renouveler.',
+                  style: TextStyle(fontSize: 10.5, color: Color(0xFF7F1D1D), height: 1.45),
+                ),
+              ],
+            ),
+          )
+        else if (enabled && daysLeft != null)
+          HelmCard(
+            padding: const EdgeInsets.all(12),
+            child: Text(
+              'Expire dans $daysLeft jour(s) — renouvellement auprès de YEHI OR Tech.',
+              style: const TextStyle(fontSize: 10.5, color: HelmPalette.graphite500),
+            ),
+          ),
+        // ⭐ FLUX OTP (miroir web — activation sécurisée) : visible quand
+        //    l\'utilisateur veut activer ET que ce n\'est pas encore activé.
+        if (notYetEnabled || otpPending)
+          HelmCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const SectionHeader(title: 'Activation sécurisée par code OTP'),
+                const Text(
+                  'Le mode bilingue est payant. Effectuez le paiement auprès de '
+                  'YEHI OR Tech, demandez le code OTP puis saisissez-le ici.',
+                  style: TextStyle(fontSize: 10.5, color: HelmPalette.graphite500, height: 1.45),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: TextFormField(
+                        controller: _otpCtrl,
+                        keyboardType: TextInputType.number,
+                        maxLength: 6,
+                        decoration: const InputDecoration(
+                          hintText: 'Code OTP (6 chiffres)',
+                          counterText: '',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    PedaButton(
+                      label: _requestingOtp ? 'Envoi…' : 'Demander un code',
+                      icon: Icons.mark_email_unread_outlined,
+                      onPressed: _requestingOtp ? null : _requestOtp,
+                    ),
+                  ],
+                ),
+                if (otpPending) ...<Widget>[
+                  const SizedBox(height: 6),
+                  const Text('Un code OTP est en attente — saisissez-le ci-dessus.',
+                      style: TextStyle(fontSize: 10.5, color: Color(0xFF92400E))),
+                ],
+                const SizedBox(height: 8),
+                PedaButton(
+                  label: _saving ? 'Vérification…' : 'Vérifier et activer le bilingue',
+                  icon: Icons.verified_outlined,
+                  onPressed: _saving ? null : _verifyAndEnable,
+                ),
+              ],
+            ),
+          ),
+        // ⭐ CRÉATION MANUELLE DE LA STRUCTURE EN (miroir bouton web).
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const SectionHeader(title: 'Structure EN (Nursery / Primary)'),
+              const Text(
+                'Crée (ou recrée) la structure pédagogique anglophone miroir de la '
+                'structure FR — utile après une activation ou une resynchronisation.',
+                style: TextStyle(fontSize: 10.5, color: HelmPalette.graphite500, height: 1.45),
+              ),
+              const SizedBox(height: 10),
+              PedaButton(
+                label: _busySeed ? 'Création…' : 'Créer la structure EN',
+                icon: Icons.public,
+                onPressed: _busySeed ? null : _seedEnStructure,
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -3050,11 +3278,35 @@ class _SettingsStructureTabState extends ConsumerState<SettingsStructureTab> {
   String? _error;
   Map<String, dynamic>? _structure;
   List<Map<String, dynamic>> _series = const <Map<String, dynamic>>[];
+  // ⭐ 2026-12-18 — parité web onglet Structure : initialisation, CRUD séries,
+  //    classes officielles par année et sections physiques A/B/C.
+  List<Map<String, dynamic>> _classrooms = const <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> _sections = const <Map<String, dynamic>>[];
+  bool _busyInit = false;
+  bool _busySeries = false;
+  bool _busyClassroom = false;
+  bool _busySections = false;
+  final TextEditingController _newSeriesName = TextEditingController();
+  String? _newSeriesLevelId;
+  final TextEditingController _newClassName = TextEditingController();
+  String? _newClassLevelId;
+  String? _newClassCycle;
+  final TextEditingController _newSectionClassId = TextEditingController();
+  final TextEditingController _newSectionCount = TextEditingController(text: '2');
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _newSeriesName.dispose();
+    _newClassName.dispose();
+    _newSectionClassId.dispose();
+    _newSectionCount.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -3067,11 +3319,16 @@ class _SettingsStructureTabState extends ConsumerState<SettingsStructureTab> {
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
         _repo!.pedagogicalStructure(),
         _repo!.educationSeries(),
+        _repo!.educationClassrooms(
+            ref.read(academicYearProvider).yearId ?? ''),
+        _repo!.classSections(ref.read(academicYearProvider).yearId ?? ''),
       ]);
       if (!mounted) return;
       setState(() {
         _structure = res[0] as Map<String, dynamic>?;
         _series = res[1] as List<Map<String, dynamic>>;
+        _classrooms = res[2] as List<Map<String, dynamic>>;
+        _sections = res[3] as List<Map<String, dynamic>>;
         _loading = false;
       });
     } catch (e) {
@@ -3090,6 +3347,144 @@ class _SettingsStructureTabState extends ConsumerState<SettingsStructureTab> {
       return raw.whereType<Map<String, dynamic>>().toList();
     }
     return const <Map<String, dynamic>>[];
+  }
+
+  /// ⭐ Initialiser la structure par défaut (miroir bouton web).
+  Future<void> _initializeStructure() async {
+    if (_busyInit) return;
+    setState(() => _busyInit = true);
+    final bool ok = await _repo!.initializeEducationStructure();
+    if (!mounted) return;
+    setState(() => _busyInit = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Structure pédagogique par défaut créée'
+          : 'Erreur lors de l\'initialisation de la structure'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  /// ⭐ CRUD séries — création { name, levelId }.
+  Future<void> _createSeries() async {
+    final String name = _newSeriesName.text.trim();
+    if (name.isEmpty || _busySeries) return;
+    setState(() => _busySeries = true);
+    final bool ok = await _repo!.createEducationSeries(<String, dynamic>{
+      'name': name,
+      if (_newSeriesLevelId != null) 'levelId': _newSeriesLevelId,
+    });
+    if (!mounted) return;
+    setState(() {
+      _busySeries = false;
+      if (ok) _newSeriesName.clear();
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok ? 'Série créée' : 'Erreur lors de la création de la série'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  /// ⭐ CRUD séries — suppression (refusée si classes liées).
+  Future<void> _deleteSeries(String id) async {
+    final bool ok = await _repo!.deleteEducationSeries(id);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Série supprimée'
+          : 'Suppression refusée — des classes utilisent cette série'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  /// ⭐ Classes officielles par année — création { name, levelId, cycle? }.
+  Future<void> _createClassroom() async {
+    final String name = _newClassName.text.trim();
+    if (name.isEmpty || _busyClassroom) return;
+    setState(() => _busyClassroom = true);
+    final bool ok = await _repo!.createEducationClassroom(<String, dynamic>{
+      'name': name,
+      if (_newClassLevelId != null) 'levelId': _newClassLevelId,
+      if (_newClassCycle != null) 'cycle': _newClassCycle,
+      'academicYearId': ref.read(academicYearProvider).yearId ?? '',
+    });
+    if (!mounted) return;
+    setState(() {
+      _busyClassroom = false;
+      if (ok) _newClassName.clear();
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok ? 'Classe officielle créée' : 'Erreur lors de la création de la classe'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  /// ⭐ Classes officielles — suppression (refusée si élèves liés).
+  Future<void> _deleteClassroom(String id) async {
+    final bool ok = await _repo!.deleteEducationClassroom(id);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Classe supprimée'
+          : 'Suppression refusée — réaffectez les élèves d\'abord'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  /// ⭐ Sections physiques — création multiple (CE1 A, CE1 B…).
+  Future<void> _createSections() async {
+    final String classId = _newSectionClassId.text.trim();
+    final int count = int.tryParse(_newSectionCount.text.trim()) ?? 0;
+    if (classId.isEmpty || count < 1 || count > 30 || _busySections) return;
+    setState(() => _busySections = true);
+    final bool ok = await _repo!.createClassSections(<String, dynamic>{
+      'officialClassId': classId,
+      'count': count,
+      'academicYearId': ref.read(academicYearProvider).yearId ?? '',
+    });
+    if (!mounted) return;
+    setState(() => _busySections = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? '$count section(s) créée(s)'
+          : 'Erreur lors de la création des sections'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  /// ⭐ Sections — suppression individuelle.
+  Future<void> _deleteSection(String id) async {
+    final bool ok = await _repo!.deleteClassSection(id);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Section supprimée'
+          : 'Suppression refusée — réaffectez les élèves d\'abord'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  /// ⭐ Synchronisation des sections (crée les sections manquantes).
+  Future<void> _syncSections() async {
+    if (_busySections) return;
+    setState(() => _busySections = true);
+    final bool ok = await _repo!
+        .syncClassSections(ref.read(academicYearProvider).yearId ?? '');
+    if (!mounted) return;
+    setState(() => _busySections = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Sections synchronisées avec les classes officielles'
+          : 'Erreur lors de la synchronisation'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
   }
 
   Future<void> _toggleLevel(Map<String, dynamic> level, bool enabled) async {
@@ -3135,10 +3530,20 @@ class _SettingsStructureTabState extends ConsumerState<SettingsStructureTab> {
               ),
               const SizedBox(height: 10),
               if (levels.isEmpty)
-                const EmptyState(
-                    message:
-                        'Structure non configurée — initialisez-la depuis le portail web (Structure).',
-                    icon: Icons.account_tree_outlined)
+                Column(
+                  children: <Widget>[
+                    const EmptyState(
+                        message:
+                            'Structure non configurée — initialisez la structure par défaut ci-dessous.',
+                        icon: Icons.account_tree_outlined),
+                    const SizedBox(height: 8),
+                    PedaButton(
+                      label: _busyInit ? 'Initialisation…' : 'Initialiser la structure par défaut',
+                      icon: Icons.account_tree_outlined,
+                      onPressed: _busyInit ? null : _initializeStructure,
+                    ),
+                  ],
+                )
               else
                 ...levels.map((Map<String, dynamic> level) {
                   final bool enabled = level['enabled'] != false &&
@@ -3212,15 +3617,246 @@ class _SettingsStructureTabState extends ConsumerState<SettingsStructureTab> {
                           border:
                               Border.all(color: const Color(0xFFBFDBFE)),
                         ),
-                        child: Text(
-                          '${s['code'] ?? s['name'] ?? '—'}',
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w800,
-                            color: HelmPalette.navy700,
-                          ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text(
+                              '${s['code'] ?? s['name'] ?? '—'}',
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: HelmPalette.navy700,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            // ⭐ Suppression d'une série (miroir web).
+                            InkWell(
+                              onTap: () =>
+                                  _deleteSeries('${s['id'] ?? ''}'),
+                              child: const Icon(Icons.close,
+                                  size: 13, color: Color(0xFF1D4ED8)),
+                            ),
+                          ],
                         ),
                       ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                // ⭐ Création d'une série (miroir web).
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: TextField(
+                        controller: _newSeriesName,
+                        decoration: const InputDecoration(
+                          hintText: 'Nouvelle série (ex : C, D, A1…)',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    PedaButton(
+                      label: _busySeries ? '…' : 'Ajouter',
+                      icon: Icons.add,
+                      onPressed: _busySeries ? null : _createSeries,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+        // ⭐ CLASSES OFFICIELLES PAR ANNÉE (CRUD — miroir web).
+        ...<Widget>[
+          const SizedBox(height: 12),
+          HelmCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const SectionHeader(title: 'Classe officielle par année'),
+                Text(
+                  _classrooms.isEmpty
+                      ? 'Aucune classe officielle pour l\'année active.'
+                      : '${_classrooms.length} classe(s) officielle(s) pour l\'année active.',
+                  style: const TextStyle(
+                      fontSize: 10.5, color: HelmPalette.graphite500),
+                ),
+                const SizedBox(height: 8),
+                ..._classrooms.take(40).map((Map<String, dynamic> c) {
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: HelmPalette.cloud,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: HelmPalette.borderLight),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            '${c['name'] ?? c['label'] ?? '—'}${c['cycle'] != null ? ' (${c['cycle']})' : ''}',
+                            style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: HelmPalette.graphite900),
+                          ),
+                        ),
+                        InkWell(
+                          onTap: () => _deleteClassroom('${c['id'] ?? ''}'),
+                          child: const Icon(Icons.delete_outline,
+                              size: 15, color: Color(0xFFB91C1C)),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+                const SizedBox(height: 8),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: TextField(
+                        controller: _newClassName,
+                        decoration: const InputDecoration(
+                          hintText: 'Nouvelle classe (ex : CE1, 6ème…)',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    PedaButton(
+                      label: _busyClassroom ? '…' : 'Ajouter',
+                      icon: Icons.add,
+                      onPressed: _busyClassroom ? null : _createClassroom,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+        // ⭐ SECTIONS PHYSIQUES PAR CLASSE (miroir web — A/B/C, création
+        //    multiple + suppression + synchronisation).
+        ...<Widget>[
+          const SizedBox(height: 12),
+          HelmCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    const Expanded(
+                        child: SectionHeader(title: 'Sections par classe (A/B/C)')),
+                    InkWell(
+                      onTap: _busySections ? null : _syncSections,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFECFDF5),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFA7F3D0)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            if (_busySections)
+                              const SizedBox(
+                                  width: 12,
+                                  height: 12,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2))
+                            else
+                              const Icon(Icons.sync, size: 13, color: Color(0xFF047857)),
+                            const SizedBox(width: 5),
+                            const Text('Synchroniser',
+                                style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF047857))),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                Text(
+                  _sections.isEmpty
+                      ? 'Aucune section physique — synchronisez ou créez-en.'
+                      : '${_sections.length} section(s) physique(s).',
+                  style: const TextStyle(
+                      fontSize: 10.5, color: HelmPalette.graphite500),
+                ),
+                const SizedBox(height: 6),
+                ..._sections.take(40).map((Map<String, dynamic> sec) {
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 5),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: HelmPalette.cloud,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: HelmPalette.borderLight),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            '${sec['officialClass']?['name'] ?? sec['officialClassName'] ?? 'Classe'}'
+                            ' — ${sec['name'] ?? sec['label'] ?? 'Section'}'
+                            '${sec['capacity'] != null ? ' (${sec['capacity']} places)' : ''}',
+                            style: const TextStyle(
+                                fontSize: 11, color: HelmPalette.graphite900),
+                          ),
+                        ),
+                        InkWell(
+                          onTap: () => _deleteSection('${sec['id'] ?? ''}'),
+                          child: const Icon(Icons.delete_outline,
+                              size: 14, color: Color(0xFFB91C1C)),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+                const SizedBox(height: 8),
+                // Création multiple : classe + nombre de sections.
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: TextField(
+                        controller: _newSectionClassId,
+                        decoration: const InputDecoration(
+                          hintText: 'ID de la classe officielle',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 64,
+                      child: TextField(
+                        controller: _newSectionCount,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'N°',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    PedaButton(
+                      label: _busySections ? '…' : 'Créer',
+                      icon: Icons.add,
+                      onPressed: _busySections ? null : _createSections,
+                    ),
                   ],
                 ),
               ],

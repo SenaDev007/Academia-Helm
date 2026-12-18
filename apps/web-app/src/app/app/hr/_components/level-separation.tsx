@@ -137,7 +137,7 @@ export function LevelSectionHeader({
         )}
       >
         {isSecondary ? <GraduationCap className="h-4 w-4" /> : <Baby className="h-4 w-4" />}
-        {isSecondary ? 'Personnel du Secondaire' : 'Personnel Maternelle & Primaire'}
+        {isSecondary ? 'Personnel du Secondaire' : 'Personnel Maternelle / Primaire'}
         <span className="text-[11px] font-semibold opacity-70">({count})</span>
       </div>
       <div className="flex-1 h-px bg-slate-200" />

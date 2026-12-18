@@ -18,19 +18,25 @@
  */
 
 import {
-  Controller, Get, Query, Logger, BadRequestException,
+  Controller, Get, Query, Logger, BadRequestException, ForbiddenException,
 } from '@nestjs/common';
 import { TenantId } from '../common/decorators/tenant-id.decorator';
 import { PrismaService } from '../database/prisma.service';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RiskScoreCalculatorService } from './risk-score-calculator.service';
+import { scopeLevelIds, isDirectionAccess } from './risk-score-access.util';
 
 
-/** ⭐ Isolation niveau scolaire : levelIds du scope restreint, sinon null. */
-function scopeLevelIds(scope: any): string[] | null {
-  if (!scope?.resolved || scope?.allLevels) return null;
-  const ids: any = scope?.levelIds;
-  return Array.isArray(ids) && ids.length > 0 ? ids : null;
+/** ⭐ Périmètre niveau FAIL-CLOSED (voir risk-score-access.util). */
+const scopeLevelIdsOf = (scope: any) => scopeLevelIds(scope);
+
+/** ⭐ Garde : Espace Directeur réservé à la direction + promoteur. */
+function assertDirectionAccess(user: any): void {
+  if (!isDirectionAccess(user)) {
+    throw new ForbiddenException(
+      "Espace Directeur réservé à la direction de l'école (promoteur, directeur)",
+    );
+  }
 }
 
 @Controller('risk-score/dropout')
@@ -55,6 +61,7 @@ export class DropoutIndicatorController {
     @Query('classId') classId?: string,
     @Query('minScoreDelta') minScoreDelta?: string,
   ) {
+    assertDirectionAccess(user);
     if (!academicYearId) {
       throw new BadRequestException('academicYearId est requis');
     }
@@ -68,8 +75,8 @@ export class DropoutIndicatorController {
     const params: any[] = [tenantId, academicYearId, quarterId];
     let extraWhere = '';
 
-    // ⭐ Isolation niveau scolaire (promoteur/transverse = pas de filtre).
-    const levelIds = scopeLevelIds(user?.scope);
+    // ⭐ Isolation niveau scolaire FAIL-CLOSED (promoteur/transverse = tout).
+    const levelIds = scopeLevelIdsOf(user?.scope);
     if (levelIds) {
       params.push(levelIds);
       extraWhere += ` AND EXISTS (SELECT 1 FROM student_enrollments se2
@@ -131,6 +138,7 @@ export class DropoutIndicatorController {
     @Query('academicYearId') academicYearId: string,
     @Query('quarterId') quarterIdParam?: string,
   ) {
+    assertDirectionAccess(user);
     if (!academicYearId) {
       throw new BadRequestException('academicYearId est requis');
     }
@@ -140,8 +148,8 @@ export class DropoutIndicatorController {
       throw new BadRequestException('Aucune période académique définie pour cette année scolaire');
     }
 
-    // ⭐ Isolation niveau scolaire (promoteur/transverse = pas de filtre).
-    const levelIds = scopeLevelIds(user?.scope);
+    // ⭐ Isolation niveau scolaire FAIL-CLOSED (promoteur/transverse = tout).
+    const levelIds = scopeLevelIdsOf(user?.scope);
     const levelFilter = levelIds
       ? ` AND EXISTS (SELECT 1 FROM student_enrollments se2
          JOIN classes c2 ON c2."id" = se2."classId"
@@ -190,12 +198,13 @@ export class DropoutIndicatorController {
     @CurrentUser() user: any,
     @Query('academicYearId') academicYearId: string,
   ) {
+    assertDirectionAccess(user);
     if (!academicYearId) {
       throw new BadRequestException('academicYearId est requis');
     }
 
-    // ⭐ Isolation niveau scolaire (promoteur/transverse = pas de filtre).
-    const levelIds = scopeLevelIds(user?.scope);
+    // ⭐ Isolation niveau scolaire FAIL-CLOSED (promoteur/transverse = tout).
+    const levelIds = scopeLevelIdsOf(user?.scope);
     const levelFilter = levelIds
       ? ` AND EXISTS (SELECT 1 FROM student_enrollments se2
          JOIN classes c2 ON c2."id" = se2."classId"
@@ -204,24 +213,47 @@ export class DropoutIndicatorController {
          AND c2."schoolLevelId" = ANY($3::text[]))`
       : '';
 
+    // ⭐ 2026-12-18 — tendances UNIFIÉES sur les DEUX tables de périodes :
+    //    academic_periods (source de vérité, dates correctes) UNION quarters
+    //    (historique éventuel, sans doublon par id ni par nom) — fini le
+    //    tableau de tendances vide quand la ligne quarters est absente ou
+    //    aberrante chez un tenant.
     const rows = await this.prisma.$queryRawUnsafe<any[]>(
-      `SELECT 
-         q.id as "quarterId",
-         q.name as "quarterName",
-         q.number as "quarterNumber",
-         COUNT(srs.id) as total_students,
-         COUNT(srs.id) FILTER (WHERE srs."dropoutRiskFlag" = true) as dropout_count,
-         COALESCE(AVG(srs."totalScore"), 0) as avg_score,
-         COALESCE(AVG(srs."conductScore"), 0) as avg_conduct,
-         COALESCE(AVG(srs."pedagogyScore"), 0) as avg_pedagogy,
-         COALESCE(AVG(srs."attendanceScore"), 0) as avg_attendance
-       FROM quarters q
-       LEFT JOIN student_risk_scores srs ON srs."quarterId" = q.id
+      `WITH periods AS (
+         SELECT ap.id AS "periodId", ap.name AS "periodName",
+                ap."periodOrder"::int AS "periodNumber", ap."startDate"
+         FROM academic_periods ap
+         WHERE ap."tenantId" = $1 AND ap."academicYearId" = $2
+         UNION ALL
+         SELECT q.id, q.name, q.number::int, q."startDate"
+         FROM quarters q
+         WHERE q."tenantId" = $1 AND q."academicYearId" = $2
+           AND NOT EXISTS (
+             SELECT 1 FROM academic_periods ap2
+             WHERE ap2."tenantId" = $1 AND ap2."academicYearId" = $2
+               AND ap2.id = q.id
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM academic_periods ap3
+             WHERE ap3."tenantId" = $1 AND ap3."academicYearId" = $2
+               AND ap3.name = q.name
+           )
+       )
+       SELECT p."periodId" AS "quarterId",
+              p."periodName" AS "quarterName",
+              p."periodNumber" AS "quarterNumber",
+              COUNT(srs.id) as total_students,
+              COUNT(srs.id) FILTER (WHERE srs."dropoutRiskFlag" = true) as dropout_count,
+              COALESCE(AVG(srs."totalScore"), 0) as avg_score,
+              COALESCE(AVG(srs."conductScore"), 0) as avg_conduct,
+              COALESCE(AVG(srs."pedagogyScore"), 0) as avg_pedagogy,
+              COALESCE(AVG(srs."attendanceScore"), 0) as avg_attendance
+       FROM periods p
+       LEFT JOIN student_risk_scores srs ON srs."quarterId" = p."periodId"
          AND srs."tenantId" = $1
          AND srs."academicYearId" = $2 ${levelFilter}
-       WHERE q."tenantId" = $1 AND q."academicYearId" = $2
-       GROUP BY q.id, q.name, q.number, q."startDate"
-       ORDER BY q."startDate" ASC`,
+       GROUP BY p."periodId", p."periodName", p."periodNumber", p."startDate"
+       ORDER BY p."startDate" ASC NULLS LAST`,
       [tenantId, academicYearId, ...(levelIds ? [levelIds] : [])],
     );
 

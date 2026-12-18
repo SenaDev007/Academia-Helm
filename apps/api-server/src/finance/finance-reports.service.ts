@@ -15,6 +15,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 import { AccessScope } from '../common/context/access-scope.service';
+import { resolveSchoolLevelFilter } from '../common/context/resolve-school-level';
 
 @Injectable()
 export class FinanceReportsService {
@@ -164,9 +165,24 @@ export class FinanceReportsService {
    * ⭐ Statistiques du jour : encaissements et dépenses pour aujourd'hui.
    * Utilisé par le tableau de bord ("Recette du jour").
    */
-  async getTodayStats(tenantId: string, scope?: AccessScope | null) {
+  async getTodayStats(tenantId: string, scope?: AccessScope | null, schoolLevelId?: string) {
     const lvlTx = scope?.resolved && !scope.allLevels
       ? { studentAccount: { student: { schoolLevelId: { in: scope.levelIds } } } } : undefined;
+    // ⭐ 2026-12-18 — filtre niveau demandé (sélecteur du tableau de bord) :
+    //    résolu (UUID/code/composite MAT_PRI) puis intersecté avec le scope.
+    let levelFilter: any = lvlTx;
+    if (schoolLevelId && schoolLevelId !== 'ALL') {
+      const resolved = await resolveSchoolLevelFilter(this.prisma, tenantId, schoolLevelId);
+      let ids: string[] | null = resolved;
+      if (ids && scope?.resolved && !scope.allLevels && Array.isArray(scope.levelIds)) {
+        ids = ids.filter((id) => scope.levelIds.includes(id));
+      }
+      if (ids && ids.length > 0) {
+        levelFilter = { studentAccount: { student: { schoolLevelId: { in: ids } } } };
+      } else if (ids && ids.length === 0) {
+        levelFilter = { id: '__none__' };
+      }
+    }
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const tomorrow = new Date(today);
@@ -178,7 +194,7 @@ export class FinanceReportsService {
           tenantId,
           type: 'PAYMENT',
           createdAt: { gte: today, lt: tomorrow },
-          ...(lvlTx ?? {}),
+          ...(levelFilter ?? {}),
         },
         _sum: { amount: true },
       }).catch(() => ({ _sum: { amount: 0 } })),
@@ -187,7 +203,7 @@ export class FinanceReportsService {
           tenantId,
           type: 'PAYMENT',
           createdAt: { gte: today, lt: tomorrow },
-          ...(lvlTx ?? {}),
+          ...(levelFilter ?? {}),
         },
       }).catch(() => 0),
       this.prisma.financeExpense.aggregate({

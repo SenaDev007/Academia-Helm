@@ -58,6 +58,8 @@ import { PedagogicalDirectorController } from './controllers/pedagogical-directo
 import { PedagogyOrionController } from './controllers/pedagogy-orion.controller';
 import { PedagogyKpiService } from './pedagogy-kpi.service';
 import { PedagogyControlController } from './pedagogy-control.controller';
+// ⭐ 2026-12-18 — Insertions enrichies partagées web↔mobile (parité rigoureuse)
+import { PedagogyInsertionsController } from './pedagogy-insertions.controller';
 import { OrionPedagogyAdvancedService } from './orion-pedagogy-advanced.service';
 import { OrionPedagogyAdvancedController } from './orion-pedagogy-advanced.controller';
 import { PedagogyOrionEngineService } from './services/pedagogy-orion-engine.service';
@@ -98,6 +100,7 @@ import { SettingsModule } from '../settings/settings.module';
 @Module({
   imports: [DatabaseModule, CommunicationModule, SettingsModule],
   controllers: [
+    PedagogyInsertionsController,
     SubjectsPrismaController,
     TeachersPrismaController,
     PedagogyPrismaController,

@@ -540,6 +540,18 @@ function StaffCard({
             <span className={cn('px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase', status.className)}>
               {status.label}
             </span>
+            {/* ⭐ 2026-12-18 — badge du niveau scolaire RÉEL sur chaque carte
+                (fin du regroupement maternelle/primaire opaque : « faire la
+                part des choses » — le niveau de chaque collaborateur est
+                affiché explicitement, même dans la bande Mat. / Pri.) */}
+            {(member.schoolLevel?.name || member.schoolLevelName) && (
+              <span
+                className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                title="Niveau scolaire réel du collaborateur"
+              >
+                {member.schoolLevel?.name || member.schoolLevelName}
+              </span>
+            )}
             {member.needsRequalification && (
               <span
                 className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-300"

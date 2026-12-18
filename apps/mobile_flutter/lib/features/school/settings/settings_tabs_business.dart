@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
@@ -1059,6 +1060,18 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
   String? _error;
   Map<String, dynamic>? _overview;
   Map<String, dynamic> _prefs = <String, dynamic>{};
+  // ⭐ 2026-12-18 — parité web onglet WhatsApp : catalogue de plans + recharge
+  //    (abonnement en ligne FedaPay), historique de consommation, paiements/
+  //    reçus, sync statuts Meta, repli email, renvoi UNITAIRE des bloqués.
+  List<Map<String, dynamic>> _plans = const <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> _history = const <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> _payments = const <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> _blockedItems = const <Map<String, dynamic>>[];
+  String _planCycle = 'MONTHLY';
+  bool _busySync = false;
+  bool _busyPay = false;
+  bool _busyEmailFallback = false;
+  bool _emailFallback = false;
 
   @override
   void initState() {
@@ -1074,12 +1087,26 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
     _repo ??= SettingsRepository(ref.read(apiClientProvider).dio);
     try {
       final Map<String, dynamic>? o = await _repo!.whatsappOverview();
+      final Map<String, dynamic>? plans = await _repo!.whatsappPlans();
+      final List<Map<String, dynamic>> history = await _repo!.whatsappHistory();
+      final List<Map<String, dynamic>> payments = await _repo!.whatsappPayments();
+      final List<Map<String, dynamic>> blocked = await _repo!.whatsappBlocked();
+      final Map<String, dynamic>? prefsRemote = await _repo!.whatsappPreferences();
       if (!mounted) return;
       setState(() {
         _overview = o;
         _prefs = (o?['preferences'] is Map<String, dynamic>
                 ? o!['preferences'] as Map<String, dynamic>
-                : <String, dynamic>{});
+                : (prefsRemote ?? <String, dynamic>{}));
+        _plans = ((plans?['plans'] ?? const <dynamic>[]) as List<dynamic>)
+            .whereType<Map<String, dynamic>>()
+            .toList();
+        _planCycle = '${plans?['billingCycle'] ?? 'MONTHLY'}';
+        _history = history;
+        _payments = payments;
+        _blockedItems = blocked;
+        _emailFallback = _prefs['emailFallback'] == true ||
+            (o?['emailFallback'] == true);
         _loading = false;
       });
     } catch (e) {
@@ -1090,6 +1117,115 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
         });
       }
     }
+  }
+
+  /// ⭐ Synchronise les statuts Meta des templates (miroir web).
+  Future<void> _syncTemplates() async {
+    if (_busySync) return;
+    setState(() => _busySync = true);
+    final Map<String, dynamic>? res = await _repo!.syncWhatsappTemplates();
+    if (!mounted) return;
+    setState(() => _busySync = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(res != null
+          ? 'Synchronisation Meta terminée'
+          : 'Erreur lors de la synchronisation des statuts Meta'),
+      backgroundColor: res != null ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  /// ⭐ Abonnement / recharge EN LIGNE (FedaPay) — ouvre le lien de paiement.
+  Future<void> _payOnline(Map<String, dynamic> plan) async {
+    if (_busyPay) return;
+    setState(() => _busyPay = true);
+    try {
+      final Map<String, dynamic>? res = await _repo!.createWhatsappOnlinePayment(
+        <String, dynamic>{
+          'type': plan['id'] == null || '${plan['type'] ?? 'PLAN'}' == 'PLAN'
+              ? 'PLAN'
+              : 'TOPUP',
+          if (plan['id'] != null) 'planId': plan['id'],
+          'billingCycle': _planCycle,
+        },
+      );
+      if (!mounted) return;
+      final String? url =
+          res?['paymentUrl'] as String? ?? res?['checkoutUrl'] as String?;
+      final String reference = '${res?['reference'] ?? ''}';
+      if (url != null && url.isNotEmpty) {
+        // Ouvre la page de paiement dans le navigateur (comme le web).
+        await _openExternalUrl(url);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Paiement en ligne ouvert (réf. $reference) — '
+              'l\'abonnement est activé automatiquement après paiement.'),
+          backgroundColor: HelmPalette.emeraldDeep,
+        ));
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Lien de paiement indisponible — réessayez plus tard'),
+          backgroundColor: HelmPalette.crimson500,
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => _busyPay = false);
+    }
+  }
+
+  Future<void> _openExternalUrl(String url) async {
+    // url_launcher — même pattern que lib/core/notifications/whatsapp_link.dart.
+    try {
+      final Uri uri = Uri.parse(url);
+      final bool ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Ouvrez ce lien dans un navigateur : $url'),
+          backgroundColor: HelmPalette.crimson500,
+        ));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Ouvrez ce lien dans un navigateur : $url'),
+          backgroundColor: HelmPalette.crimson500,
+        ));
+      }
+    }
+  }
+
+  /// ⭐ Repli email (miroir web — POST /settings/whatsapp/email-fallback).
+  Future<void> _toggleEmailFallback(bool enabled) async {
+    if (_busyEmailFallback) return;
+    setState(() => _busyEmailFallback = true);
+    final bool ok = await _repo!.setWhatsappEmailFallback(enabled);
+    if (!mounted) return;
+    setState(() {
+      _busyEmailFallback = false;
+      _emailFallback = ok ? enabled : _emailFallback;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? (enabled
+              ? 'Repli par email activé — les messages non livrés partent en email'
+              : 'Repli par email désactivé')
+          : 'Erreur lors de la mise à jour du repli email'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  /// ⭐ Renvoi UNITAIRE d'un message bloqué (miroir web — un message à la fois).
+  Future<void> _resendOne(String id) async {
+    final bool ok = await _repo!.resendWhatsappBlocked(id);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Message renvoyé'
+          : 'Erreur lors du renvoi du message'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
   }
 
   Future<void> _savePrefs() async {
@@ -1291,6 +1427,248 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
                     style:
                         TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
               ),
+              const SizedBox(height: 4),
+              // ⭐ REPLI EMAIL (miroir web — messages non livrés → email).
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Repli par email si WhatsApp indisponible',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                value: _emailFallback,
+                activeColor: HelmPalette.navySite,
+                onChanged: _busyEmailFallback ? null : _toggleEmailFallback,
+              ),
+            ],
+          ),
+        ),
+        // ⭐ CATALOGUE DE PLANS + RECHARGE (abonnement FedaPay en ligne).
+        if (_plans.isNotEmpty)
+          HelmCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const SectionHeader(title: 'Plans WhatsApp & recharge'),
+                Wrap(
+                  spacing: 6,
+                  children: <Widget>[
+                    for (final String c in const <String>['MONTHLY', 'ANNUAL'])
+                      ChoiceChip(
+                        label: Text(c == 'MONTHLY' ? 'Mensuel' : 'Annuel',
+                            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800)),
+                        selected: _planCycle == c,
+                        onSelected: (bool v) => setState(() => _planCycle = c),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ..._plans.map((Map<String, dynamic> p) {
+                  final String name = '${p['name'] ?? p['label'] ?? p['code'] ?? 'Plan'}';
+                  final dynamic price =
+                      p['monthlyPrice'] ?? p['price'] ?? p['amount'] ?? '—';
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: HelmPalette.cloud,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: HelmPalette.borderLight),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(name,
+                                  style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w900,
+                                      color: HelmPalette.graphite900)),
+                              Text('$price F CFA / ${_planCycle == 'ANNUAL' ? 'an' : 'mois'}',
+                                  style: const TextStyle(
+                                      fontSize: 10.5, color: HelmPalette.graphite500)),
+                            ],
+                          ),
+                        ),
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                              backgroundColor: HelmPalette.navySite,
+                              padding: const EdgeInsets.symmetric(horizontal: 12)),
+                          onPressed: _busyPay ? null : () => _payOnline(p),
+                          icon: _busyPay
+                              ? const SizedBox(
+                                  width: 12,
+                                  height: 12,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2, color: Colors.white))
+                              : const Icon(Icons.payment_outlined, size: 14),
+                          label: const Text('Souscrire',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+                const Text(
+                  'Le paiement en ligne (FedaPay) active le plan immédiatement. '
+                  'Recharge de crédits : type TOPUP — disponible sur demande.',
+                  style: TextStyle(fontSize: 10, color: HelmPalette.graphite500, height: 1.4),
+                ),
+              ],
+            ),
+          ),
+        // ⭐ MESSAGES BLOQUÉS — renvoi UNITAIRE (miroir web, un message à la
+        //    fois ; l'ancien renvoi « en boucle » massif est remplacé).
+        if (_blockedItems.isNotEmpty)
+          HelmCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                SectionHeader(
+                    title: 'Messages bloqués (${_blockedItems.length})'),
+                ..._blockedItems.take(10).map((Map<String, dynamic> m) {
+                  final String id = '${m['id'] ?? ''}';
+                  final String label =
+                      '${m['recipient'] ?? m['phone'] ?? m['title'] ?? 'Message'}';
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: HelmPalette.cloud,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: HelmPalette.borderLight),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 11.5, color: HelmPalette.graphite900)),
+                        ),
+                        InkWell(
+                          onTap: () => _resendOne(id),
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFF7ED),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: const Color(0xFFFED7AA)),
+                            ),
+                            child: const Text('Renvoyer',
+                                style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF9A3412))),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+        // ⭐ HISTORIQUE DE CONSOMMATION + PAIEMENTS/REÇUS (miroir web).
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  const Expanded(child: SectionHeader(title: 'Journal d\'envoi WhatsApp')),
+                  // ⭐ SYNC STATUTS META (miroir web syncWhatsappTemplates).
+                  InkWell(
+                    onTap: _busySync ? null : _syncTemplates,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF6FF),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFBFDBFE)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          if (_busySync)
+                            const SizedBox(
+                                width: 12,
+                                height: 12,
+                                child: CircularProgressIndicator(strokeWidth: 2))
+                          else
+                            const Icon(Icons.sync, size: 13, color: Color(0xFF1D4ED8)),
+                          const SizedBox(width: 5),
+                          const Text('Sync Meta',
+                              style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF1D4ED8))),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (_history.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text('Aucun envoi récent.',
+                      style: TextStyle(fontSize: 10.5, color: HelmPalette.graphite500)),
+                )
+              else
+                ..._history.take(8).map((Map<String, dynamic> h) {
+                  final String label =
+                      '${h['recipient'] ?? h['phone'] ?? '—'} — ${h['template'] ?? h['title'] ?? 'Message'}';
+                  final String status = '${h['status'] ?? ''}';
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 5),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 11, color: HelmPalette.graphite700)),
+                        ),
+                        Text(status.toUpperCase(),
+                            style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                                color: status.toUpperCase() == 'DELIVERED' ||
+                                        status.toUpperCase() == 'SENT'
+                                    ? const Color(0xFF047857)
+                                    : status.toUpperCase() == 'FAILED'
+                                        ? const Color(0xFFB91C1C)
+                                        : HelmPalette.graphite500)),
+                      ],
+                    ),
+                  );
+                }),
+              if (_payments.isNotEmpty) ...<Widget>[
+                const Divider(height: 16),
+                const Text('Paiements & reçus',
+                    style: TextStyle(
+                        fontSize: 11.5, fontWeight: FontWeight.w900, color: HelmPalette.graphite900)),
+                const SizedBox(height: 4),
+                ..._payments.take(5).map((Map<String, dynamic> pay) {
+                  final String label =
+                      '${pay['reference'] ?? pay['id'] ?? 'Paiement'} — ${pay['amount'] ?? '—'} F CFA (${pay['status'] ?? pay['paymentStatus'] ?? '—'})';
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(label,
+                        style: TextStyle(
+                            fontSize: 10.5, color: HelmPalette.graphite500)),
+                  );
+                }),
+              ],
             ],
           ),
         ),
@@ -1402,6 +1780,23 @@ class _SettingsBillingTabState extends ConsumerState<SettingsBillingTab> {
     await _load();
   }
 
+  /// ⭐ 2026-12-18 — parité web : cycle de facturation ÉDITABLE
+  ///    (MONTHLY / ANNUAL — PUT /settings/billing).
+  Future<void> _setBillingCycle(String cycle) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    final bool ok = await _repo!.updateBilling(<String, dynamic>{'billingCycle': cycle});
+    if (!mounted) return;
+    setState(() => _saving = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Cycle de facturation : ${cycle == 'ANNUAL' ? 'annuel' : 'mensuel'}'
+          : 'Erreur lors de la mise à jour du cycle'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -1441,6 +1836,32 @@ class _SettingsBillingTabState extends ConsumerState<SettingsBillingTab> {
                   fontSize: 11,
                   color: Colors.white.withValues(alpha: 0.85),
                 ),
+              ),
+              const SizedBox(height: 6),
+              // ⭐ CYCLE ÉDITABLE (miroir web) — MONTHLY / ANNUAL.
+              Row(
+                children: <Widget>[
+                  for (final MapEntry<String, String> c in const <String, String>{
+                    'MONTHLY': 'Mensuel',
+                    'ANNUAL': 'Annuel',
+                  }.entries)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(c.value,
+                            style: const TextStyle(
+                                fontSize: 10.5, fontWeight: FontWeight.w800)),
+                        selected:
+                            ((_billing?['billingCycle'] ?? _summary?['billingCycle'] ?? 'MONTHLY')
+                                    .toString()
+                                    .toUpperCase() ==
+                                c.key),
+                        onSelected: _saving
+                            ? null
+                            : (_) => _setBillingCycle(c.key),
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: 8),
               Row(

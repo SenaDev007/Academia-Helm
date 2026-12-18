@@ -101,9 +101,14 @@ export class FinanceReportsController {
    * + compte de paiements + total des dépenses du jour.
    */
   @Get('today')
-  async getTodayStats(@TenantId() tenantId: string, @CurrentUser() user: any) {
+  async getTodayStats(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: any,
+    @Query('schoolLevelId') schoolLevelId?: string,
+  ) {
     this.assertReportsAccess(user);
-    return this.service.getTodayStats(tenantId, user?.scope ?? null);
+    // ⭐ 2026-12-18 — filtre niveau transmis (recette du jour scoppée).
+    return this.service.getTodayStats(tenantId, user?.scope ?? null, schoolLevelId);
   }
 
   @Get('monthly-encaissements')

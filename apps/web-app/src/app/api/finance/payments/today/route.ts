@@ -23,7 +23,16 @@ export async function GET(request: NextRequest) {
   try {
     const apiBaseUrl = getApiBaseUrlForRoutes();
     // ⭐ Proxie vers /finance/reports/today (nouveau endpoint backend)
-    const url = `${apiBaseUrl}/finance/reports/today`;
+    // ⭐ 2026-12-18 — le filtre niveau demandé (schoolLevelId) est transmis :
+    //    la carte recette du jour respecte la sélection du sélecteur.
+    const searchParams = request.nextUrl.searchParams;
+    const forwarded = new URLSearchParams();
+    for (const key of ['academicYearId', 'schoolLevelId']) {
+      const v = searchParams.get(key);
+      if (v) forwarded.set(key, v);
+    }
+    const qs = forwarded.toString();
+    const url = `${apiBaseUrl}/finance/reports/today${qs ? `?${qs}` : ''}`;
     const headers = await getProxyAuthHeaders(request);
 
     const response = await fetchWithTimeout(

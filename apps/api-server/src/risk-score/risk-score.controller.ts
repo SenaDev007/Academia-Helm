@@ -14,19 +14,25 @@
  */
 
 import {
-  Controller, Get, Post, Put, Body, Param, Query, Logger, BadRequestException,
+  Controller, Get, Post, Put, Body, Param, Query, Logger, BadRequestException, ForbiddenException,
 } from '@nestjs/common';
 import { TenantId } from '../common/decorators/tenant-id.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { PrismaService } from '../database/prisma.service';
 import { RiskScoreCalculatorService } from './risk-score-calculator.service';
+import { scopeLevelIds, isDirectionAccess, recalculationLevelIds } from './risk-score-access.util';
 
 
-/** ⭐ Isolation niveau scolaire : levelIds du scope restreint, sinon null. */
-function scopeLevelIds(scope: any): string[] | null {
-  if (!scope?.resolved || scope?.allLevels) return null;
-  const ids: any = scope?.levelIds;
-  return Array.isArray(ids) && ids.length > 0 ? ids : null;
+/** ⭐ Périmètre niveau FAIL-CLOSED (voir risk-score-access.util). */
+const scopeLevelIdsOf = (scope: any) => scopeLevelIds(scope);
+
+/** ⭐ Garde : Espace Directeur réservé à la direction + promoteur. */
+function assertDirectionAccess(user: any): void {
+  if (!isDirectionAccess(user)) {
+    throw new ForbiddenException(
+      "Espace Directeur réservé à la direction de l'école (promoteur, directeur)",
+    );
+  }
 }
 
 @Controller('risk-score')
@@ -54,6 +60,7 @@ export class RiskScoreController {
     @Query('dropoutOnly') dropoutOnly?: string,
     @Query('limit') limit?: string,
   ) {
+    assertDirectionAccess(user);
     if (!academicYearId) {
       throw new BadRequestException('academicYearId est requis');
     }
@@ -70,9 +77,9 @@ export class RiskScoreController {
     const params: any[] = [tenantId, academicYearId, quarterId];
     let extraWhere = '';
 
-    // ⭐ Isolation niveau scolaire : le staff ne voit que les élèves de ses
-    // niveaux (promoteur/transverse = pas de filtre).
-    const levelIds = scopeLevelIds(user?.scope);
+    // ⭐ Isolation niveau scolaire FAIL-CLOSED : le staff non résolu ne voit
+    // RIEN ; le staff scoppé ne voit que ses niveaux (promoteur = tout).
+    const levelIds = scopeLevelIdsOf(user?.scope);
     if (levelIds) {
       params.push(levelIds);
       extraWhere += ` AND EXISTS (SELECT 1 FROM student_enrollments se2
@@ -126,10 +133,12 @@ export class RiskScoreController {
   @Get('students/:id')
   async getStudentScore(
     @TenantId() tenantId: string,
+    @CurrentUser() user: any,
     @Param('id') studentId: string,
     @Query('academicYearId') academicYearId: string,
     @Query('quarterId') quarterIdParam?: string,
   ) {
+    assertDirectionAccess(user);
     if (!academicYearId) {
       throw new BadRequestException('academicYearId est requis');
     }
@@ -137,6 +146,16 @@ export class RiskScoreController {
     if (!quarterId) {
       throw new BadRequestException('Aucune période académique définie pour cette année scolaire');
     }
+
+    // ⭐ Périmètre niveau fail-closed — l'élève demandé doit être dans le
+    // périmètre du compte connecté (fin de la lecture par UUID hors périmètre).
+    const levelIds = scopeLevelIdsOf(user?.scope);
+    const scopeFilter = levelIds
+      ? ` AND EXISTS (SELECT 1 FROM student_enrollments se3
+         JOIN classes c3 ON c3."id" = se3."classId"
+         WHERE se3."studentId" = srs."studentId" AND se3."academicYearId" = srs."academicYearId"
+         AND c3."schoolLevelId" = ANY($5::text[]))`
+      : '';
 
     const rows = await this.prisma.$queryRawUnsafe<any[]>(
       `SELECT srs.*, 
@@ -150,6 +169,7 @@ export class RiskScoreController {
        LEFT JOIN classes c ON c.id = se."classId"
        WHERE srs."tenantId" = $1 AND srs."studentId" = $2 
          AND srs."academicYearId" = $3 AND srs."quarterId" = $4
+       ${scopeFilter}
        LIMIT 1`,
       [tenantId, studentId, academicYearId, quarterId],
     );
@@ -188,6 +208,7 @@ export class RiskScoreController {
     @Query('academicYearId') academicYearId: string,
     @Query('quarterId') quarterIdParam?: string,
   ) {
+    assertDirectionAccess(user);
     if (!academicYearId) {
       throw new BadRequestException('academicYearId est requis');
     }
@@ -201,8 +222,8 @@ export class RiskScoreController {
       );
     }
 
-    // ⭐ Isolation niveau scolaire (promoteur/transverse = pas de filtre).
-    const levelIds = scopeLevelIds(user?.scope);
+    // ⭐ Isolation niveau scolaire FAIL-CLOSED (promoteur/transverse = tout).
+    const levelIds = scopeLevelIdsOf(user?.scope);
     const levelFilter = levelIds
       ? ` AND EXISTS (SELECT 1 FROM student_enrollments se2
          JOIN classes c2 ON c2."id" = se2."classId"
@@ -254,7 +275,11 @@ export class RiskScoreController {
    * Récupère la configuration du tenant.
    */
   @Get('settings')
-  async getSettings(@TenantId() tenantId: string) {
+  async getSettings(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: any,
+  ) {
+    assertDirectionAccess(user);
     const rows = await this.prisma.$queryRawUnsafe<any[]>(
       `SELECT * FROM risk_score_settings WHERE "tenantId" = $1 LIMIT 1`,
       [tenantId],
@@ -300,6 +325,7 @@ export class RiskScoreController {
       isEnabled?: boolean;
     },
   ) {
+    assertDirectionAccess(user);
     // Validation : les poids doivent sommer à 100
     const cw = body.conductWeight ?? 40;
     const pw = body.pedagogyWeight ?? 40;
@@ -358,6 +384,7 @@ export class RiskScoreController {
     @CurrentUser() user: any,
     @Body() body: { academicYearId: string; quarterId?: string },
   ) {
+    assertDirectionAccess(user);
     if (!body.academicYearId) {
       throw new BadRequestException('academicYearId est requis');
     }
@@ -367,14 +394,19 @@ export class RiskScoreController {
       throw new BadRequestException('Aucune période académique définie pour cette année scolaire');
     }
 
+    // ⭐ Périmètre du recalcul : un directeur ne recalcule QUE ses niveaux
+    // (fail-closed) — le promoteur recalcule tout le tenant.
+    const levelIds = recalculationLevelIds(user);
     this.logger.log(
-      `Risk score recalculation requested by ${user?.id} for tenant ${tenantId}, quarter ${quarterId}`,
+      `Risk score recalculation requested by ${user?.id} for tenant ${tenantId}, quarter ${quarterId}` +
+        (levelIds ? ` (scope: ${levelIds.length} niveau(x))` : ' (tous niveaux)'),
     );
 
     const result = await this.calculator.calculateForAllStudents(
       tenantId,
       body.academicYearId,
       quarterId,
+      levelIds,
     );
 
     return {

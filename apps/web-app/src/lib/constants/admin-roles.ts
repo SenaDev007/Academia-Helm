@@ -249,6 +249,6 @@ export const ADMIN_UNIT_LABELS: Record<string, string> = {
   MAT: 'Maternelle',
   PRI: 'Primaire',
   SEC: 'Secondaire',
-  MAT_PRI: 'Maternelle + Primaire',
+  MAT_PRI: 'Maternelle / Primaire',
   ALL: 'Tous les niveaux',
 };

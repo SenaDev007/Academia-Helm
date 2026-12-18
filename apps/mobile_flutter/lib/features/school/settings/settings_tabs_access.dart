@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
+import '../pedagogy/pedagogy_shared.dart' show PedaButton;
 import '../../../shared/widgets/helm_widgets.dart';
 import 'settings_repository.dart';
 import 'settings_shared.dart';
@@ -34,11 +35,32 @@ class _SettingsFeaturesTabState extends ConsumerState<SettingsFeaturesTab> {
   bool _saving = false;
   String? _error;
   List<Map<String, dynamic>> _features = const <Map<String, dynamic>>[];
+  bool _busyAll = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  /// ⭐ 2026-12-18 — TOGGLE GLOBAL « Tous les modules affichés »
+  ///    (miroir web — POST /settings/features/enable-all | disable-all).
+  Future<void> _toggleAll(bool enable) async {
+    if (_busyAll) return;
+    setState(() => _busyAll = true);
+    final bool ok =
+        enable ? await _repo!.enableAllFeatures() : await _repo!.disableAllFeatures();
+    if (!mounted) return;
+    setState(() => _busyAll = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? (enable
+              ? 'Tous les modules affichés sont activés'
+              : 'Tous les modules affichés sont désactivés')
+          : 'Erreur lors de l\'opération globale'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
   }
 
   Future<void> _load() async {
@@ -106,6 +128,27 @@ class _SettingsFeaturesTabState extends ConsumerState<SettingsFeaturesTab> {
                 'utilisateurs de l\u2019école.',
                 style: TextStyle(
                     fontSize: 11, color: HelmPalette.graphite500, height: 1.45),
+              ),
+              const SizedBox(height: 10),
+              // ⭐ TOGGLE GLOBAL (miroir web « Tous les modules affichés »).
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: PedaButton(
+                      label: _busyAll ? '…' : 'Tout afficher',
+                      icon: Icons.visibility,
+                      onPressed: _busyAll ? null : () => _toggleAll(true),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: PedaButton(
+                      label: _busyAll ? '…' : 'Tout masquer',
+                      icon: Icons.visibility_off,
+                      onPressed: _busyAll ? null : () => _toggleAll(false),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 10),
               if (_features.isEmpty)
@@ -188,6 +231,13 @@ class _SettingsRolesTabState extends ConsumerState<SettingsRolesTab> {
 
   List<Map<String, dynamic>> _roles = const <Map<String, dynamic>>[];
   List<Map<String, dynamic>> _users = const <Map<String, dynamic>>[];
+  // ⭐ 2026-12-18 — parité web onglet Rôles : matrice des permissions
+  //    (édition PUT /settings/roles/:id/permissions) + initialisation RBAC.
+  List<Map<String, dynamic>> _permissions = const <Map<String, dynamic>>[];
+  String? _editingRoleId;
+  Set<String> _pendingPermissionIds = <String>{};
+  bool _busyMatrix = false;
+  bool _busyInit = false;
   // Utilisateur en cours d'édition des rôles.
   String? _editingUserId;
   final Set<String> _pendingRoleIds = <String>{};
@@ -218,11 +268,13 @@ class _SettingsRolesTabState extends ConsumerState<SettingsRolesTab> {
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
         _repo!.roles(),
         _repo!.usersWithRoles(),
+        _repo!.permissions(),
       ]);
       if (!mounted) return;
       setState(() {
         _roles = res[0] as List<Map<String, dynamic>>;
         _users = res[1] as List<Map<String, dynamic>>;
+        _permissions = res[2] as List<Map<String, dynamic>>;
         _loading = false;
       });
     } catch (e) {
@@ -254,6 +306,73 @@ class _SettingsRolesTabState extends ConsumerState<SettingsRolesTab> {
           .toList();
     }
     return <String>[];
+  }
+
+  /// ⭐ Ouvre la matrice des permissions d'un rôle (checkboxes par permission,
+  ///    groupées par préfixe module — miroir de la matrice web).
+  void _openPermissionMatrix(Map<String, dynamic> role) {
+    final String roleId = '${role['id'] ?? ''}';
+    final dynamic permRaw = role['permissions'] ?? role['rolePermissions'];
+    final Set<String> current = <String>{};
+    if (permRaw is List) {
+      for (final dynamic p in permRaw) {
+        if (p is Map<String, dynamic>) {
+          final String id = '${p['permissionId'] ?? p['id'] ?? p['permission']?['id'] ?? ''}';
+          if (id.isNotEmpty) current.add(id);
+        }
+      }
+    }
+    if (current.isEmpty) {
+      // Certains backends renvoient les permissions comme chaînes de codes.
+      final dynamic codes = role['permissionCodes'] ?? role['permissionKeys'];
+      if (codes is List) {
+        current.addAll(codes.map((dynamic c) => '$c'));
+      }
+    }
+    setState(() {
+      _editingRoleId = roleId;
+      _pendingPermissionIds = current;
+    });
+  }
+
+  /// ⭐ Sauvegarde la matrice (PUT /settings/roles/:id/permissions).
+  Future<void> _savePermissionMatrix() async {
+    final String? roleId = _editingRoleId;
+    if (roleId == null || _busyMatrix) return;
+    setState(() => _busyMatrix = true);
+    final bool ok = await _repo!
+        .updateRolePermissions(roleId, _pendingPermissionIds.toList());
+    if (!mounted) return;
+    setState(() {
+      _busyMatrix = false;
+      if (ok) {
+        _editingRoleId = null;
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Permissions du rôle enregistrées'
+          : 'Erreur lors de l\'enregistrement des permissions'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  /// ⭐ Initialise les rôles et permissions plateforme/école
+  ///    (POST /settings/rbac/ensure-initialized — bouton web « Initialiser »).
+  Future<void> _initializeRbac() async {
+    if (_busyInit) return;
+    setState(() => _busyInit = true);
+    final bool ok = await _repo!.ensureRbacInitialized();
+    if (!mounted) return;
+    setState(() => _busyInit = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Rôles et permissions initialisés et enregistrés en BDD'
+          : 'Impossible d\'initialiser les rôles (vérifiez l\'API)'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
   }
 
   Future<void> _createRole() async {
@@ -359,9 +478,20 @@ class _SettingsRolesTabState extends ConsumerState<SettingsRolesTab> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 const SectionHeader(title: 'Rôles de l\u2019établissement'),
+                // ⭐ Initialiser (miroir web — visible si liste vide OU toujours
+                //    accessible pour compléter la matrice de permissions).
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: PedaButton(
+                    label: _busyInit ? 'Initialisation…' : 'Initialiser les rôles et permissions',
+                    icon: Icons.build_circle_outlined,
+                    onPressed: _busyInit ? null : _initializeRbac,
+                  ),
+                ),
+                const SizedBox(height: 8),
                 if (_roles.isEmpty)
                   const EmptyState(
-                      message: 'Aucun rôle — créez le premier rôle ci-dessous.',
+                      message: 'Aucun rôle — utilisez « Initialiser » ou créez le premier rôle ci-dessous.',
                       icon: Icons.badge_outlined)
                 else
                   ..._roles.map((Map<String, dynamic> r) {
@@ -405,6 +535,33 @@ class _SettingsRolesTabState extends ConsumerState<SettingsRolesTab> {
                                 label: 'Système',
                                 bg: Color(0xFFEFF6FF),
                                 fg: HelmPalette.navy700),
+                          // ⭐ 2026-12-18 — ouvrir la matrice des permissions
+                          InkWell(
+                            onTap: () => _openPermissionMatrix(r),
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEFF6FF),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: const Color(0xFFBFDBFE)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: const <Widget>[
+                                  Icon(Icons.key_outlined,
+                                      size: 12, color: Color(0xFF1D4ED8)),
+                                  SizedBox(width: 4),
+                                  Text('Permissions',
+                                      style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFF1D4ED8))),
+                                ],
+                              ),
+                            ),
+                          ),
                         ],
                       ),
                     );
@@ -442,6 +599,87 @@ class _SettingsRolesTabState extends ConsumerState<SettingsRolesTab> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 const SectionHeader(title: 'Utilisateurs du tenant'),
+                // ⭐ MATRICE DES PERMISSIONS (édition inline — miroir web).
+                if (_editingRoleId != null) ...<Widget>[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: HelmPalette.borderLight),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                'Permissions du rôle — ${_roleDisplayName(_roles.firstWhere((Map<String, dynamic> r) => '${r['id']}' == _editingRoleId, orElse: () => <String, dynamic>{}))}',
+                                style: const TextStyle(
+                                    fontSize: 12, fontWeight: FontWeight.w900, color: HelmPalette.graphite900),
+                              ),
+                            ),
+                            InkWell(
+                              onTap: () => setState(() => _editingRoleId = null),
+                              child: const Icon(Icons.close, size: 16, color: HelmPalette.graphite500),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        if (_permissions.isEmpty)
+                          const Text(
+                            'Aucune permission. Utilisez le bouton « Initialiser les rôles et permissions ».',
+                            style: TextStyle(fontSize: 10.5, color: HelmPalette.graphite500),
+                          )
+                        else
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxHeight: 320),
+                            child: SingleChildScrollView(
+                              child: Column(
+                                children: <Widget>[
+                                  for (final Map<String, dynamic> perm in _permissions)
+                                    CheckboxListTile(
+                                      dense: true,
+                                      visualDensity: VisualDensity.compact,
+                                      controlAffinity: ListTileControlAffinity.leading,
+                                      title: Text(
+                                        '${perm['description'] ?? perm['label'] ?? perm['code'] ?? ''}',
+                                        style: const TextStyle(fontSize: 11.5),
+                                      ),
+                                      subtitle: Text('${perm['code'] ?? perm['id'] ?? ''}',
+                                          style: const TextStyle(fontSize: 9.5, color: HelmPalette.graphite500)),
+                                      value: _pendingPermissionIds
+                                          .contains('${perm['id'] ?? perm['code'] ?? ''}'),
+                                      onChanged: (bool? v) {
+                                        setState(() {
+                                          final String key =
+                                              '${perm['id'] ?? perm['code'] ?? ''}';
+                                          if (v == true) {
+                                            _pendingPermissionIds.add(key);
+                                          } else {
+                                            _pendingPermissionIds.remove(key);
+                                          }
+                                        });
+                                      },
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        if (_permissions.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 8),
+                          PedaButton(
+                            label: _busyMatrix ? 'Enregistrement…' : 'Enregistrer les permissions',
+                            icon: Icons.save_outlined,
+                            onPressed: _busyMatrix ? null : _savePermissionMatrix,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
                 if (_users.isEmpty)
                   const EmptyState(
                       message:
@@ -714,6 +952,10 @@ class _SettingsSecurityTabState extends ConsumerState<SettingsSecurityTab> {
   num _sessionTimeoutMinutes = 30;
   num _maxLoginAttempts = 5;
   num _lockoutDurationMinutes = 15;
+  // ⭐ 2026-12-18 — parité web onglet Sécurité : conformité RGPD + accès
+  //    inspection académique (lecture seule inspecteurs).
+  bool _gdprCompliant = false;
+  bool _allowInspectionAccess = false;
 
   @override
   void initState() {
@@ -746,6 +988,8 @@ class _SettingsSecurityTabState extends ConsumerState<SettingsSecurityTab> {
         _lockoutDurationMinutes = s['lockoutDurationMinutes'] is num
             ? s['lockoutDurationMinutes'] as num
             : 15;
+        _gdprCompliant = s['gdprCompliant'] == true;
+        _allowInspectionAccess = s['allowInspectionAccess'] == true;
       }
       setState(() {
         _loading = false;
@@ -778,6 +1022,8 @@ class _SettingsSecurityTabState extends ConsumerState<SettingsSecurityTab> {
       'sessionTimeoutMinutes': _sessionTimeoutMinutes,
       'maxLoginAttempts': _maxLoginAttempts,
       'lockoutDurationMinutes': _lockoutDurationMinutes,
+      'gdprCompliant': _gdprCompliant,
+      'allowInspectionAccess': _allowInspectionAccess,
     });
     if (!mounted) return;
     setState(() => _saving = false);
@@ -868,7 +1114,31 @@ class _SettingsSecurityTabState extends ConsumerState<SettingsSecurityTab> {
                   value: _lockoutDurationMinutes,
                   onChanged: (num v) => _lockoutDurationMinutes = v),
               const SizedBox(height: 6),
-              FilledButton.icon(
+              SwitchListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Conformité RGPD',
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
+                      subtitle: const Text(
+                          'Fonctionnalités de conformité au Règlement Général sur la Protection des Données',
+                          style: TextStyle(fontSize: 10.5, color: HelmPalette.graphite500)),
+                      value: _gdprCompliant,
+                      activeColor: HelmPalette.navySite,
+                      onChanged: (bool v) => setState(() => _gdprCompliant = v),
+                    ),
+                    SwitchListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Accès inspection académique',
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
+                      subtitle: const Text(
+                          'Autoriser l\'accès en lecture seule aux inspecteurs de l\'académie',
+                          style: TextStyle(fontSize: 10.5, color: HelmPalette.graphite500)),
+                      value: _allowInspectionAccess,
+                      activeColor: HelmPalette.navySite,
+                      onChanged: (bool v) => setState(() => _allowInspectionAccess = v),
+                    ),
+                    FilledButton.icon(
                 style:
                     FilledButton.styleFrom(backgroundColor: HelmPalette.navySite),
                 onPressed: _saving ? null : _save,

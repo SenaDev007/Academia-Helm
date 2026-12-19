@@ -301,12 +301,47 @@ export class WhatsappSettingsController {
       wabaId?: string; name: string; language?: string; category?: string;
       bodyText: string; bodyExample?: string[];
       headerText?: string; headerExample?: string[];
+      headerDocumentBase64?: string; headerDocumentFilename?: string; headerDocumentMime?: string;
       footerText?: string;
       buttons?: Array<{ type: string; text: string; url: string; example?: string }>;
       deleteFirst?: boolean;
     },
   ) {
     return this.service.createMetaTemplate(body || { name: '', bodyText: '' });
+  }
+
+  /**
+   * ⭐ 2026-12-20 — POST /settings/whatsapp/edit-template — édition d'un modèle
+   * existant (catalogue v2.1 : bulletin_published, annonce_ecole…). body :
+   * { templateName, language?, category?, bodyText, bodyExample?, headerText?,
+   *   headerDocumentBase64?, footerText?, buttons?, wabaId? }
+   */
+  @Post('edit-template')
+  @RequirePermission('PARAMETRES', 'write')
+  async editTemplate(
+    @Body() body?: {
+      wabaId?: string; templateName: string; language?: string; category?: string;
+      bodyText: string; bodyExample?: string[];
+      headerText?: string; headerExample?: string[];
+      headerDocumentBase64?: string; headerDocumentFilename?: string; headerDocumentMime?: string;
+      footerText?: string;
+      buttons?: Array<{ type: string; text: string; url: string; example?: string }>;
+    },
+  ) {
+    return this.service.editMetaTemplate(body || { templateName: '', bodyText: '' });
+  }
+
+  /**
+   * ⭐ 2026-12-20 — POST /settings/whatsapp/delete-template — suppression d'un
+   * modèle du WABA (nettoyage des modèles hors catalogue v2.1). body : { name, wabaId? }
+   */
+  @Post('delete-template')
+  @RequirePermission('PARAMETRES', 'write')
+  async deleteTemplate(
+    @Body() body?: { wabaId?: string; name?: string },
+  ) {
+    if (!body?.name) throw new BadRequestException('name requis');
+    return this.service.deleteMetaTemplate({ wabaId: body.wabaId, name: body.name });
   }
 
   private resolveTid(tenantId: string | undefined, user: any, req: Request, tenantQuery?: string): string {

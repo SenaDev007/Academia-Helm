@@ -1181,6 +1181,8 @@ export class WhatsappSettingsService {
       wabaId?: string; name: string; language?: string; category?: string;
       bodyText: string; bodyExample?: string[];
       headerText?: string; headerExample?: string[];
+      /** ⭐ 2026-12-20 — header DOCUMENT : PDF joint au message (échantillon base64). */
+      headerDocumentBase64?: string; headerDocumentFilename?: string; headerDocumentMime?: string;
       footerText?: string;
       buttons?: Array<{ type: string; text: string; url: string; example?: string }>;
       deleteFirst?: boolean;
@@ -1229,7 +1231,18 @@ export class WhatsappSettingsService {
     //    « composant de type BODY présente un ou des champs manquants (example) ».
     const bodyVars = (String(input.bodyText).match(/\{\{([a-z0-9_]+)\}\}/g) || []).map((v: string) => v.slice(2, -2));
     const isNamedBody = bodyVars.some((v) => !/^\d+$/.test(v));
-    if (input.headerText) {
+    if (input.headerDocumentBase64) {
+      // ⭐ 2026-12-20 — PDF JOINT : upload de l'échantillon vers Meta media puis
+      //    header_handle (fiche v2.1 « un PDF sera joint »). UN header max : le
+      //    document REMPLACE l'en-tête texte.
+      const handle = await this.uploadMetaMedia(
+        wabaId,
+        input.headerDocumentBase64,
+        input.headerDocumentFilename || 'exemple.pdf',
+        input.headerDocumentMime || 'application/pdf',
+      );
+      components.push({ type: 'HEADER', format: 'DOCUMENT', example: { header_handle: [handle] } });
+    } else if (input.headerText) {
       const h: Record<string, any> = { type: 'HEADER', format: 'TEXT', text: input.headerText };
       if (input.headerExample?.length) {
         const headerVars = (String(input.headerText).match(/\{\{([a-z0-9_]+)\}\}/g) || []).map((v: string) => v.slice(2, -2));
@@ -1271,5 +1284,149 @@ export class WhatsappSettingsService {
       steps,
       componentsSent: components,
     };
+  }
+
+  /**
+   * ⭐ 2026-12-20 — upload d'un média (échantillon PDF du header DOCUMENT) vers
+   * Meta media → handle utilisé dans example.header_handle du modèle.
+   */
+  private async uploadMetaMedia(wabaId: string, base64: string, filename: string, mime: string): Promise<string> {
+    const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
+    const api = this.cloud.apiVersion;
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 30000);
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('file', new Blob([Buffer.from(base64, 'base64')], { type: mime }), filename);
+    const r = await fetch(`https://graph.facebook.com/${api}/${wabaId}/media`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: form as any,
+      signal: ctrl.signal,
+    });
+    clearTimeout(t);
+    const txt = await r.text();
+    let json: any = {};
+    try { json = JSON.parse(txt); } catch { /* non JSON */ }
+    if (!r.ok || !json?.id) {
+      throw new BadRequestException(`Meta media upload : ${txt.slice(0, 300)}`);
+    }
+    return String(json.id);
+  }
+
+  /**
+   * ⭐ 2026-12-20 — POST /settings/whatsapp/edit-template — ÉDITION d'un modèle
+   * existant (même nom) vers un nouveau contenu/catégorie (catalogue v2.1 :
+   * bulletin_published, annonce_ecole). Pendant la revue le contenu précédent
+   * reste la référence ; en cas de rejet Meta conserve la version approuvée.
+   */
+  async editMetaTemplate(
+    input: {
+      wabaId?: string; templateName: string; language?: string; category?: string;
+      bodyText: string; bodyExample?: string[];
+      headerText?: string; headerExample?: string[];
+      headerDocumentBase64?: string; headerDocumentFilename?: string; headerDocumentMime?: string;
+      footerText?: string;
+      buttons?: Array<{ type: string; text: string; url: string; example?: string }>;
+    },
+  ) {
+    const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
+    const wabaId = (input.wabaId || '').trim() || this.config.get<string>('WHATSAPP_WABA_ID', '');
+    if (!token || !wabaId) {
+      throw new BadRequestException('WHATSAPP_ACCESS_TOKEN / WHATSAPP_WABA_ID non configurés côté serveur.');
+    }
+    const name = String(input.templateName || '').trim().toLowerCase();
+    if (!input.bodyText) throw new BadRequestException('bodyText requis.');
+    const api = this.cloud.apiVersion;
+    const gCall = async (method: string, path: string, payload?: Record<string, any>): Promise<{ ok: boolean; status: number; body: any; raw: string }> => {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 30000);
+      const r = await fetch(`https://graph.facebook.com/${api}/${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${token}`, ...(payload ? { 'Content-Type': 'application/json' } : {}) },
+        body: payload ? JSON.stringify(payload) : undefined,
+        signal: ctrl.signal,
+      });
+      clearTimeout(t);
+      const txt = await r.text();
+      let json: any = {};
+      try { json = JSON.parse(txt); } catch { /* non JSON */ }
+      return { ok: r.ok, status: r.status, body: json, raw: txt.slice(0, 500) };
+    };
+
+    // 1) retrouver l'ID du modèle (même nom, même langue)
+    const language = String(input.language || 'fr');
+    const lst = await gCall('GET', `${wabaId}/message_templates?name=${encodeURIComponent(name)}&fields=id,name,status,language&limit=200`);
+    const rows: any[] = lst.body?.data || [];
+    const row = rows.find((x) => x.name === name && x.language === language) || rows.find((x) => x.name === name);
+    if (!row?.id) {
+      throw new BadRequestException(`Modèle « ${name} » introuvable sur le WABA ${wabaId} (édition impossible).`);
+    }
+
+    // 2) reconstruire les composants (même logique que la création)
+    const components: Record<string, any>[] = [];
+    if (input.headerDocumentBase64) {
+      const handle = await this.uploadMetaMedia(wabaId, input.headerDocumentBase64, input.headerDocumentFilename || 'exemple.pdf', input.headerDocumentMime || 'application/pdf');
+      components.push({ type: 'HEADER', format: 'DOCUMENT', example: { header_handle: [handle] } });
+    } else if (input.headerText) {
+      components.push({ type: 'HEADER', format: 'TEXT', text: input.headerText });
+    }
+    const bodyComp: Record<string, any> = { type: 'BODY', text: input.bodyText };
+    if (input.bodyExample?.length) {
+      bodyComp.example = { body_text: [input.bodyExample] };
+    }
+    components.push(bodyComp);
+    if (input.footerText) components.push({ type: 'FOOTER', text: input.footerText });
+    if (input.buttons?.length) {
+      components.push({
+        type: 'BUTTONS',
+        buttons: input.buttons.map((b) => {
+          const btn: Record<string, any> = { type: 'URL', text: b.text, url: b.url };
+          if (b.example) btn.example = [b.example];
+          return btn;
+        }),
+      });
+    }
+
+    // 3) soumettre l'édition (le modèle repasse PENDING)
+    const payload: Record<string, any> = { components };
+    if (input.category) payload.category = String(input.category).toUpperCase();
+    const res = await gCall('POST', `${row.id}`, payload);
+    return {
+      wabaId,
+      templateName: name,
+      templateId: row.id,
+      edited: res.ok,
+      metaStatus: res.ok ? String(res.body?.status || 'PENDING').toUpperCase() : undefined,
+      metaResponse: res.ok ? res.body : undefined,
+      error: res.ok ? undefined : res.raw,
+      componentsSent: components,
+    };
+  }
+
+  /**
+   * ⭐ 2026-12-20 — POST /settings/whatsapp/delete-template — suppression d'un
+   * modèle du WABA (nettoyage des modèles hors catalogue v2.1).
+   */
+  async deleteMetaTemplate(input: { wabaId?: string; name: string }) {
+    const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
+    const wabaId = (input.wabaId || '').trim() || this.config.get<string>('WHATSAPP_WABA_ID', '');
+    if (!token || !wabaId) {
+      throw new BadRequestException('WHATSAPP_ACCESS_TOKEN / WHATSAPP_WABA_ID non configurés côté serveur.');
+    }
+    const name = String(input.name || '').trim().toLowerCase();
+    const api = this.cloud.apiVersion;
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 20000);
+    const r = await fetch(`https://graph.facebook.com/${api}/${wabaId}/message_templates?name=${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: ctrl.signal,
+    });
+    clearTimeout(t);
+    const txt = await r.text();
+    let json: any = {};
+    try { json = JSON.parse(txt); } catch { /* non JSON */ }
+    return { wabaId, name, deleted: r.ok, metaResponse: json, error: r.ok ? undefined : txt.slice(0, 400) };
   }
 }

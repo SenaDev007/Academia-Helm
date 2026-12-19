@@ -945,7 +945,7 @@ export class WhatsappSettingsService {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
     const res = await fetch(
-      `https://graph.facebook.com/${this.cloud.apiVersion}/${wabaId}/message_templates?limit=200&fields=name,status,language,category,components`,
+      `https://graph.facebook.com/${this.cloud.apiVersion}/${wabaId}/message_templates?limit=200&fields=name,status,language,category,parameter_format,components`,
       { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal },
     );
     clearTimeout(timeout);
@@ -958,6 +958,7 @@ export class WhatsappSettingsService {
       throw new BadRequestException(`Modèle « ${name} » introuvable sur ce WABA Meta.`);
     }
     const metaStatus = String(tpl.status || '').toUpperCase();
+    const paramFormat = String(tpl.parameter_format || 'POSITIONAL').toUpperCase();
     const comps: any[] = tpl.components ?? [];
     const headerComp = comps.find((c) => String(c.type).toUpperCase() === 'HEADER');
     const bodyComp = comps.find((c) => String(c.type).toUpperCase() === 'BODY');
@@ -971,23 +972,48 @@ export class WhatsappSettingsService {
     const resolveValue = (placeholder: string, idx: number): string | undefined =>
       named[placeholder] ?? named[`var_${idx + 1}`] ?? named[String(idx + 1)] ?? ordered[idx];
 
+    // ⬟ FIX 2026-12-19 (erreur "Parameter name is missing or empty") : les
+    //    modèles à parameter_format NAMED exigent "parameter_name" sur CHAQUE
+    //    paramètre texte ; les POSITIONAL l'acceptent aussi quand il correspond
+    //    au nom interne ('1','2'…). On construit les composants selon le
+    //    format du modèle, et en cas d'échec #100 on retente avec l'autre forme.
+    const buildComponents = (useParameterName: boolean): Record<string, any>[] => {
+      const compsOut: Record<string, any>[] = [];
+      if (bodyPlaceholders.length > 0) {
+        compsOut.push({
+          type: 'body',
+          parameters: bodyPlaceholders.map((ph, idx) => ({
+            type: 'text',
+            text: resolveValue(ph, idx) ?? '',
+            ...(useParameterName ? { parameter_name: ph } : {}),
+          })),
+        });
+      }
+      const headerTextV = String(headerComp?.text ?? '');
+      const headerPlaceholderV = (headerTextV.match(/\{\{([a-z0-9_]+)\}\}/i) || [])[1];
+      if (headerPlaceholderV) {
+        compsOut.push({
+          type: 'header',
+          parameters: [{
+            type: 'text',
+            text: resolveValue(headerPlaceholderV, bodyPlaceholders.length) ?? '',
+            ...(useParameterName ? { parameter_name: headerPlaceholderV } : {}),
+          }],
+        });
+      }
+      return compsOut;
+    };
+
     const missing: string[] = [];
-    const bodyParams = bodyPlaceholders.map((ph, idx) => {
+    bodyPlaceholders.forEach((ph, idx) => {
       const value = resolveValue(ph, idx);
       if (value === undefined || value === '') missing.push(ph);
-      return { type: 'text', text: value ?? '' };
     });
-
-    const components: Record<string, any>[] = [];
-    if (bodyPlaceholders.length > 0) components.push({ type: 'body', parameters: bodyParams });
-    // En-tête : composant UNIQUEMENT si variable (Meta rejette un paramètre
-    // pour un en-tête statique — même corps, même règle que le body).
-    const headerText = String(headerComp?.text ?? '');
-    const headerPlaceholder = (headerText.match(/\{\{([a-z0-9_]+)\}\}/i) || [])[1];
-    if (headerPlaceholder) {
-      const value = resolveValue(headerPlaceholder, bodyPlaceholders.length);
-      if (value === undefined || value === '') missing.push(`header:${headerPlaceholder}`);
-      components.push({ type: 'header', parameters: [{ type: 'text', text: value ?? '' }] });
+    const headerText0 = String(headerComp?.text ?? '');
+    const headerPlaceholder0 = (headerText0.match(/\{\{([a-z0-9_]+)\}\}/i) || [])[1];
+    if (headerPlaceholder0) {
+      const value = resolveValue(headerPlaceholder0, bodyPlaceholders.length);
+      if (value === undefined || value === '') missing.push(`header:${headerPlaceholder0}`);
     }
 
     // Boutons : paramètre UNIQUEMENT pour les boutons URL à variable.
@@ -1016,10 +1042,9 @@ export class WhatsappSettingsService {
 
     const payload: Record<string, any> = {
       messaging_product: 'whatsapp',
-      recipient_type: 'individual',
       to: normalized.e164.replace(/\+/g, ''),
       type: 'template',
-      template: { name, language: { code: tpl.language || 'fr' }, components },
+      template: { name, language: { code: tpl.language || 'fr' }, components: buildComponents(paramFormat === 'NAMED') },
     };
 
     // Rendu du corps pour l'aperçu / le log (audit).
@@ -1032,13 +1057,14 @@ export class WhatsappSettingsService {
       mode: this.cloud.mode,
       templateName: name,
       metaStatus,
+      parameterFormat: paramFormat,
       language: tpl.language,
       category: tpl.category,
       to: normalized.e164,
       wabaIdUsed: wabaId,
       senderPhoneId: sender.phoneNumberId ? sender.phoneNumberId : 'MANQUANT',
       bodyPlaceholders,
-      componentsSent: components,
+      componentsSent: payload.template.components,
       renderedBody: rendered,
       missingValues: missing,
     };
@@ -1056,22 +1082,38 @@ export class WhatsappSettingsService {
       throw new BadRequestException(`Valeurs manquantes pour le modèle ${name} : ${missing.join(', ')}`);
     }
 
-    // ── 4. Appel réel Meta ──
-    const callCtrl = new AbortController();
-    const callTimeout = setTimeout(() => callCtrl.abort(), 20000);
-    const sendRes = await fetch(
-      `https://graph.facebook.com/${this.cloud.apiVersion}/${sender.phoneNumberId}/messages`,
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: callCtrl.signal,
-      },
-    );
-    clearTimeout(callTimeout);
-    const sendBody = await sendRes.text();
-    let parsed: any = {};
-    try { parsed = JSON.parse(sendBody); } catch { /* corps non JSON */ }
+    // ── 4. Appel réel Meta (avec auto-retry inversé sur l'erreur #100
+    //      « Parameter name is missing or empty » : forme paramétrée opposée) ──
+    const postMeta = async (useParameterName: boolean) => {
+      const body = JSON.stringify({ ...payload, template: { ...payload.template, components: buildComponents(useParameterName) } });
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 20000);
+      const r = await fetch(
+        `https://graph.facebook.com/${this.cloud.apiVersion}/${sender.phoneNumberId}/messages`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body,
+          signal: ctrl.signal,
+        },
+      );
+      clearTimeout(t);
+      const txt = await r.text();
+      let json: any = {};
+      try { json = JSON.parse(txt); } catch { /* non JSON */ }
+      return { status: r.status, ok: r.ok, json, txt };
+    };
+
+    let attempt = paramFormat === 'NAMED'; // forme paramétrée initiale
+    let sendRes = await postMeta(attempt);
+    const nameMissing = (j: any) => JSON.stringify(j || {}).includes('Parameter name is missing or empty');
+    if (!sendRes.ok && nameMissing(sendRes.json)) {
+      this.logger.warn(`testMetaTemplate(${name}) : #100 parameter_name — nouvelle tentative avec parameter_name=${!attempt}`);
+      attempt = !attempt;
+      sendRes = await postMeta(attempt);
+    }
+    const sendBody = sendRes.txt;
+    const parsed = sendRes.json;
 
     let logStatus = 'FAILED';
     let wamid: string | undefined;
@@ -1121,6 +1163,7 @@ export class WhatsappSettingsService {
     result.wamid = wamid;
     result.metaHttpStatus = sendRes.status;
     result.metaResponse = parsed;
+    result.parameterFormUsed = attempt ? 'parameter_name' : 'positional';
     if (errorCode) result.errorCode = errorCode;
     if (errorMessage) result.errorMessage = errorMessage;
     return result;

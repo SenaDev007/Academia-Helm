@@ -240,6 +240,37 @@ export class WhatsappSettingsController {
     return this.service.syncTemplates();
   }
 
+  /**
+   * ⭐ DIAGNOSTIC (2026-12-19) — POST /settings/whatsapp/meta-templates
+   * Liste brute des modèles RÉELS du WABA Meta (tous, y compris hors registre
+   * Cloud) avec statut réel, corps, en-tête, pied de page et boutons.
+   * Onglet WhatsApp → bouton « Synchroniser » : la source de vérité est Meta.
+   */
+  @Post('meta-templates')
+  @RequirePermission('PARAMETRES', 'read')
+  async listMetaTemplates() {
+    return this.service.listMetaTemplates();
+  }
+
+  /**
+   * ⭐ DIAGNOSTIC (2026-12-19) — POST /settings/whatsapp/test-template
+   * Envoi de test RÉEL d'un modèle approuvé par Meta, construit depuis la
+   * définition TELLE QU'APPROUVÉE (corps/variables/boutons réels de Meta).
+   * body : { templateName, to, values?, namedValues?, buttonValues?, preview? }
+   * preview=true → payload construit et renvoyé SANS appel Meta.
+   */
+  @Post('test-template')
+  @RequirePermission('PARAMETRES', 'write')
+  async testTemplate(
+    @TenantId() tenantId: string | undefined,
+    @CurrentUser() user: any,
+    @Req() req: Request,
+    @Body() body?: { templateName: string; to: string; values?: string[]; namedValues?: Record<string, string>; buttonValues?: string[]; preview?: boolean },
+  ) {
+    const tid = this.resolveTid(tenantId, user, req);
+    return this.service.testMetaTemplate(tid, body || { templateName: '', to: '' }, user?.id ?? user?.sub);
+  }
+
   private resolveTid(tenantId: string | undefined, user: any, req: Request, tenantQuery?: string): string {
     const fromQuery = tenantQuery || (req.query?.['tenant_id'] as string);
     const tid = tenantId || user?.tenantId || fromQuery || (req.headers['x-tenant-id'] as string);

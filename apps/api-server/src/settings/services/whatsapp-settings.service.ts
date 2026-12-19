@@ -713,4 +713,283 @@ export class WhatsappSettingsService {
       throw new ForbiddenException('Accès réservé au super administrateur YEHI OR Tech');
     }
   }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+   * ⭐ DIAGNOSTIC META (2026-12-19) — définitions RÉELLES + envoi de test.
+   *
+   * Pendant l'attente d'approbation des 7 modèles du registre Cloud, Meta a
+   * déjà validé l'ancienne génération (ex. bulletin_published). Le test et le
+   * câblage doivent s'appuyer sur la définition TELLE QU'APPROUVÉE par Meta —
+   * corps, variables nommées/positionnelles, en-tête, pied de page, boutons —
+   * sinon Meta répond 132000/132001.
+   * ═══════════════════════════════════════════════════════════════════════ */
+
+  /**
+   * POST /settings/whatsapp/meta-templates — liste brute des modèles réels du
+   * WABA (tous, y compris hors registre Cloud) avec leur définition complète :
+   * statut réel d'approbation, langue, corps, en-tête, pied de page, boutons.
+   * Lecture seule — aucun envoi.
+   */
+  async listMetaTemplates(): Promise<{
+    mode: string;
+    wabaConfigured: boolean;
+    templates: Array<Record<string, any>>;
+  }> {
+    const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
+    const wabaId = this.config.get<string>('WHATSAPP_WABA_ID', '');
+    if (!token || !wabaId) {
+      throw new BadRequestException(
+        'WHATSAPP_ACCESS_TOKEN / WHATSAPP_WABA_ID non configurés côté serveur — synchronisation Meta impossible.',
+      );
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    const res = await fetch(
+      `https://graph.facebook.com/${this.cloud.apiVersion}/${wabaId}/message_templates?limit=200&fields=name,status,language,category,components`,
+      { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal },
+    );
+    clearTimeout(timeout);
+    const bodyText = await res.text();
+    if (!res.ok) {
+      throw new BadRequestException(`Meta message_templates : ${bodyText.slice(0, 400)}`);
+    }
+    const data = JSON.parse(bodyText);
+    const templates = (data?.data ?? []).map((t: any) => {
+      const comps: any[] = t.components ?? [];
+      const header = comps.find((c) => String(c.type).toUpperCase() === 'HEADER');
+      const body = comps.find((c) => String(c.type).toUpperCase() === 'BODY');
+      const footer = comps.find((c) => String(c.type).toUpperCase() === 'FOOTER');
+      const buttonsComp = comps.find((c) => String(c.type).toUpperCase() === 'BUTTONS');
+      const buttons = (buttonsComp?.buttons ?? []).map((b: any) => ({
+        type: b.type,
+        text: b.text,
+        url: b.url,
+        hasVariable: /\{\{[^}]+\}\}/.test(String(b.url || '')),
+        urlVariable: (String(b.url || '').match(/\{\{([^}]+)\}\}/) || [])[1] || null,
+      }));
+      const bodyTextVal = String(body?.text ?? '');
+      const bodyVariables = (bodyTextVal.match(/\{\{([a-z0-9_]+)\}\}/gi) || []).map((v: string) => v.slice(2, -2));
+      return {
+        name: t.name,
+        status: String(t.status || '').toUpperCase(),
+        language: t.language,
+        category: t.category,
+        header: header ? { format: header.format || 'TEXT', text: header.text ?? null, hasVariable: /\{\{[^}]+\}\}/.test(String(header.text ?? '')) } : null,
+        bodyText: bodyTextVal,
+        bodyVariableCount: bodyVariables.length,
+        bodyVariables,
+        footer: footer?.text ?? null,
+        buttons,
+      };
+    });
+    return { mode: this.cloud.mode, wabaConfigured: true, templates };
+  }
+
+  /**
+   * POST /settings/whatsapp/test-template — envoi de test RÉEL d'un modèle
+   * approuvé par Meta, construit depuis la définition TELLE QU'APPROUVÉE
+   * (et non depuis le registre local) : composants garantis conformes.
+   *
+   * body : { templateName, to, values?: string[], namedValues?: Record<string,string>,
+   *          buttonValues?: string[], preview?: boolean }
+   *   - values      : valeurs du corps + en-tête variable, ORDRE D'APPARITION ;
+   *   - namedValues : valeurs par nom de variable ({{parent_name}}) ou par
+   *     bouton (subdomain, whatsapp_number, phone_number) ;
+   *   - buttonValues: valeurs des boutons URL variables, ordre d'apparition.
+   * preview=true → retourne le payload sans appeler Meta (aucun envoi).
+   */
+  async testMetaTemplate(
+    tenantId: string,
+    input: { templateName: string; to: string; values?: string[]; namedValues?: Record<string, string>; buttonValues?: string[]; preview?: boolean },
+    userId?: string,
+  ) {
+    const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
+    const wabaId = this.config.get<string>('WHATSAPP_WABA_ID', '');
+    if (!token || !wabaId) {
+      throw new BadRequestException('WHATSAPP_ACCESS_TOKEN / WHATSAPP_WABA_ID non configurés côté serveur.');
+    }
+    const name = String(input.templateName || '').trim();
+    if (!name) throw new BadRequestException('templateName requis.');
+    if (!input.to) throw new BadRequestException('to (numéro destinataire) requis.');
+
+    // ── 1. Définition réelle depuis Meta (source de vérité) ──
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    const res = await fetch(
+      `https://graph.facebook.com/${this.cloud.apiVersion}/${wabaId}/message_templates?limit=200&fields=name,status,language,category,components`,
+      { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal },
+    );
+    clearTimeout(timeout);
+    if (!res.ok) {
+      throw new BadRequestException(`Meta message_templates : ${(await res.text()).slice(0, 300)}`);
+    }
+    const data = JSON.parse(await res.text());
+    const tpl = (data?.data ?? []).find((t: any) => t.name === name);
+    if (!tpl) {
+      throw new BadRequestException(`Modèle « ${name} » introuvable sur ce WABA Meta.`);
+    }
+    const metaStatus = String(tpl.status || '').toUpperCase();
+    const comps: any[] = tpl.components ?? [];
+    const headerComp = comps.find((c) => String(c.type).toUpperCase() === 'HEADER');
+    const bodyComp = comps.find((c) => String(c.type).toUpperCase() === 'BODY');
+    const buttonsComp = comps.find((c) => String(c.type).toUpperCase() === 'BUTTONS');
+    const bodyText = String(bodyComp?.text ?? '');
+    const bodyPlaceholders = (bodyText.match(/\{\{([a-z0-9_]+)\}\}/gi) || []).map((v: string) => v.slice(2, -2));
+
+    // ── 2. Résolution des valeurs (nommé > positionnel > ordre d'apparition) ──
+    const named = input.namedValues || {};
+    const ordered = input.values || [];
+    const resolveValue = (placeholder: string, idx: number): string | undefined =>
+      named[placeholder] ?? named[`var_${idx + 1}`] ?? named[String(idx + 1)] ?? ordered[idx];
+
+    const missing: string[] = [];
+    const bodyParams = bodyPlaceholders.map((ph, idx) => {
+      const value = resolveValue(ph, idx);
+      if (value === undefined || value === '') missing.push(ph);
+      return { type: 'text', text: value ?? '' };
+    });
+
+    const components: Record<string, any>[] = [];
+    if (bodyPlaceholders.length > 0) components.push({ type: 'body', parameters: bodyParams });
+    // En-tête : composant UNIQUEMENT si variable (Meta rejette un paramètre
+    // pour un en-tête statique — même corps, même règle que le body).
+    const headerText = String(headerComp?.text ?? '');
+    const headerPlaceholder = (headerText.match(/\{\{([a-z0-9_]+)\}\}/i) || [])[1];
+    if (headerPlaceholder) {
+      const value = resolveValue(headerPlaceholder, bodyPlaceholders.length);
+      if (value === undefined || value === '') missing.push(`header:${headerPlaceholder}`);
+      components.push({ type: 'header', parameters: [{ type: 'text', text: value ?? '' }] });
+    }
+
+    // Boutons : paramètre UNIQUEMENT pour les boutons URL à variable.
+    const urlButtons = (buttonsComp?.buttons ?? []).filter((b: any) => String(b.type) === 'URL');
+    const variableButtons = urlButtons.filter((b: any) => /\{\{[^}]+\}\}/.test(String(b.url || '')));
+    variableButtons.forEach((b: any, j: number) => {
+      const ph = (String(b.url).match(/\{\{([^}]+)\}\}/) || [])[1] || '';
+      const value = (ph ? named[ph] : undefined)
+        ?? (input.buttonValues || [])[j]
+        ?? ordered[bodyPlaceholders.length + j];
+      if (value === undefined || value === '') missing.push(`button:${b.text}`);
+      components.push({ type: 'button', sub_type: 'url', index: String((urlButtons as any[]).indexOf(b)), parameters: [{ type: 'text', text: value ?? '' }] });
+    });
+
+    // ── 3. Numéro destinataire + émetteur ──
+    const iso = await this.phone.resolveTenantCountryIso(tenantId);
+    const normalized = this.phone.normalize(input.to, iso);
+    if (!normalized.ok || !normalized.e164) {
+      throw new BadRequestException(`Numéro destinataire invalide : ${input.to}`);
+    }
+    const sender = await this.cloud.resolveSender(tenantId);
+    const branding = await this.cloud.resolveBranding(tenantId);
+
+    const payload: Record<string, any> = {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: normalized.e164.replace(/\+/g, ''),
+      type: 'template',
+      template: { name, language: { code: tpl.language || 'fr' }, components },
+    };
+
+    // Rendu du corps pour l'aperçu / le log (audit).
+    let rendered = bodyText;
+    bodyPlaceholders.forEach((ph, idx) => {
+      rendered = rendered.split(`{{${ph}}}`).join(resolveValue(ph, idx) ?? `«${ph}»`);
+    });
+
+    const result: Record<string, any> = {
+      mode: this.cloud.mode,
+      templateName: name,
+      metaStatus,
+      language: tpl.language,
+      category: tpl.category,
+      to: normalized.e164,
+      senderPhoneId: sender.phoneNumberId ? 'configuré' : 'MANQUANT',
+      bodyPlaceholders,
+      componentsSent: components,
+      renderedBody: rendered,
+      missingValues: missing,
+    };
+
+    if (input.preview) {
+      result.preview = true;
+      result.payload = payload;
+      return result;
+    }
+
+    if (!sender.phoneNumberId) {
+      throw new BadRequestException('WHATSAPP_PHONE_NUMBER_ID manquant côté serveur (ou whatsapp_senders non configuré) — envoi réel impossible.');
+    }
+    if (missing.length > 0) {
+      throw new BadRequestException(`Valeurs manquantes pour le modèle ${name} : ${missing.join(', ')}`);
+    }
+
+    // ── 4. Appel réel Meta ──
+    const callCtrl = new AbortController();
+    const callTimeout = setTimeout(() => callCtrl.abort(), 20000);
+    const sendRes = await fetch(
+      `https://graph.facebook.com/${this.cloud.apiVersion}/${sender.phoneNumberId}/messages`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: callCtrl.signal,
+      },
+    );
+    clearTimeout(callTimeout);
+    const sendBody = await sendRes.text();
+    let parsed: any = {};
+    try { parsed = JSON.parse(sendBody); } catch { /* corps non JSON */ }
+
+    let logStatus = 'FAILED';
+    let wamid: string | undefined;
+    let errorCode: string | undefined;
+    let errorMessage: string | undefined;
+    if (sendRes.ok && parsed?.messages?.[0]?.id) {
+      wamid = parsed.messages[0].id;
+      logStatus = 'ACCEPTED';
+    } else {
+      errorCode = String(parsed?.error?.code ?? parsed?.error?.error_subcode ?? sendRes.status);
+      errorMessage = String(parsed?.error?.message ?? sendBody.slice(0, 400));
+    }
+
+    // ── 5. Trace dans l'Historique (statut FINAL — jamais repris par le worker) ──
+    try {
+      await this.prisma.whatsappLog.create({
+        data: {
+          tenantId,
+          category: 'SYSTEM',
+          subCategory: 'settings',
+          module: 'settings',
+          recipient: normalized.e164,
+          recipientType: 'TEST',
+          fromPhone: branding.senderPhoneDisplay,
+          message: rendered,
+          templateId: name,
+          templateKey: name,
+          templateLanguage: tpl.language || 'fr',
+          categoryDeclared: String(tpl.category || 'UTILITY').toUpperCase(),
+          status: logStatus,
+          provider: 'meta-cloud',
+          providerId: wamid,
+          errorCode: errorCode,
+          errorMessage: errorMessage?.slice(0, 500),
+          creditsReserved: 0,
+          variables: { ...(input.namedValues || {}), ...(input.values ? { __values: input.values } : {}), ...(input.buttonValues ? { __button_values: input.buttonValues } : {}) } as any,
+          triggeredBy: 'STAFF',
+          triggeredByUserId: userId,
+          urgent: true,
+        },
+      });
+    } catch (e: any) {
+      this.logger.warn(`testMetaTemplate log : ${e?.message}`);
+    }
+
+    result.success = logStatus === 'ACCEPTED';
+    result.wamid = wamid;
+    result.metaHttpStatus = sendRes.status;
+    result.metaResponse = parsed;
+    if (errorCode) result.errorCode = errorCode;
+    if (errorMessage) result.errorMessage = errorMessage;
+    return result;
+  }
 }

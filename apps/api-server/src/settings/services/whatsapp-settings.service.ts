@@ -810,8 +810,8 @@ export class WhatsappSettingsService {
       return { ok: r.ok, status: r.status, body: json, raw: txt.slice(0, 300) };
     };
 
-    const me = await gFetch('me?fields=id,name,type');
-    const tokenType = String(me.body?.type || me.body?.name || '');
+    const me = await gFetch('me?fields=id,name');
+    const tokenType = String(me.body?.name || '');
 
     // ⭐ Sonde 1 : les WABA assignés AU JETON (utilisateur système) — ne
     //    nécessite PAS business_management, contrairement à me/businesses.
@@ -823,7 +823,7 @@ export class WhatsappSettingsService {
     const envWabaDetails = envWabaPre ? await gFetch(`${envWabaPre}?fields=id,name,account_review_status,business_verification_status,ownership_type,messaging_tier`) : { ok: false, status: 0, body: {}, raw: 'WHATSAPP_WABA_ID vide' };
     const envWabaPhones = envWabaPre ? await gFetch(`${envWabaPre}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status&limit=50`) : { ok: false, status: 0, body: {}, raw: '' };
     const envPhoneId = this.config.get<string>('WHATSAPP_PHONE_NUMBER_ID', '');
-    const envPhoneDetails = envPhoneId ? await gFetch(`${envPhoneId}?fields=id,display_phone_number,verified_name,quality_rating,platform_type,whatsapp_business_account{id,name,ownership_type}`) : { ok: false, status: 0, body: {}, raw: 'WHATSAPP_PHONE_NUMBER_ID vide' };
+    const envPhoneDetails = envPhoneId ? await gFetch(`${envPhoneId}?fields=id,display_phone_number,verified_name,quality_rating,platform_type`) : { ok: false, status: 0, body: {}, raw: 'WHATSAPP_PHONE_NUMBER_ID vide' };
 
     // Sonde 3 : si des WABA assignés existent, détails + modèles de CHACUN.
     const wabas: Array<Record<string, any>> = [];

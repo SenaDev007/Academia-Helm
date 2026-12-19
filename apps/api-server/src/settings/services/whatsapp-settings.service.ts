@@ -1293,12 +1293,16 @@ export class WhatsappSettingsService {
   private async uploadMetaMedia(wabaId: string, base64: string, filename: string, mime: string): Promise<string> {
     const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
     const api = this.cloud.apiVersion;
+    // ⭐ FIX 2026-12-20 — l'upload média se fait sur le PHONE NUMBER ID
+    //    (« Unsupported post request » sur /{WABA_ID}/media), avec repli WABA.
+    const phoneNumberId = this.config.get<string>('WHATSAPP_PHONE_NUMBER_ID', '').trim();
+    const mediaTarget = phoneNumberId || wabaId;
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 30000);
     const form = new FormData();
     form.append('messaging_product', 'whatsapp');
     form.append('file', new Blob([Buffer.from(base64, 'base64')], { type: mime }), filename);
-    const r = await fetch(`https://graph.facebook.com/${api}/${wabaId}/media`, {
+    const r = await fetch(`https://graph.facebook.com/${api}/${mediaTarget}/media`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
       body: form as any,

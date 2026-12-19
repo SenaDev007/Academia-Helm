@@ -671,10 +671,29 @@ class SignaturePad extends StatefulWidget {
 }
 
 class SignaturePadState extends State<SignaturePad> {
+  /// Points de chaque trait (coordonnées logiques du pad) — source d'export.
   final List<List<Offset>> _strokes = <List<Offset>>[];
   final List<List<Offset>> _undoStack = <List<Offset>>[];
 
+  /// Chemins tracés, construits incrémentalement (lissage quadratique par
+  /// points milieux) — le peintre ne reconstruit jamais un trait existant.
+  final List<ui.Path> _paths = <ui.Path>[];
+
+  /// Traits actifs par identifiant de pointeur (support multi-doigts).
+  final Map<int, int> _activeStroke = <int, int>{};
+
+  /// Horloge de repaint : incrémentée à chaque point ajouté. Le CustomPaint
+  /// l'écoute via CustomPainter(repaint:) → SEULE la couche du pad est
+  /// re-rastérisée, sans setState ni rebuild de widget pendant le tracé.
+  final ValueNotifier<int> _repaint = ValueNotifier<int>(0);
+
   bool get _isEmpty => _strokes.isEmpty;
+
+  @override
+  void dispose() {
+    _repaint.dispose();
+    super.dispose();
+  }
 
   /// Efface le pad (public) — utilisé après l'enregistrement d'une signature
   /// pour repartir d'une zone de dessin vierge.
@@ -683,7 +702,89 @@ class SignaturePadState extends State<SignaturePad> {
     setState(() {
       _strokes.clear();
       _undoStack.clear();
+      _paths.clear();
+      _activeStroke.clear();
     });
+    _repaint.value++;
+  }
+
+  // ── Capture du tracé : Listener brut (événements pointer immédiats) ──
+  // Contrairement à onPanStart/onPanUpdate d'un GestureDetector, les events
+  // arrivent DÈS LE PREMIER PIXEL : pas de zone morte de slop (~18-36 px),
+  // pas d'attente de résolution de l'arène de gestes face au ListView de la
+  // page ni au zoom écran global. C'est ce qui rendait le tracé « séquencé ».
+
+  void _onPointerDown(PointerDownEvent e) {
+    final bool firstStroke = _strokes.isEmpty;
+    final Offset p = e.localPosition;
+    _strokes.add(<Offset>[p]);
+    _activeStroke[e.pointer] = _strokes.length - 1;
+    _paths.add(ui.Path()..moveTo(p.dx, p.dy));
+    _repaint.value++; // point visible immédiatement (feedback au toucher)
+    // Un SEUL rebuild par signature (activation du bouton « Effacer »),
+    // JAMAIS un rebuild par point : c'est lui qui saturait le raster thread.
+    if (firstStroke) setState(() {});
+  }
+
+  void _onPointerMove(PointerMoveEvent e) {
+    final int? idx = _activeStroke[e.pointer];
+    if (idx == null || idx >= _strokes.length) return;
+    final List<Offset> pts = _strokes[idx];
+    final Offset p = e.localPosition;
+    final Offset prev = pts.last;
+    // Anti-bruit : ignorer les micro-déplacements (< 0.7 px) qui alourdissent
+    // le tracé sans l'améliorer.
+    if ((p - prev).distance < 0.7) return;
+    pts.add(p);
+    _extendPathSmoothed(idx, p);
+    _repaint.value++;
+  }
+
+  void _onPointerEnd(PointerEvent e) {
+    final int? idx = _activeStroke.remove(e.pointer);
+    if (idx != null && idx < _strokes.length && _strokes[idx].length > 1) {
+      // Fermer la courbe sur la position réelle du point final.
+      final Offset last = _strokes[idx].last;
+      _paths[idx].lineTo(last.dx, last.dy);
+      _repaint.value++;
+    }
+  }
+
+  /// Ajoute le segment du nouveau point `p` (déjà présent en fin de `pts`)
+  /// avec lissage quadratique par points milieux — courbe continue sans
+  /// angles, même rendu que le canvas web.
+  void _extendPathSmoothed(int idx, Offset p) {
+    final List<Offset> pts = _strokes[idx];
+    final ui.Path path = _paths[idx];
+    final int k = pts.length - 1; // indice du nouveau point
+    if (k < 2) {
+      // Premier segment : amorcer la courbe au milieu des deux points.
+      final Offset a = pts[0];
+      path
+        ..reset()
+        ..moveTo((a.dx + p.dx) / 2, (a.dy + p.dy) / 2);
+    } else {
+      final Offset control = pts[k - 1];
+      path.quadraticBezierTo(control.dx, control.dy,
+          (control.dx + p.dx) / 2, (control.dy + p.dy) / 2);
+    }
+  }
+
+  /// Reconstruit un trait lissé à l'échelle demandée (export PNG 640×240,
+  /// facteur ×2) — mêmes segments quadratiques que le tracé à l'écran.
+  static ui.Path buildSmoothedStroke(List<Offset> pts, double scale) {
+    final ui.Path path = ui.Path();
+    if (pts.length < 2) return path;
+    path.moveTo((pts[0].dx + pts[1].dx) / 2 * scale,
+        (pts[0].dy + pts[1].dy) / 2 * scale);
+    for (int i = 1; i < pts.length - 1; i++) {
+      final Offset c = pts[i];
+      final Offset n = pts[i + 1];
+      path.quadraticBezierTo(c.dx * scale, c.dy * scale,
+          (c.dx + n.dx) / 2 * scale, (c.dy + n.dy) / 2 * scale);
+    }
+    path.lineTo(pts.last.dx * scale, pts.last.dy * scale);
+    return path;
   }
 
   Future<String?> exportDataUrl() async {
@@ -701,18 +802,17 @@ class SignaturePadState extends State<SignaturePad> {
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
         ..style = PaintingStyle.stroke;
+      final Paint dot = Paint()
+        ..color = const Color(0xFF0F172A)
+        ..style = PaintingStyle.fill;
       for (final List<Offset> stroke in _strokes) {
-        final ui.Path path = ui.Path();
-        for (int i = 0; i < stroke.length; i++) {
-          // Échelle : pad logique (~320×120) → export 640×240.
-          final Offset p = Offset(stroke[i].dx * 2, stroke[i].dy * 2);
-          if (i == 0) {
-            path.moveTo(p.dx, p.dy);
-          } else {
-            path.lineTo(p.dx, p.dy);
-          }
+        // Échelle : pad logique (~320×120) → export 640×240.
+        if (stroke.length == 1) {
+          canvas.drawCircle(
+              Offset(stroke.first.dx * 2, stroke.first.dy * 2), 1.75, dot);
+          continue;
         }
-        canvas.drawPath(path, paint);
+        canvas.drawPath(buildSmoothedStroke(stroke, 2), paint);
       }
       final ui.Image image = await recorder
           .endRecording()
@@ -740,21 +840,35 @@ class SignaturePadState extends State<SignaturePad> {
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(12),
-            child: GestureDetector(
-              onPanStart: (DragStartDetails d) {
-                setState(() {
-                  _strokes.add(<Offset>[d.localPosition]);
-                });
+            child: RawGestureDetector(
+              // ⭐ Victoire immédiate de l'arène de gestes dès le premier
+              //    mouvement : le ListView de la page et l'InteractiveViewer
+              //    global (zoom écran) ne défilent PLUS pendant le tracé.
+              gestures: <Type, GestureRecognizerFactory>{
+                ImmediateMultiDragGestureRecognizer:
+                    GestureRecognizerFactoryWithHandlers<
+                        ImmediateMultiDragGestureRecognizer>(
+                  () => ImmediateMultiDragGestureRecognizer(),
+                  (ImmediateMultiDragGestureRecognizer instance) {},
+                ),
               },
-              onPanUpdate: (DragUpdateDetails d) {
-                setState(() {
-                  _strokes.last.add(d.localPosition);
-                });
-              },
-              onPanEnd: (_) {},
-              child: CustomPaint(
-                painter: _SignaturePainter(strokes: _strokes),
-                size: Size.infinite,
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: _onPointerDown,
+                onPointerMove: _onPointerMove,
+                onPointerUp: _onPointerEnd,
+                onPointerCancel: _onPointerEnd,
+                child: RepaintBoundary(
+                  // ⭐ Repaint confiné à la couche du pad : la page entière
+                  //    (et le Transform du zoom écran global) n'est PAS
+                  //    re-rastérisée à chaque point — fin du délai de
+                  //    plusieurs secondes et du tracé « séquencé ».
+                  child: CustomPaint(
+                    painter: _SignaturePainter(
+                        strokes: _strokes, paths: _paths, repaint: _repaint),
+                    size: Size.infinite,
+                  ),
+                ),
               ),
             ),
           ),
@@ -765,11 +879,15 @@ class SignaturePadState extends State<SignaturePad> {
           child: TextButton.icon(
             onPressed: _isEmpty
                 ? null
-                : () => setState(() {
+                : () {
+                    setState(() {
                       if (_strokes.isNotEmpty) {
                         _undoStack.add(_strokes.removeLast());
+                        _paths.removeLast();
                       }
-                    }),
+                    });
+                    _repaint.value++;
+                  },
             icon: const Icon(Icons.undo, size: 15),
             label: const Text('Effacer le dernier trait',
                 style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
@@ -781,9 +899,14 @@ class SignaturePadState extends State<SignaturePad> {
 }
 
 class _SignaturePainter extends CustomPainter {
-  const _SignaturePainter({required this.strokes});
+  const _SignaturePainter({
+    required this.strokes,
+    required this.paths,
+    required Listenable repaint,
+  }) : super(repaint: repaint);
 
   final List<List<Offset>> strokes;
+  final List<ui.Path> paths;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -793,26 +916,29 @@ class _SignaturePainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.stroke;
-    for (final List<Offset> stroke in strokes) {
-      if (stroke.isEmpty) continue;
-      if (stroke.length == 1) {
-        canvas.drawCircle(stroke.first, 1.5, paint..style = PaintingStyle.fill);
-        paint.style = PaintingStyle.stroke;
-        continue;
-      }
-      final ui.Path path = ui.Path()..moveTo(stroke.first.dx, stroke.first.dy);
-      for (int i = 1; i < stroke.length; i++) {
-        path.lineTo(stroke[i].dx, stroke[i].dy);
-      }
+    // Traits lissés — chemins déjà construits (incrémentaux), aucun travail
+    // de reconstruction ici : O(nb traits) par frame quel que soit le nombre
+    // de points.
+    for (final ui.Path path in paths) {
       canvas.drawPath(path, paint);
+    }
+    // Point isolé (simple tap) — cercle plein.
+    final Paint dot = Paint()
+      ..color = const Color(0xFF0F172A)
+      ..style = PaintingStyle.fill;
+    for (final List<Offset> stroke in strokes) {
+      if (stroke.length == 1) {
+        canvas.drawCircle(stroke.first, 1.75, dot);
+      }
     }
   }
 
+  // Les repaints sont pilotés par le listenable `repaint` (incrémenté à
+  // chaque point ajouté) et par les changements de structure (undo/clear).
   @override
   bool shouldRepaint(covariant _SignaturePainter oldDelegate) =>
       oldDelegate.strokes.length != strokes.length ||
-      (strokes.isNotEmpty && oldDelegate.strokes.isNotEmpty &&
-          strokes.last.length != oldDelegate.strokes.last.length);
+      oldDelegate.paths.length != paths.length;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

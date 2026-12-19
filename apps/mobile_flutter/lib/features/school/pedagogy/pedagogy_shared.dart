@@ -2601,8 +2601,17 @@ class PedaSignaturePad extends StatefulWidget {
 
 class PedaSignaturePadState extends State<PedaSignaturePad> {
   final GlobalKey _paintKey = GlobalKey();
+  /// Points de chaque trait — source d'export (RenderRepaintBoundary.toImage).
   final List<List<Offset>> _strokes = <List<Offset>>[];
-  List<Offset>? _current;
+  /// Chemins tracés, construits incrémentalement (lissage quadratique par
+  /// points milieux) — le peintre ne reconstruit jamais un trait existant.
+  final List<ui.Path> _paths = <ui.Path>[];
+  /// Traits actifs par identifiant de pointeur (support multi-doigts).
+  final Map<int, int> _activeStroke = <int, int>{};
+  /// Horloge de repaint : incrémentée à chaque point ajouté. Le CustomPaint
+  /// l'écoute via CustomPainter(repaint:) → SEULE la couche du pad est
+  /// re-rastérisée, sans setState ni rebuild de widget pendant le tracé.
+  final ValueNotifier<int> _repaint = ValueNotifier<int>(0);
   String? _existing;
 
   @override
@@ -2611,14 +2620,80 @@ class PedaSignaturePadState extends State<PedaSignaturePad> {
     _existing = widget.initial;
   }
 
+  @override
+  void dispose() {
+    _repaint.dispose();
+    super.dispose();
+  }
+
   bool get isEmpty => _strokes.isEmpty && _existing == null;
 
   void clear() {
     setState(() {
       _strokes.clear();
-      _current = null;
+      _paths.clear();
+      _activeStroke.clear();
       _existing = null;
     });
+    _repaint.value++;
+  }
+
+  // ── Capture du tracé : Listener brut (événements pointer immédiats) ──
+  // Contrairement à onPanStart/onPanUpdate d'un GestureDetector, les events
+  // arrivent DÈS LE PREMIER PIXEL : pas de zone morte de slop (~18-36 px),
+  // pas d'attente de résolution de l'arène de gestes face au ListView de la
+  // page ni au zoom écran global. C'est ce qui rendait le tracé « séquencé ».
+
+  void _onPointerDown(PointerDownEvent e) {
+    final bool needsRebuild = _strokes.isEmpty || _existing != null;
+    if (_existing != null) {
+      // Redessiner par-dessus remplace la signature existante (fini le
+      // passage obligé par « Effacer la signature »).
+      _existing = null;
+    }
+    final Offset p = e.localPosition;
+    _strokes.add(<Offset>[p]);
+    _activeStroke[e.pointer] = _strokes.length - 1;
+    _paths.add(ui.Path()..moveTo(p.dx, p.dy));
+    _repaint.value++; // point visible immédiatement (feedback au toucher)
+    // Un SEUL rebuild par trait (état des boutons), JAMAIS un rebuild par
+    // point : c'est lui qui saturait le raster thread sur smartphone.
+    if (needsRebuild) setState(() {});
+  }
+
+  void _onPointerMove(PointerMoveEvent e) {
+    final int? idx = _activeStroke[e.pointer];
+    if (idx == null || idx >= _strokes.length) return;
+    final List<Offset> pts = _strokes[idx];
+    final Offset p = e.localPosition;
+    // Anti-bruit : ignorer les micro-déplacements (< 0.7 px).
+    if ((p - pts.last).distance < 0.7) return;
+    pts.add(p);
+    final int k = pts.length - 1; // indice du nouveau point
+    final ui.Path path = _paths[idx];
+    if (k < 2) {
+      // Premier segment : amorcer la courbe au milieu des deux points.
+      path
+        ..reset()
+        ..moveTo((pts[0].dx + p.dx) / 2, (pts[0].dy + p.dy) / 2);
+    } else {
+      // Lissage quadratique par points milieux — courbe continue sans
+      // angles, même rendu que le canvas web (SignatureCanvas).
+      final Offset control = pts[k - 1];
+      path.quadraticBezierTo(control.dx, control.dy,
+          (control.dx + p.dx) / 2, (control.dy + p.dy) / 2);
+    }
+    _repaint.value++;
+  }
+
+  void _onPointerEnd(PointerEvent e) {
+    final int? idx = _activeStroke.remove(e.pointer);
+    if (idx != null && idx < _strokes.length && _strokes[idx].length > 1) {
+      // Fermer la courbe sur la position réelle du point final.
+      final Offset last = _strokes[idx].last;
+      _paths[idx].lineTo(last.dx, last.dy);
+      _repaint.value++;
+    }
   }
 
   /// Exporte la signature en dataURL `data:image/png;base64,…`.
@@ -2659,26 +2734,36 @@ class PedaSignaturePadState extends State<PedaSignaturePad> {
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(12),
-            child: (_existing != null && _strokes.isEmpty)
-                ? Center(child: PedaSignatureImage(dataUrl: _existing!))
-                : GestureDetector(
-              onPanStart: (DragStartDetails d) {
-                setState(() {
-                  _existing = null;
-                  _current = <Offset>[d.localPosition];
-                  _strokes.add(_current!);
-                });
-              },
-              onPanUpdate: (DragUpdateDetails d) {
-                setState(() => _current?.add(d.localPosition));
-              },
-              onPanEnd: (DragEndDetails d) => setState(() => _current = null),
-              child: RepaintBoundary(
-                key: _paintKey,
-                child: CustomPaint(
-                  painter: _SignaturePainter(strokes: _strokes),
-                  child: const SizedBox.expand(),
+            child: RawGestureDetector(
+              // ⭐ Victoire immédiate de l'arène de gestes dès le premier
+              //    mouvement : le ListView de la page et l'InteractiveViewer
+              //    global (zoom écran) ne défilent PLUS pendant le tracé.
+              gestures: <Type, GestureRecognizerFactory>{
+                ImmediateMultiDragGestureRecognizer:
+                    GestureRecognizerFactoryWithHandlers<
+                        ImmediateMultiDragGestureRecognizer>(
+                  () => ImmediateMultiDragGestureRecognizer(),
+                  (ImmediateMultiDragGestureRecognizer instance) {},
                 ),
+              },
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: _onPointerDown,
+                onPointerMove: _onPointerMove,
+                onPointerUp: _onPointerEnd,
+                onPointerCancel: _onPointerEnd,
+                child: (_existing != null && _strokes.isEmpty)
+                    ? Center(child: PedaSignatureImage(dataUrl: _existing!))
+                    : RepaintBoundary(
+                        key: _paintKey,
+                        child: CustomPaint(
+                          painter: _SignaturePainter(
+                              strokes: _strokes,
+                              paths: _paths,
+                              repaint: _repaint),
+                          child: const SizedBox.expand(),
+                        ),
+                      ),
               ),
             ),
           ),
@@ -2710,9 +2795,14 @@ class PedaSignaturePadState extends State<PedaSignaturePad> {
 }
 
 class _SignaturePainter extends CustomPainter {
-  _SignaturePainter({required this.strokes});
+  const _SignaturePainter({
+    required this.strokes,
+    required this.paths,
+    required Listenable repaint,
+  }) : super(repaint: repaint);
 
   final List<List<Offset>> strokes;
+  final List<ui.Path> paths;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2722,18 +2812,29 @@ class _SignaturePainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.stroke;
+    // Traits lissés — chemins déjà construits (incrémentaux), aucun travail
+    // de reconstruction ici : O(nb traits) par frame quel que soit le nombre
+    // de points.
+    for (final ui.Path path in paths) {
+      canvas.drawPath(path, paint);
+    }
+    // Point isolé (simple tap) — cercle plein.
+    final Paint dot = Paint()
+      ..color = HelmPalette.navy900
+      ..style = PaintingStyle.fill;
     for (final List<Offset> s in strokes) {
-      if (s.isEmpty) continue;
-      final Path p = Path()..moveTo(s.first.dx, s.first.dy);
-      for (int i = 1; i < s.length; i++) {
-        p.lineTo(s[i].dx, s[i].dy);
+      if (s.length == 1) {
+        canvas.drawCircle(s.first, 1.7, dot);
       }
-      canvas.drawPath(p, paint);
     }
   }
 
+  // Les repaints sont pilotés par le listenable `repaint` (incrémenté à
+  // chaque point ajouté) et par les changements de structure (undo/clear).
   @override
-  bool shouldRepaint(_SignaturePainter oldDelegate) => true;
+  bool shouldRepaint(_SignaturePainter oldDelegate) =>
+      oldDelegate.strokes.length != strokes.length ||
+      oldDelegate.paths.length != paths.length;
 }
 
 /// Signature existante (dataURL du profil) — rendue via Image.memory.

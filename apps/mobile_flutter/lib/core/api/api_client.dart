@@ -186,13 +186,29 @@ class ApiClient {
         } catch (_) {
           // Le cache ne doit JAMAIS bloquer le flux offline.
         }
-        // Aucune copie locale → erreur réseau IMMÉDIATE (jamais d'attente
-        // réseau).
-        return handler.reject(DioException(
-          requestOptions: options,
-          type: DioExceptionType.connectionError,
-          error: 'offline',
-        ));
+        // ⭐ FIX 2026-12-20 — « périmètre de signature indisponible (réseau) »
+        //    persistant (directeur + promoteur) : sur un réseau où le PING
+        //    échoue alors que la radio fonctionne (wifi capricieux, HEAD
+        //    bloqué, DNS lent…), l'ancien code rejetait INSTANTANÉMENT tout
+        //    GET sans copie locale (ni response_cache ni cascade d'entités)
+        //    avec connectionError 'offline'. Les écrans adossés au sync
+        //    (listes RH, élèves…) continuaient de s'afficher via la cascade
+        //    d'entités — l'app PARAISSAIT en ligne — mais les lectures sans
+        //    entité (ex. GET /hr/director-signature) échouaient à coup sûr,
+        //    à chaque ouverture, sans jamais tenter le réseau. Parité web
+        //    (offlineFetch teste navigator.onLine = la RADIO) : quand la
+        //    radio est active, on TENTE le réseau — le pire cas est le
+        //    timeout de 30 s, le cas nominal est que la requête réussit.
+        //    Radio coupée (mode avion, sans SIM) → rejet instantané conservé.
+        if (!NetworkService.radioOn) {
+          return handler.reject(DioException(
+            requestOptions: options,
+            type: DioExceptionType.connectionError,
+            error: 'offline',
+          ));
+        }
+        handler.next(options);
+        return;
       }
       final bool isMutationNow = method == 'POST' ||
           method == 'PUT' ||

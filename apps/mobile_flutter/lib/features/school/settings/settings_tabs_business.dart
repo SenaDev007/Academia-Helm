@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:dio/dio.dart' show DioException, DioExceptionType;
 import 'package:flutter/gestures.dart'
     show ImmediateMultiDragGestureRecognizer;
 import 'package:flutter/material.dart';
@@ -402,10 +403,14 @@ class _DirectorSignatureSectionState
   SettingsRepository? _repo;
   bool _loading = true;
   bool _saving = false;
-  // ⭐ FIX 2026-12-19 — true quand les 2 tentatives réseau ont échoué :
+  // ⭐ FIX 2026-12-19 — true quand les tentatives réseau ont échoué :
   //    le bandeau affiche alors « réseau + Réessayer », pas la consigne
   //    d'affectation RH (qui est réservée à une réponse SANS poste).
   bool _loadFailed = false;
+  // ⭐ FIX 2026-12-20 — détail de l'échec réel (type Dio + statut HTTP +
+  //    message serveur) affiché dans le bandeau : plus jamais un simple
+  //    « réseau » générique qui masque la cause (403/500/timeout/offline…).
+  String? _loadErrorDetail;
   Map<String, dynamic>? _scope;
 
   final GlobalKey<SignaturePadState> _padKey =
@@ -417,38 +422,80 @@ class _DirectorSignatureSectionState
     _load();
   }
 
+  /// Traduit une exception de chargement en détail court et actionnable.
+  String _describeLoadError(Object e) {
+    if (e is DioException) {
+      final int? status = e.response?.statusCode;
+      final dynamic body = e.response?.data;
+      String serverMsg = '';
+      if (body is Map<String, dynamic>) {
+        serverMsg = (body['message'] ?? body['error'] ?? '')?.toString() ?? '';
+      } else if (body is String && body.isNotEmpty) {
+        serverMsg = body;
+      }
+      if (serverMsg.length > 160) serverMsg = '${serverMsg.substring(0, 160)}…';
+      switch (e.type) {
+        case DioExceptionType.connectionError:
+        case DioExceptionType.connectionTimeout:
+        case DioExceptionType.sendTimeout:
+        case DioExceptionType.receiveTimeout:
+          return 'connexion interrompue ou trop lente (timeout 30 s)';
+        case DioExceptionType.badResponse:
+          return 'HTTP $status${serverMsg.isEmpty ? '' : ' — $serverMsg'}';
+        default:
+          return '${e.type.name}${serverMsg.isEmpty ? '' : ' — $serverMsg'}';
+      }
+    }
+    return e.toString();
+  }
+
   Future<void> _load() async {
     setState(() {
       _loading = true;
       _loadFailed = false;
+      _loadErrorDetail = null;
     });
     _repo ??= SettingsRepository(ref.read(apiClientProvider).dio);
     Map<String, dynamic>? scope;
+    String? detail;
     try {
       scope = await _repo!.directorSignature();
-    } catch (_) {
+    } catch (e) {
       // ⭐ FIX 2026-12-19 — l'ANCIEN code laissait la DioException repartir
       //    hors de _load → écran bloqué en shimmer pour toujours (aucun
-      //    setState après l'erreur). L'erreur est désormais capturée.
+      //    setState après l'erreur). L'erreur est capturée ET décrite.
       scope = null;
+      detail = _describeLoadError(e);
     }
     // ⭐ 2026-12-09 — retry réseau : un échec ponctuel (timeout, bascule
-    //    offline→online) ne doit PAS masquer la zone de signature. Un 2e
-    //    essai unique est tenté avant d'afficher le bandeau d'absence de poste.
+    //    offline→online) ne doit PAS masquer la zone de signature.
+    //    ⭐ FIX 2026-12-20 — 3 tentatives (600 ms / 1,5 s) au lieu de 2 :
+    //    les réseaux mobiles instables (ping offline while radio on) ont
+    //    besoin d'un cycle supplémentaire pour retomber sur leurs pattes.
     if (scope == null) {
-      await Future<void>.delayed(const Duration(milliseconds: 600));
-      try {
-        if (mounted) scope = await _repo!.directorSignature();
-      } catch (_) {
-        scope = null;
+      const List<int> delaysMs = <int>[600, 1500];
+      for (final int delayMs in delaysMs) {
+        await Future<void>.delayed(Duration(milliseconds: delayMs));
+        if (!mounted) return;
+        try {
+          scope = await _repo!.directorSignature();
+        } catch (e) {
+          scope = null;
+          detail = _describeLoadError(e);
+        }
+        if (scope != null) {
+          detail = null;
+          break;
+        }
       }
     }
     if (!mounted) return;
     setState(() {
-      // scope null + deux échecs → état ERREUR (réseau) au lieu du message
-      // trompeur « aucun poste de direction ».
+      // scope null + échecs → état ERREUR avec le DÉTAIL réel (réseau,
+      // statut HTTP, message serveur) au lieu d'un message générique.
       _scope = scope;
       _loadFailed = scope == null;
+      _loadErrorDetail = detail;
       _loading = false;
     });
   }
@@ -528,16 +575,20 @@ class _DirectorSignatureSectionState
     // nul) : une erreur réseau reste un bandeau neutre (pas une erreur rouge).
     if (!_allowed) {
       if (widget.hideWhenNotAllowed) return const SizedBox.shrink();
-      // ⭐ FIX 2026-12-19 — échec réseau (2 tentatives) → bandeau + bouton
+      // ⭐ FIX 2026-12-19 — échec réseau (3 tentatives) → bandeau + bouton
       //    RÉESSAYER intégré (fin du « revenez dans cet onglet pour
       //    réessayer » sans aucun bouton) ; sinon consigne d'affectation RH.
+      //    ⭐ FIX 2026-12-20 — le détail RÉEL de l'échec (type Dio, statut
+      //    HTTP, message serveur) est affiché : le diagnostic ne repose plus
+      //    sur un « réseau » générique qui masque la cause.
       if (_loadFailed) {
         return Column(
           children: <Widget>[
-            const SettingsNotice(
+            SettingsNotice(
               error: true,
               text: 'Périmètre de signature indisponible (réseau) — le serveur '
-                  'n\'a pas répondu. Réessayez ci-dessous.',
+                  'n\'a pas répondu. Réessayez ci-dessous.'
+              '${_loadErrorDetail == null ? '' : '\nDétail : ${_loadErrorDetail}'}',
             ),
             const SizedBox(height: 10),
             GradientButton(

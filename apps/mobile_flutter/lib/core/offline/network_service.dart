@@ -28,6 +28,17 @@ class NetworkService {
   ///    `networkDetectionService.isConnected()` avant tout appel réseau).
   static NetworkStatus lastKnownStatus = NetworkStatus.checking;
 
+  /// ⭐ 2026-12-20 — RADIO ACTIVE ? Le ping (HEAD /api/health, 8 s) peut
+  ///    échouer sur un réseau pourtant fonctionnel (captive portal capricieux,
+  ///    DNS lent, HEAD bloqué par le CDN…) : dans ce cas l'app reste marquée
+  ///    « offline » mais la requête DOIT quand même être tentée quand une
+  ///    copie locale n'existe pas — sinon des écrans SANS cache ni cascade
+  ///    d'entités (ex. périmètre de signature /hr/director-signature)
+  ///    affichent « le serveur n'a pas répondu » pour toujours alors que le
+  ///    réseau marche. Parité web : `navigator.onLine` (= radio) pilote
+  ///    offlineFetch, pas le ping. Mis à jour par _evaluate().
+  static bool radioOn = true;
+
   final Connectivity _connectivity = Connectivity();
   final StreamController<NetworkStatus> _controller =
       StreamController<NetworkStatus>.broadcast();
@@ -71,12 +82,13 @@ class NetworkService {
   Future<void> _evaluate() async {
     try {
       final List<ConnectivityResult> results = await _connectivity.checkConnectivity();
-      final bool radioOn = results.any((ConnectivityResult r) =>
+      final bool radio = results.any((ConnectivityResult r) =>
           r == ConnectivityResult.wifi ||
           r == ConnectivityResult.mobile ||
           r == ConnectivityResult.ethernet ||
           r == ConnectivityResult.vpn);
-      if (!radioOn) {
+      NetworkService.radioOn = radio; // visible partout même pendant le ping
+      if (!radio) {
         _setStatus(NetworkStatus.offline);
         return;
       }
@@ -84,6 +96,7 @@ class NetworkService {
       final bool reachable = await _pingServer();
       _setStatus(reachable ? NetworkStatus.online : NetworkStatus.offline);
     } catch (_) {
+      NetworkService.radioOn = true; // indéterminé → ne pas bloquer
       _setStatus(NetworkStatus.checking);
     }
   }

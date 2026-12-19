@@ -47,12 +47,27 @@ class BiometricAuthService {
 
   /// Au moins UNE empreinte / un visage est ENREGISTRÉ dans l'OS.
   /// (canUse() peut être vrai sans enrollment → le prompt échouerait.)
+  ///
+  /// ⭐ 2026-12-20 — CORRECTION « biométrie indisponible » : depuis
+  /// local_auth_android 1.0.x (API Pigeon), getAvailableBiometrics() ne
+  /// renvoie PLUS les types physiques (face/fingerprint/iris) sur Android
+  /// mais les CLASSIFICATIONS de sécurité du BiometricManager :
+  ///   • BiometricType.weak   → biometrie de classe 2 enregistrée ;
+  ///   • BiometricType.strong → biometrie de classe 3 enregistrée.
+  /// Une empreinte digitale enregistrée (capteur classe 3) renvoyait donc
+  /// [weak, strong] — un check `contains(fingerprint)` était TOUJOURS faux
+  /// et l'app affichait « aucune empreinte ou visage enregistré » alors que
+  /// le téléphone se déverrouillait avec l'empreinte. Les valeurs weak /
+  /// strong sont désormais acceptées (le prompt système utilise de toute
+  /// façon BIOMETRIC_WEAK | BIOMETRIC_STRONG — voir AuthenticationHelper).
   Future<bool> hasEnrolledBiometrics() async {
     try {
       final List<BiometricType> types = await _la.getAvailableBiometrics();
       return types.contains(BiometricType.face) ||
           types.contains(BiometricType.fingerprint) ||
-          types.contains(BiometricType.iris);
+          types.contains(BiometricType.iris) ||
+          types.contains(BiometricType.weak) ||
+          types.contains(BiometricType.strong);
     } catch (_) {
       return false;
     }
@@ -60,6 +75,13 @@ class BiometricAuthService {
 
   /// Type de biométrie principale enregistrée (visage prioritaire sur
   /// empreinte pour l'affichage — les deux déclenchent le même prompt).
+  ///
+  /// Android ne fournit que la classification (weak/strong) :
+  ///   • strong (classe 3) = capteur d'empreinte conforme sur les
+  ///     téléphones → libellé « empreinte digitale » ;
+  ///   • weak uniquement (classe 2) = déverrouillage facial sur la
+  ///     majorité des appareils → libellé « reconnaissance faciale ».
+  /// iOS/macOS/Windows renvoient les types physiques exacts.
   Future<BiometricKind> kind() async {
     try {
       final List<BiometricType> types = await _la.getAvailableBiometrics();
@@ -68,6 +90,10 @@ class BiometricAuthService {
         return BiometricKind.fingerprint;
       }
       if (types.contains(BiometricType.iris)) return BiometricKind.iris;
+      if (types.contains(BiometricType.strong)) {
+        return BiometricKind.fingerprint;
+      }
+      if (types.contains(BiometricType.weak)) return BiometricKind.face;
     } catch (_) {
       // ignoré — libellé générique
     }

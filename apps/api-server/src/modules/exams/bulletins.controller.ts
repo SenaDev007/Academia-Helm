@@ -1481,17 +1481,21 @@ export class BulletinsController {
       };
     }
 
-    // 5. Envoi via la chaîne Cloud (CDC §5) — modèle bulletin_disponible.
+    // 5. Envoi via la chaîne Cloud (CDC §5) — modèle bulletin_published
+    //    (APPROUVÉ par Meta le 19/12/2026 sur le WABA 2379627572877752,
+    //    variables POSITIONNELLES {{1}}..{{4}} dans l'ordre : parent, élève,
+    //    période, école). school_name est injectée automatiquement par le
+    //    service central (branding de l'école) si absente des variables.
     const periodLabel = body.periodName || body.evaluationTypeName || 'la période courante';
     const cloud = await this.whatsappCloudService.send({
       tenantId: resolvedTenantId,
       module: 'exams',
-      templateKey: 'bulletin_disponible',
+      templateKey: 'bulletin_published',
       to: parentPhone,
       variables: {
-        periode: String(periodLabel),
-        eleve: body.studentName || 'l\'élève',
-        lien_bulletin: pdfUrl || '',
+        parent_name: parentName || 'Cher parent',
+        student_name: body.studentName || 'l\'élève',
+        period_name: String(periodLabel),
       },
       recipientName: parentName || undefined,
       recipientType: 'PARENT',

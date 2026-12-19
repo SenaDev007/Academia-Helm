@@ -205,41 +205,43 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     ),
   },
   {
-    templateKey: 'bulletin_disponible',
-    metaName: 'bulletin_disponible',
+    // ⭐ 2026-12-19 — modèle RÉEL APPROUVÉ par Meta (WABA 2379627572877752,
+    //    qualité GREEN) : bulletin_published (fr, UTILITY, variables
+    //    POSITIONNELLES {{1}}..{{4}}, SANS header ni boutons ni footer).
+    //    RÈGLE META (prouvée par sondes A/B du 19/12) : les modèles FR à
+    //    variables NOMMÉES {{snake_case}} sont rejetés INSTANTANÉMENT — les
+    //    metaCreationPayload soumis à Meta restent donc POSITIONNELS ; les noms
+    //    sémantiques (parent_name…) servent uniquement au mapping interne
+    //    (bodyVariables → ordre des paramètres positionnels à l'envoi).
+    templateKey: 'bulletin_published',
+    metaName: 'bulletin_published',
     language: 'fr',
     category: 'UTILITY',
     creditCost: 1,
     bodyText:
-      "Bonjour Monsieur/Madame, {{school_name}} vous informe que le bulletin de la période {{periode}} de {{eleve}} est disponible. Téléchargez-le ici : {{lien_bulletin}}. Contact de l'école : {{contact_ecole}}. Merci.",
-    bodyVariables: extractVariables(
-      "Bonjour Monsieur/Madame, {{school_name}} vous informe que le bulletin de la période {{periode}} de {{eleve}} est disponible. Téléchargez-le ici : {{lien_bulletin}}. Contact de l'école : {{contact_ecole}}. Merci.",
-    ),
-    variableNames: ['school_name', 'periode', 'eleve', 'lien_bulletin', 'contact_ecole'],
-    buttonUrl: BUTTON_REPLY_URL,
-    buttonText: BUTTON_REPLY_TEXT,
-    example: [
-      'École Les Étoiles',
-      'Trimestre 1',
-      'Aïcha K.',
-      'https://demo.academiahelm.com/bulletin/abc123def456',
-      EXAMPLE_SCHOOL_PHONE_DISPLAY,
-    ],
-    metaCreationPayload: buildMetaPayload(
-      'bulletin_disponible',
-      'fr',
-      'UTILITY',
-      "Bonjour Monsieur/Madame, {{school_name}} vous informe que le bulletin de la période {{periode}} de {{eleve}} est disponible. Téléchargez-le ici : {{lien_bulletin}}. Contact de l'école : {{contact_ecole}}. Merci.",
-      [
-        'École Les Étoiles',
-        'Trimestre 1',
-        'Aïcha K.',
-        'https://demo.academiahelm.com/bulletin/abc123def456',
-        EXAMPLE_SCHOOL_PHONE_DISPLAY,
+      "Bonjour {{parent_name}},\n\nLe bulletin de {{student_name}} pour {{period_name}} est désormais disponible à {{school_name}}.\n\nVous pouvez le consulter et le télécharger depuis votre espace parent Academia Helm, rubrique Bulletin.\n\nCordialement,\nLa Direction",
+    bodyVariables: ['parent_name', 'student_name', 'period_name', 'school_name'],
+    variableNames: ['parent_name', 'student_name', 'period_name', 'school_name'],
+    // Pas de bouton : le modèle Meta approuvé n'en contient aucun —
+    // buildCloudSendComponents n'émet le composant button QUE si buttonUrl
+    // est non vide (sinon erreur Meta #100 Invalid parameter).
+    buttonUrl: '',
+    buttonText: '',
+    example: ['M. ADANDE', 'Aicha ADANDE', 'Premier trimestre 2026-2027', 'Academia Helm'],
+    metaCreationPayload: {
+      name: 'bulletin_published',
+      language: 'fr',
+      category: 'UTILITY',
+      components: [
+        {
+          type: 'BODY',
+          text: 'Bonjour {{1}},\n\nLe bulletin de {{2}} pour {{3}} est désormais disponible à {{4}}.\n\nVous pouvez le consulter et le télécharger depuis votre espace parent Academia Helm, rubrique Bulletin.\n\nCordialement,\nLa Direction',
+          example: {
+            body_text: [['M. ADANDE', 'Aicha ADANDE', 'Premier trimestre 2026-2027', 'Academia Helm']],
+          },
+        },
       ],
-      BUTTON_REPLY_URL,
-      BUTTON_REPLY_TEXT,
-    ),
+    },
   },
   {
     // ⭐ déc. 2026 (demande promoteur) — IDENTIFIANTS DU COMPTE PARENT :

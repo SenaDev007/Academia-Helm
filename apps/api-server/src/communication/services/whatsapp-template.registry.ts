@@ -55,8 +55,12 @@ export interface MetaTemplate {
   useCase: string;
   /** Module d'origine (hr, students, pedagogy, finance, discipline, communication, platform). */
   module: 'hr' | 'students' | 'pedagogy' | 'finance' | 'discipline' | 'communication' | 'platform';
-  /** Header TEXT court (≤ 60 caractères). */
-  header: string;
+  /**
+   * Header TEXT court (≤ 60 caractères) — OPTIONNEL : absent si le modèle
+   * Meta approuvé n'a pas d'en-tête (envoyer un composant header à un modèle
+   * sans header → erreur Meta #100 Invalid parameter).
+   */
+  header?: string;
   /** Corps du message avec placeholders nommés {{var_name}}. */
   body: string;
   /** Footer statique (max 60 caractères). */
@@ -902,17 +906,21 @@ La Direction`,
   // Notifie le parent quand le bulletin de son enfant est publié.
   // Template référencé par helm-connect-bridge.service.ts (notifyBulletinPublished).
   {
+    // ⭐ 2026-12-19 — aligné sur le modèle RÉEL APPROUVÉ par Meta (WABA
+    //    2379627572877752) : bulletin_published, fr, UTILITY, SANS header ni
+    //    boutons (un header/bouton envoyé à un modèle qui n'en a pas → erreur
+    //    Meta #100 Invalid parameter). Variables POSITIONNELLES à l'envoi :
+    //    {{1}}=parent_name, {{2}}=student_name, {{3}}=period_name, {{4}}=school_name.
     elementName: 'bulletin_published',
     category: 'UTILITY',
     templateType: 'TEXT',
     useCase: 'Bulletin published parent notification',
     module: 'pedagogy',
-    header: 'Bulletin disponible',
     body: `Bonjour {{parent_name}},
 
-Le bulletin de {{student_name}} pour {{period_name}} est desormais disponible a {{school_name}}.
+Le bulletin de {{student_name}} pour {{period_name}} est désormais disponible à {{school_name}}.
 
-Vous pouvez le consulter et le telecharger depuis votre espace parent Academia Helm, rubrique Bulletin.
+Vous pouvez le consulter et le télécharger depuis votre espace parent Academia Helm, rubrique Bulletin.
 
 Cordialement,
 La Direction`,
@@ -922,8 +930,6 @@ La Direction`,
     bodyPlaceholderCount: 4,
     callerParamCount: 3,
     sampleBody: '[M. ADANDE],[Aicha ADANDE],[Premier trimestre 2026-2027],[CSPEB]',
-    buttons: BUTTONS_URL,
-    buttonParamCount: 3,
   },
 
   // ─── 26. Examen programmé (Examens) ──────────────────────────────────────

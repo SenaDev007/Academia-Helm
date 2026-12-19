@@ -812,20 +812,55 @@ export class WhatsappSettingsService {
 
     const me = await gFetch('me?fields=id,name,type');
     const tokenType = String(me.body?.type || me.body?.name || '');
-    const businesses = await gFetch('me/businesses?limit=50&fields=id,name,verification_status');
+
+    // ⭐ Sonde 1 : les WABA assignés AU JETON (utilisateur système) — ne
+    //    nécessite PAS business_management, contrairement à me/businesses.
+    const meId = String(me.body?.id || '');
+    const assigned = meId ? await gFetch(`${meId}/assigned_whatsapp_business_accounts?fields=id,name,account_review_status&limit=50`) : { ok: false, status: 0, body: {}, raw: 'me.id inconnu' };
+
+    // Sonde 2 : détails du WABA configuré + ses numéros + son numéro émetteur.
+    const envWabaPre = this.config.get<string>('WHATSAPP_WABA_ID', '');
+    const envWabaDetails = envWabaPre ? await gFetch(`${envWabaPre}?fields=id,name,account_review_status,business_verification_status,ownership_type,messaging_tier`) : { ok: false, status: 0, body: {}, raw: 'WHATSAPP_WABA_ID vide' };
+    const envWabaPhones = envWabaPre ? await gFetch(`${envWabaPre}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status&limit=50`) : { ok: false, status: 0, body: {}, raw: '' };
+    const envPhoneId = this.config.get<string>('WHATSAPP_PHONE_NUMBER_ID', '');
+    const envPhoneDetails = envPhoneId ? await gFetch(`${envPhoneId}?fields=id,display_phone_number,verified_name,quality_rating,platform_type,whatsapp_business_account{id,name,ownership_type}`) : { ok: false, status: 0, body: {}, raw: 'WHATSAPP_PHONE_NUMBER_ID vide' };
+
+    // Sonde 3 : si des WABA assignés existent, détails + modèles de CHACUN.
     const wabas: Array<Record<string, any>> = [];
+    for (const w of (assigned.body?.data ?? [])) {
+      const wabaIdStr = String(w.id);
+      const phones = await gFetch(`${wabaIdStr}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status&limit=50`);
+      const tpl = await gFetch(`${wabaIdStr}/message_templates?limit=100&fields=name,status,language`);
+      wabas.push({
+        id: wabaIdStr,
+        name: w.name,
+        accountReviewStatus: w.account_review_status,
+        source: 'assigned_whatsapp_business_accounts',
+        phones: (phones.body?.data ?? []).map((p: any) => ({
+          id: p.id, display: p.display_phone_number, name: p.verified_name,
+          quality: p.quality_rating, codeStatus: p.code_verification_status,
+        })),
+        phonesError: phones.ok ? undefined : phones.raw,
+        templates: (tpl.body?.data ?? []).map((x: any) => ({ name: x.name, status: String(x.status || '').toUpperCase(), language: x.language })),
+        templatesError: tpl.ok ? undefined : tpl.raw,
+      });
+    }
+
+    const businesses = await gFetch('me/businesses?limit=50&fields=id,name,verification_status');
     const bizList: any[] = businesses.body?.data ?? [];
     for (const biz of bizList) {
       const owned = await gFetch(`${biz.id}/whatsapp_business_accounts?limit=50&fields=id,name,account_review_status,business_verification_status,currency,timezone_id`);
       for (const w of (owned.body?.data ?? [])) {
         const wabaIdStr = String(w.id);
-        const phones = await gFetch(`${wabaIdStr}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status`);
+        if (wabas.some((x) => x.id === wabaIdStr)) continue;
+        const phones = await gFetch(`${wabaIdStr}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status&limit=50`);
         const tpl = await gFetch(`${wabaIdStr}/message_templates?limit=100&fields=name,status,language`);
         wabas.push({
           id: wabaIdStr,
           name: w.name,
           accountReviewStatus: w.account_review_status,
           businessVerificationStatus: w.business_verification_status,
+          source: `business:${biz.name}`,
           phones: (phones.body?.data ?? []).map((p: any) => ({
             id: p.id, display: p.display_phone_number, name: p.verified_name,
             quality: p.quality_rating, codeStatus: p.code_verification_status,
@@ -835,9 +870,6 @@ export class WhatsappSettingsService {
           templatesError: tpl.ok ? undefined : tpl.raw,
         });
       }
-      if (owned.ok === false) {
-        wabas.push({ business: biz.name, error: owned.raw });
-      }
     }
 
     // Configuration applicative actuelle pour comparaison.
@@ -845,18 +877,36 @@ export class WhatsappSettingsService {
     let senderInUse: { phoneNumberId: string; wabaId: string } | null = null;
     try { senderInUse = await this.cloud.resolveSender(tenantId); } catch { /* ignore */ }
 
+    const envWabaSeen = wabas.some((w) => w.id === envWaba);
+    let envWabaTemplates: Array<Record<string, any>> | null = null;
+    if (!envWabaSeen && envWaba) {
+      // Le WABA configuré n'est PAS dans les WABA découverts : sonder quand
+      // même ses modèles directement (le jeton peut avoir l'accès modèle).
+      const tplDirect = await gFetch(`${envWaba}/message_templates?limit=100&fields=name,status,language`);
+      envWabaTemplates = tplDirect.ok
+        ? (tplDirect.body?.data ?? []).map((x: any) => ({ name: x.name, status: String(x.status || '').toUpperCase(), language: x.language }))
+        : [{ error: tplDirect.raw }];
+    }
+
     return {
       tokenType,
+      me: { id: me.body?.id ?? null, name: me.body?.name ?? null, raw: me.ok ? undefined : me.raw },
+      assignedError: assigned.ok ? undefined : assigned.raw,
+      envWabaDetails: envWabaDetails.ok ? envWabaDetails.body : { error: envWabaDetails.raw },
+      envWabaPhones: envWabaPhones.ok ? (envWabaPhones.body?.data ?? []) : { error: envWabaPhones.raw },
+      envPhoneDetails: envPhoneDetails.ok ? envPhoneDetails.body : { error: envPhoneDetails.raw },
       businesses: bizList.map((b) => ({ id: b.id, name: b.name, verificationStatus: b.verification_status })),
       businessesError: businesses.ok ? undefined : businesses.raw,
       wabas,
+      envWabaTemplates,
       appConfig: {
         envWabaId: envWaba || null,
+        envPhoneNumberId: envPhoneId || null,
         senderPhoneNumberIdInUse: senderInUse?.phoneNumberId || null,
         senderWabaIdInUse: senderInUse?.wabaId || null,
       },
-      note: envWaba && wabas.length > 0 && !wabas.some((w) => w.id === envWaba)
-        ? `ATTENTION : WHATSAPP_WABA_ID (${envWaba}) ne fait PAS partie des WABA accessibles au jeton — les modèles approuvés sont probablement sur un AUTRE WABA (voir wabas[]).`
+      note: envWaba && wabas.length > 0 && !envWabaSeen
+        ? `ATTENTION : WHATSAPP_WABA_ID (${envWaba}) ne fait PAS partie des WABA assignés au jeton — les modèles approuvés sont probablement sur un AUTRE WABA (voir wabas[]).`
         : undefined,
     };
   }

@@ -209,7 +209,7 @@ class _OversightModuleScreenState extends ConsumerState<OversightModuleScreen> {
   /// ⭐ FIX 2026-12-19 (retour promoteur — parité web) : panneau « Configurer »
   ///    du score de risque — pondérations + seuils (GET/PUT /risk-score/settings).
   Future<void> _openSettings() async {
-    final OversightRepository? repo =
+    final OversightRepository repo =
         _repo ?? OversightRepository(ref.read(apiClientProvider).dio);
     _repo = repo;
     await showModalBottomSheet<void>(

@@ -730,13 +730,14 @@ export class WhatsappSettingsService {
    * statut réel d'approbation, langue, corps, en-tête, pied de page, boutons.
    * Lecture seule — aucun envoi.
    */
-  async listMetaTemplates(): Promise<{
+  async listMetaTemplates(wabaOverride?: string): Promise<{
     mode: string;
     wabaConfigured: boolean;
+    wabaId: string;
     templates: Array<Record<string, any>>;
   }> {
     const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
-    const wabaId = this.config.get<string>('WHATSAPP_WABA_ID', '');
+    const wabaId = (wabaOverride || '').trim() || this.config.get<string>('WHATSAPP_WABA_ID', '');
     if (!token || !wabaId) {
       throw new BadRequestException(
         'WHATSAPP_ACCESS_TOKEN / WHATSAPP_WABA_ID non configurés côté serveur — synchronisation Meta impossible.',
@@ -782,7 +783,82 @@ export class WhatsappSettingsService {
         buttons,
       };
     });
-    return { mode: this.cloud.mode, wabaConfigured: true, templates };
+    return { mode: this.cloud.mode, wabaConfigured: true, wabaId, templates };
+  }
+
+  /**
+   * POST /settings/whatsapp/meta-accounts — DÉCOUVERTE complète de l'espace
+   * Meta accessible au jeton : entreprises (businesses), WABA détenus, numéros
+   * de téléphone de chaque WABA, modèles résumés par WABA, et comparaison avec
+   * la configuration applicative actuelle (WHATSAPP_WABA_ID / resolveSender).
+   * Diagnostic du cas « WABA pointé ≠ WABA réel des modèles approuvés ».
+   */
+  async listMetaAccounts(tenantId: string): Promise<Record<string, any>> {
+    const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
+    if (!token) throw new BadRequestException('WHATSAPP_ACCESS_TOKEN non configuré côté serveur.');
+    const api = this.cloud.apiVersion;
+    const gFetch = async (path: string): Promise<Record<string, any>> => {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 15000);
+      const r = await fetch(`https://graph.facebook.com/${api}/${path}`, {
+        headers: { Authorization: `Bearer ${token}` }, signal: ctrl.signal,
+      });
+      clearTimeout(t);
+      const txt = await r.text();
+      let json: any = {};
+      try { json = JSON.parse(txt); } catch { /* non JSON */ }
+      return { ok: r.ok, status: r.status, body: json, raw: txt.slice(0, 300) };
+    };
+
+    const me = await gFetch('me?fields=id,name,type');
+    const tokenType = String(me.body?.type || me.body?.name || '');
+    const businesses = await gFetch('me/businesses?limit=50&fields=id,name,verification_status');
+    const wabas: Array<Record<string, any>> = [];
+    const bizList: any[] = businesses.body?.data ?? [];
+    for (const biz of bizList) {
+      const owned = await gFetch(`${biz.id}/whatsapp_business_accounts?limit=50&fields=id,name,account_review_status,business_verification_status,currency,timezone_id`);
+      for (const w of (owned.body?.data ?? [])) {
+        const wabaIdStr = String(w.id);
+        const phones = await gFetch(`${wabaIdStr}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status`);
+        const tpl = await gFetch(`${wabaIdStr}/message_templates?limit=100&fields=name,status,language`);
+        wabas.push({
+          id: wabaIdStr,
+          name: w.name,
+          accountReviewStatus: w.account_review_status,
+          businessVerificationStatus: w.business_verification_status,
+          phones: (phones.body?.data ?? []).map((p: any) => ({
+            id: p.id, display: p.display_phone_number, name: p.verified_name,
+            quality: p.quality_rating, codeStatus: p.code_verification_status,
+          })),
+          phonesError: phones.ok ? undefined : phones.raw,
+          templates: (tpl.body?.data ?? []).map((x: any) => ({ name: x.name, status: String(x.status || '').toUpperCase(), language: x.language })),
+          templatesError: tpl.ok ? undefined : tpl.raw,
+        });
+      }
+      if (owned.ok === false) {
+        wabas.push({ business: biz.name, error: owned.raw });
+      }
+    }
+
+    // Configuration applicative actuelle pour comparaison.
+    const envWaba = this.config.get<string>('WHATSAPP_WABA_ID', '');
+    let senderInUse: { phoneNumberId: string; wabaId: string } | null = null;
+    try { senderInUse = await this.cloud.resolveSender(tenantId); } catch { /* ignore */ }
+
+    return {
+      tokenType,
+      businesses: bizList.map((b) => ({ id: b.id, name: b.name, verificationStatus: b.verification_status })),
+      businessesError: businesses.ok ? undefined : businesses.raw,
+      wabas,
+      appConfig: {
+        envWabaId: envWaba || null,
+        senderPhoneNumberIdInUse: senderInUse?.phoneNumberId || null,
+        senderWabaIdInUse: senderInUse?.wabaId || null,
+      },
+      note: envWaba && wabas.length > 0 && !wabas.some((w) => w.id === envWaba)
+        ? `ATTENTION : WHATSAPP_WABA_ID (${envWaba}) ne fait PAS partie des WABA accessibles au jeton — les modèles approuvés sont probablement sur un AUTRE WABA (voir wabas[]).`
+        : undefined,
+    };
   }
 
   /**
@@ -800,13 +876,16 @@ export class WhatsappSettingsService {
    */
   async testMetaTemplate(
     tenantId: string,
-    input: { templateName: string; to: string; values?: string[]; namedValues?: Record<string, string>; buttonValues?: string[]; preview?: boolean },
+    input: { templateName: string; to: string; values?: string[]; namedValues?: Record<string, string>; buttonValues?: string[]; preview?: boolean; wabaId?: string; phoneNumberId?: string },
     userId?: string,
   ) {
     const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
-    const wabaId = this.config.get<string>('WHATSAPP_WABA_ID', '');
-    if (!token || !wabaId) {
-      throw new BadRequestException('WHATSAPP_ACCESS_TOKEN / WHATSAPP_WABA_ID non configurés côté serveur.');
+    if (!token) {
+      throw new BadRequestException('WHATSAPP_ACCESS_TOKEN non configuré côté serveur.');
+    }
+    const wabaId = (input.wabaId || '').trim() || this.config.get<string>('WHATSAPP_WABA_ID', '');
+    if (!wabaId) {
+      throw new BadRequestException('WHATSAPP_WABA_ID manquant (et aucun wabaId fourni).');
     }
     const name = String(input.templateName || '').trim();
     if (!name) throw new BadRequestException('templateName requis.');
@@ -879,7 +958,10 @@ export class WhatsappSettingsService {
     if (!normalized.ok || !normalized.e164) {
       throw new BadRequestException(`Numéro destinataire invalide : ${input.to}`);
     }
-    const sender = await this.cloud.resolveSender(tenantId);
+    // Émetteur : override explicite (diagnostic multi-WABA) sinon chaîne normale.
+    const sender = (input.phoneNumberId || '').trim()
+      ? { phoneNumberId: input.phoneNumberId!.trim(), wabaId }
+      : await this.cloud.resolveSender(tenantId);
     const branding = await this.cloud.resolveBranding(tenantId);
 
     const payload: Record<string, any> = {
@@ -903,7 +985,8 @@ export class WhatsappSettingsService {
       language: tpl.language,
       category: tpl.category,
       to: normalized.e164,
-      senderPhoneId: sender.phoneNumberId ? 'configuré' : 'MANQUANT',
+      wabaIdUsed: wabaId,
+      senderPhoneId: sender.phoneNumberId ? sender.phoneNumberId : 'MANQUANT',
       bodyPlaceholders,
       componentsSent: components,
       renderedBody: rendered,

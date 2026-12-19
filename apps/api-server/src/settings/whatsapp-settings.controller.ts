@@ -242,14 +242,31 @@ export class WhatsappSettingsController {
 
   /**
    * ⭐ DIAGNOSTIC (2026-12-19) — POST /settings/whatsapp/meta-templates
-   * Liste brute des modèles RÉELS du WABA Meta (tous, y compris hors registre
+   * Liste brute des modèles RÉELS d'un WABA Meta (tous, y compris hors registre
    * Cloud) avec statut réel, corps, en-tête, pied de page et boutons.
-   * Onglet WhatsApp → bouton « Synchroniser » : la source de vérité est Meta.
+   * body optionnel : { wabaId? } — WABA alternatif (diagnostic multi-WABA).
    */
   @Post('meta-templates')
   @RequirePermission('PARAMETRES', 'read')
-  async listMetaTemplates() {
-    return this.service.listMetaTemplates();
+  async listMetaTemplates(@Body() body?: { wabaId?: string }) {
+    return this.service.listMetaTemplates(body?.wabaId);
+  }
+
+  /**
+   * ⭐ DIAGNOSTIC (2026-12-19) — POST /settings/whatsapp/meta-accounts
+   * Découverte complète de l'espace Meta au jeton : entreprises, WABA détenus,
+   * numéros et modèles par WABA + comparaison avec la config applicative.
+   * Démêle le cas « WHATSAPP_WABA_ID pointe un WABA sans les modèles approuvés ».
+   */
+  @Post('meta-accounts')
+  @RequirePermission('PARAMETRES', 'read')
+  async listMetaAccounts(
+    @TenantId() tenantId: string | undefined,
+    @CurrentUser() user: any,
+    @Req() req: Request,
+  ) {
+    const tid = this.resolveTid(tenantId, user, req);
+    return this.service.listMetaAccounts(tid);
   }
 
   /**
@@ -265,7 +282,7 @@ export class WhatsappSettingsController {
     @TenantId() tenantId: string | undefined,
     @CurrentUser() user: any,
     @Req() req: Request,
-    @Body() body?: { templateName: string; to: string; values?: string[]; namedValues?: Record<string, string>; buttonValues?: string[]; preview?: boolean },
+    @Body() body?: { templateName: string; to: string; values?: string[]; namedValues?: Record<string, string>; buttonValues?: string[]; preview?: boolean; wabaId?: string; phoneNumberId?: string },
   ) {
     const tid = this.resolveTid(tenantId, user, req);
     return this.service.testMetaTemplate(tid, body || { templateName: '', to: '' }, user?.id ?? user?.sub);

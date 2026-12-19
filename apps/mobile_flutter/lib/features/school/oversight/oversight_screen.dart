@@ -202,6 +202,24 @@ class _OversightModuleScreenState extends ConsumerState<OversightModuleScreen> {
     _load();
   }
 
+  /// ⭐ FIX 2026-12-19 — alias public pour le bouton « Réessayer le chargement »
+  ///    (même logique que _load — utilisé depuis les onglets).
+  Future<void> _reload() => _load();
+
+  /// ⭐ FIX 2026-12-19 (retour promoteur — parité web) : panneau « Configurer »
+  ///    du score de risque — pondérations + seuils (GET/PUT /risk-score/settings).
+  Future<void> _openSettings() async {
+    final OversightRepository? repo =
+        _repo ?? OversightRepository(ref.read(apiClientProvider).dio);
+    _repo = repo;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (BuildContext ctx) => _RiskSettingsSheet(repo: repo),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final List<String> levelCodes = _availableLevelCodes();
@@ -503,19 +521,61 @@ class _RiskTab extends StatelessWidget {
     final RiskDashboard? dash = data?.dashboard;
     final List<RiskStudent> students = data?.students ?? const <RiskStudent>[];
     if (data?.loadError != null && dash == null) {
+      // ⭐ FIX 2026-12-19 (retour promoteur) — même en erreur, les boutons
+      //    REESSAYER / RECALCULER / CONFIGURER restent ACCESSIBLES (fin du
+      //    « il y a même pas les boutons configurer, recalculer »).
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-        children: <Widget>[_ErrorCard(message: data!.loadError!)],
+        children: <Widget>[
+          _ErrorCard(message: data!.loadError!),
+          const SizedBox(height: 10),
+          GradientButton(
+            label: 'Réessayer le chargement',
+            icon: Icons.refresh,
+            height: 44,
+            onPressed: () => state._reload(),
+          ),
+          const SizedBox(height: 8),
+          GradientButton(
+            label: state._recalculating
+                ? 'Recalcul en cours…'
+                : 'Recalculer les scores',
+            icon: Icons.autorenew,
+            height: 44,
+            onPressed: state._recalculating ? null : () => state._recalculate(),
+          ),
+          const SizedBox(height: 8),
+          _SecondaryButton(
+            label: 'Configurer les pondérations',
+            icon: Icons.tune,
+            onPressed: () => state._openSettings(),
+          ),
+        ],
       );
     }
     if (dash == null && students.isEmpty) {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-        children: const <Widget>[
-          _EmptyCard(
+        children: <Widget>[
+          const _EmptyCard(
             message:
                 'Scores de risque indisponibles. Lancez un recalcul ou '
                 'attendez le calcul automatique trimestriel.',
+          ),
+          const SizedBox(height: 10),
+          GradientButton(
+            label: state._recalculating
+                ? 'Recalcul en cours…'
+                : 'Recalculer les scores',
+            icon: Icons.refresh,
+            height: 44,
+            onPressed: state._recalculating ? null : () => state._recalculate(),
+          ),
+          const SizedBox(height: 8),
+          _SecondaryButton(
+            label: 'Configurer les pondérations',
+            icon: Icons.tune,
+            onPressed: () => state._openSettings(),
           ),
         ],
       );
@@ -527,13 +587,29 @@ class _RiskTab extends StatelessWidget {
           _ErrorCard(message: data!.loadError!),
           const SizedBox(height: 12),
         ],
-        GradientButton(
-          label: state._recalculating
-              ? 'Recalcul en cours…'
-              : 'Recalculer les scores',
-          icon: Icons.refresh,
-          height: 44,
-          onPressed: state._recalculating ? null : () => state._recalculate(),
+        // ⭐ FIX 2026-12-19 — CONFIGURER + RECALCULER toujours visibles (parité
+        //    avec le header web « Configurer / Recalculer »).
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: _SecondaryButton(
+                label: 'Configurer',
+                icon: Icons.tune,
+                onPressed: () => state._openSettings(),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: GradientButton(
+                label: state._recalculating
+                    ? 'Recalcul…'
+                    : 'Recalculer les scores',
+                icon: Icons.refresh,
+                height: 44,
+                onPressed: state._recalculating ? null : () => state._recalculate(),
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 12),
 
@@ -843,6 +919,28 @@ class _DropoutTab extends StatelessWidget {
                 'Statistiques de décrochage indisponibles pour cette année.',
           ),
           const SizedBox(height: 10),
+          // ⭐ FIX 2026-12-19 — boutons d'action accessibles aussi dans
+          //    l'onglet Décrochage (réessayer / recalculer / configurer).
+          GradientButton(
+            label: state._recalculating
+                ? 'Recalcul en cours…'
+                : 'Recalculer les scores',
+            icon: Icons.refresh,
+            height: 44,
+            onPressed: state._recalculating ? null : () => state._recalculate(),
+          ),
+          const SizedBox(height: 8),
+          _SecondaryButton(
+            label: 'Réessayer le chargement',
+            icon: Icons.sync,
+            onPressed: () => state._reload(),
+          ),
+          const SizedBox(height: 8),
+          _SecondaryButton(
+            label: 'Configurer les pondérations',
+            icon: Icons.tune,
+            onPressed: () => state._openSettings(),
+          ),
         ],
 
         // ⭐ I1 — Décrochage par niveau scolaire (cliquable = filtre)
@@ -1016,4 +1114,318 @@ String _f(num? v) {
   return d == d.truncateToDouble()
       ? d.toInt().toString()
       : d.toStringAsFixed(1);
+}
+
+// ─── Bouton secondaire (Configurer / Réessayer) — FIX 2026-12-19 ────────────
+
+class _SecondaryButton extends StatelessWidget {
+  const _SecondaryButton({
+    required this.label,
+    required this.onPressed,
+    this.icon,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: HelmPalette.navySite.withValues(alpha: 0.35)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              if (icon != null) ...<Widget>[
+                Icon(icon, size: 16, color: HelmPalette.navySite),
+                const SizedBox(width: 6),
+              ],
+              Flexible(
+                child: Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: HelmPalette.navySite,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Panneau CONFIGURER du score de risque (miroir SettingsPanel web) ───────
+// ⭐ FIX 2026-12-19 (retour promoteur — « les boutons configurer, recalculer
+//    il y en a pas » côté mobile) : pondérations (somme = 100) + seuils,
+//    GET/PUT /risk-score/settings.
+
+class _RiskSettingsSheet extends StatefulWidget {
+  const _RiskSettingsSheet({required this.repo});
+
+  final OversightRepository repo;
+
+  @override
+  State<_RiskSettingsSheet> createState() => _RiskSettingsSheetState();
+}
+
+class _RiskSettingsSheetState extends State<_RiskSettingsSheet> {
+  Map<String, dynamic>? _settings;
+  bool _loading = true;
+  bool _saving = false;
+  late final Map<String, dynamic> _form;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final Map<String, dynamic>? s = await widget.repo.settings();
+    if (!mounted) return;
+    _settings = s;
+    _form = <String, dynamic>{
+      'conductWeight': _intOf(s?['conductWeight'], 40),
+      'pedagogyWeight': _intOf(s?['pedagogyWeight'], 40),
+      'attendanceWeight': _intOf(s?['attendanceWeight'], 20),
+      'lowThreshold': _intOf(s?['lowThreshold'], 20),
+      'moderateThreshold': _intOf(s?['moderateThreshold'], 40),
+      'highThreshold': _intOf(s?['highThreshold'], 70),
+    };
+    setState(() => _loading = false);
+  }
+
+  int _intOf(dynamic v, int fallback) =>
+      (v is num) ? v.toInt() : (int.tryParse('$v') ?? fallback);
+
+  int _valueOf(String key) => (int.tryParse('${_form[key] ?? ''}') ?? 0);
+
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    final bool ok = await widget.repo.saveSettings(_form);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Configuration du score de risque enregistrée.'
+          : 'Enregistrement impossible — vérifiez la connexion (somme des pondérations = 100).'),
+      backgroundColor: ok ? const Color(0xFF0F766E) : const Color(0xFFB91C1C),
+    ));
+    if (ok) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      padding: EdgeInsets.fromLTRB(
+          16, 14, 16, 14 + MediaQuery.of(context).viewInsets.bottom),
+      child: _loading
+          ? const SizedBox(
+              height: 220,
+              child: Center(child: CircularProgressIndicator(strokeWidth: 2.4)),
+            )
+          : SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      const Icon(Icons.tune, size: 18, color: HelmPalette.navySite),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Configuration du score de risque',
+                          style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: HelmPalette.navy900),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Pondérations des 3 signaux (la somme doit être 100) — '
+                    'répartition par défaut 40 / 40 / 20, comme au web.',
+                    style: TextStyle(
+                        fontSize: 10.5,
+                        color: HelmPalette.graphite500,
+                        height: 1.4),
+                  ),
+                  const SizedBox(height: 10),
+                  _NumberField(
+                    label: 'Conduite (%)',
+                    value: _valueOf('conductWeight'),
+                    onChanged: (int v) =>
+                        setState(() => _form['conductWeight'] = v),
+                  ),
+                  const SizedBox(height: 8),
+                  _NumberField(
+                    label: 'Pédagogie (%)',
+                    value: _valueOf('pedagogyWeight'),
+                    onChanged: (int v) =>
+                        setState(() => _form['pedagogyWeight'] = v),
+                  ),
+                  const SizedBox(height: 8),
+                  _NumberField(
+                    label: 'Assiduité (%)',
+                    value: _valueOf('attendanceWeight'),
+                    onChanged: (int v) =>
+                        setState(() => _form['attendanceWeight'] = v),
+                  ),
+                  const SizedBox(height: 8),
+                  Builder(builder: (BuildContext ctx) {
+                    final int total = _valueOf('conductWeight') +
+                        _valueOf('pedagogyWeight') +
+                        _valueOf('attendanceWeight');
+                    return Text(
+                      'Somme : $total ${total == 100 ? '✓' : '⚠ (doit être 100)'}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: total == 100
+                            ? const Color(0xFF0F766E)
+                            : const Color(0xFFB91C1C),
+                      ),
+                    );
+                  }),
+                  const Divider(height: 22),
+                  Text(
+                    'Seuils (score total 0-100)',
+                    style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.graphite500),
+                  ),
+                  const SizedBox(height: 8),
+                  _NumberField(
+                    label: 'Seuil Faible → Moyen',
+                    value: _valueOf('lowThreshold'),
+                    onChanged: (int v) =>
+                        setState(() => _form['lowThreshold'] = v),
+                  ),
+                  const SizedBox(height: 8),
+                  _NumberField(
+                    label: 'Seuil Moyen → Élevé',
+                    value: _valueOf('moderateThreshold'),
+                    onChanged: (int v) =>
+                        setState(() => _form['moderateThreshold'] = v),
+                  ),
+                  const SizedBox(height: 8),
+                  _NumberField(
+                    label: 'Seuil Élevé → Critique',
+                    value: _valueOf('highThreshold'),
+                    onChanged: (int v) =>
+                        setState(() => _form['highThreshold'] = v),
+                  ),
+                  const SizedBox(height: 14),
+                  GradientButton(
+                    label: _saving ? 'Enregistrement…' : 'Enregistrer',
+                    icon: Icons.save_outlined,
+                    height: 46,
+                    onPressed: (_saving ||
+                            _valueOf('conductWeight') +
+                                    _valueOf('pedagogyWeight') +
+                                    _valueOf('attendanceWeight') !=
+                                100)
+                        ? null
+                        : _save,
+                  ),
+                  const SizedBox(height: 6),
+                ],
+              ),
+            ),
+    );
+  }
+}
+
+/// Champ numérique compact du panneau de configuration (stateful : le
+/// TextEditingController est stable entre les rebuilds — pas de saut curseur).
+class _NumberField extends StatefulWidget {
+  const _NumberField({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label;
+  final int value;
+  final void Function(int) onChanged;
+
+  @override
+  State<_NumberField> createState() => _NumberFieldState();
+}
+
+class _NumberFieldState extends State<_NumberField> {
+  late final TextEditingController _ctrl =
+      TextEditingController(text: widget.value.toString());
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: <Widget>[
+        SizedBox(
+          width: 150,
+          child: Text(
+            widget.label,
+            style: const TextStyle(
+                fontSize: 11.5, color: HelmPalette.graphite700),
+          ),
+        ),
+        Expanded(
+          child: SizedBox(
+            height: 38,
+            child: TextField(
+              controller: _ctrl,
+              keyboardType: TextInputType.number,
+              textAlign: TextAlign.right,
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              decoration: const InputDecoration(
+                isDense: true,
+                border: OutlineInputBorder(),
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              ),
+              onChanged: (String s) {
+                final int? v = int.tryParse(s.trim());
+                if (v != null) widget.onChanged(v);
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }

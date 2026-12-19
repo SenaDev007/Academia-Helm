@@ -136,6 +136,14 @@ export default function CertificateScolariteContent() {
   const [search, setSearch] = useState("");
   const [editStudent, setEditStudent] = useState<StudentRow | null>(null);
   const [directorName, setDirectorName] = useState("");
+  // ⭐ FIX 2026-12-19 « faux élèves dans les classes » — l'ANCIENNE implémentation
+  //    chargeait /api/students SANS limit → l'API répondait par pages de 50 et
+  //    seuls les 50 PREMIERS élèves (tri alphabétique) étaient chargés : chaque
+  //    classe n'affichait qu'un sous-ensemble aléatoire d'élèves (souvent d'une
+  //    autre classe). Désormais : les élèves sont chargés PAR CLASSE via le
+  //    filtre classId (même source que les modules Élève / Finance / Examens qui
+  //    affichent les élèves dans leurs vraies classes), avec pagination complète.
+  const [loadingStudents, setLoadingStudents] = useState(false);
 
   // ⭐ 2026-12-14 — DEMANDES DE CERTIFICAT (parent → école) : sous-onglets
   //    « Générer un certificat » / « Demandes de certificat ». Le lien
@@ -171,25 +179,64 @@ export default function CertificateScolariteContent() {
     setMainTab("generate");
   }, []);
 
-  const loadStudents = useCallback(async () => {
-    if (!academicYear?.id) { setLoading(false); return; }
-    setLoading(true);
+  const loadStudents = useCallback(async (cls: ClassRow | null) => {
+    if (!academicYear?.id || !cls) { setStudents([]); return; }
+    setLoadingStudents(true);
     try {
-      const params = new URLSearchParams({ academicYearId: academicYear.id, status: 'ACTIVE' });
-      const res = await fetch(`/api/students?${params.toString()}`, { credentials: "include" });
-      if (!res.ok) throw new Error("Failed to load students");
-      const data = await res.json();
-      let list: StudentRow[] = Array.isArray(data) ? data : (data?.data || []);
-      list = list.map(s => {
-        const enrollment = s.studentEnrollments?.find(e => e.class?.name);
-        return {
-          ...s,
-          className: s.className || enrollment?.class?.name || s.classLevel || '',
-          enrollmentDate: s.enrollmentDate || enrollment?.enrolledAt || '',
-        };
-      });
-      setStudents(list);
-    } catch { setStudents([]); } finally { setLoading(false); }
+      // ⭐ FIX 2026-12-19 — élèves de CETTE classe (filtre classId contraint à
+      //    l'année académique côté API) + pagination complète (200/page, 5
+      //    pages max = 1000 élèves/classe, garde-fou anti-boucle).
+      const collected: StudentRow[] = [];
+      const pageSize = 200;
+      for (let page = 1; page <= 5; page++) {
+        const params = new URLSearchParams({
+          classId: cls.id,
+          academicYearId: academicYear.id,
+          status: 'ACTIVE',
+          limit: String(pageSize),
+          page: String(page),
+        });
+        const res = await fetch(`/api/students?${params.toString()}`, { credentials: "include" });
+        if (!res.ok) throw new Error("Failed to load students");
+        const data = await res.json();
+        const list: StudentRow[] = Array.isArray(data) ? data : (data?.data || []);
+        collected.push(...list);
+        const total = Number(data?.total ?? list.length);
+        if (!Array.isArray(data) && collected.length >= total) break;
+        if (list.length < pageSize) break;
+      }
+      setStudents(collected);
+    } catch { setStudents([]); } finally { setLoadingStudents(false); }
+  }, [academicYear?.id]);
+
+  /** ⭐ FIX 2026-12-19 — effectifs VRAIS par classe (total côté API, limit=1).
+   *  Les cartes « X élève(s) » de l'étape 2 ne mentent plus : chaque total
+   *  vient du compteur paginé de /api/students?classId=…&academicYearId=…. */
+  const [classCounts, setClassCounts] = useState<Record<string, number>>({});
+
+  const loadClassCounts = useCallback(async (classList: ClassRow[]) => {
+    if (!academicYear?.id || classList.length === 0) return;
+    const next: Record<string, number> = {};
+    // Par lots de 8 pour ne pas saturer le BFF (les écoles ont 10-60 classes).
+    for (let i = 0; i < classList.length; i += 8) {
+      const batch = classList.slice(i, i + 8);
+      const results = await Promise.all(batch.map(async (c) => {
+        try {
+          const params = new URLSearchParams({
+            classId: c.id, academicYearId: academicYear.id!, status: 'ACTIVE', limit: '1',
+          });
+          const res = await fetch(`/api/students?${params.toString()}`, { credentials: "include" });
+          if (!res.ok) return [c.id, null] as const;
+          const data = await res.json();
+          const total = Array.isArray(data) ? data.length : Number(data?.total ?? 0);
+          return [c.id, Number.isFinite(total) ? total : null] as const;
+        } catch { return [c.id, null] as const; }
+      }));
+      for (const [id, total] of results) {
+        if (total != null) next[id] = total;
+      }
+    }
+    setClassCounts((prev) => ({ ...prev, ...next }));
   }, [academicYear?.id]);
 
   const loadClasses = useCallback(async () => {
@@ -200,11 +247,14 @@ export default function CertificateScolariteContent() {
         const data = await res.json();
         setClasses(Array.isArray(data) ? data : []);
       }
-    } catch { /* cartes niveaux vides si échec */ }
+    } catch { /* cartes niveaux vides si échec */ } finally { setLoading(false); }
   }, [academicYear?.id]);
 
-  useEffect(() => { loadStudents(); }, [loadStudents]);
   useEffect(() => { loadClasses(); }, [loadClasses]);
+  // ⭐ FIX 2026-12-19 — effectifs par classe dès que les classes sont connues.
+  useEffect(() => { if (classes.length > 0) loadClassCounts(classes); }, [classes, loadClassCounts]);
+  // ⭐ FIX 2026-12-19 — élèves de la classe sélectionnée (filtre classId).
+  useEffect(() => { loadStudents(selectedClass); }, [selectedClass?.id, loadStudents]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     (async () => {
@@ -230,15 +280,9 @@ export default function CertificateScolariteContent() {
     return [...(lv?.classes ?? [])].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fr'));
   }, [levelsSummary, selectedLevel]);
 
-  // Élèves de la classe sélectionnée (résolus via studentEnrollments)
-  const studentsOfClass = useMemo(() => {
-    if (!selectedClass) return [];
-    const clsName = selectedClass.name;
-    const byEnrollment = students.filter(s =>
-      s.studentEnrollments?.some(e => e.class?.name === clsName));
-    return byEnrollment.length > 0 ? byEnrollment
-      : students.filter(s => s.className === clsName);
-  }, [students, selectedClass]);
+  // Élèves de la classe sélectionnée — chargés PAR CLASSE via classId
+  // (⭐ FIX 2026-12-19 : plus de sous-ensemble global tronqué à 50 élèves).
+  const studentsOfClass = useMemo(() => students, [students]);
 
   const searchedStudents = useMemo(() => {
     if (!search.trim()) return studentsOfClass;
@@ -269,12 +313,12 @@ export default function CertificateScolariteContent() {
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <input type="text" placeholder="Rechercher un élève…" value={search} onChange={e => setSearch(e.target.value)} className="w-56 pl-10 pr-4 py-2 border border-slate-200 rounded-lg text-sm" />
             </div>
-            <button onClick={loadStudents} className="p-2 border border-slate-200 rounded-lg text-slate-500 hover:bg-slate-100" title="Rafraîchir"><RefreshCw className="h-4 w-4" /></button>
+            <button onClick={() => loadStudents(selectedClass)} className="p-2 border border-slate-200 rounded-lg text-slate-500 hover:bg-slate-100" title="Rafraîchir"><RefreshCw className="h-4 w-4" /></button>
           </div>
         </div>
 
-        {loading ? (
-          <div className="flex items-center justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-blue-600" /><span className="ml-2 text-sm text-slate-500">Chargement…</span></div>
+        {loadingStudents ? (
+          <div className="flex items-center justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-blue-600" /><span className="ml-2 text-sm text-slate-500">Chargement des élèves…</span></div>
         ) : searchedStudents.length === 0 ? (
           <div className="bg-white rounded-xl border border-slate-200 p-8 text-center"><AlertCircle className="h-12 w-12 text-slate-300 mx-auto mb-3" /><p className="font-medium text-slate-600">Aucun élève dans cette classe</p></div>
         ) : (
@@ -340,9 +384,9 @@ export default function CertificateScolariteContent() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
             {classesOfLevel.map(c => {
-              const count = students.filter(s =>
-                s.studentEnrollments?.some(e => e.class?.name === c.name) ||
-                s.className === c.name).length;
+              // ⭐ FIX 2026-12-19 — VRAI total d'élèves de la classe (compteur
+              //    API paginé via classId), plus un sous-ensemble tronqué.
+              const count = classCounts[c.id];
               return (
                 <button
                   key={c.id}
@@ -356,7 +400,7 @@ export default function CertificateScolariteContent() {
                     <div className="min-w-0">
                       <h3 className="text-base font-bold text-slate-900 truncate">{c.name}</h3>
                       <p className="text-xs text-slate-500 flex items-center gap-1">
-                        <Users className="w-3 h-3" /> {count} élève(s)
+                        <Users className="w-3 h-3" /> {count ?? '…'} élève(s)
                       </p>
                     </div>
                     <ChevronRight className="h-4 w-4 text-blue-500 ml-auto" />
@@ -397,7 +441,7 @@ export default function CertificateScolariteContent() {
               <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-[10px] font-extrabold text-slate-900">{pendingCount}</span>
             )}
           </button>
-          <button onClick={() => { loadClasses(); loadStudents(); }} className="p-2 border border-slate-200 rounded-lg text-slate-500 hover:bg-slate-100" title="Rafraîchir"><RefreshCw className="h-4 w-4" /></button>
+          <button onClick={() => { loadClasses(); if (classes.length > 0) loadClassCounts(classes); }} className="p-2 border border-slate-200 rounded-lg text-slate-500 hover:bg-slate-100" title="Rafraîchir"><RefreshCw className="h-4 w-4" /></button>
         </div>
       </div>
 

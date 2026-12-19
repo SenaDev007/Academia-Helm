@@ -22,7 +22,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { SignatureCanvas } from '@/components/ui/SignatureCanvas';
 import {
-  Loader2, PenTool, CheckCircle2, Trash2, Info, Save, ShieldCheck,
+  Loader2, PenTool, CheckCircle2, Trash2, Info, Save, ShieldCheck, AlertCircle,
 } from 'lucide-react';
 
 /** Niveau dirigé (code + libellé) renvoyé par /hr/director-signature. */
@@ -32,14 +32,26 @@ export default function DirectorSignatureCard() {
   const [savedSignature, setSavedSignature] = useState<string | null>(null);
   const [drawing, setDrawing] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  // ⭐ FIX 2026-12-19 (retour promoteur — « la section de signature du
+  //    promoteur-directeur est introuvable ») : l'ANCIENNE carte se rendait
+  //    `return null` tant que hasDirectorProfile était false — y compris quand
+  //    la requête échouait (réseau/500) OU quand le poste de direction n'était
+  //    pas résolu → section INVISIBLE sans aucune explication. Désormais :
+  //    · état de chargement (squelette) ;
+  //    · état ERREUR avec bouton Réessayer ;
+  //    · état « aucun niveau dirigé résolu » avec diagnostic et consigne ;
+  //    · l'éditeur de signature dès que des niveaux dirigés existent.
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [hasDirectorProfile, setHasDirectorProfile] = useState(false);
+  const [isPromoter, setIsPromoter] = useState(false);
   const [scopeSource, setScopeSource] = useState<string | null>(null);
   const [targetLevels, setTargetLevels] = useState<DirectorLevel[]>([]);
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const loadSignature = useCallback(async () => {
     setLoading(true);
+    setLoadFailed(false);
     try {
       // ⭐ UNIFICATION 2026-12-09 (gap G1) : la carte Identité consomme le
       // MÊME résolveur que l'onglet directeur (/app/director/settings) et le
@@ -51,11 +63,20 @@ export default function DirectorSignatureCard() {
         cache: 'no-store',
       });
       const data = await res.json().catch(() => null);
+      if (!res.ok || !data || typeof data !== 'object') {
+        // Réponse API absente/invalide → état ERREUR (plus de carte invisible).
+        setLoadFailed(true);
+        setSavedSignature(null);
+        setHasDirectorProfile(false);
+        setTargetLevels([]);
+        return;
+      }
       const levels: any[] = Array.isArray(data?.levels) ? data.levels : [];
       const sig: string | null = data?.signatureDataUrl ?? null;
       // Visibilité : au moins un niveau dirigé (affectation RH → Administration
       // ou fiche directeur) ou une signature déjà enregistrée.
       setHasDirectorProfile(levels.length > 0 || data?.hasFiches === true || !!sig);
+      setIsPromoter(data?.isPromoter === true);
       setScopeSource(typeof data?.scopeSource === 'string' ? data.scopeSource : null);
       setTargetLevels(
         levels.map((l: any) =>
@@ -66,6 +87,7 @@ export default function DirectorSignatureCard() {
       );
       setSavedSignature(sig);
     } catch {
+      setLoadFailed(true);
       setSavedSignature(null);
       setHasDirectorProfile(false);
       setTargetLevels([]);
@@ -132,10 +154,9 @@ export default function DirectorSignatureCard() {
     }
   };
 
-  // ⭐ Masquage STRICT : tant que l'API n'a pas confirmé des niveaux dirigés
-  // (affectation de directeur dans RH → Administration), la carte n'est pas
-  // rendue du tout — y compris pendant le chargement (aucun flash).
-  if (loading || !hasDirectorProfile) return null;
+  // ⭐ FIX 2026-12-19 — la carte n'est JAMAIS masquée silencieusement :
+  //    chargement → squelette ; échec API → état erreur + Réessayer ;
+  //    aucun niveau dirigé → diagnostic explicite (fin du « return null »).
 
   const levelsLabel = targetLevels.length
     ? targetLevels.map((l) => l.name || l.code).filter(Boolean).join(' et ')
@@ -186,11 +207,44 @@ export default function DirectorSignatureCard() {
         </p>
       </div>
 
-      {loading ? null : !hasDirectorProfile ? (
+      {loading ? null : loadFailed ? (
+        <div className="flex items-start gap-3 p-3 rounded-lg border border-amber-200 bg-amber-50">
+          <AlertCircle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
+          <div className="flex-1">
+            <p className="text-xs font-semibold text-amber-800">
+              Périmètre de signature indisponible (réseau)
+            </p>
+            <p className="text-[11px] text-amber-700 mt-0.5">
+              La résolution de votre poste de direction n&apos;a pas abouti. Réessayez — la zone
+              de signature apparaît dès que la connexion est rétablie.
+            </p>
+            <button
+              onClick={loadSignature}
+              className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold rounded-lg border border-amber-300 text-amber-800 hover:bg-amber-100 transition"
+            >
+              <Loader2 className="w-3 h-3" /> Réessayer
+            </button>
+          </div>
+        </div>
+      ) : !hasDirectorProfile ? (
         <div className="py-6 text-center text-sm text-slate-500">
-          Aucun poste de direction n&apos;est détecté pour ce compte — la signature de direction
-          apparaît dès qu&apos;un poste de directeur a été affecté dans le module RH →
-          onglet Administration.
+          {isPromoter ? (
+            <>
+              <p className="font-semibold text-slate-700">Aucun niveau dirigé résolu pour votre compte promoteur.</p>
+              <p className="text-xs mt-1">
+                Vérifiez l&apos;affectation du poste de directeur dans le module RH → onglet
+                Administration (ou Paramètres → Directeurs) — la zone de signature apparaît dès
+                qu&apos;un niveau vous est désigné et n&apos;écrase jamais la signature d&apos;un autre
+                directeur déjà en place.
+              </p>
+            </>
+          ) : (
+            <>
+              Aucun poste de direction n&apos;est détecté pour ce compte — la signature de direction
+              apparaît dès qu&apos;un poste de directeur a été affecté dans le module RH →
+              onglet Administration.
+            </>
+          )}
         </div>
       ) : (
         <>

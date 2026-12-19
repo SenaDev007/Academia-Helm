@@ -36,21 +36,32 @@ function stripSuffix(role: string): string {
 
 /**
  * ⭐ Périmètre niveau FAIL-CLOSED :
- *   - scope absent → [] (aucun niveau visible) ;
+ *   - scope absent → null (pas de filtre) : l'Espace Directeur est d'abord
+ *     gardé par assertDirectionAccess (promoteur / direction uniquement) —
+ *     un scope non résolu (erreur ponctuelle de résolution) ne doit JAMAIS
+ *     vider tout le module ni faire planter les requêtes SQL ;
  *   - transverse/promoteur (allLevels) → null (pas de filtre — tous niveaux),
  *     Y COMPRIS le scope rétro-compat « open » (resolved:false + allLevels:true
  *     — compte direction sans profil staff : AccessScopeService le rend
  *     volontairement ouvert ; le risk-score doit suivre la même règle) ;
- *   - scope non résolu sans allLevels → [] (aucun niveau visible) ;
+ *   - scope résolu sans niveau ([] ou levelIds vide) → [] (rien — fail-closed,
+ *     un compte scopé sans niveau ne voit RIEN) ;
  *   - sinon → levelIds du scope (tableau non vide garanti).
  */
 export function scopeLevelIds(scope: any): string[] | null {
-  if (!scope) return [];
+  if (!scope) return null;
   if (scope.allLevels === true) return null;
-  if (scope.resolved === false) return [];
+  if (scope.resolved === false) return null;
   const ids: any = scope?.levelIds;
   if (Array.isArray(ids) && ids.length > 0) return ids.map(String);
   return [];
+}
+
+/** ⭐ Garde SQL : un tableau VIDE ne doit JAMAIS être bindé dans ANY($n::text[])
+ *  (Prisma $queryRawUnsafe ne sait pas typer un array vide → erreur → HTTP 500
+ *  sur tout l'Espace Directeur). `null` = pas de filtre ; `[]` = fail-closed. */
+export function hasLevelFilter(levelIds: string[] | null): boolean {
+  return !!levelIds && levelIds.length > 0;
 }
 
 /**
@@ -74,7 +85,7 @@ export async function computeEffectiveLevelIds(
   requestedSchoolLevelId?: string | null,
 ): Promise<string[] | null> {
   const scopeIds = scopeLevelIds(scope);
-  if (scopeIds && scopeIds.length === 0) return []; // périmètre vide → rien
+  if (scopeIds && scopeIds.length === 0) return []; // périmètre vide → rien (fail-closed, sans bind SQL)
 
   let requestedIds: string[] | null = null;
   if (requestedSchoolLevelId && String(requestedSchoolLevelId).trim()) {

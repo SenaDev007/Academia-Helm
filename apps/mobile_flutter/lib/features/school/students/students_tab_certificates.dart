@@ -42,8 +42,18 @@ class _StudentsCertificatesTabState
 
   bool _loading = true;
   String? _error;
-  List<_CertStudent> _students = const <_CertStudent>[];
+  // ⭐ FIX 2026-12-19 « 0 classe partout » — l'ANCIENNE implémentation appelait
+  //    /all-classes (route BFF WEB Next.js — inexistante sur l'API NestJS)
+  //    → réponse null → _allClasses vide → « 0 classe » à tous les niveaux.
+  //    Désormais : /classes paginée (endpoint réel de l'API, même source que
+  //    Finance/Discipline mobile), avec schoolLevel inclus pour la hiérarchie.
+  //    Les élèves sont chargés PAR CLASSE via le filtre classId (comme le web)
+  //    + effectifs VRAIS par classe (compteur API limit=1) — fini les élèves
+  //    d'une autre classe ou le sous-ensemble tronqué aux 50 premiers.
   List<_AllClass> _allClasses = const <_AllClass>[];
+  Map<String, int> _classCounts = const <String, int>{};
+  List<_CertStudent> _classStudents = const <_CertStudent>[];
+  bool _loadingStudents = false;
   _SchoolIdentity? _identity;
 
   // ── Navigation par étapes (niveau → classe → élèves) ──
@@ -84,17 +94,16 @@ class _StudentsCertificatesTabState
         return;
       }
       final List<dynamic> res = await Future.wait(<Future<dynamic>>[
-        _repo.activeStudents(year),
         _repo.allClasses(year),
         _repo.identity(),
       ]);
       if (!mounted) return;
       setState(() {
-        _students = res[0] as List<_CertStudent>;
-        _allClasses = res[1] as List<_AllClass>;
-        _identity = res[2] as _SchoolIdentity?;
+        _allClasses = res[0] as List<_AllClass>;
+        _identity = res[1] as _SchoolIdentity?;
         _loading = false;
       });
+      _loadClassCounts(year);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -104,22 +113,63 @@ class _StudentsCertificatesTabState
     }
   }
 
+  /// ⭐ FIX 2026-12-19 — effectifs VRAIS par classe (compteur API via classId
+  ///    + limit=1 → champ `total` de la réponse paginée). Par lots de 6.
+  Future<void> _loadClassCounts(String year) async {
+    if (year.isEmpty || _allClasses.isEmpty) return;
+    final Map<String, int> counts = <String, int>{};
+    for (int i = 0; i < _allClasses.length; i += 6) {
+      final int end = (i + 6 < _allClasses.length) ? i + 6 : _allClasses.length;
+      final List<_AllClass> batch = _allClasses.sublist(i, end);
+      final List<dynamic> results = await Future.wait(<Future<dynamic>>[
+        for (final _AllClass c in batch)
+          _repo.classStudentCount(year, c.id).then((int? n) => <String, int?>{c.id: n}),
+      ]);
+      for (final dynamic r in results) {
+        final Map<String, int?> m = r as Map<String, int?>;
+        m.forEach((String id, int? n) {
+          if (n != null) counts[id] = n;
+        });
+      }
+      if (!mounted) return;
+      setState(() => _classCounts = Map<String, int>.from(counts));
+    }
+    if (!mounted) return;
+    setState(() => _classCounts = Map<String, int>.from(counts));
+  }
+
+  /// ⭐ FIX 2026-12-19 — élèves de la classe sélectionnée (filtre classId,
+  ///    pagination complète 200/page — mêmes vraies classes que le web).
+  Future<void> _loadClassStudents(String year, _AllClass cl) async {
+    setState(() => _loadingStudents = true);
+    try {
+      final List<_CertStudent> list = await _repo.classStudents(year, cl.id);
+      if (!mounted) return;
+      setState(() {
+        _classStudents = list;
+        _loadingStudents = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _classStudents = const <_CertStudent>[];
+        _loadingStudents = false;
+      });
+    }
+  }
+
   // ── Étape 1 : cartes NIVEAUX (groupées depuis /all-classes) ──
   List<_AllClass> get _classesOfLevel => _allClasses
       .where((_AllClass c) => _selectedLevel != null && c.levelCode == _selectedLevel)
       .toList();
 
-  // ── Étape 3 : élèves de la classe sélectionnée ──
+  // ── Étape 3 : élèves de la classe sélectionnée (chargés via classId) ──
   List<_CertStudent> get _studentsOfClass {
     if (_selectedClass == null) return const <_CertStudent>[];
-    final String name = _selectedClass!.name;
-    final List<_CertStudent> byEnrollment = _students
-        .where((_CertStudent s) =>
-            s.className == name)
-        .toList();
+    final List<_CertStudent> byClass = _classStudents;
     final String q = _searchCtrl.text.trim().toLowerCase();
-    if (q.isEmpty) return byEnrollment;
-    return byEnrollment
+    if (q.isEmpty) return byClass;
+    return byClass
         .where((_CertStudent s) =>
             '${s.lastName} ${s.firstName}'.toLowerCase().contains(q) ||
             s.matricule.toLowerCase().contains(q))
@@ -169,6 +219,25 @@ class _StudentsCertificatesTabState
     // ── ÉTAPE 3 : élèves de la classe ──
     if (_selectedClass != null) {
       final List<_CertStudent> filtered = _studentsOfClass;
+      if (_loadingStudents) {
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+          children: <Widget>[
+            _StepHeader(
+              title: _selectedClass!.name,
+              subtitle:
+                  '${_levelLabel(_selectedLevel)} · chargement des élèves…',
+              onBack: () => setState(() => _selectedClass = null),
+            ),
+            const SizedBox(height: 12),
+            for (int i = 0; i < 4; i++)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: ShimmerBox(width: double.infinity, height: 64, radius: 12),
+              ),
+          ],
+        );
+      }
       return RefreshIndicator(
         color: HelmPalette.navySite,
         onRefresh: _load,
@@ -340,15 +409,19 @@ class _StudentsCertificatesTabState
                     itemCount: classes.length,
                     itemBuilder: (BuildContext ctx, int i) {
                       final _AllClass cl = classes[i];
-                      final int count = _students
-                          .where((_CertStudent s) => s.className == cl.name)
-                          .length;
+                      // ⭐ FIX 2026-12-19 — VRAI total d'élèves (compteur API
+                      //    via classId), plus un sous-ensemble tronqué.
+                      final int? count = _classCounts[cl.id];
                       return InkWell(
                         onTap: () {
                           setState(() {
                             _selectedClass = cl;
                             _searchCtrl.clear();
                           });
+                          _loadClassStudents(
+                            ref.read(authControllerProvider).tenant?.academicYearId ?? '',
+                            cl,
+                          );
                         },
                         borderRadius: BorderRadius.circular(14),
                         child: Container(
@@ -407,7 +480,7 @@ class _StudentsCertificatesTabState
                                       size: 13, color: HelmPalette.graphite500),
                                   const SizedBox(width: 4),
                                   Text(
-                                    '$count élève(s)',
+                                    '${count ?? '…'} élève(s)',
                                     style: const TextStyle(
                                         fontSize: 10, color: HelmPalette.graphite500),
                                   ),
@@ -1401,39 +1474,86 @@ class _CertificatesRepository {
     return d;
   }
 
-  // GET /students?academicYearId=&status=ACTIVE (réponse paginée {data,...})
-  Future<List<_CertStudent>> activeStudents(String yearId) async {
+  // ⭐ FIX 2026-12-19 — élèves de CETTE classe via le filtre classId
+  //    (contraint à l'année académique côté API) + pagination complète
+  //    (200/page, 5 pages max = 1000 élèves/classe — garde-fou anti-boucle).
+  //    Réponse paginée {data, total, page, limit, totalPages}.
+  Future<List<_CertStudent>> classStudents(String yearId, String classId) async {
+    final List<_CertStudent> collected = <_CertStudent>[];
+    const int pageSize = 200;
+    for (int page = 1; page <= 5; page++) {
+      final Map<String, dynamic>? data = await _get(
+        '/students',
+        query: <String, dynamic>{
+          'classId': classId,
+          'academicYearId': yearId,
+          'status': 'ACTIVE',
+          'limit': pageSize,
+          'page': page,
+        },
+      );
+      if (data == null) break;
+      final List<dynamic> list =
+          data['data'] is List ? data['data'] as List<dynamic> : const <dynamic>[];
+      collected.addAll(list
+          .whereType<Map<String, dynamic>>()
+          .map(_CertStudent.fromJson));
+      final int total = (data['total'] is num) ? (data['total'] as num).toInt() : collected.length;
+      if (collected.length >= total || list.length < pageSize) break;
+    }
+    return collected;
+  }
+
+  /// Effectif d'UNE classe — compteur paginé de /students (classId + limit=1).
+  Future<int?> classStudentCount(String yearId, String classId) async {
     final Map<String, dynamic>? data = await _get(
       '/students',
       query: <String, dynamic>{
+        'classId': classId,
         'academicYearId': yearId,
         'status': 'ACTIVE',
+        'limit': 1,
       },
     );
-    if (data == null) return const <_CertStudent>[];
+    if (data == null) return null;
+    final dynamic total = data['total'];
+    if (total is num) return total.toInt();
     final List<dynamic> list =
         data['data'] is List ? data['data'] as List<dynamic> : const <dynamic>[];
-    return list
-        .whereType<Map<String, dynamic>>()
-        .map(_CertStudent.fromJson)
-        .toList();
+    return list.length;
   }
 
-  // ⭐ GET /all-classes — classes AVEC niveau (schoolLevel) pour la hiérarchie
-  //    niveaux → classes (miroir web /api/all-classes).
+  // ⭐ FIX 2026-12-19 « 0 classe partout » — GET /classes PAGINÉE (endpoint
+  //    réel de l'API NestJS, inclut schoolLevel) — l'ANCIEN appel visait
+  //    /all-classes, une route BFF WEB (Next.js) inexistante sur l'API
+  //    mobile → null → aucune classe à tous les niveaux.
+  //    Pagination complète (100/page, 20 pages max = 2000 classes, comme le
+  //    web et finance_tab_accounts.dart).
   Future<List<_AllClass>> allClasses(String yearId) async {
-    final dynamic data = await _getRaw(
-      '/all-classes',
-      query: <String, dynamic>{'academicYearId': yearId},
-    );
-    final List<dynamic> list = data is List
-        ? data
-        : (data is Map ? (data['data'] as List<dynamic>? ?? const <dynamic>[]) : const <dynamic>[]);
-    return list
-        .whereType<Map<String, dynamic>>()
-        .map(_AllClass.fromJson)
-        .where((_AllClass c) => c.name.isNotEmpty)
-        .toList();
+    final List<_AllClass> collected = <_AllClass>[];
+    const int pageSize = 100;
+    for (int page = 1; page <= 20; page++) {
+      final dynamic data = await _getRaw(
+        '/classes',
+        query: <String, dynamic>{
+          'academicYearId': yearId,
+          'limit': pageSize,
+          'page': page,
+        },
+      );
+      final List<dynamic> list = data is List
+          ? data
+          : (data is Map ? (data['data'] as List<dynamic>? ?? const <dynamic>[]) : const <dynamic>[]);
+      collected.addAll(list
+          .whereType<Map<String, dynamic>>()
+          .map(_AllClass.fromJson)
+          .where((_AllClass c) => c.name.isNotEmpty));
+      final int total = (data is Map && data['total'] is num)
+          ? (data['total'] as num).toInt()
+          : collected.length;
+      if (list.length < pageSize || collected.length >= total) break;
+    }
+    return collected;
   }
 
   // GET /settings/identity

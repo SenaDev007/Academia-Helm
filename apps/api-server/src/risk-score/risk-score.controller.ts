@@ -22,7 +22,7 @@ import { PrismaService } from '../database/prisma.service';
 import { RiskScoreCalculatorService } from './risk-score-calculator.service';
 import {
   scopeLevelIds, isDirectionAccess, recalculationLevelIds,
-  computeEffectiveLevelIds, enrollmentLevelExistsSql,
+  computeEffectiveLevelIds, enrollmentLevelExistsSql, hasLevelFilter,
 } from './risk-score-access.util';
 
 
@@ -84,12 +84,17 @@ export class RiskScoreController {
     // ⭐ 2026-12-18 (I1) — périmètre EFFECTIF = scope du compte ∩ filtre niveau
     //    demandé (sélecteur Maternelle/Primaire/Secondaire) ; filtre aligné sur
     //    le NIVEAU D'INSCRIPTION (même colonne que le recalcul).
+    //    ⭐ FIX 2026-12-19 : hasLevelFilter — un tableau VIDE n'est JAMAIS bindé
+    //    dans ANY($n::text[]) (Prisma ne sait pas typer un array vide → HTTP 500
+    //    sur tout l'Espace Directeur) ; [] (compte scopé sans niveau) = résultat
+    //    vide immédiat, fail-closed sans requête SQL.
     const levelIds = await computeEffectiveLevelIds(this.prisma, tenantId, user?.scope, schoolLevelId);
-    if (levelIds) {
+    if (hasLevelFilter(levelIds)) {
       params.push(levelIds);
       extraWhere += enrollmentLevelExistsSql('se2', 'srs', params.length);
+    } else if (Array.isArray(levelIds)) {
+      return []; // périmètre résolu vide → aucune ligne (fail-closed)
     }
-
     if (riskLevel) {
       params.push(riskLevel);
       extraWhere += ` AND srs."riskLevel" = $${params.length}`;
@@ -166,7 +171,7 @@ export class RiskScoreController {
     const levelIds = scopeLevelIdsOf(user?.scope);
     const params: any[] = [tenantId, studentId, academicYearId, quarterId];
     let scopeFilter = '';
-    if (levelIds) {
+    if (hasLevelFilter(levelIds)) {
       params.push(levelIds);
       scopeFilter = enrollmentLevelExistsSql('se3', 'srs', params.length);
     }
@@ -246,9 +251,20 @@ export class RiskScoreController {
     const levelIds = await computeEffectiveLevelIds(this.prisma, tenantId, user?.scope, schoolLevelId);
     const params: any[] = [tenantId, academicYearId, quarterId];
     let levelFilter = '';
-    if (levelIds) {
+    if (hasLevelFilter(levelIds)) {
       params.push(levelIds);
       levelFilter = enrollmentLevelExistsSql('se2', 'student_risk_scores', params.length);
+    } else if (Array.isArray(levelIds)) {
+      // Périmètre résolu vide → tableau de bord vide (fail-closed, sans SQL).
+      return {
+        total: 0,
+        byLevel: { LOW: 0, MODERATE: 0, HIGH: 0, CRITICAL: 0 },
+        bySchoolLevel: [],
+        dropoutCount: 0,
+        averages: { total: 0, conduct: 0, pedagogy: 0, attendance: 0 },
+        calculatedAt: new Date().toISOString(),
+        resolvedQuarterId: quarterId,
+      };
     }
 
     const rows = await this.prisma.$queryRawUnsafe<any[]>(
@@ -271,10 +287,11 @@ export class RiskScoreController {
     // ⭐ bySchoolLevel — périmètre du compte SEULEMENT (indépendant du filtre
     //    client) : les cartes par niveau restent visibles même quand un seul
     //    niveau est sélectionné (navigation directe entre niveaux).
+    //    ⭐ FIX 2026-12-19 : garde anti-tableau-vide (HTTP 500 Prisma).
     const scopeIds = scopeLevelIdsOf(user?.scope);
     const byLevelParams: any[] = [tenantId, academicYearId, quarterId];
     let scopeLevelFilter = '';
-    if (scopeIds) {
+    if (hasLevelFilter(scopeIds)) {
       byLevelParams.push(scopeIds);
       scopeLevelFilter = enrollmentLevelExistsSql('seb', 'srs', byLevelParams.length);
     }

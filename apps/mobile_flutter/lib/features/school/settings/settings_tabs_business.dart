@@ -400,6 +400,10 @@ class _DirectorSignatureSectionState
   SettingsRepository? _repo;
   bool _loading = true;
   bool _saving = false;
+  // ⭐ FIX 2026-12-19 — true quand les 2 tentatives réseau ont échoué :
+  //    le bandeau affiche alors « réseau + Réessayer », pas la consigne
+  //    d'affectation RH (qui est réservée à une réponse SANS poste).
+  bool _loadFailed = false;
   Map<String, dynamic>? _scope;
 
   final GlobalKey<SignaturePadState> _padKey =
@@ -412,19 +416,37 @@ class _DirectorSignatureSectionState
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _loadFailed = false;
+    });
     _repo ??= SettingsRepository(ref.read(apiClientProvider).dio);
-    Map<String, dynamic>? scope = await _repo!.directorSignature();
+    Map<String, dynamic>? scope;
+    try {
+      scope = await _repo!.directorSignature();
+    } catch (_) {
+      // ⭐ FIX 2026-12-19 — l'ANCIEN code laissait la DioException repartir
+      //    hors de _load → écran bloqué en shimmer pour toujours (aucun
+      //    setState après l'erreur). L'erreur est désormais capturée.
+      scope = null;
+    }
     // ⭐ 2026-12-09 — retry réseau : un échec ponctuel (timeout, bascule
     //    offline→online) ne doit PAS masquer la zone de signature. Un 2e
     //    essai unique est tenté avant d'afficher le bandeau d'absence de poste.
     if (scope == null) {
       await Future<void>.delayed(const Duration(milliseconds: 600));
-      if (mounted) scope = await _repo!.directorSignature();
+      try {
+        if (mounted) scope = await _repo!.directorSignature();
+      } catch (_) {
+        scope = null;
+      }
     }
     if (!mounted) return;
     setState(() {
+      // scope null + deux échecs → état ERREUR (réseau) au lieu du message
+      // trompeur « aucun poste de direction ».
       _scope = scope;
+      _loadFailed = scope == null;
       _loading = false;
     });
   }
@@ -504,13 +526,36 @@ class _DirectorSignatureSectionState
     // nul) : une erreur réseau reste un bandeau neutre (pas une erreur rouge).
     if (!_allowed) {
       if (widget.hideWhenNotAllowed) return const SizedBox.shrink();
+      // ⭐ FIX 2026-12-19 — échec réseau (2 tentatives) → bandeau + bouton
+      //    RÉESSAYER intégré (fin du « revenez dans cet onglet pour
+      //    réessayer » sans aucun bouton) ; sinon consigne d'affectation RH.
+      if (_loadFailed) {
+        return Column(
+          children: <Widget>[
+            const SettingsNotice(
+              error: true,
+              text: 'Périmètre de signature indisponible (réseau) — le serveur '
+                  'n\'a pas répondu. Réessayez ci-dessous.',
+            ),
+            const SizedBox(height: 10),
+            GradientButton(
+              label: 'Réessayer',
+              icon: Icons.refresh,
+              height: 44,
+              onPressed: _load,
+            ),
+          ],
+        );
+      }
       return SettingsNotice(
-        error: _scope != null,
+        error: true,
         text: _scope != null
             ? 'Aucun poste de direction n\u2019est affecté à votre compte dans le '
                 'module RH → onglet Administration — la signature de direction '
                 'apparaît dès qu\u2019un poste de directeur (maternelle, primaire ou '
-                'secondaire) vous est assigné.'
+                'secondaire) vous est assigné. Les promoteurs peuvent aussi '
+                'signer via Paramètres → Directeurs (fiches) si aucun niveau '
+                'n\'est encore désigné.'
             : 'Périmètre de signature indisponible (réseau) — revenez dans cet '
                 'onglet pour réessayer.',
       );

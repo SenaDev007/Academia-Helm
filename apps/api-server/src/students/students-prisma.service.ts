@@ -258,6 +258,17 @@ export class StudentsPrismaService {
         : { status: { in: enrollmentStatusIn } };
       if (filters?.classId) {
         enrollmentWhere.classId = filters.classId;
+        // ⭐ FIX 2026-12-19 « faux élèves dans les classes » (onglet Certificat
+        //    de scolarité — retour promoteur) : le filtre classId matchait les
+        //    inscriptions de TOUTES les années — un élève promu (CP1 2024-25 →
+        //    CE1 2025-26) ressortait donc AUSSI dans son ancienne classe. La
+        //    classe « vraie » d'un élève = son inscription de L'ANNÉE DEMANDÉE
+        //    (inscriptions + répartition des classes) — comme dans les modules
+        //    Élève / Finance / Examens qui affichent tous les élèves dans leurs
+        //    vraies classes. On contraint donc l'inscription à academicYearId.
+        if (filters?.academicYearId) {
+          enrollmentWhere.academicYearId = filters.academicYearId;
+        }
       }
       if (filters?.hasArrears === true) {
         enrollmentWhere.previousArrears = { gt: 0 };

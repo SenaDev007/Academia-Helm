@@ -26,7 +26,7 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RiskScoreCalculatorService } from './risk-score-calculator.service';
 import {
   scopeLevelIds, isDirectionAccess,
-  computeEffectiveLevelIds, enrollmentLevelExistsSql,
+  computeEffectiveLevelIds, enrollmentLevelExistsSql, hasLevelFilter,
 } from './risk-score-access.util';
 
 
@@ -81,10 +81,14 @@ export class DropoutIndicatorController {
 
     // ⭐ 2026-12-18 (I1) — périmètre EFFECTIF = scope du compte ∩ filtre niveau
     //    demandé (sélecteur Maternelle/Primaire/Secondaire).
+    //    ⭐ FIX 2026-12-19 : hasLevelFilter — jamais de tableau vide dans
+    //    ANY($n::text[]) (HTTP 500 Prisma) ; [] → résultat vide immédiat.
     const levelIds = await computeEffectiveLevelIds(this.prisma, tenantId, user?.scope, schoolLevelId);
-    if (levelIds) {
+    if (hasLevelFilter(levelIds)) {
       params.push(levelIds);
       extraWhere += enrollmentLevelExistsSql('se2', 'srs', params.length);
+    } else if (Array.isArray(levelIds)) {
+      return []; // périmètre résolu vide → aucune ligne (fail-closed)
     }
 
     if (classId) {
@@ -159,10 +163,11 @@ export class DropoutIndicatorController {
     }
 
     // ⭐ 2026-12-18 (I1) — périmètre EFFECTIF = scope ∩ filtre niveau demandé.
+    //    ⭐ FIX 2026-12-19 : garde anti-tableau-vide (HTTP 500 Prisma).
     const levelIds = await computeEffectiveLevelIds(this.prisma, tenantId, user?.scope, schoolLevelId);
     const params: any[] = [tenantId, academicYearId, quarterId];
     let levelFilter = '';
-    if (levelIds) {
+    if (hasLevelFilter(levelIds)) {
       params.push(levelIds);
       levelFilter = enrollmentLevelExistsSql('se2', 'student_risk_scores', params.length);
     }
@@ -182,10 +187,11 @@ export class DropoutIndicatorController {
 
     // ⭐ bySchoolLevel — décrochage par niveau du périmètre (indépendant du
     //    filtre client) : cartes par niveau de l'onglet Décrochage.
+    //    ⭐ FIX 2026-12-19 : garde anti-tableau-vide (HTTP 500 Prisma).
     const scopeIds = scopeLevelIdsOf(user?.scope);
     const byLevelParams: any[] = [tenantId, academicYearId, quarterId];
     let scopeLevelFilter = '';
-    if (scopeIds) {
+    if (hasLevelFilter(scopeIds)) {
       byLevelParams.push(scopeIds);
       scopeLevelFilter = enrollmentLevelExistsSql('seb', 'srs', byLevelParams.length);
     }
@@ -247,10 +253,11 @@ export class DropoutIndicatorController {
     }
 
     // ⭐ 2026-12-18 (I1) — périmètre EFFECTIF = scope ∩ filtre niveau demandé.
+    //    ⭐ FIX 2026-12-19 : garde anti-tableau-vide (HTTP 500 Prisma).
     const levelIds = await computeEffectiveLevelIds(this.prisma, tenantId, user?.scope, schoolLevelId);
     const trendParams: any[] = [tenantId, academicYearId];
     let levelFilter = '';
-    if (levelIds) {
+    if (hasLevelFilter(levelIds)) {
       trendParams.push(levelIds);
       levelFilter = enrollmentLevelExistsSql('se2', 'srs', trendParams.length);
     }

@@ -329,6 +329,29 @@ class OversightRepository {
         data: <String, dynamic>{'academicYearId': academicYearId});
   }
 
+  /// ⭐ FIX 2026-12-19 (retour promoteur — « les boutons configurer,
+  ///    recalculer n'existent pas côté mobile ») : configuration du score de
+  ///    risque — GET /risk-score/settings (miroir SettingsPanel web).
+  Future<Map<String, dynamic>?> settings() async {
+    try {
+      final Response<dynamic> res = await _dio.get<dynamic>('/risk-score/settings');
+      final dynamic data = res.data;
+      return data is Map<String, dynamic> ? data : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// PUT /risk-score/settings — pondérations (somme = 100) + seuils.
+  Future<bool> saveSettings(Map<String, dynamic> body) async {
+    try {
+      await _dio.put<dynamic>('/risk-score/settings', data: body);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// GET — en cas d'erreur, renvoie {'__error__': {'message': ...}} au lieu
   /// d'avaler silencieusement (l'écran peut afficher la cause réelle).
   Future<dynamic> _get(String path, Map<String, dynamic> query) async {

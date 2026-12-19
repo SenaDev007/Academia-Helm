@@ -2089,10 +2089,8 @@ function BulletinsContent() {
                   lien WhatsApp. */}
               <Button
                 onClick={handleWhatsAppCloudGroup}
-                disabled={groupCloudSending || !workflowReady}
-                title={workflowReady
-                  ? "Envoi groupé par l'API WhatsApp Cloud — uniquement aux parents dont le numéro WhatsApp est configuré"
-                  : 'Activez d\'abord « Prêt à être envoyé aux parents » pour autoriser l\'envoi WhatsApp'}
+                disabled={groupCloudSending}
+                title="Envoi groupé par l'API WhatsApp Cloud — uniquement aux parents dont le numéro WhatsApp est configuré (boutons toujours actifs — retour promoteur 2026-12-19)"
                 className="bg-sky-600 hover:bg-sky-700 text-white font-bold px-4 py-2.5 rounded-lg shadow-sm w-full md:w-auto"
               >
                 {groupCloudSending
@@ -2207,10 +2205,8 @@ function BulletinsContent() {
                       <button
                         type="button"
                         onClick={(e) => { e.stopPropagation(); handleWhatsAppBulletin(student); }}
-                        disabled={whatsappSending === student.id || generatingPdf === student.id || !workflowReady}
-                        title={!workflowReady
-                          ? (isEN ? 'Mark the class as ready to be sent to parents first' : 'D\'abord « Prêt à être envoyé aux parents »')
-                          : isEN ? 'Send report card by WhatsApp (manual link)' : 'Envoyer le bulletin par WhatsApp (lien manuel)'}
+                        disabled={whatsappSending === student.id || generatingPdf === student.id}
+                        title={isEN ? 'Send report card by WhatsApp (manual link)' : 'Envoyer le bulletin par WhatsApp (lien manuel)'}
                         className="px-3 border-l border-slate-100 flex items-center justify-center text-emerald-600 hover:bg-emerald-50 transition-colors disabled:opacity-40"
                       >
                         {whatsappSending === student.id
@@ -2221,10 +2217,8 @@ function BulletinsContent() {
                       <button
                         type="button"
                         onClick={(e) => { e.stopPropagation(); handleWhatsAppCloud(student); }}
-                        disabled={whatsappSending === student.id || generatingPdf === student.id || !workflowReady}
-                        title={!workflowReady
-                          ? (isEN ? 'Mark the class as ready to be sent to parents first' : 'D\'abord « Prêt à être envoyé aux parents »')
-                          : isEN ? 'Send via WhatsApp official API (direct, no manual action)' : 'Envoi direct par l\'API officielle WhatsApp — aucune manipulation'}
+                        disabled={whatsappSending === student.id || generatingPdf === student.id}
+                        title={isEN ? 'Send via WhatsApp official API (direct, no manual action)' : 'Envoi direct par l\'API officielle WhatsApp — aucune manipulation'}
                         className="px-3 border-l border-slate-100 flex items-center justify-center text-sky-600 hover:bg-sky-50 transition-colors disabled:opacity-40"
                       >
                         {whatsappSending === student.id
@@ -7267,8 +7261,17 @@ function WorkflowBar({
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
 
-  const isDirector = ['PROMOTER', 'SCHOOL_OWNER', 'SCHOOL_ADMIN', 'DIRECTEUR_GENERAL', 'DIRECTEUR_ETABLISSEMENT', 'DIRECTEUR', 'SUPER_DIRECTOR', 'PLATFORM_OWNER', 'PLATFORM_SUPER_ADMIN'].includes(userRole || '');
-  const isTeacher = ['TEACHER', 'TEACHER_RESP', 'ENSEIGNANT', 'PEDAGOGIC_COORDINATOR'].includes(userRole || '');
+  // ⭐ FIX 2026-12-19 (retour promoteur — « je ne vois pas le bouton Prêt à
+  //    être envoyé aux parents ») : les rôles de session portent souvent un
+  //    SUFFIXE de niveau (DIRECTEUR_MAT_PRI, DIRECTEUR_SECONDAIRE,
+  //    DIRECTEUR_MATERNELLE…) — l'ANCIENNE liste exacte les ignorait → le
+  //    bouton UNIQUE et les actions d'envoi étaient masqués pour ces
+  //    directeurs. Le suffixe est désormais retiré avant la comparaison,
+  //    et PROMOTEUR/DIRECTOR/ADMIN sont reconnus.
+  const stripRoleSuffix = (r?: string | null) =>
+    String(r || '').trim().toUpperCase().replace(/_(MAT_PRI|MATERNELLE|PRIMAIRE|SECONDAIRE|MAT|PRI|SEC|GEN|EN|FR)$/i, '');
+  const isDirector = ['PROMOTER', 'PROMOTEUR', 'SCHOOL_OWNER', 'SCHOOL_ADMIN', 'DIRECTEUR_GENERAL', 'DIRECTEUR_ETABLISSEMENT', 'DIRECTEUR', 'DIRECTOR', 'SUPER_DIRECTOR', 'ADMIN', 'SUPER_ADMIN', 'PLATFORM_OWNER', 'PLATFORM_SUPER_ADMIN'].includes(stripRoleSuffix(userRole));
+  const isTeacher = ['TEACHER', 'TEACHER_RESP', 'ENSEIGNANT', 'PEDAGOGIC_COORDINATOR'].includes(stripRoleSuffix(userRole));
 
   // ⭐ Load workflow status
   const loadStatus = useCallback(async () => {

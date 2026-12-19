@@ -480,6 +480,92 @@ export class DirectorSignatureService {
           );
         }
       }
+
+      // 2e. ⭐ FIX 2026-12-19 (retour promoteur — « la zone de signature du
+      //     promoteur qui a la casquette de directeur est introuvable ») :
+      //     filet PROPRIÉTAIRE — un promoteur/propriétaire de l'école SANS
+      //     aucune résolution (pas d'affectation RH de direction lisible, pas
+      //     de fiche school_directors à son nom/email, pas de suffixe de rôle,
+      //     pas de dossier staff joignable) récupère les niveaux de SON école
+      //     NON DIRIGÉS par un autre directeur :
+      //       · affectations de direction actives d'un AUTRE dossier staff ;
+      //       · fiches school_directors actives portant l'email/nom d'un
+      //         AUTRE titulaire.
+      //     → il peut apposer SA signature sur les niveaux restés sans
+      //     directeur (souvent TOUS les niveaux quand il est le seul), sans
+      //     jamais écraser la signature d'un collègue directeur.
+      if (
+        assignmentLevelIds.length === 0 && ficheLevelIds.length === 0 &&
+        nameMatchedLevelIds.length === 0 && isPromoter
+      ) {
+        const emailNorm = String(identity.email || userEmail || '').toLowerCase().trim();
+        const fullNameNorm = normalizeName(identity.fullName || '');
+        const uidNorm = String(userId || '');
+
+        // Niveaux revendiqués par des AFFECTATIONS de direction d'autres staffs.
+        const otherAssignRows = await this.prisma.$queryRawUnsafe<any[]>(
+          `SELECT a."schoolLevelCode", s.id AS "staffId", s.email, s."firstName", s."lastName", s."userId"
+           FROM staff_admin_assignments a
+           JOIN staff s ON s.id = a."staffId"
+           WHERE a."tenantId" = $1 AND a."isActive" = true
+             AND UPPER(a."adminRole") = ANY($2::text[])`,
+          tenantId, DIRECTOR_ROLE_CODES,
+        ).catch(() => []);
+        const claimedCodes = new Set<string>();
+        for (const r of otherAssignRows || []) {
+          const mine =
+            (r.staffId && staff && String(r.staffId) === String(staff.id)) ||
+            (!!r.userId && String(r.userId) === uidNorm) ||
+            (!!emailNorm && String(r.email || '').toLowerCase().trim() === emailNorm) ||
+            (fullNameNorm.length >= 6 &&
+              normalizeName(`${r.firstName || ''} ${r.lastName || ''}`) === fullNameNorm);
+          if (mine) continue; // mon propre poste → déjà couvert par 1/1-bis
+          this.unitCodeToLevelWanted(String(r.schoolLevelCode || ''), claimedCodes);
+        }
+
+        // Niveaux revendiqués par des FICHES school_directors d'autres titulaires.
+        const ficheRows = await this.prisma.$queryRawUnsafe<any[]>(
+          `SELECT sd."schoolLevelId", sd."email", sd."fullName", sd."staffId",
+                  s.email AS "staffEmail", s."firstName" AS "staffFirst",
+                  s."lastName" AS "staffLast", s."userId" AS "staffUserId"
+           FROM school_directors sd
+           LEFT JOIN staff s ON s.id = sd."staffId"
+           WHERE sd."tenantId" = $1 AND sd."isActive" = true`,
+          tenantId,
+        ).catch(() => []);
+        const claimedLevelIds = new Set<string>();
+        for (const f of ficheRows || []) {
+          const ownerEmail = String(f.staffEmail || f.email || '').toLowerCase().trim();
+          const ownerName = normalizeName(
+            `${f.staffFirst || ''} ${f.staffLast || ''}`.trim() || String(f.fullName || ''),
+          );
+          const mine =
+            (f.staffId && staff && String(f.staffId) === String(staff.id)) ||
+            (!!f.staffUserId && String(f.staffUserId) === uidNorm) ||
+            (!!emailNorm && ownerEmail === emailNorm) ||
+            (fullNameNorm.length >= 6 && ownerName === fullNameNorm);
+          if (mine) continue;
+          if (f.schoolLevelId) claimedLevelIds.add(String(f.schoolLevelId));
+        }
+
+        if (claimedCodes.size > 0 || claimedLevelIds.size > 0) {
+          const levels = await this.prisma.$queryRawUnsafe<any[]>(
+            `SELECT id, code FROM school_levels WHERE "tenantId" = $1 AND "isActive" = true`,
+            tenantId,
+          ).catch(() => []);
+          const free = (levels || []).filter((l) => {
+            if (claimedLevelIds.has(String(l.id))) return false;
+            if (claimedCodes.has(String(l.code || '').toUpperCase())) return false;
+            return true;
+          });
+          if (free.length > 0) {
+            assignmentLevelIds = free.map((l) => String(l.id));
+            this.logger.log(
+              `[DirectorSignature] filet promoteur-propriétaire : ${free.length} niveau(x) sans autre directeur (${free.map((l) => l.code).join(', ')})`,
+            );
+          }
+        }
+      }
     }
 
     return {

@@ -1670,19 +1670,25 @@ class _BulletinClassCard extends StatelessWidget {
     if (wf == null || wf.total == 0 || status == 'NONE' || status == 'DRAFT') {
       actions.add(('generate', 'Générer les bulletins', Icons.description, true));
     }
-    if (status == 'DRAFT') {
-      // ⭐ BOUTON UNIQUE — les signatures enregistrées sont récupérées et
-      //    appliquées automatiquement (aucun dessin requis).
+    // ⭐ FIX 2026-12-19 (retour promoteur — « je ne vois pas le bouton Prêt à
+    //    être envoyé aux parents » + « les envois restent toujours actifs ») :
+    //    · le bouton UNIQUE apparaît dès que la classe a des bulletins non
+    //      encore marqués PARENT_SENT (NONE / DRAFT / READY / BLOCKED) —
+    //      plus seulement en DRAFT ; l'action director-sign est idempotente ;
+    //    · « Envoyer aux parents » reste disponible quand des bulletins sont
+    //      encore bloqués/brouillons (même règle que le web PARENT_SENT + BLOCKED).
+    if (wf != null && wf.total > 0 && status != 'PARENT_SENT') {
       actions.add(('ready', 'Prêt à être envoyé aux parents', Icons.verified, true));
     }
-    if (status == 'READY' || status == 'BLOCKED') {
+    if (status == 'READY' || status == 'BLOCKED' ||
+        (status == 'PARENT_SENT' && (wf?.blocked ?? 0) > 0)) {
       actions.add(('send', 'Envoyer aux parents', Icons.outgoing_mail, true));
     }
-    // ⭐ WhatsApp par élève — uniquement quand la classe est PRÊTE (I2 :
-    //    l'activation du bouton « Prêt à être envoyé aux parents » rend
-    //    l'envoi WhatsApp possible). Logo WhatsApp OFFICIEL via
-    //    _WhatsappMiniButton (EXAMS-C).
-    final bool hasWhatsapp = wf != null && wf.ready > 0;
+    // ⭐ FIX 2026-12-19 — WhatsApp par élève TOUJOURS disponible dès que la
+    //    classe a des bulletins (fin du verrou « wf.ready > 0 » : les envois
+    //    doivent rester actifs, même après PARENT_SENT pour renvoyer à un
+    //    parent manqué).
+    final bool hasWhatsapp = wf != null && wf.total > 0;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),

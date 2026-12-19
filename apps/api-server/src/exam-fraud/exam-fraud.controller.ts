@@ -70,9 +70,7 @@ export class ExamFraudController {
        LEFT JOIN users reporter ON reporter.id = ef."reportedById"
        WHERE ef."tenantId" = $1 AND ef."academicYearId" = $2
        ${extraWhere}
-       ORDER BY ef."reportedAt" DESC`,
-      params,
-    );
+       ORDER BY ef."reportedAt" DESC`, ...params,);
 
     return rows.map(r => ({
       ...r,
@@ -103,18 +101,14 @@ export class ExamFraudController {
        LEFT JOIN subjects s ON s.id = ef."subjectId"
        LEFT JOIN evaluations e ON e.id = ef."evaluationId"
        WHERE ef.id = $1 AND ef."tenantId" = $2
-       LIMIT 1`,
-      [id, tenantId],
-    );
+       LIMIT 1`, id, tenantId,);
     if (rows.length === 0) throw new NotFoundException('Fraude introuvable');
     const fraud = rows[0];
 
     // Charger la sanction associée
     const sanctions = await this.prisma.$queryRawUnsafe<any[]>(
       `SELECT * FROM exam_fraud_sanctions WHERE "examFraudId" = $1 AND "tenantId" = $2
-       ORDER BY "decidedAt" DESC`,
-      [id, tenantId],
-    );
+       ORDER BY "decidedAt" DESC`, id, tenantId,);
     return { ...fraud, sanctions };
   }
 
@@ -201,9 +195,7 @@ export class ExamFraudController {
 
     updates.push(`"updatedAt" = now()`);
     await this.prisma.$executeRawUnsafe(
-      `UPDATE exam_frauds SET ${updates.join(', ')} WHERE id = $1 AND "tenantId" = $2`,
-      params,
-    );
+      `UPDATE exam_frauds SET ${updates.join(', ')} WHERE id = $1 AND "tenantId" = $2`, ...params,);
 
     this.logger.log(`Fraude ${id} mise à jour par ${user?.id}`);
     return { success: true };
@@ -221,9 +213,7 @@ export class ExamFraudController {
     }
     await this.prisma.$executeRawUnsafe(
       `UPDATE exam_frauds SET status = 'CLOSED', "investigationNotes" = COALESCE("investigationNotes", '') || '\n\n[Annulée par ' || $3 || '] ' || $4, "updatedAt" = now()
-       WHERE id = $1 AND "tenantId" = $2`,
-      [id, tenantId, user?.id || 'unknown', body.reason],
-    );
+       WHERE id = $1 AND "tenantId" = $2`, id, tenantId, user?.id || 'unknown', body.reason,);
     this.logger.log(`Fraude ${id} annulée par ${user?.id}: ${body.reason}`);
     return { success: true };
   }
@@ -249,9 +239,7 @@ export class ExamFraudController {
 
     // Vérifier que la fraude existe
     const fraud = await this.prisma.$queryRawUnsafe<any[]>(
-      `SELECT id, status FROM exam_frauds WHERE id = $1 AND "tenantId" = $2`,
-      [fraudId, tenantId],
-    );
+      `SELECT id, status FROM exam_frauds WHERE id = $1 AND "tenantId" = $2`, fraudId, tenantId,);
     if (fraud.length === 0) throw new NotFoundException('Fraude introuvable');
     if (fraud[0].status === 'CLOSED') {
       throw new BadRequestException('Impossible de sanctionner une fraude fermée');
@@ -273,9 +261,7 @@ export class ExamFraudController {
     // Lier la sanction à la fraude + changer le statut
     await this.prisma.$executeRawUnsafe(
       `UPDATE exam_frauds SET "sanctionId" = $3, status = 'SANCTIONED', "updatedAt" = now()
-       WHERE id = $1 AND "tenantId" = $2`,
-      [fraudId, tenantId, sanctionId],
-    );
+       WHERE id = $1 AND "tenantId" = $2`, fraudId, tenantId, sanctionId,);
 
     this.logger.log(`Sanction ${body.sanctionType} appliquée pour fraude ${fraudId} par ${user?.id}`);
     return { id: sanctionId, success: true };
@@ -290,9 +276,7 @@ export class ExamFraudController {
     await this.prisma.$executeRawUnsafe(
       `UPDATE exam_fraud_sanctions
        SET status = 'APPROVED', "approvedById" = $3, "approvedAt" = now(), "updatedAt" = now()
-       WHERE id = $1 AND "tenantId" = $2 AND status = 'PENDING'`,
-      [sanctionId, tenantId, user?.id],
-    );
+       WHERE id = $1 AND "tenantId" = $2 AND status = 'PENDING'`, sanctionId, tenantId, user?.id,);
     this.logger.log(`Sanction ${sanctionId} approuvée par ${user?.id}`);
     return { success: true };
   }
@@ -304,9 +288,7 @@ export class ExamFraudController {
     @Param('sid') sanctionId: string,
   ) {
     const sanction = await this.prisma.$queryRawUnsafe<any[]>(
-      `SELECT * FROM exam_fraud_sanctions WHERE id = $1 AND "tenantId" = $2`,
-      [sanctionId, tenantId],
-    );
+      `SELECT * FROM exam_fraud_sanctions WHERE id = $1 AND "tenantId" = $2`, sanctionId, tenantId,);
     if (sanction.length === 0) throw new NotFoundException('Sanction introuvable');
     if (sanction[0].status !== 'APPROVED') {
       throw new BadRequestException('La sanction doit être approuvée avant exécution');
@@ -315,9 +297,7 @@ export class ExamFraudController {
     await this.prisma.$executeRawUnsafe(
       `UPDATE exam_fraud_sanctions
        SET status = 'EXECUTED', "executedAt" = now(), "updatedAt" = now()
-       WHERE id = $1 AND "tenantId" = $2`,
-      [sanctionId, tenantId],
-    );
+       WHERE id = $1 AND "tenantId" = $2`, sanctionId, tenantId,);
 
     // TODO: Si GRADE_NULLIFIED, appliquer la note 0 sur l'ExamScore correspondant
     // TODO: Si RETAKE_EXAM, créer une nouvelle évaluation de reprise

@@ -739,13 +739,13 @@ export class ExamsPrismaService {
     // ⭐ Fallback: if tenantId is undefined, try without tenant filter
     let classRows = await this.prisma.$queryRawUnsafe<any[]>(`
       SELECT id, name, "schoolLevelId" FROM "classes" WHERE id = $1 AND "tenantId" = $2 LIMIT 1
-    `, [classId, tenantId]).catch(() => []);
+    `, classId, tenantId,).catch(() => []);
 
     // Fallback: try without tenantId (in case @TenantId() returned undefined)
     if ((!classRows || classRows.length === 0) && !tenantId) {
       classRows = await this.prisma.$queryRawUnsafe<any[]>(`
         SELECT id, name, "schoolLevelId" FROM "classes" WHERE id = $1 LIMIT 1
-      `, [classId]).catch(() => []);
+      `, classId,).catch(() => []);
     }
 
     if (!classRows || classRows.length === 0) {
@@ -758,7 +758,7 @@ export class ExamsPrismaService {
       SELECT id, config, status FROM "school_academic_settings"
       WHERE "tenantId" = $1 AND "schoolYearId" = $2 AND status = 'ACTIVE'
       LIMIT 1
-    `, [tenantId, academicYearId]).catch(() => []);
+    `, tenantId, academicYearId,).catch(() => []);
 
     if (!settingsRows || settingsRows.length === 0) {
       throw new BadRequestException(
@@ -789,7 +789,7 @@ export class ExamsPrismaService {
       INNER JOIN "students" s ON s."id" = se."studentId"
       WHERE se."classId" = $1 AND se."tenantId" = $2 AND se."academicYearId" = $3
         AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED')
-    `, [classId, tenantId, academicYearId]).catch(() => []);
+    `, classId, tenantId, academicYearId,).catch(() => []);
 
     // ✅ Prisma $queryRawUnsafe returns column names in lowercase by default
     // Map to camelCase to match the rest of the code
@@ -820,7 +820,7 @@ export class ExamsPrismaService {
       FROM "class_subjects" cs
       INNER JOIN "subjects" s ON s."id" = cs."subjectId"
       WHERE cs."classId" = $1 AND cs."tenantId" = $2 AND cs."academicYearId" = $3
-    `, [classId, tenantId, academicYearId]).catch(() => []);
+    `, classId, tenantId, academicYearId,).catch(() => []);
 
     // Step 2: Fallback via officialClassId → academicClassId
     if (classSubjects.length === 0) {
@@ -830,7 +830,7 @@ export class ExamsPrismaService {
         INNER JOIN "subjects" s ON s."id" = cs."subjectId"
         INNER JOIN "classes" c ON c."officialClassId" = cs."academicClassId"
         WHERE c."id" = $1 AND cs."tenantId" = $2 AND cs."academicYearId" = $3
-      `, [classId, tenantId, academicYearId]).catch(() => []);
+      `, classId, tenantId, academicYearId,).catch(() => []);
     }
 
     // Step 3: Last resort — match by subjectId from evaluations
@@ -844,7 +844,7 @@ export class ExamsPrismaService {
           SELECT DISTINCT "subjectId" FROM "evaluations"
           WHERE "classId" = $3 AND "tenantId" = $1 AND "academicYearId" = $2
         )
-      `, [tenantId, academicYearId, classId]).catch(() => []);
+      `, tenantId, academicYearId, classId,).catch(() => []);
     }
 
     // Transform to match expected format
@@ -875,7 +875,7 @@ export class ExamsPrismaService {
         AND g."classId" = $3
         AND g.status IN ('VALIDATED', 'SUBMITTED')
         AND e."periodId" = $4
-    `, [tenantId, academicYearId, classId, periodId]).catch(() => []);
+    `, tenantId, academicYearId, classId, periodId,).catch(() => []);
 
     // ✅ Map raw SQL lowercase columns to camelCase
     const grades = gradesRaw.map((g: any) => ({
@@ -1007,14 +1007,14 @@ export class ExamsPrismaService {
           AND "schoolLevelId" = $3 AND "rankingType" = 'CLASS'
           AND "classId" = $4 AND "quarterId" = $5 AND "studentId" = $6
         LIMIT 1
-      `, [tenantId, academicYearId, schoolLevelId, classId, periodId, s.studentId]).catch(() => []);
+      `, tenantId, academicYearId, schoolLevelId, classId, periodId, s.studentId,).catch(() => []);
 
       if (existing && existing.length > 0) {
         await this.prisma.$executeRawUnsafe(`
           UPDATE "rankings"
           SET "average" = $1, "rank" = $2, "totalStudents" = $3, "updatedAt" = NOW()
           WHERE "id" = $4
-        `, [s.generalAverage, s.rank, enrollmentsMapped.length, existing[0].id]).catch(() => {});
+        `, s.generalAverage, s.rank, enrollmentsMapped.length, existing[0].id,).catch(() => {});
       } else {
         const rankId = crypto.randomUUID();
         await this.prisma.$executeRawUnsafe(`
@@ -1022,8 +1022,7 @@ export class ExamsPrismaService {
             "rankingType", "classId", "quarterId", "studentId", "average", "rank", "totalStudents",
             "createdAt", "updatedAt")
           VALUES ($1, $2, $3, $4, 'CLASS', $5, $6, $7, $8, $9, $10, NOW(), NOW())
-        `, [rankId, tenantId, academicYearId, schoolLevelId, classId, periodId,
-            s.studentId, s.generalAverage, s.rank, enrollmentsMapped.length]).catch(() => {});
+        `, rankId, tenantId, academicYearId, schoolLevelId, classId, periodId, s.studentId, s.generalAverage, s.rank, enrollmentsMapped.length,).catch(() => {});
       }
     }
 
@@ -1131,7 +1130,7 @@ export class ExamsPrismaService {
       FROM "classes" c
       LEFT JOIN "school_levels" sl ON sl.id = c."schoolLevelId"
       WHERE c.id = $1 AND c."tenantId" = $2 LIMIT 1
-    `, [classId, tenantId]).catch(() => []);
+    `, classId, tenantId,).catch(() => []);
 
     // Fallback: try without tenantId (in case @TenantId() returned undefined)
     if ((!classRows || classRows.length === 0) && !tenantId) {
@@ -1140,7 +1139,7 @@ export class ExamsPrismaService {
         FROM "classes" c
         LEFT JOIN "school_levels" sl ON sl.id = c."schoolLevelId"
         WHERE c.id = $1 LIMIT 1
-      `, [classId]).catch(() => []);
+      `, classId,).catch(() => []);
     }
 
     if (!classRows || classRows.length === 0) {
@@ -1157,7 +1156,7 @@ export class ExamsPrismaService {
       WHERE se."classId" = $1 AND se."tenantId" = $2 AND se."academicYearId" = $3
         AND se."status" IN ('ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED')
       ORDER BY s."lastName", s."firstName"
-    `, [classId, tenantId, academicYearId]).catch(() => []);
+    `, classId, tenantId, academicYearId,).catch(() => []);
 
     // 3. Fetch all evaluations for this class + period + evaluationType
     const evaluations = await this.prisma.$queryRawUnsafe<any[]>(`
@@ -1170,7 +1169,7 @@ export class ExamsPrismaService {
         AND e."periodId" = $4 AND e."evaluationTypeId" = $5
         AND e.status = 'VALIDATED'
       ORDER BY s."name"
-    `, [classId, tenantId, academicYearId, periodId, evaluationTypeId]).catch(() => []);
+    `, classId, tenantId, academicYearId, periodId, evaluationTypeId,).catch(() => []);
 
     // 4. For each evaluation, fetch grades
     const evalGradesMap = new Map<string, any[]>();
@@ -1179,7 +1178,7 @@ export class ExamsPrismaService {
         SELECT g."studentId", g.score, g."qualitativeCode", g."isAbsent", g.coefficient
         FROM "grades" g
         WHERE g."evaluationId" = $1 AND g."tenantId" = $2
-      `, [ev.id, tenantId]).catch(() => []);
+      `, ev.id, tenantId,).catch(() => []);
       evalGradesMap.set(ev.id, grades);
     }
 
@@ -1409,7 +1408,7 @@ export class ExamsPrismaService {
       WHERE "academicYearId" = $1 AND "tenantId" = $2
       AND "type" = 'TRIMESTER'
       ORDER BY "orderIndex"
-    `, [academicYearId, tenantId]).catch(() => []);
+    `, academicYearId, tenantId,).catch(() => []);
 
     if (!periods || periods.length === 0) {
       throw new BadRequestException('Aucun trimestre trouvé pour cette année scolaire');

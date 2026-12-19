@@ -126,9 +126,7 @@ export class DropoutIndicatorController {
        ${extraWhere}
        ORDER BY 
          CASE WHEN srs."scoreDelta" IS NOT NULL THEN srs."scoreDelta" ELSE 0 END ASC,
-         srs."totalScore" DESC`,
-      params,
-    );
+         srs."totalScore" DESC`, ...params,);
 
     return rows.map(r => ({
       ...r,
@@ -181,9 +179,7 @@ export class DropoutIndicatorController {
          COALESCE(AVG("scoreDelta") FILTER (WHERE "dropoutRiskFlag" = true), 0) as avg_score_delta,
          COALESCE(MIN("scoreDelta") FILTER (WHERE "dropoutRiskFlag" = true), 0) as worst_score_delta
        FROM student_risk_scores
-       WHERE "tenantId" = $1 AND "academicYearId" = $2 AND "quarterId" = $3 ${levelFilter}`,
-      params,
-    );
+       WHERE "tenantId" = $1 AND "academicYearId" = $2 AND "quarterId" = $3 ${levelFilter}`, ...params,);
 
     // ⭐ bySchoolLevel — décrochage par niveau du périmètre (indépendant du
     //    filtre client) : cartes par niveau de l'onglet Décrochage.
@@ -209,9 +205,7 @@ export class DropoutIndicatorController {
        JOIN school_levels sl ON sl.id = se."schoolLevelId"
        WHERE srs."tenantId" = $1 AND srs."academicYearId" = $2 AND srs."quarterId" = $3 ${scopeLevelFilter}
        GROUP BY sl.code, sl.label, sl."order"
-       ORDER BY sl."order" ASC`,
-      byLevelParams,
-    );
+       ORDER BY sl."order" ASC`, ...byLevelParams,);
 
     const r = rows[0] || {};
     const total = Number(r.total_students) || 0;
@@ -302,9 +296,7 @@ export class DropoutIndicatorController {
          AND srs."tenantId" = $1
          AND srs."academicYearId" = $2 ${levelFilter}
        GROUP BY p."periodId", p."periodName", p."periodNumber", p."startDate"
-       ORDER BY p."startDate" ASC NULLS LAST`,
-      trendParams,
-    );
+       ORDER BY p."startDate" ASC NULLS LAST`, ...trendParams,);
 
     return rows.map(r => ({
       quarterId: r.quarterId,

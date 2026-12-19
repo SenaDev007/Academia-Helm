@@ -420,9 +420,7 @@ export class RiskScoreCalculatorService {
 
   private async getSettings(tenantId: string): Promise<RiskScoreSettings> {
     const raw = await this.prisma.$queryRawUnsafe<any[]>(
-      `SELECT * FROM risk_score_settings WHERE "tenantId" = $1 LIMIT 1`,
-      [tenantId],
-    );
+      `SELECT * FROM risk_score_settings WHERE "tenantId" = $1 LIMIT 1`, tenantId,);
     const row = raw[0];
     if (!row) {
       // Valeurs par défaut
@@ -476,9 +474,7 @@ export class RiskScoreCalculatorService {
                  AND dr.severity = 'CRITICAL') as critical_count
        FROM conduct_ledger cl
        WHERE cl."tenantId" = $1 AND cl."studentId" = $2 AND cl."quarterId" = $3
-       LIMIT 1`,
-      [tenantId, studentId, quarterId],
-    );
+       LIMIT 1`, tenantId, studentId, quarterId,);
     if (rows.length === 0) return undefined;
     const r = rows[0];
     return {
@@ -583,9 +579,7 @@ export class RiskScoreCalculatorService {
          (SELECT COUNT(*) + 1 FROM class_totals ct2
            WHERE ct2.tc > 0
              AND (ct2.tw / ct2.tc) > COALESCE(
-               (SELECT tw / NULLIF(tc, 0) FROM student_total), -1)) AS "rank"`,
-      [tenantId, studentId, quarterId, academicYearId],
-    );
+               (SELECT tw / NULLIF(tc, 0) FROM student_total), -1)) AS "rank"`, tenantId, studentId, quarterId, academicYearId,);
     if (rows.length === 0) return undefined;
     const r = rows[0];
     const gradeCount = Number(r.gradeCount) || 0;
@@ -705,9 +699,7 @@ export class RiskScoreCalculatorService {
          AND srs."academicYearId" = $3
          AND srs."quarterId" IN (SELECT id FROM earlier_periods)
        ORDER BY srs."calculatedAt" DESC
-       LIMIT 1`,
-      [tenantId, studentId, academicYearId, currentQuarterId],
-    );
+       LIMIT 1`, tenantId, studentId, academicYearId, currentQuarterId,);
     return rows.length > 0 ? Number(rows[0].totalScore) : null;
   }
 

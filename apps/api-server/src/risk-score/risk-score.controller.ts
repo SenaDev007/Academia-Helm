@@ -128,9 +128,7 @@ export class RiskScoreController {
        WHERE srs."tenantId" = $1 AND srs."academicYearId" = $2 AND srs."quarterId" = $3
        ${extraWhere}
        ORDER BY srs."totalScore" DESC
-       LIMIT ${maxLimit}`,
-      params,
-    );
+       LIMIT ${maxLimit}`, ...params,);
 
     return rows.map(r => ({
       ...r,
@@ -189,9 +187,7 @@ export class RiskScoreController {
        WHERE srs."tenantId" = $1 AND srs."studentId" = $2 
          AND srs."academicYearId" = $3 AND srs."quarterId" = $4
        ${scopeFilter}
-       LIMIT 1`,
-      params,
-    );
+       LIMIT 1`, ...params,);
 
     if (rows.length === 0) {
       // Pas de score en cache → calculer à la volée
@@ -280,9 +276,7 @@ export class RiskScoreController {
          COALESCE(AVG("pedagogyScore"), 0) as avg_pedagogy,
          COALESCE(AVG("attendanceScore"), 0) as avg_attendance
        FROM student_risk_scores
-       WHERE "tenantId" = $1 AND "academicYearId" = $2 AND "quarterId" = $3 ${levelFilter}`,
-      params,
-    );
+       WHERE "tenantId" = $1 AND "academicYearId" = $2 AND "quarterId" = $3 ${levelFilter}`, ...params,);
 
     // ⭐ bySchoolLevel — périmètre du compte SEULEMENT (indépendant du filtre
     //    client) : les cartes par niveau restent visibles même quand un seul
@@ -311,9 +305,7 @@ export class RiskScoreController {
        JOIN school_levels sl ON sl.id = se."schoolLevelId"
        WHERE srs."tenantId" = $1 AND srs."academicYearId" = $2 AND srs."quarterId" = $3 ${scopeLevelFilter}
        GROUP BY sl.code, sl.label, sl."order"
-       ORDER BY sl."order" ASC`,
-      byLevelParams,
-    );
+       ORDER BY sl."order" ASC`, ...byLevelParams,);
 
     const r = rows[0] || {};
     return {
@@ -355,9 +347,7 @@ export class RiskScoreController {
   ) {
     assertDirectionAccess(user);
     const rows = await this.prisma.$queryRawUnsafe<any[]>(
-      `SELECT * FROM risk_score_settings WHERE "tenantId" = $1 LIMIT 1`,
-      [tenantId],
-    );
+      `SELECT * FROM risk_score_settings WHERE "tenantId" = $1 LIMIT 1`, tenantId,);
     if (rows.length === 0) {
       // Retourner les valeurs par défaut
       return {

@@ -7,7 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/auth/auth_controller.dart';
+import '../../core/auth/biometric_auth_service.dart';
 import '../../core/auth/role_portal_map.dart';
+import '../../core/storage/session_store.dart';
 import '../../core/theme/helm_palette.dart';
 import '../widgets/helm_widgets.dart';
 import '../widgets/otp_boxes.dart';
@@ -52,6 +54,12 @@ class _ProfileSheetState extends ConsumerState<_ProfileSheet> {
   bool _obscurePwd = true;
   bool _obscurePwd2 = true;
 
+  // ── ⭐ 2026-12-19 — CONNEXION BIOMÉTRIQUE (section Sécurité) ──
+  bool _biomEnabled = false;
+  bool _biomAvailable = false; // matériel présent + empreinte/visage enregistré
+  BiometricKind _biomKind = BiometricKind.unknown;
+  bool _biomBusy = false;
+
   // Force du nouveau mot de passe (0-4) — mêmes critères que le backend
   // (8 caractères, majuscule, chiffre, caractère spécial).
   int get _pwdStrength {
@@ -68,6 +76,7 @@ class _ProfileSheetState extends ConsumerState<_ProfileSheet> {
   void initState() {
     super.initState();
     _load();
+    _loadBiometricState();
   }
 
   @override
@@ -76,6 +85,169 @@ class _ProfileSheetState extends ConsumerState<_ProfileSheet> {
     _pwdCtrl.dispose();
     _pwd2Ctrl.dispose();
     super.dispose();
+  }
+
+  // ── ⭐ 2026-12-19 — CONNEXION BIOMÉTRIQUE (section Sécurité) ──────────
+  Future<void> _loadBiometricState() async {
+    final SessionStore store = ref.read(sessionStoreProvider);
+    final BiometricAuthService bio = ref.read(biometricServiceProvider);
+    final bool available = await bio.canUse() && await bio.hasEnrolledBiometrics();
+    final bool enabled = available && await store.biometricEnabled();
+    final BiometricKind kind = await bio.kind();
+    if (!mounted) return;
+    setState(() {
+      _biomAvailable = available;
+      _biomEnabled = enabled;
+      _biomKind = kind;
+    });
+  }
+
+  /// Toggle de la section Sécurité : OFF → confirmation puis effacement des
+  /// identifiants chiffrés ; ON → mot de passe confirmé par l'utilisateur +
+  /// vérification biométrique réelle avant chiffrement.
+  Future<void> _toggleBiometric(bool on) async {
+    if (_biomBusy) return;
+    final SessionStore store = ref.read(sessionStoreProvider);
+    if (!on) {
+      final bool? confirmed = await showDialog<bool>(
+        context: context,
+        builder: (BuildContext ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16)),
+          title: const Text('Désactiver la connexion biométrique ?',
+              style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
+          content: const Text(
+            'Les identifiants mémorisés sur cet appareil seront supprimés. '
+            'La prochaine connexion exigera vos identifiants complets.',
+            style: TextStyle(fontSize: 12.5, height: 1.45),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Annuler'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFFB91C1C)),
+              child: const Text('Désactiver',
+                  style: TextStyle(fontWeight: FontWeight.w800)),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      setState(() => _biomBusy = true);
+      await store.clearBiometricCredentials();
+      if (!mounted) return;
+      setState(() {
+        _biomEnabled = false;
+        _biomBusy = false;
+      });
+      _toast('Connexion biométrique désactivée.');
+      return;
+    }
+    // Activation depuis le profil — même mécanique que la première
+    // connexion : mot de passe de VOTRE compte + vérification biométrique.
+    final TextEditingController pwdCtrl = TextEditingController();
+    bool obscure = true;
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext ctx, void Function(void Function()) setD) =>
+            AlertDialog(
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16)),
+          title: const Text('Activer la connexion biométrique',
+              style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Text(
+                'Confirmez le mot de passe de votre compte actuel — il sera '
+                'chiffré dans le coffre de cet appareil et débloqué '
+                'uniquement par votre empreinte ou votre visage.',
+                style: TextStyle(fontSize: 12.5, height: 1.45),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: pwdCtrl,
+                obscureText: obscure,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: 'Mot de passe actuel',
+                  suffixIcon: IconButton(
+                    onPressed: () => setD(() => obscure = !obscure),
+                    icon: Icon(
+                      obscure
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                      size: 19,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Annuler'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Continuer',
+                  style: TextStyle(fontWeight: FontWeight.w800)),
+            ),
+          ],
+        ),
+      ),
+    );
+    final String password = pwdCtrl.text; // capturé AVANT dispose()
+    pwdCtrl.dispose();
+    if (ok != true || !mounted) return;
+    await _enableBiometricFromProfile(password);
+  }
+
+  /// Vérification biométrique puis chiffrement des identifiants résolus
+  /// depuis la session en cours (identifiant mémorisé + portail + tenant).
+  Future<void> _enableBiometricFromProfile(String password) async {
+    final SessionStore store = ref.read(sessionStoreProvider);
+    final BiometricAuthService bio = ref.read(biometricServiceProvider);
+    setState(() => _biomBusy = true);
+    final bool verified = await bio.authenticate(
+        'Confirmez votre ${biometricLabel(_biomKind)} pour activer la connexion biométrique.');
+    if (!verified || !mounted) {
+      setState(() => _biomBusy = false);
+      return;
+    }
+    final String? lastId = await store.readLastEmail();
+    final String identifier =
+        (lastId != null && lastId.isNotEmpty) ? lastId : (ref.read(authControllerProvider).user?.email ?? '');
+    final String portal = await store.readPortalType() ?? 'SCHOOL';
+    final String tenant = (await store.readTenant())?.id ?? '';
+    if (identifier.isEmpty || password.isEmpty) {
+      // Impossible de chiffrer des identifiants complets — l'utilisateur
+      // réessaiera à la prochaine connexion manuelle (proposition auto).
+      setState(() => _biomBusy = false);
+      _toast('Activation impossible ici — connectez-vous une fois avec vos '
+          'identifiants pour activer la biométrie.');
+      return;
+    }
+    await store.saveBiometricCredentials(
+      identifier: identifier,
+      password: password,
+      tenantId: tenant,
+      portalType: portal,
+    );
+    await store.setBiometricDeclined(false);
+    if (!mounted) return;
+    setState(() {
+      _biomEnabled = true;
+      _biomBusy = false;
+    });
+    _toast('Connexion biométrique activée — prochaine connexion sans mot de passe.');
   }
 
   Future<void> _load() async {
@@ -206,6 +378,17 @@ class _ProfileSheetState extends ConsumerState<_ProfileSheet> {
         content: Text(
             'Mot de passe modifié. Reconnectez-vous sur vos autres appareils.'),
       ));
+      // ⭐ 2026-12-19 — identifiants biométriques désormais OBSOLÈTES (le
+      //    mot de passe stocké ne correspond plus) → purge immédiate pour
+      //    éviter un déverrouillage en boucle échouée. Nouvelle proposition
+      //    d'activation à la prochaine connexion manuelle réussie.
+      //    (Purge APRÈS le snackbar — aucun usage de context après l'await.)
+      try {
+        await ref.read(sessionStoreProvider).clearBiometricCredentials();
+        _biomEnabled = false;
+      } catch (_) {
+        // best-effort
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -538,6 +721,115 @@ class _ProfileSheetState extends ConsumerState<_ProfileSheet> {
                             ],
                           ],
                         ),
+                      ),
+                      const SizedBox(height: 10),
+
+                      // ── ⭐ 2026-12-19 — SÉCURITÉ : CONNEXION
+                      //    BIOMÉTRIQUE (empreinte / visage sur cet
+                      //    appareil) — même mécanique que la proposition
+                      //    faite à la première connexion réussie. ──
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: HelmPalette.borderLight),
+                        ),
+                        child: _biomAvailable
+                            ? Row(
+                                children: <Widget>[
+                                  Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      color: HelmPalette.navySite
+                                          .withValues(alpha: 0.08),
+                                      borderRadius: BorderRadius.circular(11),
+                                    ),
+                                    child: Icon(
+                                      switch (_biomKind) {
+                                        BiometricKind.face =>
+                                          Icons.face_outlined,
+                                        BiometricKind.iris =>
+                                          Icons.visibility_outlined,
+                                        _ => Icons.fingerprint,
+                                      },
+                                      size: 22,
+                                      color: HelmPalette.navySite,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 11),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        const Text(
+                                          'Connexion biométrique',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: HelmPalette.navy900,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          'Déverrouillez l\'application avec votre '
+                                              '${biometricLabel(_biomKind)} sur cet '
+                                              'appareil — sans ressaisir vos '
+                                              'identifiants.',
+                                          style: const TextStyle(
+                                            fontSize: 10.5,
+                                            color: HelmPalette.graphite500,
+                                            height: 1.35,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  _biomBusy
+                                      ? const SizedBox(
+                                          width: 22,
+                                          height: 22,
+                                          child: CircularProgressIndicator(
+                                              strokeWidth: 2),
+                                        )
+                                      : Switch.adaptive(
+                                          value: _biomEnabled,
+                                          activeColor: const Color(0xFF0F766E),
+                                          onChanged: _toggleBiometric,
+                                        ),
+                                ],
+                              )
+                            : Row(
+                                children: <Widget>[
+                                  Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      color: HelmPalette.graphite500
+                                          .withValues(alpha: 0.07),
+                                      borderRadius: BorderRadius.circular(11),
+                                    ),
+                                    child: const Icon(Icons.lock_outline,
+                                        size: 20, color: HelmPalette.graphite500),
+                                  ),
+                                  const SizedBox(width: 11),
+                                  const Expanded(
+                                    child: Text(
+                                      'Biométrie indisponible sur cet appareil '
+                                      '(aucune empreinte ou visage enregistré '
+                                      'dans les réglages du téléphone).',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        color: HelmPalette.graphite500,
+                                        height: 1.35,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                       ),
                       const SizedBox(height: 10),
                       const Text(

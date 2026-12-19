@@ -1,0 +1,121 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:local_auth/local_auth.dart';
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CONNEXION BIOMÉTRIQUE (⭐ 2026-12-19 — demande direction) :
+//   « À la première connexion, l'application demande l'empreinte biométrique
+//   ou la reconnaissance faciale afin que, sur ce même téléphone, les
+//   prochaines connexions se fassent sans mot de passe ni identifiants. »
+//
+// Principe (même modèle que les apps bancaires) :
+//   • les identifiants de la DERNIÈRE connexion réussie sont chiffrés dans
+//     flutter_secure_storage (Keystore Android / Keychain iOS / DPAPI
+//     Windows) — jamais en clair, jamais hors de l'appareil ;
+//   • le déverrouillage exige une vérification biométrique RÉUSSIE du
+//     BiometricPrompt système (empreinte digitale, visage ou iris) ;
+//   • les identifiants débloqués rejouent le MÊME endpoint /auth/login que
+//     une saisie manuelle — le serveur reste l'autorité (la biométrie ne
+//     fait qu'éviter la ressaisie, elle ne crée AUCUNE session hors API).
+//
+// local_auth = plugin fédéré officiel :
+//   Android → BiometricPrompt (androidx.biometric) ;
+//   iOS     → Face ID / Touch ID (LocalAuthentication.framework) ;
+//   Windows → Windows Hello (Microsoft API) — les 3 cibles de l'app.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Type de biométrie disponible sur l'appareil — pilote le libellé et
+/// l'icône affichés à l'utilisateur (« empreinte digitale », « reconnaissance
+/// faciale »…).
+enum BiometricKind { face, fingerprint, iris, unknown }
+
+class BiometricAuthService {
+  final LocalAuthentication _la = LocalAuthentication();
+
+  /// L'appareil possède du matériel biométrique + la biométrie est
+  /// activée au niveau système. Faux → toute la fonctionnalité reste
+  /// invisible (aucun bouton, aucune proposition d'activation).
+  Future<bool> canUse() async {
+    try {
+      final bool canCheck = await _la.canCheckBiometrics;
+      if (!canCheck) return false;
+      return await _la.isDeviceSupported();
+    } catch (_) {
+      // Plateforme non gérée, plugin indisponible… → fonctionnalité masquée.
+      return false;
+    }
+  }
+
+  /// Au moins UNE empreinte / un visage est ENREGISTRÉ dans l'OS.
+  /// (canUse() peut être vrai sans enrollment → le prompt échouerait.)
+  Future<bool> hasEnrolledBiometrics() async {
+    try {
+      final List<BiometricType> types = await _la.getAvailableBiometrics();
+      return types.contains(BiometricType.face) ||
+          types.contains(BiometricType.fingerprint) ||
+          types.contains(BiometricType.iris);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Type de biométrie principale enregistrée (visage prioritaire sur
+  /// empreinte pour l'affichage — les deux déclenchent le même prompt).
+  Future<BiometricKind> kind() async {
+    try {
+      final List<BiometricType> types = await _la.getAvailableBiometrics();
+      if (types.contains(BiometricType.face)) return BiometricKind.face;
+      if (types.contains(BiometricType.fingerprint)) {
+        return BiometricKind.fingerprint;
+      }
+      if (types.contains(BiometricType.iris)) return BiometricKind.iris;
+    } catch (_) {
+      // ignoré — libellé générique
+    }
+    return BiometricKind.unknown;
+  }
+
+  /// Affiche le BiometricPrompt système et retourne vrai si la vérification
+  /// biométrique RÉUSSIT. Faux = annulation utilisateur, échec de
+  /// reconnaissance, verrouillage (trop d'essais) ou matériel indisponible.
+  ///
+  /// • `biometricOnly: true` — strictement empreinte/visage/iris, JAMAIS de
+  ///   repli sur le code PIN de l'écran verrouillé (consigne : la connexion
+  ///   se fait « sans passer par le mot de passe » ; un simple code
+  ///   d'écran de veille ne doit pas ouvrir une session école) ;
+  /// • `stickyAuth: true` — la vérification reprend automatiquement si
+  ///   l'app passe en arrière-plan pendant le prompt ;
+  /// • `useErrorDialogs: true` — le système guide l'utilisateur (« déplacez
+  ///   votre doigt », « repositionnez le visage ») sans code spécial.
+  Future<bool> authenticate(String localizedReason) async {
+    try {
+      return await _la.authenticate(
+        localizedReason: localizedReason,
+        options: const AuthenticationOptions(
+          biometricOnly: true,
+          stickyAuth: true,
+          useErrorDialogs: true,
+        ),
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
+/// Libellé utilisateur du type de biométrie (« l'empreinte digitale »,
+/// « la reconnaissance faciale »…) — accord de l'article géré côté appelant.
+String biometricLabel(BiometricKind kind) {
+  switch (kind) {
+    case BiometricKind.face:
+      return 'reconnaissance faciale';
+    case BiometricKind.fingerprint:
+      return 'empreinte digitale';
+    case BiometricKind.iris:
+      return "reconnaissance d'iris";
+    case BiometricKind.unknown:
+      return 'biométrie';
+  }
+}
+
+final Provider<BiometricAuthService> biometricServiceProvider =
+    Provider<BiometricAuthService>((Ref ref) => BiometricAuthService());

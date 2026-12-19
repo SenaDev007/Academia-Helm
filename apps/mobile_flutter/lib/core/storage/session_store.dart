@@ -32,6 +32,21 @@ class SessionStore {
   //    du web (persistance du choix, reprise à froid, mode hors ligne).
   static const String _kAcademicYear = 'ah_academic_year';
 
+  // ⭐ 2026-12-19 — CONNEXION BIOMÉTRIQUE : identifiants de la dernière
+  //    connexion réussie, chiffrés dans le coffre (Keystore/Keychain/DPAPI).
+  //    Débloqués UNIQUEMENT après une vérification biométrique réussie du
+  //    BiometricPrompt système — voir BiometricAuthService. VOLONTAIREMENT
+  //    HORS de clearSession() : la biométrie survit à la déconnexion pour
+  //    permettre la reconnexion sans identifiants sur le même téléphone.
+  static const String _kBiomActive = 'ah_biometric_active';
+  static const String _kBiomIdentifier = 'ah_biometric_identifier';
+  static const String _kBiomPassword = 'ah_biometric_password';
+  static const String _kBiomTenant = 'ah_biometric_tenant_id';
+  static const String _kBiomPortal = 'ah_biometric_portal_type';
+  /// « 1 » = l'utilisateur a refusé l'activation → on ne représente plus la
+  ///   proposition à chaque connexion (réactivable depuis Mon profil).
+  static const String _kBiomDeclined = 'ah_biometric_declined';
+
   SharedPreferences? _prefs;
 
   Future<SharedPreferences> get _sharedPrefs async {
@@ -185,6 +200,74 @@ class SessionStore {
     await _secure.delete(key: _kPortalType);
     await _secure.delete(key: _kAcademicYear);
     await _secure.delete(key: kExamsScopeKey);
+    // ⚠️ PAS de purge biométrique ici — voir commentaire des clés _kBiom* :
+    //    la déconnexion garde le déverrouillage biométrique actif.
+  }
+
+  // ── ⭐ 2026-12-19 — CONNEXION BIOMÉTRIQUE ──────────────────────────────
+  /// Chiffre les identifiants de la dernière connexion réussie (appelé
+  /// après l'activation biométrique ou à chaque connexion manuelle réussie
+  /// quand la biométrie est déjà active — dernier compte connecté gagne).
+  Future<void> saveBiometricCredentials({
+    required String identifier,
+    required String password,
+    required String tenantId,
+    required String portalType,
+  }) async {
+    await _secure.write(key: _kBiomIdentifier, value: identifier);
+    await _secure.write(key: _kBiomPassword, value: password);
+    await _secure.write(key: _kBiomTenant, value: tenantId);
+    await _secure.write(key: _kBiomPortal, value: portalType);
+    await _secure.write(key: _kBiomActive, value: '1');
+  }
+
+  /// Identifiants biométriques débloqués (null = biométrie inactive ou
+  /// données incomplètes). Le portail parent peut avoir un identifiant
+  /// téléphonique et un tenant vide — tolérés.
+  Future<({String identifier, String password, String tenantId, String portalType})?>
+      readBiometricCredentials() async {
+    final String? active = await _secure.read(key: _kBiomActive);
+    if (active != '1') return null;
+    final String? id = await _secure.read(key: _kBiomIdentifier);
+    final String? pwd = await _secure.read(key: _kBiomPassword);
+    if (id == null || id.isEmpty || pwd == null || pwd.isEmpty) return null;
+    final String? tenant = await _secure.read(key: _kBiomTenant);
+    final String? portal = await _secure.read(key: _kBiomPortal);
+    return (
+      identifier: id,
+      password: pwd,
+      tenantId: tenant ?? '',
+      portalType: (portal == null || portal.isEmpty) ? 'SCHOOL' : portal,
+    );
+  }
+
+  /// Désactive la biométrie et efface TOUTES les données chiffrées liées
+  /// (toggle profil, identifiants invalidés par le serveur après un
+  /// changement de mot de passe).
+  Future<void> clearBiometricCredentials() async {
+    await _secure.delete(key: _kBiomActive);
+    await _secure.delete(key: _kBiomIdentifier);
+    await _secure.delete(key: _kBiomPassword);
+    await _secure.delete(key: _kBiomTenant);
+    await _secure.delete(key: _kBiomPortal);
+  }
+
+  Future<bool> biometricEnabled() async {
+    final String? v = await _secure.read(key: _kBiomActive);
+    return v == '1';
+  }
+
+  Future<bool> biometricDeclined() async {
+    final String? v = await _secure.read(key: _kBiomDeclined);
+    return v == '1';
+  }
+
+  Future<void> setBiometricDeclined(bool value) async {
+    if (value) {
+      await _secure.write(key: _kBiomDeclined, value: '1');
+    } else {
+      await _secure.delete(key: _kBiomDeclined);
+    }
   }
 
   // ── Stockage clé/valeur générique sécurisé (module Examens : portée

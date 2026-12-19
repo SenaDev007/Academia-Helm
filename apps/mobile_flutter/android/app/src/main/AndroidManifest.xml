@@ -1,5 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- ⭐ 2026-12-19 — CONNEXION BIOMÉTRIQUE (local_auth) : empreinte
+         digitale / reconnaissance faciale pour le déverrouillage rapide de
+         la session sur le même téléphone. USE_FINGERPRINT est obsolète
+         depuis l'API 28 — le BiometricPrompt système exige USE_BIOMETRIC. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <!-- Photo d'identité du wizard d'inscription (image_picker, prise de vue
          caméra) — la galerie/le sélecteur de documents passent par le Photo
          Picker Android et ne requièrent aucune permission. -->

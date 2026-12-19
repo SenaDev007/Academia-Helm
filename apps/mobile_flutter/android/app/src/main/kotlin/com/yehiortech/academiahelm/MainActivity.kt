@@ -9,7 +9,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
@@ -35,8 +35,13 @@ import java.io.File
  *   – API 29+ : MediaStore.Downloads (aucune permission requise) ;
  *   – API ≤ 28 : écriture directe dans Environment.DIRECTORY_DOWNLOADS
  *     après demande de WRITE_EXTERNAL_STORAGE (maxSdkVersion 28).
+ * ⭐ 2026-12-19 — FlutterActivity → FlutterFragmentActivity : la connexion
+ * biométrique (local_auth / empreinte digitale + reconnaissance faciale)
+ * repose sur le BiometricPrompt d'AndroidX, une API FRAGMENT — elle exige
+ * une FragmentActivity (FlutterFragmentActivity en est une). Les canaux
+ * deeplink/storage et le cycle de vie restent strictement identiques.
  */
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
 
     companion object {
         const val CHANNEL = "app/deeplink"

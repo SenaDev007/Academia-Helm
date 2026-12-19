@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/auth/auth_controller.dart';
+import '../../core/auth/biometric_auth_service.dart';
 import '../../core/constants/api_constants.dart';
 import '../../core/models/models.dart';
 import '../../core/storage/session_store.dart';
@@ -66,6 +67,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final FocusNode _identifierFocus = FocusNode();
   final FocusNode _passwordFocus = FocusNode();
 
+  // ── ⭐ 2026-12-19 — CONNEXION BIOMÉTRIQUE ──
+  //    _biomReady : identifiants mémorisés + biométrie disponible et
+  //    enregistrée sur CE téléphone → bouton de déverrouillage visible et
+  //    prompt automatique une fois à l'ouverture de l'écran.
+  bool _biomReady = false;
+  BiometricKind _biomKind = BiometricKind.unknown;
+  bool _biomPrompting = false;
+  bool _biomAutoPromptDone = false;
+
   bool get _testTenantDetected {
     final PublicSchool? s = _school;
     return isTestCredentialsTenant(s?.effectiveSlug) ||
@@ -111,6 +121,315 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     _identifierFocus.addListener(_onFieldFocus);
     _passwordFocus.addListener(_onFieldFocus);
     _loadSchool();
+    // ⭐ 2026-12-19 — biométrie : bouton de déverrouillage + prompt
+    //    automatique unique si des identifiants sont mémorisés.
+    _initBiometric();
+  }
+
+  // ── ⭐ 2026-12-19 — CONNEXION BIOMÉTRIQUE ──────────────────────────────
+  String get _biomActionLabel {
+    switch (_biomKind) {
+      case BiometricKind.face:
+        return 'Se connecter avec la reconnaissance faciale';
+      case BiometricKind.fingerprint:
+        return "Se connecter avec l'empreinte digitale";
+      case BiometricKind.iris:
+        return "Se connecter avec la reconnaissance d'iris";
+      case BiometricKind.unknown:
+        return 'Se connecter avec la biométrie';
+    }
+  }
+
+  IconData get _biomIcon {
+    switch (_biomKind) {
+      case BiometricKind.face:
+        return Icons.face_outlined;
+      case BiometricKind.iris:
+        return Icons.visibility_outlined;
+      case BiometricKind.fingerprint:
+      case BiometricKind.unknown:
+        return Icons.fingerprint;
+    }
+  }
+
+  String get _biomReason =>
+      'Confirmez votre ${biometricLabel(_biomKind)} pour vous connecter à Academia Helm.';
+
+  /// Charge l'état biométrique de l'écran : identifiants mémorisés sur ce
+  /// téléphone + biométrie réellement disponible/enregistrée dans l'OS
+  /// (changement d'appareil, empreintes effacées → bouton masqué). Si tout
+  /// est prêt, le prompt système est proposé AUTOMATIQUEMENT une seule fois
+  /// — l'utilisateur annule et reste sur le formulaire classique.
+  Future<void> _initBiometric() async {
+    final SessionStore store = ref.read(sessionStoreProvider);
+    final BiometricAuthService bio = ref.read(biometricServiceProvider);
+    if (!await store.biometricEnabled()) return;
+    if (!await bio.canUse() || !await bio.hasEnrolledBiometrics()) return;
+    final BiometricKind kind = await bio.kind();
+    if (!mounted) return;
+    setState(() {
+      _biomReady = true;
+      _biomKind = kind;
+    });
+    if (_biomAutoPromptDone) return;
+    _biomAutoPromptDone = true;
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    if (mounted && _biomReady && !_loading) {
+      _biometricUnlock();
+    }
+  }
+
+  /// Déverrouillage biométrique : vérification système puis rejeu des
+  /// identifiants chiffrés sur le MÊME endpoint /auth/login qu'une saisie
+  /// manuelle (le serveur reste l'autorité — la biométrie ne fait que
+  /// remplacer la ressaisie).
+  Future<void> _biometricUnlock() async {
+    if (_biomPrompting || _loading) return;
+    setState(() => _biomPrompting = true);
+    try {
+      final BiometricAuthService bio = ref.read(biometricServiceProvider);
+      final bool ok = await bio.authenticate(_biomReason);
+      if (!ok || !mounted) return; // annulé / échec → formulaire classique
+      final SessionStore store = ref.read(sessionStoreProvider);
+      final ({String identifier, String password, String tenantId, String portalType})? creds =
+          await store.readBiometricCredentials();
+      if (creds == null || !mounted) {
+        setState(() => _biomReady = false);
+        return;
+      }
+      setState(() => _loading = true);
+      _identifier.text = creds.identifier;
+      await store.setRememberEmail(true);
+      if (creds.identifier.contains('@')) {
+        await store.saveLastEmail(creds.identifier);
+      }
+      final LoginOutcome outcome = await ref
+          .read(authControllerProvider.notifier)
+          .login(
+            identifier: creds.identifier,
+            password: creds.password,
+            tenantId: creds.tenantId.isNotEmpty ? creds.tenantId : (_school?.id ?? ''),
+            portalType: creds.portalType,
+          );
+      if (!mounted) return;
+      switch (outcome) {
+        case LoginOutcome.success:
+          // Le routeur redirige automatiquement vers le shell du rôle.
+          break;
+        case LoginOutcome.twoFactorRequired:
+          context.push('/two-factor');
+          break;
+        case LoginOutcome.failure:
+          // Identifiants mémorisés devenus INVALIDES (mot de passe changé,
+          // compte supprimé/suspendu) → purge immédiate : pas de boucle
+          // d'échec à chaque déverrouillage. Une panne RÉSEAU ne purge PAS.
+          final String err =
+              ref.read(authControllerProvider).lastError ?? '';
+          final String low = err.toLowerCase();
+          final bool invalidCredentials = low.contains('identifiant') ||
+              low.contains('mot de passe') ||
+              low.contains('incorrect') ||
+              low.contains('invalide') ||
+              low.contains('introuvable');
+          if (invalidCredentials) {
+            await store.clearBiometricCredentials();
+            _biomReady = false;
+          }
+          setState(() => _error = err.isEmpty
+              ? 'Déverrouillage biométrique impossible — connectez-vous avec vos identifiants.'
+              : err);
+          break;
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _biomPrompting = false;
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  /// Après UNE connexion manuelle réussie :
+  ///   • biométrie déjà active → les identifiants de CE compte remplacent
+  ///     les mémorisés (dernier compte connecté = compte déverrouillé) ;
+  ///   • biométrie inactive, jamais refusée et matériel présent →
+  ///     PROPOSITION D'ACTIVATION (consigne direction : à la première
+  ///     connexion, l'app demande l'empreinte / le visage).
+  Future<void> _afterSuccessfulLoginBiometric() async {
+    final SessionStore store = ref.read(sessionStoreProvider);
+    final BiometricAuthService bio = ref.read(biometricServiceProvider);
+    if (!await bio.canUse()) return;
+    final String identifier = _identifier.text.trim();
+    final String password = _password.text;
+    final String tenantId = _school?.id ?? '';
+    final String portalType = _tab.apiValue;
+    if (await store.biometricEnabled()) {
+      await store.saveBiometricCredentials(
+        identifier: identifier,
+        password: password,
+        tenantId: tenantId,
+        portalType: portalType,
+      );
+      return;
+    }
+    if (await store.biometricDeclined()) return;
+    if (!await bio.hasEnrolledBiometrics()) return;
+    if (!mounted) return;
+    final BiometricKind kind = await bio.kind();
+    if (!mounted) return;
+    setState(() => _biomKind = kind); // libellé précis du prompt d'activation
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (BuildContext ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+            20, 20, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: HelmPalette.navySite.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    switch (kind) {
+                      BiometricKind.face => Icons.face_outlined,
+                      BiometricKind.iris => Icons.visibility_outlined,
+                      _ => Icons.fingerprint,
+                    },
+                    size: 26,
+                    color: HelmPalette.navySite,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    'Connexion biométrique',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: HelmPalette.navy900,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Activer la connexion avec votre ${biometricLabel(kind)} sur ce téléphone ? '
+                  'Aux prochaines connexions, vous ouvrez votre session '
+                  'd\'un simple geste — sans ressaisir vos identifiants ni '
+                  'votre mot de passe.',
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: HelmPalette.graphite700,
+                height: 1.45,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Vos identifiants restent chiffrés dans le coffre sécurisé de '
+                  'cet appareil et ne sont débloqués qu\'après une '
+                  'vérification biométrique réussie.',
+              style: TextStyle(
+                fontSize: 10.5,
+                color: HelmPalette.graphite500.withValues(alpha: 0.9),
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      // Plus jamais de proposition sur ce téléphone —
+                      // réactivation possible depuis « Mon profil ».
+                      store.setBiometricDeclined(true);
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: HelmPalette.graphite700,
+                      side: const BorderSide(color: HelmPalette.borderInput),
+                      minimumSize: const Size.fromHeight(46),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                    ),
+                    child: const Text(
+                      'Plus tard',
+                      style: TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: GradientButton(
+                    label: 'Activer',
+                    icon: Icons.enhanced_encryption_outlined,
+                    height: 46,
+                    onPressed: () async {
+                      Navigator.of(ctx).pop();
+                      await _activateBiometric(
+                        identifier: identifier,
+                        password: password,
+                        tenantId: tenantId,
+                        portalType: portalType,
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Activation : vérification biométrique RÉELLE du propriétaire de
+  /// l'appareil, puis chiffrement des identifiants de la session qui vient
+  /// de réussir. « Plus tard » ou annulation → aucune donnée stockée.
+  Future<void> _activateBiometric({
+    required String identifier,
+    required String password,
+    required String tenantId,
+    required String portalType,
+  }) async {
+    final SessionStore store = ref.read(sessionStoreProvider);
+    final BiometricAuthService bio = ref.read(biometricServiceProvider);
+    final bool ok = await bio.authenticate(
+        'Confirmez votre ${biometricLabel(_biomKind)} pour activer la connexion biométrique.');
+    if (!ok) return; // annulé → rien n'est stocké, on ne représentera pas
+    await store.saveBiometricCredentials(
+      identifier: identifier,
+      password: password,
+      tenantId: tenantId,
+      portalType: portalType,
+    );
+    if (!mounted) return;
+    final BiometricKind kind = await bio.kind();
+    if (!mounted) return;
+    setState(() {
+      _biomReady = true;
+      _biomKind = kind;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      content: Text(
+          'Connexion biométrique activée — prochaine connexion sans mot de passe.'),
+      backgroundColor: Color(0xFF0F766E),
+    ));
   }
 
   Future<void> _loadSchool() async {
@@ -216,6 +535,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     switch (outcome) {
       case LoginOutcome.success:
+        // ⭐ 2026-12-19 — biométrie : activation proposée à la PREMIÈRE
+        //    connexion réussie / mise à jour silencieuse des identifiants
+        //    mémorisés aux suivantes (aucun blocage — feu de fond).
+        _afterSuccessfulLoginBiometric();
         // Le routeur redirige automatiquement vers le shell du rôle.
         break;
       case LoginOutcome.twoFactorRequired:
@@ -703,6 +1026,48 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           loading: _loading,
                           height: 50,
                         ),
+
+                        // ── ⭐ 2026-12-19 — CONNEXION BIOMÉTRIQUE :
+                        //    déverrouillage sans identifiants sur CE
+                        //    téléphone (bouton visible uniquement si des
+                        //    identifiants mémorisés existent ET que la
+                        //    biométrie est disponible dans l'OS). ──
+                        if (_biomReady) ...<Widget>[
+                          const SizedBox(height: 14),
+                          OutlinedButton.icon(
+                            onPressed:
+                                _biomPrompting ? null : _biometricUnlock,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: HelmPalette.navy700,
+                              backgroundColor:
+                                  HelmPalette.navySite.withValues(alpha: 0.04),
+                              side: BorderSide(
+                                color:
+                                    HelmPalette.navySite.withValues(alpha: 0.45),
+                                width: 1.4,
+                              ),
+                              minimumSize: const Size.fromHeight(48),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: _biomPrompting
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2),
+                                  )
+                                : Icon(_biomIcon, size: 21),
+                            label: Text(
+                              _biomActionLabel,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
 
                         // ── Connexion Google — portail École uniquement
                         //    (même règle que le web : bouton visible sur

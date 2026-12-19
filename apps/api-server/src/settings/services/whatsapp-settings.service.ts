@@ -1297,17 +1297,26 @@ export class WhatsappSettingsService {
     //    NUMBER ID puis WABA (« Unsupported post request » selon l'objet) ;
     //    champs messaging_product + type + filename ; diagnostics complets.
     const phoneNumberId = this.config.get<string>('WHATSAPP_PHONE_NUMBER_ID', '').trim();
-    const targets = [phoneNumberId, wabaId].filter(Boolean);
+    // ⭐ Échantillon de TEMPLATE : la doc Meta impose POST /{WABA_ID}/media avec
+    //    messaging_product en PARAMÈTRE D'URL (le handle d'un /{PHONE_NUMBER_ID}/
+    //    media n'est valable que pour l'ENVOI — rejet 131009/2494102 « alias »).
+    //    On tente donc le WABA (query param) puis, en repli, le phone number id.
     const attempts: string[] = [];
+    const buildForm = () => {
+      const form = new FormData();
+      form.append('file', new Blob([Buffer.from(base64, 'base64')], { type: mime }), filename);
+      return form;
+    };
+    const targets: Array<{ url: string; withProductField: boolean }> = [
+      { url: `https://graph.facebook.com/${api}/${wabaId}/media?messaging_product=whatsapp`, withProductField: false },
+      ...(phoneNumberId ? [{ url: `https://graph.facebook.com/${api}/${phoneNumberId}/media?messaging_product=whatsapp`, withProductField: false }] : []),
+    ];
     for (const target of targets) {
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), 30000);
-      const form = new FormData();
-      form.append('messaging_product', 'whatsapp');
-      form.append('type', mime);
-      form.append('filename', filename);
-      form.append('file', new Blob([Buffer.from(base64, 'base64')], { type: mime }), filename);
-      const r = await fetch(`https://graph.facebook.com/${api}/${target}/media`, {
+      const form = buildForm();
+      if (target.withProductField) form.append('messaging_product', 'whatsapp');
+      const r = await fetch(target.url, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
         body: form as any,
@@ -1320,7 +1329,7 @@ export class WhatsappSettingsService {
       if (r.ok && json?.id) {
         return String(json.id);
       }
-      attempts.push(`${target}: ${txt.slice(0, 200)}`);
+      attempts.push(`${new URL(target.url).pathname}: ${txt.slice(0, 200)}`);
     }
     throw new BadRequestException(`Meta media upload échoué [${attempts.join(' | ')}]`);
   }

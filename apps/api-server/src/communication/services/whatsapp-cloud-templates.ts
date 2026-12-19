@@ -1,30 +1,41 @@
 /**
  * ============================================================================
- * WHATSAPP CLOUD — REGISTRE DES MODÈLES META (CDC YEHI OR Tech §10, §15.4)
+ * WHATSAPP CLOUD — REGISTRE DES MODÈLES META (catalogue v2.1 du promoteur)
  * ============================================================================
+ * ⭐ 2026-12-20 — GÉNÉRÉ depuis Templates_WhatsApp_Cloud_API_Meta_Academia_Helm
+ * _v2.1.docx (33 fiches ; n°32 code_verification = AUTHENTICATION/OTP optionnel,
+ * non soumis — format OTP non supporté par l'endpoint de création).
  *
- * Les 7 modèles de messages à soumettre à Meta (français). Chaque corps :
- *   - commence par le nom de l'école ({{school_name}}, injectée
- *     automatiquement), finit par le numéro de l'école ({{contact_ecole}}),
- *   - ajoute un bouton URL dynamique https://wa.me/{{whatsapp_number}}
- *     « Répondre à l'école ».
+ * Conformité aux fiches v2.1 :
+ *   - corps TELS QUELS du document (français accentué, apostrophes droites) ;
+ *   - EN-TÊTES : texte du document, SAUF recu_paiement / recu_boutique /
+ *     bulletin_published qui portent un PDF JOINT (header DOCUMENT — Meta
+ *     n'accepte qu'UN header : le document remplace l'en-tête texte) ;
+ *   - BOUTON unique « Consulter le site » : Meta exige la variable en FIN
+ *     d'URL (« not a valid URI » sur {{sous-domaine}}.academiahelm.com) → le
+ *     bouton pointe vers https://app.academiahelm.com/s/{{1}} qui redirige
+ *     vers https://<sous-domaine>.academiahelm.com (next.config.js) ;
+ *   - BLOC CONTACT école en fin de corps (school_whatsapp_link +
+ *     school_phone_number) injecté automatiquement par le service central ;
+ *   - FOOTER « Academia Helm | plateforme de pilotage d'établissement »
+ *     (consigne promoteur 20/12 — remplace « Academia Helm » du doc) ;
+ *   - ÉLÉMENTS CLÉS EN GRAS *...* (consigne promoteur 20/12).
  *
- * Règles de rédaction exigées par Meta (CDC §15.4 + retour promoteur
- * 2026-12-18 « I3 ») :
- *   - ⭐ VARIABLES NOMMÉES UNIQUEMENT : minuscules + tirets bas + chiffres,
- *     entre doubles accolades — ex. {{school_name}}, {{montant}}. Les
- *     formats positionnels {{1}}, {{2}}… sont REFUSÉS par Meta (« Ce modèle
- *     contient des paramètres de variables qui ne sont pas au bon format ») ;
- *   - une variable ne commence jamais le corps et ne le termine jamais ;
- *   - texte factuel, sans formule commerciale (évite le reclassement Marketing) ;
- *   - langue fr ; noms de modèles en minuscules/chiffres/tirets bas.
+ * ⚠ VARIABLES : Meta REJETE INSTANTANÉMENT tout modèle FR à variables nommées
+ *   {{snake_case}} (5 rejets <15 s prouvés : bulletin_publie, notif_bulletin_sco,
+ *   bull_mkt_test, compte_parent_identifiants, acces_compte_parent). Les
+ *   metaCreationPayload sont donc POSITIONNELS {{1}}..{{N}} ; les noms
+ *   sémantiques des fiches (parent_name, student_name…) restent le contrat des
+ *   modules appelants (bodyVariables → ordre positionnel à l'envoi).
  *
- * ⭐ À L'ENVOI : l'API Meta attend les paramètres en tableau POSITIONNEL dans
- *    l'ordre d'apparition des variables du corps (buildCloudSendComponents
- *    construit ce tableau depuis variableNames).
+ * bulletin_published et annonce_ecole : modèles DÉJÀ APPROUVÉS sous le même
+ * nom → mis à jour via POST /settings/whatsapp/edit-template (repasse PENDING).
  *
- * Le coût en crédits suit la catégorie (CDC §3) :
- *   UTILITY = 1 crédit, MARKETING = 6 crédits, AUTHENTICATION = 1 crédit.
+ * À l'ENVOI : buildCloudSendComponents construit header (PDF si DOCUMENT,
+ * handle fourni par l'appelant via __header_document_handle), body (paramètres
+ * positionnels) et bouton (sous-domaine). Injectées automatiquement :
+ * school_name, contact_ecole, school_whatsapp_link, school_phone_number,
+ * school_subdomain.
  * ============================================================================
  */
 
@@ -34,25 +45,24 @@ export type WhatsappCategory = 'UTILITY' | 'MARKETING' | 'AUTHENTICATION';
 export interface CloudTemplateDef {
   /** Clé interne stable utilisée par les modules appelants. */
   templateKey: string;
-  /** Nom du modèle tel qu'approuvé dans WhatsApp Manager. */
+  /** Nom du modèle tel qu'approuvé dans WhatsApp Manager (fiche v2.1). */
   metaName: string;
   language: string;
   category: WhatsappCategory;
-  /** 1 crédit (Utility/Authentication) ou 6 crédits (Marketing). */
+  /** 1 crédit (Utility) ou 6 crédits (Marketing). */
   creditCost: number;
-  /** Corps avec variables nommées {{snake_case}}. */
+  /** Corps avec variables POSITIONNELLES {{1}}..{{N}} (+ gras *...*). */
   bodyText: string;
-  /** Noms des variables dans l'ordre d'apparition (= variableNames). */
+  /** Noms SÉMANTIQUES des variables (fiches v2.1) dans l'ordre {{1}}..{{N}}. */
   bodyVariables: string[];
-  /**
-   * Noms SÉMANTIQUES des variables dans l'ordre d'apparition.
-   * Les modules appelants passent ces clés-là (ex. { montant, eleve, numero_recu }) ;
-   * `school_name` (1ʳᵉ var) et `contact_ecole` (dernière var) sont injectés
-   * automatiquement par le service central (CDC §10 : le corps commence par le
-   * nom de l'école et finit par son numéro).
-   */
+  /** Alias historique de bodyVariables. */
   variableNames: string[];
-  /** Bouton URL dynamique — le paramètre est le suffixe wa.me de l'école. */
+  /** Type d'en-tête soumis à Meta. */
+  headerType: 'NONE' | 'TEXT' | 'DOCUMENT';
+  /** En-tête texte du doc v2.1 (substitué par le PDF quand DOCUMENT). */
+  headerDocLabel?: string;
+  footerText?: string;
+  /** Bouton URL standard v2 (variable = sous-domaine de l'école). */
   buttonUrl: string;
   buttonText: string;
   /** Valeurs d'exemple réalistes (exigées par Meta à la création). */
@@ -61,281 +71,590 @@ export interface CloudTemplateDef {
   metaCreationPayload: Record<string, any>;
 }
 
-/** Numéro de téléphone d'école fictif pour les exemples Meta (Aucun indicatif en dur ailleurs). */
-const EXAMPLE_SCHOOL_PHONE_DISPLAY = '+229 01 97 00 00 00';
-const EXAMPLE_SCHOOL_PHONE_SUFFIX = '2290197000000';
+/** Footer standard demandé par le promoteur (2026-12-20) — 54 caractères. */
+const STANDARD_FOOTER = 'Academia Helm | plateforme de pilotage d\u2019établissement';
 
-/** Bouton URL « Répondre à l'école » — variable nommée (règle Meta I3). */
-const BUTTON_REPLY_URL = 'https://wa.me/{{whatsapp_number}}';
-const BUTTON_REPLY_TEXT = "Répondre à l'école";
+/** Bouton URL standard v2 — variable en FIN d'URL (contrainte Meta). */
+const BUTTON_CONSULTER = {
+  type: 'URL',
+  text: 'Consulter le site',
+  url: 'https://app.academiahelm.com/s/{{1}}',
+  example: ['cspeb'],
+};
 
-/**
- * Construit le payload de création Meta standard : BODY + bouton URL wa.me.
- */
+/** Payload de création standard : HEADER + BODY + FOOTER + BOUTON. */
 function buildMetaPayload(
   name: string,
   language: string,
   category: WhatsappCategory,
+  headerType: 'NONE' | 'TEXT' | 'DOCUMENT',
+  headerText: string,
   bodyText: string,
   example: string[],
-  buttonUrl: string,
-  buttonText: string,
+  withButton: boolean,
 ): Record<string, any> {
-  return {
-    name,
-    language,
-    category,
-    components: [
-      {
-        type: 'BODY',
-        text: bodyText,
-        example: { body_text: [example] },
-      },
-      {
-        type: 'BUTTONS',
-        buttons: [
-          {
-            type: 'URL',
-            text: buttonText,
-            url: buttonUrl,
-            example: [EXAMPLE_SCHOOL_PHONE_SUFFIX],
-          },
-        ],
-      },
-    ],
-  };
-}
-
-/**
- * ⭐ 2026-12-18 (I3) — Extrait les variables NOMMÉES {{snake_case}} d'un
- * corps, dans l'ordre de (première) apparition. Meta refuse les formats
- * positionnels {{1}}..{{N}} (« paramètres de variables qui ne sont pas au
- * bon format ») : les corps du catalogue n'utilisent PLUS que des noms
- * minuscules + tirets bas + chiffres.
- */
-function extractVariables(bodyText: string): string[] {
-  const names: string[] = [];
-  const re = /\{\{([a-z0-9_]+)\}\}/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(bodyText)) !== null) {
-    if (!names.includes(m[1])) names.push(m[1]);
+  const components: Record<string, any>[] = [];
+  if (headerType === 'TEXT' && headerText) {
+    components.push({ type: 'HEADER', format: 'TEXT', text: headerText });
+  } else if (headerType === 'DOCUMENT') {
+    // header_handle : échantillon PDF uploadé à la soumission (uploadMetaMedia).
+    components.push({ type: 'HEADER', format: 'DOCUMENT', example: { header_handle: ['<échantillon PDF uploadé>'] } });
   }
-  return names;
+  components.push({ type: 'BODY', text: bodyText, example: { body_text: [example] } });
+  components.push({ type: 'FOOTER', text: STANDARD_FOOTER });
+  if (withButton) components.push({ type: 'BUTTONS', buttons: [BUTTON_CONSULTER] });
+  return { name, language, category, components };
 }
-
-/* ────────────────────────────────────────────────────────────────────────────
- * Définition des 7 modèles du CDC §10 — variables nommées (I3)
- * ──────────────────────────────────────────────────────────────────────────── */
 
 export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
   {
-    templateKey: 'recu_paiement_scolarite',
-    metaName: 'recu_paiement_scolarite',
+    // 📄 PDF JOINT (header DOCUMENT — Meta : 1 header max, remplace l'en-tête texte « Reçu de paiement »).
+    templateKey: "recu_paiement",
+    metaName: "recu_paiement",
     language: 'fr',
     category: 'UTILITY',
     creditCost: 1,
-    // Corps EXACT imposé par le CDC §15.4 (5 variables nommées).
-    bodyText:
-      "Bonjour, {{school_name}} confirme la réception de {{montant}} FCFA pour {{eleve}}. Reçu n° {{numero_recu}}. Contact de l'école : {{contact_ecole}}. Merci.",
-    bodyVariables: extractVariables(
-      "Bonjour, {{school_name}} confirme la réception de {{montant}} FCFA pour {{eleve}}. Reçu n° {{numero_recu}}. Contact de l'école : {{contact_ecole}}. Merci.",
-    ),
-    variableNames: ['school_name', 'montant', 'eleve', 'numero_recu', 'contact_ecole'],
-    buttonUrl: BUTTON_REPLY_URL,
-    buttonText: BUTTON_REPLY_TEXT,
-    example: ['École Les Étoiles', '25 000', 'Aïcha K.', 'REC-2026-0142', EXAMPLE_SCHOOL_PHONE_DISPLAY],
-    metaCreationPayload: buildMetaPayload(
-      'recu_paiement_scolarite',
-      'fr',
-      'UTILITY',
-      "Bonjour, {{school_name}} confirme la réception de {{montant}} FCFA pour {{eleve}}. Reçu n° {{numero_recu}}. Contact de l'école : {{contact_ecole}}. Merci.",
-      ['École Les Étoiles', '25 000', 'Aïcha K.', 'REC-2026-0142', EXAMPLE_SCHOOL_PHONE_DISPLAY],
-      BUTTON_REPLY_URL,
-      BUTTON_REPLY_TEXT,
-    ),
+    bodyText: "Bonjour {{1}},\n\nNous confirmons la réception de votre paiement à {{2}}.\n\nReçu n° : {{3}}\nDate : {{4}}\nMode de paiement : {{5}}\nÉlève : *{{6}}* ({{7}})\n\nFrais d'inscription / réinscription : {{8}} FCFA\nFrais de scolarité : {{9}} FCFA\nRéduction accordée : {{10}}\nNet à payer : *{{11}}* FCFA\nMontant payé ce jour : *{{12}}* FCFA\nSolde restant : *{{13}}* FCFA\n\nAchats Academia Shop encaissés avec ce paiement : {{14}}\n\nLe reçu PDF officiel détaillé est disponible dans votre espace parent Academia Helm.\n\nWhatsApp de l'école : {{15}}\nAppeler l'école : {{16}}\nCordialement,\nLa Direction",
+    bodyVariables: ["parent_name", "school_name", "receipt_number", "payment_date", "payment_method", "student_name", "class_name", "registration_fee", "tuition_total", "discount_amount", "total_due", "amount_paid", "balance_after", "shop_summary", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["parent_name", "school_name", "receipt_number", "payment_date", "payment_method", "student_name", "class_name", "registration_fee", "tuition_total", "discount_amount", "total_due", "amount_paid", "balance_after", "shop_summary", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'DOCUMENT',
+    headerDocLabel: "Reçu de paiement",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["M. ADANDE", "CSPEB", "CSPEBE-R-26-00002", "18/12/2026", "Espèces", "Aicha ADANDE", "6ème A", "15 000", "160 000", "20 000", "155 000", "70 500", "105 000", "2 kits scolaires (10 000 FCFA), 3 manuels scolaires (10 500 FCFA) - total boutique 20 500 FCFA", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("recu_paiement", 'fr', 'UTILITY', 'DOCUMENT', "Reçu de paiement", "Bonjour {{1}},\n\nNous confirmons la réception de votre paiement à {{2}}.\n\nReçu n° : {{3}}\nDate : {{4}}\nMode de paiement : {{5}}\nÉlève : *{{6}}* ({{7}})\n\nFrais d'inscription / réinscription : {{8}} FCFA\nFrais de scolarité : {{9}} FCFA\nRéduction accordée : {{10}}\nNet à payer : *{{11}}* FCFA\nMontant payé ce jour : *{{12}}* FCFA\nSolde restant : *{{13}}* FCFA\n\nAchats Academia Shop encaissés avec ce paiement : {{14}}\n\nLe reçu PDF officiel détaillé est disponible dans votre espace parent Academia Helm.\n\nWhatsApp de l'école : {{15}}\nAppeler l'école : {{16}}\nCordialement,\nLa Direction", ["M. ADANDE", "CSPEB", "CSPEBE-R-26-00002", "18/12/2026", "Espèces", "Aicha ADANDE", "6ème A", "15 000", "160 000", "20 000", "155 000", "70 500", "105 000", "2 kits scolaires (10 000 FCFA), 3 manuels scolaires (10 500 FCFA) - total boutique 20 500 FCFA", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
   },
   {
-    templateKey: 'rappel_echeance_scolarite',
-    metaName: 'rappel_echeance_scolarite',
+    // 📄 PDF JOINT (header DOCUMENT — Meta : 1 header max, remplace l'en-tête texte « Recu de boutique »).
+    templateKey: "recu_boutique",
+    metaName: "recu_boutique",
     language: 'fr',
     category: 'UTILITY',
     creditCost: 1,
-    bodyText:
-      "Bonjour, {{school_name}} vous informe que l'échéance de scolarité de {{eleve}} approche. Montant restant : {{montant_restant}} FCFA. Date limite : {{date_limite}}. Contact de l'école : {{contact_ecole}}. Merci.",
-    bodyVariables: extractVariables(
-      "Bonjour, {{school_name}} vous informe que l'échéance de scolarité de {{eleve}} approche. Montant restant : {{montant_restant}} FCFA. Date limite : {{date_limite}}. Contact de l'école : {{contact_ecole}}. Merci.",
-    ),
-    variableNames: ['school_name', 'eleve', 'montant_restant', 'date_limite', 'contact_ecole'],
-    buttonUrl: BUTTON_REPLY_URL,
-    buttonText: BUTTON_REPLY_TEXT,
-    example: ['École Les Étoiles', 'Aïcha K.', '15 000', '30/09/2026', EXAMPLE_SCHOOL_PHONE_DISPLAY],
-    metaCreationPayload: buildMetaPayload(
-      'rappel_echeance_scolarite',
-      'fr',
-      'UTILITY',
-      "Bonjour, {{school_name}} vous informe que l'échéance de scolarité de {{eleve}} approche. Montant restant : {{montant_restant}} FCFA. Date limite : {{date_limite}}. Contact de l'école : {{contact_ecole}}. Merci.",
-      ['École Les Étoiles', 'Aïcha K.', '15 000', '30/09/2026', EXAMPLE_SCHOOL_PHONE_DISPLAY],
-      BUTTON_REPLY_URL,
-      BUTTON_REPLY_TEXT,
-    ),
+    bodyText: "Bonjour {{1}},\n\nNous confirmons votre achat à la boutique de {{2}} (Academia Shop).\n\nReçu n° : {{3}}\nDate : {{4}}\nMode de paiement : {{5}}\nÉlève : *{{6}}* ({{7}})\n\nArticles achetés : {{8}}\nTotal payé : *{{9}}* FCFA\n\nLe reçu PDF officiel détaillé est disponible dans votre espace parent Academia Helm.\n\nWhatsApp de l'école : {{10}}\nAppeler l'école : {{11}}\nCordialement,\nLa Direction",
+    bodyVariables: ["parent_name", "school_name", "receipt_number", "payment_date", "payment_method", "student_name", "class_name", "shop_items", "shop_total", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["parent_name", "school_name", "receipt_number", "payment_date", "payment_method", "student_name", "class_name", "shop_items", "shop_total", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'DOCUMENT',
+    headerDocLabel: "Recu de boutique",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["M. ADANDE", "CSPEB", "CSPEBE-SHOP-26-00045", "18/12/2026", "Mobile Money", "Aicha ADANDE", "6ème A", "2 kits scolaires (5 000 FCFA l'unité), 3 manuels scolaires (3 500 FCFA l'unité)", "20 500", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("recu_boutique", 'fr', 'UTILITY', 'DOCUMENT', "Recu de boutique", "Bonjour {{1}},\n\nNous confirmons votre achat à la boutique de {{2}} (Academia Shop).\n\nReçu n° : {{3}}\nDate : {{4}}\nMode de paiement : {{5}}\nÉlève : *{{6}}* ({{7}})\n\nArticles achetés : {{8}}\nTotal payé : *{{9}}* FCFA\n\nLe reçu PDF officiel détaillé est disponible dans votre espace parent Academia Helm.\n\nWhatsApp de l'école : {{10}}\nAppeler l'école : {{11}}\nCordialement,\nLa Direction", ["M. ADANDE", "CSPEB", "CSPEBE-SHOP-26-00045", "18/12/2026", "Mobile Money", "Aicha ADANDE", "6ème A", "2 kits scolaires (5 000 FCFA l'unité), 3 manuels scolaires (3 500 FCFA l'unité)", "20 500", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
   },
   {
-    templateKey: 'absence_eleve',
-    metaName: 'absence_eleve',
+    templateKey: "relance_scolarite_1",
+    metaName: "relance_scolarite_1",
     language: 'fr',
     category: 'UTILITY',
     creditCost: 1,
-    bodyText:
-      "Bonjour, {{school_name}} signale l'absence de {{eleve}} enregistrée le {{date_absence}}. Contact de l'école : {{contact_ecole}}. Merci.",
-    bodyVariables: extractVariables(
-      "Bonjour, {{school_name}} signale l'absence de {{eleve}} enregistrée le {{date_absence}}. Contact de l'école : {{contact_ecole}}. Merci.",
-    ),
-    variableNames: ['school_name', 'eleve', 'date_absence', 'contact_ecole'],
-    buttonUrl: BUTTON_REPLY_URL,
-    buttonText: BUTTON_REPLY_TEXT,
-    example: ['École Les Étoiles', 'Aïcha K.', '15/09/2026', EXAMPLE_SCHOOL_PHONE_DISPLAY],
-    metaCreationPayload: buildMetaPayload(
-      'absence_eleve',
-      'fr',
-      'UTILITY',
-      "Bonjour, {{school_name}} signale l'absence de {{eleve}} enregistrée le {{date_absence}}. Contact de l'école : {{contact_ecole}}. Merci.",
-      ['École Les Étoiles', 'Aïcha K.', '15/09/2026', EXAMPLE_SCHOOL_PHONE_DISPLAY],
-      BUTTON_REPLY_URL,
-      BUTTON_REPLY_TEXT,
-    ),
+    bodyText: "Bonjour {{1}},\n \nNous vous rappelons qu'un solde reste à régler pour les frais scolaires de votre enfant à {{2}}.\n \nÉlève : *{{3}}*\nClasse : {{4}}\nFrais concernés : {{5}}\nSolde restant : *{{6}}* FCFA\nAnnée scolaire : {{7}}\n \nMerci de bien vouloir procéder au règlement dans les meilleurs délais. Pour toute question, contactez l'administration de l'établissement.\n \n\nWhatsApp de l'école : {{8}}\nAppeler l'école : {{9}}\nCordialement,\nLa Direction",
+    bodyVariables: ["parent_name", "school_name", "student_name", "class_name", "fee_label", "balance_due", "academic_year_name", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["parent_name", "school_name", "student_name", "class_name", "fee_label", "balance_due", "academic_year_name", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Rappel de paiement",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["M. ADANDE", "CSPEB", "Aicha ADANDE", "6ème A", "Frais de scolarité - Décembre", "21 000", "2026-2027", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("relance_scolarite_1", 'fr', 'UTILITY', 'TEXT', "Rappel de paiement", "Bonjour {{1}},\n \nNous vous rappelons qu'un solde reste à régler pour les frais scolaires de votre enfant à {{2}}.\n \nÉlève : *{{3}}*\nClasse : {{4}}\nFrais concernés : {{5}}\nSolde restant : *{{6}}* FCFA\nAnnée scolaire : {{7}}\n \nMerci de bien vouloir procéder au règlement dans les meilleurs délais. Pour toute question, contactez l'administration de l'établissement.\n \n\nWhatsApp de l'école : {{8}}\nAppeler l'école : {{9}}\nCordialement,\nLa Direction", ["M. ADANDE", "CSPEB", "Aicha ADANDE", "6ème A", "Frais de scolarité - Décembre", "21 000", "2026-2027", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
   },
   {
-    // ⭐ 2026-12-19 — modèle RÉEL APPROUVÉ par Meta (WABA 2379627572877752,
-    //    qualité GREEN) : bulletin_published (fr, UTILITY, variables
-    //    POSITIONNELLES {{1}}..{{4}}, SANS header ni boutons ni footer).
-    //    RÈGLE META (prouvée par sondes A/B du 19/12) : les modèles FR à
-    //    variables NOMMÉES {{snake_case}} sont rejetés INSTANTANÉMENT — les
-    //    metaCreationPayload soumis à Meta restent donc POSITIONNELS ; les noms
-    //    sémantiques (parent_name…) servent uniquement au mapping interne
-    //    (bodyVariables → ordre des paramètres positionnels à l'envoi).
-    templateKey: 'bulletin_published',
-    metaName: 'bulletin_published',
+    templateKey: "relance_scolarite_2",
+    metaName: "relance_scolarite_2",
     language: 'fr',
     category: 'UTILITY',
     creditCost: 1,
-    bodyText:
-      "Bonjour {{parent_name}},\n\nLe bulletin de {{student_name}} pour {{period_name}} est désormais disponible à {{school_name}}.\n\nVous pouvez le consulter et le télécharger depuis votre espace parent Academia Helm, rubrique Bulletin.\n\nCordialement,\nLa Direction",
-    bodyVariables: ['parent_name', 'student_name', 'period_name', 'school_name'],
-    variableNames: ['parent_name', 'student_name', 'period_name', 'school_name'],
-    // Pas de bouton : le modèle Meta approuvé n'en contient aucun —
-    // buildCloudSendComponents n'émet le composant button QUE si buttonUrl
-    // est non vide (sinon erreur Meta #100 Invalid parameter).
+    bodyText: "Bonjour {{1}},\n \nMalgré notre précédent rappel, le solde des frais scolaires de votre enfant à {{2}} reste impayé.\n \nÉlève : *{{3}}*\nClasse : {{4}}\nFrais concernés : {{5}}\nSolde restant : *{{6}}* FCFA\nAnnée scolaire : {{7}}\n \nNous vous invitons à régulariser cette situation dans les plus brefs délais afin d'éviter toute mesure conservatoire (blocage de l'accès aux résultats).\n \n\nWhatsApp de l'école : {{8}}\nAppeler l'école : {{9}}\nCordialement,\nLa Direction",
+    bodyVariables: ["parent_name", "school_name", "student_name", "class_name", "fee_label", "balance_due", "academic_year_name", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["parent_name", "school_name", "student_name", "class_name", "fee_label", "balance_due", "academic_year_name", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Rappel urgent de paiement",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["M. ADANDE", "CSPEB", "Aicha ADANDE", "6ème A", "Frais de scolarité - Décembre", "21 000", "2026-2027", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("relance_scolarite_2", 'fr', 'UTILITY', 'TEXT', "Rappel urgent de paiement", "Bonjour {{1}},\n \nMalgré notre précédent rappel, le solde des frais scolaires de votre enfant à {{2}} reste impayé.\n \nÉlève : *{{3}}*\nClasse : {{4}}\nFrais concernés : {{5}}\nSolde restant : *{{6}}* FCFA\nAnnée scolaire : {{7}}\n \nNous vous invitons à régulariser cette situation dans les plus brefs délais afin d'éviter toute mesure conservatoire (blocage de l'accès aux résultats).\n \n\nWhatsApp de l'école : {{8}}\nAppeler l'école : {{9}}\nCordialement,\nLa Direction", ["M. ADANDE", "CSPEB", "Aicha ADANDE", "6ème A", "Frais de scolarité - Décembre", "21 000", "2026-2027", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "mise_en_demeure",
+    metaName: "mise_en_demeure",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour {{1}},\n \nAprès plusieurs rappels restés sans suite, nous sommes au regret de vous informer qu'une mise en demeure finale est émise par {{2}} pour les frais scolaires de votre enfant.\n \nÉlève : *{{3}}*\nClasse : {{4}}\nFrais concernés : {{5}}\nSolde restant : *{{6}}* FCFA\nAnnée scolaire : {{7}}\n \nSans régularisation sous 8 jours, des mesures administratives seront engagées : suspension des services de l'établissement et blocage de l'accès aux résultats scolaires.\n \n\nWhatsApp de l'école : {{8}}\nAppeler l'école : {{9}}\nCordialement,\nLa Direction",
+    bodyVariables: ["parent_name", "school_name", "student_name", "class_name", "fee_label", "balance_due", "academic_year_name", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["parent_name", "school_name", "student_name", "class_name", "fee_label", "balance_due", "academic_year_name", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Mise en demeure finale",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["M. ADANDE", "CSPEB", "Aicha ADANDE", "6ème A", "Frais de scolarité - Décembre", "21 000", "2026-2027", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("mise_en_demeure", 'fr', 'UTILITY', 'TEXT', "Mise en demeure finale", "Bonjour {{1}},\n \nAprès plusieurs rappels restés sans suite, nous sommes au regret de vous informer qu'une mise en demeure finale est émise par {{2}} pour les frais scolaires de votre enfant.\n \nÉlève : *{{3}}*\nClasse : {{4}}\nFrais concernés : {{5}}\nSolde restant : *{{6}}* FCFA\nAnnée scolaire : {{7}}\n \nSans régularisation sous 8 jours, des mesures administratives seront engagées : suspension des services de l'établissement et blocage de l'accès aux résultats scolaires.\n \n\nWhatsApp de l'école : {{8}}\nAppeler l'école : {{9}}\nCordialement,\nLa Direction", ["M. ADANDE", "CSPEB", "Aicha ADANDE", "6ème A", "Frais de scolarité - Décembre", "21 000", "2026-2027", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    // ⭐ MISE À JOUR v2.1 via edit-template (modèle déjà approuvé sous ce nom) — repasse PENDING.
+    // 📄 PDF JOINT (header DOCUMENT — Meta : 1 header max, remplace l'en-tête texte « Bulletin disponible »).
+    templateKey: "bulletin_published",
+    metaName: "bulletin_published",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour {{1}},\n\nLe bulletin de *{{2}}* pour *{{3}}* est désormais disponible à {{4}}.\n\nConsultez et téléchargez le bulletin complet ici : {{5}}\nCe lien sécurisé reste valable 30 jours.\n\nWhatsApp de l'école : {{6}}\nAppeler l'école : {{7}}\nCordialement,\nLa Direction",
+    bodyVariables: ["parent_name", "student_name", "period_name", "school_name", "bulletin_link", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["parent_name", "student_name", "period_name", "school_name", "bulletin_link", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'DOCUMENT',
+    headerDocLabel: "Bulletin disponible",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["M. ADANDE", "Aicha ADANDE", "Premier trimestre 2026-2027", "CSPEB", "https://academiahelm.com/bulletin/8f3c1d9e2a", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("bulletin_published", 'fr', 'UTILITY', 'DOCUMENT', "Bulletin disponible", "Bonjour {{1}},\n\nLe bulletin de *{{2}}* pour *{{3}}* est désormais disponible à {{4}}.\n\nConsultez et téléchargez le bulletin complet ici : {{5}}\nCe lien sécurisé reste valable 30 jours.\n\nWhatsApp de l'école : {{6}}\nAppeler l'école : {{7}}\nCordialement,\nLa Direction", ["M. ADANDE", "Aicha ADANDE", "Premier trimestre 2026-2027", "CSPEB", "https://academiahelm.com/bulletin/8f3c1d9e2a", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "absence_created",
+    metaName: "absence_created",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour {{1}},\n \nNous vous informons que *{{2}}* a été marqué(e) absent(e) le {{3}} à {{4}}.\n \nJustification : {{5}}\n \nSi l'absence était prévue ou si vous disposez d'un justificatif, merci de contacter l'administration dans les plus brefs délais.\n \n\nWhatsApp de l'école : {{6}}\nAppeler l'école : {{7}}\nCordialement,\nLa Direction",
+    bodyVariables: ["parent_name", "student_name", "absence_date", "school_name", "justification", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["parent_name", "student_name", "absence_date", "school_name", "justification", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Absence enregistrée",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["M. ADANDE", "Aicha ADANDE", "07/12/2026", "CSPEB", "Rendez-vous médical", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("absence_created", 'fr', 'UTILITY', 'TEXT', "Absence enregistrée", "Bonjour {{1}},\n \nNous vous informons que *{{2}}* a été marqué(e) absent(e) le {{3}} à {{4}}.\n \nJustification : {{5}}\n \nSi l'absence était prévue ou si vous disposez d'un justificatif, merci de contacter l'administration dans les plus brefs délais.\n \n\nWhatsApp de l'école : {{6}}\nAppeler l'école : {{7}}\nCordialement,\nLa Direction", ["M. ADANDE", "Aicha ADANDE", "07/12/2026", "CSPEB", "Rendez-vous médical", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "exam_scheduled",
+    metaName: "exam_scheduled",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour {{1}},\n \nUn examen est programmé à {{2}} pour votre enfant.\n \nExamen : *{{3}}*\nType : {{4}}\nDate : *{{5}}*\n \nMerci de vous assurer que votre enfant est bien préparé(e) et présent(e) le jour venu.\n \n\nWhatsApp de l'école : {{6}}\nAppeler l'école : {{7}}\nCordialement,\nLa Direction",
+    bodyVariables: ["parent_name", "school_name", "exam_name", "exam_type", "exam_date", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["parent_name", "school_name", "exam_name", "exam_type", "exam_date", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Examen programmé",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["M. ADANDE", "CSPEB", "Composition du premier trimestre", "Composition", "15/12/2026", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("exam_scheduled", 'fr', 'UTILITY', 'TEXT', "Examen programmé", "Bonjour {{1}},\n \nUn examen est programmé à {{2}} pour votre enfant.\n \nExamen : *{{3}}*\nType : {{4}}\nDate : *{{5}}*\n \nMerci de vous assurer que votre enfant est bien préparé(e) et présent(e) le jour venu.\n \n\nWhatsApp de l'école : {{6}}\nAppeler l'école : {{7}}\nCordialement,\nLa Direction", ["M. ADANDE", "CSPEB", "Composition du premier trimestre", "Composition", "15/12/2026", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "facture_abonnement",
+    metaName: "facture_abonnement",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour {{1}},\n \nVeuillez trouver ci-après votre facture pour votre abonnement Academia Helm.\n \nFacture n° : *{{2}}*\nDescription : {{3}}\nMontant : *{{4}}* FCFA\nDate d'émission : {{5}}\nÉchéance de paiement : {{6}}\n \nLe règlement peut être effectué en ligne par FedaPay ou en espèces auprès de votre agent Academia Helm. Après paiement en espèces, un code d'activation à 6 chiffres vous sera envoyé par email pour confirmer votre abonnement.\n \nMerci pour votre confiance.\nL'équipe Academia Helm",
+    bodyVariables: ["etablissement", "invoice_number", "description", "amount", "issue_date", "due_date"],
+    variableNames: ["etablissement", "invoice_number", "description", "amount", "issue_date", "due_date"],
+    headerType: 'TEXT',
+    headerDocLabel: "Facture d'abonnement Academia Helm",
+    footerText: STANDARD_FOOTER,
     buttonUrl: '',
     buttonText: '',
-    example: ['M. ADANDE', 'Aicha ADANDE', 'Premier trimestre 2026-2027', 'Academia Helm'],
-    metaCreationPayload: {
-      name: 'bulletin_published',
-      language: 'fr',
-      category: 'UTILITY',
-      components: [
-        {
-          type: 'BODY',
-          text: 'Bonjour {{1}},\n\nLe bulletin de {{2}} pour {{3}} est désormais disponible à {{4}}.\n\nVous pouvez le consulter et le télécharger depuis votre espace parent Academia Helm, rubrique Bulletin.\n\nCordialement,\nLa Direction',
-          example: {
-            body_text: [['M. ADANDE', 'Aicha ADANDE', 'Premier trimestre 2026-2027', 'Academia Helm']],
-          },
-        },
-      ],
-    },
+    example: ["Collège d'Enseignement Général de Porto-Novo", "AH-SUB-2026-00012", "Abonnement Annuel - Plan Croissance", "180 000", "01/12/2026", "31/12/2026"],
+    metaCreationPayload: buildMetaPayload("facture_abonnement", 'fr', 'UTILITY', 'TEXT', "Facture d'abonnement Academia Helm", "Bonjour {{1}},\n \nVeuillez trouver ci-après votre facture pour votre abonnement Academia Helm.\n \nFacture n° : *{{2}}*\nDescription : {{3}}\nMontant : *{{4}}* FCFA\nDate d'émission : {{5}}\nÉchéance de paiement : {{6}}\n \nLe règlement peut être effectué en ligne par FedaPay ou en espèces auprès de votre agent Academia Helm. Après paiement en espèces, un code d'activation à 6 chiffres vous sera envoyé par email pour confirmer votre abonnement.\n \nMerci pour votre confiance.\nL'équipe Academia Helm", ["Collège d'Enseignement Général de Porto-Novo", "AH-SUB-2026-00012", "Abonnement Annuel - Plan Croissance", "180 000", "01/12/2026", "31/12/2026"], false),
   },
   {
-    // ⭐ déc. 2026 (demande promoteur) — IDENTIFIANTS DU COMPTE PARENT :
-    //    l'onglet Famille → « Création de compte » envoie les informations de
-    //    connexion (portail + identifiant + mot de passe) par l'API Cloud
-    //    WhatsApp Business (canal PREMIER, remplace le SMS Termii devenu
-    //    inopérant) — même chaîne que bulletin_disponible.
-    templateKey: 'compte_parent_identifiants',
-    metaName: 'compte_parent_identifiants',
+    // ⭐ MISE À JOUR v2.1 via edit-template (modèle déjà approuvé sous ce nom) — repasse PENDING.
+    templateKey: "annonce_ecole",
+    metaName: "annonce_ecole",
     language: 'fr',
     category: 'UTILITY',
     creditCost: 1,
-    bodyText:
-      "Bonjour, {{school_name}} informe que le compte parent de {{eleve}} est actif. Portail : {{portail}}. Identifiant : {{identifiant}}. Mot de passe : {{mot_de_passe}}. Contact de l'école : {{contact_ecole}}. Merci.",
-    bodyVariables: extractVariables(
-      "Bonjour, {{school_name}} informe que le compte parent de {{eleve}} est actif. Portail : {{portail}}. Identifiant : {{identifiant}}. Mot de passe : {{mot_de_passe}}. Contact de l'école : {{contact_ecole}}. Merci.",
-    ),
-    variableNames: ['school_name', 'eleve', 'portail', 'identifiant', 'mot_de_passe', 'contact_ecole'],
-    buttonUrl: BUTTON_REPLY_URL,
-    buttonText: BUTTON_REPLY_TEXT,
-    example: [
-      'École Les Étoiles',
-      'Aïcha K.',
-      'https://demo.academiahelm.com/login?portal=parent',
-      '01 97 00 00 00',
-      'soleil42',
-      EXAMPLE_SCHOOL_PHONE_DISPLAY,
-    ],
-    metaCreationPayload: buildMetaPayload(
-      'compte_parent_identifiants',
-      'fr',
-      'UTILITY',
-      "Bonjour, {{school_name}} informe que le compte parent de {{eleve}} est actif. Portail : {{portail}}. Identifiant : {{identifiant}}. Mot de passe : {{mot_de_passe}}. Contact de l'école : {{contact_ecole}}. Merci.",
-      [
-        'École Les Étoiles',
-        'Aïcha K.',
-        'https://demo.academiahelm.com/login?portal=parent',
-        '01 97 00 00 00',
-        'soleil42',
-        EXAMPLE_SCHOOL_PHONE_DISPLAY,
-      ],
-      BUTTON_REPLY_URL,
-      BUTTON_REPLY_TEXT,
-    ),
+    bodyText: "Bonjour {{1}},\n \nUne nouvelle annonce a été publiée par {{2}}.\n \nTitre : *{{3}}*\n \nMessage de l'annonce : {{4}}\n \nPour toute question, contactez l'administration de l'établissement.\n \n\nWhatsApp de l'école : {{5}}\nAppeler l'école : {{6}}\nCordialement,\nLa Direction",
+    bodyVariables: ["parent_name", "school_name", "announcement_title", "announcement_body", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["parent_name", "school_name", "announcement_title", "announcement_body", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Nouvelle annonce",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["M. ADANDE", "CSPEB", "Réunion de parents du 20 décembre", "La réunion de parents du premier trimestre se tiendra le samedi 20 décembre à 9h dans la cour de l'établissement", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("annonce_ecole", 'fr', 'UTILITY', 'TEXT', "Nouvelle annonce", "Bonjour {{1}},\n \nUne nouvelle annonce a été publiée par {{2}}.\n \nTitre : *{{3}}*\n \nMessage de l'annonce : {{4}}\n \nPour toute question, contactez l'administration de l'établissement.\n \n\nWhatsApp de l'école : {{5}}\nAppeler l'école : {{6}}\nCordialement,\nLa Direction", ["M. ADANDE", "CSPEB", "Réunion de parents du 20 décembre", "La réunion de parents du premier trimestre se tiendra le samedi 20 décembre à 9h dans la cour de l'établissement", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
   },
   {
-    templateKey: 'note_publiee',
-    metaName: 'note_publiee',
+    templateKey: "admission_recue",
+    metaName: "admission_recue",
     language: 'fr',
     category: 'UTILITY',
     creditCost: 1,
-    bodyText:
-      "Bonjour, {{school_name}} informe qu'une nouvelle note a été publiée pour {{eleve}} en {{matiere}}. Note obtenue : {{note}}. Contact de l'école : {{contact_ecole}}. Merci.",
-    bodyVariables: extractVariables(
-      "Bonjour, {{school_name}} informe qu'une nouvelle note a été publiée pour {{eleve}} en {{matiere}}. Note obtenue : {{note}}. Contact de l'école : {{contact_ecole}}. Merci.",
-    ),
-    variableNames: ['school_name', 'eleve', 'matiere', 'note', 'contact_ecole'],
-    buttonUrl: BUTTON_REPLY_URL,
-    buttonText: BUTTON_REPLY_TEXT,
-    example: ['École Les Étoiles', 'Aïcha K.', 'Mathématiques', '14,5/20', EXAMPLE_SCHOOL_PHONE_DISPLAY],
-    metaCreationPayload: buildMetaPayload(
-      'note_publiee',
-      'fr',
-      'UTILITY',
-      "Bonjour, {{school_name}} informe qu'une nouvelle note a été publiée pour {{eleve}} en {{matiere}}. Note obtenue : {{note}}. Contact de l'école : {{contact_ecole}}. Merci.",
-      ['École Les Étoiles', 'Aïcha K.', 'Mathématiques', '14,5/20', EXAMPLE_SCHOOL_PHONE_DISPLAY],
-      BUTTON_REPLY_URL,
-      BUTTON_REPLY_TEXT,
-    ),
+    bodyText: "Bonjour {{1}},\n \nNous accusons réception de la demande d'admission de *{{2}}* pour l'année scolaire {{3}} en classe de {{4}} auprès de l'établissement {{5}}.\n \nNuméro de dossier : {{6}}\n \nNotre équipe pédagogique examinera votre demande dans les meilleurs délais et reviendra vers vous pour les prochaines étapes.\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\nCordialement,\nLa Direction",
+    bodyVariables: ["parent_name", "student_name", "academic_year", "class_name", "school_name", "file_number", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["parent_name", "student_name", "academic_year", "class_name", "school_name", "file_number", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Accuse de réception - Admission",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["M. ADANDE", "Aicha ADANDE", "2025-2026", "CP1", "CSPEB", "ADM-2025-001", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("admission_recue", 'fr', 'UTILITY', 'TEXT', "Accuse de réception - Admission", "Bonjour {{1}},\n \nNous accusons réception de la demande d'admission de *{{2}}* pour l'année scolaire {{3}} en classe de {{4}} auprès de l'établissement {{5}}.\n \nNuméro de dossier : {{6}}\n \nNotre équipe pédagogique examinera votre demande dans les meilleurs délais et reviendra vers vous pour les prochaines étapes.\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\nCordialement,\nLa Direction", ["M. ADANDE", "Aicha ADANDE", "2025-2026", "CP1", "CSPEB", "ADM-2025-001", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
   },
   {
-    templateKey: 'annonce_ecole',
-    metaName: 'annonce_ecole',
+    templateKey: "inscription_confirmee",
+    metaName: "inscription_confirmee",
     language: 'fr',
-    category: 'MARKETING',
-    creditCost: 6,
-    bodyText:
-      "Bonjour, {{school_name}} vous informe : {{annonce}}. Contact de l'école : {{contact_ecole}}. Merci.",
-    bodyVariables: extractVariables(
-      "Bonjour, {{school_name}} vous informe : {{annonce}}. Contact de l'école : {{contact_ecole}}. Merci.",
-    ),
-    variableNames: ['school_name', 'annonce', 'contact_ecole'],
-    buttonUrl: BUTTON_REPLY_URL,
-    buttonText: BUTTON_REPLY_TEXT,
-    example: ['École Les Étoiles', 'Réunion de parents le 20/10/2026 à 10 h dans la cour de l\u2019école', EXAMPLE_SCHOOL_PHONE_DISPLAY],
-    metaCreationPayload: buildMetaPayload(
-      'annonce_ecole',
-      'fr',
-      'MARKETING',
-      "Bonjour, {{school_name}} vous informe : {{annonce}}. Contact de l'école : {{contact_ecole}}. Merci.",
-      ['École Les Étoiles', 'Réunion de parents le 20/10/2026 à 10 h dans la cour de l\u2019école', EXAMPLE_SCHOOL_PHONE_DISPLAY],
-      BUTTON_REPLY_URL,
-      BUTTON_REPLY_TEXT,
-    ),
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour {{1}},\n \nFélicitations ! L'inscription de *{{2}}* est officiellement confirmée à l'établissement {{3}}.\n \nClasse : {{4}}\nMatricule : {{5}}\nAnnée scolaire : {{6}}\n \nConservez précieusement ce matricule : il vous sera demande pour toute communication avec l'école.\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\nCordialement,\nLa Direction",
+    bodyVariables: ["parent_name", "student_name", "school_name", "class_name", "student_id", "academic_year", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["parent_name", "student_name", "school_name", "class_name", "student_id", "academic_year", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Inscription confirmée",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["M. ADANDE", "Aicha ADANDE", "CSPEB", "CP1", "001", "2025-2026", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("inscription_confirmee", 'fr', 'UTILITY', 'TEXT', "Inscription confirmée", "Bonjour {{1}},\n \nFélicitations ! L'inscription de *{{2}}* est officiellement confirmée à l'établissement {{3}}.\n \nClasse : {{4}}\nMatricule : {{5}}\nAnnée scolaire : {{6}}\n \nConservez précieusement ce matricule : il vous sera demande pour toute communication avec l'école.\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\nCordialement,\nLa Direction", ["M. ADANDE", "Aicha ADANDE", "CSPEB", "CP1", "001", "2025-2026", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "candidature_recue",
+    metaName: "candidature_recue",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour *{{1}}*,\n \nNous avons bien reçu votre candidature pour le poste de {{2}} auprès de l'établissement {{3}}.\n \nVotre profil sera examiné par notre équipe de recrutement. Si votre candidature est retenue, vous serez contacté(e) pour la suite du processus.\n \n\nWhatsApp de l'école : {{4}}\nAppeler l'école : {{5}}\nCordialement,\nL'équipe RH",
+    bodyVariables: ["candidate_name", "job_title", "school_name", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["candidate_name", "job_title", "school_name", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Candidature reçue",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["Erhel DEGBE", "Professeur de Mathématiques", "CSPEB", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("candidature_recue", 'fr', 'UTILITY', 'TEXT', "Candidature reçue", "Bonjour *{{1}}*,\n \nNous avons bien reçu votre candidature pour le poste de {{2}} auprès de l'établissement {{3}}.\n \nVotre profil sera examiné par notre équipe de recrutement. Si votre candidature est retenue, vous serez contacté(e) pour la suite du processus.\n \n\nWhatsApp de l'école : {{4}}\nAppeler l'école : {{5}}\nCordialement,\nL'équipe RH", ["Erhel DEGBE", "Professeur de Mathématiques", "CSPEB", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "entretien_programme",
+    metaName: "entretien_programme",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour *{{1}}*,\n \nUn entretien est programmé pour votre candidature au poste de {{2}} chez {{3}}.\n \nDate : {{4}}\nHeure : {{5}}\nFormat : {{6}}\nÉvaluateur : {{7}}\n \nLien / Contact : {{8}}\n \nMerci de confirmer votre présence.\n \n\nWhatsApp de l'école : {{9}}\nAppeler l'école : {{10}}\nCordialement,\nL'équipe RH",
+    bodyVariables: ["candidate_name", "job_title", "school_name", "interview_date", "interview_time", "interview_format", "interviewer_name", "contact_link", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["candidate_name", "job_title", "school_name", "interview_date", "interview_time", "interview_format", "interviewer_name", "contact_link", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Entretien programmé",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["Erhel DEGBE", "Professeur de Mathématiques", "CSPEB", "15/01/2026", "10h00", "Visioconférence", "M. Kossi ADANDE", "https://meet.google.com/abc-defg-hij", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("entretien_programme", 'fr', 'UTILITY', 'TEXT', "Entretien programmé", "Bonjour *{{1}}*,\n \nUn entretien est programmé pour votre candidature au poste de {{2}} chez {{3}}.\n \nDate : {{4}}\nHeure : {{5}}\nFormat : {{6}}\nÉvaluateur : {{7}}\n \nLien / Contact : {{8}}\n \nMerci de confirmer votre présence.\n \n\nWhatsApp de l'école : {{9}}\nAppeler l'école : {{10}}\nCordialement,\nL'équipe RH", ["Erhel DEGBE", "Professeur de Mathématiques", "CSPEB", "15/01/2026", "10h00", "Visioconférence", "M. Kossi ADANDE", "https://meet.google.com/abc-defg-hij", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "test_programme",
+    metaName: "test_programme",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour *{{1}}*,\n \nUn test est programmé pour votre candidature au poste de {{2}} chez {{3}}.\n \nTest : {{4}}\nDurée : {{5}}\nBarème : {{6}} / Seuil de réussite : {{7}}\n \nInstructions : {{8}}\n \n\nWhatsApp de l'école : {{9}}\nAppeler l'école : {{10}}\nCordialement,\nL'équipe RH",
+    bodyVariables: ["candidate_name", "job_title", "school_name", "test_name", "test_duration", "test_max_score", "test_pass_score", "test_instructions", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["candidate_name", "job_title", "school_name", "test_name", "test_duration", "test_max_score", "test_pass_score", "test_instructions", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Test programmé",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["Erhel DEGBE", "Professeur de Mathématiques", "CSPEB", "Test de compétences pédagogiques", "60 minutes", "100", "50", "Aucun document autorisé", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("test_programme", 'fr', 'UTILITY', 'TEXT', "Test programmé", "Bonjour *{{1}}*,\n \nUn test est programmé pour votre candidature au poste de {{2}} chez {{3}}.\n \nTest : {{4}}\nDurée : {{5}}\nBarème : {{6}} / Seuil de réussite : {{7}}\n \nInstructions : {{8}}\n \n\nWhatsApp de l'école : {{9}}\nAppeler l'école : {{10}}\nCordialement,\nL'équipe RH", ["Erhel DEGBE", "Professeur de Mathématiques", "CSPEB", "Test de compétences pédagogiques", "60 minutes", "100", "50", "Aucun document autorisé", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "resultat_entretien",
+    metaName: "resultat_entretien",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour *{{1}}*,\n \nSuite à votre entretien pour le poste de {{2}} chez {{3}}, nous vous informons que votre candidature est {{4}}.\n \nRetour de l'évaluateur : {{5}}\n \n\nWhatsApp de l'école : {{6}}\nAppeler l'école : {{7}}\nCordialement,\nL'équipe RH",
+    bodyVariables: ["candidate_name", "job_title", "school_name", "application_status", "interviewer_feedback", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["candidate_name", "job_title", "school_name", "application_status", "interviewer_feedback", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Résultat entretien",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["Erhel DEGBE", "Professeur de Mathématiques", "CSPEB", "retenue", "Très bonne présentation, profil adapté au poste", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("resultat_entretien", 'fr', 'UTILITY', 'TEXT', "Résultat entretien", "Bonjour *{{1}}*,\n \nSuite à votre entretien pour le poste de {{2}} chez {{3}}, nous vous informons que votre candidature est {{4}}.\n \nRetour de l'évaluateur : {{5}}\n \n\nWhatsApp de l'école : {{6}}\nAppeler l'école : {{7}}\nCordialement,\nL'équipe RH", ["Erhel DEGBE", "Professeur de Mathématiques", "CSPEB", "retenue", "Très bonne présentation, profil adapté au poste", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "resultat_test",
+    metaName: "resultat_test",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour *{{1}}*,\n \nSuite au test \"{{2}}\" pour votre candidature au poste de {{3}} chez {{4}}, votre résultat est {{5}}.\n \nScore : {{6}} / {{7}}\n \nRetour : {{8}}\n \n\nWhatsApp de l'école : {{9}}\nAppeler l'école : {{10}}\nCordialement,\nL'équipe RH",
+    bodyVariables: ["candidate_name", "test_name", "job_title", "school_name", "test_result", "test_score", "test_max_score", "test_feedback", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["candidate_name", "test_name", "job_title", "school_name", "test_result", "test_score", "test_max_score", "test_feedback", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Résultat test",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["Erhel DEGBE", "Test de compétences pédagogiques", "Professeur de Mathématiques", "CSPEB", "réussi", "78", "100", "Très bonnes réponses sur la didactique", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("resultat_test", 'fr', 'UTILITY', 'TEXT', "Résultat test", "Bonjour *{{1}}*,\n \nSuite au test \"{{2}}\" pour votre candidature au poste de {{3}} chez {{4}}, votre résultat est {{5}}.\n \nScore : {{6}} / {{7}}\n \nRetour : {{8}}\n \n\nWhatsApp de l'école : {{9}}\nAppeler l'école : {{10}}\nCordialement,\nL'équipe RH", ["Erhel DEGBE", "Test de compétences pédagogiques", "Professeur de Mathématiques", "CSPEB", "réussi", "78", "100", "Très bonnes réponses sur la didactique", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "embauche_confirmee",
+    metaName: "embauche_confirmee",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour *{{1}}*,\n \nFélicitations ! Vous êtes officiellement embauché(e) chez {{2}} pour le poste de {{3}}.\n \nType de contrat : {{4}}\nDate de prise de fonction : {{5}}\nSalaire : {{6}}\n \nVotre contrat : {{7}}\n \nBienvenue dans l'équipe !\n \n\nWhatsApp de l'école : {{8}}\nAppeler l'école : {{9}}\nCordialement,\nLa Direction",
+    bodyVariables: ["candidate_name", "school_name", "job_title", "contract_type", "start_date", "salary_amount", "contract_link", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["candidate_name", "school_name", "job_title", "contract_type", "start_date", "salary_amount", "contract_link", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Embauche confirmée",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["Erhel DEGBE", "CSPEB", "Professeur de Mathématiques", "CDI", "01/09/2026", "350000 FCFA", "https://academiahelm.com/contract/abc123", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("embauche_confirmee", 'fr', 'UTILITY', 'TEXT', "Embauche confirmée", "Bonjour *{{1}}*,\n \nFélicitations ! Vous êtes officiellement embauché(e) chez {{2}} pour le poste de {{3}}.\n \nType de contrat : {{4}}\nDate de prise de fonction : {{5}}\nSalaire : {{6}}\n \nVotre contrat : {{7}}\n \nBienvenue dans l'équipe !\n \n\nWhatsApp de l'école : {{8}}\nAppeler l'école : {{9}}\nCordialement,\nLa Direction", ["Erhel DEGBE", "CSPEB", "Professeur de Mathématiques", "CDI", "01/09/2026", "350000 FCFA", "https://academiahelm.com/contract/abc123", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "contrat_signe",
+    metaName: "contrat_signe",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour {{1}},\n \nVotre contrat de travail chez {{2}} (poste : {{3}}) a été signé avec succès.\n \nType de contrat : {{4}}\nDate de signature : {{5}}\n \nTélécharger : {{6}}\n \nBienvenue définitivement dans l'équipe !\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\nCordialement,\nLa Direction",
+    bodyVariables: ["employee_name", "school_name", "job_title", "contract_type", "signature_date", "contract_link", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["employee_name", "school_name", "job_title", "contract_type", "signature_date", "contract_link", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Contrat signé",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["Erhel DEGBE", "CSPEB", "Professeur de Mathématiques", "CDI", "15/01/2026", "https://academiahelm.com/contract/abc123.pdf", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("contrat_signe", 'fr', 'UTILITY', 'TEXT', "Contrat signé", "Bonjour {{1}},\n \nVotre contrat de travail chez {{2}} (poste : {{3}}) a été signé avec succès.\n \nType de contrat : {{4}}\nDate de signature : {{5}}\n \nTélécharger : {{6}}\n \nBienvenue définitivement dans l'équipe !\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\nCordialement,\nLa Direction", ["Erhel DEGBE", "CSPEB", "Professeur de Mathématiques", "CDI", "15/01/2026", "https://academiahelm.com/contract/abc123.pdf", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "candidature_rejetee",
+    metaName: "candidature_rejetee",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour *{{1}}*,\n \nNous vous remercions de l'intérêt que vous portez à {{2}} pour le poste de {{3}}.\n \nAprès examen de votre candidature, nous regrettons de vous informer que nous ne pourrons pas donner une suite favorable à votre demande.\n \nMotif : {{4}}\n \nNous vous souhaitons plein de succès dans vos futures démarches.\n \n\nWhatsApp de l'école : {{5}}\nAppeler l'école : {{6}}\nCordialement,\nL'équipe RH",
+    bodyVariables: ["candidate_name", "school_name", "job_title", "rejection_message", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["candidate_name", "school_name", "job_title", "rejection_message", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Suite candidature",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["Erhel DEGBE", "CSPEB", "Professeur de Mathématiques", "Nous vous remercions de votre compréhension", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("candidature_rejetee", 'fr', 'UTILITY', 'TEXT', "Suite candidature", "Bonjour *{{1}}*,\n \nNous vous remercions de l'intérêt que vous portez à {{2}} pour le poste de {{3}}.\n \nAprès examen de votre candidature, nous regrettons de vous informer que nous ne pourrons pas donner une suite favorable à votre demande.\n \nMotif : {{4}}\n \nNous vous souhaitons plein de succès dans vos futures démarches.\n \n\nWhatsApp de l'école : {{5}}\nAppeler l'école : {{6}}\nCordialement,\nL'équipe RH", ["Erhel DEGBE", "CSPEB", "Professeur de Mathématiques", "Nous vous remercions de votre compréhension", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "demande_documents",
+    metaName: "demande_documents",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour *{{1}}*,\n \nPour finaliser votre dossier de candidature (poste : {{2}}) chez {{3}}, merci de fournir les documents suivants via le lien sécurisé ci-dessous :\n \nDocuments requis : {{4}}\n \nLien de televersement : {{5}}\nDate limite : {{6}}\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\nCordialement,\nL'équipe RH",
+    bodyVariables: ["candidate_name", "job_title", "school_name", "required_documents", "upload_link", "deadline_date", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["candidate_name", "job_title", "school_name", "required_documents", "upload_link", "deadline_date", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Documents à fournir",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["Erhel DEGBE", "Professeur de Mathématiques", "CSPEB", "CV, Diplome, Casier judiciaire", "https://academiahelm.com/upload/token123", "22/01/2026", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("demande_documents", 'fr', 'UTILITY', 'TEXT', "Documents à fournir", "Bonjour *{{1}}*,\n \nPour finaliser votre dossier de candidature (poste : {{2}}) chez {{3}}, merci de fournir les documents suivants via le lien sécurisé ci-dessous :\n \nDocuments requis : {{4}}\n \nLien de televersement : {{5}}\nDate limite : {{6}}\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\nCordialement,\nL'équipe RH", ["Erhel DEGBE", "Professeur de Mathématiques", "CSPEB", "CV, Diplome, Casier judiciaire", "https://academiahelm.com/upload/token123", "22/01/2026", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "identifiants_connexion",
+    metaName: "identifiants_connexion",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour {{1}},\n \nVos identifiants de connexion à la plateforme de {{2}} ont été créés.\n \nIdentifiant : {{3}}\nMot de passe temporaire : {{4}}\nRôle : {{5}}\nPortail : {{6}}\n \nPour des raisons de sécurité, veuillez changer ce mot de passe lors de votre première connexion.\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\nCordialement,\nL'administration",
+    bodyVariables: ["user_name", "school_name", "username", "temp_password", "user_role", "portal_url", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["user_name", "school_name", "username", "temp_password", "user_role", "portal_url", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Vos identifiants",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["Erhel DEGBE", "CSPEB", "MAT001", "TempPass2026", "Enseignant", "https://cspeb.academiahelm.com/login", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("identifiants_connexion", 'fr', 'UTILITY', 'TEXT', "Vos identifiants", "Bonjour {{1}},\n \nVos identifiants de connexion à la plateforme de {{2}} ont été créés.\n \nIdentifiant : {{3}}\nMot de passe temporaire : {{4}}\nRôle : {{5}}\nPortail : {{6}}\n \nPour des raisons de sécurité, veuillez changer ce mot de passe lors de votre première connexion.\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\nCordialement,\nL'administration", ["Erhel DEGBE", "CSPEB", "MAT001", "TempPass2026", "Enseignant", "https://cspeb.academiahelm.com/login", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "decision_conge",
+    metaName: "decision_conge",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour {{1}},\n \nVotre demande de congé ({{2}}) du {{3}} au {{4}} ({{5}} jours) a été {{6}} chez {{7}}.\n \nCommentaire : {{8}}\n \n\nWhatsApp de l'école : {{9}}\nAppeler l'école : {{10}}\nCordialement,\nLa Direction",
+    bodyVariables: ["employee_name", "leave_type", "start_date", "end_date", "leave_days", "leave_status", "school_name", "leave_comment", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["employee_name", "leave_type", "start_date", "end_date", "leave_days", "leave_status", "school_name", "leave_comment", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Décision congé",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["Erhel DEGBE", "Congé annuel", "01/02/2026", "07/02/2026", "7", "approuvée", "CSPEB", "Bon retour parmi nous", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("decision_conge", 'fr', 'UTILITY', 'TEXT', "Décision congé", "Bonjour {{1}},\n \nVotre demande de congé ({{2}}) du {{3}} au {{4}} ({{5}} jours) a été {{6}} chez {{7}}.\n \nCommentaire : {{8}}\n \n\nWhatsApp de l'école : {{9}}\nAppeler l'école : {{10}}\nCordialement,\nLa Direction", ["Erhel DEGBE", "Congé annuel", "01/02/2026", "07/02/2026", "7", "approuvée", "CSPEB", "Bon retour parmi nous", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "decision_heures_sup",
+    metaName: "decision_heures_sup",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour {{1}},\n \nVos heures supplémentaires du {{2}} ({{3}}h) ont été {{4}} chez {{5}}.\n \nCommentaire : {{6}}\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\nCordialement,\nLa Direction",
+    bodyVariables: ["employee_name", "overtime_date", "overtime_hours", "overtime_status", "school_name", "overtime_comment", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["employee_name", "overtime_date", "overtime_hours", "overtime_status", "school_name", "overtime_comment", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Heures supplémentaires",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["Erhel DEGBE", "15/01/2026", "4", "validées", "CSPEB", "Ces heures seront intégrées à votre prochaine paie", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("decision_heures_sup", 'fr', 'UTILITY', 'TEXT', "Heures supplémentaires", "Bonjour {{1}},\n \nVos heures supplémentaires du {{2}} ({{3}}h) ont été {{4}} chez {{5}}.\n \nCommentaire : {{6}}\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\nCordialement,\nLa Direction", ["Erhel DEGBE", "15/01/2026", "4", "validées", "CSPEB", "Ces heures seront intégrées à votre prochaine paie", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "resume_recrutement_quotidien",
+    metaName: "resume_recrutement_quotidien",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour,\n \nRésumé recrutement du {{1}} - {{2}} :\n \nNouvelles candidatures : {{3}}\nEntretiens programmés : {{4}}\nEntretiens réalisés : {{5}}\nTests programmés : {{6}}\nTests réalisés : {{7}}\nEmbauches : {{8}}\nRejets : {{9}}\n \nConnectez-vous à votre espace pour le détail.\n \n\nWhatsApp de l'école : {{10}}\nAppeler l'école : {{11}}\nCordialement,\nL'équipe RH",
+    bodyVariables: ["summary_date", "school_name", "new_applications", "scheduled_interviews", "completed_interviews", "scheduled_tests", "completed_tests", "hires_count", "rejections_count", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["summary_date", "school_name", "new_applications", "scheduled_interviews", "completed_interviews", "scheduled_tests", "completed_tests", "hires_count", "rejections_count", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Récap recrutement",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["15/01/2026", "CSPEB", "3", "2", "1", "1", "0", "1", "1", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("resume_recrutement_quotidien", 'fr', 'UTILITY', 'TEXT', "Récap recrutement", "Bonjour,\n \nRésumé recrutement du {{1}} - {{2}} :\n \nNouvelles candidatures : {{3}}\nEntretiens programmés : {{4}}\nEntretiens réalisés : {{5}}\nTests programmés : {{6}}\nTests réalisés : {{7}}\nEmbauches : {{8}}\nRejets : {{9}}\n \nConnectez-vous à votre espace pour le détail.\n \n\nWhatsApp de l'école : {{10}}\nAppeler l'école : {{11}}\nCordialement,\nL'équipe RH", ["15/01/2026", "CSPEB", "3", "2", "1", "1", "0", "1", "1", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "test_a_passer",
+    metaName: "test_a_passer",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour *{{1}}*,\n \nVous êtes invité(e) à passer le test \"{{2}}\" chez {{3}}.\n \nDurée : {{4}} minutes\nÀ passer avant : {{5}}\n \nLien du test : {{6}}\n \nBon courage !\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\nCordialement,\nL'équipe RH",
+    bodyVariables: ["candidate_name", "test_name", "school_name", "test_duration", "deadline_date", "test_link", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["candidate_name", "test_name", "school_name", "test_duration", "deadline_date", "test_link", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Test à passer",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["Erhel DEGBE", "Test de compétences pédagogiques", "CSPEB", "60", "22/01/2026 23h59", "https://academiahelm.com/test/token123", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("test_a_passer", 'fr', 'UTILITY', 'TEXT', "Test à passer", "Bonjour *{{1}}*,\n \nVous êtes invité(e) à passer le test \"{{2}}\" chez {{3}}.\n \nDurée : {{4}} minutes\nÀ passer avant : {{5}}\n \nLien du test : {{6}}\n \nBon courage !\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\nCordialement,\nL'équipe RH", ["Erhel DEGBE", "Test de compétences pédagogiques", "CSPEB", "60", "22/01/2026 23h59", "https://academiahelm.com/test/token123", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "carte_professionnelle",
+    metaName: "carte_professionnelle",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour {{1}},\n \nVotre carte professionnelle de {{2}} est disponible.\n \nVous pouvez la télécharger et la présenter à votre employeur ou partenaires.\n \nLien : {{3}}\n \n\nWhatsApp de l'école : {{4}}\nAppeler l'école : {{5}}\nCordialement,\nLa Direction",
+    bodyVariables: ["employee_name", "school_name", "card_link", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["employee_name", "school_name", "card_link", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Carte professionnelle",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["Erhel DEGBE", "CSPEB", "https://academiahelm.com/card/MAT001.pdf", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("carte_professionnelle", 'fr', 'UTILITY', 'TEXT', "Carte professionnelle", "Bonjour {{1}},\n \nVotre carte professionnelle de {{2}} est disponible.\n \nVous pouvez la télécharger et la présenter à votre employeur ou partenaires.\n \nLien : {{3}}\n \n\nWhatsApp de l'école : {{4}}\nAppeler l'école : {{5}}\nCordialement,\nLa Direction", ["Erhel DEGBE", "CSPEB", "https://academiahelm.com/card/MAT001.pdf", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "soumission_document_pedago",
+    metaName: "soumission_document_pedago",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour,\n \nUne nouvelle soumission pédagogique a été effectuée chez {{1}} :\n \nType : {{2}}\nTitre : {{3}}\nEnseignant : {{4}}\nDétails : {{5}}\n \nConnectez-vous à votre espace pour valider.\n \n\nWhatsApp de l'école : {{6}}\nAppeler l'école : {{7}}\nCordialement,\nLa Direction pédagogique",
+    bodyVariables: ["school_name", "document_type", "document_title", "teacher_name", "document_metadata", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["school_name", "document_type", "document_title", "teacher_name", "document_metadata", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Soumission pédagogique",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["CSPEB", "Fiche pédagogique", "Semaine 3 - Janvier 2026", "Erhel DEGBE", "Classe : CP1 | Matière : Mathématiques", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("soumission_document_pedago", 'fr', 'UTILITY', 'TEXT', "Soumission pédagogique", "Bonjour,\n \nUne nouvelle soumission pédagogique a été effectuée chez {{1}} :\n \nType : {{2}}\nTitre : {{3}}\nEnseignant : {{4}}\nDétails : {{5}}\n \nConnectez-vous à votre espace pour valider.\n \n\nWhatsApp de l'école : {{6}}\nAppeler l'école : {{7}}\nCordialement,\nLa Direction pédagogique", ["CSPEB", "Fiche pédagogique", "Semaine 3 - Janvier 2026", "Erhel DEGBE", "Classe : CP1 | Matière : Mathématiques", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "validation_document_pedago",
+    metaName: "validation_document_pedago",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour {{1}},\n \nVotre document pédagogique \"{{2}}\" ({{3}}) a été {{4}} chez {{5}}.\n \nRetour : {{6}}\n \nConnectez-vous pour consulter les détails.\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\nCordialement,\nLa Direction pédagogique",
+    bodyVariables: ["teacher_name", "document_title", "document_type", "validation_status", "school_name", "validation_feedback", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["teacher_name", "document_title", "document_type", "validation_status", "school_name", "validation_feedback", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Document validé",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["Erhel DEGBE", "Semaine 3 - Janvier 2026", "Fiche pédagogique", "validé", "CSPEB", "Très bon travail, contenus conformes au programme officiel", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("validation_document_pedago", 'fr', 'UTILITY', 'TEXT', "Document validé", "Bonjour {{1}},\n \nVotre document pédagogique \"{{2}}\" ({{3}}) a été {{4}} chez {{5}}.\n \nRetour : {{6}}\n \nConnectez-vous pour consulter les détails.\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\nCordialement,\nLa Direction pédagogique", ["Erhel DEGBE", "Semaine 3 - Janvier 2026", "Fiche pédagogique", "validé", "CSPEB", "Très bon travail, contenus conformes au programme officiel", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "recapitulatif_pedagogique",
+    metaName: "recapitulatif_pedagogique",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour {{1}},\n \nVotre récapitulatif pédagogique ({{2}}) est disponible chez {{3}}.\n \nMatricule : {{4}}\nNiveau : {{5}}\nHeures assignées : {{6}} / {{7}} ({{8}})\n \nLe récapitulatif complet vous a été envoyé par email (avec PDF en pièce jointe).\n \n\nWhatsApp de l'école : {{9}}\nAppeler l'école : {{10}}\nCordialement,\nLa Direction pédagogique",
+    bodyVariables: ["teacher_name", "academic_year", "school_name", "teacher_id", "teaching_level", "assigned_hours", "required_hours", "workload_status", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["teacher_name", "academic_year", "school_name", "teacher_id", "teaching_level", "assigned_hours", "required_hours", "workload_status", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Récapitulatif pédagogique",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["Erhel DEGBE", "2025-2026", "CSPEB", "MAT001", "Primaire", "18", "24", "Sous-charge", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("recapitulatif_pedagogique", 'fr', 'UTILITY', 'TEXT', "Récapitulatif pédagogique", "Bonjour {{1}},\n \nVotre récapitulatif pédagogique ({{2}}) est disponible chez {{3}}.\n \nMatricule : {{4}}\nNiveau : {{5}}\nHeures assignées : {{6}} / {{7}} ({{8}})\n \nLe récapitulatif complet vous a été envoyé par email (avec PDF en pièce jointe).\n \n\nWhatsApp de l'école : {{9}}\nAppeler l'école : {{10}}\nCordialement,\nLa Direction pédagogique", ["Erhel DEGBE", "2025-2026", "CSPEB", "MAT001", "Primaire", "18", "24", "Sous-charge", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "sanction_created",
+    metaName: "sanction_created",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour {{1}},\n \nNous vous informons qu'une sanction a été notifiée à *{{2}}* au sein de {{3}}.\n \nFaute : {{4}}\nHeures de retenue : {{5}}\nPoints déduits : {{6}}\nConduite restante : {{7}}/20\nDate : {{8}}\n \nPour toute information complémentaire, veuillez contacter l'établissement.\n \n\nWhatsApp de l'école : {{9}}\nAppeler l'école : {{10}}\nCordialement,\nLa Direction",
+    bodyVariables: ["parent_name", "student_name", "school_name", "fault_name", "hours_attributed", "points_deducted", "conduct_remaining", "sanction_date", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["parent_name", "student_name", "school_name", "fault_name", "hours_attributed", "points_deducted", "conduct_remaining", "sanction_date", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Notification de sanction",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["M. ADANDE", "Aicha ADANDE", "CSPEB", "Retard repeté", "3", "2", "18", "05/08/2026", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("sanction_created", 'fr', 'UTILITY', 'TEXT', "Notification de sanction", "Bonjour {{1}},\n \nNous vous informons qu'une sanction a été notifiée à *{{2}}* au sein de {{3}}.\n \nFaute : {{4}}\nHeures de retenue : {{5}}\nPoints déduits : {{6}}\nConduite restante : {{7}}/20\nDate : {{8}}\n \nPour toute information complémentaire, veuillez contacter l'établissement.\n \n\nWhatsApp de l'école : {{9}}\nAppeler l'école : {{10}}\nCordialement,\nLa Direction", ["M. ADANDE", "Aicha ADANDE", "CSPEB", "Retard repeté", "3", "2", "18", "05/08/2026", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+  },
+  {
+    templateKey: "sanction_cancelled",
+    metaName: "sanction_cancelled",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour {{1}},\n \nNous vous informons que la sanction notifiée à *{{2}}* au sein de {{3}} a été annulée.\n \nFaute initiale : {{4}}\nPoints restitués : {{5}}\nNouvelle conduite : {{6}}/20\nMotif d'annulation : {{7}}\n \n\nWhatsApp de l'école : {{8}}\nAppeler l'école : {{9}}\nCordialement,\nLa Direction",
+    bodyVariables: ["parent_name", "student_name", "school_name", "fault_name", "points_refunded", "new_conduct", "cancellation_reason", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["parent_name", "student_name", "school_name", "fault_name", "points_refunded", "new_conduct", "cancellation_reason", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Sanction annulée",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["M. ADANDE", "Aicha ADANDE", "CSPEB", "Retard repeté", "2", "20", "Erreur de saisie", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("sanction_cancelled", 'fr', 'UTILITY', 'TEXT', "Sanction annulée", "Bonjour {{1}},\n \nNous vous informons que la sanction notifiée à *{{2}}* au sein de {{3}} a été annulée.\n \nFaute initiale : {{4}}\nPoints restitués : {{5}}\nNouvelle conduite : {{6}}/20\nMotif d'annulation : {{7}}\n \n\nWhatsApp de l'école : {{8}}\nAppeler l'école : {{9}}\nCordialement,\nLa Direction", ["M. ADANDE", "Aicha ADANDE", "CSPEB", "Retard repeté", "2", "20", "Erreur de saisie", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
   },
 ];
 
@@ -345,17 +664,25 @@ export function getCloudTemplate(templateKey: string): CloudTemplateDef | undefi
 }
 
 /**
- * Construit les `components` d'un appel d'envoi Meta pour un modèle du registre.
- * ⭐ I3 : les corps portent des variables NOMMÉES — l'API d'envoi Meta attend
- * les paramètres en tableau POSITIONNEL dans l'ordre d'apparition.
- * @param variables valeurs indexées par nom de variable (school_name, montant…)
- * @param schoolPhoneSuffix numéro de l'école sans « + » (paramètre du bouton wa.me)
+ * Construit les `components` d'un appel d'envoi Meta pour un modèle du
+ * catalogue v2.1 : header (PDF joint si DOCUMENT — handle fourni par l'appelant
+ * via variables.__header_document_handle), body (paramètres positionnels dans
+ * l'ordre de bodyVariables) et bouton « Consulter le site » (sous-domaine).
+ * @param variables valeurs indexées par nom sémantique (parent_name, eleve…)
+ * @param schoolSubdomain sous-domaine de l'école (paramètre du bouton)
  */
 export function buildCloudSendComponents(
   def: CloudTemplateDef,
   variables: Record<string, string>,
-  schoolPhoneSuffix: string,
+  schoolSubdomain?: string,
 ): Record<string, any>[] {
+  const components: Record<string, any>[] = [];
+  if (def.headerType === 'DOCUMENT' && variables.__header_document_handle) {
+    components.push({
+      type: 'header',
+      parameters: [{ type: 'document', document: { id: variables.__header_document_handle } }],
+    });
+  }
   const parameters = def.bodyVariables.map((name, idx) => {
     const value =
       variables[name]
@@ -364,15 +691,14 @@ export function buildCloudSendComponents(
       ?? '';
     return { type: 'text', text: value };
   });
-  const components: Record<string, any>[] = [
-    { type: 'body', parameters },
-  ];
+  components.push({ type: 'body', parameters });
   if (def.buttonUrl) {
+    const sub = schoolSubdomain || variables.school_subdomain || '';
     components.push({
       type: 'button',
       sub_type: 'url',
       index: '0',
-      parameters: [{ type: 'text', text: schoolPhoneSuffix }],
+      parameters: [{ type: 'text', text: sub }],
     });
   }
   return components;
@@ -380,7 +706,8 @@ export function buildCloudSendComponents(
 
 /**
  * Rend le corps du modèle avec les variables pour l'aperçu/audit (message du log).
- * ⭐ I3 : substitution des variables NOMMÉES {{snake_case}}.
+ * Corps POSITIONNELS {{1}}..{{N}} : substitution par indice d'après
+ * bodyVariables (les alias nommés des modèles historiques restent acceptés).
  */
 export function renderCloudTemplateBody(def: CloudTemplateDef, variables: Record<string, string>): string {
   let out = def.bodyText;
@@ -391,6 +718,7 @@ export function renderCloudTemplateBody(def: CloudTemplateDef, variables: Record
       ?? variables[String(idx + 1)]
       ?? '';
     const safeValue = String(value).replace(/\$/g, '$$$$');
+    out = out.split(`{{${idx + 1}}}`).join(safeValue);
     out = out.split(`{{${name}}}`).join(safeValue);
   });
   return out;

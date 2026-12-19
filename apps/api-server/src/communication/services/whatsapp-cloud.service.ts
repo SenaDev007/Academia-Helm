@@ -228,9 +228,13 @@ export class WhatsAppCloudService {
     delete incomingVars.__trial_send;
     const fullVariables: Record<string, string> = {
       ...incomingVars,
-      // CDC §10 : le corps commence par le nom de l'école et finit par son numéro.
+      // CDC §10 + catalogue v2.1 : nom de l'école + contacts injectés
+      // automatiquement (bloc contact école + bouton « Consulter le site »).
       school_name: params.variables.school_name || branding.schoolName,
       contact_ecole: params.variables.contact_ecole || branding.schoolPhoneDisplay,
+      school_whatsapp_link: params.variables.school_whatsapp_link || branding.schoolWhatsappLink,
+      school_phone_number: params.variables.school_phone_number || branding.schoolPhoneDisplay,
+      school_subdomain: params.variables.school_subdomain || branding.schoolSubdomain,
     };
     const messagePreview = renderCloudTemplateBody(templateDef, fullVariables);
 
@@ -318,9 +322,12 @@ export class WhatsAppCloudService {
     schoolPhoneDisplay: string;
     schoolPhoneSuffix: string;
     senderPhoneDisplay: string;
+    schoolSubdomain: string;
+    schoolWhatsappLink: string;
   }> {
     let schoolName = 'L\u2019établissement';
     let schoolPhoneDisplay = '';
+    let schoolSubdomain = '';
     try {
       const profile = await this.prisma.tenantIdentityProfile.findFirst({
         where: { tenantId, isActive: true },
@@ -328,6 +335,11 @@ export class WhatsAppCloudService {
         select: { schoolName: true, schoolAcronym: true, whatsapp: true, phonePrimary: true },
       });
       if (profile?.schoolName) schoolName = profile.schoolAcronym || profile.schoolName;
+      // ⭐ 2026-12-20 — sous-domaine du portail école (catalogue v2.1, Tableau 2):
+      //    sigle de l'école en minuscules (ex. CSPEB → cspeb) ; le bouton
+      //    « Consulter le site » pointe vers /s/<sous-domaine> → portail école.
+      const slugSrc = profile?.schoolAcronym || profile?.schoolName || '';
+      schoolSubdomain = slugSrc.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '').slice(0, 30);
       const rawPhone = profile?.whatsapp || profile?.phonePrimary || '';
       if (rawPhone) {
         const iso = await this.phone.resolveTenantCountryIso(tenantId);
@@ -354,7 +366,14 @@ export class WhatsAppCloudService {
     }
 
     const suffix = (schoolPhoneDisplay || senderPhoneDisplay || '').replace(/\+/g, '');
-    return { schoolName, schoolPhoneDisplay, schoolPhoneSuffix: suffix, senderPhoneDisplay };
+    return {
+      schoolName,
+      schoolPhoneDisplay,
+      schoolPhoneSuffix: suffix,
+      senderPhoneDisplay,
+      schoolSubdomain,
+      schoolWhatsappLink: suffix ? `https://wa.me/${suffix}` : '',
+    };
   }
 
   /** Message bloqué tracé (quota/consentement/numéro) — jamais perdu (CDC §4.7, §7.5). */
@@ -444,7 +463,7 @@ export class WhatsAppCloudService {
       template: {
         name: def.metaName,
         language: { code: def.language },
-        components: buildCloudSendComponents(def, variables, branding.schoolPhoneSuffix),
+        components: buildCloudSendComponents(def, variables, branding.schoolSubdomain),
       },
     };
 

@@ -192,10 +192,14 @@ export class WhatsappQuotaService {
             bodyPreview: def.bodyText,
             variables: def.bodyVariables as any,
           },
-          // ⭐ 2026-12-18 (I3) — le corps et les variables NOMMÉES du catalogue
-          //    sont rafraîchis au boot ({{snake_case}} conforme Meta) ; SEUL le
+          // ⭐ 2026-12-20 — le catalogue réel approuvé par Meta est rafraîchi au
+          //    boot (corps positionnel + variables sémantiques + metaName — le
+          //    modèle Famille pointe désormais compte_parent_actif) ; SEUL le
           //    statut d'approbation reste géré par syncTemplates (jamais écrasé).
           update: {
+            metaName: def.metaName,
+            category: def.category,
+            creditCost: def.creditCost,
             bodyPreview: def.bodyText,
             variables: def.bodyVariables as any,
           },

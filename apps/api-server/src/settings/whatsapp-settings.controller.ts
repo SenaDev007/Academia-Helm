@@ -288,6 +288,27 @@ export class WhatsappSettingsController {
     return this.service.testMetaTemplate(tid, body || { templateName: '', to: '' }, user?.id ?? user?.sub);
   }
 
+  /**
+   * ⭐ DIAGNOSTIC (2026-12-19) — POST /settings/whatsapp/create-template
+   * CRÉATION d'un modèle sur le WABA via l'API Graph (contourne l'erreur UI
+   * de création). body : { name, language?, category?, bodyText, bodyExample?,
+   * headerText?, headerExample?, footerText?, buttons?, deleteFirst?, wabaId? }
+   */
+  @Post('create-template')
+  @RequirePermission('PARAMETRES', 'write')
+  async createTemplate(
+    @Body() body?: {
+      wabaId?: string; name: string; language?: string; category?: string;
+      bodyText: string; bodyExample?: string[];
+      headerText?: string; headerExample?: string[];
+      footerText?: string;
+      buttons?: Array<{ type: string; text: string; url: string; example?: string }>;
+      deleteFirst?: boolean;
+    },
+  ) {
+    return this.service.createMetaTemplate(body || { name: '', bodyText: '' });
+  }
+
   private resolveTid(tenantId: string | undefined, user: any, req: Request, tenantQuery?: string): string {
     const fromQuery = tenantQuery || (req.query?.['tenant_id'] as string);
     const tid = tenantId || user?.tenantId || fromQuery || (req.headers['x-tenant-id'] as string);

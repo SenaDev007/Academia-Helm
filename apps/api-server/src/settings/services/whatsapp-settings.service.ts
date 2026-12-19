@@ -1125,4 +1125,93 @@ export class WhatsappSettingsService {
     if (errorMessage) result.errorMessage = errorMessage;
     return result;
   }
+
+  /**
+   * POST /settings/whatsapp/create-template — CRÉATION d'un modèle sur le WABA
+   * via l'API Graph (contourne l'erreur UI de création signalée par le
+   * promoteur). Corps/variables/boutons passés tels quels ; exemples requis
+   * par Meta pour les variables. deleteFirst=true supprime un modèle du même
+   * nom existant (PENDING/REJECTED) avant recréation.
+   */
+  async createMetaTemplate(
+    input: {
+      wabaId?: string; name: string; language?: string; category?: string;
+      bodyText: string; bodyExample?: string[];
+      headerText?: string; headerExample?: string[];
+      footerText?: string;
+      buttons?: Array<{ type: string; text: string; url: string; example?: string }>;
+      deleteFirst?: boolean;
+    },
+  ) {
+    const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
+    const wabaId = (input.wabaId || '').trim() || this.config.get<string>('WHATSAPP_WABA_ID', '');
+    if (!token || !wabaId) {
+      throw new BadRequestException('WHATSAPP_ACCESS_TOKEN / WHATSAPP_WABA_ID non configurés côté serveur.');
+    }
+    const name = String(input.name || '').trim().toLowerCase();
+    if (!/^[a-z][a-z0-9_]{2,40}$/.test(name)) {
+      throw new BadRequestException('Nom de modèle invalide (minuscules, chiffres, tirets bas, 3-40 caractères).');
+    }
+    if (!input.bodyText) throw new BadRequestException('bodyText requis.');
+    const language = String(input.language || 'fr');
+    const category = String(input.category || 'UTILITY').toUpperCase();
+
+    const api = this.cloud.apiVersion;
+    const gCall = async (method: string, path: string, payload?: Record<string, any>): Promise<{ ok: boolean; status: number; body: any; raw: string }> => {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 20000);
+      const r = await fetch(`https://graph.facebook.com/${api}/${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${token}`, ...(payload ? { 'Content-Type': 'application/json' } : {}) },
+        body: payload ? JSON.stringify(payload) : undefined,
+        signal: ctrl.signal,
+      });
+      clearTimeout(t);
+      const txt = await r.text();
+      let json: any = {};
+      try { json = JSON.parse(txt); } catch { /* non JSON */ }
+      return { ok: r.ok, status: r.status, body: json, raw: txt.slice(0, 500) };
+    };
+
+    const steps: Array<Record<string, any>> = [];
+    if (input.deleteFirst) {
+      const del = await gCall('DELETE', `${wabaId}/message_templates?name=${encodeURIComponent(name)}`);
+      steps.push({ step: 'deleteFirst', ok: del.ok, body: del.ok ? del.body : del.raw });
+    }
+
+    const components: Record<string, any>[] = [];
+    if (input.headerText) {
+      const h: Record<string, any> = { type: 'HEADER', format: 'TEXT', text: input.headerText };
+      if (input.headerExample?.length) h.example = { header_text: input.headerExample };
+      components.push(h);
+    }
+    const bodyComp: Record<string, any> = { type: 'BODY', text: input.bodyText };
+    if (input.bodyExample?.length) bodyComp.example = { body_text: [input.bodyExample] };
+    components.push(bodyComp);
+    if (input.footerText) components.push({ type: 'FOOTER', text: input.footerText });
+    if (input.buttons?.length) {
+      components.push({
+        type: 'BUTTONS',
+        buttons: input.buttons.map((b) => {
+          const btn: Record<string, any> = { type: 'URL', text: b.text, url: b.url };
+          if (b.example) btn.example = [b.example];
+          return btn;
+        }),
+      });
+    }
+
+    const res = await gCall('POST', `${wabaId}/message_templates`, {
+      name, language, category, components,
+    });
+    return {
+      wabaId,
+      name,
+      created: res.ok,
+      metaStatus: res.ok ? String(res.body?.status || 'PENDING').toUpperCase() : undefined,
+      metaResponse: res.ok ? res.body : undefined,
+      error: res.ok ? undefined : res.raw,
+      steps,
+      componentsSent: components,
+    };
+  }
 }

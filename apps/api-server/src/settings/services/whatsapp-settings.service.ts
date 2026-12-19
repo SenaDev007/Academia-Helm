@@ -1223,13 +1223,28 @@ export class WhatsappSettingsService {
     }
 
     const components: Record<string, any>[] = [];
+    // ⬟ FIX 2026-12-19 : les corps à variables NOMMÉES {{snake_case}} exigent
+    //    les exemples au format « body_text_named_params » ([{param_name,
+    //    example}…]) — le format positionnel body_text renvoie
+    //    « composant de type BODY présente un ou des champs manquants (example) ».
+    const bodyVars = (String(input.bodyText).match(/\{\{([a-z0-9_]+)\}\}/g) || []).map((v: string) => v.slice(2, -2));
+    const isNamedBody = bodyVars.some((v) => !/^\d+$/.test(v));
     if (input.headerText) {
       const h: Record<string, any> = { type: 'HEADER', format: 'TEXT', text: input.headerText };
-      if (input.headerExample?.length) h.example = { header_text: input.headerExample };
+      if (input.headerExample?.length) {
+        const headerVars = (String(input.headerText).match(/\{\{([a-z0-9_]+)\}\}/g) || []).map((v: string) => v.slice(2, -2));
+        h.example = headerVars.length > 0 && headerVars.some((v) => !/^\d+$/.test(v))
+          ? { header_text_named_params: headerVars.map((v, i) => ({ param_name: v, example: input.headerExample![i] ?? '' })) }
+          : { header_text: [input.headerExample] };
+      }
       components.push(h);
     }
     const bodyComp: Record<string, any> = { type: 'BODY', text: input.bodyText };
-    if (input.bodyExample?.length) bodyComp.example = { body_text: [input.bodyExample] };
+    if (input.bodyExample?.length) {
+      bodyComp.example = isNamedBody
+        ? { body_text_named_params: bodyVars.map((v, i) => ({ param_name: v, example: input.bodyExample![i] ?? '' })) }
+        : { body_text: [input.bodyExample] };
+    }
     components.push(bodyComp);
     if (input.footerText) components.push({ type: 'FOOTER', text: input.footerText });
     if (input.buttons?.length) {

@@ -434,6 +434,15 @@ const nextConfig = {
         destination: '/app/pedagogy/timetables',
         permanent: false,
       },
+      // ⭐ 2026-12-20 — bouton WhatsApp « Consulter le site » (catalogue v2.1) :
+      // Meta exige la variable en FIN d'URL — le bouton pointe donc vers
+      // /s/<sous-domaine> qui redirige vers le portail de l'école
+      // (https://<sous-domaine>.academiahelm.com, fiche v2.1 Tableau 2).
+      {
+        source: '/s/:subdomain',
+        destination: 'https://:subdomain.academiahelm.com',
+        permanent: false,
+      },
     ];
   },
 };

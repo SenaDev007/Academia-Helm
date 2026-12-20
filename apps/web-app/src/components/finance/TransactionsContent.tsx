@@ -12,6 +12,7 @@ import { useAppSession } from '@/contexts/AppSessionContext';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useToast } from '@/components/ui/use-toast';
 import NewPaymentModal from './NewPaymentModal';
 import GeneralFeePaymentModal from './GeneralFeePaymentModal';
@@ -45,10 +46,9 @@ export default function TransactionsContent() {
   //    sur les transactions ayant au moins une allocation vers un frais
   //    général (feeType=GENERAL) et affiche la part imputée.
   const [subTab, setSubTab] = useState<'all' | 'general'>('all');
-  // ⭐ 2026-09-16 — WhatsApp RÉACTIVÉ : dropdown 2 options (lien wa.me + API auto),
+  // ⭐ 2026-09-16 — WhatsApp RÉACTIVÉ : menu 2 options (lien wa.me + API auto),
   //    même pattern que StudentAccountsContent. Reste disponible aux côtés de
   //    Helm Connect (l'utilisateur peut choisir son canal d'envoi).
-  const [whatsappMenuId, setWhatsappMenuId] = useState<string | null>(null);
   // ⭐ PERF 2026-09-16 — feedback instantané : spinner sur le bouton Visualiser
   //    pendant le chargement du PDF (anti double-clic inclus).
   const [viewingId, setViewingId] = useState<string | null>(null);
@@ -536,79 +536,82 @@ export default function TransactionsContent() {
                         >
                           <SmsIcon className="w-3.5 h-3.5" />
                         </Button>
-                        {/* ⭐ 2026-09-16 — WhatsApp RÉACTIVÉ (demande promoteur) : dropdown
+                        {/* ⭐ 2026-09-16 — WhatsApp RÉACTIVÉ (demande promoteur) : menu
                             avec 2 options (lien wa.me + envoi API auto), même pattern que
-                            StudentAccountsContent. Complémentaire de Helm Connect ci-dessous. */}
-                        <div className="relative">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-7 w-7 hover:bg-indigo-100 hover:shadow-sm transition-all duration-150"
-                            onClick={() => setWhatsappMenuId(whatsappMenuId === t.id ? null : t.id)}
-                            title="Envoyer par WhatsApp"
-                          >
-                            <WhatsAppIcon className="w-3.5 h-3.5" />
-                          </Button>
-                          {whatsappMenuId === t.id && (
-                            <div className="absolute right-0 top-8 z-50 bg-white rounded-lg shadow-xl border border-slate-200 py-1 min-w-full sm:w-[180px]">
-                              <button
-                                className="w-full text-left px-3 py-2 text-xs hover:bg-emerald-50 flex items-center gap-2"
-                                onClick={async () => {
-                                  setWhatsappMenuId(null);
-                                  try {
-                                    const data = await financeService.getWhatsAppLink(t.id);
-                                    if (data?.url) {
-                                      window.open(data.url, '_blank');
-                                      toast({ title: 'WhatsApp ouvert', description: 'Cliquez sur Envoyer dans WhatsApp.' });
-                                    } else {
-                                      toast({ title: 'Pas de téléphone', description: 'Aucun numéro de parent trouvé.', variant: 'destructive' });
-                                    }
-                                  } catch (e: any) {
-                                    toast({ title: 'Erreur', description: e.message, variant: 'destructive' });
-                                  }
-                                }}
+                            StudentAccountsContent. Complémentaire de Helm Connect ci-dessous.
+                            ⭐ DropdownMenu (Base UI + Portal) : rendu hors du DOM du tableau →
+                            plus de rognage par le conteneur scrollable (overflow-hidden >
+                            overflow-x-auto). Base UI n'a pas de asChild : composition via
+                            render={<Button/>}. */}
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            render={
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7 hover:bg-indigo-100 hover:shadow-sm transition-all duration-150"
+                                title="Envoyer par WhatsApp"
                               >
                                 <WhatsAppIcon className="w-3.5 h-3.5" />
-                                Envoi rapide (lien)
-                              </button>
-                              <button
-                                className="w-full text-left px-3 py-2 text-xs hover:bg-indigo-50 flex items-center gap-2"
-                                onClick={async () => {
-                                  setWhatsappMenuId(null);
-                                  try {
-                                    const r = await financeService.resendReceipt(t.id, ['whatsapp']);
-                                    const s = r?.channels?.whatsapp;
-                                    // ⭐ CDC YEHI OR Tech — API directe Meta : blocage sans plan/quota → invitation à activer (§12.1)
-                                    // ⭐ LOT 225 — quota épuisé → le système propose directement l'envoi par LIEN WhatsApp
-                                    if (s?.status === 'blocked') {
-                                      toast({
-                                        title: 'WhatsApp bloqué (quota)',
-                                        description: (s.error || 'Quota épuisé') + ' — envoyez le reçu par lien WhatsApp à la place.',
-                                        variant: 'destructive',
-                                        // ⭐ LOT 225 — proposition directe de l'envoi par lien WhatsApp
-                                        action: {
-                                          label: 'Envoyer par lien',
-                                          onClick: async () => {
-                                            try {
-                                              const link = await financeService.getWhatsAppLink(t.id);
-                                              if (link?.url) window.open(link.url, '_blank');
-                                            } catch { /* le lien reste disponible dans le menu */ }
-                                          },
+                              </Button>
+                            }
+                          />
+                          <DropdownMenuContent align="end" sideOffset={4} className="w-[180px]">
+                            <DropdownMenuItem
+                              className="text-xs hover:bg-emerald-50"
+                              onClick={async () => {
+                                try {
+                                  const data = await financeService.getWhatsAppLink(t.id);
+                                  if (data?.url) {
+                                    window.open(data.url, '_blank');
+                                    toast({ title: 'WhatsApp ouvert', description: 'Cliquez sur Envoyer dans WhatsApp.' });
+                                  } else {
+                                    toast({ title: 'Pas de téléphone', description: 'Aucun numéro de parent trouvé.', variant: 'destructive' });
+                                  }
+                                } catch (e: any) {
+                                  toast({ title: 'Erreur', description: e.message, variant: 'destructive' });
+                                }
+                              }}
+                            >
+                              <WhatsAppIcon className="w-3.5 h-3.5" />
+                              Envoi rapide (lien)
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              className="text-xs hover:bg-indigo-50"
+                              onClick={async () => {
+                                try {
+                                  const r = await financeService.resendReceipt(t.id, ['whatsapp']);
+                                  const s = r?.channels?.whatsapp;
+                                  // ⭐ CDC YEHI OR Tech — API directe Meta : blocage sans plan/quota → invitation à activer (§12.1)
+                                  // ⭐ LOT 225 — quota épuisé → le système propose directement l'envoi par LIEN WhatsApp
+                                  if (s?.status === 'blocked') {
+                                    toast({
+                                      title: 'WhatsApp bloqué (quota)',
+                                      description: (s.error || 'Quota épuisé') + ' — envoyez le reçu par lien WhatsApp à la place.',
+                                      variant: 'destructive',
+                                      // ⭐ LOT 225 — proposition directe de l'envoi par lien WhatsApp
+                                      action: {
+                                        label: 'Envoyer par lien',
+                                        onClick: async () => {
+                                          try {
+                                            const link = await financeService.getWhatsAppLink(t.id);
+                                            if (link?.url) window.open(link.url, '_blank');
+                                          } catch { /* le lien reste disponible dans le menu */ }
                                         },
-                                      });
-                                    }
-                                    else if (s?.status === 'skipped') toast({ title: 'Contact manquant', description: s.reason, variant: 'destructive' });
-                                    else if (s?.status === 'failed') toast({ title: 'Échec d\'envoi', description: s.error || 'Échec de l\'envoi', variant: 'destructive' });
-                                    else toast({ title: 'Reçu envoyé', description: `WhatsApp envoyé${s?.to ? ` à ${s.to}` : ''}` });
-                                  } catch (e: any) { toast({ title: 'Erreur', description: e.message, variant: 'destructive' }); }
-                                }}
-                              >
-                                <WhatsAppIcon className="w-3.5 h-3.5 opacity-60" />
-                                Envoi auto (API)
-                              </button>
-                            </div>
-                          )}
-                        </div>
+                                      },
+                                    });
+                                  }
+                                  else if (s?.status === 'skipped') toast({ title: 'Contact manquant', description: s.reason, variant: 'destructive' });
+                                  else if (s?.status === 'failed') toast({ title: 'Échec d\'envoi', description: s.error || 'Échec de l\'envoi', variant: 'destructive' });
+                                  else toast({ title: 'Reçu envoyé', description: `WhatsApp envoyé${s?.to ? ` à ${s.to}` : ''}` });
+                                } catch (e: any) { toast({ title: 'Erreur', description: e.message, variant: 'destructive' }); }
+                              }}
+                            >
+                              <WhatsAppIcon className="w-3.5 h-3.5 opacity-60" />
+                              Envoi auto (API)
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                         {/* ⭐ Helm Connect button — REPLACES the SMS button
                               Sends the receipt PDF + the same WhatsApp template wording
                               directly to the parent's Helm Connect chat account. */}

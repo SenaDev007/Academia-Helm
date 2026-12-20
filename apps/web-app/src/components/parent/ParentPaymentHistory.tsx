@@ -31,6 +31,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   Eye, Download, Clock, MoreVertical, Mail, Smartphone,
 } from "lucide-react";
 // ⭐ Logo WhatsApp officiel (SVG inline) — boutons d'envoi des reçus
@@ -83,7 +86,6 @@ export function ParentPaymentHistory({
   loading,
   emptyMessage = "Aucun paiement enregistré pour cette année.",
 }: ParentPaymentHistoryProps) {
-  const [whatsappMenuId, setWhatsappMenuId] = useState<string | null>(null);
   const [previewDoc, setPreviewDoc] = useState<{ url: string; fileName: string } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
 
@@ -131,7 +133,6 @@ export function ParentPaymentHistory({
 
   // 3. WhatsApp — Lien wa.me (manuel)
   const handleWhatsAppLink = async (t: Transaction) => {
-    setWhatsappMenuId(null);
     try {
       const data = await financeService.getWhatsAppLink(t.id);
       if (data?.url) {
@@ -151,7 +152,6 @@ export function ParentPaymentHistory({
 
   // 4. WhatsApp — Envoi auto (API)
   const handleWhatsAppAuto = async (t: Transaction) => {
-    setWhatsappMenuId(null);
     try {
       const r = await financeService.resendReceipt(t.id, ["whatsapp"]);
       const s = r?.channels?.whatsapp;
@@ -295,38 +295,40 @@ export function ParentPaymentHistory({
                       <Mail className="h-3.5 w-3.5 text-slate-600" />
                     </Button>
 
-                    {/* 4. WhatsApp (dropdown 2 options) */}
-                    <div className="relative">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 hover:bg-indigo-100 hover:shadow-sm transition-all duration-150"
-                        onClick={() =>
-                          setWhatsappMenuId(whatsappMenuId === t.id ? null : t.id)
-                        }
-                        title="Envoyer par WhatsApp"
-                      >
-                        <WhatsAppIcon className="h-3.5 w-3.5" />
-                      </Button>
-                      {whatsappMenuId === t.id && (
-                        <div className="absolute right-0 top-8 z-50 bg-white rounded-lg shadow-xl border border-slate-200 py-1 min-w-[180px]">
-                          <button
-                            className="w-full text-left px-3 py-2 text-xs hover:bg-emerald-50 flex items-center gap-2"
-                            onClick={() => handleWhatsAppLink(t)}
+                    {/* 4. WhatsApp — menu déroulant 2 options (DropdownMenu + Portal :
+                        rendu hors du DOM du tableau → plus de rognage par le
+                        conteneur scrollable (overflow-hidden). Base UI n'a pas de
+                        asChild : composition via render={<Button/>} à la place. */}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 hover:bg-indigo-100 hover:shadow-sm transition-all duration-150"
+                            title="Envoyer par WhatsApp"
                           >
                             <WhatsAppIcon className="h-3.5 w-3.5" />
-                            Envoi rapide (lien)
-                          </button>
-                          <button
-                            className="w-full text-left px-3 py-2 text-xs hover:bg-indigo-50 flex items-center gap-2"
-                            onClick={() => handleWhatsAppAuto(t)}
-                          >
-                            <WhatsAppIcon className="h-3.5 w-3.5 opacity-60" />
-                            Envoi auto (API)
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                          </Button>
+                        }
+                      />
+                      <DropdownMenuContent align="end" sideOffset={4} className="w-[180px]">
+                        <DropdownMenuItem
+                          className="text-xs hover:bg-emerald-50"
+                          onClick={() => handleWhatsAppLink(t)}
+                        >
+                          <WhatsAppIcon className="h-3.5 w-3.5" />
+                          Envoi rapide (lien)
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          className="text-xs hover:bg-indigo-50"
+                          onClick={() => handleWhatsAppAuto(t)}
+                        >
+                          <WhatsAppIcon className="h-3.5 w-3.5 opacity-60" />
+                          Envoi auto (API)
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
 
                     {/* 5. SMS */}
                     <Button

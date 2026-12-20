@@ -1347,7 +1347,24 @@ export class WhatsappSettingsService {
       // ⭐ Chemin PREFERÉ : les apps abonnées aux webhooks du WABA — c'est
       //    exactement l'app WhatsApp de l'établissement, lisible au jeton
       //    whatsapp_business_messaging (sans permission business_management).
-      appId = await tryList([`${_wabaId}/subscribed_apps?fields=id,name&limit=5`]);
+      //    Si AUCUNE app n'est abonnée (data vide = webhooks Meta NON livrés),
+      //    on ABONNE l'app du jeton (POST subscribed_apps) — cela répare au
+      //    passage la livraison des statuts messages/statuses — puis relit.
+      let sub = await gGet(`${_wabaId}/subscribed_apps?fields=id,name&limit=5`);
+      if (!pick(sub)) {
+        const c = new AbortController();
+        const t = setTimeout(() => c.abort(), 15000);
+        const r = await fetch(`https://graph.facebook.com/${api}/${_wabaId}/subscribed_apps`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          signal: c.signal,
+        });
+        clearTimeout(t);
+        const txt = await r.text();
+        attempts.push(`subscribed_apps POST: ${txt.slice(0, 160)}`);
+        sub = await gGet(`${_wabaId}/subscribed_apps?fields=id,name&limit=5`);
+      }
+      appId = pick(sub);
       if (meId && !appId) {
         appId = await tryList([`${meId}/applications?fields=id,name&limit=5`]);
         if (!appId) {

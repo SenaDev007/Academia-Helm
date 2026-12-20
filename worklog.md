@@ -18281,3 +18281,72 @@ Stage Summary:
 - ✅✅ Envois de test RÉELS DELIVERED sur le numéro du promoteur : bulletin (PDF visé joint + lien + bouton) et reçu de paiement (PDF joint + 16 variables détaillées).
 - ✅✅ Backend basculé sur les noms _pdf (1.0.141) : catalogue, composants d'envoi (header link OU handle), upload resumable du PDF réel à chaque envoi, bug clé finance corrigé, bug header hérité corrigé.
 - ⏳ Après déploiement 1.0.141 : Paramètres → WhatsApp → Synchroniser Meta (statuts _pdf en DB) ; envoi réel d'un bulletin depuis Bulletins → vérifier le PDF joint chez le parent ; encaissement d'un paiement → reçu WhatsApp avec PDF ; le modèle recu_boutique_pdf attend son branchement boutique (aucun expéditeur actuel).
+
+## WhatsApp v2 — RE-CRÉATION COMPLÈTE des modèles sous noms VERSIONNÉS + contact DYNAMIQUE par module/niveau (directive promoteur 20/12)
+
+Task: Retours promoteur du 20/12 : (1) « Mme » figé interdit → salutation neutre
+« Mme/M. » partout ; (2) ligne vide AVANT « Cordialement, » (il était collé au
+texte précédent) ; (3) numéros de contact DYNAMIQUES selon le module émetteur et
+le niveau scolaire de l'élève (RH = source de vérité des postes) ; (4) recréer
+TOUS les modèles avec un nommage versionné puis recaler le backend et supprimer
+les anciens.
+
+1. CATALOGUE (whatsapp-cloud-templates.ts) — transformé puis vérifié :
+   - metaName → <clé>_v2 (identifiants_connexion → _v3 : _v2 verrouillé côté
+     Meta) ; les 4 PDF gardent le header DOCUMENT : bulletin_published_v2,
+     recu_paiement_v2, recu_boutique_v2, recapitulatif_pedagogique_v2 ;
+   - « Bonjour Mme/M. {{1}}, » (et forme grasse « Bonjour Mme/M. *{{1}}*, »)
+     sur les 29 modèles dont la 1ʳᵉ variable est une PERSONNE (parent_name,
+     candidate_name, employee_name, teacher_name, user_name) — PAS sur
+     facture_abonnement ({{1}} = établissement) ni les corps « Bonjour, » seul ;
+   - ligne vide avant « Cordialement, » (échappements \n littéraux du source :
+     regex (?<![n\\])\\nCordialement,\\n → \\n\\n — le lookbehind exclut aussi
+     « n » sinon le bulletin déjà aéré passait à \n\n\n → Meta 2388047) ;
+   - exemples sans titre civil en 1ʳᵉ position ({{1}} porte le nom seul) ;
+   - annonce_ecole_v2 + test_a_passer_v2 → MARKETING / 6 crédits (classement
+     réel Meta constaté).
+
+2. CRÉATION META (scripts/wa_v3_create_all.py — catalogue transpilé TS→JS via
+   typescript 5 puis POST /settings/whatsapp/create-template, sleep 1 s) :
+   32/32 créés, 30 APPROVED finaux (sondage ~12 min), 1 PENDING→APPROVED
+   (recapitulatif_pedagogique_v2), 4 REJETÉS à retenter plus tard :
+   facture_abonnement_v2, inscription_confirmee_v2, identifiants_connexion_v3
+   (thème « accès » encore filtré) — l'ancienne inscription_confirmee
+   APPROVED reste en service d'ici là.
+
+3. CONTACT DYNAMIQUE — NOUVEAU WhatsAppContactResolverService
+   (communication/services/whatsapp-contact-resolver.service.ts) :
+   - finance → SECRÉTAIRE COMPTABLE puis COMPTABLE du niveau scolaire de
+     l'élève (staff.school_level_id + position normalisée sans accents) ;
+   - students → SECRÉTAIRE (hors comptable) puis SECRÉTAIRE COMPTABLE du niveau ;
+   - exams (bulletins) → DIRECTEUR / DIRECTRICE du niveau scolaire ;
+   - hr → onglet Recruteur (recruiter_profiles actif : promoteur ou RH dédié),
+     repli poste Promoteur/Fondateur ;
+   - priorité niveau de l'élève PUIS établissement entier ; téléphone
+     normalisé E.164 via WhatsappPhoneService (aucun indicatif en dur) ;
+     repli final = numéro de l'établissement (comportement actuel conservé) ;
+   - WhatsAppCloudService.send() : param NOUVEAU contactContext {studentId,
+     schoolLevelId} + résolution centralisée avant mise en file (module ∈
+     finance/students/exams/hr ; valeurs passées par l'appelant prioritaires) ;
+   - branchement réel : bulletins unitaire ET groupé (sendOneBulletinCloud →
+     directeur du niveau), reçu de paiement finance (comptable du niveau —
+     studentId remonté depuis tx.studentAccount).
+
+4. BASCULE + NETTOYAGE (directive « après approbation, recaler puis
+   supprimer ») : commit 59ce0cd2a poussé (api 1.0.142 — Railway redéploie)
+   PUIS suppression Meta des 37 anciens noms via
+   POST /settings/whatsapp/delete-template : 35/35 OK + 2 recapitulatif_
+   pedagogique* (v2 approuvée entre-temps) = WABA PROPRE.
+   État FINAL du WABA 2379627572877752 : 31 modèles _v2 APPROVED +
+   inscription_confirmee (ancienne, conservée jusqu'au réessai v2) +
+   facture_abonnement_v2/inscription_confirmee_v2/identifiants_connexion_v3
+   REJETÉS (à retenter, thème « accès » en cooldown 24-48 h).
+
+5. TEST RÉEL vers le numéro personnel du promoteur (+229 01 95 72 22 34) :
+   bulletin_published_v2 (PDF joint, « Bonjour Mme/M. ADANDE Paul, »,
+   ligne vide avant Cordialement) → SENT ; recu_paiement_v2 (PDF joint,
+   16 variables) → SENT — Meta accepte les deux payloads v2 (#100 passé).
+
+Vérifications : transpile OK sur les 6 fichiers touchés ; seed DB
+whatsappTemplate suit le catalogue (metaName v2 au boot) ; syncTemplates
+matche par metaName → statuts APPROVED propagés à l'onglet WhatsApp.

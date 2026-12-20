@@ -1335,7 +1335,7 @@ class ExamsRepository {
 
   /// ⭐ Parité web (LOT 225) — ENVOI GROUPÉ WhatsApp Cloud de la classe —
   ///    POST /institutional-exams/bulletins/whatsapp-send-cloud-group.
-  ///    Réponse : { success, started?, status?, excludedNoPhone?, message?, error? }.
+  ///    Réponse : { success, started?, jobId?, status?, excludedNoPhone?, message?, error? }.
   ///    Erreur transport : [lastBulletinError] renseigné (fix 2026-12-15).
   Future<Map<String, dynamic>?> bulletinWhatsAppSendCloudGroup(Map<String, dynamic> body) async {
     lastBulletinError = null;
@@ -1343,6 +1343,25 @@ class ExamsRepository {
       final Response<dynamic> res = await _dio
           .post<dynamic>('/institutional-exams/bulletins/whatsapp-send-cloud-group', data: body)
           .timeout(const Duration(seconds: 60));
+      final dynamic data = res.data;
+      return data is Map<String, dynamic> ? data : null;
+    } catch (e) {
+      lastBulletinError = serverMessageOf(e);
+      return null;
+    }
+  }
+
+  /// ⭐ Parité web (LOT 226) — PROGRESSION de l'envoi groupé WhatsApp Cloud —
+  ///    GET /institutional-exams/bulletins/whatsapp-send-cloud-group/progress/:jobId.
+  ///    Réponse : { status: 'running'|'done', total, processed, percent, sent,
+  ///    failed, invalidCount, invalid[], failedDetails[], excludedNoPhone[],
+  ///    currentStudent, message }. Erreur transport : [lastBulletinError].
+  Future<Map<String, dynamic>?> bulletinWhatsAppSendCloudGroupProgress(String jobId) async {
+    lastBulletinError = null;
+    try {
+      final Response<dynamic> res = await _dio
+          .get<dynamic>('/institutional-exams/bulletins/whatsapp-send-cloud-group/progress/$jobId')
+          .timeout(const Duration(seconds: 20));
       final dynamic data = res.data;
       return data is Map<String, dynamic> ? data : null;
     } catch (e) {

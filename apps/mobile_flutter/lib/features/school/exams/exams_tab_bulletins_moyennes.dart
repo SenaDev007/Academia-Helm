@@ -8,6 +8,7 @@ import '../../../core/auth/academic_year_controller.dart';
 import '../../../core/auth/user_scope.dart';
 import '../../../core/export/export_service.dart';
 import '../../../core/notifications/whatsapp_link.dart';
+import 'exams_whatsapp_group_send.dart'; // ⭐ LOT 226 — dialog progression envoi groupé
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import '../../../shared/widgets/zoomable_table.dart';
@@ -1465,6 +1466,65 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
     ));
   }
 
+  /// ⭐ Parité web (LOT 226) — ENVOI GROUPÉ des bulletins TRIMESTRIELS /
+  ///    ANNUELS (vue par matière, maternelle + primaire) par l'API WhatsApp
+  ///    Cloud : payloads complets par élève (même contrat que l'envoi
+  ///    unitaire) + dialog de PROGRESSION (barre + pourcentage) puis bilan
+  ///    final « X numéros non WhatsApp / Y bulletins réellement envoyés ».
+  Future<void> _cloudGroupSend({required bool annual}) async {
+    final List<_VmStudent> pool =
+        annual ? _vmAnnualStudents : _vmStudents;
+    if (pool.isEmpty || _classId.isEmpty) return;
+    final ExamsRepository repo = _repo();
+    // Payload « vue par matière » complet par élève — comme l'envoi unitaire
+    // bulletinWhatsAppSendCloud, le front calcule les moyennes.
+    final List<Map<String, dynamic>> targets = <Map<String, dynamic>>[];
+    for (final _VmStudent s in pool) {
+      final Map<String, dynamic> payload = annual
+          ? await _buildAnnualPayload(s)
+          : await _buildVmPayload(s);
+      if (!annual) {
+        payload['evaluationTypeName'] = _isMat
+            ? 'Bulletin trimestriel (vue par matière)'
+            : (_isEn ? 'Termly report card' : 'Bulletin trimestriel');
+      }
+      targets.add(<String, dynamic>{
+        'studentId': s.id,
+        'studentName': s.studentName,
+        'matricule': s.matricule,
+        'payload': payload,
+      });
+    }
+    await showWhatsAppGroupSendProgress(
+      context,
+      start: () => repo.bulletinWhatsAppSendCloudGroup(<String, dynamic>{
+        'classId': _classId,
+        'periodId': annual
+            ? (widget.periods.isNotEmpty ? widget.periods.last.id : null)
+            : _vmPeriodId,
+        'periodName': annual
+            ? (_isEn ? 'Annual Average' : 'Moyenne annuelle')
+            : widget.periods
+                .cast<ExamPeriod?>()
+                .firstWhere((ExamPeriod? p) => p != null && p.id == _vmPeriodId,
+                    orElse: () => null)
+                ?.name ??
+                '',
+        'className': _className,
+        'evaluationTypeName': annual
+            ? (_isEn ? 'Annual Average' : 'Moyenne annuelle')
+            : (_isMat ? 'Bulletin trimestriel (vue par matière)' : 'Bulletin trimestriel'),
+        'academicYearName': _yearLabel(),
+        'language': _isEn ? 'EN' : 'FR',
+        'kind': annual ? 'vue-par-matiere-annuel' : 'vue-par-matiere-trimestriel',
+        'label': annual ? 'Bulletins annuels' : 'Bulletins trimestriels',
+        'targets': targets,
+      }),
+      poll: (String jobId) =>
+          repo.bulletinWhatsAppSendCloudGroupProgress(jobId),
+    );
+  }
+
   // ═══════════════════════════════════════════════════════════════════════
   // BUILD
   // ═══════════════════════════════════════════════════════════════════════
@@ -1808,6 +1868,15 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
             _MiniBadge(icon: Icons.groups_outlined, label: '${_vmStudents.length} élèves'),
             const SizedBox(width: 8),
             _MiniBadge(icon: Icons.menu_book_outlined, label: '${_vmSubjects.length} matières'),
+            const Spacer(),
+            // ⭐ LOT 226 — envoi GROUPÉ des bulletins TRIMESTRIELS (API Cloud)
+            //    avec dialog de progression + bilan (miroir web).
+            if (!_isTeacher)
+              MiniActionButton(
+                icon: Icons.cloud_upload_outlined,
+                label: 'Envoi groupé (API)',
+                onPressed: () => _cloudGroupSend(annual: false),
+              ),
           ],
         ),
         const SizedBox(height: 10),
@@ -1840,6 +1909,14 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
             const SizedBox(width: 8),
             _MiniBadge(icon: Icons.menu_book_outlined, label: '${_vmSubjects.length} matières'),
             const Spacer(),
+            // ⭐ LOT 226 — envoi GROUPÉ des bulletins ANNUELS (API Cloud)
+            //    avec dialog de progression + bilan (miroir web).
+            if (!_isTeacher)
+              MiniActionButton(
+                icon: Icons.cloud_upload_outlined,
+                label: 'Envoi groupé (API)',
+                onPressed: () => _cloudGroupSend(annual: true),
+              ),
             if (!_isTeacher)
               MiniActionButton(
                 icon: Icons.print_outlined,

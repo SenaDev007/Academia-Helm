@@ -709,6 +709,52 @@ export class WhatsAppCloudService {
     return { ok: true, contactChecked: false, contactStatus: null, contactError: check.error };
   }
 
+  /* ═════════════════════════════════════════════════════════════════════
+   * ⭐ LOT 226 — ENVOI GROUPÉ BULLETINS : pré-check AVANT envoi, pour la
+   * barre de progression + le bilan final « X numéros non WhatsApp / Y
+   * bulletins réellement envoyés » (exigence promoteur 21/12).
+   *
+   * Le gate `guardRecipientContact` n'était appelé que par le WORKER
+   * (callMeta) — donc APRÈS le rendu PDF et l'enfilage : l'envoi groupé ne
+   * pouvait pas compter les invalides pendant sa boucle. Cette méthode
+   * réutilise EXACTEMENT le même gate (registre local whatsapp_invalid_numbers
+   * + contacts Meta blocking=wait) mais peut être appelée PAR L'APPELANT,
+   * avant sendOneBulletinCloud — un numéro invalide ne consomme ni rendu PDF,
+   * ni upload, ni crédit.
+   * Mode simulation : aucun gate (retour ok immédiat) — l'envoi de test
+   * passe toujours, la progression reste visible.
+   * Fail-open : Meta injoignable ⇒ ok=true (l'erreur 131026 réelle restera
+   * visible dans l'Historique des envois + « Numéros non WhatsApp »).
+   * ═════════════════════════════════════════════════════════════════════ */
+
+  async precheckRecipientForGroup(
+    tenantId: string,
+    recipient: string,
+    ctx: { templateKey?: string; metaName?: string; variables?: Record<string, string> } = {},
+  ): Promise<{ ok: boolean; checked: boolean; error?: string; contactStatus?: string | null }> {
+    if (this.mode !== 'live') return { ok: true, checked: false };
+    let phoneNumberId = '';
+    try {
+      const sender = await this.resolveSender(tenantId);
+      phoneNumberId = sender?.phoneNumberId || '';
+    } catch {
+      phoneNumberId = '';
+    }
+    if (!phoneNumberId) {
+      // Fail-open : sans phone_number_id le worker fera le gate au drain.
+      return { ok: true, checked: false };
+    }
+    const gate = await this.guardRecipientContact(tenantId, recipient, phoneNumberId, ctx).catch(
+      () => ({ ok: true }) as { ok: boolean; error?: string; contactStatus?: string | null },
+    );
+    return {
+      ok: gate.ok !== false,
+      checked: true,
+      error: (gate as any).error,
+      contactStatus: (gate as any).contactStatus ?? null,
+    };
+  }
+
   /**
    * Appel réel ou simulé vers Meta pour un message de la file.
    * Retourne le wamid en cas d'acceptation (200) — CDC §15.5.

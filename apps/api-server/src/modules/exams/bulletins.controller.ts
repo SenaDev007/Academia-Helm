@@ -69,6 +69,87 @@ export class BulletinsController {
     private readonly whatsappCloudService: WhatsAppCloudService,
   ) {}
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // ⭐ LOT 226 — ENVOI GROUPÉ BULLETINS : REGISTRE DE JOBS EN MÉMOIRE
+  //
+  // Exigence promoteur (21/12) : pendant l'envoi groupé, la barre de
+  // progression doit montrer un pourcentage en temps réel ; à la fin, le
+  // bilan doit distinguer les bulletins RÉELLEMENT envoyés des numéros
+  // détectés HORS WhatsApp (pré-check contacts Meta + registre
+  // whatsapp_invalid_numbers — même détection que l'onglet dédié).
+  //
+  // Le POST crée le job et rend la main immédiatement (jobId) ; la boucle
+  // d'arrière-plan met à jour ce registre ; le GET progress/:jobId (front
+  // web + mobile) poll toutes les ~1,5 s et affiche barre + pourcentage +
+  // bilan final. Durée de vie : 2 h (purge opportuniste).
+  // ═══════════════════════════════════════════════════════════════════════
+
+  private groupSendJobs = new Map<
+    string,
+    {
+      jobId: string;
+      tenantId: string;
+      kind: string;
+      label: string;
+      total: number;
+      processed: number;
+      sent: number;
+      failed: number;
+      invalid: Array<{ phone: string; studentName: string; parentName: string | null; detail?: string }>;
+      failedDetails: Array<{ studentName: string; error: string }>;
+      excludedNoPhone: Array<{ studentId: string; studentName: string; parentName: string | null }>;
+      currentStudent: string | null;
+      status: 'running' | 'done';
+      startedAt: number;
+      finishedAt?: number;
+    }
+  >();
+
+  private groupSendSnapshot(job: {
+    jobId: string; kind: string; label: string; total: number; processed: number;
+    sent: number; failed: number;
+    invalid: Array<{ phone: string; studentName: string; parentName: string | null; detail?: string }>;
+    failedDetails: Array<{ studentName: string; error: string }>;
+    excludedNoPhone: Array<{ studentId: string; studentName: string; parentName: string | null }>;
+    currentStudent: string | null; status: 'running' | 'done';
+    startedAt: number; finishedAt?: number;
+  }) {
+    const percent = job.total > 0 ? Math.min(100, Math.round((job.processed / job.total) * 100)) : 0;
+    return {
+      jobId: job.jobId,
+      kind: job.kind,
+      label: job.label,
+      status: job.status,
+      total: job.total,
+      processed: job.processed,
+      percent,
+      sent: job.sent,
+      failed: job.failed,
+      invalidCount: job.invalid.length,
+      invalid: job.invalid,
+      failedDetails: job.failedDetails,
+      excludedNoPhone: job.excludedNoPhone,
+      excludedNoPhoneCount: job.excludedNoPhone.length,
+      currentStudent: job.currentStudent,
+      startedAt: job.startedAt,
+      finishedAt: job.finishedAt ?? null,
+      message: job.status === 'done'
+        ? `${job.sent} bulletin(s) réellement envoyé(s) — ${job.invalid.length} numéro(s) non WhatsApp — ${job.excludedNoPhone.length} écarté(s) sans numéro configuré — ${job.failed} échec(s).`
+        : job.currentStudent
+          ? `Envoi en cours… ${job.processed}/${job.total} (${percent} %) — ${job.currentStudent}`
+          : `Envoi en cours… ${job.processed}/${job.total} (${percent} %)`,
+    };
+  }
+
+  /** Purge opportuniste des jobs terminés depuis plus de 2 h. */
+  private purgeGroupSendJobs(): void {
+    const now = Date.now();
+    for (const [id, job] of this.groupSendJobs) {
+      const end = job.finishedAt ?? job.startedAt;
+      if (job.status === 'done' && now - end > 2 * 60 * 60 * 1000) this.groupSendJobs.delete(id);
+    }
+  }
+
   /** Date EFFECTIVE d'une évaluation : endDate (date de fin) en priorité. */
   private evalEffectiveDate(ev: any): Date | null {
     const raw = ev?.endDate ?? ev?.evaluationDate ?? ev?.startDate ?? null;
@@ -1211,9 +1292,11 @@ export class BulletinsController {
   }
 
   /**
-   * ⭐ LOT 225 — ENVOI GROUPÉ par l'API WhatsApp Cloud (exigence promoteur).
+   * ⭐ LOT 225 + LOT 226 — ENVOI GROUPÉ par l'API WhatsApp Cloud (exigence promoteur).
    * POST /institutional-exams/bulletins/whatsapp-send-cloud-group
-   *   body : { classId, periodId?, evaluationTypeId?, periodName?, evaluationTypeName?, studentName? }
+   *   body : { classId, periodId?, evaluationTypeId?, periodName?, evaluationTypeName?, studentName?,
+   *            kind?: 'evaluation' | 'vue-par-matiere-trimestriel' | 'vue-par-matiere-annuel',
+   *            targets?: [{ studentId, studentName, matricule?, payload? }] }
    *
    * Comportement :
    *   - le système VÉRIFIE les numéros WhatsApp (tuteur principal) de chaque
@@ -1229,6 +1312,23 @@ export class BulletinsController {
    *     dépasser les délais HTTP sur les grandes classes ; chaque message est
    *     tracé dans l'Historique des envois de l'onglet WhatsApp (crédits,
    *     statut Meta) et les échecs de quota s'y retrouvent avec Renvoyer.
+   *
+   * ⭐ LOT 226 (exigence promoteur 21/12) — PROGRESSION + BILAN :
+   *   - la réponse renvoie un jobId ; le front (web + mobile) poll
+   *     GET …/whatsapp-send-cloud-group/progress/:jobId (~1,5 s) et affiche
+   *     un modal avec barre de progression + pourcentage en temps réel ;
+   *   - chaque destinataire est PRÉ-CHECKÉ auprès de Meta (contacts
+   *     blocking=wait, registre whatsapp_invalid_numbers) AVANT le rendu PDF :
+   *     un numéro hors WhatsApp ne consomme ni PDF, ni upload, ni crédit —
+   *     il alimente le compteur « numéros non WhatsApp » du bilan final ;
+   *   - à la fin, le bilan distingue : bulletins RÉELLEMENT envoyés (file +
+   *     acceptation de la chaîne Cloud), numéros non WhatsApp détectés,
+   *     écartés sans numéro configuré, échecs (avec motif).
+   *
+   * ⭐ Mode `targets` (LOT 226) — bulletins TRIMESTRIELS et ANNUELS
+   *   (vue par matière, maternelle + primaire) : le front calcule déjà les
+   *   moyennes EM1/EM2/EC/EP ; il envoie la liste complète des payloads
+   *   par élève (même contrat que l'envoi unitaire whatsapp-send-cloud).
    */
   @Post('whatsapp-send-cloud-group')
   @Permissions('exams.read')
@@ -1245,24 +1345,50 @@ export class BulletinsController {
       throw new BadRequestException('classId requis pour l\'envoi groupé');
     }
 
-    // 1. Élèves actifs de la classe (même filtre que « Envoyer aux parents »)
-    const enrollments = await this.prisma.studentEnrollment.findMany({
-      where: { tenantId: resolvedTenantId, academicYearId, classId, status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED'] } },
-      select: { studentId: true },
-    });
-    const studentIds = enrollments.map((e) => e.studentId).filter(Boolean);
-    if (studentIds.length === 0) {
-      throw new NotFoundException('Aucun élève actif dans cette classe');
+    // ⭐ LOT 226 — mode `targets` (vue par matière trimestriel/annuel) :
+    //    le front fournit la liste des élèves AVEC leur payload complet.
+    const kind = String(body?.kind || 'evaluation');
+    const targetsIn: Array<any> = Array.isArray(body?.targets) ? body.targets : [];
+    const targetsMode = targetsIn.length > 0;
+
+    // 1. Élèves visés
+    //    - mode standard : élèves actifs de la classe (même filtre que « Envoyer aux parents »)
+    //    - mode targets : les élèves fournis (payloads déjà calculés côté front)
+    let students: Array<{ id: string; firstName: string; lastName: string; matricule: string | null }> = [];
+    let payloadsByStudent = new Map<string, any>();
+    if (targetsMode) {
+      const ids = targetsIn.map((t) => String(t?.studentId || '')).filter(Boolean);
+      if (ids.length === 0) {
+        throw new BadRequestException('targets vide — aucun élève à servir');
+      }
+      const rows = await this.prisma.student.findMany({
+        where: { id: { in: ids }, tenantId: resolvedTenantId },
+        select: { id: true, firstName: true, lastName: true, matricule: true },
+        orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
+      });
+      students = rows;
+      for (const t of targetsIn) {
+        if (t?.studentId) payloadsByStudent.set(String(t.studentId), t?.payload || null);
+      }
+    } else {
+      const enrollments = await this.prisma.studentEnrollment.findMany({
+        where: { tenantId: resolvedTenantId, academicYearId, classId, status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED'] } },
+        select: { studentId: true },
+      });
+      const studentIds = enrollments.map((e) => e.studentId).filter(Boolean);
+      if (studentIds.length === 0) {
+        throw new NotFoundException('Aucun élève actif dans cette classe');
+      }
+      students = await this.prisma.student.findMany({
+        where: { id: { in: studentIds }, tenantId: resolvedTenantId },
+        select: { id: true, firstName: true, lastName: true, matricule: true },
+        orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
+      });
     }
-    const students = await this.prisma.student.findMany({
-      where: { id: { in: studentIds }, tenantId: resolvedTenantId },
-      select: { id: true, firstName: true, lastName: true, matricule: true },
-      orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
-    });
 
     // 2. Tuteur principal de chaque élève — les numéros « configurés » (présents)
     const guardians = await this.prisma.studentGuardian.findMany({
-      where: { studentId: { in: studentIds } },
+      where: { studentId: { in: students.map((s) => s.id) } },
       include: { guardian: { select: { firstName: true, lastName: true, phone: true } } },
       // ⭐ le tuteur PRIMAIRE d'abord (même priorité que l'envoi unitaire)
       orderBy: { isPrimary: 'desc' },
@@ -1319,42 +1445,146 @@ export class BulletinsController {
     }
 
     // 4. Traitement EN ARRIÈRE-PLAN (rendu PDF par élève) — la réponse HTTP
-    //    repart immédiatement ; chaque message est visible dans l'Historique.
+    //    repart immédiatement avec le jobId ; le front poll progress/:jobId.
+    //    ⭐ LOT 226 : pré-check contacts Meta par destinataire AVANT le rendu
+    //    PDF — les numéros hors WhatsApp alimentent le bilan sans consommer
+    //    de crédits ni de rendus PDF.
     const periodLabel = body.periodName || body.evaluationTypeName || 'la période courante';
+    const jobLabel = String(body?.label || (targetsMode
+      ? (kind === 'vue-par-matiere-annuel' ? 'Bulletins annuels' : 'Bulletins trimestriels')
+      : 'Bulletins d\'évaluation'));
+    const jobId = crypto.randomUUID();
+    const job: {
+      jobId: string; tenantId: string; kind: string; label: string;
+      total: number; processed: number; sent: number; failed: number;
+      invalid: Array<{ phone: string; studentName: string; parentName: string | null; detail?: string }>;
+      failedDetails: Array<{ studentName: string; error: string }>;
+      excludedNoPhone: Array<{ studentId: string; studentName: string; parentName: string | null }>;
+      currentStudent: string | null; status: 'running' | 'done';
+      startedAt: number; finishedAt?: number;
+    } = {
+      jobId,
+      tenantId: resolvedTenantId || '',
+      kind,
+      label: jobLabel,
+      total: withPhone.length,
+      processed: 0,
+      sent: 0,
+      failed: 0,
+      invalid: [],
+      failedDetails: [],
+      excludedNoPhone: withoutPhone,
+      currentStudent: null,
+      status: 'running',
+      startedAt: Date.now(),
+    };
+    this.purgeGroupSendJobs();
+    this.groupSendJobs.set(jobId, job);
+
     void (async () => {
-      let sent = 0;
-      let failed = 0;
       for (const target of withPhone) {
+        job.currentStudent = target.studentName;
         try {
+          // ── a. PRÉ-CHECK contacts Meta (registre + contacts blocking=wait).
+          //       Invalide ⇒ aucun rendu PDF, aucun crédit — compté dans le bilan.
+          const pre = await this.whatsappCloudService
+            .precheckRecipientForGroup(resolvedTenantId || '', target.phone, {
+              templateKey: 'bulletin_published',
+              variables: {
+                student_name: target.studentName,
+                class_name: String(body?.className || ''),
+                parent_name: target.parentName || '',
+              },
+            })
+            .catch(() => ({ ok: true, checked: false }) as { ok: boolean; checked?: boolean; error?: string });
+          if (!pre.ok) {
+            job.invalid.push({
+              phone: target.phone,
+              studentName: target.studentName,
+              parentName: target.parentName,
+              detail: pre.error || 'Numéro hors WhatsApp',
+            });
+            // ⭐ processed est incrémenté par le finally — le continue passe
+            //    par lui avant le tour suivant.
+            continue;
+          }
+
+          // ── b. Rendu PDF + archivage + enfilage Cloud (chaîne LOT 224/225).
+          const payloadOverride = payloadsByStudent.get(target.studentId) || null;
           const result = await this.sendOneBulletinCloud(resolvedTenantId, academicYearId, user, {
-            ...body,
+            ...(payloadOverride || body),
             studentId: target.studentId,
             studentName: target.studentName,
             // ⭐ le backend résout l'élève par MATRICULE dans buildBulletinPdfPayload
-            studentMatricule: target.matricule || undefined,
+            studentMatricule: (payloadOverride?.studentMatricule as string) || target.matricule || undefined,
           });
           if (result?.success) {
-            sent += 1;
+            job.sent += 1;
           } else {
-            failed += 1;
-            this.logger.warn(`[Bulletins groupé Cloud] ${target.studentName} : ${result?.error || result?.status || 'échec'}`);
+            const errText = String(result?.error || result?.status || 'échec');
+            if (result?.status === 'INVALID_NUMBER' || errText.includes('hors WhatsApp') || result?.errorCode === '131026') {
+              job.invalid.push({
+                phone: String(result?.phone || target.phone),
+                studentName: target.studentName,
+                parentName: target.parentName,
+                detail: errText,
+              });
+            } else {
+              job.failed += 1;
+              job.failedDetails.push({ studentName: target.studentName, error: errText });
+              this.logger.warn(`[Bulletins groupé Cloud] ${target.studentName} : ${errText}`);
+            }
           }
         } catch (err: any) {
-          failed += 1;
+          job.failed += 1;
+          job.failedDetails.push({ studentName: target.studentName, error: String(err?.message || err) });
           this.logger.error(`[Bulletins groupé Cloud] ${target.studentName} : ${err?.message || err}`);
+        } finally {
+          job.processed += 1;
         }
       }
-      this.logger.log(`[Bulletins groupé Cloud] classe ${classId} (${periodLabel}) : ${sent} envoyé(s), ${failed} échec(s), ${withoutPhone.length} écarté(s) sans numéro WhatsApp`);
+      job.status = 'done';
+      job.currentStudent = null;
+      job.finishedAt = Date.now();
+      this.logger.log(
+        `[Bulletins groupé Cloud] classe ${classId} (${periodLabel}) : ${job.sent} envoyé(s), `
+        + `${job.invalid.length} numéro(s) non WhatsApp, ${job.failed} échec(s), ${withoutPhone.length} écarté(s) sans numéro WhatsApp`,
+      );
     })();
 
     return {
       success: true,
       status: 'STARTED',
+      jobId,
+      kind,
+      label: jobLabel,
       started: withPhone.length,
       excludedNoPhone: withoutPhone,
       periodLabel,
-      message: `Envoi groupé lancé pour ${withPhone.length} parent(s) configuré(s)${withoutPhone.length ? ` — ${withoutPhone.length} élève(s) écarté(s) sans numéro WhatsApp` : ''}. Chaque message est visible dans Paramètres → WhatsApp → Historique.`,
+      message: `Envoi groupé lancé pour ${withPhone.length} parent(s) configuré(s)${withoutPhone.length ? ` — ${withoutPhone.length} élève(s) écarté(s) sans numéro WhatsApp` : ''}. Suivez la progression dans le modal d'envoi.`,
     };
+  }
+
+  /**
+   * ⭐ LOT 226 — PROGRESSION de l'envoi groupé (poll front web + mobile).
+   * GET /institutional-exams/bulletins/whatsapp-send-cloud-group/progress/:jobId
+   * → { status, total, processed, percent, sent, failed, invalidCount, invalid[],
+   *     failedDetails[], excludedNoPhone[], currentStudent, message }
+   */
+  @Get('whatsapp-send-cloud-group/progress/:jobId')
+  @Permissions('exams.read')
+  async whatsappGroupSendProgress(
+    @Param('jobId') jobId: string,
+    @TenantId() tenantId: string,
+    @CurrentUser() user: any,
+    @Headers() headers: any,
+  ) {
+    const resolvedTenantId = tenantId || user?.tenantId || user?.tenant_id || headers?.['x-tenant-id'] || headers?.['X-Tenant-Id'];
+    const job = this.groupSendJobs.get(jobId);
+    if (!job || (resolvedTenantId && job.tenantId && job.tenantId !== resolvedTenantId)) {
+      throw new NotFoundException('Envoi groupé introuvable (expiré ou identifiant inconnu).');
+    }
+    return this.groupSendSnapshot(job);
   }
 
   /**
@@ -1386,8 +1616,13 @@ export class BulletinsController {
       }
     }
 
-    const { pdfData, filename, studentId, schoolLevelId } =
+    const { pdfData, filename, studentId: studentIdFromMatricule, schoolLevelId } =
       await this.buildBulletinPdfPayload(resolvedTenantId, academicYearId, body);
+    // ⭐ LOT 226 — repli explicite : l'envoi groupé passe l'ID élève RÉSOLU
+    //    en base (mode payloads / vue par matière). Si la résolution par
+    //    matricule échoue (matricule manquant), l'ID du corps garde l'envoi
+    //    fonctionnel (archivage, portail parent, résolution du tuteur).
+    const studentId = studentIdFromMatricule || body?.studentId || null;
 
     // 1. Rendre le PDF (même gabarit que « Générer PDF »)
     const buffer = await this.pdfService.generateBulletin(pdfData);

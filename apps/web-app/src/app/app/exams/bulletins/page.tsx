@@ -1729,66 +1729,18 @@ function BulletinsContent() {
     } finally { setWhatsappSending(null); }
   };
 
-  // ⭐ LOT 225 — ENVOI GROUPÉ du bulletin de la classe par l'API officielle
+  // ⭐ LOT 226 — ENVOI GROUPÉ du bulletin de la classe par l'API officielle
   //    WhatsApp Cloud de Meta : le système vérifie les numéros WhatsApp des
-  //    parents, ÉCARTÉ les élèves sans numéro configuré, puis envoie de façon
-  //    groupée aux parents dont le WhatsApp est configuré. Si le quota de
-  //    l'école ne suffit plus, le système refuse et propose de passer par
-  //    l'envoi par lien WhatsApp (même exigence pour les reçus finance).
-  const [groupCloudSending, setGroupCloudSending] = useState(false);
-  const [groupCloudResult, setGroupCloudResult] = useState<{
-    status: string;
-    started?: number;
-    remaining?: number;
-    needed?: number;
-    excludedNoPhone?: Array<{ studentId: string; studentName: string; parentName?: string | null }>;
-    message?: string;
-    error?: string;
-  } | null>(null);
-
-  const handleWhatsAppCloudGroup = async () => {
-    if (!selectedClassId) {
-      toastError(isEN ? 'Select a class first' : 'Sélectionnez d\'abord une classe', {
-        description: isEN ? 'Choose a class to send its report cards.' : 'Choisissez une classe pour envoyer ses bulletins.',
-      });
-      return;
-    }
-    setGroupCloudSending(true);
-    try {
-      const response = await apiClient.post('/institutional-exams/bulletins/whatsapp-send-cloud-group', {
-        classId: selectedClassId,
-        periodId: selectedPeriodId || null,
-        evaluationTypeId: selectedEvalTypeId || null,
-        periodName: selectedPeriodName || '',
-        evaluationTypeName: selectedEvalTypeEnriched || selectedEvalTypeName || '',
-        className: selectedClassName || '',
-        academicYearName: academicYear?.label || '',
-        language: scopeLang,
-      }, { timeout: 60000 });
-      const data: any = response.data || {};
-      if (data.status === 'QUOTA_INSUFFICIENT') {
-        // ⭐ Quota insuffisant → le système refuse et propose le lien WhatsApp
-        setGroupCloudResult(data);
-        return;
-      }
-      if (data.success) {
-        setGroupCloudResult(data);
-        toastSuccess(isEN ? 'Group send started' : 'Envoi groupé lancé', {
-          description: data.message || `${data.started} message(s) WhatsApp en cours d'envoi.`,
-        });
-        return;
-      }
-      toastError(isEN ? 'Group send failed' : 'Échec de l\'envoi groupé', {
-        description: data.error || 'Erreur inconnue',
-      });
-    } catch (err: any) {
-      toastError(isEN ? 'Group send failed' : 'Échec de l\'envoi groupé', {
-        description: err.response?.data?.message || err.message,
-      });
-    } finally {
-      setGroupCloudSending(false);
-    }
-  };
+  //    parents (pré-check contacts Meta + registre « Numéros non WhatsApp »),
+  //    ÉCARTE les élèves sans numéro configuré, puis envoie de façon groupée.
+  //    ⭐ Modal de progression (barre + pourcentage en temps réel) et bilan
+  //    final « X numéros non WhatsApp / Y bulletins réellement envoyés » —
+  //    hook partagé useWhatsAppGroupSendProgress + WhatsAppGroupSendModal
+  //    (définis plus bas dans ce fichier, réutilisés par les vues par matière
+  //    trimestrielle et annuelle). Si le quota de l'école ne suffit plus, le
+  //    système refuse et propose de passer par l'envoi par lien WhatsApp
+  //    (même exigence pour les reçus finance).
+  //    (implémentation après les constantes de sélection ci-dessous)
 
   const selectedClassName = classes.find(c => c.id === selectedClassId)?.name || '';
   const selectedPeriodName = periods.find(p => p.id === selectedPeriodId)?.name || '';
@@ -1821,6 +1773,31 @@ function BulletinsContent() {
       scopeLang === 'EN' ? 'EN' : 'FR',
     ),
   [selectedEvalTypeCode, selectedEvalTypeName, evalsWithDates, selectedPeriodId, selectedEvalTypeId, scopeLang, selectedPeriodEvalLabels]);
+
+  // ⭐ LOT 226 — implémentation de l'envoi groupé (hook de progression +
+  //    modal partagé). Le POST renvoie un jobId ; le modal poll
+  //    progress/:jobId (1,5 s) et affiche barre + pourcentage + bilan final.
+  const groupCloud = useWhatsAppGroupSendProgress();
+
+  const handleWhatsAppCloudGroup = async () => {
+    if (!selectedClassId) {
+      toastError(isEN ? 'Select a class first' : 'Sélectionnez d\'abord une classe', {
+        description: isEN ? 'Choose a class to send its report cards.' : 'Choisissez une classe pour envoyer ses bulletins.',
+      });
+      return;
+    }
+    await groupCloud.start({
+      classId: selectedClassId,
+      periodId: selectedPeriodId || null,
+      evaluationTypeId: selectedEvalTypeId || null,
+      periodName: selectedPeriodName || '',
+      evaluationTypeName: selectedEvalTypeEnriched || selectedEvalTypeName || '',
+      className: selectedClassName || '',
+      academicYearName: academicYear?.label || '',
+      language: scopeLang,
+      label: isEN ? 'Report cards' : 'Bulletins d\'évaluation',
+    });
+  };
 
   // ⭐ Calcul de la date de fin du trimestre (TERM ENDING — Report Book EN)
   //    Format long anglais : "Friday, December 12, 2025"
@@ -1856,79 +1833,19 @@ function BulletinsContent() {
 
   return (
     <div className="space-y-4">
-      {/* ─── ⭐ LOT 225 — Modal résultat de l'envoi groupé WhatsApp Cloud ─── */}
-      {groupCloudResult && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setGroupCloudResult(null)}>
-          <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-4 max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-            {groupCloudResult.status === 'QUOTA_INSUFFICIENT' ? (
-              <>
-                <h3 className="text-base font-bold text-amber-700 flex items-center gap-2">
-                  <AlertCircle className="w-5 h-5" /> {isEN ? 'WhatsApp quota insufficient' : 'Quota WhatsApp insuffisant'}
-                </h3>
-                <p className="text-sm text-slate-700">
-                  {groupCloudResult.error}
-                </p>
-                {(groupCloudResult.excludedNoPhone?.length ?? 0) > 0 && (
-                  <div className="text-xs text-slate-500">
-                    <p className="font-semibold text-slate-700 mb-1">{isEN ? 'Parents without WhatsApp number (excluded):' : 'Parents sans numéro WhatsApp (écartés) :'}</p>
-                    <ul className="list-disc pl-4">
-                      {groupCloudResult.excludedNoPhone!.slice(0, 12).map((e) => (
-                        <li key={e.studentId}>{e.studentName}{e.parentName ? ` — ${e.parentName}` : ''}</li>
-                      ))}
-                    </ul>
-                    {groupCloudResult.excludedNoPhone!.length > 12 && (
-                      <p className="mt-1">… {isEN ? 'and' : 'et'} {groupCloudResult.excludedNoPhone!.length - 12} {isEN ? 'others' : 'autres'}</p>
-                    )}
-                  </div>
-                )}
-                <p className="text-xs text-slate-500">
-                  {isEN
-                    ? 'Use the individual WhatsApp link buttons to send by wa.me link, or recharge credits in Settings → WhatsApp.'
-                    : 'Utilisez les boutons individuels d\'envoi par lien WhatsApp (icône verte), ou rechargez vos crédits dans Paramètres → WhatsApp.'}
-                </p>
-                <div className="flex justify-end">
-                  <button className="px-4 py-2 text-sm font-semibold bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200" onClick={() => setGroupCloudResult(null)}>
-                    {isEN ? 'Close' : 'Fermer'}
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <h3 className="text-base font-bold text-emerald-700 flex items-center gap-2">
-                  <CheckCircle className="w-5 h-5" /> {isEN ? 'Group send started' : 'Envoi groupé lancé'}
-                </h3>
-                <p className="text-sm text-slate-700">{groupCloudResult.message}</p>
-                <p className="text-xs text-slate-500">
-                  {isEN
-                    ? 'Each message is tracked in Settings → WhatsApp → Send history (credits, Meta status). Failures can be retried from Blocked messages.'
-                    : 'Chaque message est tracé dans Paramètres → WhatsApp → Historique des envois (crédits, statut Meta). Les échecs sont renvoyables depuis Messages bloqués.'}
-                </p>
-                {(groupCloudResult.excludedNoPhone?.length ?? 0) > 0 && (
-                  <div className="text-xs bg-amber-50 border border-amber-200 rounded-lg p-3 text-amber-900">
-                    <p className="font-semibold mb-1">
-                      {isEN ? `Excluded — ${groupCloudResult.excludedNoPhone!.length} parent(s) without WhatsApp number:` : `Écartés — ${groupCloudResult.excludedNoPhone!.length} parent(s) sans numéro WhatsApp :`}
-                    </p>
-                    <ul className="list-disc pl-4">
-                      {groupCloudResult.excludedNoPhone!.slice(0, 12).map((e) => (
-                        <li key={e.studentId}>{e.studentName}{e.parentName ? ` — ${e.parentName}` : ''}</li>
-                      ))}
-                    </ul>
-                    {groupCloudResult.excludedNoPhone!.length > 12 && (
-                      <p className="mt-1">… {isEN ? 'and' : 'et'} {groupCloudResult.excludedNoPhone!.length - 12} {isEN ? 'others' : 'autres'}</p>
-                    )}
-                    <p className="mt-2">{isEN ? 'Send these individually with the green WhatsApp link button.' : 'Envoyez-les individuellement avec le bouton WhatsApp vert (lien).'}</p>
-                  </div>
-                )}
-                <div className="flex justify-end">
-                  <button className="px-4 py-2 text-sm font-semibold bg-emerald-600 text-white rounded-lg hover:bg-emerald-700" onClick={() => setGroupCloudResult(null)}>
-                    {isEN ? 'OK' : 'OK'}
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
+      {/* ─── ⭐ LOT 226 — Modal de progression de l'envoi groupé WhatsApp Cloud ───
+          Barre de progression + pourcentage en temps réel, puis bilan final :
+          « Y bulletins réellement envoyés · X numéros non WhatsApp · Z écartés
+          sans numéro · E échecs » (hook partagé + composant partagé). */}
+      <WhatsAppGroupSendModal
+        phase={groupCloud.phase}
+        progress={groupCloud.progress}
+        quotaInfo={groupCloud.quotaInfo}
+        errorMsg={groupCloud.errorMsg}
+        isEN={isEN}
+        title={isEN ? 'Group WhatsApp send (API)' : 'Envoi groupé WhatsApp (API)'}
+        onClose={groupCloud.close}
+      />
 
       <div className="flex items-center gap-2 mb-2">
         <FileText className="w-5 h-5 text-blue-600" />
@@ -2083,17 +2000,19 @@ function BulletinsContent() {
           )}
           {bulletinData && bulletinData.results.length > 0 && !isTeacher && (
             <div className="flex items-end gap-2">
-              {/* ⭐ LOT 225 — envoi GROUPÉ par l'API WhatsApp Cloud : vérifie les
-                  numéros des parents, écarte ceux sans WhatsApp, envoie groupé
-                  aux parents configurés ; quota insuffisant → proposition du
-                  lien WhatsApp. */}
+              {/* ⭐ LOT 225 + 226 — envoi GROUPÉ par l'API WhatsApp Cloud : vérifie
+                  les numéros des parents (pré-check Meta), écarte ceux sans
+                  WhatsApp, envoie groupé aux parents configurés ; MODAL de
+                  progression (barre + %) puis bilan « numéros non WhatsApp /
+                  bulletins réellement envoyés » ; quota insuffisant →
+                  proposition du lien WhatsApp. */}
               <Button
                 onClick={handleWhatsAppCloudGroup}
-                disabled={groupCloudSending}
-                title="Envoi groupé par l'API WhatsApp Cloud — uniquement aux parents dont le numéro WhatsApp est configuré (boutons toujours actifs — retour promoteur 2026-12-19)"
+                disabled={groupCloud.phase !== 'idle'}
+                title="Envoi groupé par l'API WhatsApp Cloud avec suivi de progression — uniquement aux parents dont le numéro WhatsApp est configuré"
                 className="bg-sky-600 hover:bg-sky-700 text-white font-bold px-4 py-2.5 rounded-lg shadow-sm w-full md:w-auto"
               >
-                {groupCloudSending
+                {groupCloud.phase === 'starting'
                   ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />{isEN ? 'Starting…' : 'Démarrage…'}</>
                   : <><svg className="w-4 h-4 mr-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" /></svg>{isEN ? 'Group WhatsApp send (API)' : 'Envoi groupé WhatsApp (API)'}</>}
               </Button>
@@ -4746,6 +4665,331 @@ function BulletinPage2({ student, isMaternelle, signatures, periodId, directorNa
   );
 }
 
+// ─── LOT 226 — Envoi groupé WhatsApp : hook de progression + modal partagé ───
+//
+// Exigence promoteur (21/12) : pendant un envoi groupé de bulletins
+// (évaluation, trimestriel, annuel — maternelle/primaire/secondaire), un
+// modal affiche une barre de progression avec pourcentage en temps réel ;
+// à la fin, le bilan distingue les bulletins RÉELLEMENT envoyés des numéros
+// détectés NON WhatsApp (pré-check contacts Meta — même détection que
+// l'onglet « Numéros non WhatsApp »), des écartés sans numéro configuré et
+// des échecs. Utilisé par : bulletin d'évaluation (tous niveaux), vue par
+// matière trimestrielle et annuelle (maternelle + primaire).
+
+type GroupSendProgressSnapshot = {
+  status: 'running' | 'done';
+  total: number;
+  processed: number;
+  percent: number;
+  sent: number;
+  failed: number;
+  invalidCount: number;
+  invalid: Array<{ phone: string; studentName: string; parentName?: string | null; detail?: string }>;
+  failedDetails: Array<{ studentName: string; error: string }>;
+  excludedNoPhone: Array<{ studentId: string; studentName: string; parentName?: string | null }>;
+  excludedNoPhoneCount?: number;
+  currentStudent: string | null;
+  message?: string;
+};
+
+type GroupSendPhase = 'idle' | 'starting' | 'running' | 'quota' | 'error';
+
+function useWhatsAppGroupSendProgress() {
+  const [phase, setPhase] = useState<GroupSendPhase>('idle');
+  const [progress, setProgress] = useState<GroupSendProgressSnapshot | null>(null);
+  const [quotaInfo, setQuotaInfo] = useState<any>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const aliveRef = useRef(true);
+
+  const stopPolling = useCallback(() => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      if (pollRef.current) {
+        clearInterval(pollRef.current);
+        pollRef.current = null;
+      }
+    };
+  }, []);
+
+  const start = useCallback(async (body: Record<string, any>) => {
+    setErrorMsg(null);
+    setQuotaInfo(null);
+    setProgress(null);
+    setPhase('starting');
+    try {
+      const response = await apiClient.post('/institutional-exams/bulletins/whatsapp-send-cloud-group', body, {
+        timeout: 60000,
+      });
+      const data: any = response.data || {};
+      if (data.status === 'QUOTA_INSUFFICIENT') {
+        setQuotaInfo(data);
+        setPhase('quota');
+        return;
+      }
+      if (data.success && data.jobId) {
+        setProgress({
+          status: 'running',
+          total: Number(data.started ?? 0),
+          processed: 0,
+          percent: 0,
+          sent: 0,
+          failed: 0,
+          invalidCount: 0,
+          invalid: [],
+          failedDetails: [],
+          excludedNoPhone: Array.isArray(data.excludedNoPhone) ? data.excludedNoPhone : [],
+          excludedNoPhoneCount: Array.isArray(data.excludedNoPhone) ? data.excludedNoPhone.length : 0,
+          currentStudent: null,
+        });
+        setPhase('running');
+        stopPolling();
+        pollRef.current = setInterval(async () => {
+          try {
+            const pr = await apiClient.get(
+              `/institutional-exams/bulletins/whatsapp-send-cloud-group/progress/${data.jobId}`,
+            );
+            if (!aliveRef.current) return;
+            const snap: GroupSendProgressSnapshot = pr.data;
+            setProgress(snap);
+            if (snap?.status === 'done') stopPolling();
+          } catch {
+            // erreur passagère de poll — on retente au tick suivant
+          }
+        }, 1500);
+        return;
+      }
+      setErrorMsg(data.error || 'Erreur inconnue');
+      setPhase('error');
+    } catch (err: any) {
+      setErrorMsg(err.response?.data?.message || err.message || 'Erreur inconnue');
+      setPhase('error');
+    }
+  }, [stopPolling]);
+
+  const close = useCallback(() => {
+    stopPolling();
+    setPhase('idle');
+    setProgress(null);
+    setQuotaInfo(null);
+    setErrorMsg(null);
+  }, [stopPolling]);
+
+  return { phase, progress, quotaInfo, errorMsg, start, close };
+}
+
+function WhatsAppGroupSendModal({
+  phase, progress, quotaInfo, errorMsg, isEN, title, onClose,
+}: {
+  phase: GroupSendPhase;
+  progress: GroupSendProgressSnapshot | null;
+  quotaInfo: any;
+  errorMsg: string | null;
+  isEN: boolean;
+  title: string;
+  onClose: () => void;
+}) {
+  if (phase === 'idle') return null;
+  const done = phase === 'running' && progress?.status === 'done';
+  const pct = progress ? progress.percent : 0;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={phase === 'running' && !done ? undefined : onClose}>
+      <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-4 max-h-[85vh] overflow-y-auto shadow-xl" onClick={(e) => e.stopPropagation()}>
+        {/* ── Démarrage (POST en vol) ── */}
+        {phase === 'starting' && (
+          <div className="flex items-center gap-3 py-6 justify-center">
+            <Loader2 className="w-6 h-6 animate-spin text-sky-600" />
+            <span className="text-sm font-semibold text-slate-700">
+              {isEN ? 'Starting group send…' : 'Démarrage de l\'envoi groupé…'}
+            </span>
+          </div>
+        )}
+
+        {/* ── Quota insuffisant ── */}
+        {phase === 'quota' && quotaInfo && (
+          <>
+            <h3 className="text-base font-bold text-amber-700 flex items-center gap-2">
+              <AlertCircle className="w-5 h-5" /> {isEN ? 'WhatsApp quota insufficient' : 'Quota WhatsApp insuffisant'}
+            </h3>
+            <p className="text-sm text-slate-700">{quotaInfo.error}</p>
+            {(quotaInfo.excludedNoPhone?.length ?? 0) > 0 && (
+              <div className="text-xs text-slate-500">
+                <p className="font-semibold text-slate-700 mb-1">{isEN ? 'Parents without WhatsApp number (excluded):' : 'Parents sans numéro WhatsApp (écartés) :'}</p>
+                <ul className="list-disc pl-4">
+                  {quotaInfo.excludedNoPhone.slice(0, 12).map((e: any) => (
+                    <li key={e.studentId}>{e.studentName}{e.parentName ? ` — ${e.parentName}` : ''}</li>
+                  ))}
+                </ul>
+                {quotaInfo.excludedNoPhone.length > 12 && (
+                  <p className="mt-1">… {isEN ? 'and' : 'et'} {quotaInfo.excludedNoPhone.length - 12} {isEN ? 'others' : 'autres'}</p>
+                )}
+              </div>
+            )}
+            <p className="text-xs text-slate-500">
+              {isEN
+                ? 'Use the individual WhatsApp link buttons to send by wa.me link, or recharge credits in Settings → WhatsApp.'
+                : 'Utilisez les boutons individuels d\'envoi par lien WhatsApp (icône verte), ou rechargez vos crédits dans Paramètres → WhatsApp.'}
+            </p>
+            <div className="flex justify-end">
+              <button className="px-4 py-2 text-sm font-semibold bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200" onClick={onClose}>
+                {isEN ? 'Close' : 'Fermer'}
+              </button>
+            </div>
+          </>
+        )}
+
+        {/* ── Erreur ── */}
+        {phase === 'error' && (
+          <>
+            <h3 className="text-base font-bold text-red-700 flex items-center gap-2">
+              <AlertCircle className="w-5 h-5" /> {isEN ? 'Group send failed' : 'Échec de l\'envoi groupé'}
+            </h3>
+            <p className="text-sm text-slate-700">{errorMsg}</p>
+            <div className="flex justify-end">
+              <button className="px-4 py-2 text-sm font-semibold bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200" onClick={onClose}>
+                {isEN ? 'Close' : 'Fermer'}
+              </button>
+            </div>
+          </>
+        )}
+
+        {/* ── Progression / bilan ── */}
+        {phase === 'running' && progress && (
+          <>
+            <h3 className={cn('text-base font-bold flex items-center gap-2', done ? 'text-emerald-700' : 'text-sky-700')}>
+              {done
+                ? <><CheckCircle className="w-5 h-5" /> {isEN ? 'Group send finished' : 'Envoi groupé terminé'}</>
+                : <><Loader2 className="w-5 h-5 animate-spin" /> {title}</>}
+            </h3>
+
+            {/* Barre de progression + pourcentage */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+                <span>{done ? (isEN ? 'Completed' : 'Terminé') : (isEN ? 'Sending in progress…' : 'Envoi en cours…')}</span>
+                <span className="text-lg font-black text-slate-900">{pct}%</span>
+              </div>
+              <div className="w-full h-3 rounded-full bg-slate-100 overflow-hidden">
+                <div
+                  className={cn('h-full rounded-full transition-all duration-500', done ? 'bg-emerald-500' : 'bg-sky-500')}
+                  style={{ width: `${Math.max(2, pct)}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span>{isEN ? 'Processed' : 'Traités'} : {progress.processed} / {progress.total}</span>
+                {!done && progress.currentStudent && (
+                  <span className="truncate max-w-[55%]" title={progress.currentStudent}>
+                    → {progress.currentStudent}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Compteurs en direct / bilan final */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-center">
+              <div className={cn('rounded-lg p-2', done ? 'bg-emerald-50' : 'bg-emerald-50/70')}>
+                <div className="font-bold text-emerald-700 text-xl">{progress.sent}</div>
+                <div className="text-[11px] leading-tight text-slate-500">{isEN ? 'Report cards actually sent' : 'Bulletins réellement envoyés'}</div>
+              </div>
+              <div className="bg-red-50 rounded-lg p-2">
+                <div className="font-bold text-red-700 text-xl">{progress.invalidCount}</div>
+                <div className="text-[11px] leading-tight text-slate-500">{isEN ? 'Non-WhatsApp numbers' : 'Numéros non WhatsApp'}</div>
+              </div>
+              <div className="bg-amber-50 rounded-lg p-2">
+                <div className="font-bold text-amber-700 text-xl">{progress.excludedNoPhoneCount ?? progress.excludedNoPhone.length}</div>
+                <div className="text-[11px] leading-tight text-slate-500">{isEN ? 'Excluded (no number)' : 'Écartés (sans numéro)'}</div>
+              </div>
+              <div className="bg-slate-50 rounded-lg p-2">
+                <div className="font-bold text-slate-700 text-xl">{progress.failed}</div>
+                <div className="text-[11px] leading-tight text-slate-500">{isEN ? 'Failures' : 'Échecs'}</div>
+              </div>
+            </div>
+
+            {/* Détails — numéros non WhatsApp */}
+            {progress.invalid.length > 0 && (
+              <div className="text-xs bg-red-50 border border-red-200 rounded-lg p-3 text-red-900">
+                <p className="font-semibold mb-1">
+                  {isEN ? `Non-WhatsApp numbers (${progress.invalid.length}) — excluded from sending:` : `Numéros non WhatsApp (${progress.invalid.length}) — écartés de l'envoi :`}
+                </p>
+                <ul className="list-disc pl-4 space-y-0.5">
+                  {progress.invalid.slice(0, 12).map((iv, i) => (
+                    <li key={`${iv.phone}-${i}`}>
+                      {iv.phone}{iv.parentName ? ` — ${iv.parentName}` : ''}{iv.studentName ? ` (élève : ${iv.studentName})` : ''}
+                    </li>
+                  ))}
+                </ul>
+                {progress.invalid.length > 12 && (
+                  <p className="mt-1">… {isEN ? 'and' : 'et'} {progress.invalid.length - 12} {isEN ? 'others' : 'autres'}</p>
+                )}
+                <p className="mt-2">{isEN ? 'These numbers are logged in Settings → WhatsApp → Non-WhatsApp numbers.' : 'Ces numéros sont consignés dans Paramètres → WhatsApp → Numéros non WhatsApp.'}</p>
+              </div>
+            )}
+
+            {/* Détails — écartés sans numéro configuré */}
+            {progress.excludedNoPhone.length > 0 && (
+              <div className="text-xs bg-amber-50 border border-amber-200 rounded-lg p-3 text-amber-900">
+                <p className="font-semibold mb-1">
+                  {isEN ? `Excluded — ${progress.excludedNoPhone.length} parent(s) without configured number:` : `Écartés — ${progress.excludedNoPhone.length} parent(s) sans numéro configuré :`}
+                </p>
+                <ul className="list-disc pl-4">
+                  {progress.excludedNoPhone.slice(0, 12).map((e) => (
+                    <li key={e.studentId}>{e.studentName}{e.parentName ? ` — ${e.parentName}` : ''}</li>
+                  ))}
+                </ul>
+                {progress.excludedNoPhone.length > 12 && (
+                  <p className="mt-1">… {isEN ? 'and' : 'et'} {progress.excludedNoPhone.length - 12} {isEN ? 'others' : 'autres'}</p>
+                )}
+                <p className="mt-2">{isEN ? 'Send these individually with the green WhatsApp link button.' : 'Envoyez-les individuellement avec le bouton WhatsApp vert (lien).'}</p>
+              </div>
+            )}
+
+            {/* Détails — échecs */}
+            {progress.failedDetails.length > 0 && (
+              <div className="text-xs bg-slate-50 border border-slate-200 rounded-lg p-3 text-slate-700">
+                <p className="font-semibold mb-1">{isEN ? `Failures (${progress.failedDetails.length}) :` : `Échecs (${progress.failedDetails.length}) :`}</p>
+                <ul className="list-disc pl-4 space-y-0.5">
+                  {progress.failedDetails.slice(0, 8).map((fd, i) => (
+                    <li key={i}>{fd.studentName} — {fd.error}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <p className="text-xs text-slate-500">
+              {done
+                ? (isEN
+                  ? 'Each message is tracked in Settings → WhatsApp → Send history (credits, Meta status). Failures can be retried from Blocked messages.'
+                  : 'Chaque message est tracé dans Paramètres → WhatsApp → Historique des envois (crédits, statut Meta). Les échecs sont renvoyables depuis Messages bloqués.')
+                : (isEN
+                  ? 'You can close this window — the send continues in the background. Each message stays visible in Settings → WhatsApp → Send history.'
+                  : 'Vous pouvez fermer cette fenêtre — l\'envoi continue en arrière-plan. Chaque message reste visible dans Paramètres → WhatsApp → Historique des envois.')}
+            </p>
+
+            <div className="flex justify-end">
+              <button
+                className={cn('px-4 py-2 text-sm font-semibold rounded-lg', done
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200')}
+                onClick={onClose}
+              >
+                {done ? (isEN ? 'OK' : 'OK') : (isEN ? 'Close' : 'Fermer')}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ─── Moyennes Tab (Trimestriel + Annuel) ─────────────────────────────────────
 //
 // ⭐ Refonte (2026-09-27) — tableau primaire/maternelle avec colonnes
@@ -5313,6 +5557,33 @@ function VueParMatiereTrimestriel({
   // ⭐ 2026-11-23 — Envoi WhatsApp du bulletin par matière (un chargement par élève)
   const [whatsappLoading, setWhatsappLoading] = useState<string | null>(null);
   const isTeacher = ['TEACHER', 'TEACHER_RESP', 'ENSEIGNANT', 'PEDAGOGIC_COORDINATOR'].includes(user?.role || '');
+  // ⭐ LOT 226 — envoi GROUPÉ des bulletins TRIMESTRIELS par l'API WhatsApp
+  //    Cloud : modal de progression (barre + %) + bilan final « numéros non
+  //    WhatsApp / bulletins réellement envoyés » (composants partagés).
+  const groupCloud = useWhatsAppGroupSendProgress();
+
+  // ⭐ LOT 226 — lance l'envoi groupé trimestriel : payload « vue par matière »
+  //    complet par élève (même contrat que l'envoi unitaire whatsapp-send-cloud).
+  const handleGroupSendCloud = async () => {
+    if (!selectedClassId || students.length === 0) return;
+    await groupCloud.start({
+      classId: selectedClassId,
+      periodId: selectedPeriodId || null,
+      periodName: periods.find(p => p.id === selectedPeriodId)?.name || '',
+      className: classes.find(c => c.id === selectedClassId)?.name || '',
+      evaluationTypeName: isMaternelle ? 'Bulletin trimestriel (vue par matière)' : 'Bulletin trimestriel',
+      academicYearName: academicYear?.label || '',
+      language: scopeLang,
+      kind: 'vue-par-matiere-trimestriel',
+      label: isMaternelle ? 'Bulletins trimestriels (maternelle)' : 'Bulletins trimestriels',
+      targets: students.map(s => ({
+        studentId: s.id,
+        studentName: s.studentName,
+        matricule: s.matricule || null,
+        payload: { ...buildVueParMatierePayload(s), evaluationTypeName: isMaternelle ? 'Bulletin trimestriel (vue par matière)' : 'Bulletin trimestriel' },
+      })),
+    });
+  };
 
   // ── Charge les périodes ──────────────────────────────────────────────
   useEffect(() => {
@@ -5758,6 +6029,17 @@ function VueParMatiereTrimestriel({
 
   return (
     <div className="space-y-4">
+      {/* ⭐ LOT 226 — modal de progression de l'envoi groupé trimestriel */}
+      <WhatsAppGroupSendModal
+        phase={groupCloud.phase}
+        progress={groupCloud.progress}
+        quotaInfo={groupCloud.quotaInfo}
+        errorMsg={groupCloud.errorMsg}
+        isEN={scopeLang === 'EN'}
+        title={scopeLang === 'EN' ? 'Group WhatsApp send — termly bulletins' : 'Envoi groupé WhatsApp — bulletins trimestriels'}
+        onClose={groupCloud.close}
+      />
+
       {/* Sélecteur de trimestre */}
       <div className="flex items-center gap-3 bg-white p-3 rounded-xl border border-slate-200">
         <span className="text-sm font-semibold text-slate-700">Trimestre :</span>
@@ -5795,9 +6077,23 @@ function VueParMatiereTrimestriel({
               <Badge variant="outline" className="text-xs gap-1"><BookOpen className="w-3 h-3" />{subjects.length} matières</Badge>
             </div>
             {!isTeacher && (
-              <Button onClick={handleGenerateAllPdf} className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-4 py-2 rounded-lg shadow-sm">
-                <Printer className="w-4 h-4 mr-2" />Toute la classe
-              </Button>
+              <div className="flex items-center gap-2 flex-wrap">
+                {/* ⭐ LOT 226 — envoi GROUPÉ des bulletins trimestriels par l'API
+                    WhatsApp Cloud : modal de progression + bilan final. */}
+                <Button
+                  onClick={handleGroupSendCloud}
+                  disabled={groupCloud.phase !== 'idle'}
+                  title="Envoi groupé des bulletins trimestriels par l'API WhatsApp Cloud — barre de progression + bilan (numéros non WhatsApp / bulletins réellement envoyés)"
+                  className="bg-sky-600 hover:bg-sky-700 text-white font-bold px-4 py-2 rounded-lg shadow-sm"
+                >
+                  {groupCloud.phase === 'starting'
+                    ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Démarrage…</>
+                    : <><svg className="w-4 h-4 mr-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" /></svg>Envoi groupé WhatsApp (API)</>}
+                </Button>
+                <Button onClick={handleGenerateAllPdf} className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-4 py-2 rounded-lg shadow-sm">
+                  <Printer className="w-4 h-4 mr-2" />Toute la classe
+                </Button>
+              </div>
             )}
           </div>
 
@@ -6029,6 +6325,33 @@ function VueParMatiereAnnuel({
   const [lastPeriodId, setLastPeriodId] = useState<string | null>(null);
   const [expandedStudents, setExpandedStudents] = useState<Set<string>>(new Set());
   const isTeacher = ['TEACHER', 'TEACHER_RESP', 'ENSEIGNANT', 'PEDAGOGIC_COORDINATOR'].includes(user?.role || '');
+  // ⭐ LOT 226 — envoi GROUPÉ des bulletins ANNUELS par l'API WhatsApp Cloud :
+  //    modal de progression (barre + %) + bilan final « numéros non WhatsApp /
+  //    bulletins réellement envoyés » (composants partagés).
+  const groupCloud = useWhatsAppGroupSendProgress();
+
+  // ⭐ LOT 226 — lance l'envoi groupé annuel : payload « bulletin annuel »
+  //    complet par élève (même contrat que l'envoi unitaire whatsapp-send-cloud).
+  const handleGroupSendCloud = async () => {
+    if (!selectedClassId || students.length === 0) return;
+    await groupCloud.start({
+      classId: selectedClassId,
+      periodId: lastPeriodId || null,
+      periodName: 'Moyenne annuelle',
+      className: classes.find(c => c.id === selectedClassId)?.name || '',
+      evaluationTypeName: 'Moyenne annuelle',
+      academicYearName: academicYear?.label || '',
+      language: scopeLang,
+      kind: 'vue-par-matiere-annuel',
+      label: 'Bulletins annuels',
+      targets: students.map(s => ({
+        studentId: s.id,
+        studentName: s.studentName,
+        matricule: s.matricule || null,
+        payload: buildAnnualPayload(s),
+      })),
+    });
+  };
 
   const loadData = useCallback(async () => {
     if (!academicYear?.id || !selectedClassId) return;
@@ -6409,6 +6732,17 @@ function VueParMatiereAnnuel({
 
   return (
     <div className="space-y-4">
+      {/* ⭐ LOT 226 — modal de progression de l'envoi groupé annuel */}
+      <WhatsAppGroupSendModal
+        phase={groupCloud.phase}
+        progress={groupCloud.progress}
+        quotaInfo={groupCloud.quotaInfo}
+        errorMsg={groupCloud.errorMsg}
+        isEN={scopeLang === 'EN'}
+        title={scopeLang === 'EN' ? 'Group WhatsApp send — annual bulletins' : 'Envoi groupé WhatsApp — bulletins annuels'}
+        onClose={groupCloud.close}
+      />
+
       {loading ? (
         <div className="flex items-center justify-center py-12">
           <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
@@ -6427,9 +6761,23 @@ function VueParMatiereAnnuel({
               <Badge variant="outline" className="text-xs gap-1"><BookOpen className="w-3 h-3" />{subjects.length} matières</Badge>
             </div>
             {!isTeacher && (
-              <Button onClick={() => students.forEach(s => handleGeneratePdf(s))} className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-4 py-2 rounded-lg shadow-sm">
-                <Printer className="w-4 h-4 mr-2" />Toute la classe
-              </Button>
+              <div className="flex items-center gap-2 flex-wrap">
+                {/* ⭐ LOT 226 — envoi GROUPÉ des bulletins annuels par l'API
+                    WhatsApp Cloud : modal de progression + bilan final. */}
+                <Button
+                  onClick={handleGroupSendCloud}
+                  disabled={groupCloud.phase !== 'idle'}
+                  title="Envoi groupé des bulletins annuels par l'API WhatsApp Cloud — barre de progression + bilan (numéros non WhatsApp / bulletins réellement envoyés)"
+                  className="bg-sky-600 hover:bg-sky-700 text-white font-bold px-4 py-2 rounded-lg shadow-sm"
+                >
+                  {groupCloud.phase === 'starting'
+                    ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Démarrage…</>
+                    : <><svg className="w-4 h-4 mr-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" /></svg>Envoi groupé WhatsApp (API)</>}
+                </Button>
+                <Button onClick={() => students.forEach(s => handleGeneratePdf(s))} className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-4 py-2 rounded-lg shadow-sm">
+                  <Printer className="w-4 h-4 mr-2" />Toute la classe
+                </Button>
+              </div>
             )}
           </div>
 

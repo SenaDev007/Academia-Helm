@@ -21,6 +21,7 @@ import 'exams_scope.dart';
 import 'exams_shared.dart';
 import 'exams_tab_bulletins_admin.dart';
 import 'exams_tab_bulletins_moyennes.dart';
+import 'exams_whatsapp_group_send.dart'; // ⭐ LOT 226 — dialog progression envoi groupé
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Examens — Onglet « Bulletins » (validation + envoi).
@@ -319,62 +320,45 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
     ));
   }
 
-  /// ⭐ Parité web (LOT 225) — « Envoi groupé WhatsApp (API) » : POST
+  /// ⭐ Parité web (LOT 225 + 226) — « Envoi groupé WhatsApp (API) » : POST
   ///    /bulletins/whatsapp-send-cloud-group — le backend vérifie les
-  ///    numéros WhatsApp des parents, écarte les élèves sans numéro et
-  ///    envoie de façon groupée ; quota insuffisant → refus explicite.
+  ///    numéros WhatsApp des parents (pré-check contacts Meta), écarte les
+  ///    élèves sans numéro et envoie de façon groupée ; quota insuffisant →
+  ///    refus explicite. ⭐ LOT 226 — dialog de PROGRESSION (barre +
+  ///    pourcentage en temps réel) puis bilan final « X numéros non WhatsApp
+  ///    / Y bulletins réellement envoyés » (miroir web).
   Future<void> _cloudGroupSend(BulletinWorkflow wf) async {
-    setState(() => _busy.add(wf.classId));
+    if (_busy.contains(wf.classId)) return;
     final ExamsRepository repo =
         _repo ?? ExamsRepository(ref.read(apiClientProvider).dio);
-    final Map<String, dynamic>? data = await repo
-        .bulletinWhatsAppSendCloudGroup(<String, dynamic>{
-      'classId': wf.classId,
-      'periodId': _periodId,
-      'evaluationTypeId': null,
-      'periodName': _periods
-          .cast<ExamPeriod?>()
-          .firstWhere((ExamPeriod? p) => p != null && p.id == _periodId,
-              orElse: () => null)
-          ?.name ??
-          '',
-      'evaluationTypeName': '',
-      'className': wf.className,
-      'academicYearName': '',
-      // ⭐ Piste de la CLASSE (parité web).
-      'language': _langForClass(wf.classId),
-    });
-    if (!mounted) return;
-    setState(() => _busy.remove(wf.classId));
-    final String status = '${data?['status'] ?? ''}';
-    if (status == 'QUOTA_INSUFFICIENT') {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(
-            'WhatsApp bloqué — quota ou plan insuffisant. '
-            '${data?['error'] ?? data?['message'] ?? ''} '
-            'Paramètres → WhatsApp pour activer un plan ou recharger.'),
-        backgroundColor: HelmPalette.crimson500,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 6),
-      ));
-      return;
+    setState(() => _busy.add(wf.classId));
+    try {
+      await showWhatsAppGroupSendProgress(
+        context,
+        start: () => repo.bulletinWhatsAppSendCloudGroup(<String, dynamic>{
+          'classId': wf.classId,
+          'periodId': _periodId,
+          'evaluationTypeId': null,
+          'periodName': _periods
+              .cast<ExamPeriod?>()
+              .firstWhere((ExamPeriod? p) => p != null && p.id == _periodId,
+                  orElse: () => null)
+              ?.name ??
+              '',
+          'evaluationTypeName': '',
+          'className': wf.className,
+          'academicYearName': '',
+          // ⭐ Piste de la CLASSE (parité web).
+          'language': _langForClass(wf.classId),
+          // ⭐ LOT 226 — libellé du job (modal de progression).
+          'label': 'Bulletins d\'évaluation',
+        }),
+        poll: (String jobId) =>
+            repo.bulletinWhatsAppSendCloudGroupProgress(jobId),
+      );
+    } finally {
+      if (mounted) setState(() => _busy.remove(wf.classId));
     }
-    if (data?['success'] == true) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(data?['message'] ??
-            '${data?['started'] ?? 0} message(s) WhatsApp en cours d\'envoi.'),
-        backgroundColor: HelmPalette.emeraldDeep,
-        behavior: SnackBarBehavior.floating,
-      ));
-      return;
-    }
-    final String failMsg = repo.lastBulletinError ??
-        "Échec de l'envoi groupé — ${data?['error'] ?? 'Erreur inconnue'}";
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(failMsg),
-      backgroundColor: HelmPalette.crimson500,
-      behavior: SnackBarBehavior.floating,
-    ));
   }
 
   /// ⭐ Feuille « WhatsApp par élève » — parité web (bouton WhatsApp de chaque

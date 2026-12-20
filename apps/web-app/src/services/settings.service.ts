@@ -908,6 +908,41 @@ export async function resendWhatsappBlocked(id: string, tenantId?: string | null
   });
 }
 
+// ⭐ 2026-12-20 — Sous-onglet « Numéros non WhatsApp » (avis Meta AI) :
+// numéros consignés hors WhatsApp par le filtre contacts (pré-check Meta) et
+// le filtre réactif (webhook 131026) — aucun crédit consommé, pas de retry auto.
+export interface WhatsappInvalidNumberItem {
+  id: string;
+  phone: string;
+  studentName?: string | null;
+  className?: string | null;
+  templateKey?: string | null;
+  metaName?: string | null;
+  reason: string;
+  metaStatus?: string | null;
+  attempts: number;
+  detectedAt: string;
+  lastAttemptAt: string;
+}
+
+export async function getWhatsappInvalidNumbers(tenantId?: string | null) {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
+  return fetchWithAuth(`${BASE_URL}/whatsapp/invalid-numbers${qs}`) as Promise<{
+    total: number;
+    last30d: number;
+    items: WhatsappInvalidNumberItem[];
+  }>;
+}
+
+/** Déblocage MANUEL (parent a installé WhatsApp / numéro corrigé dans la fiche). */
+export async function unlockWhatsappInvalidNumber(id: string, tenantId?: string | null) {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
+  return fetchWithAuth(`${BASE_URL}/whatsapp/invalid-numbers/${encodeURIComponent(id)}/unlock${qs}`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
 export async function setWhatsappEmailFallback(enabled: boolean, tenantId?: string | null) {
   const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : '';
   return fetchWithAuth(`${BASE_URL}/whatsapp/email-fallback${qs}`, {

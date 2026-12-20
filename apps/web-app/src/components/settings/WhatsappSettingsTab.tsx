@@ -26,6 +26,9 @@
  *  10. Historique des paiements (reçus).
  *  11. Statistiques de consentement : parents inscrits / désinscrits (STOP).
  *  12. Modèles Meta : statuts d'approbation + synchronisation.
+ *  13. Numéros non WhatsApp (2026-12-20, avis Meta AI) : registre des numéros
+ *      hors WhatsApp (bloqués avant Meta, 131026 non facturé) avec déblocage
+ *      manuel après correction du numéro par l'école.
  *
  * CONFIDENTIALITÉ (CDC §16.4) : aucun champ de coût ou de marge n'est affiché —
  * ces données internes YEHI OR Tech ne sortent jamais côté école.
@@ -39,7 +42,7 @@ import {
   // ⭐ LOT 225 — MailFallback n'existe pas dans lucide-react 0.542 (le build
   //    Vercel échouait sur ce symbole depuis le lot 224 → page Paramètres
   //    inaccessible en production) — remplacé par Mail.
-  Mail, Users, FileText, Smartphone, BadgeCheck, Info, Coins,
+  Mail, Users, FileText, Smartphone, BadgeCheck, Info, Coins, PhoneOff,
 } from "lucide-react";
 // ⭐ Logo WhatsApp officiel (SVG inline) — aucune icône générique lucide
 import { WhatsAppIcon } from "@/components/finance/OfficialIcons";
@@ -101,6 +104,10 @@ export default function WhatsappSettingsTab() {
   const [pollingRef, setPollingRef] = useState<string | null>(null);
   const [resending, setResending] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  // ⭐ 2026-12-20 — sous-onglet « Numéros non WhatsApp » (avis Meta AI)
+  const [invalidNumbers, setInvalidNumbers] = useState<settingsService.WhatsappInvalidNumberItem[]>([]);
+  const [invalidStats, setInvalidStats] = useState<{ total: number; last30d: number }>({ total: 0, last30d: 0 });
+  const [unlocking, setUnlocking] = useState<string | null>(null);
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const loadAll = useCallback(async () => {
@@ -125,6 +132,13 @@ export default function WhatsappSettingsTab() {
         setCloudPreferred(prefs?.cloudPreferred !== false);
         setAutoSendReceipts(!!prefs?.autoSendReceipts);
       } catch { /* préférences optionnelles */ }
+      // ⭐ 2026-12-20 — registre des numéros hors WhatsApp (chargement optionnel :
+      //    ne doit jamais faire échouer le chargement du reste de l'onglet)
+      try {
+        const inv: any = await settingsService.getWhatsappInvalidNumbers(effectiveTenantId);
+        setInvalidNumbers(inv?.items ?? []);
+        setInvalidStats({ total: inv?.total ?? 0, last30d: inv?.last30d ?? 0 });
+      } catch { /* registre optionnel */ }
     } catch (e: any) {
       toast.error(e?.message || "Erreur de chargement du module WhatsApp");
     } finally {
@@ -301,6 +315,23 @@ export default function WhatsappSettingsTab() {
       toast.error(e?.message || "Erreur de renvoi");
     } finally {
       setResending(null);
+    }
+  };
+
+  // ⭐ 2026-12-20 — déblocage MANUEL d'un numéro consigné (parent a installé
+  // WhatsApp ou numéro corrigé dans la fiche) : le prochain envoi repasse par
+  // le filtre contacts normal — JAMAIS de retry automatique.
+  const handleUnlockNumber = async (id: string) => {
+    setUnlocking(id);
+    try {
+      await settingsService.unlockWhatsappInvalidNumber(id, effectiveTenantId);
+      setInvalidNumbers((list) => list.filter((n) => n.id !== id));
+      setInvalidStats((s) => ({ ...s, total: Math.max(0, s.total - 1) }));
+      toast.success("Numéro débloqué", { description: "Le prochain envoi repassera par la vérification WhatsApp normale." });
+    } catch (e: any) {
+      toast.error(e?.message || "Erreur de déblocage");
+    } finally {
+      setUnlocking(null);
     }
   };
 
@@ -809,6 +840,78 @@ export default function WhatsappSettingsTab() {
                       >
                         {resending === b.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Undo2 className="w-3 h-3" />}
                         Renvoyer
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* ─── 6-bis. Numéros non WhatsApp (2026-12-20, avis Meta AI) ─── */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <div className="flex items-center justify-between mb-1">
+          <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
+            <PhoneOff className="w-4 h-4 text-rose-600" /> Numéros non WhatsApp
+          </h3>
+          <span className="text-[11px] text-slate-500">
+            {invalidStats.total > 0
+              ? `${invalidStats.total} numéro${invalidStats.total > 1 ? "s" : ""} · ${invalidStats.last30d} actif${invalidStats.last30d > 1 ? "s" : ""} sur 30 jours`
+              : "Registre vide"}
+          </span>
+        </div>
+        <p className="text-xs text-slate-500 mb-3">
+          Numéros détectés <b>hors WhatsApp</b> : chaque envoi vers eux est bloqué
+          <b> avant Meta</b> et <b>aucun crédit n&apos;est dépensé</b> (erreur Meta 131026 sinon facturée).
+          Aucune nouvelle tentative automatique n&apos;est faite — corrigez le numéro dans la fiche
+          du parent/élève ou demandez-lui d&apos;installer WhatsApp, puis débloquez-le ici.
+        </p>
+        {invalidNumbers.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            Aucun numéro hors WhatsApp détecté — tous les numéros visés par l&apos;école sont joignables.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-slate-500 border-b border-slate-200">
+                  <th className="py-2 pr-3 font-medium">Numéro</th>
+                  <th className="py-2 pr-3 font-medium">Destinataire</th>
+                  <th className="py-2 pr-3 font-medium">Classe</th>
+                  <th className="py-2 pr-3 font-medium">Modèle visé</th>
+                  <th className="py-2 pr-3 font-medium">Tentatives bloquées</th>
+                  <th className="py-2 pr-3 font-medium">Détecté le</th>
+                  <th className="py-2 font-medium"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {invalidNumbers.map((n) => (
+                  <tr key={n.id} className="border-b border-slate-100">
+                    <td className="py-2 pr-3 font-mono font-semibold text-slate-800 whitespace-nowrap">
+                      +{n.phone}
+                    </td>
+                    <td className="py-2 pr-3">{n.studentName || "—"}</td>
+                    <td className="py-2 pr-3">{n.className || "—"}</td>
+                    <td className="py-2 pr-3">{n.templateKey || n.metaName || "—"}</td>
+                    <td className="py-2 pr-3">
+                      <span className="inline-flex items-center gap-1 text-rose-700 font-semibold">
+                        <XCircle className="w-3 h-3" /> {n.attempts}
+                      </span>
+                    </td>
+                    <td className="py-2 pr-3 whitespace-nowrap" title={`Dernière tentative : ${fmtDateTime(n.lastAttemptAt)}`}>
+                      {fmtDateTime(n.detectedAt)}
+                    </td>
+                    <td className="py-2">
+                      <button
+                        className="text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 rounded-lg px-2 py-1 flex items-center gap-1 disabled:opacity-50"
+                        onClick={() => handleUnlockNumber(n.id)}
+                        disabled={unlocking === n.id}
+                        title="Retirer du registre — le prochain envoi repassera par la vérification WhatsApp"
+                      >
+                        {unlocking === n.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Undo2 className="w-3 h-3" />}
+                        Débloquer
                       </button>
                     </td>
                   </tr>

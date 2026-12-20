@@ -620,6 +620,43 @@ export class WhatsappSettingsService {
     return result;
   }
 
+  /* ═══════════ NUMÉROS NON WHATSAPP (registre 131026, avis Meta AI) ═══════════ */
+
+  /**
+   * ⭐ 2026-12-20 — Sous-onglet « Numéros non WhatsApp » (directive promoteur,
+   * avis Meta AI) : liste des numéros consignés hors WhatsApp pour cette école.
+   * Ces numéros sont bloqués EN AMONT par le filtre contacts (guardRecipientContact)
+   * et par le filtre réactif (webhook 131026) — aucun crédit n'est consommé pour eux.
+   */
+  async getInvalidNumbers(tenantId: string) {
+    const [items, total, last30d] = await Promise.all([
+      this.prisma.whatsappInvalidNumber.findMany({
+        where: { tenantId },
+        orderBy: { lastAttemptAt: 'desc' },
+        take: 200,
+      }),
+      this.prisma.whatsappInvalidNumber.count({ where: { tenantId } }),
+      this.prisma.whatsappInvalidNumber.count({
+        where: { tenantId, lastAttemptAt: { gte: new Date(Date.now() - 30 * 24 * 3600 * 1000) } },
+      }),
+    ]);
+    return { total, last30d, items };
+  }
+
+  /**
+   * Déblocage MANUEL d'un numéro consigné (ex. : le parent a installé WhatsApp
+   * ou l'école a corrigé le numéro dans sa fiche). La suppression du registre
+   * réactive le filtre contacts normal : le prochain envoi repasse par le
+   * pré-check Meta (ou le filtre réactif 131026 si le numéro reste invalide) —
+   * JAMAIS de retry automatique vers un numéro non validé.
+   */
+  async unlockInvalidNumber(tenantId: string, id: string) {
+    const row = await this.prisma.whatsappInvalidNumber.findFirst({ where: { id, tenantId } });
+    if (!row) throw new BadRequestException('Numéro introuvable dans le registre');
+    await this.prisma.whatsappInvalidNumber.delete({ where: { id } });
+    return { unlocked: true, phone: row.phone };
+  }
+
   /* ═══════════════════════════ DIVERS ═══════════════════════════════════ */
 
   async setEmailFallback(tenantId: string, enabled: boolean) {

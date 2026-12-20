@@ -220,6 +220,36 @@ export class WhatsappSettingsController {
     return this.service.resendBlocked(tid, id, user?.id ?? user?.sub);
   }
 
+  /**
+   * ⭐ 2026-12-20 — Sous-onglet « Numéros non WhatsApp » (avis Meta AI) :
+   * numéros consignés hors WhatsApp (filtre contacts préventif + webhook 131026
+   * réactif) — aucun crédit n'est dépensé pour eux, aucune nouvelle tentative
+   * automatique n'est faite.
+   */
+  @Get('invalid-numbers')
+  @RequirePermission('PARAMETRES', 'read')
+  async getInvalidNumbers(
+    @TenantId() tenantId: string | undefined,
+    @CurrentUser() user: any,
+    @Req() req: Request,
+  ) {
+    const tid = this.resolveTid(tenantId, user, req);
+    return this.service.getInvalidNumbers(tid);
+  }
+
+  /** Déblocage MANUEL d'un numéro consigné (parent a installé WhatsApp / numéro corrigé). */
+  @Post('invalid-numbers/:id/unlock')
+  @RequirePermission('PARAMETRES', 'write')
+  async unlockInvalidNumber(
+    @TenantId() tenantId: string | undefined,
+    @CurrentUser() user: any,
+    @Req() req: Request,
+    @Param('id') id: string,
+  ) {
+    const tid = this.resolveTid(tenantId, user, req);
+    return this.service.unlockInvalidNumber(tid, id);
+  }
+
   /** Option Repli par e-mail (CDC §4.9). */
   @Post('email-fallback')
   @RequirePermission('PARAMETRES', 'write')

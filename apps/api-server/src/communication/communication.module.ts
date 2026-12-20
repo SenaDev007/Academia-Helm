@@ -36,6 +36,8 @@ import { HelmConnectBootstrapService } from './services/helm-connect-bootstrap.s
 // ⭐ WhatsApp Cloud API — service central CDC YEHI OR Tech (plans, crédits, Meta direct)
 import { WhatsAppCloudService } from './services/whatsapp-cloud.service';
 import { WhatsAppQueueSignalService } from './services/whatsapp-queue-signal.service';
+// ⭐ 2026-12-20 — contact DYNAMIQUE par module/niveau (directive promoteur)
+import { WhatsAppContactResolverService } from './services/whatsapp-contact-resolver.service';
 import { WhatsappQuotaService } from './services/whatsapp-quota.service';
 import { WhatsappPhoneService } from './services/whatsapp-phone.service';
 import { WhatsAppWorkerService } from './services/whatsapp-worker.service';
@@ -221,6 +223,8 @@ import { ChatAtlasService } from './services/chat-atlas.service';
     WhatsAppCloudService,
     WhatsappQuotaService,
     WhatsappPhoneService,
+    // ⭐ 2026-12-20 — contact DYNAMIQUE par module/niveau (directive promoteur)
+    WhatsAppContactResolverService,
     // ⭐ Audit sommeil Neon (2026-12-20) — signal événementiel enfilage→worker
     WhatsAppQueueSignalService,
     WhatsAppWorkerService,

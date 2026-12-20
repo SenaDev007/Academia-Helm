@@ -1535,6 +1535,9 @@ export class BulletinsController {
       recipientName: parentName || undefined,
       recipientType: 'PARENT',
       recipientId: studentId || undefined,
+      // ⭐ 2026-12-20 — contact DYNAMIQUE : directeur/directrice du niveau
+      //    scolaire de l'élève (module examens — directive promoteur).
+      contactContext: { studentId: studentId || undefined },
       relatedEntityId: studentId || undefined,
       relatedEntityType: 'ReportCard',
       triggeredBy: 'STAFF',

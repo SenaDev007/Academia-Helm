@@ -245,6 +245,8 @@ export class ReceiptNotificationFinanceService {
             branding,
             tenantId,
             transactionId,
+            // ⭐ 2026-12-20 — contact DYNAMIQUE (niveau scolaire de l'élève)
+            studentId: tx.studentAccount?.studentId || undefined,
             balanceAfter,
             personalizationNote,
             pdfBuffer,
@@ -448,6 +450,9 @@ export class ReceiptNotificationFinanceService {
     tuitionTotal?: number;
     discountAmount?: number;
     totalDue?: number;
+    // ⭐ 2026-12-20 — contact DYNAMIQUE : secrétaire comptable / comptable du
+    //    niveau scolaire de l'élève (directive promoteur).
+    studentId?: string;
   }): Promise<{ status: 'sent' | 'failed' | 'skipped' | 'blocked'; to?: string; error?: string; needsPlan?: boolean }> {
     if (!params.to) {
       return { status: 'skipped', error: 'Aucun téléphone parent disponible' };
@@ -498,6 +503,9 @@ export class ReceiptNotificationFinanceService {
         },
         recipientName: params.parentName,
         recipientType: 'PARENT',
+        // ⭐ 2026-12-20 — contact DYNAMIQUE : secrétaire comptable / comptable du
+        //    niveau scolaire de l'élève (module finance — directive promoteur).
+        contactContext: { studentId: params.studentId || undefined },
         relatedEntityId: params.transactionId,
         relatedEntityType: 'FinanceTransaction',
         triggeredBy: 'SYSTEM',

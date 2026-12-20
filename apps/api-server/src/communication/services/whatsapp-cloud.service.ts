@@ -38,6 +38,10 @@ import { WhatsappQuotaService } from './whatsapp-quota.service';
 import { WhatsappPhoneService } from './whatsapp-phone.service';
 import { WhatsAppQueueSignalService } from './whatsapp-queue-signal.service';
 import {
+  WhatsAppContactResolverService,
+  CONTACT_AWARE_MODULES,
+} from './whatsapp-contact-resolver.service';
+import {
   getCloudTemplate,
   buildCloudSendComponents,
   renderCloudTemplateBody,
@@ -74,6 +78,11 @@ export interface CloudSendParams {
   triggeredBy?: string; // SYSTEM | STAFF | AUTOMATION
   triggeredByUserId?: string;
   urgent?: boolean;
+  /** ⭐ 2026-12-20 — contexte de résolution du contact DYNAMIQUE (module/niveau)
+   *  (directive promoteur : comptable/secrétaire comptable du niveau en finance,
+   *  secrétaire en scolarité, directeur du niveau pour les bulletins, recruteur
+   *  ou promoteur en RH — voir WhatsAppContactResolverService). */
+  contactContext?: { studentId?: string; schoolLevelId?: string };
 }
 
 export interface CloudSendResult {
@@ -131,6 +140,7 @@ export class WhatsAppCloudService {
     // ⭐ Audit sommeil Neon (2026-12-20) : signal événementiel vers le worker
     //    à chaque enfilage — remplace le polling 2 s (docs/NEON-COST-AUDIT.md §7).
     private readonly queueSignal: WhatsAppQueueSignalService,
+    private readonly contactResolver: WhatsAppContactResolverService,
   ) {}
 
   /** simulation (défaut) | live. */
@@ -230,14 +240,35 @@ export class WhatsAppCloudService {
     // à l'étape 4 : jamais hérité du message d'origine).
     const incomingVars: Record<string, string> = { ...params.variables };
     delete incomingVars.__trial_send;
+    // ⭐ 2026-12-20 — CONTACT DYNAMIQUE par module/niveau (directive promoteur) :
+    //    le numéro affiché (« WhatsApp de l'école » / « Appeler l'école ») est
+    //    celui du bon interlocuteur selon le module émetteur et le niveau
+    //    scolaire de l'élève (RH : secrétaire comptable / comptable / secrétaire
+    //    / directeur / recruteur-promoteur). Une valeur passée explicitement
+    //    par l'appelant reste prioritaire ; sinon repli numéro de l'école.
+    let contactWhatsappLink = params.variables.school_whatsapp_link || '';
+    let contactPhoneDisplay = params.variables.school_phone_number || '';
+    if (CONTACT_AWARE_MODULES.includes(params.module)
+        && (!contactWhatsappLink || !contactPhoneDisplay)) {
+      const contact = await this.contactResolver.resolve({
+        tenantId: params.tenantId,
+        module: params.module,
+        studentId: params.contactContext?.studentId,
+        schoolLevelId: params.contactContext?.schoolLevelId,
+      }).catch(() => null);
+      if (contact) {
+        if (!contactWhatsappLink) contactWhatsappLink = contact.whatsappLink;
+        if (!contactPhoneDisplay) contactPhoneDisplay = contact.phoneDisplay;
+      }
+    }
     const fullVariables: Record<string, string> = {
       ...incomingVars,
       // CDC §10 + catalogue v2.1 : nom de l'école + contacts injectés
       // automatiquement (bloc contact école + bouton « Consulter le site »).
       school_name: params.variables.school_name || branding.schoolName,
-      contact_ecole: params.variables.contact_ecole || branding.schoolPhoneDisplay,
-      school_whatsapp_link: params.variables.school_whatsapp_link || branding.schoolWhatsappLink,
-      school_phone_number: params.variables.school_phone_number || branding.schoolPhoneDisplay,
+      contact_ecole: params.variables.contact_ecole || contactPhoneDisplay || branding.schoolPhoneDisplay,
+      school_whatsapp_link: contactWhatsappLink || branding.schoolWhatsappLink,
+      school_phone_number: contactPhoneDisplay || branding.schoolPhoneDisplay,
       school_subdomain: params.variables.school_subdomain || branding.schoolSubdomain,
     };
     const messagePreview = renderCloudTemplateBody(templateDef, fullVariables);
